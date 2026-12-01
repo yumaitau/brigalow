@@ -193,6 +193,102 @@ fn exercise(backend: &dyn KeyBackend) {
         ],
         true,
     );
+    let issuer_end = Certificate::from_der(&intermediate)
+        .unwrap()
+        .tbs_certificate
+        .validity
+        .not_after
+        .to_unix_duration()
+        .as_secs();
+    let final_at = issuer_end - 20 * 3600;
+    let final_serial = [3; 16];
+    let final_leaf = ca
+        .issue(
+            &backend.public_key(&first).unwrap(),
+            &final_serial,
+            &profile,
+            issuer_end - 80 * 3600,
+        )
+        .unwrap();
+    std::fs::write(d.join("final-leaf.der"), &final_leaf[0]).unwrap();
+    command(
+        d,
+        &[
+            "x509",
+            "-inform",
+            "DER",
+            "-in",
+            "final-leaf.der",
+            "-out",
+            "final-leaf.pem",
+        ],
+        true,
+    );
+    let final_crl = ca.crl(2, &[(final_serial, final_at)], final_at).unwrap();
+    let parsed = x509_cert::crl::CertificateList::from_der(&final_crl).unwrap();
+    assert_eq!(
+        parsed
+            .tbs_cert_list
+            .next_update
+            .unwrap()
+            .to_unix_duration()
+            .as_secs(),
+        issuer_end
+    );
+    assert_eq!(parsed.tbs_cert_list.revoked_certificates.unwrap().len(), 1);
+    assert!(ca.crl(3, &[], issuer_end).is_err());
+    std::fs::write(d.join("final.crl"), final_crl).unwrap();
+    command(
+        d,
+        &[
+            "crl",
+            "-inform",
+            "DER",
+            "-in",
+            "final.crl",
+            "-verify",
+            "-CAfile",
+            "issuer.pem",
+            "-noout",
+        ],
+        true,
+    );
+    let previous = ca.crl(1, &[], issuer_end - 25 * 3600).unwrap();
+    std::fs::write(d.join("previous.crl"), previous).unwrap();
+    for (name, valid) in [("previous.crl", true), ("final.crl", false)] {
+        command(
+            d,
+            &[
+                "crl",
+                "-inform",
+                "DER",
+                "-in",
+                name,
+                "-out",
+                "current-crl.pem",
+            ],
+            true,
+        );
+        command(
+            d,
+            &[
+                "verify",
+                "-attime",
+                &(final_at + 1).to_string(),
+                "-purpose",
+                "any",
+                "-CAfile",
+                "root.pem",
+                "-untrusted",
+                "issuer.pem",
+                "-CRLfile",
+                "current-crl.pem",
+                "-crl_check",
+                "final-leaf.pem",
+            ],
+            valid,
+        );
+    }
     let crl = ca.crl(1, &[([1; 16], now + 86400)], now + 86400).unwrap();
     std::fs::write(d.join("crl.der"), crl).unwrap();
     command(

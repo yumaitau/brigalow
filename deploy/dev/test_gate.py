@@ -11,6 +11,8 @@ spec.loader.exec_module(gate)
 
 class Faults(gate.Handler):
     def evaluate(self, request):
+        if self.path == "/slow-pass":
+            time.sleep(2.5)
         if self.path == "/timeout":
             time.sleep(2)
         if self.path == "/fail":

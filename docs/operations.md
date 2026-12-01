@@ -70,3 +70,11 @@ The manual `lab-signed release bundle` workflow builds Linux binaries/provider w
 The generated key is ephemeral and the manifest explicitly says `lab`. Its included public key enables integrity checks but does not independently authenticate the publisher; consumers must establish key/source trust themselves. This workflow makes no release-key custody, public-trust or certification claim. A production release process must use your reviewed HSM/policy/trust configuration under separate operational authorisation.
 
 `python3 scripts/test_release.py` tests archive/SBOM packaging and payload tamper rejection with generated fixture binaries. The full Compose tool test separately verifies signing through the real local control plane and rejects a modified manifest. `scripts/verify_release.py <directory> --public-key <independently-trusted-PEM>` verifies signature and all listed payload digests.
+
+## Upgrade through migration 0010
+
+Stop the previous server, apply migrations with the operator login, then start the updated server. The application verifies migration checksums at startup.
+
+- **Provenance.** Generate and activate a separate online attestation key per policy. Create a replacement immutable policy with its UUID in `attestation_key`. Upgrade signing clients that parse immutable policy JSON, update workload rules, and independently distribute the attestation public key to consumers before switching policy IDs. Treat old envelopes as historical evidence subject to the shared-key limitation.
+- **API credentials.** Reissue legacy tokens used with approval policies. Legacy pending API requests lack a verified issuer and must expire. Submit a new request with the replacement token. Newly issued tokens exclude their issuing human from decisions.
+- **In-flight signing.** Reconcile pre-upgrade `gating` and `signing` rows against gate and HSM records. Migration leaves their dispatch fields empty. For new requests, a quick operation can return its final result directly. Slower work returns HTTP 202 and continues under the same request ID. Workers scan configured tenants and authenticated status reads can wake due work. Each gate commits its result before the next dispatch. A dispatch outstanding for ten minutes becomes `gate_interrupted` or `signing_outcome_unknown`. Inspect the latter against HSM audit before authorizing another attempt.

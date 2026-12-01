@@ -243,8 +243,11 @@ pub async fn object(
         }
     }
     if matches!(kind, RouteKind::Request) {
-        tenant.expire_requests().await?;
-        if let Some(request) = tenant.sign_request(id).await? {
+        if let Some((request, due)) = tenant.request_status(id).await? {
+            // Also recover queued work for a still-valid API credential after an authority change.
+            if due {
+                crate::signing::wake_due_job(&state, org, id);
+            }
             return Ok(Json(
                 serde_json::to_value(request)
                     .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?,
@@ -318,6 +321,7 @@ pub async fn issue_token(
     let secret = auth::random_secret();
     let principal = Principal {
         org_id: org,
+        credential_owner: None,
         actor: format!("api:{}", Uuid::new_v4()),
         roles: vec![brigalow_core::rbac::Role::Submitter],
         scope: Some(Scope {

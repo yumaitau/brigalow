@@ -9,13 +9,13 @@ impl Tenant {
     pub async fn finish_gates(
         &self,
         id: Uuid,
-        outcomes: Vec<Outcome>,
+        outcome: Outcome,
         lab: bool,
     ) -> Result<SignRequest, Error> {
         let mut tx = self.begin().await?;
         self.lock_audit(&mut tx).await?;
         let row: Option<Option<Json<SignRequest>>> = sqlx::query_scalar(
-            "SELECT record FROM brigalow.sign_requests WHERE org_id=$1 AND id=$2 FOR UPDATE",
+            "SELECT record FROM brigalow.sign_requests WHERE org_id=$1 AND id=$2 AND dispatched FOR UPDATE",
         )
         .bind(self.org_id)
         .bind(id)
@@ -26,22 +26,24 @@ impl Tenant {
             return Err(Error::Conflict);
         }
         let expected = &request.policy.as_ref().ok_or(Error::Invalid)?.gates;
-        let passed = !expected.is_empty()
-            && expected.len() == outcomes.len()
-            && expected
-                .iter()
-                .zip(&outcomes)
-                .all(|(name, result)| name == &result.gate && result.passed);
-        request.gate_results = outcomes;
-        for outcome in &request.gate_results {
-            self.append(
-                &mut tx,
-                "system",
-                "gate.result",
-                &id.to_string(),
-                serde_json::to_value(outcome).map_err(|_| Error::Invalid)?,
-            )
-            .await?;
+        if expected.get(request.gate_results.len()) != Some(&outcome.gate) {
+            return Err(Error::Conflict);
+        }
+        let passed = outcome.passed;
+        self.append(
+            &mut tx,
+            "system",
+            "gate.result",
+            &id.to_string(),
+            serde_json::to_value(&outcome).map_err(|_| Error::Invalid)?,
+        )
+        .await?;
+        request.gate_results.push(outcome);
+        if passed && request.gate_results.len() < expected.len() {
+            self.persist_request(&mut tx, &request, "system", "request.gating")
+                .await?;
+            tx.commit().await?;
+            return Ok(request);
         }
         if !passed {
             request.failure = Some("gate_failed".into());

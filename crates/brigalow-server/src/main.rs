@@ -103,45 +103,62 @@ async fn run() -> Result<(), &'static str> {
         tracing::warn!("LAB MODE: test use only; release signing unavailable");
     }
     tracing::info!(address = %listener.local_addr().map_err(|_| "cannot inspect listener")?, mode = ?config.mode, "server listening");
-    let expiry_task = identity.as_ref().map(|identity| {
-        let orgs = identity
+    let app = AppState {
+        workers: Default::default(),
+        rate_limit: config.rate_limit,
+        store: store.clone(),
+        mode: config.mode,
+        identity: identity.clone(),
+        keys,
+        tsa,
+        notifications,
+        gates,
+    };
+    let maintenance_task = identity.as_ref().map(|identity| {
+        let mut orgs: Vec<_> = identity
             .config
             .authorities
             .iter()
             .map(|a| a.org_id)
-            .collect::<std::collections::BTreeSet<_>>();
-        let store = store.clone();
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let state = app.clone();
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 interval.tick().await;
+                if !orgs.is_empty() {
+                    orgs.rotate_left(1);
+                }
                 for org in &orgs {
-                    if store.tenant(*org).expire_requests().await.is_err() {
+                    let tenant = state.store.tenant(*org);
+                    if brigalow_server::signing::recover_jobs(&state, *org)
+                        .await
+                        .is_err()
+                    {
+                        tracing::warn!("signing queue unavailable");
+                    }
+                    if tenant.prune_rate_limits().await.is_err() {
+                        tracing::warn!("rate limit cleanup failed");
+                    }
+                    if tenant.expire_requests().await.is_err() {
                         tracing::warn!("approval expiry maintenance failed");
                     }
                 }
             }
         })
     });
-    let result = axum::serve(
-        listener,
-        application(AppState {
-            rate_limit: config.rate_limit,
-            store: store.clone(),
-            mode: config.mode,
-            identity,
-            keys,
-            tsa,
-            notifications,
-            gates,
-        }),
-    )
-    .with_graceful_shutdown(shutdown())
-    .await;
-    if let Some(task) = expiry_task {
+    let workers = app.workers.clone();
+    let result = axum::serve(listener, application(app))
+        .with_graceful_shutdown(shutdown())
+        .await;
+    if let Some(task) = maintenance_task {
         task.abort();
+        let _ = task.await;
     }
+    workers.drain().await;
     store.close().await;
     result.map_err(|_| "HTTP server stopped unexpectedly")
 }

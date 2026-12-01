@@ -231,10 +231,9 @@ impl<'a> Issuer<'a> {
             return Err(Error::Certificate);
         }
         let validity = &self.certificate.tbs_certificate.validity;
-        let next = at.checked_add(86400).ok_or(Error::Certificate)?;
-        if at < validity.not_before.to_unix_duration().as_secs()
-            || next > validity.not_after.to_unix_duration().as_secs()
-        {
+        let issuer_end = validity.not_after.to_unix_duration().as_secs();
+        let next = at.saturating_add(86400).min(issuer_end);
+        if at < validity.not_before.to_unix_duration().as_secs() || next <= at {
             return Err(Error::Certificate);
         }
         let issuer = self.certificate.tbs_certificate.subject.clone();

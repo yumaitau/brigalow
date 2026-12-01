@@ -78,6 +78,7 @@ async fn at_pub_01_tool_csc_digest_only_fail_closed() {
         anchors: vec![],
     };
     f.router = application(AppState {
+        workers: Default::default(),
         rate_limit: Default::default(),
         gates: Default::default(),
         notifications: Default::default(),

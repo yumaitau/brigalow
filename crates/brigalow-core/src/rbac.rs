@@ -32,6 +32,8 @@ pub struct Scope {
 pub struct Principal {
     pub org_id: Uuid,
     pub actor: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential_owner: Option<String>,
     pub roles: Vec<Role>,
     pub scope: Option<Scope>,
     pub human: bool,
@@ -70,6 +72,7 @@ mod tests {
     fn least_privilege_and_custodian_separation() {
         let mut p = Principal {
             org_id: Uuid::nil(),
+            credential_owner: None,
             actor: "test".into(),
             roles: vec![Role::OrgAdmin],
             scope: None,

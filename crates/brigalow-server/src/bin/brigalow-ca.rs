@@ -58,7 +58,7 @@ enum Command {
         #[arg(long)]
         day: i64,
     },
-    /// Write a signed DER CRL for operator publication; validity is 24 hours.
+    /// Write a signed DER CRL for operator publication; valid for up to 24 hours, bounded by issuer expiry.
     Crl {
         #[arg(long)]
         output: PathBuf,

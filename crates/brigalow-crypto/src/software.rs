@@ -44,7 +44,7 @@ impl Software {
 }
 impl KeyBackend for Software {
     fn generate(&self, algorithm: Algorithm, purpose: Purpose) -> Result<Key> {
-        if purpose != Purpose::Test {
+        if purpose == Purpose::Release {
             return Err(Error::LabOnly);
         }
         let mut rng = rand::rngs::OsRng;

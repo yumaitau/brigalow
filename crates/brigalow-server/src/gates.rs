@@ -99,35 +99,21 @@ impl Gates {
             .iter()
             .all(|name| self.0.contains_key(&(org, name.clone())))
     }
-    pub async fn run(&self, request: &SignRequest) -> Vec<Outcome> {
-        let Some(principal) = &request.principal else {
-            return vec![];
+    pub async fn check_gate(&self, request: &SignRequest, org: Uuid, name: &str) -> Outcome {
+        let result = match self.0.get(&(org, name.to_owned())) {
+            Some(endpoint) => endpoint.check(request).await,
+            None => Err("unconfigured"),
         };
-        let Some(policy) = &request.policy else {
-            return vec![];
-        };
-        let mut outcomes = vec![];
-        for name in &policy.gates {
-            let result = match self.0.get(&(principal.org_id, name.clone())) {
-                Some(endpoint) => endpoint.check(request).await,
-                None => Err("unconfigured"),
-            };
-            let passed = matches!(result, Ok(true));
-            let reason = match result {
+        Outcome {
+            gate: name.to_owned(),
+            passed: matches!(result, Ok(true)),
+            reason: match result {
                 Ok(true) => "pass",
                 Ok(false) => "deny",
                 Err(reason) => reason,
-            };
-            outcomes.push(Outcome {
-                gate: name.clone(),
-                passed,
-                reason: reason.into(),
-            });
-            if !passed {
-                break;
             }
+            .to_owned(),
         }
-        outcomes
     }
 }
 impl Endpoint {

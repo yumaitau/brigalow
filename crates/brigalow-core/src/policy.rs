@@ -37,10 +37,15 @@ pub struct Policy {
     pub gates: Vec<String>,
     #[serde(default)]
     pub attestation: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attestation_key: Option<Uuid>,
 }
 impl Policy {
     pub fn valid(&self) -> bool {
-        self.approval.as_ref().is_none_or(|r| r.valid())
+        self.purpose != Purpose::Attestation
+            && self.attestation == self.attestation_key.is_some()
+            && self.attestation_key != Some(self.key)
+            && self.approval.as_ref().is_none_or(|r| r.valid())
             && self.gates.len() <= 8
             && self.gates.iter().all(|g| {
                 !g.is_empty()
@@ -208,6 +213,7 @@ mod tests {
             approval: None,
             gates: vec![],
             attestation: false,
+            attestation_key: None,
         };
         assert!(!policy.valid());
         policy.algorithms = vec![Algorithm::P256, Algorithm::Rsa3072];

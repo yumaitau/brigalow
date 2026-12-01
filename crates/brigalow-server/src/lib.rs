@@ -20,6 +20,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 #[derive(Clone)]
 pub struct AppState {
+    pub workers: signing::Workers,
     pub rate_limit: rate_limit::RateLimit,
     pub store: Store,
     pub mode: Mode,
@@ -31,6 +32,7 @@ pub struct AppState {
 }
 pub fn router(store: Store, mode: Mode) -> Router {
     application(AppState {
+        workers: Default::default(),
         rate_limit: Default::default(),
         store,
         mode,

@@ -199,6 +199,7 @@ async fn fixture() -> Fixture {
     )
     .unwrap();
     let router = application(AppState {
+        workers: Default::default(),
         rate_limit: Default::default(),
         gates: Default::default(),
         notifications: Default::default(),
@@ -861,6 +862,7 @@ async fn at_ten_01_routes_at_web_01_csrf_xss_and_at_id_03_replay() {
     );
     let principal = brigalow_core::rbac::Principal {
         org_id: a,
+        credential_owner: None,
         actor: "test".into(),
         roles: vec![Role::Submitter],
         scope: Some(Scope {
@@ -895,6 +897,7 @@ async fn key_lifecycle_custody_tenancy_and_csrf() {
     let csrf = auth::random_secret();
     let p = Principal {
         org_id: org,
+        credential_owner: None,
         actor: "custodian".into(),
         roles: vec![Role::KeyCustodian],
         scope: None,
@@ -1151,6 +1154,7 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
     let csrf = auth::random_secret();
     let custodian = Principal {
         org_id: org,
+        credential_owner: None,
         actor: "signing-custodian".into(),
         roles: vec![Role::KeyCustodian],
         scope: None,
@@ -1662,6 +1666,7 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
     )
     .unwrap();
     f.router = application(AppState {
+        workers: Default::default(),
         rate_limit: Default::default(),
         gates: Default::default(),
         notifications: Default::default(),
@@ -1704,6 +1709,7 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
         .await
         .unwrap();
     f.router = application(AppState {
+        workers: Default::default(),
         rate_limit: Default::default(),
         gates: Default::default(),
         notifications: Default::default(),
@@ -1789,6 +1795,7 @@ async fn role_session(f: &Fixture, actor: &str, roles: Vec<Role>) -> (String, St
     let org = f.orgs[0];
     let p = brigalow_core::rbac::Principal {
         org_id: org,
+        credential_owner: None,
         actor: actor.into(),
         roles,
         scope: None,
@@ -1866,6 +1873,7 @@ async fn at_apr_01_03_and_rel_01_02_individual_decisions_and_atomic_caps() {
     };
     let notifications = brigalow_server::notifications::Notifications::new(&[config]).unwrap();
     f.router = application(AppState {
+        workers: Default::default(),
         rate_limit: Default::default(),
         gates: Default::default(),
         notifications: notifications.clone(),
@@ -1933,6 +1941,29 @@ async fn at_apr_01_03_and_rel_01_02_individual_decisions_and_atomic_caps() {
     let id = pending.submission.request_id;
     assert!(pending.output.is_none());
     assert_eq!(pending.state, RequestState::AwaitingApproval);
+    // Even while a writer holds this tenant's audit lock, an ordinary poll completes.
+    let mut lock = f.admin.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
+        .bind(org.to_string())
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    let read = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        request(
+            &f,
+            "GET",
+            &format!("/v1/orgs/{org}/requests/{id}"),
+            Some(&alice.0),
+            None,
+            None,
+            Value::Null,
+        ),
+    )
+    .await
+    .expect("status poll blocked on audit lock");
+    assert_eq!(read.0, 200);
+    lock.rollback().await.unwrap();
     let decision_path = format!("/v1/orgs/{org}/requests/{id}/decisions");
     for session in [&requester, &custodian] {
         assert_eq!(
@@ -2312,6 +2343,44 @@ async fn at_apr_01_03_and_rel_01_02_individual_decisions_and_atomic_caps() {
     assert!(events
         .iter()
         .any(|e| e.action == "approval.decided" && e.details["decision"] == "deny"));
+    // The session and its issued bearer credential have different actors but one owner.
+    let issuer = role_session(&f, "alice", vec![Role::OrgAdmin, Role::Approver]).await;
+    let issued = json_as(
+        &f,
+        &format!("/v1/orgs/{org}/tokens"),
+        &issuer,
+        json!({"project":project,"policy":policy.id,"expires_at":auth::now()+120}),
+    )
+    .await;
+    assert_eq!(issued.0, 201);
+    let issued: Value = serde_json::from_str(&issued.2).unwrap();
+    let submission = input(policy.id);
+    let delegated = request(
+        &f,
+        "POST",
+        &submit,
+        None,
+        issued["token"].as_str(),
+        None,
+        submission,
+    )
+    .await;
+    assert_eq!(delegated.0, 202);
+    let delegated: SignRequest = serde_json::from_str(&delegated.2).unwrap();
+    let path = format!(
+        "/v1/orgs/{org}/requests/{}/decisions",
+        delegated.submission.request_id
+    );
+    assert_eq!(
+        json_as(&f, &path, &issuer, json!({"decision":"approve"}))
+            .await
+            .0,
+        403
+    );
+    assert_eq!(
+        json_as(&f, &path, &bob, json!({"decision":"deny"})).await.0,
+        200
+    );
     // Retain a real API-created pending request for the subsequent disposable restore drill.
     let mut restore_policy = policy_input;
     restore_policy["name"] = json!("restore-pending");
@@ -2413,6 +2482,7 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
         "oversize",
         "redirect",
         "rebuild",
+        "slow-pass",
     ]
     .into_iter()
     .map(|name| brigalow_server::gates::Config {
@@ -2421,12 +2491,13 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
         url: format!("https://127.0.0.1:{}/{name}", port.trim()),
         secret_file: secret.clone(),
         tls_ca_file: Some(std::env::var("BRIGALOW_TEST_DB_CA_FILE").unwrap().into()),
-        timeout_ms: if name == "timeout" { 500 } else { 3000 },
+        timeout_ms: if name == "timeout" { 500 } else { 5000 },
     })
     .collect();
     let gates = brigalow_server::gates::Gates::new(&configs).unwrap();
     assert!(!gates.configured(f.orgs[1], &["pass".into()]));
-    f.router = application(AppState {
+    let worker_state = AppState {
+        workers: Default::default(),
         rate_limit: Default::default(),
         gates,
         notifications: Default::default(),
@@ -2435,7 +2506,8 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
         mode: Mode::Lab,
         keys: Some(f.keys.clone()),
         tsa: Some(f.tsa.clone()),
-    });
+    };
+    f.router = application(worker_state.clone());
     let custodian = role_session(&f, "custodian", vec![Role::KeyCustodian]).await;
     let submitter = role_session(&f, "submitter", vec![Role::Submitter]).await;
     let admin = login(&f, org).await;
@@ -2525,7 +2597,7 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
     assert!(fixture.status.success());
     let digest = Sha256::digest(&fixture.stdout);
     let result = json_as(&f, &policies, &admin, policy_input("rebuild")).await;
-    let mut policy: Policy = serde_json::from_str(&result.2).unwrap();
+    let policy: Policy = serde_json::from_str(&result.2).unwrap();
     assert_eq!(
         json_as(&f, &submit, &submitter, input(policy.id, digest.to_vec()))
             .await
@@ -2538,21 +2610,121 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
             .0,
         403
     );
-    // Bind this real policy to the fixture's verified workload rule; no invented claims.
-    policy.id = f.objects[0][2];
-    policy.name = "workload-provenance".into();
-    policy.attestation = true;
-    sqlx::query(
-        "UPDATE brigalow.policies SET name=$3,key_id=$4,record=$5 WHERE org_id=$1 AND id=$2",
-    )
-    .bind(org)
-    .bind(policy.id)
-    .bind(&policy.name)
-    .bind(key.key.id)
-    .bind(sqlx::types::Json(&policy))
-    .execute(&f.admin)
+    let mut slow = policy_input("slow-pass");
+    slow["gates"] = json!(["pass", "slow-pass"]);
+    let created = json_as(&f, &policies, &admin, slow).await;
+    let slow: Policy = serde_json::from_str(&created.2).unwrap();
+    let before = calls.load(std::sync::atomic::Ordering::SeqCst);
+    let acceptance = json_as(&f, &submit, &submitter, input(slow.id, vec![9; 32])).await;
+    assert_eq!(acceptance.0, 202);
+    let accepted: SignRequest = serde_json::from_str(&acceptance.2).unwrap();
+    let tenant = f.store.tenant(org);
+    let id = accepted.submission.request_id;
+    let in_progress = tenant.sign_request(id).await.unwrap().unwrap();
+    assert_eq!(in_progress.gate_results.len(), 1);
+    assert!(tenant.claim_signing_job(id).await.unwrap().is_none());
+    tokio::time::timeout(std::time::Duration::from_secs(6), async {
+        loop {
+            if tenant.sign_request(id).await.unwrap().unwrap().state == RequestState::Signed {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
     .await
     .unwrap();
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), before + 1);
+
+    // Simulate a restart on either side of dispatch using the same durable state.
+    let mut raw = policy_input("pass");
+    raw["name"] = json!("recovery");
+    raw["gates"] = json!([]);
+    let raw: Policy = serde_json::from_str(&json_as(&f, &policies, &admin, raw).await.2).unwrap();
+    let principal = accepted.principal.unwrap();
+    for dispatched in [false, true] {
+        let submission = serde_json::from_value(input(raw.id, vec![9; 32])).unwrap();
+        let prepared = tenant
+            .prepare_sign(&principal, project, submission, true)
+            .await
+            .unwrap();
+        let id = prepared.submission.request_id;
+        assert!(tenant.due_signing_jobs().await.unwrap().contains(&id));
+        assert!(!f
+            .store
+            .tenant(f.orgs[1])
+            .due_signing_jobs()
+            .await
+            .unwrap()
+            .contains(&id));
+        if dispatched {
+            assert!(tenant.claim_signing_job(id).await.unwrap().is_some());
+            sqlx::query("UPDATE brigalow.sign_requests SET dispatch_at=clock_timestamp() WHERE org_id=$1 AND id=$2")
+                .bind(org).bind(id).execute(&f.admin).await.unwrap();
+        }
+        brigalow_server::signing::recover_jobs(&worker_state, org)
+            .await
+            .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let stored = tenant.sign_request(id).await.unwrap().unwrap();
+                if dispatched && stored.failure.as_deref() == Some("signing_outcome_unknown") {
+                    break;
+                }
+                if !dispatched && stored.state == RequestState::Signed {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), before + 2);
+    let generated = json_as(
+        &f,
+        &format!("/v1/orgs/{org}/projects/{project}/keys"),
+        &custodian,
+        json!({"algorithm":"p256","purpose":"attestation","offline":false}),
+    )
+    .await;
+    assert_eq!(generated.0, 201);
+    let attestor: KeyRecord = serde_json::from_str(&generated.2).unwrap();
+    assert_eq!(
+        json_as(
+            &f,
+            &format!("/v1/orgs/{org}/keys/{}/activate", attestor.key.id),
+            &custodian,
+            json!({})
+        )
+        .await
+        .0,
+        200
+    );
+    let mut binding = policy_input("pass");
+    binding["name"] = json!("dedicated-attestation");
+    binding["attestation"] = json!(true);
+    binding["attestation_key"] = json!(key.key.id);
+    assert_eq!(json_as(&f, &policies, &admin, binding.clone()).await.0, 422);
+    binding["attestation_key"] = json!(attestor.key.id);
+    let result = json_as(&f, &policies, &admin, binding.clone()).await;
+    assert_eq!(result.0, 201);
+    let policy: Policy = serde_json::from_str(&result.2).unwrap();
+    binding["name"] = json!("another-policy");
+    assert_eq!(json_as(&f, &policies, &admin, binding).await.0, 409);
+    // Configure the workload rule with the immutable ID returned by the real creation route.
+    let mut identities = f.identity.config.clone();
+    for authority in &mut identities.authorities {
+        if authority.org_id == org {
+            for rule in &mut authority.workloads {
+                rule.policy = policy.id;
+            }
+        }
+    }
+    f.identity = Identity::new(identities, Mode::Lab).unwrap();
+    f.router = application(AppState {
+        identity: Some(f.identity.clone()),
+        ..worker_state
+    });
     let token=mint(&f,json!({"aud":format!("brigalow:{org}"),"repository":"acme/app","ref":"refs/heads/main","environment":"release","workflow":"build","sha":"0123456789abcdef0123456789abcdef01234567"}),false,"RS256").await;
     let body = input(policy.id, digest.to_vec());
     let result = request(&f, "POST", &submit, None, Some(&token), None, body).await;
@@ -2560,7 +2732,10 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
     let signed: SignRequest = serde_json::from_str(&result.2).unwrap();
     let envelope = signed.attestation.unwrap();
     assert_eq!(envelope["payloadType"], "application/vnd.in-toto+json");
-    assert_eq!(envelope["signatures"][0]["keyid"], key.key.id.to_string());
+    assert_eq!(
+        envelope["signatures"][0]["keyid"],
+        attestor.key.id.to_string()
+    );
     let payload = STANDARD
         .decode(envelope["payload"].as_str().unwrap())
         .unwrap();
@@ -2620,6 +2795,8 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
             .status
             .success()
     };
+    assert!(!verify());
+    std::fs::write(d.join("public.der"), &attestor.public_key).unwrap();
     assert!(verify());
     std::fs::write(d.join("pae"), b"tampered").unwrap();
     assert!(!verify());
@@ -2772,6 +2949,7 @@ async fn at_int_01_native_tools_through_remote_pkcs11() {
     }
     f.identity = Identity::new(config, Mode::Lab).unwrap();
     f.router = application(AppState {
+        workers: Default::default(),
         rate_limit: Default::default(),
         store: f.store.clone(),
         mode: Mode::Lab,
@@ -2958,6 +3136,7 @@ async fn at_ops_02_per_credential_rate_limits_and_audit() {
     let first = role_session(&f, "rate-budget", vec![Role::OrgAdmin]).await;
     let second = role_session(&f, "independent-budget", vec![Role::Auditor]).await;
     f.router = application(AppState {
+        workers: Default::default(),
         rate_limit: brigalow_server::rate_limit::RateLimit {
             requests: 100,
             period_seconds: 60,

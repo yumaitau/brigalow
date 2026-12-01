@@ -49,11 +49,14 @@ impl Tenant {
         {
             return Err(Error::NotFound);
         }
+        let mut principal = principal.clone();
+        // The authenticated issuer owns this bearer credential. Callers cannot supply its owner.
+        principal.credential_owner = csrf.is_none().then(|| actor.to_owned());
         let mut tx = self.begin().await?;
         self.lock_audit(&mut tx).await?;
         let id = Uuid::new_v4();
         sqlx::query("INSERT INTO brigalow.credentials (org_id,id,secret_hash,kind,principal,csrf,project_id,policy_id,expires_at) SELECT $1,$2,$3,$4,$5,$6,$7,$8,to_timestamp($9::double precision) WHERE to_timestamp($9::double precision)>clock_timestamp()")
-            .bind(self.org_id).bind(id).bind(hash).bind(if csrf.is_some(){"session"}else{"api"}).bind(Json(principal)).bind(csrf)
+            .bind(self.org_id).bind(id).bind(hash).bind(if csrf.is_some(){"session"}else{"api"}).bind(Json(&principal)).bind(csrf)
             .bind(principal.scope.as_ref().map(|s|s.project)).bind(principal.scope.as_ref().map(|s|s.policy)).bind(expires_at as f64)
             .execute(&mut *tx).await?.rows_affected().eq(&1).then_some(()).ok_or(Error::NotFound)?;
         self.append(
