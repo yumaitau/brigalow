@@ -1809,10 +1809,11 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
         .map(|e| e.subject.clone())
         .collect();
     assert_eq!(recorded, denied_ids[..2]);
+    assert!(!audit.iter().any(|e| e.action == "credential.rate_limited"));
     assert_eq!(
         audit
             .iter()
-            .filter(|e| e.action == "credential.rate_limited")
+            .filter(|e| e.action == "audit.claim_denials_suppressed" && e.subject == "denial-audit-budget")
             .count(),
         1
     );
@@ -3240,7 +3241,7 @@ async fn at_ops_02_per_credential_rate_limits_and_audit() {
     assert_eq!(
         entries
             .iter()
-            .filter(|e| e.action == "credential.rate_limited")
+            .filter(|e| e.action == "credential.rate_limited" && e.subject == "request-budget")
             .count(),
         1
     );

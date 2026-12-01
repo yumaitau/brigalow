@@ -136,10 +136,9 @@ async fn audit_claim_denial(
     // A verified actor without an authorised scope shares one denial budget
     // across token refreshes, requested policies and request IDs.
     let tenant = state.store.tenant(org);
-    let budget = format!("denied:{}", crate::auth::hash(&actor));
     if tenant
-        .take_rate_slot(
-            &budget,
+        .take_denial_audit_slot(
+            &crate::auth::hash(&actor),
             &actor,
             state.rate_limit.requests,
             state.rate_limit.period_seconds,
