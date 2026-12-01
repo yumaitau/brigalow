@@ -505,6 +505,7 @@ async fn at_id_02_workload_claims_and_at_id_03_expiry_rechecked() {
     for (field, value) in [
         ("iss", json!("https://unknown.invalid")),
         ("aud", json!("wrong")),
+        ("aud", json!([format!("brigalow:{org}"), "other-service"])),
         ("exp", json!(auth::now() - 1)),
         ("nbf", json!(auth::now() + 300)),
         ("repository", json!("other/app")),
@@ -520,6 +521,29 @@ async fn at_id_02_workload_claims_and_at_id_03_expiry_rechecked() {
             "accepted invalid {field}"
         );
     }
+    let mut single = claims.clone();
+    single["aud"] = json!([format!("brigalow:{org}")]);
+    let token = mint(&f, single, false, "RS256").await;
+    assert!(f.identity.workload(org, &token, &scope).await.is_ok());
+
+    let mut mismatched = claims.clone();
+    mismatched["repository"] = json!("other/app");
+    let token = mint(&f, mismatched.clone(), false, "RS256").await;
+    assert_eq!(
+        f.identity
+            .rejected_claim(org, &token, &scope)
+            .await
+            .unwrap()
+            .1,
+        "repository"
+    );
+    mismatched["iat"] = json!(0);
+    let token = mint(&f, mismatched, false, "RS256").await;
+    assert!(f
+        .identity
+        .rejected_claim(org, &token, &scope)
+        .await
+        .is_none());
     // Signed but malformed dates must fail closed in debug and release builds.
     let now = auth::now();
     for (issued, expires) in [

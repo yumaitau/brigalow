@@ -201,7 +201,7 @@ impl Identity {
         a: &Authority,
         token: &str,
         audience: &str,
-    ) -> Result<(serde_json::Value, serde_json::Value), AuthError> {
+    ) -> Result<serde_json::Value, AuthError> {
         use jsonwebtoken::{
             decode, decode_header, jwk::JwkSet, Algorithm, DecodingKey, Validation,
         };
@@ -219,7 +219,7 @@ impl Identity {
             return Err(AuthError);
         }
         let keys = self.jwks(a).await?;
-        let set: JwkSet = serde_json::from_value(keys.clone()).map_err(|_| AuthError)?;
+        let set: JwkSet = serde_json::from_value(keys).map_err(|_| AuthError)?;
         let kid = header.kid.ok_or(AuthError)?;
         let mut matching = set
             .keys
@@ -258,12 +258,18 @@ impl Identity {
         )
         .map_err(|_| AuthError)?
         .claims;
-        if claims["sub"].as_str().is_none_or(str::is_empty)
+        let exact_audience = match &claims["aud"] {
+            serde_json::Value::String(aud) => aud == audience,
+            serde_json::Value::Array(aud) => aud.len() == 1 && aud[0].as_str() == Some(audience),
+            _ => false,
+        };
+        if !exact_audience
+            || claims["sub"].as_str().is_none_or(str::is_empty)
             || claims["exp"].as_i64().is_none_or(|t| t <= now())
         {
             return Err(AuthError);
         }
-        Ok((claims, keys))
+        Ok(claims)
     }
     fn principal(
         a: &Authority,
