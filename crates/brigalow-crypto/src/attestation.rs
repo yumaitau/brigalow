@@ -5,6 +5,9 @@ use brigalow_core::policy::SignRequest;
 use serde_json::{json, Value};
 pub const PAYLOAD_TYPE: &str = "application/vnd.in-toto+json";
 pub fn provenance(backend: &dyn KeyBackend, key: &Key, request: &SignRequest) -> Result<Value> {
+    if key.purpose != brigalow_core::Purpose::Attestation {
+        return Err(Error::Unavailable);
+    }
     let claims = &request.verified_claims;
     let claim = |name| {
         claims

@@ -57,7 +57,7 @@ Verification uses independent tools where possible (OpenSSL), so we aren't only 
 
 - **AT-GATE-01 Fail closed.** Gate returns pass: signed. Gate returns fail: rejected. Gate times out or returns a bad HMAC: rejected.
 - **AT-GATE-02 Hash validation gate.** Reference gate rebuilds a fixture deterministically and compares digests; mismatch rejects.
-- **AT-ATT-01 Provenance.** Produced DSSE envelope verifies with the policy key; the in-toto subject digest equals the signed digest; builder and source fields come from verified OIDC claims, not request metadata.
+- **AT-ATT-01 Provenance.** Produced DSSE envelope verifies with the dedicated attestation key; the in-toto subject digest equals the signed digest; builder and source fields come from verified OIDC claims, not request metadata.
 
 ## Integrations and CA
 
@@ -97,7 +97,7 @@ Core tests exercise the exact two-minute approval deadline and half-open 10:00â€
 
 ## Phase 5 automation
 
-`at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance` uses real axum/Postgres plus a generated-secret HTTPS Python gate. AT-GATE-01 covers pass, fail, timeout, bad HMAC, replayed nonce, mismatched digest, oversized signed response and redirect. A counting backend proves failures make zero signing calls; they have no output and no `request.signing` audit transition. AT-GATE-02 executes the reference deterministic fixture builder and rejects mismatching digests. AT-ATT-01 mints a real local-JWKS workload token, injects conflicting user metadata, and checks that subject/source/builder fields derive only from the signed digest/verified claims. Independent Python reconstructs DSSE PAE and OpenSSL verifies the policy-key signature, then rejects tampering. Missing workload claims cannot be replaced by metadata. Local and hosted gates are required before closing the phase.
+`at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance` uses real axum/Postgres plus a generated-secret HTTPS Python gate. AT-GATE-01 covers pass, fail, timeout, bad HMAC, replayed nonce, mismatched digest, oversized signed response and redirect. A counting backend proves failures make zero signing calls; they have no output and no `request.signing` audit transition. AT-GATE-02 executes the reference deterministic fixture builder and rejects mismatching digests. AT-ATT-01 mints a real local-JWKS workload token, injects conflicting user metadata, and checks that subject/source/builder fields derive only from the signed digest/verified claims. Independent Python reconstructs DSSE PAE and OpenSSL verifies the attestation-key signature and rejects the artifact key and tampered payloads. Missing workload claims cannot be replaced by metadata. Local and hosted gates are required before closing the phase.
 
 
 ## Phase 6 automation

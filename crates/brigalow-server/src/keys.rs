@@ -86,6 +86,9 @@ pub async fn generate(
     if state.mode == crate::config::Mode::Lab && input.purpose == Purpose::Release {
         return Err(WebError(StatusCode::UNPROCESSABLE_ENTITY));
     }
+    if input.purpose == Purpose::Attestation && (input.offline || input.remote_key.is_some()) {
+        return Err(WebError(StatusCode::UNPROCESSABLE_ENTITY));
+    }
     let backend = service.backend.clone();
     let remote = input.remote_key.is_some();
     let (key, public_key) = tokio::task::spawn_blocking(move || {
@@ -162,6 +165,11 @@ pub async fn mutate(
     }
     let service = service(&state)?;
     if record.backend != service.id {
+        return Err(WebError(StatusCode::CONFLICT));
+    }
+    if record.key.purpose == Purpose::Attestation
+        && matches!(operation, Operation::Csr | Operation::Import)
+    {
         return Err(WebError(StatusCode::CONFLICT));
     }
     let action = match operation {

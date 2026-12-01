@@ -16,12 +16,13 @@ pub mod windows;
 pub enum Purpose {
     Test,
     Release,
+    Attestation,
 }
 
 /// Returns true when a key with `key` purpose may be bound to a policy with
 /// `policy` purpose.
 pub fn purpose_compatible(key: Purpose, policy: Purpose) -> bool {
-    key == policy
+    key == policy && policy != Purpose::Attestation
 }
 
 /// How far a certificate chain is trusted, as configured by the operator.

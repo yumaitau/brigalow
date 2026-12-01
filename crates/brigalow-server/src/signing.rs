@@ -45,6 +45,8 @@ pub struct PolicyInput {
     pub gates: Vec<String>,
     #[serde(default)]
     pub attestation: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attestation_key: Option<Uuid>,
 }
 pub async fn create_policy(
     State(state): State<AppState>,
@@ -75,6 +77,7 @@ pub async fn create_policy(
         approval: input.approval,
         gates: input.gates,
         attestation: input.attestation,
+        attestation_key: input.attestation_key,
     };
     if !state.gates.configured(org, &policy.gates) {
         return Err(WebError(StatusCode::UNPROCESSABLE_ENTITY));
@@ -272,6 +275,27 @@ async fn produce(
             return Err(Error::Certificate);
         }
     }
+    let attestor = if policy.attestation {
+        let org = request.principal.as_ref().ok_or(Error::Unavailable)?.org_id;
+        let id = policy.attestation_key.ok_or(Error::Unavailable)?;
+        let record = state
+            .store
+            .tenant(org)
+            .key(id)
+            .await
+            .map_err(|_| Error::Unavailable)?
+            .ok_or(Error::Unavailable)?;
+        if !record.can_attest(request.project)
+            || record.backend != service.id
+            || record.key.id == key.key.id
+            || record.public_key == key.public_key
+        {
+            return Err(Error::Unavailable);
+        }
+        Some(record)
+    } else {
+        None
+    };
     let backend = service.backend.clone();
     let key = key.clone();
     let input = request.submission.clone();
@@ -309,13 +333,15 @@ async fn produce(
             output = cms::attach_timestamp(&output, token)?;
         }
     }
-    let attestation = if policy.attestation {
+    let attestation = if let Some(attestor) = attestor {
         let backend = service.backend.clone();
-        let key = request.key.as_ref().ok_or(Error::Unavailable)?.key.clone();
         let request = request.clone();
         Some(
             tokio::task::spawn_blocking(move || {
-                brigalow_crypto::attestation::provenance(backend.as_ref(), &key, &request)
+                if backend.public_key(&attestor.key)? != attestor.public_key {
+                    return Err(Error::Unavailable);
+                }
+                brigalow_crypto::attestation::provenance(backend.as_ref(), &attestor.key, &request)
             })
             .await
             .map_err(|_| Error::Backend)??,

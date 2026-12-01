@@ -45,7 +45,33 @@ impl Tenant {
         {
             return Err(Error::Invalid);
         }
-        sqlx::query("INSERT INTO brigalow.policies (org_id,id,project_id,key_id,record,name) VALUES ($1,$2,$3,$4,$5,$6)").bind(self.org_id).bind(policy.id).bind(policy.project).bind(policy.key).bind(Json(policy)).bind(&policy.name).execute(&mut *tx).await?;
+        if let Some(id) = policy.attestation_key {
+            let attestor: Option<Option<Json<KeyRecord>>> = sqlx::query_scalar(
+                "SELECT record FROM brigalow.signing_keys WHERE org_id=$1 AND project_id=$2 AND id=$3 FOR UPDATE"
+            ).bind(self.org_id).bind(policy.project).bind(id).fetch_optional(&mut *tx).await?;
+            let attestor = attestor.flatten().ok_or(Error::NotFound)?.0;
+            if !attestor.can_attest(policy.project)
+                || attestor.backend != key.backend
+                || attestor.public_key == key.public_key
+            {
+                return Err(Error::Invalid);
+            }
+        }
+        let inserted = sqlx::query(
+            "INSERT INTO brigalow.policies (org_id,id,project_id,key_id,record,name)
+            VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING",
+        )
+        .bind(self.org_id)
+        .bind(policy.id)
+        .bind(policy.project)
+        .bind(policy.key)
+        .bind(Json(policy))
+        .bind(&policy.name)
+        .execute(&mut *tx)
+        .await?;
+        if inserted.rows_affected() != 1 {
+            return Err(Error::Conflict);
+        }
         self.append(
             &mut tx,
             actor,

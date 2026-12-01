@@ -45,6 +45,12 @@ pub struct KeyRecord {
     pub revision: i64,
 }
 impl KeyRecord {
+    pub fn can_attest(&self, project: Uuid) -> bool {
+        self.key.purpose == Purpose::Attestation
+            && self.project == project
+            && !self.offline
+            && self.state == KeyState::Active
+    }
     pub fn activate(&mut self) -> bool {
         if !matches!(self.state, KeyState::Generated | KeyState::Certified) {
             return false;
@@ -62,7 +68,7 @@ impl KeyRecord {
 /// Recheck at both policy binding and each sign decision.
 pub fn binding_allowed(key: &KeyRecord, purpose: Purpose, lab: bool) -> bool {
     key.state == KeyState::Active
-        && key.key.purpose == purpose
+        && crate::purpose_compatible(key.key.purpose, purpose)
         && (purpose == Purpose::Test
             || (!lab && matches!(key.trust, TrustTier::Private | TrustTier::ExternalCa)))
 }

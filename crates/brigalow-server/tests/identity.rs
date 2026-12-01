@@ -2468,7 +2468,7 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
     .collect();
     let gates = brigalow_server::gates::Gates::new(&configs).unwrap();
     assert!(!gates.configured(f.orgs[1], &["pass".into()]));
-    f.router = application(AppState {
+    let worker_state = AppState {
         rate_limit: Default::default(),
         gates,
         notifications: Default::default(),
@@ -2477,7 +2477,8 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
         mode: Mode::Lab,
         keys: Some(f.keys.clone()),
         tsa: Some(f.tsa.clone()),
-    });
+    };
+    f.router = application(worker_state.clone());
     let custodian = role_session(&f, "custodian", vec![Role::KeyCustodian]).await;
     let submitter = role_session(&f, "submitter", vec![Role::Submitter]).await;
     let admin = login(&f, org).await;
@@ -2567,7 +2568,7 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
     assert!(fixture.status.success());
     let digest = Sha256::digest(&fixture.stdout);
     let result = json_as(&f, &policies, &admin, policy_input("rebuild")).await;
-    let mut policy: Policy = serde_json::from_str(&result.2).unwrap();
+    let policy: Policy = serde_json::from_str(&result.2).unwrap();
     assert_eq!(
         json_as(&f, &submit, &submitter, input(policy.id, digest.to_vec()))
             .await
@@ -2580,21 +2581,51 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
             .0,
         403
     );
-    // Bind this real policy to the fixture's verified workload rule; no invented claims.
-    policy.id = f.objects[0][2];
-    policy.name = "workload-provenance".into();
-    policy.attestation = true;
-    sqlx::query(
-        "UPDATE brigalow.policies SET name=$3,key_id=$4,record=$5 WHERE org_id=$1 AND id=$2",
+    let generated = json_as(
+        &f,
+        &format!("/v1/orgs/{org}/projects/{project}/keys"),
+        &custodian,
+        json!({"algorithm":"p256","purpose":"attestation","offline":false}),
     )
-    .bind(org)
-    .bind(policy.id)
-    .bind(&policy.name)
-    .bind(key.key.id)
-    .bind(sqlx::types::Json(&policy))
-    .execute(&f.admin)
-    .await
-    .unwrap();
+    .await;
+    assert_eq!(generated.0, 201);
+    let attestor: KeyRecord = serde_json::from_str(&generated.2).unwrap();
+    assert_eq!(
+        json_as(
+            &f,
+            &format!("/v1/orgs/{org}/keys/{}/activate", attestor.key.id),
+            &custodian,
+            json!({})
+        )
+        .await
+        .0,
+        200
+    );
+    let mut binding = policy_input("pass");
+    binding["name"] = json!("dedicated-attestation");
+    binding["attestation"] = json!(true);
+    binding["attestation_key"] = json!(key.key.id);
+    assert_eq!(json_as(&f, &policies, &admin, binding.clone()).await.0, 422);
+    binding["attestation_key"] = json!(attestor.key.id);
+    let result = json_as(&f, &policies, &admin, binding.clone()).await;
+    assert_eq!(result.0, 201);
+    let policy: Policy = serde_json::from_str(&result.2).unwrap();
+    binding["name"] = json!("another-policy");
+    assert_eq!(json_as(&f, &policies, &admin, binding).await.0, 409);
+    // Configure the workload rule with the immutable ID returned by the real creation route.
+    let mut identities = f.identity.config.clone();
+    for authority in &mut identities.authorities {
+        if authority.org_id == org {
+            for rule in &mut authority.workloads {
+                rule.policy = policy.id;
+            }
+        }
+    }
+    f.identity = Identity::new(identities, Mode::Lab).unwrap();
+    f.router = application(AppState {
+        identity: Some(f.identity.clone()),
+        ..worker_state
+    });
     let token=mint(&f,json!({"aud":format!("brigalow:{org}"),"repository":"acme/app","ref":"refs/heads/main","environment":"release","workflow":"build","sha":"0123456789abcdef0123456789abcdef01234567"}),false,"RS256").await;
     let body = input(policy.id, digest.to_vec());
     let result = request(&f, "POST", &submit, None, Some(&token), None, body).await;
@@ -2602,7 +2633,10 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
     let signed: SignRequest = serde_json::from_str(&result.2).unwrap();
     let envelope = signed.attestation.unwrap();
     assert_eq!(envelope["payloadType"], "application/vnd.in-toto+json");
-    assert_eq!(envelope["signatures"][0]["keyid"], key.key.id.to_string());
+    assert_eq!(
+        envelope["signatures"][0]["keyid"],
+        attestor.key.id.to_string()
+    );
     let payload = STANDARD
         .decode(envelope["payload"].as_str().unwrap())
         .unwrap();
@@ -2662,6 +2696,8 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
             .status
             .success()
     };
+    assert!(!verify());
+    std::fs::write(d.join("public.der"), &attestor.public_key).unwrap();
     assert!(verify());
     std::fs::write(d.join("pae"), b"tampered").unwrap();
     assert!(!verify());
