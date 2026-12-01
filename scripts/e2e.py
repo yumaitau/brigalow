@@ -76,7 +76,9 @@ with tempfile.TemporaryDirectory(prefix="brigalow-test-") as directory:
         run(["cargo", "build", "--locked", "-p", "brigalow-server", "--bin", "brigalow-admin"])
         from production_test import bootstrap, qualify
         bootstrap(env, root)
-        run(["cargo", "test", "--locked", "-p", "brigalow-store", "--features", "integration"])
+        # The foundations test provisions the restricted runtime login in the fresh DB.
+        store_tests = ["--test", "foundations"] if args.signing_demo else []
+        run(["cargo", "test", "--locked", "-p", "brigalow-store", "--features", "integration", *store_tests])
         bootstrap(env, root, restricted=True)
         if args.signing_demo:
             case = "at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed"
