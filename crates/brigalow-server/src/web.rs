@@ -243,7 +243,6 @@ pub async fn object(
         }
     }
     if matches!(kind, RouteKind::Request) {
-        tenant.expire_requests().await?;
         if let Some(request) = tenant.sign_request(id).await? {
             return Ok(Json(
                 serde_json::to_value(request)

@@ -1937,6 +1937,29 @@ async fn at_apr_01_03_and_rel_01_02_individual_decisions_and_atomic_caps() {
     let id = pending.submission.request_id;
     assert!(pending.output.is_none());
     assert_eq!(pending.state, RequestState::AwaitingApproval);
+    // Even while a writer holds this tenant's audit lock, an ordinary poll completes.
+    let mut lock = f.admin.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
+        .bind(org.to_string())
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    let read = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        request(
+            &f,
+            "GET",
+            &format!("/v1/orgs/{org}/requests/{id}"),
+            Some(&alice.0),
+            None,
+            None,
+            Value::Null,
+        ),
+    )
+    .await
+    .expect("status poll blocked on audit lock");
+    assert_eq!(read.0, 200);
+    lock.rollback().await.unwrap();
     let decision_path = format!("/v1/orgs/{org}/requests/{id}/decisions");
     for session in [&requester, &custodian] {
         assert_eq!(

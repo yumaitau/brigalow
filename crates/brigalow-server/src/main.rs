@@ -117,7 +117,11 @@ async fn run() -> Result<(), &'static str> {
             loop {
                 interval.tick().await;
                 for org in &orgs {
-                    if store.tenant(*org).expire_requests().await.is_err() {
+                    let tenant = store.tenant(*org);
+                    if tenant.prune_rate_limits().await.is_err() {
+                        tracing::warn!("rate limit cleanup failed");
+                    }
+                    if tenant.expire_requests().await.is_err() {
                         tracing::warn!("approval expiry maintenance failed");
                     }
                 }

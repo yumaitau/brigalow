@@ -196,7 +196,6 @@ pub async fn page(
 ) -> Result<Html<String>> {
     let session = web::session(&state, &headers, org).await?;
     let tenant = state.store.tenant(org);
-    tenant.expire_requests().await?;
     let request = tenant
         .sign_request(id)
         .await?
@@ -332,7 +331,6 @@ pub async fn queue(
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     let tenant = state.store.tenant(org);
-    tenant.expire_requests().await?;
     let requests = tenant
         .pending_requests()
         .await?

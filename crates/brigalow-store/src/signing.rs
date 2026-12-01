@@ -84,16 +84,31 @@ impl Tenant {
         Ok(())
     }
     pub async fn sign_request(&self, id: Uuid) -> Result<Option<SignRequest>, Error> {
+        Ok(self.request_status(id).await?.map(|(request, _)| request))
+    }
+    pub async fn request_status(&self, id: Uuid) -> Result<Option<(SignRequest, bool)>, Error> {
         let mut tx = self.begin().await?;
-        let row: Option<Option<Json<SignRequest>>> = sqlx::query_scalar(
-            "SELECT record FROM brigalow.sign_requests WHERE org_id=$1 AND id=$2",
+        let row: Option<(Option<Json<SignRequest>>, i64, bool)> = sqlx::query_as(
+            "SELECT record, floor(extract(epoch FROM clock_timestamp()))::bigint, coalesce(dispatch_at<=statement_timestamp(), false) FROM brigalow.sign_requests WHERE org_id=$1 AND id=$2",
         )
         .bind(self.org_id)
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(row.flatten().map(|v| v.0))
+        Ok(row.and_then(|(record, now, due)| {
+            record.map(|Json(mut request)| {
+                if request.state == RequestState::AwaitingApproval
+                    && request
+                        .approval
+                        .as_ref()
+                        .is_some_and(|approval| now >= approval.expires_at)
+                {
+                    request.state = RequestState::Expired;
+                }
+                (request, due)
+            })
+        }))
     }
     /// Commit durable intent before any backend call. No automatic retry after a crash.
     pub async fn prepare_sign(

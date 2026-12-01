@@ -9,7 +9,7 @@ use brigalow_core::{
 impl Tenant {
     pub async fn pending_requests(&self) -> Result<Vec<SignRequest>, Error> {
         let mut tx = self.begin().await?;
-        let rows:Vec<Json<SignRequest>>=sqlx::query_scalar("SELECT record FROM brigalow.sign_requests WHERE org_id=$1 AND state='awaiting_approval' ORDER BY id LIMIT 100").bind(self.org_id).fetch_all(&mut *tx).await?;
+        let rows:Vec<Json<SignRequest>>=sqlx::query_scalar("SELECT record FROM brigalow.sign_requests WHERE org_id=$1 AND state='awaiting_approval' AND (record->'approval'->>'expires_at')::bigint>floor(extract(epoch FROM clock_timestamp()))::bigint ORDER BY id LIMIT 100").bind(self.org_id).fetch_all(&mut *tx).await?;
         tx.commit().await?;
         Ok(rows.into_iter().map(|r| r.0).collect())
     }
