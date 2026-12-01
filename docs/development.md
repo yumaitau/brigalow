@@ -2,6 +2,8 @@
 
 The development server authenticates humans/workloads and signs digests using lab or PKCS#11 keys, with policy, approvals, release windows and audit. Do not deploy it to production.
 
+Start with the [first-signature guide](getting-started.md) for a shorter lab using Postgres, the test identity provider and timestamp service.
+
 ## Automated acceptance run
 
 Install current stable Rust with rustfmt/clippy, Python 3, OpenSSL and Docker Compose. Select a local Docker context explicitly:

@@ -13,7 +13,9 @@ import urllib.error
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--context", required=True, help="Explicit Docker context, e.g. orbstack or default (CI)")
-parser.add_argument("--tools-only", action="store_true", help="Focused native tool regression run; full CI uses the default")
+focus = parser.add_mutually_exclusive_group()
+focus.add_argument("--signing-demo", action="store_true", help="Run the first-signature lab with Postgres, test IdP and TSA")
+focus.add_argument("--tools-only", action="store_true", help="Focused native tool regression run; full CI uses the default")
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
 project = "brigalow-test-" + secrets.token_hex(6)
@@ -60,7 +62,8 @@ with tempfile.TemporaryDirectory(prefix="brigalow-test-") as directory:
     env["BRIGALOW_TEST_TLS_KEY_FILE"]=server_key
     env["BRIGALOW_TEST_DB_CA_FILE"] = ca_cert
     try:
-        run(compose + ["up", "-d", "--build", "--wait", "--wait-timeout", "120"])
+        services = ["postgres", "idp", "tsa"] if args.signing_demo else []
+        run(compose + ["up", "-d", "--build", "--wait", "--wait-timeout", "120", *services])
         address = run(compose + ["port", "postgres", "5432"], capture_output=True, text=True).stdout.strip()
         env["BRIGALOW_TEST_DB_PORT"] = address.rsplit(":", 1)[1]
         env["BRIGALOW_TEST_ADMIN_PASSWORD_FILE"] = str(Path(directory) / "postgres_password")
@@ -75,6 +78,15 @@ with tempfile.TemporaryDirectory(prefix="brigalow-test-") as directory:
         bootstrap(env, root)
         run(["cargo", "test", "--locked", "-p", "brigalow-store", "--features", "integration"])
         bootstrap(env, root, restricted=True)
+        if args.signing_demo:
+            case = "at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed"
+            result = run(["cargo", "test", "--locked", "-p", "brigalow-server", "--features",
+                          "integration", "--test", "identity", case, "--", "--exact"],
+                         stdout=subprocess.PIPE, text=True)
+            if "1 passed;" not in result.stdout:
+                raise RuntimeError("signing demo did not run the expected acceptance test")
+            print("Verified raw signature, detached CMS and timestamp against the generated lab CA.")
+            raise SystemExit(0)
         if not args.tools_only:
             run(["cargo", "test", "--locked", "--workspace", "--features", "integration"])
         run(compose + ["build", "tools"])
