@@ -44,6 +44,8 @@ pub enum Status {
 pub struct Approval {
     pub rule: Rule,
     pub requester: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential_owner: Option<String>,
     pub expires_at: i64,
     pub decisions: BTreeMap<String, Decision>,
 }
@@ -65,6 +67,7 @@ impl Approval {
         Ok(Self {
             rule,
             requester,
+            credential_owner: None,
             expires_at,
             decisions: BTreeMap::new(),
         })
@@ -87,16 +90,22 @@ impl Approval {
         }
         Status::Pending
     }
+    pub fn independent_of(&self, actor: &str) -> bool {
+        actor != self.requester
+            && self.credential_owner.as_deref() != Some(actor)
+            // Legacy API requests have no verified owner. Require reissuance and resubmission.
+            && (!self.requester.starts_with("api:") || self.credential_owner.is_some())
+    }
     pub fn may_decide(&self, p: &Principal, now: i64) -> bool {
         self.status(now) == Status::Pending
             && p.allows(Action::Approve)
-            && p.actor != self.requester
+            && self.independent_of(&p.actor)
             && self.rule.approvers.contains(&p.actor)
             && !self.decisions.contains_key(&p.actor)
     }
     pub fn decide(&mut self, p: &Principal, decision: Decision, now: i64) -> Result<Status, Error> {
         if !p.allows(Action::Approve)
-            || p.actor == self.requester
+            || !self.independent_of(&p.actor)
             || !self.rule.approvers.contains(&p.actor)
         {
             return Err(Error::Forbidden);
@@ -119,6 +128,7 @@ mod tests {
     fn p(actor: &str, roles: Vec<Role>) -> Principal {
         Principal {
             org_id: Uuid::nil(),
+            credential_owner: None,
             actor: actor.into(),
             roles,
             scope: None,
@@ -137,6 +147,24 @@ mod tests {
             100,
         )
         .unwrap()
+    }
+    #[test]
+    fn delegated_request_excludes_issuer_and_requires_known_ownership() {
+        let mut approval = approval();
+        approval.requester = "api:unit".into();
+        let owner = p("a", vec![Role::Approver]);
+        let other = p("b", vec![Role::Approver]);
+        assert!(!approval.may_decide(&other, 101));
+        approval.credential_owner = Some(owner.actor.clone());
+        assert!(!approval.may_decide(&owner, 101));
+        assert_eq!(
+            approval.decide(&owner, Decision::Approve, 101),
+            Err(Error::Forbidden)
+        );
+        assert_eq!(
+            approval.decide(&other, Decision::Approve, 101),
+            Ok(Status::Pending)
+        );
     }
     #[test]
     fn at_apr_01_02_03_quorum_deny_exclusions_expiry() {

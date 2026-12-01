@@ -275,6 +275,7 @@ impl Identity {
         let sub = claims["sub"].as_str().ok_or(AuthError)?;
         Ok(Principal {
             org_id: a.org_id,
+            credential_owner: None,
             actor: serde_json::to_string(&(&a.issuer, sub)).map_err(|_| AuthError)?,
             roles,
             scope,

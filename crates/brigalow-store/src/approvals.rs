@@ -172,7 +172,7 @@ impl Tenant {
         let now = Self::now(&mut tx).await?;
         let approval = request.approval.as_mut().ok_or(Error::Invalid)?;
         if !p.allows(brigalow_core::rbac::Action::Approve)
-            || p.actor == approval.requester
+            || !approval.independent_of(&p.actor)
             || !approval.rule.approvers.contains(&p.actor)
         {
             return Err(Error::Forbidden);

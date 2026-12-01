@@ -104,7 +104,12 @@ impl Tenant {
             timestamp: None,
             failure: None,
             approval: None,
-            principal: Some(p.clone()),
+            // Ownership is captured by the approval rule below. Keep the principal snapshot
+            // readable by existing signing clients with strict principal deserialization.
+            principal: Some(Principal {
+                credential_owner: None,
+                ..p.clone()
+            }),
             window: None,
             gate_results: vec![],
             attestation: None,
@@ -136,11 +141,16 @@ impl Tenant {
             let now = Self::now(&mut tx).await?;
             if request.failure.is_none() {
                 if let Some(rule) = &policy.approval {
-                    request.approval = Some(
+                    let mut approval =
                         brigalow_core::approvals::Approval::new(rule.clone(), p.actor.clone(), now)
-                            .map_err(|_| Error::Invalid)?,
-                    );
-                    request.state = RequestState::AwaitingApproval;
+                            .map_err(|_| Error::Invalid)?;
+                    approval.credential_owner.clone_from(&p.credential_owner);
+                    if p.actor.starts_with("api:") && p.credential_owner.is_none() {
+                        request.failure = Some("credential_reissuance_required".into());
+                    } else {
+                        request.approval = Some(approval);
+                        request.state = RequestState::AwaitingApproval;
+                    }
                 } else if !policy.gates.is_empty() {
                     request.state = RequestState::Gating;
                 } else if self.claim_window(&mut tx, &mut request, now).await? {

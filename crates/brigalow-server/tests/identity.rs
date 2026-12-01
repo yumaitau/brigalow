@@ -861,6 +861,7 @@ async fn at_ten_01_routes_at_web_01_csrf_xss_and_at_id_03_replay() {
     );
     let principal = brigalow_core::rbac::Principal {
         org_id: a,
+        credential_owner: None,
         actor: "test".into(),
         roles: vec![Role::Submitter],
         scope: Some(Scope {
@@ -895,6 +896,7 @@ async fn key_lifecycle_custody_tenancy_and_csrf() {
     let csrf = auth::random_secret();
     let p = Principal {
         org_id: org,
+        credential_owner: None,
         actor: "custodian".into(),
         roles: vec![Role::KeyCustodian],
         scope: None,
@@ -1151,6 +1153,7 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
     let csrf = auth::random_secret();
     let custodian = Principal {
         org_id: org,
+        credential_owner: None,
         actor: "signing-custodian".into(),
         roles: vec![Role::KeyCustodian],
         scope: None,
@@ -1789,6 +1792,7 @@ async fn role_session(f: &Fixture, actor: &str, roles: Vec<Role>) -> (String, St
     let org = f.orgs[0];
     let p = brigalow_core::rbac::Principal {
         org_id: org,
+        credential_owner: None,
         actor: actor.into(),
         roles,
         scope: None,
@@ -2312,6 +2316,44 @@ async fn at_apr_01_03_and_rel_01_02_individual_decisions_and_atomic_caps() {
     assert!(events
         .iter()
         .any(|e| e.action == "approval.decided" && e.details["decision"] == "deny"));
+    // The session and its issued bearer credential have different actors but one owner.
+    let issuer = role_session(&f, "alice", vec![Role::OrgAdmin, Role::Approver]).await;
+    let issued = json_as(
+        &f,
+        &format!("/v1/orgs/{org}/tokens"),
+        &issuer,
+        json!({"project":project,"policy":policy.id,"expires_at":auth::now()+120}),
+    )
+    .await;
+    assert_eq!(issued.0, 201);
+    let issued: Value = serde_json::from_str(&issued.2).unwrap();
+    let submission = input(policy.id);
+    let delegated = request(
+        &f,
+        "POST",
+        &submit,
+        None,
+        issued["token"].as_str(),
+        None,
+        submission,
+    )
+    .await;
+    assert_eq!(delegated.0, 202);
+    let delegated: SignRequest = serde_json::from_str(&delegated.2).unwrap();
+    let path = format!(
+        "/v1/orgs/{org}/requests/{}/decisions",
+        delegated.submission.request_id
+    );
+    assert_eq!(
+        json_as(&f, &path, &issuer, json!({"decision":"approve"}))
+            .await
+            .0,
+        403
+    );
+    assert_eq!(
+        json_as(&f, &path, &bob, json!({"decision":"deny"})).await.0,
+        200
+    );
     // Retain a real API-created pending request for the subsequent disposable restore drill.
     let mut restore_policy = policy_input;
     restore_policy["name"] = json!("restore-pending");

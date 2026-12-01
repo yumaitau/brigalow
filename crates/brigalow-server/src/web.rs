@@ -318,6 +318,7 @@ pub async fn issue_token(
     let secret = auth::random_secret();
     let principal = Principal {
         org_id: org,
+        credential_owner: None,
         actor: format!("api:{}", Uuid::new_v4()),
         roles: vec![brigalow_core::rbac::Role::Submitter],
         scope: Some(Scope {
