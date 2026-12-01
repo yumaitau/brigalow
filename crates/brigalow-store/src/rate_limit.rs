@@ -9,7 +9,14 @@ impl Tenant {
         limit: u32,
         seconds: u32,
     ) -> Result<bool, Error> {
-        self.take_budget_slot(credential, actor, limit, seconds, ("credential.rate_limited", "request-budget")).await
+        self.take_budget_slot(
+            credential,
+            actor,
+            limit,
+            seconds,
+            ("credential.rate_limited", "request-budget"),
+        )
+        .await
     }
 
     pub async fn take_denial_audit_slot(
@@ -20,9 +27,13 @@ impl Tenant {
         seconds: u32,
     ) -> Result<bool, Error> {
         self.take_budget_slot(
-            &format!("denied:{actor_hash}"), actor, limit, seconds,
+            &format!("denied:{actor_hash}"),
+            actor,
+            limit,
+            seconds,
             ("audit.claim_denials_suppressed", "denial-audit-budget"),
-        ).await
+        )
+        .await
     }
 
     async fn take_budget_slot(

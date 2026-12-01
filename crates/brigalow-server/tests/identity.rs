@@ -1813,7 +1813,8 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
     assert_eq!(
         audit
             .iter()
-            .filter(|e| e.action == "audit.claim_denials_suppressed" && e.subject == "denial-audit-budget")
+            .filter(|e| e.action == "audit.claim_denials_suppressed"
+                && e.subject == "denial-audit-budget")
             .count(),
         1
     );
