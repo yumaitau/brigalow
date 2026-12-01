@@ -1734,7 +1734,10 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
         .unwrap();
     f.router = application(AppState {
         workers: Default::default(),
-        rate_limit: Default::default(),
+        rate_limit: brigalow_server::rate_limit::RateLimit {
+            requests: 2,
+            period_seconds: 60,
+        },
         gates: Default::default(),
         notifications: Default::default(),
         store: f.store.clone(),
@@ -1787,22 +1790,32 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
         .unwrap();
     let mut bad = claims;
     bad["ref"] = json!("refs/heads/feature-x");
-    let bad = mint(&f, bad, false, "RS256").await;
-    assert_eq!(
-        request(
-            &f,
-            "POST",
-            &submit,
-            None,
-            Some(&bad),
-            None,
-            input(workload_policy.id)
-        )
-        .await
-        .0,
-        401
-    );
+    let mut denied_ids = Vec::new();
+    for _ in 0..4 {
+        let token = mint(&f, bad.clone(), false, "RS256").await;
+        let submission = input(workload_policy.id);
+        denied_ids.push(submission["request_id"].as_str().unwrap().to_owned());
+        assert_eq!(
+            request(&f, "POST", &submit, None, Some(&token), None, submission)
+                .await
+                .0,
+            401
+        );
+    }
     let audit = f.store.tenant(org).audit_page(0, 1000).await.unwrap();
+    let recorded: Vec<_> = audit
+        .iter()
+        .filter(|e| e.action == "request.rejected" && denied_ids.contains(&e.subject))
+        .map(|e| e.subject.clone())
+        .collect();
+    assert_eq!(recorded, denied_ids[..2]);
+    assert_eq!(
+        audit
+            .iter()
+            .filter(|e| e.action == "credential.rate_limited")
+            .count(),
+        1
+    );
     assert!(audit
         .iter()
         .any(|e| e.action == "request.rejected" && e.details["reason"] == "claim:ref"));
