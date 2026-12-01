@@ -128,7 +128,9 @@ impl Tenant {
         action: &str,
     ) -> Result<(), Error> {
         sqlx::query(
-            "UPDATE brigalow.sign_requests SET record=$3,state=$4 WHERE org_id=$1 AND id=$2",
+            "UPDATE brigalow.sign_requests SET record=$3,state=$4,dispatched=false,
+                dispatch_at=CASE WHEN $4 IN ('signing','gating') THEN clock_timestamp() END
+             WHERE org_id=$1 AND id=$2",
         )
         .bind(self.org_id)
         .bind(request.submission.request_id)

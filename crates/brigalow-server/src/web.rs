@@ -243,7 +243,11 @@ pub async fn object(
         }
     }
     if matches!(kind, RouteKind::Request) {
-        if let Some(request) = tenant.sign_request(id).await? {
+        if let Some((request, due)) = tenant.request_status(id).await? {
+            // Also recover queued work for a still-valid API credential after an authority change.
+            if due {
+                crate::signing::wake_due_job(&state, org, id);
+            }
             return Ok(Json(
                 serde_json::to_value(request)
                     .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?,

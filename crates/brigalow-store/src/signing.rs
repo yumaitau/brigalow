@@ -5,6 +5,62 @@ use brigalow_core::{
     rbac::Principal,
 };
 impl Tenant {
+    pub async fn due_signing_jobs(&self) -> Result<Vec<Uuid>, Error> {
+        let mut tx = self.begin().await?;
+        let ids = sqlx::query_scalar(
+            "SELECT id FROM brigalow.sign_requests WHERE org_id=$1
+            AND dispatch_at<=statement_timestamp() ORDER BY dispatch_at,id LIMIT 8",
+        )
+        .bind(self.org_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(ids)
+    }
+    /// Commit exclusive dispatch before external I/O. An expired dispatch is never replayed.
+    pub async fn claim_signing_job(&self, id: Uuid) -> Result<Option<SignRequest>, Error> {
+        let mut tx = self.begin().await?;
+        self.lock_audit(&mut tx).await?;
+        let job: Option<(Json<SignRequest>, bool)> = sqlx::query_as(
+            "SELECT record,dispatched FROM brigalow.sign_requests
+             WHERE org_id=$1 AND id=$2 AND dispatch_at<=clock_timestamp()
+             AND state IN ('gating','signing') FOR UPDATE",
+        )
+        .bind(self.org_id)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((Json(mut request), dispatched)) = job else {
+            tx.commit().await?;
+            return Ok(None);
+        };
+        if dispatched {
+            request.failure = Some(
+                if request.state == RequestState::Signing {
+                    "signing_outcome_unknown"
+                } else {
+                    "gate_interrupted"
+                }
+                .into(),
+            );
+            request.state = RequestState::Failed;
+            self.persist_request(&mut tx, &request, "system", "request.failed")
+                .await?;
+            tx.commit().await?;
+            return Ok(None);
+        }
+        sqlx::query(
+            "UPDATE brigalow.sign_requests SET dispatched=true,
+                     dispatch_at=clock_timestamp()+interval '10 minutes' WHERE org_id=$1 AND id=$2",
+        )
+        .bind(self.org_id)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Some(request))
+    }
+
     pub async fn policy(&self, id: Uuid) -> Result<Option<Policy>, Error> {
         let mut tx = self.begin().await?;
         let row: Option<Option<Json<Policy>>> =
@@ -201,7 +257,7 @@ impl Tenant {
                 }
             }
             request.policy = Some(policy);
-            sqlx::query("INSERT INTO brigalow.sign_requests (org_id,id,project_id,policy_id,record,state) VALUES ($1,$2,$3,$4,$5,$6)").bind(self.org_id).bind(request.submission.request_id).bind(project).bind(request.submission.policy).bind(Json(&request)).bind(request.state.as_str()).execute(&mut *tx).await?;
+            sqlx::query("INSERT INTO brigalow.sign_requests (org_id,id,project_id,policy_id,record,state,dispatch_at) VALUES ($1,$2,$3,$4,$5,$6,CASE WHEN $6 IN ('signing','gating') THEN clock_timestamp() END)").bind(self.org_id).bind(request.submission.request_id).bind(project).bind(request.submission.policy).bind(Json(&request)).bind(request.state.as_str()).execute(&mut *tx).await?;
         } else {
             request.failure = Some("unknown_policy_or_project".into());
         }
@@ -251,7 +307,7 @@ impl Tenant {
         } else {
             "failed"
         };
-        let changed=sqlx::query("UPDATE brigalow.sign_requests SET record=$3,state=$4 WHERE org_id=$1 AND id=$2 AND state='signing'").bind(self.org_id).bind(request.submission.request_id).bind(Json(request)).bind(state).execute(&mut *tx).await?.rows_affected();
+        let changed=sqlx::query("UPDATE brigalow.sign_requests SET record=$3,state=$4,dispatch_at=NULL,dispatched=false WHERE org_id=$1 AND id=$2 AND state='signing' AND dispatched").bind(self.org_id).bind(request.submission.request_id).bind(Json(request)).bind(state).execute(&mut *tx).await?.rows_affected();
         if changed != 1 {
             return Err(Error::Conflict);
         }

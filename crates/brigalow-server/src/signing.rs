@@ -199,34 +199,117 @@ pub async fn submit(
     }
     complete(&state, request).await
 }
+const MAX_WORKERS: u32 = 8;
+
+/// Bound concurrent external work independently of HTTP connection lifetimes.
+#[derive(Clone)]
+pub struct Workers(std::sync::Arc<tokio::sync::Semaphore>);
+impl Default for Workers {
+    fn default() -> Self {
+        Self(std::sync::Arc::new(tokio::sync::Semaphore::new(
+            MAX_WORKERS as usize,
+        )))
+    }
+}
+impl Workers {
+    pub async fn drain(&self) {
+        // Listener and queue scanner have stopped. Give active workers time to commit.
+        if tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            self.0.acquire_many(MAX_WORKERS),
+        )
+        .await
+        .is_err()
+        {
+            tracing::warn!("shutdown with signing work still dispatched");
+        }
+    }
+}
+fn dispatch(
+    state: &AppState,
+    org: Uuid,
+    id: Uuid,
+) -> Option<tokio::task::JoinHandle<Result<Option<SignRequest>>>> {
+    let permit = state.workers.0.clone().try_acquire_owned().ok()?;
+    let state = state.clone();
+    Some(tokio::spawn(async move {
+        let _permit = permit;
+        let result = run_job(&state, org, id).await;
+        if result.is_err() {
+            tracing::warn!(%org, %id, "signing work interrupted; consult durable dispatch state");
+        }
+        result
+    }))
+}
+pub fn wake_due_job(state: &AppState, org: Uuid, id: Uuid) {
+    drop(dispatch(state, org, id));
+}
+pub async fn recover_jobs(
+    state: &AppState,
+    org: Uuid,
+) -> std::result::Result<(), brigalow_store::Error> {
+    for id in state.store.tenant(org).due_signing_jobs().await? {
+        if dispatch(state, org, id).is_none() {
+            break;
+        }
+    }
+    Ok(())
+}
 pub async fn complete(
     state: &AppState,
-    mut request: SignRequest,
+    request: SignRequest,
 ) -> Result<(StatusCode, Json<SignRequest>)> {
-    let tenant = state.store.tenant(
-        request
-            .principal
+    let org = request
+        .principal
+        .as_ref()
+        .ok_or(WebError(StatusCode::INTERNAL_SERVER_ERROR))?
+        .org_id;
+    if let Some(task) = dispatch(state, org, request.submission.request_id) {
+        // A dropped JoinHandle detaches the worker. Preserve synchronous results on fast paths.
+        if let Ok(joined) = tokio::time::timeout(std::time::Duration::from_secs(2), task).await {
+            if let Some(done) =
+                joined.map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))??
+            {
+                return match done.state {
+                    RequestState::Failed => Err(WebError(StatusCode::BAD_GATEWAY)),
+                    RequestState::Rejected => Err(WebError(StatusCode::FORBIDDEN)),
+                    _ => Ok((StatusCode::CREATED, Json(done))),
+                };
+            }
+        }
+    }
+    Ok((StatusCode::ACCEPTED, Json(request)))
+}
+async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignRequest>> {
+    let tenant = state.store.tenant(org);
+    let mut request = loop {
+        let Some(request) = tenant.claim_signing_job(id).await? else {
+            return Ok(None);
+        };
+        if request.state == RequestState::Signing {
+            break request;
+        }
+        let name = request
+            .policy
             .as_ref()
-            .ok_or(WebError(StatusCode::INTERNAL_SERVER_ERROR))?
-            .org_id,
-    );
-    if request.state == RequestState::Gating {
-        let outcomes = state.gates.run(&request).await;
+            .and_then(|p| p.gates.get(request.gate_results.len()))
+            .ok_or(WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
+        let outcome = state.gates.check_gate(&request, org, name).await;
         let service = state
             .keys
             .as_ref()
             .ok_or(WebError(StatusCode::SERVICE_UNAVAILABLE))?;
-        request = tenant
+        let next = tenant
             .finish_gates(
-                request.submission.request_id,
-                outcomes,
+                id,
+                outcome,
                 state.mode == crate::config::Mode::Lab || service.backend.is_lab(),
             )
             .await?;
-        if request.state != RequestState::Signing {
-            return Err(WebError(StatusCode::FORBIDDEN));
+        if next.state == RequestState::Rejected {
+            return Ok(Some(next));
         }
-    }
+    };
     let result = produce(state, &request).await;
     match result {
         Ok((output, timestamp, attestation)) => {
@@ -241,10 +324,7 @@ pub async fn complete(
         }
     }
     tenant.finish_sign(&request).await?;
-    if request.state == RequestState::Failed {
-        return Err(WebError(StatusCode::BAD_GATEWAY));
-    }
-    Ok((StatusCode::CREATED, Json(request)))
+    Ok(Some(request))
 }
 type Produced = (Vec<u8>, Option<Vec<u8>>, Option<serde_json::Value>);
 async fn produce(
