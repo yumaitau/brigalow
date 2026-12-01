@@ -57,6 +57,9 @@ with tempfile.TemporaryDirectory(prefix="brigalow-test-") as directory:
     tsa_ext=Path(directory)/"tsa.ext"
     tsa_ext.write_text("authorityKeyIdentifier=keyid:always\nsubjectKeyIdentifier=hash\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=critical,timeStamping\n")
     openssl("x509","-req","-in",tsa_csr,"-CA",ca_cert,"-CAkey",ca_key,"-CAcreateserial","-out",tsa_cert,"-days","1","-extfile",str(tsa_ext))
+    # Validate generated chains before building containers, independent of host TLS defaults.
+    for certificate, purpose in [(server_cert, "sslserver"), (tsa_cert, "timestampsign")]:
+        openssl("verify", "-x509_strict", "-purpose", purpose, "-CAfile", ca_cert, certificate)
     for source, name in [(ca_cert,"ca.der"),(tsa_cert,"tsa.der")]:
         openssl("x509","-in",source,"-outform","DER","-out",str(Path(directory)/name))
     env["BRIGALOW_TEST_TLS_CERT_FILE"]=server_cert
