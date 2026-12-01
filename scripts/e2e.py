@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory(prefix="brigalow-test-") as directory:
         run(["cargo", "build", "--locked", "-p", "brig"])
         run(["cargo", "build", "--locked", "-p", "brigalow-server", "--bin", "brigalow-admin"])
         from production_test import bootstrap, qualify
-        bootstrap(env, root)
+        bootstrap_org = bootstrap(env, root)
         # The foundations test provisions the restricted runtime login in the fresh DB.
         store_tests = ["--test", "foundations"] if args.signing_demo else []
         run(["cargo", "test", "--locked", "-p", "brigalow-store", "--features", "integration", *store_tests])
@@ -99,7 +99,7 @@ with tempfile.TemporaryDirectory(prefix="brigalow-test-") as directory:
         run(["python3", "scripts/verify_release.py", str(release), "--public-key", str(release/"lab-public.pem")])
         if args.tools_only:
             raise SystemExit(0)
-        qualify(compose, env, root, directory)
+        qualify(compose, env, root, directory, bootstrap_org)
         # Independently invoke the public CLI on the database-backed export.
         export = Path(directory)/"audit.jsonl"
         verify = ["cargo", "run", "--locked", "--quiet", "-p", "brig", "--", "audit", "verify"]

@@ -28,6 +28,7 @@ def bootstrap(env, root, restricted=False):
         password = Path(child["BRIGALOW_DB_PASSWORD_FILE"]).read_bytes()
         assert password not in result.stdout + result.stderr, "operator credential disclosed"
     command("migrate", success=not restricted)
+    org = None
     if not restricted:
         command("migrate")
         org = str(uuid.uuid4())
@@ -36,8 +37,10 @@ def bootstrap(env, root, restricted=False):
         command("org-create", "--org", org, "--name", "conflicting name", success=False)
     print("AT-OPS-04: operator CLI restricted-role refusal" if restricted else "AT-OPS-04: fresh database migration and idempotent organisation bootstrap")
 
+    return org
 
-def qualify(compose, env, root, directory):
+
+def qualify(compose, env, root, directory, org):
     docker, project = compose[:3], compose[5]
     runtime, test_image = project+"-production:local", project+"-production-test:local"
     config_volume, tls_volume = project+"-prod-config", project+"-prod-tls"
@@ -63,7 +66,7 @@ hsm_module = "/usr/lib/softhsm/libsofthsm2.so"
 hsm_token = "production-test"
 hsm_pin_file = "/run/brigalow/hsm_pin"
 ''')
-    (app/"identity.json").write_text(json.dumps(dict(public_url="https://brigalow.test", ca_file="/run/brigalow/ca.crt", authorities=[dict(org_id=str(uuid.uuid4()),name="test",issuer="https://idp:8443",jwks_url="https://idp:8443/jwks",human=dict(client_id="valid",authorization_url="https://idp:8443/authorize",token_url="https://idp:8443/token",group_roles={"admins":"org_admin"}))])))
+    (app/"identity.json").write_text(json.dumps(dict(public_url="https://brigalow.test", ca_file="/run/brigalow/ca.crt", authorities=[dict(org_id=org,name="test",issuer="https://idp:8443",jwks_url="https://idp:8443/jwks",human=dict(client_id="valid",authorization_url="https://idp:8443/authorize",token_url="https://idp:8443/token",group_roles={"admins":"org_admin"}))])))
     for path in [*app.iterdir(), *tls.iterdir()]: path.chmod(0o600)
     def call(*args, **kwargs):
         return subprocess.run(docker+list(args), cwd=root, env=env, check=True, **kwargs)
@@ -115,8 +118,12 @@ hsm_pin_file = "/run/brigalow/hsm_pin"
                     assert response.headers["Strict-Transport-Security"] == "max-age=31536000"
                     assert response.headers["X-Content-Type-Options"] == "nosniff"
                 break
-            except (urllib.error.URLError, ConnectionError):
-                if time.monotonic() > deadline: raise AssertionError("production readiness failed; diagnostics withheld") from None
+            except (urllib.error.URLError, ConnectionError, TimeoutError) as error:
+                if time.monotonic() > deadline:
+                    # Report only a status or exception class, never response bodies/headers.
+                    cause = (f"HTTP {error.code}" if isinstance(error, urllib.error.HTTPError)
+                             else type(getattr(error, "reason", error)).__name__)
+                    raise AssertionError(f"production readiness failed ({cause})") from None
                 time.sleep(0.2)
         def request(path, data=None):
             req=urllib.request.Request("https://"+address+path,data=data,headers={"Authorization":"Bearer "+protected[2]})
