@@ -13,7 +13,9 @@ import urllib.error
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--context", required=True, help="Explicit Docker context, e.g. orbstack or default (CI)")
-parser.add_argument("--tools-only", action="store_true", help="Focused native tool regression run; full CI uses the default")
+focus = parser.add_mutually_exclusive_group()
+focus.add_argument("--signing-demo", action="store_true", help="Run the first-signature lab with Postgres, test IdP and TSA")
+focus.add_argument("--tools-only", action="store_true", help="Focused native tool regression run; full CI uses the default")
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
 project = "brigalow-test-" + secrets.token_hex(6)
@@ -43,24 +45,29 @@ with tempfile.TemporaryDirectory(prefix="brigalow-test-") as directory:
     csr, extensions = str(Path(directory)/"server.csr"), Path(directory)/"server.ext"
     openssl("req", "-x509", "-newkey", "rsa:3072", "-nodes", "-keyout", ca_key, "-out", ca_cert,
             "-days", "1", "-subj", "/CN=Brigalow ephemeral test CA",
-            "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign")
+            "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+            "-addext", "subjectKeyIdentifier=hash")
     openssl("req", "-new", "-newkey", "rsa:3072", "-nodes", "-keyout", server_key,
             "-out", csr, "-subj", "/CN=localhost")
-    extensions.write_text("basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1,DNS:localhost,DNS:postgres,DNS:idp,DNS:tsa\n")
+    extensions.write_text("authorityKeyIdentifier=keyid:always\nsubjectKeyIdentifier=hash\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1,DNS:localhost,DNS:postgres,DNS:idp,DNS:tsa\n")
     openssl("x509", "-req", "-in", csr, "-CA", ca_cert, "-CAkey", ca_key, "-CAcreateserial",
             "-out", server_cert, "-days", "1", "-extfile", str(extensions))
     tsa_key, tsa_csr, tsa_cert = [str(Path(directory)/name) for name in ("tsa.key","tsa.csr","tsa.pem")]
     openssl("req","-new","-newkey","ec","-pkeyopt","ec_paramgen_curve:P-256","-nodes","-keyout",tsa_key,"-out",tsa_csr,"-subj","/CN=Brigalow ephemeral TSA")
     tsa_ext=Path(directory)/"tsa.ext"
-    tsa_ext.write_text("basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=critical,timeStamping\n")
+    tsa_ext.write_text("authorityKeyIdentifier=keyid:always\nsubjectKeyIdentifier=hash\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=critical,timeStamping\n")
     openssl("x509","-req","-in",tsa_csr,"-CA",ca_cert,"-CAkey",ca_key,"-CAcreateserial","-out",tsa_cert,"-days","1","-extfile",str(tsa_ext))
+    # Validate generated chains before building containers, independent of host TLS defaults.
+    for certificate, purpose in [(server_cert, "sslserver"), (tsa_cert, "timestampsign")]:
+        openssl("verify", "-x509_strict", "-purpose", purpose, "-CAfile", ca_cert, certificate)
     for source, name in [(ca_cert,"ca.der"),(tsa_cert,"tsa.der")]:
         openssl("x509","-in",source,"-outform","DER","-out",str(Path(directory)/name))
     env["BRIGALOW_TEST_TLS_CERT_FILE"]=server_cert
     env["BRIGALOW_TEST_TLS_KEY_FILE"]=server_key
     env["BRIGALOW_TEST_DB_CA_FILE"] = ca_cert
     try:
-        run(compose + ["up", "-d", "--build", "--wait", "--wait-timeout", "120"])
+        services = ["postgres", "idp", "tsa"] if args.signing_demo else []
+        run(compose + ["up", "-d", "--build", "--wait", "--wait-timeout", "120", *services])
         address = run(compose + ["port", "postgres", "5432"], capture_output=True, text=True).stdout.strip()
         env["BRIGALOW_TEST_DB_PORT"] = address.rsplit(":", 1)[1]
         env["BRIGALOW_TEST_ADMIN_PASSWORD_FILE"] = str(Path(directory) / "postgres_password")
@@ -72,9 +79,20 @@ with tempfile.TemporaryDirectory(prefix="brigalow-test-") as directory:
         run(["cargo", "build", "--locked", "-p", "brig"])
         run(["cargo", "build", "--locked", "-p", "brigalow-server", "--bin", "brigalow-admin"])
         from production_test import bootstrap, qualify
-        bootstrap(env, root)
-        run(["cargo", "test", "--locked", "-p", "brigalow-store", "--features", "integration"])
+        bootstrap_org = bootstrap(env, root)
+        # The foundations test provisions the restricted runtime login in the fresh DB.
+        store_tests = ["--test", "foundations"] if args.signing_demo else []
+        run(["cargo", "test", "--locked", "-p", "brigalow-store", "--features", "integration", *store_tests])
         bootstrap(env, root, restricted=True)
+        if args.signing_demo:
+            case = "at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed"
+            result = run(["cargo", "test", "--locked", "-p", "brigalow-server", "--features",
+                          "integration", "--test", "identity", case, "--", "--exact"],
+                         stdout=subprocess.PIPE, text=True)
+            if "1 passed;" not in result.stdout:
+                raise RuntimeError("signing demo did not run the expected acceptance test")
+            print("Verified raw signature, detached CMS and timestamp against the generated lab CA.")
+            raise SystemExit(0)
         if not args.tools_only:
             run(["cargo", "test", "--locked", "--workspace", "--features", "integration"])
         run(compose + ["build", "tools"])
@@ -85,7 +103,7 @@ with tempfile.TemporaryDirectory(prefix="brigalow-test-") as directory:
         run(["python3", "scripts/verify_release.py", str(release), "--public-key", str(release/"lab-public.pem")])
         if args.tools_only:
             raise SystemExit(0)
-        qualify(compose, env, root, directory)
+        qualify(compose, env, root, directory, bootstrap_org)
         # Independently invoke the public CLI on the database-backed export.
         export = Path(directory)/"audit.jsonl"
         verify = ["cargo", "run", "--locked", "--quiet", "-p", "brig", "--", "audit", "verify"]

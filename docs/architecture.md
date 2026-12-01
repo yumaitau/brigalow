@@ -37,7 +37,7 @@ Status: Phase 0 foundations implemented: config, health endpoint, tenant store, 
 | `brig` | CLI client. |
 | `brigalow-pkcs11` | Client C ABI exposing one policy-bound RSA signing reference to native tools; no private material. |
 
-Phase 0 adds `brigalow-store`. Add `brigalow-crypto` when backend code first needs it. Key, policy and request tables currently contain tenant-linked metadata placeholders only; they confer no signing authority.
+The server coordinates database transactions and backend calls. The store persists each authorised signing intent before the worker dispatches it.
 
 ## Signing request lifecycle
 
@@ -60,8 +60,8 @@ submitted -> authorised -> (awaiting_approval) -> (gating) -> signing -> signed
 - Each entry: `seq`, `org_id`, `at`, `actor`, `action`, `subject`, `details` (JSON), `prev_hash`, `entry_hash = SHA-256(canonical(entry without entry_hash))`.
 - Encoding v1 uses RFC 8785 canonical JSON, lowercase hex SHA-256, Unix milliseconds, sequence numbers starting at 1 and an all-zero genesis hash. Each export contains one organisation. JSON numbers must be integers within ±(2^53−1); use strings for larger values.
 - Chain verification detects altered entries, reordering and interior deletion. Without an independently retained head or signed checkpoint it cannot detect suffix truncation or a fully rewritten chain.
-- Periodic checkpoint (planned): `{seq, entry_hash}` signed by a dedicated audit key held in a backend.
-- `brig audit verify <export.jsonl>` re-computes the chain and checks checkpoint signatures offline.
+- The operator runs `brigalow-audit checkpoint` to sign the tenant and exact chain head with a dedicated HSM audit key. Keep the checkpoint outside the signing host.
+- `brig audit verify <export.jsonl>` recomputes the chain offline. Supply `--checkpoint` and an independently pinned `--public-key` to verify its signed head.
 - The table is insert-only for the app's database role (no UPDATE or DELETE grants).
 
 ## Identity and tenancy

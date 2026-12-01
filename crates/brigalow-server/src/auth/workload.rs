@@ -22,27 +22,17 @@ impl Identity {
         token: &str,
         scope: &Scope,
     ) -> Option<(String, String)> {
-        for a in self
-            .config
-            .authorities
+        let (authority, claims) = self.workload_claims(org, token).await.ok()?;
+        let rule = authority
+            .workloads
             .iter()
-            .filter(|a| a.org_id == org && !a.workloads.is_empty())
-        {
-            let Ok((claims, _)) = self.verified(a, token, &format!("brigalow:{org}")).await else {
-                continue;
-            };
-            let rule = a
-                .workloads
-                .iter()
-                .find(|r| r.project == scope.project && r.policy == scope.policy)?;
-            let (name, _) = rule
-                .claims
-                .iter()
-                .find(|(k, v)| !claim_matches(claims.get(*k), v))?;
-            let p = Self::principal(a, &claims, vec![], None, false).ok()?;
-            return Some((p.actor, name.clone()));
-        }
-        None
+            .find(|r| r.project == scope.project && r.policy == scope.policy)?;
+        let (name, _) = rule
+            .claims
+            .iter()
+            .find(|(k, v)| !claim_matches(claims.get(*k), v))?;
+        let principal = Self::principal(authority, &claims, vec![], None, false).ok()?;
+        Some((principal.actor, name.clone()))
     }
     pub async fn workload(
         &self,
@@ -56,12 +46,11 @@ impl Identity {
         }
         Ok(principal)
     }
-    pub async fn verify_workload(
+    async fn workload_claims(
         &self,
         org: Uuid,
         token: &str,
-        scope: Option<&Scope>,
-    ) -> Result<Principal, AuthError> {
+    ) -> Result<(&Authority, serde_json::Value), AuthError> {
         if token.len() > 16384 {
             return Err(AuthError);
         }
@@ -77,7 +66,7 @@ impl Identity {
             .iter()
             .find(|a| a.org_id == org && a.issuer == issuer && !a.workloads.is_empty())
             .ok_or(AuthError)?;
-        let (claims, _) = self.verified(a, token, &format!("brigalow:{org}")).await?;
+        let claims = self.verified(a, token, &format!("brigalow:{org}")).await?;
         // CI identity must be short-lived; an exp-only, arbitrarily long token is insufficient.
         let issued = claims["iat"].as_i64().ok_or(AuthError)?;
         let expires = claims["exp"].as_i64().ok_or(AuthError)?;
@@ -85,6 +74,16 @@ impl Identity {
         if issued < 0 || issued > now() + 30 || !(1..=3600).contains(&lifetime) {
             return Err(AuthError);
         }
+        Ok((a, claims))
+    }
+
+    pub async fn verify_workload(
+        &self,
+        org: Uuid,
+        token: &str,
+        scope: Option<&Scope>,
+    ) -> Result<Principal, AuthError> {
+        let (a, claims) = self.workload_claims(org, token).await?;
         // Prefer the rule matching the target scope; fall back to any matching rule so
         // callers return a uniform 404 via permits_scope rather than leaking existence via 401.
         let rule = scope

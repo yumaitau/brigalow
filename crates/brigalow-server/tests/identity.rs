@@ -505,6 +505,7 @@ async fn at_id_02_workload_claims_and_at_id_03_expiry_rechecked() {
     for (field, value) in [
         ("iss", json!("https://unknown.invalid")),
         ("aud", json!("wrong")),
+        ("aud", json!([format!("brigalow:{org}"), "other-service"])),
         ("exp", json!(auth::now() - 1)),
         ("nbf", json!(auth::now() + 300)),
         ("repository", json!("other/app")),
@@ -520,6 +521,29 @@ async fn at_id_02_workload_claims_and_at_id_03_expiry_rechecked() {
             "accepted invalid {field}"
         );
     }
+    let mut single = claims.clone();
+    single["aud"] = json!([format!("brigalow:{org}")]);
+    let token = mint(&f, single, false, "RS256").await;
+    assert!(f.identity.workload(org, &token, &scope).await.is_ok());
+
+    let mut mismatched = claims.clone();
+    mismatched["repository"] = json!("other/app");
+    let token = mint(&f, mismatched.clone(), false, "RS256").await;
+    assert_eq!(
+        f.identity
+            .rejected_claim(org, &token, &scope)
+            .await
+            .unwrap()
+            .1,
+        "repository"
+    );
+    mismatched["iat"] = json!(0);
+    let token = mint(&f, mismatched, false, "RS256").await;
+    assert!(f
+        .identity
+        .rejected_claim(org, &token, &scope)
+        .await
+        .is_none());
     // Signed but malformed dates must fail closed in debug and release builds.
     let now = auth::now();
     for (issued, expires) in [
@@ -1710,7 +1734,10 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
         .unwrap();
     f.router = application(AppState {
         workers: Default::default(),
-        rate_limit: Default::default(),
+        rate_limit: brigalow_server::rate_limit::RateLimit {
+            requests: 2,
+            period_seconds: 60,
+        },
         gates: Default::default(),
         notifications: Default::default(),
         store: f.store.clone(),
@@ -1763,22 +1790,34 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
         .unwrap();
     let mut bad = claims;
     bad["ref"] = json!("refs/heads/feature-x");
-    let bad = mint(&f, bad, false, "RS256").await;
-    assert_eq!(
-        request(
-            &f,
-            "POST",
-            &submit,
-            None,
-            Some(&bad),
-            None,
-            input(workload_policy.id)
-        )
-        .await
-        .0,
-        401
-    );
+    let mut denied_ids = Vec::new();
+    for _ in 0..4 {
+        let token = mint(&f, bad.clone(), false, "RS256").await;
+        let submission = input(workload_policy.id);
+        denied_ids.push(submission["request_id"].as_str().unwrap().to_owned());
+        assert_eq!(
+            request(&f, "POST", &submit, None, Some(&token), None, submission)
+                .await
+                .0,
+            401
+        );
+    }
     let audit = f.store.tenant(org).audit_page(0, 1000).await.unwrap();
+    let recorded: Vec<_> = audit
+        .iter()
+        .filter(|e| e.action == "request.rejected" && denied_ids.contains(&e.subject))
+        .map(|e| e.subject.clone())
+        .collect();
+    assert_eq!(recorded, denied_ids[..2]);
+    assert!(!audit.iter().any(|e| e.action == "credential.rate_limited"));
+    assert_eq!(
+        audit
+            .iter()
+            .filter(|e| e.action == "audit.claim_denials_suppressed"
+                && e.subject == "denial-audit-budget")
+            .count(),
+        1
+    );
     assert!(audit
         .iter()
         .any(|e| e.action == "request.rejected" && e.details["reason"] == "claim:ref"));
@@ -3203,7 +3242,7 @@ async fn at_ops_02_per_credential_rate_limits_and_audit() {
     assert_eq!(
         entries
             .iter()
-            .filter(|e| e.action == "credential.rate_limited")
+            .filter(|e| e.action == "credential.rate_limited" && e.subject == "request-budget")
             .count(),
         1
     );

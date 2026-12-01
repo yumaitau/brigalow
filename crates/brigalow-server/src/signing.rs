@@ -115,6 +115,48 @@ pub async fn lookup_policy(
     }
     Ok(Json(policy))
 }
+async fn audit_claim_denial(
+    state: &AppState,
+    headers: &HeaderMap,
+    org: Uuid,
+    scope: &Scope,
+    request_id: Uuid,
+) -> Result<()> {
+    let token = headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .filter(|v| !v.starts_with("brg_"));
+    let (Some(identity), Some(token)) = (&state.identity, token) else {
+        return Ok(());
+    };
+    let Some((actor, claim)) = identity.rejected_claim(org, token, scope).await else {
+        return Ok(());
+    };
+    // A verified actor without an authorised scope shares one denial budget
+    // across token refreshes, requested policies and request IDs.
+    let tenant = state.store.tenant(org);
+    if tenant
+        .take_denial_audit_slot(
+            &crate::auth::hash(&actor),
+            &actor,
+            state.rate_limit.requests,
+            state.rate_limit.period_seconds,
+        )
+        .await?
+    {
+        tenant
+            .record(
+                &actor,
+                "request.rejected",
+                &request_id.to_string(),
+                serde_json::json!({"reason":format!("claim:{claim}")}),
+            )
+            .await?;
+    }
+    Ok(())
+}
+
 pub async fn submit(
     State(state): State<AppState>,
     Path((org, project)): Path<(Uuid, Uuid)>,
@@ -141,30 +183,11 @@ pub async fn submit(
     .await
     {
         Ok(p) => p,
-        Err(error) => {
-            if let (Some(identity), Some(token)) = (
-                &state.identity,
-                headers
-                    .get("authorization")
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|v| v.strip_prefix("Bearer ")),
-            ) {
-                if !token.starts_with("brg_") {
-                    if let Some((actor, claim)) = identity.rejected_claim(org, token, &scope).await
-                    {
-                        tenant
-                            .record(
-                                &actor,
-                                "request.rejected",
-                                &input.request_id.to_string(),
-                                serde_json::json!({"reason":format!("claim:{claim}")}),
-                            )
-                            .await?;
-                    }
-                }
-            }
+        Err(error) if error.0 == StatusCode::UNAUTHORIZED => {
+            audit_claim_denial(&state, &headers, org, &scope, input.request_id).await?;
             return Err(error);
         }
+        Err(error) => return Err(error),
     };
     if !p.allows(Action::Submit) {
         return Err(WebError(StatusCode::FORBIDDEN));

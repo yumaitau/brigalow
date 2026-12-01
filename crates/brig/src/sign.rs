@@ -1,4 +1,4 @@
-use brigalow_core::policy::{Format, Policy, RequestState, SignRequest, Submission};
+use brigalow_core::policy::{Format, Policy, RequestState, SignRequest, Submission, Timestamp};
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
 use std::{
@@ -40,6 +40,35 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<(), &'static str> {
     }
     Ok(())
 }
+fn check_policy(selector: &str, project: Uuid, policy: &Policy) -> Result<(), &'static str> {
+    let matches = match Uuid::parse_str(selector) {
+        Ok(id) => policy.id == id,
+        Err(_) => policy.name == selector,
+    };
+    if !matches || policy.project != project {
+        return Err("policy response does not match requested policy and project");
+    }
+    Ok(())
+}
+
+fn check_sidecars(
+    timestamp: Timestamp,
+    token: Option<&[u8]>,
+    attestation: bool,
+    has_envelope: bool,
+) -> Result<(), &'static str> {
+    match (token, timestamp) {
+        (None, Timestamp::Required) => return Err("required timestamp missing"),
+        (Some(_), Timestamp::Disabled) => return Err("unexpected timestamp"),
+        (Some([]), _) => return Err("empty timestamp"),
+        _ => {}
+    }
+    if attestation != has_envelope {
+        return Err("attestation response does not match policy");
+    }
+    Ok(())
+}
+
 pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
     let mut options = BTreeMap::new();
     let mut file = None;
@@ -116,19 +145,19 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
     let client = builder
         .build()
         .map_err(|_| "cannot initialise HTTP client")?;
-    let policy = required("--policy")?;
-    let url = if let Ok(id) = policy.parse::<Uuid>() {
+    let selector = required("--policy")?;
+    let url = if let Ok(id) = selector.parse::<Uuid>() {
         base.join(&format!("v1/orgs/{org}/policies/{id}"))
     } else {
-        if policy.is_empty()
-            || !policy
+        if selector.is_empty()
+            || !selector
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
         {
             return Err("invalid policy name");
         }
         base.join(&format!(
-            "v1/orgs/{org}/projects/{project}/policies/{policy}"
+            "v1/orgs/{org}/projects/{project}/policies/{selector}"
         ))
     }
     .map_err(|_| "invalid policy URL")?;
@@ -144,9 +173,7 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
         .await?,
     )
     .map_err(|_| "invalid policy response")?;
-    if policy.project != project {
-        return Err("policy does not belong to project");
-    }
+    check_policy(selector, project, &policy)?;
     let output = PathBuf::from(required("--output")?);
     if output.exists()
         || (policy.timestamp != brigalow_core::policy::Timestamp::Disabled
@@ -234,7 +261,16 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
     {
         return Err("signature response does not match request");
     }
-    let signature = result.output.ok_or("signature missing")?;
+    check_sidecars(
+        policy.timestamp,
+        result.timestamp.as_deref(),
+        policy.attestation,
+        result.attestation.is_some(),
+    )?;
+    let signature = result
+        .output
+        .filter(|s| !s.is_empty())
+        .ok_or("signature missing")?;
     let mut files = vec![];
     if let Some(token) = result.timestamp {
         files.push((PathBuf::from(format!("{}.tsr", output.display())), token));
@@ -261,4 +297,36 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
     }
     println!("Signed request {}", submission.request_id);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lookup_must_match_original_selector_and_project() {
+        let id = Uuid::new_v4();
+        let project = Uuid::new_v4();
+        let policy = serde_json::from_value(serde_json::json!({
+            "id": id, "project": project, "name": "test", "key": Uuid::new_v4(),
+            "purpose": "test", "claims": {}, "algorithms": ["p256"], "timestamp": "disabled"
+        }))
+        .unwrap();
+        assert!(check_policy("test", project, &policy).is_ok());
+        assert!(check_policy(&id.to_string(), project, &policy).is_ok());
+        assert!(check_policy("release", project, &policy).is_err());
+        assert!(check_policy(&Uuid::new_v4().to_string(), project, &policy).is_err());
+        assert!(check_policy("test", Uuid::new_v4(), &policy).is_err());
+    }
+
+    #[test]
+    fn require_policy_outputs_before_writing_files() {
+        assert!(check_sidecars(Timestamp::Required, None, false, false).is_err());
+        assert!(check_sidecars(Timestamp::Required, Some(&[]), false, false).is_err());
+        assert!(check_sidecars(Timestamp::Disabled, Some(&[1]), false, false).is_err());
+        assert!(check_sidecars(Timestamp::Optional, None, true, false).is_err());
+        assert!(check_sidecars(Timestamp::Optional, None, false, true).is_err());
+        assert!(check_sidecars(Timestamp::Optional, None, false, false).is_ok());
+        assert!(check_sidecars(Timestamp::Required, Some(&[1]), true, true).is_ok());
+    }
 }

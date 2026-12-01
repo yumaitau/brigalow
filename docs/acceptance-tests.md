@@ -120,6 +120,10 @@ AT-AUD-02 is covered by `crates/brig/tests/checkpoints.rs` (RSA/P-256/Ed25519, w
 
 AT-PUB-01 runs `tests/support/csc.rs` through the Linux tools acceptance suite. The real router/Postgres registers an operator-scoped remote reference, creates policy and signs a locally hashed artifact through generated-key CSC list/info/authorize/signHash endpoints. OpenSSL independently verifies output. Tests reject production mode, non-loopback origin, wrong certificate pin, foreign organisation/project references, policy denial, expired or denied authorisation, wrong/multiple signatures, redirects and oversized replies. Duplicate registration must not disable the original key. Failure outputs are absent in HTTP and persistence; disabled keys and policy denial cause no remote call. Captured public observations prove digest-only payloads. The runtime network blocks external egress; all credentials/keys are generated. Local and hosted gates are required before phase closure.
 
+## Client and identity boundary regressions
+
+AT-ID-02/03 covers a signed token with the tenant as its sole audience, including a single-element array, rejection of additional audiences, and attribution of a failed claim only within the verified workload lifetime. AT-SIGN-01/03 additionally exercises CLI selector and sidecar checks through `cargo test --locked -p brig --bin brig`. The local first-signature guide runs the HTTPS/OpenSSL signing acceptance case against disposable services. [Getting started](getting-started.md)
+
 ## Dependency remediation regressions
 
 AT-ID-01/02 additionally reject signed tokens with invalid nonce, issued-at/azp/multiple audiences, unsupported critical/type headers and incompatible/duplicate JWKS entries. Root and fuzz lockfiles pass `cargo audit --deny warnings` without exceptions in the dependency-audit workflow. All 35 acceptance IDs require local and hosted gates; image tests use only generated local test credentials, never vendor devices or production services.

@@ -144,7 +144,7 @@ impl Identity {
             .map_err(|_| AuthError)?;
         let response = Self::json_response(response).await?;
         let token = response["id_token"].as_str().ok_or(AuthError)?;
-        let (claims, _) = self.verified(a, token, &h.client_id).await?;
+        let claims = self.verified(a, token, &h.client_id).await?;
         validate_id_claims(&claims, &h.client_id, &p.nonce, now())?;
         let groups = claims["groups"].as_array().ok_or(AuthError)?;
         let mut roles = Vec::new();
@@ -174,18 +174,12 @@ fn validate_id_claims(
     now: i64,
 ) -> Result<(), AuthError> {
     use subtle::ConstantTimeEq;
-    let audience = match &claims["aud"] {
-        serde_json::Value::String(aud) => aud == client,
-        serde_json::Value::Array(aud) => aud.len() == 1 && aud[0].as_str() == Some(client),
-        _ => false,
-    };
     let nonce = claims["nonce"].as_str().ok_or(AuthError)?;
     let issued = claims["iat"].as_i64().ok_or(AuthError)?;
     let expires = claims["exp"].as_i64().ok_or(AuthError)?;
-    if !audience
-        || claims
-            .get("azp")
-            .is_some_and(|azp| azp.as_str() != Some(client))
+    if claims
+        .get("azp")
+        .is_some_and(|azp| azp.as_str() != Some(client))
         || issued < 0
         || issued > now + 30
         || issued >= expires
