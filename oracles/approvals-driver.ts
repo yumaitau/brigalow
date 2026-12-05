@@ -1,0 +1,201 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { dirname, resolve } from 'node:path'
+
+export type Role =
+  | 'org_admin'
+  | 'key_custodian'
+  | 'project_admin'
+  | 'approver'
+  | 'submitter'
+  | 'auditor'
+
+export type Decision = 'approve' | 'deny'
+export type Status = 'pending' | 'approved' | 'denied' | 'expired'
+export type ApprovalError = 'forbidden' | 'closed' | 'duplicate' | 'invalid'
+
+export interface RuleInput {
+  approvers: ReadonlyArray<string>
+  required: number
+  ttl_seconds: number
+}
+
+export interface PrincipalInput {
+  actor: string
+  roles: ReadonlyArray<Role>
+  human: boolean
+}
+
+export type SequenceStep =
+  | { kind: 'status'; now: string }
+  | { kind: 'independent_of'; actor: string }
+  | { kind: 'may_decide'; principal: PrincipalInput; now: string }
+  | { kind: 'decide'; principal: PrincipalInput; decision: Decision; now: string }
+  | { kind: 'set_credential_owner'; owner: string | null }
+  | { kind: 'round_trip' }
+
+export interface NewResponse {
+  panicked: boolean
+  rule_valid: boolean
+  outcome: 'ok' | 'err'
+  expires_at?: string
+  decisions_len?: number
+  status_at_creation?: Status
+  error?: ApprovalError
+}
+
+export type StepResult =
+  | { kind: 'status'; status: Status }
+  | { kind: 'independent_of'; independent: boolean }
+  | { kind: 'may_decide'; may_decide: boolean }
+  | {
+      kind: 'decide'
+      may_before: boolean
+      outcome: 'ok' | 'err'
+      status?: Status
+      error?: ApprovalError
+      status_after: Status
+      mutated: boolean
+      decisions: Record<string, Decision>
+    }
+  | { kind: 'set_credential_owner'; ok: boolean }
+  | { kind: 'round_trip'; ok: boolean; exact_json?: boolean }
+
+export interface RunSequenceResponse {
+  panicked: boolean
+  created: boolean
+  error?: ApprovalError
+  expires_at?: string
+  results?: ReadonlyArray<StepResult>
+}
+
+export interface DeserializeInspectResponse {
+  panicked: boolean
+  parsed: boolean
+  rule_valid?: boolean
+  rule_ttl_seconds?: number
+  status?: Status
+  principal_check?: {
+    independent: boolean
+    may_decide: boolean
+    decide: { outcome: 'ok'; status: Status } | { outcome: 'err'; error: ApprovalError }
+  } | null
+}
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const DEFAULT_BIN = resolve(
+  HERE,
+  'rust-driver/target/release/brigalow-approvals-driver',
+)
+
+interface Pending {
+  resolve: (value: unknown) => void
+  reject: (err: Error) => void
+}
+
+let child: ChildProcessWithoutNullStreams | null = null
+let buffer = ''
+const queue: Array<Pending> = []
+let exitHookInstalled = false
+
+export function closeDriver(): void {
+  if (child && child.exitCode === null && !child.killed) {
+    child.stdin.end()
+    child.kill()
+  }
+  child = null
+}
+
+function ensureChild(): ChildProcessWithoutNullStreams {
+  if (child && child.exitCode === null && !child.killed) return child
+  if (!exitHookInstalled) {
+    exitHookInstalled = true
+    process.on('exit', closeDriver)
+  }
+  const bin = process.env.BRIGALOW_DRIVER_BIN || DEFAULT_BIN
+  const proc = spawn(bin, [], { stdio: ['pipe', 'pipe', 'pipe'] })
+  proc.unref()
+  proc.stdin.unref()
+  proc.stdout.unref()
+  proc.stderr.unref()
+  buffer = ''
+  proc.stdout.setEncoding('utf8')
+  proc.stdout.on('data', (chunk: string) => {
+    buffer += chunk
+    let nl = buffer.indexOf('\n')
+    while (nl !== -1) {
+      const line = buffer.slice(0, nl)
+      buffer = buffer.slice(nl + 1)
+      const next = queue.shift()
+      if (next) {
+        try {
+          next.resolve(JSON.parse(line))
+        } catch (err) {
+          next.reject(err instanceof Error ? err : new Error(String(err)))
+        }
+      }
+      nl = buffer.indexOf('\n')
+    }
+  })
+  proc.on('exit', (code, signal) => {
+    child = null
+    while (queue.length > 0) {
+      const next = queue.shift()!
+      next.reject(
+        new Error(`Rust driver exited unexpectedly (code=${code}, signal=${signal})`),
+      )
+    }
+  })
+  proc.on('error', (err) => {
+    child = null
+    while (queue.length > 0) {
+      queue.shift()!.reject(err)
+    }
+  })
+  child = proc
+  return proc
+}
+
+function callDriver<T>(payload: unknown): Promise<T> {
+  const proc = ensureChild()
+  return new Promise<T>((resolvePromise, rejectPromise) => {
+    queue.push({
+      resolve: (v) => resolvePromise(v as T),
+      reject: rejectPromise,
+    })
+    proc.stdin.write(`${JSON.stringify(payload)}\n`)
+  })
+}
+
+export function callNew(
+  rule: RuleInput,
+  requester: string,
+  now: string,
+): Promise<NewResponse> {
+  return callDriver<NewResponse>({ op: 'new', rule, requester, now })
+}
+
+export function callRunSequence(input: {
+  rule: RuleInput
+  requester: string
+  credential_owner: string | null
+  created_at: string
+  steps: ReadonlyArray<SequenceStep>
+}): Promise<RunSequenceResponse> {
+  return callDriver<RunSequenceResponse>({ op: 'run_sequence', ...input })
+}
+
+export function callDeserializeInspect(input: {
+  raw_json: string
+  now: string
+  principal: PrincipalInput | null
+}): Promise<DeserializeInspectResponse> {
+  return callDriver<DeserializeInspectResponse>({
+    op: 'deserialize_inspect',
+    ...input,
+  })
+}
+
+export function callCoreDriver<T>(payload: Record<string, unknown>): Promise<T> {
+  return callDriver<T>(payload)
+}
