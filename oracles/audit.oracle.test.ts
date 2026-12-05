@@ -328,7 +328,7 @@ function resolveEntryNew(h: EntryNewHistory): EntryNewPlan {
 
 oracleProperty({
   id: 'audit-canonical-encoding-and-integers',
-  owns: ['approvals-driver.ts'],
+  owns: ['../crates/brigalow-core/src/audit.rs'],
   law: {
     statement:
       'For every seq, prev_hash, and Event, Entry::new and canonical_bytes succeed iff 1 <= seq <= 2^53-1, |at| <= 2^53-1, all numbers in details are exact integers in +-(2^53-1), and prev_hash is 64 lowercase hex characters; canonical_bytes uses RFC 8785 UTF-16 key order excluding entry_hash and entry_hash is its lowercase hex SHA-256.',
@@ -774,7 +774,7 @@ function modelVerifyPlan(plan: VerifierPlan) {
 
 oracleProperty({
   id: 'audit-chain-integrity-and-atomic-verifier',
-  owns: ['approvals-driver.ts'],
+  owns: ['../crates/brigalow-core/src/audit.rs'],
   law: {
     statement:
       'For every sequence of entries pushed to Verifier, push succeeds iff seq == count + 1, org_id matches the chain org, prev_hash matches GENESIS or previous entry_hash, and entry_hash matches the recomputed SHA-256; failed pushes leave Verifier unchanged and report seq == count + 1; finish succeeds iff count > 0.',
@@ -978,7 +978,7 @@ function resolveCheckpoint(h: CheckpointHistory): CheckpointPlan {
 
 oracleProperty({
   id: 'audit-checkpoint-validity-and-match',
-  owns: ['approvals-driver.ts'],
+  owns: ['../crates/brigalow-core/src/audit.rs'],
   law: {
     statement:
       'For every Checkpoint and Verifier state, Checkpoint::message succeeds with domain-separated RFC 8785 bytes iff version == 1, 1 <= seq <= 2^53-1, 0 <= at <= 2^53-1, non-nil org_id and key_id, and 64 lowercase hex entry_hash; Verifier::matches_checkpoint returns true iff the checkpoint is valid and matches (count, org_id, previous).',
@@ -1273,7 +1273,7 @@ const auditJsonHistoryArb: fc.Arbitrary<AuditJsonHistory> = fc.record({
 
 oracleProperty({
   id: 'audit-strict-json-and-totality',
-  owns: ['approvals-driver.ts'],
+  owns: ['../crates/brigalow-core/src/audit.rs'],
   law: {
     statement:
       'For every Entry, Event, Checkpoint, and SignedCheckpoint JSON payload, unknown fields are rejected by deserialization and valid payloads round-trip cleanly without panicking.',
@@ -1348,10 +1348,13 @@ oracleProperty({
   },
   check: (_h, observations, expected): Verdict => {
     const obs = observations.find((o) => o.checkpoint === 'json')?.value as
-      | { panicked?: boolean; parsed?: boolean; round_trip_ok?: boolean }
+      | { panicked?: boolean; parsed?: unknown; round_trip_ok?: boolean }
       | undefined
     if (!obs) return violation('json', 'missing observation', 'audit-strict-json')
     if (obs.panicked) return violation('json', 'Audit serde panicked', 'audit-strict-json')
+    if (typeof obs.parsed !== 'boolean') {
+      return violation('json', 'missing or non-boolean parsed field', 'audit-strict-json')
+    }
     const actual = obs.parsed
       ? { parsed: true as const, round_trip_ok: obs.round_trip_ok }
       : { parsed: false as const }

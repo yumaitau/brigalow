@@ -97,6 +97,19 @@ enum AuditStep {
 }
 
 #[derive(Deserialize)]
+struct WindowInput {
+    id: Uuid,
+    key: Uuid,
+    project: Uuid,
+    name: String,
+    starts_at: String,
+    ends_at: String,
+    cap: Option<u32>,
+    used: u32,
+    closed: bool,
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Request {
     // --- Approvals ---
@@ -119,6 +132,8 @@ enum Request {
         raw_json: String,
         now: String,
         principal: Option<PrincipalInput>,
+        #[serde(default)]
+        round_trip: bool,
     },
     // --- Audit ---
     AuditEntryNew {
@@ -167,7 +182,7 @@ enum Request {
         submission: Submission,
     },
     WindowOps {
-        window: ReleaseWindow,
+        window: WindowInput,
         now: String,
     },
     JsonStrict {
@@ -390,6 +405,7 @@ fn handle(req: Request) -> Value {
             raw_json,
             now,
             principal,
+            round_trip,
         } => {
             let now = parse_i64(&now);
             match serde_json::from_str::<Approval>(&raw_json) {
@@ -400,6 +416,15 @@ fn handle(req: Request) -> Value {
                 Ok(mut a) => {
                     let rule_valid = a.rule.valid();
                     let status = status_str(a.status(now));
+                    let (round_trip_ok, round_trip_status) = if round_trip {
+                        let re = serde_json::to_string(&a).unwrap();
+                        match serde_json::from_str::<Approval>(&re) {
+                            Ok(reloaded) => (Some(true), Some(status_str(reloaded.status(now)))),
+                            Err(_) => (Some(false), None),
+                        }
+                    } else {
+                        (None, None)
+                    };
                     let principal_check = principal.map(|pi| {
                         let p: Principal = pi.into();
                         let independent = a.independent_of(&p.actor);
@@ -420,6 +445,8 @@ fn handle(req: Request) -> Value {
                         "rule_valid": rule_valid,
                         "rule_ttl_seconds": a.rule.ttl_seconds,
                         "status": status,
+                        "round_trip_ok": round_trip_ok,
+                        "round_trip_status": round_trip_status,
                         "principal_check": principal_check,
                     })
                 }
@@ -614,6 +641,17 @@ fn handle(req: Request) -> Value {
         }),
         Request::WindowOps { window, now } => {
             let now = parse_i64(&now);
+            let window = ReleaseWindow {
+                id: window.id,
+                key: window.key,
+                project: window.project,
+                name: window.name,
+                starts_at: parse_i64(&window.starts_at),
+                ends_at: parse_i64(&window.ends_at),
+                cap: window.cap,
+                used: window.used,
+                closed: window.closed,
+            };
             json!({
                 "panicked": false,
                 "valid": window.valid(),

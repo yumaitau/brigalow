@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test:oracles": "vitest run --config vitest.oracle.config.ts"
+    "build:driver": "cargo build --manifest-path rust-driver/Cargo.toml --release",
+    "test:oracles": "sh -c '[ -n \"${BRIGALOW_DRIVER_BIN:-}\" ] || cargo build --manifest-path rust-driver/Cargo.toml --release' && vitest run --config vitest.oracle.config.ts --pool=forks --maxWorkers=1"
   },
   "devDependencies": {
     "@tanstack/oracles": "^0.0.1",

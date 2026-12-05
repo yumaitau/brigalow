@@ -301,7 +301,13 @@ function modelWindowAvailable(
 interface RbacHistory {
   mask: number
   human: boolean
-  scopeMode: 'none' | 'match_both' | 'wrong_project' | 'wrong_policy' | 'project_only'
+  scopeMode:
+    | 'none'
+    | 'match_both'
+    | 'wrong_project'
+    | 'wrong_policy'
+    | 'project_only'
+    | 'wrong_project_no_policy'
 }
 
 const rbacEnumerated: Array<RbacHistory> = []
@@ -313,6 +319,7 @@ for (let mask = 0; mask < 64; mask += 1) {
       'wrong_project',
       'wrong_policy',
       'project_only',
+      'wrong_project_no_policy',
     ]
     rbacEnumerated.push({
       mask,
@@ -322,9 +329,13 @@ for (let mask = 0; mask < 64; mask += 1) {
   }
 }
 
+const custodianSubmitterIndex = rbacEnumerated.findIndex(
+  (h) => h.mask === 18 && h.human,
+)
+
 oracleProperty({
   id: 'rbac-least-privilege-and-scope',
-  owns: ['approvals-driver.ts'],
+  owns: ['../crates/brigalow-core/src/rbac.rs'],
   law: {
     statement:
       'For every combination of the 6 roles, human flag, 7 actions, and project/policy scope, Principal::allows denies Submit and Approve whenever KeyCustodian is present, restricts all actions other than Read and Submit to humans, denies empty role sets, and permits_scope grants iff scope is None or matches project and optional policy.',
@@ -342,16 +353,20 @@ oracleProperty({
       h.scopeMode === 'none'
         ? null
         : { project: PROJ_A, policy: POL_A }
-    const targetProj = h.scopeMode === 'wrong_project' ? PROJ_B : PROJ_A
+    const targetProj =
+      h.scopeMode === 'wrong_project' || h.scopeMode === 'wrong_project_no_policy'
+        ? PROJ_B
+        : PROJ_A
     const targetPol =
-      h.scopeMode === 'project_only'
+      h.scopeMode === 'project_only' || h.scopeMode === 'wrong_project_no_policy'
         ? null
         : h.scopeMode === 'wrong_policy'
           ? POL_B
           : POL_A
+    const expectedScope = modelPermitsScope(scope, targetProj, targetPol)
     return {
       actions: Object.fromEntries(ALL_ACTIONS.map((a) => [a, modelAllows(roles, h.human, a)])),
-      permits_scope: modelPermitsScope(scope, targetProj, targetPol),
+      permits_scope: Object.fromEntries(ALL_ACTIONS.map((a) => [a, expectedScope])),
     }
   },
   reached: (h, _trace, expected) => {
@@ -361,21 +376,24 @@ oracleProperty({
       out.push('custodian_blocked')
     }
     if (!h.human && roles.includes('org_admin')) out.push('nonhuman_privileged_blocked')
-    if (!expected.permits_scope) out.push('scope_mismatch_blocked')
+    if (Object.values(expected.permits_scope).some((v) => !v)) out.push('scope_mismatch_blocked')
     return out
   },
   driver: async (h, observe) => {
     const roles = ALL_ROLES.filter((_, i) => (h.mask & (1 << i)) !== 0)
     const scope = h.scopeMode === 'none' ? null : { project: PROJ_A, policy: POL_A }
-    const targetProj = h.scopeMode === 'wrong_project' ? PROJ_B : PROJ_A
+    const targetProj =
+      h.scopeMode === 'wrong_project' || h.scopeMode === 'wrong_project_no_policy'
+        ? PROJ_B
+        : PROJ_A
     const targetPol =
-      h.scopeMode === 'project_only'
+      h.scopeMode === 'project_only' || h.scopeMode === 'wrong_project_no_policy'
         ? null
         : h.scopeMode === 'wrong_policy'
           ? POL_B
           : POL_A
     const actions: Record<string, boolean> = {}
-    let permitsScope = false
+    const permitsScope: Record<string, boolean> = {}
     for (const action of ALL_ACTIONS) {
       const resp = await callCoreDriver<{ panicked?: boolean; allows: boolean; permits_scope: boolean }>({
         op: 'rbac_eval',
@@ -385,7 +403,7 @@ oracleProperty({
         policy: targetPol,
       })
       actions[action] = resp.allows
-      permitsScope = resp.permits_scope
+      permitsScope[action] = resp.permits_scope
     }
     observe('rbac', { actions, permits_scope: permitsScope })
   },
@@ -398,7 +416,7 @@ oracleProperty({
     {
       name: 'custodian-allowed-submit-is-rejected',
       law: 'rbac-least-privilege',
-      history: { enumerated: 0 },
+      history: { enumerated: custodianSubmitterIndex },
       corrupt: (trace: ReadonlyArray<Observation>) =>
         trace.map((o) =>
           o.checkpoint === 'rbac'
@@ -443,7 +461,7 @@ const keyOpsHistoryArb: fc.Arbitrary<KeyOpsHistory> = fc.record({
 
 oracleProperty({
   id: 'keys-lifecycle-trust-and-binding',
-  owns: ['approvals-driver.ts'],
+  owns: ['../crates/brigalow-core/src/lib.rs', '../crates/brigalow-core/src/keys.rs'],
   law: {
     statement:
       'For every KeyRecord, policy Purpose, and lab flag, purpose_compatible holds iff key.purpose == policy_purpose != Attestation; binding_allowed requires Active, purpose_compatible, and for Release requires !lab, backend != "software", and Private/ExternalCa trust; KeyRecord::activate transitions only Generated/Certified (and for Release only Certified with backend != "software" and Private/ExternalCa trust) to Active; can_attest requires Attestation, matching project, !offline, and Active.',
@@ -844,7 +862,11 @@ function resolvePolicyAuth(h: PolicyAuthHistory) {
 
 oracleProperty({
   id: 'policy-submission-validation-and-authorise',
-  owns: ['approvals-driver.ts'],
+  owns: [
+    '../crates/brigalow-core/src/policy.rs',
+    '../crates/brigalow-core/src/keys.rs',
+    '../crates/brigalow-core/src/rbac.rs',
+  ],
   law: {
     statement:
       'For every Policy, KeyRecord, Principal, Submission, and lab flag, Policy::valid and Submission::valid enforce exact bounds, uniqueness, character sets, attestation key separation, and release claims; Policy::authorise returns errors in strict order role -> scope -> key_binding -> algorithm -> attestation_claims_required -> claim:<first sorted mismatch>, or Ok(()).',
@@ -1384,7 +1406,7 @@ function resolveWindow(h: WindowHistory) {
 
 oracleProperty({
   id: 'release-window-bounds-and-availability',
-  owns: ['approvals-driver.ts'],
+  owns: ['../crates/brigalow-core/src/windows.rs'],
   law: {
     statement:
       'For every ReleaseWindow and timestamp now, valid() holds iff name is 1..=200 Unicode scalar values, 0 <= starts_at < ends_at, ends_at - starts_at <= 604800, and cap != Some(0); available(now) holds iff !closed && valid() && starts_at <= now < ends_at && cap.is_none_or(|n| used < n).',
@@ -1482,6 +1504,19 @@ oracleProperty({
           nowPos: 'inside',
         }),
       },
+      {
+        name: 'near-max-i64-window-available-at-start',
+        enters: ['available_at_start'],
+        build: (): WindowHistory => ({
+          nameMode: 'valid',
+          startsAtMode: 'near_max',
+          durationMode: 'short',
+          cap: 5,
+          used: 0,
+          closed: false,
+          nowPos: 'at_start',
+        }),
+      },
     ],
   },
   resolve: resolveWindow,
@@ -1508,24 +1543,14 @@ oracleProperty({
     return out
   },
   driver: async (plan, observe) => {
-    // Only send safe JSON numbers for starts_at/ends_at when not near i64::MAX
-    const safeStarts = plan.window.starts_at > 9_007_199_254_740_000n ? 1_000_000 : Number(plan.window.starts_at)
-    const safeEnds =
-      plan.window.starts_at > 9_007_199_254_740_000n
-        ? 1_000_000 + Number(plan.window.ends_at - plan.window.starts_at)
-        : Number(plan.window.ends_at)
-    const safeNow =
-      plan.window.starts_at > 9_007_199_254_740_000n
-        ? 1_000_000 + Number(plan.now - plan.window.starts_at)
-        : Number(plan.now)
     const resp = await callCoreDriver<Record<string, unknown>>({
       op: 'window_ops',
       window: {
         ...plan.window,
-        starts_at: safeStarts,
-        ends_at: safeEnds,
+        starts_at: plan.window.starts_at.toString(),
+        ends_at: plan.window.ends_at.toString(),
       },
-      now: String(safeNow),
+      now: plan.now.toString(),
     })
     observe('window', resp)
   },
@@ -1595,7 +1620,12 @@ const coreJsonHistoryArb: fc.Arbitrary<CoreJsonHistory> = fc.record({
 
 oracleProperty({
   id: 'core-strict-json-and-totality',
-  owns: ['approvals-driver.ts'],
+  owns: [
+    '../crates/brigalow-core/src/keys.rs',
+    '../crates/brigalow-core/src/policy.rs',
+    '../crates/brigalow-core/src/rbac.rs',
+    '../crates/brigalow-core/src/windows.rs',
+  ],
   law: {
     statement:
       'For every Key, KeyRecord, Policy, Submission, SignRequest, Principal, Scope, and ReleaseWindow JSON payload, unknown fields are rejected by deserialization and valid payloads round-trip cleanly without panicking.',
@@ -1714,10 +1744,13 @@ oracleProperty({
   },
   check: (_h, observations, expected): Verdict => {
     const obs = observations.find((o) => o.checkpoint === 'core_json')?.value as
-      | { panicked?: boolean; parsed?: boolean; round_trip_ok?: boolean }
+      | { panicked?: boolean; parsed?: unknown; round_trip_ok?: boolean }
       | undefined
     if (!obs) return violation('core_json', 'missing observation', 'core-strict-json')
     if (obs.panicked) return violation('core_json', 'Core serde panicked', 'core-strict-json')
+    if (typeof obs.parsed !== 'boolean') {
+      return violation('core_json', 'missing or non-boolean parsed field', 'core-strict-json')
+    }
     const actual = obs.parsed
       ? { parsed: true as const, round_trip_ok: obs.round_trip_ok }
       : { parsed: false as const }

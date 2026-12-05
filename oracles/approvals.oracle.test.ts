@@ -196,7 +196,7 @@ function modelRunSequence(input: {
     return { created: false, results: [] }
   }
   let credentialOwner = input.credential_owner
-  const decisions: Record<string, Decision> = {}
+  const decisions: Record<string, Decision> = Object.create(null) as Record<string, Decision>
   const approverSet = new Set(input.rule.approvers)
   const results: Array<ModelStepExpectation> = []
 
@@ -237,7 +237,7 @@ function modelRunSequence(input: {
         modelAllowsApprove(step.principal) &&
         modelIndependentOf(input.requester, credentialOwner, step.principal.actor) &&
         approverSet.has(step.principal.actor) &&
-        !(step.principal.actor in decisions)
+        !Object.hasOwn(decisions, step.principal.actor)
       results.push({ kind: 'may_decide', may_decide: may })
     } else if (step.kind === 'decide') {
       const now = BigInt(step.now)
@@ -254,7 +254,7 @@ function modelRunSequence(input: {
         modelIndependentOf(input.requester, credentialOwner, step.principal.actor) &&
         approverSet.has(step.principal.actor)
       const mayBefore =
-        stBefore === 'pending' && eligible && !(step.principal.actor in decisions)
+        stBefore === 'pending' && eligible && !Object.hasOwn(decisions, step.principal.actor)
 
       if (!eligible) {
         results.push({
@@ -276,7 +276,7 @@ function modelRunSequence(input: {
           mutated: false,
           decisions: { ...decisions },
         })
-      } else if (step.principal.actor in decisions) {
+      } else if (Object.hasOwn(decisions, step.principal.actor)) {
         results.push({
           kind: 'decide',
           may_before: mayBefore,
@@ -417,7 +417,7 @@ function resolveCreation(h: CreationHistory): CreationPlan {
 
 oracleProperty({
   id: 'approvals-rule-and-creation',
-  owns: ['approvals-driver.ts'],
+  owns: ['../crates/brigalow-core/src/approvals.rs'],
   law: {
     statement:
       'For every Rule, requester, and timestamp now, Approval::new succeeds with expires_at == now + ttl_seconds and empty decisions iff 1 <= required <= approvers.len() <= 32, 1 <= ttl_seconds <= 604800, every approver is non-empty and <= 2048 UTF-8 bytes with no duplicates, and now + ttl_seconds fits in i64; otherwise it returns Err(Invalid).',
@@ -660,7 +660,7 @@ interface ApprovalSequenceHistory {
   actions: Array<SequenceAction>
 }
 
-const VALID_APPROVER_NAMES = ['alice', 'bob', 'carol', 'dave', 'eve'] as const
+const VALID_APPROVER_NAMES = ['alice', 'bob', 'carol', 'dave', 'eve', 'constructor'] as const
 
 const sequenceActionArb: fc.Arbitrary<SequenceAction> = fc.record({
   kind: fc.constantFrom(
@@ -672,7 +672,7 @@ const sequenceActionArb: fc.Arbitrary<SequenceAction> = fc.record({
     'independent_of',
     'round_trip',
   ),
-  actor: fc.constantFrom('alice', 'bob', 'carol', 'dave', 'eve', 'req', 'outsider', 'api:tok'),
+  actor: fc.constantFrom('alice', 'bob', 'carol', 'dave', 'eve', 'constructor', 'req', 'outsider', 'api:tok'),
   roles: roleSubsetArb,
   human: fc.boolean(),
   decision: decisionArb,
@@ -680,7 +680,7 @@ const sequenceActionArb: fc.Arbitrary<SequenceAction> = fc.record({
 })
 
 const validSequenceHistoryArb: fc.Arbitrary<ApprovalSequenceHistory> = fc.record({
-  approvers: fc.subarray([...VALID_APPROVER_NAMES], { minLength: 1, maxLength: 5 }),
+  approvers: fc.subarray([...VALID_APPROVER_NAMES], { minLength: 1, maxLength: 6 }),
   required: fc.integer({ min: 1, max: 5 }),
   ttlSeconds: fc.integer({ min: 1, max: 120 }),
   requester: fc.constantFrom('req', 'alice', 'api:tok'),
@@ -742,7 +742,7 @@ function resolveSequence(h: ApprovalSequenceHistory): ResolvedSequencePlan {
 
 oracleProperty({
   id: 'approvals-quorum-deny-expiry',
-  owns: ['approvals-driver.ts'],
+  owns: ['../crates/brigalow-core/src/approvals.rs'],
   law: {
     statement:
       'For every valid Approval and sequence of decisions with non-decreasing now, status(now) is Denied once any eligible approver denies, Approved once >= required distinct eligible approvers approve before expires_at, Expired when neither occurred and now >= expires_at, and Pending otherwise; Approved and Denied never revert after expires_at and reject further eligible decisions with Err(Closed).',
@@ -929,7 +929,7 @@ oracleProperty({
 
 oracleProperty({
   id: 'approvals-eligibility-and-api-ownership',
-  owns: ['approvals-driver.ts'],
+  owns: ['../crates/brigalow-core/src/approvals.rs'],
   law: {
     statement:
       'For every Approval, Principal, Decision, and now, a principal is eligible iff human == true, roles contains Approver without KeyCustodian, actor is in rule.approvers, actor != requester, credential_owner != Some(actor), and when requester starts with "api:" a non-empty credential_owner is present; ineligible principals always receive Err(Forbidden) even when closed or duplicated.',
@@ -1074,6 +1074,7 @@ oracleProperty({
     const expiresAt = BigInt(plan.created_at) + BigInt(plan.rule.ttl_seconds)
     let sawOwnerForbidden = false
     let sawOtherAllowed = false
+    const decided = new Set<string>()
     for (let i = 0; i < expected.results.length; i += 1) {
       const r = expected.results[i]!
       const s = plan.steps[i]!
@@ -1110,7 +1111,18 @@ oracleProperty({
           plan.credential_owner !== null &&
           plan.credential_owner.length > 0
         ) {
-          if (r.outcome === 'err' && r.error === 'forbidden' && s.principal.actor === plan.credential_owner) {
+          const wouldSucceedWithOtherOwner =
+            r.status_after === 'pending' &&
+            modelAllowsApprove(s.principal) &&
+            plan.rule.approvers.includes(s.principal.actor) &&
+            s.principal.actor !== plan.requester &&
+            !decided.has(s.principal.actor)
+          if (
+            r.outcome === 'err' &&
+            r.error === 'forbidden' &&
+            s.principal.actor === plan.credential_owner &&
+            wouldSucceedWithOtherOwner
+          ) {
             sawOwnerForbidden = true
           }
           if (r.outcome === 'ok' && s.principal.actor !== plan.credential_owner) {
@@ -1119,6 +1131,9 @@ oracleProperty({
         }
         if (r.outcome === 'err' && r.error === 'forbidden' && BigInt(s.now) >= expiresAt) {
           out.add('forbidden_beats_closed')
+        }
+        if (r.outcome === 'ok') {
+          decided.add(s.principal.actor)
         }
       }
     }
@@ -1192,7 +1207,7 @@ oracleProperty({
 
 oracleProperty({
   id: 'approvals-single-decision-and-equivalence',
-  owns: ['approvals-driver.ts'],
+  owns: ['../crates/brigalow-core/src/approvals.rs'],
   law: {
     statement:
       'For every Approval, Principal, Decision, and now, may_decide(p, now) is true iff decide(p, decision, now) returns Ok(_); an eligible approver deciding twice while Pending gets Err(Duplicate) (and Err(Closed) once closed); every Err(_) leaves recorded decisions unchanged.',
@@ -1224,19 +1239,39 @@ oracleProperty({
           ],
         }),
       },
+      {
+        name: 'constructor-actor-accepts-first-rejects-duplicate',
+        enters: ['duplicate_while_pending', 'atomic_error_no_mutation'],
+        build: (): ApprovalSequenceHistory => ({
+          approvers: ['bob', 'constructor'],
+          required: 2,
+          ttlSeconds: 60,
+          requester: 'req',
+          credentialOwner: null,
+          createdAt: 1000,
+          actions: [
+            { kind: 'decide', actor: 'constructor', roles: ['approver'], human: true, decision: 'approve', deltaSeconds: 1 },
+            { kind: 'decide', actor: 'constructor', roles: ['approver'], human: true, decision: 'approve', deltaSeconds: 1 },
+          ],
+        }),
+      },
     ],
   },
   resolve: resolveSequence,
   model: (plan) => modelRunSequence(plan),
-  reached: (_plan, _trace, expected) => {
+  reached: (plan, _trace, expected) => {
     const out = new Set<string>()
     const decided = new Set<string>()
-    for (const r of expected.results) {
-      if (r.kind === 'decide') {
+    for (let i = 0; i < expected.results.length; i += 1) {
+      const r = expected.results[i]!
+      const s = plan.steps[i]!
+      if (s.kind === 'decide' && r.kind === 'decide') {
         if (r.outcome === 'err') {
           if (r.mutated === false) out.add('atomic_error_no_mutation')
           if (r.error === 'duplicate') out.add('duplicate_while_pending')
-          if (r.error === 'closed' && decided.size > 0) out.add('closed_beats_duplicate')
+          if (r.error === 'closed' && decided.has(s.principal.actor)) {
+            out.add('closed_beats_duplicate')
+          }
         } else if (r.decisions) {
           for (const k of Object.keys(r.decisions)) decided.add(k)
         }
@@ -1356,10 +1391,11 @@ interface PersistedJsonPlan {
   decisions: Record<string, Decision>
   has_unknown_field: boolean
   omitted_ttl: boolean
+  round_trip_valid_first: boolean
 }
 
 function resolvePersisted(h: PersistedJsonHistory): PersistedJsonPlan {
-  const decisions: Record<string, Decision> = {}
+  const decisions: Record<string, Decision> = Object.create(null) as Record<string, Decision>
   if (h.injectedActor !== null) {
     decisions[h.injectedActor] = h.injectedDecision
   }
@@ -1377,7 +1413,7 @@ function resolvePersisted(h: PersistedJsonHistory): PersistedJsonPlan {
     rule: ruleObj,
     requester: h.requester,
     expires_at: h.expiresAt,
-    decisions,
+    decisions: { ...decisions },
   }
   if (h.credentialOwner !== null) {
     obj.credential_owner = h.credentialOwner
@@ -1396,12 +1432,13 @@ function resolvePersisted(h: PersistedJsonHistory): PersistedJsonPlan {
     decisions,
     has_unknown_field: h.hasUnknownField || h.hasUnknownRuleField,
     omitted_ttl: h.omitTtlSeconds,
+    round_trip_valid_first: h.roundTripValidFirst,
   }
 }
 
 oracleProperty({
   id: 'approvals-totality-and-persistence',
-  owns: ['approvals-driver.ts'],
+  owns: ['../crates/brigalow-core/src/approvals.rs'],
   law: {
     statement:
       'For every Approval JSON payload, unknown fields on Approval or Rule are rejected by deserialization and omitted ttl_seconds defaults to 86400; for parsed approvals, status(now) never panics, fails closed as Denied when rule.valid() is false, and counts only decisions from actors in rule.approvers who satisfy independent_of; round-tripping valid approvals through JSON preserves behavior.',
@@ -1562,18 +1599,22 @@ oracleProperty({
     if (plan.has_unknown_field) {
       return { parsed: false as const }
     }
+    const status = modelStatus(
+      plan.rule,
+      plan.requester,
+      plan.credential_owner,
+      plan.expires_at,
+      plan.decisions,
+      plan.now,
+    )
     return {
       parsed: true as const,
       rule_valid: modelRuleValid(plan.rule),
       rule_ttl_seconds: plan.rule.ttl_seconds,
-      status: modelStatus(
-        plan.rule,
-        plan.requester,
-        plan.credential_owner,
-        plan.expires_at,
-        plan.decisions,
-        plan.now,
-      ),
+      status,
+      ...(plan.round_trip_valid_first
+        ? { round_trip_ok: true, round_trip_status: status }
+        : {}),
     }
   },
   reached: (plan, _trace, expected) => {
@@ -1588,7 +1629,7 @@ oracleProperty({
     if (!expected.rule_valid) {
       out.push('invalid_rule_fails_closed')
     } else {
-      if (plan.requester in plan.decisions) out.push('requester_self_decision_ignored')
+      if (Object.hasOwn(plan.decisions, plan.requester)) out.push('requester_self_decision_ignored')
       if (Object.keys(plan.decisions).some((a) => !plan.rule.approvers.includes(a))) {
         out.push('outsider_decision_ignored')
       }
@@ -1601,27 +1642,36 @@ oracleProperty({
       raw_json: plan.raw_json,
       now: plan.now.toString(),
       principal: null,
+      round_trip: plan.round_trip_valid_first,
     })
     observe('persisted', resp)
   },
-  check: (_plan, observations, expected): Verdict => {
+  check: (plan, observations, expected): Verdict => {
     const obs = observations.find((o) => o.checkpoint === 'persisted')?.value as
       | {
           panicked?: boolean
-          parsed?: boolean
+          parsed?: unknown
           rule_valid?: boolean
           rule_ttl_seconds?: number
           status?: Status
+          round_trip_ok?: boolean
+          round_trip_status?: Status
         }
       | undefined
     if (!obs) return violation('persisted', 'missing persisted observation', 'totality-and-persistence')
     if (obs.panicked) return violation('persisted', 'Rust driver panicked', 'totality-and-persistence')
+    if (typeof obs.parsed !== 'boolean') {
+      return violation('persisted', 'missing or non-boolean parsed field', 'totality-and-persistence')
+    }
     const actual = obs.parsed
       ? {
           parsed: true as const,
           rule_valid: obs.rule_valid,
           rule_ttl_seconds: obs.rule_ttl_seconds,
           status: obs.status,
+          ...(plan.round_trip_valid_first
+            ? { round_trip_ok: obs.round_trip_ok, round_trip_status: obs.round_trip_status }
+            : {}),
         }
       : { parsed: false as const }
     return (

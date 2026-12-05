@@ -75,6 +75,8 @@ export interface DeserializeInspectResponse {
   rule_valid?: boolean
   rule_ttl_seconds?: number
   status?: Status
+  round_trip_ok?: boolean
+  round_trip_status?: Status
   principal_check?: {
     independent: boolean
     may_decide: boolean
@@ -93,21 +95,47 @@ interface Pending {
   reject: (err: Error) => void
 }
 
-let child: ChildProcessWithoutNullStreams | null = null
-let buffer = ''
-const queue: Array<Pending> = []
-let exitHookInstalled = false
-
-export function closeDriver(): void {
-  if (child && child.exitCode === null && !child.killed) {
-    child.stdin.end()
-    child.kill()
-  }
-  child = null
+interface DriverSession {
+  proc: ChildProcessWithoutNullStreams
+  buffer: string
+  queue: Array<Pending>
+  retired: boolean
 }
 
-function ensureChild(): ChildProcessWithoutNullStreams {
-  if (child && child.exitCode === null && !child.killed) return child
+let active: DriverSession | null = null
+let exitHookInstalled = false
+
+function retireSession(session: DriverSession, err: Error): void {
+  session.retired = true
+  if (active === session) {
+    active = null
+  }
+  while (session.queue.length > 0) {
+    session.queue.shift()!.reject(err)
+  }
+}
+
+export function closeDriver(): void {
+  const session = active
+  active = null
+  if (session) {
+    session.retired = true
+    if (session.proc.exitCode === null && !session.proc.killed) {
+      session.proc.stdin.end()
+      session.proc.kill()
+    }
+  }
+}
+
+function ensureSession(): DriverSession {
+  if (
+    active &&
+    !active.retired &&
+    active.proc.exitCode === null &&
+    !active.proc.killed
+  ) {
+    return active
+  }
   if (!exitHookInstalled) {
     exitHookInstalled = true
     process.on('exit', closeDriver)
@@ -118,15 +146,22 @@ function ensureChild(): ChildProcessWithoutNullStreams {
   proc.stdin.unref()
   proc.stdout.unref()
   proc.stderr.unref()
-  buffer = ''
+
+  const session: DriverSession = {
+    proc,
+    buffer: '',
+    queue: [],
+    retired: false,
+  }
+
   proc.stdout.setEncoding('utf8')
   proc.stdout.on('data', (chunk: string) => {
-    buffer += chunk
-    let nl = buffer.indexOf('\n')
+    session.buffer += chunk
+    let nl = session.buffer.indexOf('\n')
     while (nl !== -1) {
-      const line = buffer.slice(0, nl)
-      buffer = buffer.slice(nl + 1)
-      const next = queue.shift()
+      const line = session.buffer.slice(0, nl)
+      session.buffer = session.buffer.slice(nl + 1)
+      const next = session.queue.shift()
       if (next) {
         try {
           next.resolve(JSON.parse(line))
@@ -134,36 +169,50 @@ function ensureChild(): ChildProcessWithoutNullStreams {
           next.reject(err instanceof Error ? err : new Error(String(err)))
         }
       }
-      nl = buffer.indexOf('\n')
+      nl = session.buffer.indexOf('\n')
     }
   })
-  proc.on('exit', (code, signal) => {
-    child = null
-    while (queue.length > 0) {
-      const next = queue.shift()!
-      next.reject(
-        new Error(`Rust driver exited unexpectedly (code=${code}, signal=${signal})`),
-      )
-    }
+
+  proc.stdin.on('error', (err) => {
+    retireSession(
+      session,
+      err instanceof Error ? err : new Error(`Rust driver stdin error: ${String(err)}`),
+    )
   })
+
   proc.on('error', (err) => {
-    child = null
-    while (queue.length > 0) {
-      queue.shift()!.reject(err)
-    }
+    retireSession(
+      session,
+      err instanceof Error ? err : new Error(`Rust driver error: ${String(err)}`),
+    )
   })
-  child = proc
-  return proc
+
+  proc.on('close', (code, signal) => {
+    retireSession(
+      session,
+      new Error(`Rust driver exited unexpectedly (code=${code}, signal=${signal})`),
+    )
+  })
+
+  active = session
+  return session
 }
 
 function callDriver<T>(payload: unknown): Promise<T> {
-  const proc = ensureChild()
   return new Promise<T>((resolvePromise, rejectPromise) => {
-    queue.push({
+    let serialized: string
+    try {
+      serialized = `${JSON.stringify(payload)}\n`
+    } catch (err) {
+      rejectPromise(err instanceof Error ? err : new Error(String(err)))
+      return
+    }
+    const session = ensureSession()
+    session.queue.push({
       resolve: (v) => resolvePromise(v as T),
       reject: rejectPromise,
     })
-    proc.stdin.write(`${JSON.stringify(payload)}\n`)
+    session.proc.stdin.write(serialized)
   })
 }
 
@@ -189,6 +238,7 @@ export function callDeserializeInspect(input: {
   raw_json: string
   now: string
   principal: PrincipalInput | null
+  round_trip?: boolean
 }): Promise<DeserializeInspectResponse> {
   return callDriver<DeserializeInspectResponse>({
     op: 'deserialize_inspect',
