@@ -158,6 +158,7 @@ pub enum RequestState {
     Rejected,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SignRequest {
     pub submission: Submission,
     pub project: Uuid,
@@ -231,5 +232,29 @@ mod tests {
         assert!(!submission.valid());
         submission.metadata = BTreeMap::from([("k".into(), "v".into())]);
         assert!(submission.valid());
+
+        let request = SignRequest {
+            submission,
+            project: policy.project,
+            requester: "alice".into(),
+            verified_claims: BTreeMap::new(),
+            state: RequestState::Gating,
+            policy: None,
+            key: None,
+            output: None,
+            timestamp: None,
+            failure: None,
+            approval: None,
+            principal: None,
+            window: None,
+            gate_results: vec![],
+            attestation: None,
+        };
+        let mut value = serde_json::to_value(&request).unwrap();
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("unexpected".into(), serde_json::Value::Bool(true));
+        assert!(serde_json::from_value::<SignRequest>(value).is_err());
     }
 }

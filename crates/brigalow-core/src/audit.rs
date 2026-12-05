@@ -43,10 +43,7 @@ pub struct AuditError {
 
 fn exact_numbers(value: &Value) -> bool {
     match value {
-        Value::Number(n) => {
-            n.as_u64().is_some_and(|n| n <= MAX_INTEGER)
-                || n.as_i64().is_some_and(|n| n.unsigned_abs() <= MAX_INTEGER)
-        }
+        Value::Number(n) => n.as_i64().is_some_and(|n| n.unsigned_abs() <= MAX_INTEGER),
         Value::Array(values) => values.iter().all(exact_numbers),
         Value::Object(values) => values.values().all(exact_numbers),
         _ => true,
@@ -190,6 +187,37 @@ mod tests {
         assert!(Verifier::default().push(&wrong).is_err());
         assert!(Verifier::default().finish().is_err());
     }
+    #[test]
+    fn matches_checkpoint_requires_valid_checkpoint_fields() {
+        let mut ev = event(Value::Null);
+        ev.org_id = Uuid::new_v4();
+        let entry = Entry::new(1, GENESIS.into(), ev.clone()).unwrap();
+        let mut verifier = Verifier::default();
+        verifier.push(&entry).unwrap();
+
+        let valid = Checkpoint {
+            version: 1,
+            org_id: ev.org_id,
+            seq: 1,
+            entry_hash: entry.entry_hash,
+            at: 101,
+            key_id: Uuid::new_v4(),
+            algorithm: crate::keys::Algorithm::P256,
+        };
+        assert!(verifier.matches_checkpoint(&valid));
+        assert!(!verifier.matches_checkpoint(&Checkpoint {
+            version: 2,
+            ..valid.clone()
+        }));
+        assert!(!verifier.matches_checkpoint(&Checkpoint {
+            at: -1,
+            ..valid.clone()
+        }));
+        assert!(!verifier.matches_checkpoint(&Checkpoint {
+            key_id: Uuid::nil(),
+            ..valid
+        }));
+    }
 }
 
 /// Externally retain the latest checkpoint and independently pin its audit public key.
@@ -209,8 +237,7 @@ impl Checkpoint {
         if self.version != 1
             || self.seq == 0
             || self.seq > MAX_INTEGER
-            || self.at < 0
-            || self.at as u64 > MAX_INTEGER
+            || !(0..=MAX_INTEGER as i64).contains(&self.at)
             || self.org_id.is_nil()
             || self.key_id.is_nil()
             || self.entry_hash.len() != 64
@@ -242,7 +269,8 @@ pub struct SignedCheckpoint {
 }
 impl Verifier {
     pub fn matches_checkpoint(&self, checkpoint: &Checkpoint) -> bool {
-        self.count == checkpoint.seq
+        checkpoint.message().is_ok()
+            && self.count == checkpoint.seq
             && self.org_id == Some(checkpoint.org_id)
             && self.previous.as_ref() == Some(&checkpoint.entry_hash)
     }
