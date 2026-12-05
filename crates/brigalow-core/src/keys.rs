@@ -15,6 +15,7 @@ pub enum DigestAlgorithm {
     Sha256,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Key {
     pub id: Uuid,
     pub algorithm: Algorithm,
@@ -56,7 +57,9 @@ impl KeyRecord {
             return false;
         }
         if self.key.purpose == Purpose::Release
-            && !matches!(self.trust, TrustTier::Private | TrustTier::ExternalCa)
+            && (self.state != KeyState::Certified
+                || self.backend == "software"
+                || !matches!(self.trust, TrustTier::Private | TrustTier::ExternalCa))
         {
             return false;
         }
@@ -70,7 +73,9 @@ pub fn binding_allowed(key: &KeyRecord, purpose: Purpose, lab: bool) -> bool {
     key.state == KeyState::Active
         && crate::purpose_compatible(key.key.purpose, purpose)
         && (purpose == Purpose::Test
-            || (!lab && matches!(key.trust, TrustTier::Private | TrustTier::ExternalCa)))
+            || (!lab
+                && key.backend != "software"
+                && matches!(key.trust, TrustTier::Private | TrustTier::ExternalCa)))
 }
 
 #[cfg(test)]
@@ -102,7 +107,23 @@ mod tests {
         key.state = KeyState::Disabled;
         assert!(!binding_allowed(&key, Purpose::Release, false));
         key.state = KeyState::Generated;
-        key.trust = TrustTier::Untrusted;
+        key.trust = TrustTier::Private;
         assert!(!key.activate());
+        key.state = KeyState::Certified;
+        key.backend = "software".into();
+        assert!(!key.activate());
+        key.state = KeyState::Active;
+        assert!(!binding_allowed(&key, Purpose::Release, false));
+        key.backend = "hsm".into();
+        key.state = KeyState::Certified;
+        assert!(key.activate());
+        assert_eq!(key.state, KeyState::Active);
+
+        let mut value = serde_json::to_value(&key.key).unwrap();
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("unexpected".into(), serde_json::Value::Bool(true));
+        assert!(serde_json::from_value::<Key>(value).is_err());
     }
 }
