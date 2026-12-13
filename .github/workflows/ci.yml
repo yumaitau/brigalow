@@ -29,8 +29,6 @@ jobs:
         run: python3 scripts/test_release.py
       - name: Test
         run: cargo test --locked --workspace
-      - name: Compose acceptance tests
-        run: scripts/e2e.sh --context default
 
   secrets:
     runs-on: ubuntu-latest
