@@ -146,7 +146,9 @@ pub async fn security(request: Request, next: Next) -> Response {
     let h = response.headers_mut();
     h.insert("content-security-policy","default-src 'none'; connect-src 'self'; style-src 'self'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'".parse().unwrap());
     h.insert("x-content-type-options", "nosniff".parse().unwrap());
-    h.insert("referrer-policy", "no-referrer".parse().unwrap());
+    // Not "no-referrer": browsers then send "Origin: null" with our own forms, and check_origin
+    // refuses them. Other sites still learn nothing.
+    h.insert("referrer-policy", "same-origin".parse().unwrap());
     h.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     response
 }
