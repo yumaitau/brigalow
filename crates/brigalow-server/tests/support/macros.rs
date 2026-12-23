@@ -36,7 +36,7 @@ pub(crate) async fn office_files_need_a_person(
     let review = page(reviewer, path.clone()).await;
     for text in [
         "These macros need your decision",
-        "Nothing stood out. A reviewer still needs to read all of the code.",
+        "Somebody signed these macros before",
         "Enter your name",
         "Approve these macros",
     ] {
@@ -102,6 +102,10 @@ pub(crate) async fn office_files_need_a_person(
         file_types: Some(vec!["office".into()]),
         ..Default::default()
     };
+    tenant
+        .remember_person("macro-author", "Kim Tran", None, &[])
+        .await
+        .unwrap();
     tenant
         .set_access("someone-else", "macro-author", &access)
         .await
