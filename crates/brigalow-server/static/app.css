@@ -293,8 +293,18 @@ code {
   white-space: nowrap;
 }
 
-.topbar-role {
+.topbar-person {
+  display: grid;
+  justify-items: end;
   color: var(--ui-muted-foreground);
+  font-size: var(--text-label);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.topbar-person strong {
+  color: var(--ui-foreground);
+  font-size: var(--text-body);
 }
 
 /* Lab mode must be impossible to miss, including beside the approve button. */
@@ -587,10 +597,6 @@ a.tile:hover {
   padding-block: var(--space-1);
 }
 
-.keep {
-  white-space: nowrap;
-}
-
 /* Upload and source */
 .file {
   width: 100%;
@@ -690,7 +696,7 @@ a.tile:hover {
     height: 2.75rem;
   }
 
-  .topbar-role {
+  .topbar-person {
     display: none;
   }
 

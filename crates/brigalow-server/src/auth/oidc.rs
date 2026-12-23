@@ -112,7 +112,7 @@ impl Identity {
         state: &str,
         code: &str,
         browser: &str,
-    ) -> Result<(Principal, i64), AuthError> {
+    ) -> Result<SignedIn, AuthError> {
         use subtle::ConstantTimeEq;
         if state.len() > 256 || code.len() > 4096 || browser.len() > 256 {
             return Err(AuthError);
@@ -152,12 +152,7 @@ impl Identity {
     }
     /// Signs a person in with an access token that an approved tool, such as the Azure CLI,
     /// obtained for Brigalow. It grants exactly what browser sign-in would.
-    pub async fn cli(
-        &self,
-        org: Uuid,
-        provider: &str,
-        token: &str,
-    ) -> Result<(Principal, i64), AuthError> {
+    pub async fn cli(&self, org: Uuid, provider: &str, token: &str) -> Result<SignedIn, AuthError> {
         let a = self.authority(org, provider)?;
         let h = a.human.as_ref().ok_or(AuthError)?;
         let cli = h.cli.as_ref().ok_or(AuthError)?;
@@ -169,7 +164,7 @@ impl Identity {
         a: &Authority,
         h: &HumanConfig,
         claims: &serde_json::Value,
-    ) -> Result<(Principal, i64), AuthError> {
+    ) -> Result<SignedIn, AuthError> {
         let groups = claims["groups"].as_array().ok_or(AuthError)?;
         let mut roles = Vec::new();
         for group in groups {
@@ -182,10 +177,17 @@ impl Identity {
         if roles.is_empty() {
             return Err(AuthError);
         }
-        Ok((
-            Self::principal(a, claims, roles, None, Some(h))?,
-            claims["exp"].as_i64().ok_or(AuthError)?.min(now() + 3600),
-        ))
+        let text = |name: &str, max| {
+            claims[name]
+                .as_str()
+                .and_then(|v| crate::people::clean(v, max))
+        };
+        Ok(SignedIn {
+            principal: Self::principal(a, claims, roles, None, Some(h))?,
+            expires: claims["exp"].as_i64().ok_or(AuthError)?.min(now() + 3600),
+            name: text("name", 200),
+            login: text("preferred_username", 320).or_else(|| text("email", 320)),
+        })
     }
 }
 

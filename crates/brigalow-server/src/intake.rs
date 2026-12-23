@@ -1,6 +1,7 @@
 //! Opt-in script portal: upload, scan, detonate, decide, sign, download.
 //! The browser never supplies a digest here; Brigalow derives it from the scanned bytes.
 use crate::{
+    people::People,
     scanner::Scanner,
     web::{self, Result, WebError},
     AppState,
@@ -345,15 +346,19 @@ pub(crate) struct Row {
     pub status: Status,
 }
 impl Row {
-    fn new(listed: &Listed, viewer: &str) -> Self {
+    fn new(listed: &Listed, people: &People) -> Self {
         Self {
             id: listed.intake.id,
             name: listed.intake.name.clone(),
             when: when(listed.created_at),
-            who: who(&listed.intake.principal.actor, viewer),
+            who: people.short(&listed.intake.principal.actor),
             status: status(listed),
         }
     }
+}
+async fn people_in(state: &AppState, p: &Principal, listed: &[Listed]) -> Result<People> {
+    let actors = listed.iter().map(|l| l.intake.principal.actor.as_str());
+    Ok(People::load(&state.store.tenant(p.org_id), &p.actor, actors).await?)
 }
 /// Counts for the overview, over the same uploads the scripts page lists for this person.
 pub(crate) struct Summary {
@@ -371,6 +376,7 @@ pub(crate) async fn summary(state: &AppState, p: &Principal) -> Result<Summary> 
         .tenant(p.org_id)
         .intakes((!all).then_some(p.actor.as_str()))
         .await?;
+    let people = people_in(state, p, &listed[..listed.len().min(5)]).await?;
     let count = |f: fn(&Status) -> bool| listed.iter().filter(|l| f(&status(l))).count();
     Ok(Summary {
         total: listed.len(),
@@ -381,7 +387,7 @@ pub(crate) async fn summary(state: &AppState, p: &Principal) -> Result<Summary> 
         recent: listed
             .iter()
             .take(5)
-            .map(|l| Row::new(l, &p.actor))
+            .map(|l| Row::new(l, &people))
             .collect(),
     })
 }
@@ -419,20 +425,6 @@ pub(crate) fn when(at: i64) -> String {
         })
         .unwrap_or_default()
 }
-/// OIDC actors are stored as a JSON [issuer, subject] pair. Show just enough to tell people apart.
-pub(crate) fn who(actor: &str, viewer: &str) -> String {
-    if actor == viewer {
-        return "You".into();
-    }
-    let subject = serde_json::from_str::<(String, String)>(actor)
-        .map(|(_, s)| s)
-        .unwrap_or_else(|_| actor.into());
-    if subject.chars().count() > 12 {
-        format!("{}\u{2026}", subject.chars().take(12).collect::<String>())
-    } else {
-        subject
-    }
-}
 #[derive(Template)]
 #[template(path = "scripts.html")]
 pub(crate) struct ListTemplate {
@@ -465,12 +457,9 @@ async fn render_list(
         }
     }
     let all = sees_all(p);
-    let rows: Vec<Row> = tenant
-        .intakes((!all).then_some(p.actor.as_str()))
-        .await?
-        .iter()
-        .map(|l| Row::new(l, &p.actor))
-        .collect();
+    let listed = tenant.intakes((!all).then_some(p.actor.as_str())).await?;
+    let people = people_in(state, p, &listed).await?;
+    let rows: Vec<Row> = listed.iter().map(|l| Row::new(l, &people)).collect();
     Ok(Html(
         ListTemplate {
             shell: web::Shell::load(state, org, session, "scripts").await?,
@@ -693,7 +682,9 @@ async fn page(
         id,
         name: listed.intake.name.clone(),
         when: when(listed.created_at),
-        who: who(&listed.intake.principal.actor, &p.actor),
+        who: people_in(&state, p, std::slice::from_ref(&listed))
+            .await?
+            .full(&listed.intake.principal.actor),
         sha256: listed.intake.sha256.clone(),
         size: listed.intake.size,
         status: status(&listed),

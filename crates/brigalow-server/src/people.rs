@@ -1,0 +1,109 @@
+//! Turns stored actors into names people recognise. Display only: permissions and approval
+//! exclusions compare actors, because names can change and two people can share one.
+use brigalow_store::{people::Person, Error, Tenant};
+use std::collections::HashMap;
+
+/// Trims a name from the identity provider and drops characters that could disguise it.
+pub(crate) fn clean(value: &str, max: usize) -> Option<String> {
+    let visible: String = value
+        .chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+        })
+        .collect();
+    let joined = visible.split_whitespace().collect::<Vec<_>>().join(" ");
+    let short: String = joined.chars().take(max).collect();
+    (!short.is_empty()).then_some(short)
+}
+/// OIDC actors are stored as a JSON [issuer, subject] pair. Show just enough to tell people apart.
+fn short_id(actor: &str) -> String {
+    let subject = serde_json::from_str::<(String, String)>(actor)
+        .map(|(_, s)| s)
+        .unwrap_or_else(|_| actor.into());
+    if subject.chars().count() > 12 {
+        format!("{}\u{2026}", subject.chars().take(12).collect::<String>())
+    } else {
+        subject
+    }
+}
+pub(crate) struct People {
+    viewer: String,
+    known: HashMap<String, Person>,
+}
+impl People {
+    pub(crate) async fn load<'a>(
+        tenant: &Tenant,
+        viewer: &str,
+        actors: impl Iterator<Item = &'a str>,
+    ) -> Result<Self, Error> {
+        let mut wanted: Vec<String> = actors.map(String::from).collect();
+        wanted.sort_unstable();
+        wanted.dedup();
+        Ok(Self {
+            viewer: viewer.into(),
+            known: tenant.people(&wanted).await?,
+        })
+    }
+    /// For lists: the name, plus the login only where the name alone could mislead.
+    pub(crate) fn short(&self, actor: &str) -> String {
+        match self.known.get(actor) {
+            _ if actor == self.viewer => "You".into(),
+            Some(p) if !p.shared && !p.name.eq_ignore_ascii_case("you") => p.name.clone(),
+            _ => self.full(actor),
+        }
+    }
+    /// For evidence and decisions: the name and the login.
+    pub(crate) fn full(&self, actor: &str) -> String {
+        match self.known.get(actor) {
+            _ if actor == self.viewer => "You".into(),
+            Some(p) => format!(
+                "{} ({})",
+                p.name,
+                p.login.clone().unwrap_or_else(|| short_id(actor))
+            ),
+            None => short_id(actor),
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn person(name: &str, login: Option<&str>, shared: bool) -> Person {
+        Person {
+            name: name.into(),
+            login: login.map(Into::into),
+            shared,
+        }
+    }
+    #[test]
+    fn names_never_hide_who_someone_is() {
+        let people = People {
+            viewer: "me".into(),
+            known: HashMap::from([
+                ("me".into(), person("Alex Chen", Some("alex@x"), false)),
+                ("a".into(), person("Sam Lee", Some("sam@x"), false)),
+                ("b".into(), person("Kim Tran", Some("kim.t@x"), true)),
+                ("c".into(), person("You", None, false)),
+            ]),
+        };
+        assert_eq!(people.short("me"), "You");
+        assert_eq!(people.short("a"), "Sam Lee");
+        assert_eq!(people.full("a"), "Sam Lee (sam@x)");
+        assert_eq!(people.short("b"), "Kim Tran (kim.t@x)");
+        // Naming yourself "You" must not make your upload look like the reader's own.
+        assert_eq!(people.short("c"), "You (c)");
+        let unknown = r#"["https://idp.test","289ca2c4-aec1-4898-8069-c449d6797e03"]"#;
+        assert_eq!(people.short(unknown), "289ca2c4-aec\u{2026}");
+    }
+    #[test]
+    fn disguising_characters_are_removed() {
+        assert_eq!(
+            clean("  Sam\u{202e}\u{200b} \n Lee\0 ", 200).as_deref(),
+            Some("Sam Lee")
+        );
+        assert_eq!(clean("\u{200b} \t", 200), None);
+        assert_eq!(clean(&"a".repeat(300), 200).unwrap().len(), 200);
+    }
+}

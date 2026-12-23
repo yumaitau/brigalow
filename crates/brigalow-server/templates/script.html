@@ -4,7 +4,7 @@
 {% block content %}
 <p class="crumb"><a href="/orgs/{{ shell.org }}/scripts">Scripts</a></p>
 <div id="script" class="sections"{% if status.busy %} hx-get="/orgs/{{ shell.org }}/scripts/{{ id }}" hx-trigger="every 4s" hx-select="#script" hx-target="#script" hx-swap="outerMorph" hx-status:4xx="swap:none" hx-status:5xx="swap:none"{% endif %}>
-<header class="page-header"><div class="page-heading"><h1>{{ name }}</h1><p class="state"><span class="badge"{% if !status.tone.is_empty() %} data-tone="{{ status.tone }}"{% endif %}>{{ status.label }}</span></p><p>Uploaded {{ when }} by {% if who == "You" %}you{% else %}<span class="keep">{{ who }}</span>{% endif %}</p></div>
+<header class="page-header"><div class="page-heading"><h1>{{ name }}</h1><p class="state"><span class="badge"{% if !status.tone.is_empty() %} data-tone="{{ status.tone }}"{% endif %}>{{ status.label }}</span></p><p>Uploaded {{ when }} by {% if who == "You" %}you{% else %}{{ who }}{% endif %}</p></div>
 {% if can_download %}<a data-slot="button" data-variant="solid" href="/orgs/{{ shell.org }}/scripts/{{ id }}/download">Download signed script</a>{% endif %}
 {% if can_decide %}<a data-slot="button" href="#decide-heading">Go to your decision</a>{% endif %}</header>
 <section class="panel" aria-labelledby="result-heading"{% if !status.tone.is_empty() %} data-tone="{{ status.tone }}"{% endif %}{% if status.busy %} aria-busy="true"{% endif %}>

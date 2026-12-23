@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}Sign in · Brigalow{% endblock %}
+{% block content %}
+<section class="panel">
+<div class="panel-header"><h1>Sign in</h1><p>{% if options.is_empty() %}Use the sign-in link your administrator gave you.{% else %}Use your organisation account to check, approve and download signed scripts.{% endif %}</p></div>
+{% if !options.is_empty() %}<p class="panel-body actions">{% for (href, label) in options %}<a data-slot="button"{% if loop.first %} data-variant="solid"{% endif %} href="{{ href }}">{{ label }}</a>{% endfor %}</p>{% endif %}
+</section>
+{% endblock %}

@@ -6,7 +6,7 @@
 <header class="page-header"><div class="page-heading"><h1>{{ artifact }}</h1><p class="state"><span class="badge"{% if !tone.is_empty() %} data-tone="{{ tone }}"{% endif %}>{{ status }}</span></p><p>Signing request</p></div></header>
 <section class="panel" aria-labelledby="details-heading">
 <div class="panel-header"><h2 id="details-heading">Request</h2></div>
-<dl class="details"><dt>Request ID</dt><dd><code>{{ id }}</code></dd><dt>SHA-256 digest</dt><dd><code>{{ digest }}</code></dd><dt>Policy</dt><dd>{{ policy_name }}</dd><dt>Key</dt><dd><code>{{ key_id }}</code> · {{ algorithm }}</dd><dt>Trust</dt><dd>{{ trust }}<p class="hint">This records how your operator set up the key. Each computer still decides whether to trust the signature.</p></dd></dl>
+<dl class="details"><dt>Requested by</dt><dd>{{ requester }}</dd><dt>Request ID</dt><dd><code>{{ id }}</code></dd><dt>SHA-256 digest</dt><dd><code>{{ digest }}</code></dd><dt>Policy</dt><dd>{{ policy_name }}</dd><dt>Key</dt><dd><code>{{ key_id }}</code> · {{ algorithm }}</dd><dt>Trust</dt><dd>{{ trust }}<p class="hint">This records how your operator set up the key. Each computer still decides whether to trust the signature.</p></dd></dl>
 </section>
 <div class="columns">
 <section class="panel" aria-labelledby="claims-heading">

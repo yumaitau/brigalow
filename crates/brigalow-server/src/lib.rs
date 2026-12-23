@@ -5,6 +5,7 @@ pub mod gates;
 pub mod intake;
 pub mod keys;
 pub mod notifications;
+mod people;
 pub mod rate_limit;
 pub mod scanner;
 pub mod signing;
@@ -100,6 +101,8 @@ pub fn application(state: AppState) -> Router {
         );
     }
     router
+        .route("/", get(web::root))
+        .route("/orgs/{org}/sign-in", get(web::sign_in))
         .route("/static/htmx.js", get(approvals::htmx))
         .route("/static/ui-sdk.css", get(approvals::ui_css))
         .route("/static/app.css", get(approvals::app_css))

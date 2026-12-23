@@ -88,6 +88,8 @@ pub(crate) struct Shell {
     pub at: &'static str,
     pub org: Uuid,
     pub org_name: String,
+    /// The signed-in person's name, once their identity provider has sent one.
+    pub name: Option<String>,
     pub role: String,
     pub lab: bool,
     pub scripts: bool,
@@ -102,15 +104,16 @@ impl Shell {
         at: &'static str,
     ) -> Result<Self> {
         let scripts = crate::intake::enabled(state, org);
+        let (tenant, actor) = (state.store.tenant(org), &session.principal.actor);
         Ok(Self {
             at,
             org,
-            org_name: state
-                .store
-                .tenant(org)
-                .organisation_name()
+            org_name: tenant.organisation_name().await?.unwrap_or_default(),
+            name: tenant
+                .people(std::slice::from_ref(actor))
                 .await?
-                .unwrap_or_default(),
+                .remove(actor)
+                .map(|p| p.name),
             role: role_label(&session.principal.roles),
             lab: state.mode == crate::config::Mode::Lab,
             scripts,
@@ -148,8 +151,8 @@ fn error_page(status: StatusCode, path: &str) -> Option<Response> {
     let org = path.strip_prefix("/orgs/")?.split('/').next()?;
     let (heading, advice) = match status {
         StatusCode::UNAUTHORIZED => (
-            "You\u{2019}ve been signed out",
-            "Sign in again using the link your administrator gave you.",
+            "You\u{2019}re signed out",
+            "Sign in to continue.",
         ),
         StatusCode::FORBIDDEN => (
             "You can\u{2019}t do that",
@@ -181,8 +184,10 @@ fn error_page(status: StatusCode, path: &str) -> Option<Response> {
     let view = ErrorTemplate {
         heading,
         advice,
-        next: (status != StatusCode::UNAUTHORIZED && org.parse::<Uuid>().is_ok())
-            .then(|| (format!("/orgs/{org}"), "Back to Brigalow")),
+        next: org.parse::<Uuid>().ok().map(|org| match status {
+            StatusCode::UNAUTHORIZED => (format!("/orgs/{org}/sign-in"), "Sign in"),
+            _ => (format!("/orgs/{org}"), "Back to Brigalow"),
+        }),
     };
     Some((status, Html(view.render().ok()?)).into_response())
 }
@@ -505,6 +510,70 @@ pub async fn revoke_token(
     }
     Ok(StatusCode::NO_CONTENT)
 }
+#[derive(Template)]
+#[template(path = "signin.html")]
+pub(crate) struct SignInTemplate {
+    pub options: Vec<(String, String)>,
+}
+/// One button per sign-in service for this organisation, in configured order.
+fn sign_in_page(identity: &Identity, org: Option<Uuid>) -> Result<Html<String>> {
+    let providers: Vec<_> = identity
+        .config
+        .authorities
+        .iter()
+        .filter(|a| Some(a.org_id) == org && a.human.is_some())
+        .collect();
+    let options = providers
+        .iter()
+        .map(|a| {
+            (
+                format!("/auth/{}/{}/login", a.org_id, a.name),
+                if providers.len() == 1 {
+                    "Sign in".into()
+                } else {
+                    format!("Sign in with {}", a.name)
+                },
+            )
+        })
+        .collect();
+    SignInTemplate { options }
+        .render()
+        .map(Html)
+        .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))
+}
+/// The address people can remember. It never lists organisations: with more than one, visitors
+/// need the link for theirs.
+pub async fn root(State(state): State<AppState>, headers: HeaderMap) -> Result<Response> {
+    let identity = identity(&state)?;
+    let current = cookie(&headers, "__Host-brigalow")
+        .and_then(|v| v.split_once('.').and_then(|(org, _)| org.parse().ok()));
+    if let Some(org) = current {
+        if session(&state, &headers, org).await.is_ok() {
+            return Ok(Redirect::to(&format!("/orgs/{org}")).into_response());
+        }
+    }
+    let mut orgs = identity
+        .config
+        .authorities
+        .iter()
+        .filter(|a| a.human.is_some())
+        .map(|a| a.org_id);
+    let first = orgs.next();
+    let only = first.filter(|org| orgs.all(|other| other == *org));
+    Ok(sign_in_page(identity, only)?.into_response())
+}
+pub async fn sign_in(State(state): State<AppState>, Path(org): Path<Uuid>) -> Result<Html<String>> {
+    let identity = identity(&state)?;
+    if !identity
+        .config
+        .authorities
+        .iter()
+        .any(|a| a.org_id == org && a.human.is_some())
+    {
+        return Err(WebError(StatusCode::NOT_FOUND));
+    }
+    sign_in_page(identity, Some(org))
+}
 pub async fn login(
     State(state): State<AppState>,
     Path((org, provider)): Path<(Uuid, String)>,
@@ -562,25 +631,28 @@ pub async fn callback(
 async fn start_session(
     state: &AppState,
     org: Uuid,
-    principal: &Principal,
-    expires: i64,
+    person: &auth::SignedIn,
 ) -> Result<(header::HeaderValue, String)> {
     let token = auth::random_secret();
     let csrf = auth::random_secret();
-    state
-        .store
-        .tenant(org)
+    let (tenant, actor) = (state.store.tenant(org), &person.principal.actor);
+    tenant
         .issue_credential(
             &auth::hash(&token),
-            principal,
+            &person.principal,
             Some(&csrf),
-            expires,
-            &principal.actor,
+            person.expires,
+            actor,
         )
         .await?;
+    if let Some(name) = &person.name {
+        tenant
+            .remember_person(actor, name, person.login.as_deref())
+            .await?;
+    }
     let cookie = format!(
         "__Host-brigalow={org}.{token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age={}",
-        (expires - auth::now()).max(0)
+        (person.expires - auth::now()).max(0)
     )
     .parse()
     .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
@@ -598,10 +670,10 @@ pub async fn cli(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .ok_or(WebError(StatusCode::UNAUTHORIZED))?;
-    let (principal, expires) = identity(&state)?.cli(org, &provider, token).await?;
-    let (cookie, csrf) = start_session(&state, org, &principal, expires).await?;
+    let person = identity(&state)?.cli(org, &provider, token).await?;
+    let (cookie, csrf) = start_session(&state, org, &person).await?;
     let mut response = Json(serde_json::json!({
-        "csrf": csrf, "expires_at": expires, "actor": principal.actor, "roles": principal.roles
+        "csrf": csrf, "expires_at": person.expires, "actor": person.principal.actor, "roles": person.principal.roles
     }))
     .into_response();
     response.headers_mut().append(header::SET_COOKIE, cookie);
@@ -616,10 +688,10 @@ pub async fn complete(
     check_origin(&state, &headers)?;
     let browser =
         cookie(&headers, "__Host-brigalow-login").ok_or(WebError(StatusCode::UNAUTHORIZED))?;
-    let (principal, expires) = identity(&state)?
+    let person = identity(&state)?
         .complete(org, &provider, &query.state, &query.code, &browser)
         .await?;
-    let (cookie, _) = start_session(&state, org, &principal, expires).await?;
+    let (cookie, _) = start_session(&state, org, &person).await?;
     let mut response = Redirect::to(&format!("/orgs/{org}")).into_response();
     response.headers_mut().append(header::SET_COOKIE, cookie);
     response.headers_mut().append(

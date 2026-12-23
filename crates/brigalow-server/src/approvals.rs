@@ -1,4 +1,5 @@
 use crate::{
+    people::People,
     web::{self, Result, WebError},
     AppState,
 };
@@ -175,6 +176,7 @@ pub(crate) struct RequestTemplate<'a> {
     pub id: Uuid,
     pub is_script: bool,
     pub artifact: &'a str,
+    pub requester: String,
     pub digest: String,
     pub status: &'static str,
     pub tone: &'static str,
@@ -252,6 +254,17 @@ pub async fn page(
         ),
         None => ("Unavailable".into(), "Unavailable", "Untrusted"),
     };
+    let people = People::load(
+        &tenant,
+        &session.principal.actor,
+        request
+            .approval
+            .iter()
+            .flat_map(|a| a.decisions.keys())
+            .chain([&request.requester])
+            .map(String::as_str),
+    )
+    .await?;
     let (status, tone) = status(request.state);
     let view = RequestTemplate {
         shell: web::Shell::load(&state, org, &session, "requests").await?,
@@ -261,6 +274,7 @@ pub async fn page(
             .as_ref()
             .is_some_and(|p| p.purpose == brigalow_core::Purpose::Intake),
         artifact: &request.submission.artifact_name,
+        requester: people.full(&request.requester),
         digest: request
             .submission
             .digest
@@ -296,7 +310,7 @@ pub async fn page(
                     .iter()
                     .map(|(actor, d)| {
                         (
-                            crate::intake::who(actor, &session.principal.actor),
+                            people.full(actor),
                             if *d == Decision::Approve {
                                 "Approved"
                             } else {
@@ -352,16 +366,20 @@ pub(crate) struct Pending {
 }
 /// Requests waiting for a decision that this person may see, up to the store's limit of 100.
 pub(crate) async fn pending(state: &AppState, p: &Principal) -> Result<Vec<Pending>> {
-    Ok(state
-        .store
-        .tenant(p.org_id)
-        .pending_requests()
-        .await?
+    let tenant = state.store.tenant(p.org_id);
+    let mut waiting = tenant.pending_requests().await?;
+    waiting.retain(|r| p.permits_scope(r.project, Some(r.submission.policy)));
+    let people = People::load(
+        &tenant,
+        &p.actor,
+        waiting.iter().map(|r| r.requester.as_str()),
+    )
+    .await?;
+    Ok(waiting
         .into_iter()
-        .filter(|r| p.permits_scope(r.project, Some(r.submission.policy)))
         .map(|r| Pending {
             id: r.submission.request_id,
-            who: crate::intake::who(&r.requester, &p.actor),
+            who: people.short(&r.requester),
             policy: r.policy.map(|p| p.name).unwrap_or_default(),
             name: r.submission.artifact_name,
         })

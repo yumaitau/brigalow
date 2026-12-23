@@ -64,6 +64,13 @@ pub struct Authority {
     #[serde(default)]
     pub workloads: Vec<WorkloadRule>,
 }
+/// A verified person. The name and login are for display; `principal.actor` decides everything.
+pub struct SignedIn {
+    pub principal: Principal,
+    pub expires: i64,
+    pub name: Option<String>,
+    pub login: Option<String>,
+}
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IdentityConfig {

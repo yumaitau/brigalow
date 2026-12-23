@@ -14,6 +14,7 @@ mod checkpoints;
 pub mod identity;
 pub mod intake;
 pub mod keys;
+pub mod people;
 pub mod private_ca;
 mod rate_limit;
 pub mod signing;

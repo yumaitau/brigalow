@@ -19,7 +19,7 @@ p.add_argument("--allow", action="append", default=[], help="CIDR allowed to rea
 p.add_argument("--policies", default="scripts-auto,scripts-review", help="automatic and review policy names")
 p.add_argument("--tsa", help="folder with url, signer.pem and root.pem for an HTTPS RFC 3161 service")
 p.add_argument("--artifact-signing", help="JSON: url, root (PEM file) and profiles [{id, purpose, account, profile}]")
-p.add_argument("--stage", choices=["prepare", "database", "app"], required=True)
+p.add_argument("--stage", choices=["prepare", "database", "migrate", "app"], required=True)
 a = p.parse_args()
 here, work = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.work)
 assert work.stat().st_mode & 0o077 == 0, "--work must be private (0700)"
@@ -93,6 +93,10 @@ if a.stage == "prepare":
                         "-subj", "/O=Yuma IT/CN=Yuma IT Brigalow Test Root", "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0", "-addext", "keyUsage=critical,keyCertSign,cRLSign"],
                        check=True, capture_output=True)
     print("prepared")
+elif a.stage == "migrate":
+    # Upgrades: apply new migrations before deploying the image that needs them.
+    job("db-migrate", digest("brigalow"), ["brigalow-admin", "migrate"],
+        [{"name": "BRIGALOW_DB_HOST", "value": out["databaseHost"]}, {"name": "BRIGALOW_DB_USER", "value": "brigalow_owner"}, {"name": "BRIGALOW_BACKEND", "value": "disabled"}])
 elif a.stage == "database":
     db = [{"name": "BRIGALOW_DB_HOST", "value": out["databaseHost"]}, {"name": "BRIGALOW_DB_USER", "value": "brigalow_owner"}, {"name": "BRIGALOW_BACKEND", "value": "disabled"}]
     psql = lambda sql: ["sh", "-c", f'psql "host=$BRIGALOW_DB_HOST user=$BRIGALOW_DB_USER dbname=brigalow sslmode=require" -v ON_ERROR_STOP=1 -v app="$APP_PASSWORD" <<\'SQL\'\n{sql}\nSQL']

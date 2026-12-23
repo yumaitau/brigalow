@@ -3,7 +3,7 @@
 use crate::{
     approvals::{Pending, QueueTemplate, RequestTemplate},
     intake::{ListTemplate, PageTemplate, Reason, Row, Status, Summary},
-    web::{CompleteTemplate, ErrorTemplate, HomeTemplate, ProjectTemplate, Shell},
+    web::{CompleteTemplate, ErrorTemplate, HomeTemplate, ProjectTemplate, Shell, SignInTemplate},
 };
 use askama::Template;
 use uuid::Uuid;
@@ -11,16 +11,25 @@ use uuid::Uuid;
 const CSS: &str = include_str!("../static/app.css");
 const DIGEST: &str = "95193a6ecf24230e2cd96955f15a381c8a5b08e7a493b8480bfbec46da1bebd0";
 
+/// Alex reviews. Sam writes scripts. The guides in the README follow the same two people.
 fn shell(at: &'static str) -> Shell {
     Shell {
         at,
         org: Uuid::from_u128(1),
         org_name: "Department of Examples".into(),
+        name: Some("Alex Chen".into()),
         role: "Submitter, Approver".into(),
-        lab: at == "requests",
+        lab: false,
         scripts: true,
         can_upload: true,
         csrf: "token".into(),
+    }
+}
+fn developer() -> Shell {
+    Shell {
+        name: Some("Sam Riley".into()),
+        role: "Submitter".into(),
+        ..shell("scripts")
     }
 }
 fn status(label: &'static str, tone: &'static str) -> Status {
@@ -35,7 +44,7 @@ fn rows() -> Vec<Row> {
         ("Get-Licence-Report.ps1", "You", status("Checking", "")),
         (
             "Restart-PrintSpooler.ps1",
-            "289ca2c4-aec\u{2026}",
+            "Sam Riley",
             status("Needs review", "warn"),
         ),
         (
@@ -43,11 +52,7 @@ fn rows() -> Vec<Row> {
             "You",
             status("Signed", "ok"),
         ),
-        (
-            "Get-Update.ps1",
-            "289ca2c4-aec\u{2026}",
-            status("Blocked", "bad"),
-        ),
+        ("Get-Update.ps1", "Sam Riley", status("Blocked", "bad")),
         (
             "Get-DiskSpace.psm1",
             "You",
@@ -66,12 +71,18 @@ fn rows() -> Vec<Row> {
     .collect()
 }
 fn script(state: Status, headline: &'static str, advice: &'static str) -> PageTemplate {
+    let reviewing = state.tone == "warn";
     PageTemplate {
-        shell: shell("scripts"),
+        shell: if reviewing { shell("scripts") } else { developer() },
         id: Uuid::from_u128(11),
         name: "Restart-PrintSpooler.ps1".into(),
         when: "22 Dec 2026, 21:15 UTC".into(),
-        who: "289ca2c4-aec\u{2026}".into(),
+        who: if reviewing {
+            "Sam Riley (sam.riley@example.gov.au)"
+        } else {
+            "You"
+        }
+        .into(),
         sha256: DIGEST.into(),
         size: 412,
         status: state,
@@ -113,9 +124,9 @@ fn script(state: Status, headline: &'static str, advice: &'static str) -> PageTe
 fn pages() -> Vec<(&'static str, String)> {
     let id = Uuid::from_u128(11);
     let empty = |rows| ListTemplate {
-        shell: shell("scripts"),
+        shell: developer(),
         can_upload: true,
-        all: true,
+        all: false,
         projects: vec![(id, "Internal scripts".into())],
         busy: false,
         rows,
@@ -123,11 +134,15 @@ fn pages() -> Vec<(&'static str, String)> {
         accepted: 0,
         max_files: 20,
     };
-    let request = |is_script| RequestTemplate {
-        shell: shell("requests"),
+    let request = |is_script: bool| RequestTemplate {
+        shell: Shell {
+            lab: !is_script,
+            ..shell("requests")
+        },
         id,
         is_script,
         artifact: "Restart-PrintSpooler.ps1",
+        requester: "Sam Riley (sam.riley@example.gov.au)".into(),
         digest: DIGEST.into(),
         status: "Needs review",
         tone: "warn",
@@ -143,7 +158,7 @@ fn pages() -> Vec<(&'static str, String)> {
             ("sub", "289ca2c4-aec1-4898-8069-c449d6797e03"),
         ],
         metadata: vec![("file_sha256", DIGEST), ("scan_result", "medium")],
-        decisions: vec![("51d0e7b2-9c3\u{2026}".into(), "Approved")],
+        decisions: vec![("Jo Nguyen (jo.nguyen@example.gov.au)".into(), "Approved")],
         approval_summary:
             "Needs 2 of 3 named reviewers. One denial stops it. Closes 29 Dec 2026, 23:19 UTC."
                 .into(),
@@ -233,7 +248,7 @@ fn pages() -> Vec<(&'static str, String)> {
                 QueueTemplate {
                     shell: shell("requests"),
                     requests: vec![
-                        Pending { id, name: "Restart-PrintSpooler.ps1".into(), who: "289ca2c4-aec\u{2026}".into(), policy: "scripts-review".into() },
+                        Pending { id, name: "Restart-PrintSpooler.ps1".into(), who: "Sam Riley".into(), policy: "scripts-review".into() },
                         Pending { id: Uuid::from_u128(12), name: "brigalow-agent-2.4.1-x64-installer.msi".into(), who: "You".into(), policy: "release-windows".into() },
                     ],
                 }
@@ -252,6 +267,14 @@ fn pages() -> Vec<(&'static str, String)> {
         ),
         (
             "sign-in",
+            render(SignInTemplate { options: vec![("/auth/x/entra/login".into(), "Sign in".into())] }.render()),
+        ),
+        (
+            "sign-in-elsewhere",
+            render(SignInTemplate { options: vec![] }.render()),
+        ),
+        (
+            "sign-in-complete",
             render(CompleteTemplate { org: id, provider: "entra", state: "s", code: "c" }.render()),
         ),
         (
@@ -275,7 +298,7 @@ fn every_page_uses_one_frame_and_no_inline_styles() {
         }
         assert_eq!(html.matches("<h1>").count(), 1, "{name}: one page title");
         assert!(!html.contains(" style="), "{name}: blocked by our own CSP");
-        let signed_in = !matches!(name, "sign-in" | "error");
+        let signed_in = !name.starts_with("sign-in") && name != "error";
         assert_eq!(html.contains("aria-label=\"Primary\""), signed_in, "{name}");
         assert_eq!(html.contains(">Sign out<"), signed_in, "{name}");
         // At most one solid button competes for attention.
