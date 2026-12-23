@@ -93,6 +93,10 @@ html {
   scroll-padding-top: var(--space-12);
 }
 
+html:has(.decide) {
+  scroll-padding-bottom: 8rem;
+}
+
 html,
 body {
   overflow-x: clip;
@@ -257,6 +261,24 @@ code {
 .nav a[aria-current="page"] {
   background: var(--rail-active);
   color: var(--rail-strong);
+}
+
+.count {
+  margin-inline-start: auto;
+  padding-inline: var(--space-2);
+  border-radius: var(--ui-radius);
+  background: var(--rail-focus);
+  color: var(--rail);
+  font-size: var(--text-label);
+  font-weight: var(--weight-semibold);
+}
+
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 .sidebar :focus-visible {
@@ -449,6 +471,25 @@ code {
   color: var(--ui-muted-foreground);
 }
 
+/* Stays on screen while the evidence scrolls past, and rests below it at the end. */
+.decide {
+  position: sticky;
+  z-index: 1;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-6);
+  padding: var(--space-4) var(--space-5);
+  border-color: var(--ui-input);
+  box-shadow: var(--ui-shadow);
+}
+
+.decide p {
+  color: var(--ui-muted-foreground);
+}
+
 /* Summary */
 .tiles {
   display: grid;
@@ -458,6 +499,7 @@ code {
 
 .tile {
   display: grid;
+  align-content: start;
   gap: var(--space-1);
   padding: var(--space-4) var(--space-5);
   border: 1px solid var(--ui-border);
@@ -540,6 +582,15 @@ a.tile:hover {
 
 .table[data-wide] :is(th, td):first-child {
   width: 65%;
+}
+
+.table[data-even] :is(th, td):first-child {
+  width: 30%;
+}
+
+/* A button in a row must not make the row taller than its neighbours. */
+.table td [data-slot="button"] {
+  margin-block: calc(var(--space-2) * -1);
 }
 
 /* Name and value lists */
@@ -700,6 +751,30 @@ a.tile:hover {
     display: none;
   }
 
+  .nav a {
+    position: relative;
+  }
+
+  .count {
+    position: absolute;
+    inset: var(--space-1) auto auto calc(50% + 0.75rem);
+    margin: 0;
+  }
+
+  .decide {
+    margin-inline: calc(var(--space-4) * -1);
+    border-inline: 0;
+    border-radius: 0;
+  }
+
+  .decide p {
+    display: none;
+  }
+
+  .table td [data-slot="button"] {
+    margin-block: 0;
+  }
+
   .tiles {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-3);
@@ -748,7 +823,8 @@ a.tile:hover {
 
   .table td,
   .table :is(th, td):first-child,
-  .table[data-wide] :is(th, td):first-child {
+  .table[data-wide] :is(th, td):first-child,
+  .table[data-even] :is(th, td):first-child {
     display: grid;
     grid-template-columns: 7rem minmax(0, 1fr);
     align-items: baseline;

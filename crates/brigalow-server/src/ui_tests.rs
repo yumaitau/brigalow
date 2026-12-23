@@ -22,6 +22,7 @@ fn shell(at: &'static str) -> Shell {
         lab: false,
         scripts: true,
         can_upload: true,
+        to_review: 1,
         csrf: "token".into(),
     }
 }
@@ -29,7 +30,17 @@ fn developer() -> Shell {
     Shell {
         name: Some("Sam Riley".into()),
         role: "Submitter".into(),
+        to_review: 0,
         ..shell("scripts")
+    }
+}
+fn waiting(name: &str, who: &str, policy: &str, why_not: Option<&str>) -> Pending {
+    Pending {
+        href: "/orgs/x/scripts/y".into(),
+        name: name.into(),
+        who: who.into(),
+        policy: policy.into(),
+        why_not: why_not.map(Into::into),
     }
 }
 fn status(label: &'static str, tone: &'static str) -> Status {
@@ -139,10 +150,9 @@ fn script(state: Status, headline: &'static str, advice: &'static str) -> PageTe
         size: lines.iter().map(|l| l.len() + 1).sum(),
         status: state,
         headline,
-        advice,
+        advice: advice.into(),
         can_download: state.tone == "ok",
         can_decide: reviewing,
-        cannot_decide: false,
         reasons,
         checked: !state.busy,
         engine: "ClamAV 1.4.6".into(),
@@ -195,6 +205,7 @@ fn pages() -> Vec<(&'static str, String)> {
             ("rebuild".into(), "Not run yet".into()),
         ],
         can_decide: true,
+        why_not: None,
     };
     let render = |r: Result<String, askama::Error>| r.unwrap();
     vec![
@@ -205,7 +216,8 @@ fn pages() -> Vec<(&'static str, String)> {
                     shell: shell("overview"),
                     request_id: id,
                     can_manage: true,
-                    pending: 2,
+                    is_approver: true,
+                    pending: 3,
                     uploads: Some(Summary {
                         total: 5,
                         busy: 1,
@@ -225,10 +237,12 @@ fn pages() -> Vec<(&'static str, String)> {
                     shell: Shell {
                         scripts: false,
                         can_upload: false,
+                        to_review: 0,
                         ..shell("overview")
                     },
                     request_id: id,
                     can_manage: false,
+                    is_approver: false,
                     pending: 0,
                     uploads: None,
                 }
@@ -256,7 +270,7 @@ fn pages() -> Vec<(&'static str, String)> {
         ),
         (
             "script-review",
-            render(script(status("Needs review", "warn"), "Waiting for your decision", "Read the findings and the source, then decide at the bottom of the page.").render()),
+            render(script(status("Needs review", "warn"), "Waiting for your decision", "Read the findings and the source, then choose Approve or Deny. The buttons stay at the bottom of the screen.").render()),
         ),
         (
             "script-signed",
@@ -271,13 +285,19 @@ fn pages() -> Vec<(&'static str, String)> {
             render(script(status("Checking", ""), "Checking this script", "Scanning it for malware, then running it in a sealed sandbox. You can leave this page.").render()),
         ),
         (
+            "script-own",
+            render(PageTemplate { can_decide: false, shell: developer(), who: "You".into(), ..script(status("Needs review", "warn"), "Waiting for someone else to approve", "This is your own request, so you can\u{2019}t approve it. Alex Chen or Jo Nguyen can.") }.render()),
+        ),
+        (
             "approvals",
             render(
                 QueueTemplate {
                     shell: shell("requests"),
-                    requests: vec![
-                        Pending { id, name: "Restart-PrintSpooler.ps1".into(), who: "Sam Riley".into(), policy: "scripts-review".into() },
-                        Pending { id: Uuid::from_u128(12), name: "brigalow-agent-2.4.1-x64-installer.msi".into(), who: "You".into(), policy: "release-windows".into() },
+                    is_approver: true,
+                    mine: vec![waiting("Restart-PrintSpooler.ps1", "Sam Riley", "scripts-review", None)],
+                    others: vec![
+                        waiting("Remove-StaleProfiles.ps1", "You", "scripts-review", Some("This is your own request, so you can\u{2019}t approve it. Jo Nguyen can.")),
+                        waiting("agent-2.4.1-x64-installer.msi", "Sam Riley", "release-windows", Some("You aren\u{2019}t one of its named reviewers. Jo Nguyen or Priya Shah can.")),
                     ],
                 }
                 .render(),
@@ -285,7 +305,7 @@ fn pages() -> Vec<(&'static str, String)> {
         ),
         (
             "approvals-empty",
-            render(QueueTemplate { shell: shell("requests"), requests: vec![] }.render()),
+            render(QueueTemplate { shell: Shell { to_review: 0, ..shell("requests") }, is_approver: true, mine: vec![], others: vec![] }.render()),
         ),
         ("request", render(request(false).render())),
         ("request-script", render(request(true).render())),
@@ -329,11 +349,10 @@ fn every_page_uses_one_frame_and_no_inline_styles() {
         let signed_in = !name.starts_with("sign-in") && name != "error";
         assert_eq!(html.contains("aria-label=\"Primary\""), signed_in, "{name}");
         assert_eq!(html.contains(">Sign out<"), signed_in, "{name}");
-        // At most one solid button competes for attention.
-        assert!(
-            html.matches("data-variant=\"solid\"").count() <= 1,
-            "{name}"
-        );
+        // At most one solid button competes for attention, apart from one per row to act on.
+        let solid = html.matches("data-variant=\"solid\"").count();
+        let in_rows = html.matches(" data-row-action").count();
+        assert!(solid - in_rows <= 1, "{name}");
     }
 }
 /// Consistent type is a rule in design.md, so it is checked instead of remembered.

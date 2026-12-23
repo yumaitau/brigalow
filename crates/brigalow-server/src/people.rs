@@ -54,6 +54,21 @@ impl People {
             _ => self.full(actor),
         }
     }
+    /// "Alex Chen", "Alex Chen or Sam Riley", "Alex Chen, Sam Riley or 3 others".
+    pub(crate) fn any_of<'a>(&self, actors: impl Iterator<Item = &'a String>) -> Option<String> {
+        let mut names: Vec<String> = actors.map(|a| self.short(a)).collect();
+        if names.len() > 3 {
+            let others = names.len() - 2;
+            names.truncate(2);
+            names.push(format!("{others} others"));
+        }
+        let last = names.pop()?;
+        Some(if names.is_empty() {
+            last
+        } else {
+            format!("{} or {last}", names.join(", "))
+        })
+    }
     /// For evidence and decisions: the name and the login.
     pub(crate) fn full(&self, actor: &str) -> String {
         match self.known.get(actor) {
@@ -94,6 +109,17 @@ mod tests {
         assert_eq!(people.short("b"), "Kim Tran (kim.t@x)");
         // Naming yourself "You" must not make your upload look like the reader's own.
         assert_eq!(people.short("c"), "You (c)");
+        let all = ["a", "b", "c", "d"].map(String::from);
+        assert_eq!(people.any_of(all[..0].iter()), None);
+        assert_eq!(people.any_of(all[..1].iter()).unwrap(), "Sam Lee");
+        assert_eq!(
+            people.any_of(all[..2].iter()).unwrap(),
+            "Sam Lee or Kim Tran (kim.t@x)"
+        );
+        assert_eq!(
+            people.any_of(all.iter()).unwrap(),
+            "Sam Lee, Kim Tran (kim.t@x) or 2 others"
+        );
         let unknown = r#"["https://idp.test","289ca2c4-aec1-4898-8069-c449d6797e03"]"#;
         assert_eq!(people.short(unknown), "289ca2c4-aec\u{2026}");
     }

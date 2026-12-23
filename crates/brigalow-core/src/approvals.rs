@@ -50,6 +50,12 @@ pub struct Approval {
     pub expires_at: i64,
     pub decisions: BTreeMap<String, Decision>,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WhyNot {
+    OwnRequest,
+    AlreadyDecided,
+    NotNamed,
+}
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     Forbidden,
@@ -104,6 +110,26 @@ impl Approval {
                     .credential_owner
                     .as_deref()
                     .is_some_and(|owner| !owner.is_empty()))
+    }
+    /// Why this person can't decide a request that is still pending, for telling them so.
+    /// Agrees with `may_decide`, which remains the check that counts.
+    pub fn why_not(&self, p: &Principal) -> Option<WhyNot> {
+        if !self.independent_of(&p.actor) {
+            Some(WhyNot::OwnRequest)
+        } else if self.decisions.contains_key(&p.actor) {
+            Some(WhyNot::AlreadyDecided)
+        } else if !p.allows(Action::Approve) || !self.rule.approvers.contains(&p.actor) {
+            Some(WhyNot::NotNamed)
+        } else {
+            None
+        }
+    }
+    /// Named approvers whose decision could still count.
+    pub fn remaining(&self) -> impl Iterator<Item = &String> {
+        self.rule
+            .approvers
+            .iter()
+            .filter(|a| self.independent_of(a) && !self.decisions.contains_key(*a))
     }
     pub fn may_decide(&self, p: &Principal, now: i64) -> bool {
         self.status(now) == Status::Pending
@@ -242,5 +268,29 @@ mod tests {
         );
         assert_eq!(a.status(220), Status::Expired);
         assert_eq!(a.decide(&bob, Decision::Approve, 220), Err(Error::Closed));
+    }
+    #[test]
+    fn the_reason_shown_agrees_with_the_rule_enforced() {
+        let rule = Rule {
+            approvers: vec!["a".into(), "b".into(), "c".into()],
+            required: 2,
+            ttl_seconds: 60,
+        };
+        let mut approval = Approval::new(rule, "a".into(), 100).unwrap();
+        let approver = |actor| p(actor, vec![Role::Approver]);
+        approval
+            .decide(&approver("b"), Decision::Approve, 101)
+            .unwrap();
+        for (who, expected) in [
+            (approver("a"), Some(WhyNot::OwnRequest)),
+            (approver("b"), Some(WhyNot::AlreadyDecided)),
+            (approver("c"), None),
+            (approver("d"), Some(WhyNot::NotNamed)),
+            (p("c", vec![Role::Submitter]), Some(WhyNot::NotNamed)),
+        ] {
+            assert_eq!(approval.why_not(&who), expected);
+            assert_eq!(approval.may_decide(&who, 101), expected.is_none());
+        }
+        assert_eq!(approval.remaining().collect::<Vec<_>>(), ["c"]);
     }
 }

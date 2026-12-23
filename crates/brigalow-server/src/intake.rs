@@ -577,10 +577,9 @@ pub(crate) struct PageTemplate {
     pub size: usize,
     pub status: Status,
     pub headline: &'static str,
-    pub advice: &'static str,
+    pub advice: String,
     pub can_download: bool,
     pub can_decide: bool,
-    pub cannot_decide: bool,
     pub reasons: Vec<Reason>,
     pub checked: bool,
     pub engine: String,
@@ -643,18 +642,24 @@ async fn page(
     }
     let (listed, content) = visible(&state, p, id).await?;
     let shown = display_state(&listed);
-    let (mut headline, mut advice) = explain(&listed);
-    let can_decide = shown == "awaiting_approval"
-        && state
-            .store
-            .tenant(org)
-            .sign_request(id)
-            .await?
-            .and_then(|r| r.approval)
-            .is_some_and(|a| a.may_decide(p, crate::auth::now()));
-    if can_decide {
-        headline = "Waiting for your decision";
-        advice = "Read the findings and the source, then decide at the bottom of the page.";
+    let (mut headline, advice) = explain(&listed);
+    let mut advice = advice.to_string();
+    let (mut can_decide, tenant) = (false, state.store.tenant(org));
+    if shown == "awaiting_approval" {
+        if let Some(request) = tenant.sign_request(id).await? {
+            let people =
+                People::load(&tenant, &p.actor, crate::approvals::involved(&request)).await?;
+            if let Some(approval) = &request.approval {
+                can_decide = approval.may_decide(p, crate::auth::now());
+                if can_decide {
+                    headline = "Waiting for your decision";
+                    advice = "Read the findings and the source, then choose Approve or Deny. The buttons stay at the bottom of the screen.".into();
+                } else if let Some(reason) = crate::approvals::why_not(approval, p, &people) {
+                    headline = "Waiting for someone else to approve";
+                    advice = reason;
+                }
+            }
+        }
     }
     let reasons = listed
         .intake
@@ -692,7 +697,6 @@ async fn page(
         advice,
         can_download: shown == "signed",
         can_decide,
-        cannot_decide: shown == "awaiting_approval" && p.allows(Action::Approve) && !can_decide,
         reasons,
         checked: listed.intake.report.is_some(),
         engine: listed

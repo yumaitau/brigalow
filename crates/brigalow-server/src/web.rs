@@ -94,6 +94,8 @@ pub(crate) struct Shell {
     pub lab: bool,
     pub scripts: bool,
     pub can_upload: bool,
+    /// Requests this person can decide right now.
+    pub to_review: usize,
     pub csrf: String,
 }
 impl Shell {
@@ -118,6 +120,13 @@ impl Shell {
             lab: state.mode == crate::config::Mode::Lab,
             scripts,
             can_upload: scripts && session.principal.allows(Action::Submit),
+            to_review: if session.principal.allows(Action::Approve) {
+                crate::approvals::waiting(state, &session.principal)
+                    .await?
+                    .0
+            } else {
+                0
+            },
             csrf: session.csrf.clone().unwrap_or_default(),
         })
     }
@@ -708,6 +717,7 @@ pub(crate) struct HomeTemplate {
     pub shell: Shell,
     pub request_id: Uuid,
     pub can_manage: bool,
+    pub is_approver: bool,
     pub pending: usize,
     pub uploads: Option<crate::intake::Summary>,
 }
@@ -731,9 +741,10 @@ pub async fn home(
             shell,
             request_id: Uuid::new_v4(),
             can_manage: credential.principal.allows(Action::ManageProject),
-            pending: crate::approvals::pending(&state, &credential.principal)
+            is_approver: credential.principal.allows(Action::Approve),
+            pending: crate::approvals::waiting(&state, &credential.principal)
                 .await?
-                .len(),
+                .1,
             uploads,
         }
         .render()

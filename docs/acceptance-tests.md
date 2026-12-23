@@ -134,7 +134,7 @@ AT-ID-01/02 additionally reject signed tokens with invalid nonce, issued-at/azp/
 
 - **AT-SCR-01 Independent verification.** Signed scripts in every accepted encoding verify with `osslsigncode`; changing one byte fails; a signature can't be attached to another script. Run: `crates/brigalow-crypto/tests/authenticode.rs` with `--features tool-tests`.
 - **AT-SCR-02 Clean script.** Upload through the browser form is scanned and signed; the download contains the exact upload plus a signature. Other submitters get 404. Run: `crates/brigalow-server/tests/support/intake.rs`.
-- **AT-SCR-03 Review.** A medium-risk script waits for approval, its author can't approve it, and untrusted text is escaped.
+- **AT-SCR-03 Review.** A medium-risk script waits for approval, its author can't approve it, and untrusted text is escaped. The reviewer gets a Review link and a count; the author sees why they can't approve it and who can.
 - **AT-SCR-04 No bypass.** A direct digest request with an intake policy gets 403, and an intake key can't be bound to another policy purpose.
 - **AT-SCR-05 Fail closed.** Malware, a sandbox failure and a replayed report never create a signing request. Disabling the key stops downloads.
 - **AT-AZS-01 Replaced certificates.** With a signer that changes its certificate for every signature, each request keeps the certificate that made it, and OpenSSL verifies the CMS output. Refused: an uploaded certificate, an unconfigured root, another customer's profile under the same root, and our profile under another root. Run: `crates/brigalow-server/tests/support/managed.rs`. The Azure protocol, and the rules for issuers with and without a usage list, are tested against a local stand-in in `crates/brigalow-crypto/src/artifact_signing.rs`.

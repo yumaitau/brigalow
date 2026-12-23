@@ -5,11 +5,9 @@
 <p class="crumb"><a href="/orgs/{{ shell.org }}/scripts">Scripts</a></p>
 <div id="script" class="sections"{% if status.busy %} hx-get="/orgs/{{ shell.org }}/scripts/{{ id }}" hx-trigger="every 4s" hx-select="#script" hx-target="#script" hx-swap="outerMorph" hx-status:4xx="swap:none" hx-status:5xx="swap:none"{% endif %}>
 <header class="page-header"><div class="page-heading"><h1>{{ name }}</h1><p class="state"><span class="badge"{% if !status.tone.is_empty() %} data-tone="{{ status.tone }}"{% endif %}>{{ status.label }}</span></p><p>Uploaded {{ when }} by {% if who == "You" %}you{% else %}{{ who }}{% endif %}</p></div>
-{% if can_download %}<a data-slot="button" data-variant="solid" href="/orgs/{{ shell.org }}/scripts/{{ id }}/download">Download signed script</a>{% endif %}
-{% if can_decide %}<a data-slot="button" href="#decide-heading">Go to your decision</a>{% endif %}</header>
+{% if can_download %}<a data-slot="button" data-variant="solid" href="/orgs/{{ shell.org }}/scripts/{{ id }}/download">Download signed script</a>{% endif %}</header>
 <section class="panel" aria-labelledby="result-heading"{% if !status.tone.is_empty() %} data-tone="{{ status.tone }}"{% endif %}{% if status.busy %} aria-busy="true"{% endif %}>
 <div class="panel-header" role="status"><h2 id="result-heading">{{ headline }}</h2><p>{{ advice }}</p>
-{% if cannot_decide %}<p>You can’t decide on this script. You uploaded it, have already decided, or aren’t a named reviewer.</p>{% endif %}
 {% if status.busy %}<p><a href="/orgs/{{ shell.org }}/scripts/{{ id }}">Refresh</a></p>{% endif %}</div>
 </section>
 {% if checked %}
@@ -23,9 +21,9 @@
 <dl class="details"><dt>Size</dt><dd>{{ lines.len() }} line{% if lines.len() != 1 %}s{% endif %}, {{ size }} bytes</dd><dt>SHA-256</dt><dd><code>{{ sha256 }}</code></dd></dl>
 <ol class="source" aria-label="Script source">{% for line in lines %}<li id="L{{ loop.index }}"><code>{{ line }}</code></li>{% endfor %}</ol>
 </section>
-{% if can_decide %}<section class="panel" aria-labelledby="decide-heading">
-<div class="panel-header"><h2 id="decide-heading">Your decision</h2><p>Read the findings and the source first. Approving lets this exact script be signed.</p></div>
-<form method="post" action="/orgs/{{ shell.org }}/requests/{{ id }}/decisions" class="panel-body actions"><input type="hidden" name="csrf" value="{{ shell.csrf }}"><button data-slot="button" data-variant="solid" name="decision" value="approve" type="submit">Approve this script</button><button data-slot="button" data-variant="destructive" name="decision" value="deny" type="submit">Deny this script</button></form>
+{% if can_decide %}<section class="panel decide" aria-labelledby="decide-heading">
+<div><h2 id="decide-heading">Your decision</h2><p>Approving lets this exact script be signed.</p></div>
+<form method="post" action="/orgs/{{ shell.org }}/requests/{{ id }}/decisions" class="actions"><input type="hidden" name="csrf" value="{{ shell.csrf }}"><button data-slot="button" data-variant="solid" name="decision" value="approve" type="submit">Approve this script</button><button data-slot="button" data-variant="destructive" name="decision" value="deny" type="submit">Deny this script</button></form>
 </section>{% endif %}
 </div>
 {% endblock %}

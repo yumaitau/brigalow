@@ -349,6 +349,25 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
             && !page.contains("<script>alert")
             && !page.contains("<img")
     );
+    // Each person is told where they stand: a button for the reviewer, a reason for the author.
+    let html = |who: &(String, String), path: String| {
+        let (f, who) = (&f, who.clone());
+        async move { String::from_utf8(fetch(f, &who, &path).await.2).unwrap() }
+    };
+    let queue = html(&reviewer, format!("/orgs/{org}/requests")).await;
+    let link = format!("href=\"/orgs/{org}/scripts/{id}\"");
+    let yours = queue.split("Waiting for someone else").next().unwrap();
+    assert!(yours.contains("Waiting for you") && yours.contains(&link));
+    assert!(html(&reviewer, format!("/orgs/{org}"))
+        .await
+        .contains("1 request needs your decision"));
+    let both = role_session(&f, "script-author", vec![Role::Submitter, Role::Approver]).await;
+    let queue = html(&both, format!("/orgs/{org}/requests")).await;
+    let (yours, others) = queue.split_once("others-heading").unwrap();
+    assert!(!yours.contains(&link) && others.contains(&link));
+    let page = html(&both, format!("/orgs/{org}/scripts/{id}")).await;
+    assert!(page.contains("This is your own request") && page.contains("script-revie"));
+    assert!(!page.contains("value=\"approve\""));
     let decide = format!("/v1/orgs/{org}/requests/{id}/decisions");
     let own = role_session(&f, "script-author", vec![Role::Submitter, Role::Approver]).await;
     assert_eq!(

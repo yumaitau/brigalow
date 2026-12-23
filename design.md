@@ -36,12 +36,14 @@ Tokens are in `app.css`, each with a light and a dark value. The anchor hue is e
 - **Panel:** one border, 8px corners, no shadow. Panels are never nested.
 - **Table:** for any list with more than one fact per row. On phones each row becomes a labelled block.
 - **Badge:** square-cornered tag with a word.
-- **Buttons:** at most one solid button per view. Deny is outlined red, never solid.
+- **Buttons:** at most one solid button per view, or one per row where each row needs the same action. Deny is outlined red, never solid.
 - **Motion:** none, apart from instant hover and focus states.
 
 ## Rules
 
-- Decisions sit below the evidence, so reviewers pass it on the way.
+- Approve and Deny stay on screen while a reviewer reads, in a bar at the bottom. The evidence is always on the same page, so nobody decides from a list.
+- If someone can't do something, say why and who can. Never just leave the button out.
+- Work waiting for this person shows as a count in the sidebar and a prompt on the overview.
 - Lab mode must be impossible to miss.
 - No inline styles: the content security policy blocks them.
 - Nothing scrolls sideways, down to 320px wide.

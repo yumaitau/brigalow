@@ -68,15 +68,17 @@ Anything that changes a computer, such as restarting a service or deleting a fil
 
 ### Review a script
 
-**1. Open Approvals.** You'll see every request waiting for a decision. Choose one, then **Read the script and decide**.
+**1. Open Approvals.** A number in the sidebar shows how many are waiting for you. Choose **Review** beside one.
 
-![The Approvals page, listing two files with who requested them and under which policy](docs/images/approvals.png)
+![The Approvals page. One script is waiting for you, with a Review button. Two others are waiting for someone else, with the reason](docs/images/approvals.png)
+
+The second list shows requests you can't approve, why, and who can.
 
 **2. Read the evidence, top to bottom.** Check who uploaded it, what the checks found, and the full source. Select a line number to jump to that line.
 
 ![A script waiting for review: the uploader's name, one finding on line 3, the full source, then Approve and Deny buttons](docs/images/review.png)
 
-**3. Decide.** Ask yourself:
+**3. Decide.** **Approve this script** and **Deny this script** stay at the bottom of the screen while you read. Before you choose, ask yourself:
 
 - Do I understand what every line does?
 - Is this person the right one to be asking for it?
@@ -84,7 +86,7 @@ Anything that changes a computer, such as restarting a service or deleting a fil
 
 If any answer is no, choose **Deny this script** and talk to the person. Approving lets this exact file be signed, and the audit log records that you approved it.
 
-You can't approve your own script, and nobody can approve a blocked one. If nobody decides in time, the request closes and the author can upload it again.
+**No Approve button?** You can't approve your own script, even if you're an approver. The page tells you who can. Nobody can approve a blocked script. If nobody decides in time, the request closes and the author can upload it again.
 
 ### Make Windows run only signed scripts
 

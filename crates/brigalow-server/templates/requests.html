@@ -1,13 +1,23 @@
 {% extends "app.html" %}
 {% block title %}Approvals · Brigalow{% endblock %}
 {% block content %}
-<header class="page-header"><div class="page-heading"><h1>Approvals</h1><p>Signing requests waiting for a decision. Open each one and check it before you decide.</p></div></header>
-<section class="panel" aria-label="Pending signing requests">
-{% if requests.is_empty() %}<p class="empty">No requests are waiting for a decision.</p>{% else %}
+<header class="page-header"><div class="page-heading"><h1>Approvals</h1><p>Scripts and files that need a person’s decision before they’re signed.</p></div></header>
+{% if is_approver %}<section class="panel" aria-labelledby="mine-heading">
+<div class="panel-header"><h2 id="mine-heading">Waiting for you</h2>{% if !mine.is_empty() %}<p>Open each one, read it, then approve or deny it.</p>{% endif %}</div>
+{% if mine.is_empty() %}<p class="empty">Nothing needs your decision right now.{% if !others.is_empty() %} The ones below are waiting for someone else.{% endif %}</p>{% else %}
 <table class="table">
-<thead><tr><th scope="col">File</th><th scope="col">Requested by</th><th scope="col">Policy</th><th scope="col">Request ID</th></tr></thead>
-<tbody>{% for r in requests %}<tr><td data-label="File"><a class="cell-link" href="/orgs/{{ shell.org }}/requests/{{ r.id }}">{{ r.name }}</a></td><td data-label="Requested by">{{ r.who }}</td><td data-label="Policy">{{ r.policy }}</td><td data-label="Request ID"><code>{{ r.id }}</code></td></tr>{% endfor %}</tbody>
+<thead><tr><th scope="col">File</th><th scope="col">Requested by</th><th scope="col">Policy</th><th scope="col">Your decision</th></tr></thead>
+<tbody>{% for r in mine %}<tr><td data-label="File">{{ r.name }}</td><td data-label="Requested by">{{ r.who }}</td><td data-label="Policy">{{ r.policy }}</td><td data-label="Your decision"><a data-slot="button" data-variant="solid" data-row-action href="{{ r.href }}" aria-label="Review {{ r.name }}">Review</a></td></tr>{% endfor %}</tbody>
 </table>
 {% endif %}
-</section>
+</section>{% endif %}
+{% if !others.is_empty() || !is_approver %}<section class="panel" aria-labelledby="others-heading">
+<div class="panel-header"><h2 id="others-heading">Waiting for someone else</h2></div>
+{% if others.is_empty() %}<p class="empty">Nothing is waiting for a decision.</p>{% else %}
+<table class="table" data-even>
+<thead><tr><th scope="col">File</th><th scope="col">Requested by</th><th scope="col">Why you can’t approve it</th></tr></thead>
+<tbody>{% for r in others %}<tr><td data-label="File"><a class="cell-link" href="{{ r.href }}">{{ r.name }}</a></td><td data-label="Requested by">{{ r.who }}</td><td data-label="Why not you">{% if let Some(why) = &r.why_not %}{{ why }}{% endif %}</td></tr>{% endfor %}</tbody>
+</table>
+{% endif %}
+</section>{% endif %}
 {% endblock %}

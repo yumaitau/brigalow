@@ -11,7 +11,7 @@ use axum::{
     Form, Json,
 };
 use brigalow_core::{
-    approvals::Decision,
+    approvals::{Approval, Decision, WhyNot},
     policy::{RequestState, SignRequest},
     rbac::{Action, Principal},
     windows::ReleaseWindow,
@@ -190,6 +190,7 @@ pub(crate) struct RequestTemplate<'a> {
     pub approval_summary: String,
     pub gates: Vec<(String, String)>,
     pub can_decide: bool,
+    pub why_not: Option<String>,
 }
 /// The same words and colours the script pages use for the same states.
 fn status(state: RequestState) -> (&'static str, &'static str) {
@@ -254,17 +255,7 @@ pub async fn page(
         ),
         None => ("Unavailable".into(), "Unavailable", "Untrusted"),
     };
-    let people = People::load(
-        &tenant,
-        &session.principal.actor,
-        request
-            .approval
-            .iter()
-            .flat_map(|a| a.decisions.keys())
-            .chain([&request.requester])
-            .map(String::as_str),
-    )
-    .await?;
+    let people = People::load(&tenant, &session.principal.actor, involved(&request)).await?;
     let (status, tone) = status(request.state);
     let view = RequestTemplate {
         shell: web::Shell::load(&state, org, &session, "requests").await?,
@@ -347,6 +338,11 @@ pub async fn page(
             .unwrap_or_default(),
         approval_summary,
         can_decide,
+        why_not: request
+            .approval
+            .as_ref()
+            .filter(|_| request.state == RequestState::AwaitingApproval)
+            .and_then(|a| why_not(a, &session.principal, &people)),
     };
     Ok(Html(view.render().map_err(|_| {
         WebError(StatusCode::INTERNAL_SERVER_ERROR)
@@ -356,34 +352,59 @@ pub async fn page(
 #[template(path = "requests.html")]
 pub(crate) struct QueueTemplate {
     pub shell: web::Shell,
-    pub requests: Vec<Pending>,
+    pub is_approver: bool,
+    pub mine: Vec<Pending>,
+    pub others: Vec<Pending>,
 }
 pub(crate) struct Pending {
-    pub id: Uuid,
+    /// Scripts open on the page with their findings. Everything else opens the request.
+    pub href: String,
     pub name: String,
     pub who: String,
     pub policy: String,
+    pub why_not: Option<String>,
 }
-/// Requests waiting for a decision that this person may see, up to the store's limit of 100.
-pub(crate) async fn pending(state: &AppState, p: &Principal) -> Result<Vec<Pending>> {
-    let tenant = state.store.tenant(p.org_id);
-    let mut waiting = tenant.pending_requests().await?;
-    waiting.retain(|r| p.permits_scope(r.project, Some(r.submission.policy)));
-    let people = People::load(
-        &tenant,
-        &p.actor,
-        waiting.iter().map(|r| r.requester.as_str()),
-    )
-    .await?;
-    Ok(waiting
-        .into_iter()
-        .map(|r| Pending {
-            id: r.submission.request_id,
-            who: people.short(&r.requester),
-            policy: r.policy.map(|p| p.name).unwrap_or_default(),
-            name: r.submission.artifact_name,
-        })
-        .collect())
+/// How many requests are waiting for this person, and how many they can see in total.
+pub(crate) async fn waiting(state: &AppState, p: &Principal) -> Result<(usize, usize)> {
+    let now = crate::auth::now();
+    let requests = visible_pending(state, p).await?;
+    let mine = requests
+        .iter()
+        .filter(|r| r.approval.as_ref().is_some_and(|a| a.may_decide(p, now)))
+        .count();
+    Ok((mine, requests.len()))
+}
+async fn visible_pending(
+    state: &AppState,
+    p: &Principal,
+) -> Result<Vec<brigalow_core::policy::SignRequest>> {
+    let mut requests = state.store.tenant(p.org_id).pending_requests().await?;
+    requests.retain(|r| p.permits_scope(r.project, Some(r.submission.policy)));
+    Ok(requests)
+}
+/// One sentence on why this person can't decide, and who can.
+pub(crate) fn why_not(approval: &Approval, p: &Principal, people: &People) -> Option<String> {
+    let reason = match approval.why_not(p)? {
+        WhyNot::OwnRequest => "This is your own request, so you can\u{2019}t approve it.",
+        WhyNot::AlreadyDecided => "You\u{2019}ve already decided.",
+        WhyNot::NotNamed => "You aren\u{2019}t one of its named reviewers.",
+    };
+    let others = approval.remaining().filter(|a| **a != p.actor);
+    Some(match people.any_of(others) {
+        Some(names) => format!("{reason} {names} can."),
+        None => format!(
+            "{reason} Nobody else is set up to approve it, so ask your administrator to add a reviewer."
+        ),
+    })
+}
+/// Everyone whose name the approval pages may need.
+pub(crate) fn involved(request: &brigalow_core::policy::SignRequest) -> impl Iterator<Item = &str> {
+    request
+        .approval
+        .iter()
+        .flat_map(|a| a.rule.approvers.iter().chain(a.decisions.keys()))
+        .chain([&request.requester])
+        .map(String::as_str)
 }
 pub async fn queue(
     State(state): State<AppState>,
@@ -394,10 +415,44 @@ pub async fn queue(
     if !session.principal.allows(Action::Read) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
+    let p = &session.principal;
+    let requests = visible_pending(&state, p).await?;
+    let people = People::load(
+        &state.store.tenant(org),
+        &p.actor,
+        requests.iter().flat_map(involved),
+    )
+    .await?;
+    let scripts = crate::intake::enabled(&state, org);
+    let (mut mine, mut others) = (vec![], vec![]);
+    for r in requests {
+        let script = scripts
+            && r.policy
+                .as_ref()
+                .is_some_and(|p| p.purpose == brigalow_core::Purpose::Intake);
+        let (page, id) = (
+            if script { "scripts" } else { "requests" },
+            r.submission.request_id,
+        );
+        let row = Pending {
+            href: format!("/orgs/{org}/{page}/{id}"),
+            who: people.short(&r.requester),
+            why_not: r.approval.as_ref().and_then(|a| why_not(a, p, &people)),
+            policy: r.policy.map(|p| p.name).unwrap_or_default(),
+            name: r.submission.artifact_name,
+        };
+        if row.why_not.is_none() {
+            mine.push(row);
+        } else {
+            others.push(row);
+        }
+    }
     Ok(Html(
         QueueTemplate {
             shell: web::Shell::load(&state, org, &session, "requests").await?,
-            requests: pending(&state, &session.principal).await?,
+            is_approver: p.allows(Action::Approve),
+            mine,
+            others,
         }
         .render()
         .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?,
