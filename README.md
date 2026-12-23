@@ -5,6 +5,8 @@ Open-source, self-hosted signing for software and scripts. Keys stay in an HSM, 
 - **Build systems** send a digest. Brigalow checks who is asking and whether policy allows it, then has the HSM sign it.
 - **People** upload a PowerShell script in the browser. Brigalow scans it, runs it in a sealed sandbox, and signs it if the checks find nothing risky. Anything doubtful goes to a reviewer. See [the script portal](docs/script-portal.md).
 
+![The Brigalow overview: counts of scripts waiting, signed and blocked, above a table of recent uploads](docs/images/overview.png)
+
 > **Status: implementation spans Phases 0–9; phase issues track local and hosted acceptance gates.** Implemented: OIDC/RBAC, tenant isolation, HSM/lab key custody, digest signing and CMS/timestamps, approvals, release windows, gates, provenance, native-tool integrations, optional private CA, rate limits, signed audit checkpoints and recovery drills. Phase 9 adds a local CSC mock only. See [phase issues](https://github.com/yumaitau/brigalow/issues) for the authoritative completion evidence. This remains development software. A test deployment runs in Azure Australia East; there is no production deployment or public CA integration.
 
 ## Get started
@@ -33,6 +35,8 @@ Signing keys still end up on build agents and laptops. Commercial signing platfo
 On 23 December 2026 a test deployment in Azure Australia East signed real PowerShell scripts and a normal file, using keys held in an Azure Key Vault HSM.
 
 ![The Brigalow script portal showing three signed scripts, one waiting for review and one blocked](docs/proof/azure-australia-east/portal-results.png)
+
+This picture was taken on the day, before the app was redesigned.
 
 | Uploaded | Result |
 | --- | --- |
