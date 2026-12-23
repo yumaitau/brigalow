@@ -9,6 +9,8 @@ pub struct Sample {
     pub ending: &'static str,
     /// Name, kind and code. Office's own hidden lines are added.
     pub modules: Vec<(&'static str, Kind, String)>,
+    /// Other files whose macros it uses.
+    pub projects: Vec<&'static str>,
     /// Modules left out of the list that Office's editor shows.
     pub hidden: Vec<&'static str>,
     /// Text in the box on every form.
@@ -25,6 +27,7 @@ impl Sample {
         Self {
             ending,
             modules: vec![(document, Kind::Document, code.into())],
+            projects: vec![],
             hidden: vec![],
             form_text: "Enter your name",
             links: vec![],
@@ -115,6 +118,11 @@ impl Sample {
         registered.extend(library);
         registered.extend([0; 6]);
         put(0x0d, &registered);
+        for path in &self.projects {
+            let path = format!("*\\C{path}").into_bytes();
+            let size = (path.len() as u32).to_le_bytes();
+            put(0x0e, &[&size[..], &path, &size, &path, &[0; 6]].concat());
+        }
         put(0x0f, &(self.modules.len() as u16).to_le_bytes());
         put(0x13, &[0xff, 0xff]);
         for (name, kind, _) in &self.modules {

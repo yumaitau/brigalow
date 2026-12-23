@@ -321,7 +321,9 @@ fn findings(opened: &Opened) -> Vec<Finding> {
             ),
         );
     }
-    for path in &opened.project.projects {
+    // Every Word file refers to the computer's own Normal template, by name alone.
+    let others = opened.project.projects.iter().filter(|p| *p != "Normal");
+    for path in others {
         add(
             "macro-other-file",
             Medium,
@@ -799,6 +801,7 @@ mod tests {
     fn what_stands_out_about_the_file_is_explained() {
         let mut s = sample().with("Quiet", Kind::Module, CODE);
         s.hidden = vec!["Quiet"];
+        s.projects = vec!["Normal", "\\\\server\\share\\Normal.dotm"];
         s.signed_before = true;
         s.links = vec![
             ("attachedTemplate", "https://example.invalid/a.dotm", true),
@@ -823,6 +826,7 @@ mod tests {
             rules,
             [
                 ("macro-hidden-module", Medium),
+                ("macro-other-file", Medium),
                 ("macro-remote-template", Medium),
                 ("macro-linked-file", Medium),
                 ("macro-embedded-file", Medium),
@@ -830,7 +834,10 @@ mod tests {
                 ("macro-signed-before", Info),
             ]
         );
-        assert!(l.findings[3].detail.contains("embeddings/other.xlsm"));
+        assert!(l.findings[1]
+            .detail
+            .ends_with("\\\\server\\share\\Normal.dotm"));
+        assert!(l.findings[4].detail.contains("embeddings/other.xlsm"));
     }
     /// Files Office signed can't go in this repository, so point this at a folder of them. It also writes our
     /// version of each, for `deploy/dev/office_macros/reference.py` to check separately.
