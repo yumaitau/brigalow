@@ -25,6 +25,8 @@ Open-source, self-hosted signing for software and scripts. Keys stay in an HSM, 
 
 The same guides are inside Brigalow. Choose **Help** at the top of any page to see the ones for your role.
 
+![A guide inside Brigalow: numbered steps for getting a script signed, using the names of the real buttons](docs/images/help.png)
+
 The pictures use sample data. Sam writes scripts and Alex reviews them.
 
 ### Get a script signed
