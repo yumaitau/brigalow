@@ -488,7 +488,7 @@ If a reviewer rejected it, their reason is on the file's page. Make the change i
 
 To see who signed it, press **Alt+F11**, then choose **Tools** and **Digital Signature**.
 
-Signing macros is new, so your IT team should have tested it with your version of Office. If a signed file doesn't work, tell them.
+If a signed file doesn't work, tell your IT team, and say which version of Office you have.
 
 ::: danger
 If Office says macros are blocked or disabled, don't change the setting yourself. Check that you're using the signed copy, then ask your IT team.

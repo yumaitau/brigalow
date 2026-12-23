@@ -738,7 +738,7 @@ AZKVAuditLogs
 :::
 
 ::: warning
-**We haven't yet opened a file that Brigalow signed in desktop Office.** The test in steps 5 to 7 is what tells you it works with your version. Don't skip it, and don't go on to production if it fails.
+**We've tested this with Office 2024 only.** The test in steps 5 to 7 tells you it works with your version and your settings. Don't skip it, and don't go on to production if it fails.
 :::
 
 **Before you start.** Set up a test Windows computer. It needs your usual version of Office, the test site's certificates (*Administrator Guide*, guide 9, step 1) and the Office policies in guide 10. Read guide 8 in the *User Guide* with the people who'll review macros.

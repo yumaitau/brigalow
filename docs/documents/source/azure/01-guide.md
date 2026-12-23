@@ -364,7 +364,7 @@ People can then upload Word, Excel and PowerPoint files, and a reviewer reads ev
 ![The Scripts page when Office files are turned on](images/macro-scripts.png)
 
 ::: warning
-We haven't yet opened a file that Brigalow signed in desktop Office. Do the test in SOP 19 with your own version before anyone relies on it.
+We've tested signed files in Office 2024 only. Do the test in SOP 19 with your own version before anyone relies on it.
 :::
 
 # Get ready for production

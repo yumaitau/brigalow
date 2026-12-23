@@ -839,8 +839,29 @@ mod tests {
             .ends_with("\\\\server\\share\\Normal.dotm"));
         assert!(l.findings[4].detail.contains("embeddings/other.xlsm"));
     }
-    /// Files Office signed can't go in this repository, so point this at a folder of them. It also writes our
-    /// version of each, for `deploy/dev/office_macros/reference.py` to check separately.
+    /// Files that Microsoft's own tool signed for this project.
+    #[test]
+    fn at_mac_04_agrees_with_office() {
+        let mut checked = 0;
+        for file in std::fs::read_dir("tests/office-signed").unwrap() {
+            let path = file.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap();
+            if name == "README.md" {
+                continue;
+            }
+            let bytes = std::fs::read(&path).unwrap();
+            let opened = open(name, &bytes).unwrap();
+            let parts = unzip(&bytes);
+            let theirs = parts.iter().find(|(n, _)| n.ends_with("SignatureV3.bin"));
+            let ours = Sha256::digest(&opened.project.covers);
+            let holds = |d: &[u8]| d.windows(32).any(|w| w == ours.as_slice());
+            assert!(theirs.is_some_and(|(_, d)| holds(d)), "{name}");
+            checked += 1;
+        }
+        assert_eq!(checked, 4);
+    }
+    /// For other people's files, which can't go in this repository: point this at a folder of them. It also
+    /// writes our version of each, for `deploy/dev/office_macros/reference.py` to check separately.
     #[test]
     fn agrees_with_office() {
         let Some(folder) = std::env::var_os("BRIGALOW_OFFICE_SAMPLES") else {

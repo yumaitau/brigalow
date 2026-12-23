@@ -412,7 +412,7 @@ Go group by group. Move on only when nothing that people need has been stopped. 
 Brigalow can sign the macros in Word, Excel and PowerPoint files. It's off until you turn it on.
 
 ::: warning
-**Test it with your own version of Office before you rely on it.** We haven't yet opened a file that Brigalow signed in desktop Office. We do know that Brigalow works out the same fingerprint as Office for three files that Office signed. SOP 19 has the test.
+**Test it with your own version of Office before you rely on it.** We've tested signed files in Excel, Word and PowerPoint 2024, with the settings in this guide. We haven't tested Microsoft 365 Apps or older versions. SOP 19 has the test.
 :::
 
 ## How it differs from scripts
@@ -460,7 +460,11 @@ They're under **User Configuration, Policies, Administrative Templates**. The V3
 
 For people who don't need macros at all, choose **Disable all without notification** instead. In Excel, these choices say *VBA* where the others say *all*.
 
-**The certificate is the same one scripts use.** If you've followed guide 9, it's already in *Trusted Publishers*. If not, do step 1 there first. Trusting it covers everything signed with it, so it should cover macros as well as scripts. SOP 19 tests that.
+**The certificate is the same one scripts use.** If you've followed guide 9, it's already in *Trusted Publishers*. If not, do step 1 there first. Trusting it covers everything signed with it, macros as well as scripts.
+
+::: danger
+**Never choose Enable all macros,** not even for testing on a normal computer. Office then stops checking signatures. In our test, it ran hidden code that someone could add to a signed file. With signatures checked, it ignored that code and ran only what was signed.
+:::
 
 ## Things that catch people out
 
@@ -539,7 +543,7 @@ Your help desk's name, phone, email and web address can appear on every page. On
 | **Couldn't finish**, every time | Sandboxes can't start. The registry, network or Azure quota may have changed | Look at the sandbox resource group, whose name ends in `-sandbox` |
 | Everything needs review | That's normal for scripts that change things, and for all Office files | Read guide 3 in the *User Guide* |
 | Every Office file **couldn't finish**, but scripts are fine | The sandbox image is older than macro support | Rebuild it with SOP 12 |
-| Office says a signed file's macros are blocked | It's the original and not the signed copy, the certificate isn't in *Trusted Publishers*, or Office is too old. If it's none of those, Office may not accept Brigalow's signature | See guide 10, then repeat the test in SOP 19 and report what you find |
+| Office says a signed file's macros are blocked | It's the original and not the signed copy, the certificate isn't in *Trusted Publishers*, or Office is too old | See guide 10, then repeat the test in SOP 19 |
 | One signed script can't be downloaded | A threat list has named it. Its page says which | SOP 17 |
 | No signed scripts can be downloaded | The key has been disabled | See SOP 9 |
 | **Not getting through** on the SIEM page | An expired token, a changed address or an untrusted certificate | SOP 11 |

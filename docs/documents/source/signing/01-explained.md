@@ -271,7 +271,7 @@ Cover these points in order:
 
 - Keys are RSA 3072-bit, made in Azure Key Vault Premium's HSM and marked non-exportable. Brigalow's own identity can read and sign with them, and nothing else.
 - Scripts get standard Microsoft Authenticode signatures with SHA-256. Windows and `osslsigncode` both verify them.
-- Office macros get Microsoft's newest macro signature, called V3. We haven't yet tested those in desktop Office.
+- Office macros get Microsoft's newest macro signature, called V3. Office 2024 accepts them, with its strictest macro settings on.
 - Nobody can approve their own script. People who manage keys can't upload or approve.
 - A missing or incomplete check never leads to a signature.
 - The audit log is add-only and each entry is chained to the one before. It's also sent to your SIEM.
@@ -300,7 +300,7 @@ No. If you turn on timestamps or Azure Artifact Signing, those services receive 
 **Does this cover Office macros?**
 Yes, if you turn it on. People upload Word, Excel and PowerPoint files the same way as scripts, and a person reads every macro before it's signed.
 
-It's new, so test it with your own version of Office before you rely on it. Brigalow works out the same fingerprint as Office for the files we compared, but we haven't yet opened a file it signed in desktop Office. The signature needs a version of Office updated since about March 2021.
+We've tested signed files in Excel, Word and PowerPoint 2024. If you use another version, test it first. It needs updates from about March 2021 or later.
 
 **Can we use a certificate from a public authority instead?**
 Brigalow signs with the certificate you give its key. For scripts that only run on your own computers, your own authority is simpler, and you control it.

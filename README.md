@@ -3,7 +3,7 @@
 Open-source, self-hosted signing for software and scripts. Keys stay in an HSM, policy decides who can sign, and every step goes into a tamper-evident record.
 
 - **Build systems** send a digest. Brigalow checks who is asking and whether policy allows it, then has the HSM sign it.
-- **People** upload a PowerShell script in the browser. Brigalow scans it, runs it in a sealed sandbox, and signs it if the checks find nothing risky. Anything doubtful goes to a reviewer. It can also sign the [macros in Word, Excel and PowerPoint files](docs/script-portal.md#office-files-with-macros). That's new, off by default and still to be proven in desktop Office. See [the script portal](docs/script-portal.md).
+- **People** upload a PowerShell script in the browser. Brigalow scans it, runs it in a sealed sandbox, and signs it if the checks find nothing risky. Anything doubtful goes to a reviewer. It can also sign the [macros in Word, Excel and PowerPoint files](docs/script-portal.md#office-files-with-macros). That's off by default, and [tested in desktop Office 2024](docs/proof/office-macros/README.md). See [the script portal](docs/script-portal.md).
 
 ![The Brigalow overview: counts of scripts waiting, signed and blocked, above a table of recent uploads](docs/documents/images/overview.png)
 
@@ -119,7 +119,7 @@ Approving lets this exact file be signed. The audit log records every decision, 
 
 ### Get Office macros signed
 
-Whoever runs your Brigalow server has to turn this on first. **Test it with your own version of Office before you rely on it:** we haven't yet opened a signed file in desktop Office. [What's still to prove](docs/decisions/0006-office-macros.md#still-to-prove).
+Whoever runs your Brigalow server has to turn this on first. We've [tested signed files in Excel, Word and PowerPoint 2024](docs/proof/office-macros/README.md). If you use another version, test it before you rely on it.
 
 **1. Upload the file.** Save it as a type that allows macros, such as `.docm`, `.xlsm` or `.pptm`. Take out passwords and private information, because Brigalow keeps a copy of the whole file. Then add it on the **Scripts** page, the same way as a script.
 

@@ -96,6 +96,6 @@ curl --fail -H "Authorization: Bearer $BRIGALOW_TOKEN" "https://brigalow.example
 
 - A clean result means nothing bad was seen, not that a script is safe.
 - Uploads are stored in the database so reviewers and auditors can see what was signed. There is no automatic deletion yet. Don't upload scripts containing passwords. The checks catch only one common way of writing them.
-- Brigalow can't run Office macros to see what they do, so a person reads every one. A signature covers only the macros and forms, not the rest of the document. We haven't yet tested signed files in desktop Office: see [what's still to prove](decisions/0006-office-macros.md#still-to-prove).
+- Brigalow can't run Office macros to see what they do, so a person reads every one. A signature covers only the macros and forms, not the rest of the document. [Office 2024 accepts signed files](proof/office-macros/README.md). We haven't tested other versions.
 - Very long scripts are shown 5,000 lines at a time. Reviewers can download the original to read it in an editor.
 - Scripts with non-English characters must be saved as UTF-8 with BOM.

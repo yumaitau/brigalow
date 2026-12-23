@@ -147,12 +147,13 @@ End Sub
    ![What the checks found, and the macros in the workbook](images/macro-findings.png){.part}
 
 3. Choose **Approve these macros**. Show that the signed file is ready.
+4. If you have a Windows computer set up with SOP 19, open your original, and the macro doesn't run. Then open the signed copy, and it does.
 
 ::: say
 "Macros are how a lot of attacks arrive, and most people can't see what's inside one. Brigalow opens the workbook up, points out the risky parts and shows a reviewer every line. Then it signs the macros and forms, not the rest of the workbook."
 :::
 
-**Stop there.** Don't open the signed file in Office in front of an audience until you've done the test in SOP 19 yourself. We haven't yet done it.
+Practise step 4 on the same computer first. We've tested it with Office 2024, but not with every version.
 
 # If something goes wrong
 
@@ -185,7 +186,7 @@ Signing doesn't stop unsigned scripts. Windows does, with `AllSigned` and App Co
 Scripts that are already signed keep working, because computers check signatures by themselves. You can't sign new ones until it's back.
 
 **Can it sign Office macros?**
-Yes, if you turn it on. It takes current Word, Excel and PowerPoint files, and a person reads every macro before it's signed. It's new: we haven't yet opened a signed file in desktop Office, so it needs testing with your version first.
+Yes, if you turn it on. It takes current Word, Excel and PowerPoint files, and a person reads every macro before it's signed. We've tested the signed files in Excel, Word and PowerPoint 2024. If you use another version, test it first.
 
 **Does it run macros to see what they do?**
 No. That needs Windows and Office. It scans the file, points out risks in the code and shows a reviewer every line.

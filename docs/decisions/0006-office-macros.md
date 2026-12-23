@@ -1,6 +1,6 @@
 # 0006: Signing Microsoft Office macros
 
-Status: accepted. Built, and off unless a project turns it on. Not yet proven in desktop Office: see [Still to prove](#still-to-prove). Date: 23 December 2026.
+Status: accepted. Built, and off unless a project turns it on. [Proven in desktop Office 2024](../proof/office-macros/README.md) on 24 December 2026. Date: 23 December 2026.
 
 ## Decision
 
@@ -28,11 +28,11 @@ Office differs from the published specification in these ways. We checked each o
 | `SigFormatDescriptorV1` and `SigDataV1Serialized` | Little-endian binary structures, not DER, although the specification says DER |
 | Offsets in `DigSigInfoSerialized` | Count from an 8-byte header that isn't stored in these files |
 
-[A prototype](../../deploy/dev/office_macros) gave the same hash as Office for four files: one workbook with SHA-1 that has forms and ActiveX controls, and one workbook, one document and one presentation with SHA-256. Those files belong to other projects, so they aren't in this repository. We need our own, signed in Office, before this is released.
+[A prototype](../../deploy/dev/office_macros) gave the same hash as Office for four files: one workbook with SHA-1 that has forms and ActiveX controls, and one workbook, one document and one presentation with SHA-256. Those files belong to other projects, so they aren't in this repository. Four of our own are, made in Office 2024 and signed with Microsoft's tool. A test checks them in every build.
 
 Brigalow's own code, written separately in Rust, gives the same hash as Office for the three SHA-256 files, and the prototype agrees with Brigalow's version of all four.
 
-Removing the compiled copy from those four files didn't change the source hash. So **the source hash doesn't cover the compiled copy**, and that's why Brigalow removes it. We don't know how much Office itself checks. The specification says the separate `compiledHash` field should be empty, but in files Office signed it holds 32 bytes. Brigalow leaves it empty. Someone who changes a signed file afterwards could add a compiled copy to it, and we don't know whether Office would refuse to run that.
+Removing the compiled copy from those four files didn't change the source hash. So **the source hash doesn't cover the compiled copy**, and that's why Brigalow removes it. We don't know how much Office itself checks. The specification says the separate `compiledHash` field should be empty, but in files Office signed it holds 32 bytes. Brigalow leaves it empty. Someone who changes a signed file afterwards could add a compiled copy to it. Office 2024 ignored that copy whenever it relied on the signature, and ran the signed source. It ran the added copy only when set to allow all macros.
 
 ## What Brigalow does with a file
 
@@ -44,15 +44,17 @@ Removing the compiled copy from those four files didn't change the source hash. 
 
 The same file and signature always give the same bytes. A [fuzz target](../../fuzz/fuzz_targets/office.rs) damages good files and checks that anything still accepted reads the same after it's rewritten.
 
-## Still to prove
+## What we proved in Office
 
-- Office accepts a file with **only** a V3 signature. Microsoft's guidance implies it, but doesn't say so.
-- Office opens a file whose compiled copy has been removed, and rebuilds it without breaking the signature.
-- The signature stays after someone changes a cell and saves the file.
-- A signed file with a form is accepted. Forms are signed in the order they're stored in the file.
-- Office refuses, or ignores, a compiled copy added after signing.
+On 24 December 2026, in Office LTSC 2024 on Windows. [The full results](../proof/office-macros/README.md) include the controls.
 
-All of these need Windows with desktop Office.
+- Office accepts a file with **only** a V3 signature, for all eight file types.
+- It opens a file whose compiled copy has been removed, and runs the source.
+- The signature stays after someone types in the file and saves it. Changing a macro removes it.
+- A signed file with a form is accepted.
+- Office ignores a compiled copy added after signing, unless all macros are allowed.
+
+Still to test: Microsoft 365 Apps, older versions, and 32-bit Office.
 
 ## Alternatives
 

@@ -209,8 +209,8 @@ If the connection drops after the HSM was asked, Brigalow doesn't try again by i
 
 It makes only Microsoft's newest macro signature, called V3. The older two are weaker: they're based on MD5, or leave out parts of the project. Office needs an update from about March 2021 or later to accept V3.
 
-::: warning
-**We haven't yet opened one of these files in desktop Office.** Brigalow works out the same fingerprint as Office for three files that Office signed, and a separate program agrees with it. That isn't proof that Office accepts the result. SOP 19 has the test to do first, and `docs/decisions/0006` lists what's still to prove.
+::: good
+**Tested in Excel, Word and PowerPoint 2024 on 24 December 2026.** Office ran signed files of all eight types and refused unsigned or altered ones. When we added a different compiled copy after signing, Office ignored it and ran the signed code. The results are in `docs/proof/office-macros`. We haven't tested Microsoft 365 Apps or older versions, so use SOP 19 to test yours.
 :::
 
 ## Keys
@@ -413,7 +413,7 @@ A fingerprint can't be turned back into a script.
 | Malware signatures refresh only when the image is rebuilt | They can go out of date | SOP 12 |
 | Changing the signing certificate on Azure needs a pause | Nobody can sign during it | SOP 8 |
 | No page for keys or policies | Custodians and administrators use commands | Follow the procedures |
-| Signed macros haven't been tested in desktop Office | Office may not accept them | Test with your own version first (SOP 19) |
+| Signed macros are tested only in Office 2024 | Another version may behave differently | Test with your own version first (SOP 19) |
 | Macros can't be run in the sandbox | A person has to read every one | Allow time for reviews, and choose reviewers who read VBA |
 | A macro signature doesn't cover cells, text or pictures | Code that takes a command from a cell can be redirected | Reviewers are told to look for it |
 
@@ -456,7 +456,7 @@ The likelihoods are our judgement. Replace them with your own.
 | F10 SIEM | AT-SIEM-01, and the Azure results in `docs/proof/operations` |
 | F11 Email | AT-MAIL-01, against a stand-in for Microsoft Graph |
 | F12 Threat lists | AT-INTEL-01, against a stand-in TAXII server |
-| F13 Office macros | AT-MAC-01 to AT-MAC-04. Opening a signed file in desktop Office is a manual test we haven't done yet |
+| F13 Office macros | AT-MAC-01 to AT-MAC-04, and the Office results in `docs/proof/office-macros` |
 | N1 Keys can't be copied | AT-KEY-03, with a software HSM. On Azure, Brigalow refuses to start with a key that can be exported |
 | N2 Data stays in Australia | The templates refuse other regions. There's no automated test |
 | N3 Fail closed | AT-SCR-05, AT-GATE-01 |

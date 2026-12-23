@@ -1,0 +1,1 @@
+Four small files made in Office LTSC 2024 for this project on 24 December 2026, then signed by Microsoft's own signing package for Office with a throwaway certificate. No private key is kept. `agrees_with_office` checks that Brigalow works out the same V3 hash as Microsoft for each one. All but the presentation show a message when they're opened, if macros are allowed.

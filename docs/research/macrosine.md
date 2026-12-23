@@ -13,7 +13,7 @@ Its [case study](https://docs.fujitsu/documents/apac-adauntingtaskofofficemacrom
 | | Macrosine | Brigalow |
 | --- | --- | --- |
 | PowerShell upload, scan, sandbox, sign, download | Yes | Yes |
-| Office macros (VBA) | Yes | New and off by default. Checked, read by a person and signed, but **not yet tested in desktop Office** |
+| Office macros (VBA) | Yes | New and off by default. Checked, read by a person and signed. [Tested in desktop Office 2024](../proof/office-macros/README.md) |
 | Sandbox | FortiSandbox or Trellix IVX, bought separately (shown in screenshots) | Built in; Linux only, so Windows-only behaviour goes to a reviewer |
 | Risk levels | Clean, Low, Medium, High | Same levels, each with a plain reason and line number |
 | Risky result | An administrator can override the rating | Someone other than the author must approve. High risk can't be overridden |
@@ -45,7 +45,7 @@ Its [case study](https://docs.fujitsu/documents/apac-adauntingtaskofofficemacrom
 
 ## Where Macrosine is ahead
 
-1. **Proven Office macros.** This is most of its market. Brigalow can now check and sign them without Windows, using the newest "V3" signature that ASD asks for, but we still have to [prove it in desktop Office](../decisions/0006-office-macros.md#still-to-prove). Macrosine also runs macros in a commercial sandbox, and Brigalow can't run them at all.
+1. **Experience with Office macros.** This is most of its market. Brigalow now checks and signs them without Windows, using the newest "V3" signature that ASD asks for, and [Office 2024 accepts the result](../proof/office-macros/README.md). But it's new, and nobody uses it for real work yet. Macrosine also runs macros in a commercial sandbox, and Brigalow can't run them at all.
 2. **Backlog tools.** Finding, queueing and re-signing thousands of existing files.
 3. **Ready-made integrations** with ServiceNow and commercial sandboxes.
 4. **More script types.** It says it supports "a range of scripting files". Brigalow accepts `.ps1`, `.psm1` and `.psd1`, and Office files with macros.
@@ -53,7 +53,7 @@ Its [case study](https://docs.fujitsu/documents/apac-adauntingtaskofofficemacrom
 
 ## Recommended order
 
-1. **Test signed macros in desktop Office**, then turn them on by default. Without this we don't compete for most of its customers.
+1. **Test signed macros in Microsoft 365 Apps**, which most customers use. We've tested Office 2024.
 2. **A Windows sandbox**, so fewer ordinary admin scripts need a reviewer.
 3. **Folder scan and bulk signing**, with a report of what is unsigned, signed with an old format, or risky.
 4. **A ServiceNow app.**
