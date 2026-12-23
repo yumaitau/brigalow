@@ -23,6 +23,18 @@ People upload a script in the browser. Brigalow scans it for malware, reviews th
 
 Automatic signing is deliberately narrow: only scripts made of commands known to read, calculate or print. Deleting a file, calling .NET directly or starting a program always needs a reviewer. The sandbox is Linux, so Windows-only commands can't be observed there and are sent for review too.
 
+## Office files with macros
+
+Set `macros = true` for a project to accept `.docm`, `.dotm`, `.xlsm`, `.xltm`, `.xlam`, `.pptm`, `.potm` and `.ppam` files too. They go through the same page, malware scan, threat lists, approvals and audit log, with these differences:
+
+- **Every one needs a reviewer.** Brigalow reads the code and points out risks, but can't run it.
+- **The signed copy is rebuilt from the code the reviewer read.** The compiled copy and any older signature are left out.
+- **Some files can't be signed:** older formats such as `.xls`, files with a password, Excel 4.0 macro sheets, and documents already signed as a whole. The page says what to do about each.
+
+It uses Office's newest macro signature, V3. Office needs an update from about March 2021 or later to accept it. [How it works, and what isn't proven yet](decisions/0006-office-macros.md).
+
+Update the sandbox image before you turn this on. An older one refuses Office files, so they'd all end as "Couldn't finish".
+
 ## Make Windows require signed scripts
 
 Install your root certificate in *Trusted Root Certification Authorities* and the signing certificate in *Trusted Publishers*, using Group Policy or Intune. Then set the execution policy to `AllSigned`:
@@ -62,6 +74,7 @@ org = "<organisation UUID>"
 project = "<project UUID>"
 auto_policy = "scripts-auto"
 review_policy = "scripts-review"
+macros = false                     # true also accepts Office files with macros
 ```
 
 On Azure, use `kind = "azure_container_instances"`, which creates and deletes one container per upload. See [the Azure deployment](../deploy/azure/README.md).
@@ -83,6 +96,6 @@ curl --fail -H "Authorization: Bearer $BRIGALOW_TOKEN" "https://brigalow.example
 
 - A clean result means nothing bad was seen, not that a script is safe.
 - Uploads are stored in the database so reviewers and auditors can see what was signed. There is no automatic deletion yet. Don't upload scripts containing passwords. The checks catch only one common way of writing them.
-- Office macros aren't supported.
+- Brigalow can't run Office macros to see what they do, so a person reads every one. A signature covers only the macros and forms, not the rest of the document. We haven't yet tested signed files in desktop Office: see [what's still to prove](decisions/0006-office-macros.md#still-to-prove).
 - Very long scripts are shown 5,000 lines at a time. Reviewers can download the original to read it in an editor.
 - Scripts with non-English characters must be saved as UTF-8 with BOM.

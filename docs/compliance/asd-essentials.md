@@ -30,7 +30,7 @@ Scripts mostly come under **Trustworthy software (PRO-07)**, which replaces appl
 
 ## Where it doesn't help
 
-- **Microsoft Office macros.** Brigalow doesn't check or sign them yet. ASD maps macro controls to PRO-07 and to Secure configuration management (PRO-04).
+- **Microsoft Office macros.** Brigalow can check and sign them, but it's new, off by default, and not yet tested in desktop Office. Don't rely on it for an assessment yet. ASD maps macro controls to PRO-07 and to Secure configuration management (PRO-04).
 - **Watching what runs** (DET-04). Turn on PowerShell logging and use your endpoint protection.
 - **Setting up computers** (PRO-04). Brigalow signs scripts, but your team manages the settings that trust them. [Our test](../proof/app-control/README.md) shows the rules we used.
 - **Everything else in ASD Essentials,** including patching, backups, sign-in, governance and incident response.

@@ -13,7 +13,7 @@ How Brigalow can help with the [Essential Eight maturity model](https://www.cybe
 | PowerShell module, script block and transcription events are logged centrally | 2 and 3 | Nothing. Windows makes these | Turn them on in Group Policy or Intune |
 | Event logs are protected from being changed or deleted | 2 and 3 | Its own log is add-only, each entry is chained to the last, and it can be [sent to your SIEM](../guides/siem.md) | Protect the logs from everything else |
 | Only trusted people decide what can run | Supports several | Someone other than the author must approve risky scripts and give a reason to reject them. Nobody can override a block | Review who has each role on the **Users** page |
-| Microsoft Office macros are checked and signed | 1 to 3 | **Nothing.** Brigalow doesn't handle macros | Use another tool, or block macros |
+| Microsoft Office macros are checked and signed | 1 to 3 | Not enough yet. Signing macros is new, off by default and not tested in desktop Office | Use another tool, or block macros |
 
 ## Evidence for an assessor
 

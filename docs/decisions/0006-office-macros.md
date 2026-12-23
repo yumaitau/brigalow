@@ -1,6 +1,6 @@
 # 0006: Signing Microsoft Office macros
 
-Status: accepted, being built. Date: 23 December 2026.
+Status: accepted. Built, and off unless a project turns it on. Not yet proven in desktop Office: see [Still to prove](#still-to-prove). Date: 23 December 2026.
 
 ## Decision
 
@@ -30,14 +30,29 @@ Office differs from the published specification in these ways. We checked each o
 
 [A prototype](../../deploy/dev/office_macros) gave the same hash as Office for four files: one workbook with SHA-1 that has forms and ActiveX controls, and one workbook, one document and one presentation with SHA-256. Those files belong to other projects, so they aren't in this repository. We need our own, signed in Office, before this is released.
 
-Removing the compiled copy from those four files didn't change the hash, so Office's own signature would still match. It also means **a V3 signature doesn't protect the compiled copy**, which is why Brigalow has to remove it.
+Brigalow's own code, written separately in Rust, gives the same hash as Office for the three SHA-256 files, and the prototype agrees with Brigalow's version of all four.
+
+Removing the compiled copy from those four files didn't change the source hash. So **the source hash doesn't cover the compiled copy**, and that's why Brigalow removes it. We don't know how much Office itself checks. The specification says the separate `compiledHash` field should be empty, but in files Office signed it holds 32 bytes. Brigalow leaves it empty. Someone who changes a signed file afterwards could add a compiled copy to it, and we don't know whether Office would refuse to run that.
+
+## What Brigalow does with a file
+
+1. **Reads it strictly.** The zip, its two lists of contents and the macro project all have to make sense in exactly one way. Two parts with nearly the same name, an unexpected element or a record out of order is refused, because Office might read it differently.
+2. **Refuses what a signature can't cover:** Excel 4.0 macro sheets, files with a password, and documents that already have a signature over the whole document.
+3. **Shows the reviewer every module**, with the line numbers Office's editor shows. Text kept inside forms is listed too, because code can read it.
+4. **Writes a new project from what it read**: the source, compressed again; the project's settings, forms and licences; and nothing else. Every line of code ends the same way, and the last line always ends, because Office leaves an unfinished last line out of the signature.
+5. **Signs that**, and puts it back in the same document. The other parts keep their content.
+
+The same file and signature always give the same bytes. A [fuzz target](../../fuzz/fuzz_targets/office.rs) damages good files and checks that anything still accepted reads the same after it's rewritten.
 
 ## Still to prove
 
 - Office accepts a file with **only** a V3 signature. Microsoft's guidance implies it, but doesn't say so.
 - Office opens a file whose compiled copy has been removed, and rebuilds it without breaking the signature.
+- The signature stays after someone changes a cell and saves the file.
+- A signed file with a form is accepted. Forms are signed in the order they're stored in the file.
+- Office refuses, or ignores, a compiled copy added after signing.
 
-Both need Windows with desktop Office.
+All of these need Windows with desktop Office.
 
 ## Alternatives
 

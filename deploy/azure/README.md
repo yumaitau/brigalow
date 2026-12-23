@@ -45,6 +45,10 @@ To set it up, follow the [step-by-step guide](../../docs/guides/azure-setup.md).
 
 Add `--sentinel` to the `app` stage. Brigalow signs in as its managed identity and sends entries to a data collection endpoint. A data collection rule then puts them in a `Brigalow_CL` table in the same Log Analytics workspace, in Australia. No other identity is given permission to use that rule. See [the SIEM guide](../../docs/guides/siem.md).
 
+### Accept Office files with macros
+
+Add `--macros` to the `app` stage to accept [Office files with macros](../../docs/script-portal.md#office-files-with-macros). Rebuild the sandbox image first.
+
 ### Send email
 
 Add `--email-from <mailbox>` to the `app` stage, with `--time-zone` if you aren't on Sydney time. Brigalow sends as its managed identity, so there's no password. An Exchange administrator has to allow it first. If the mailbox is in another tenant, add `--email-tenant` and `--email-app` too. See [the email guide](../../docs/guides/email.md).
