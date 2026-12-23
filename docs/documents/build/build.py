@@ -61,13 +61,15 @@ def make_diagrams():
 SECTIONS = {"1": "5.1", "2": "5.2", "3": "5.3", "4": "6.1", "5": "6.2", "6": "8", "7": "9", "8": "9", "9": "12"}
 
 
-def setup_step(heading):
-    """One section of docs/guides/azure-setup.md, so the commands are written in one place only."""
-    guide = (REPO / "docs/guides/azure-setup.md").read_text()
+def setup_step(heading, name):
+    """One section of a file in docs/guides, so the commands are written in one place only."""
+    guide = (REPO / f"docs/guides/{name}.md").read_text()
     found = re.search(rf"^## {re.escape(heading)}\n(.*?)(?=^## |\Z)", guide, re.S | re.M)
-    assert found, f"azure-setup.md has no section called {heading}"
+    assert found, f"{name}.md has no section called {heading}"
     text = re.sub(r"\[([^\]]+)\]\((?!http)[^)]*\)", r"\1", found[1]).strip()
     # The guide counts steps. This document has its own section numbers.
+    if name != "azure-setup":
+        return text
     return re.sub(r"\bstep (\d)\b", lambda m: f"section {SECTIONS[m[1]]}", text)
 
 
@@ -91,7 +93,7 @@ def build(name, work, made):
     front = folder / "front.md"
     front.write_text(control(doc))
     body = "\n\n".join(s.read_text() for s in sources)
-    body = re.sub(r"^\{\{setup: (.+)\}\}$", lambda m: setup_step(m[1]), body, flags=re.M)
+    body = re.sub(r"^\{\{([\w-]+): (.+)\}\}$", lambda m: setup_step(m[2], {"setup": "azure-setup"}.get(m[1], m[1])), body, flags=re.M)
     # A question alone on its line keeps its answer on the next line.
     body = re.sub(r"^(\*\*.+\?\*\*)$", r"\1\\", body, flags=re.M)
     for wrong in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", body):

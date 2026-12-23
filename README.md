@@ -20,7 +20,7 @@ Open-source, self-hosted signing for software and scripts. Keys stay in an HSM, 
 Branded PDF and Word copies to read, share or adapt. [See all eight](docs/documents/README.md).
 
 - [How script signing works](docs/documents/Brigalow-How-Script-Signing-Works.pdf), in plain language, with words you can use to explain it
-- [User guide](docs/documents/Brigalow-User-Guide.pdf), [administrator guide](docs/documents/Brigalow-Administrator-Guide.pdf) and [15 operating procedures](docs/documents/Brigalow-Standard-Operating-Procedures.pdf)
+- [User guide](docs/documents/Brigalow-User-Guide.pdf), [administrator guide](docs/documents/Brigalow-Administrator-Guide.pdf) and [17 operating procedures](docs/documents/Brigalow-Standard-Operating-Procedures.pdf)
 - [Azure deployment guide](docs/documents/Brigalow-Azure-Deployment-Guide.pdf), [solution design](docs/documents/Brigalow-Solution-Design.pdf) and [security](docs/documents/Brigalow-Security.pdf)
 
 ## Guides
@@ -29,7 +29,7 @@ Branded PDF and Word copies to read, share or adapt. [See all eight](docs/docume
 - [Review a script](#review-a-script), for approvers
 - [Make Windows run only signed scripts](#make-windows-run-only-signed-scripts), for the people who manage your PCs
 - [Manage people and check the audit log](#manage-people-and-check-the-audit-log), for administrators and auditors
-- [Send the audit log to your SIEM](docs/guides/siem.md) and [set up Brigalow in Azure](docs/guides/azure-setup.md), for the people who run it
+- [Send the audit log to your SIEM](docs/guides/siem.md), [send email](docs/guides/email.md), [check scripts against threat lists](docs/guides/threat-lists.md) and [set up Brigalow in Azure](docs/guides/azure-setup.md), for the people who run it
 
 The same guides are inside Brigalow. Choose **Help** at the top of any page to see the ones for your role.
 
@@ -251,6 +251,8 @@ Brigalow's optional private CA supports self-hosted trust. Brigalow cannot act a
 | [design.md](design.md) | How the web app looks: type, colour and layout rules |
 | [docs/architecture.md](docs/architecture.md) | Components, request lifecycle, audit chain, identity, tenancy |
 | [docs/guides/siem.md](docs/guides/siem.md) | Splunk, Microsoft Sentinel, syslog and HTTPS |
+| [docs/guides/email.md](docs/guides/email.md) | Email from Microsoft 365: reviews, reminders and warnings |
+| [docs/guides/threat-lists.md](docs/guides/threat-lists.md) | TAXII 2.1 threat feeds, for files, domains, addresses and links |
 | [docs/compliance/essential-eight.md](docs/compliance/essential-eight.md) | What helps with the Essential Eight, and what doesn't |
 | [docs/script-portal.md](docs/script-portal.md) | PowerShell upload, checks, review, setup and limits |
 | [docs/research/macrosine.md](docs/research/macrosine.md) | How Brigalow compares with Macrosine, and what to build next |

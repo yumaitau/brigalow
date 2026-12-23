@@ -170,6 +170,12 @@ Ask any product the same questions. Where are the keys? Can an administrator ove
 **Can we run it ourselves, without Azure?**
 Yes, with your own server, PostgreSQL and an HSM. That takes more setting up, and needs testing with your HSM.
 
+**Does it check scripts against threat intelligence?**
+Yes. It works with any TAXII 2.1 feed, for files, domains, addresses and links. It keeps checking after a script is signed, and stops downloads if something in it is listed later.
+
+**Will it email our approvers?**
+Yes, from your own Microsoft 365 mailbox, with reminders. They still have to sign in and read the script before they can approve it.
+
 **What does it cost to run?**
 It uses eight Azure services. The *Azure Deployment Guide*, section 2, lists what each one charges for.
 

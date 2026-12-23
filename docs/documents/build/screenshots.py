@@ -28,7 +28,7 @@ SHOTS = {
     "overview": ("overview", 760), "overview-author": ("overview-developer", 700), "scripts": ("scripts", 800), "scripts-errors": ("scripts-errors", 560), "checking": ("script-checking", 560),
     "signed": ("script-signed", 640), "review": ("script-review", 860), "own": ("script-own", 600), "rejected": ("script-rejected", 600), "blocked": ("script-blocked", 760), 
     "failed": ("script-failed", 560), "approvals": ("approvals", 660), "users": ("users", 760), "user": ("user", 1080), "user-blocked": ("user-blocked", 640), "user-yourself": ("user-yourself", 560),
-    "audit-log": ("audit-log", 820), "siem": ("siem", 820), 
+    "audit-log": ("audit-log", 820), "siem": ("siem", 820), "threats": ("threats", 860), "email": ("email", 760), 
 }
 PAGES = pathlib.Path(sys.argv[1])
 

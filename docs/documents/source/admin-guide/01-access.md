@@ -237,6 +237,7 @@ For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment to
 | Someone joined a Brigalow group | In Entra ID's own audit log, not Brigalow's | It gives them the same power, and Brigalow can't see it happen |
 | A key changed | starts with `key.` | This should only happen when you've planned it |
 | A policy was created | `policy.created` | It could lower the number of approvals |
+| A signed script turned up on a threat list | `threat.found_later` | It may already be on computers |
 | No entries for a day | none | Brigalow or the feed may have stopped |
 
 For Microsoft Sentinel, this search finds changes to keys, policies and access:
@@ -246,6 +247,73 @@ Brigalow_CL
 | where Action startswith "key." or Action startswith "access." or Action == "policy.created"
 | project TimeGenerated, ActorName, Action, Subject, Details
 ```
+
+# Email
+
+Brigalow can email people from a Microsoft 365 mailbox when something needs them. It signs in as its own managed identity, so there's no password to look after.
+
+![How a reviewer hears about a script](diagrams/mail-flow.png)
+
+![The Email page](images/email.png)
+
+## What it sends
+
+| Who | When |
+|---|---|
+| Reviewers | A script needs their decision. Again after 24 hours, and 24 hours before it closes |
+| Script authors | A reviewer approves or rejects their script, or nobody decides in time |
+| Administrators | Someone is waiting for access |
+| Administrators | Nobody can approve a script |
+| Administrators | A signed script turns up on a threat list |
+| Administrators | The audit log hasn't reached your SIEM for an hour, or a threat list hasn't updated for a day |
+| Administrators | The signing certificate expires in 60, 30, 14, 7 or 1 days |
+
+Several things for one person go in one email. If something is dealt with before the email goes, it's left out.
+
+## Check it's working
+
+1. Choose **Email** in the menu.
+2. Choose **Send me a test email**. It should arrive within two minutes.
+3. Look for **Brigalow can't email everyone**. It lists people whose sign-in name isn't an email address.
+
+If the page says **Not getting through**, follow SOP 16.
+
+## Why nobody can approve from an email
+
+A reviewer has to read the script, and an email doesn't show it. Mail systems also open links on their own to check them, so a link that approved something could be "clicked" by a machine.
+
+# Threat lists
+
+Threat lists come from organisations that track attackers, such as a national cyber security centre or an industry sharing group. Brigalow compares every script with the lists you choose. It works with any feed that supports TAXII 2.1.
+
+![How threat lists are used](diagrams/threat-flow.png)
+
+![The Threat lists page](images/threats.png)
+
+## What happens to a match
+
+| Brigalow finds | Result |
+|---|---|
+| The file itself is listed | Blocked |
+| A listed domain, address or link in the script | Blocked, or sent to a reviewer if you choose that |
+| A name under a listed domain | Sent to a reviewer |
+| Something in a script that's already signed | Nobody can download it any more, and administrators are told |
+
+## What to look at
+
+| On the page | What it means | What to do |
+|---|---|---|
+| **Up to date** | The list loaded, and is checked for changes on time | Nothing |
+| **Loading for the first time** | It hasn't finished yet. Until it does, scripts are signed without it, and their pages say so | Wait a few minutes |
+| **Can't update** | Brigalow is using its last copy | Read **What's wrong** and follow SOP 16 |
+| **Entries not used** | Some entries need several things to be true together, or are of a kind Brigalow doesn't use | Nothing |
+| **Signed scripts now on a threat list** | A list has named something in a script you've already signed | Follow SOP 17 straight away |
+
+## When a list is wrong
+
+Lists sometimes name something everyone uses. Nobody can override a block, so your Azure operator adds that domain or address to the feed's `ignore` setting. SOP 17 has the steps.
+
+Comparing happens inside Brigalow. Nothing about your scripts is sent to whoever runs the list.
 
 # Roll signing out to Windows
 
@@ -345,7 +413,7 @@ Blocking the person who made a token also turns it off.
 
 | How often | What to do | Procedure |
 |---|---|---|
-| Every working day | Check scripts in progress, approvals that are close to closing, and the SIEM page | SOP 10 |
+| Every working day | Check scripts in progress, approvals that are close to closing, and the SIEM, Threat lists and Email pages | SOP 10 |
 | Every working day | Rebuild the sandbox image, so malware signatures are fresh | SOP 12 |
 | Monthly | Download the audit log, verify it and store it | SOP 13 |
 | Every three months | Review who has each role | SOP 5 |
@@ -379,8 +447,10 @@ Your help desk's name, phone, email and web address can appear on every page. On
 | **Couldn't finish**, once | A sandbox didn't start | Ask them to upload it again |
 | **Couldn't finish**, every time | Sandboxes can't start. The registry, network or Azure quota may have changed | Look at the sandbox resource group, whose name ends in `-sandbox` |
 | Everything needs review | That's normal for scripts that change things | Read guide 3 in the *User Guide* |
-| Signed scripts can't be downloaded | The key has been disabled | See SOP 9 |
+| One signed script can't be downloaded | A threat list has named it. Its page says which | SOP 17 |
+| No signed scripts can be downloaded | The key has been disabled | See SOP 9 |
 | **Not getting through** on the SIEM page | An expired token, a changed address or an untrusted certificate | SOP 11 |
+| **Not getting through** on the Email page, or **Can't update** on Threat lists | A changed permission, password or address | SOP 16 |
 | The whole site is unavailable | Look at `/healthz`. It checks the database and the vault | See below |
 
 ## Check the site's health

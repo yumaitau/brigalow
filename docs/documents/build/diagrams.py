@@ -118,29 +118,29 @@ def journey():
 
 
 def context():
-    d = Diagram("context", "Brigalow and what it connects to", 760, 432)
-    d.box("b", 270, 150, 220, 130, "Brigalow", "Checks scripts, applies your rules, gets them signed and records everything", "dark", 14)
-    for k, x, y, head, body, side_a, side_b, text, style in (
-            ("dev", 10, 20, "Script authors", "Upload scripts and download signed copies", "r", "l:0.15", "browser", "orange"),
-            ("rev", 10, 118, "Reviewers", "Approve or reject risky scripts", "r", "l:0.4", "browser", "orange"),
-            ("adm", 10, 216, "Administrators and auditors", "Manage people, read the audit log", "r", "l:0.62", "browser", "orange"),
-            ("ci", 10, 330, "Build pipelines", "Submit scripts or fingerprints through the API", "r", "l:0.88", "API", "plain")):
-        d.box(k, x, y, 180, 74, head, body, style)
-        bx, by = d._side("b", side_b)[:2]
-        ax, ay = d._side(k, side_a)[:2]
-        bend = 245 if k in ("dev", "ci") else 218
-        d.arrow(f"{k} {side_a}", f"b {side_b}", via=[(bend, ay), (bend, by)] if abs(ay - by) > 2 else ())
-    for k, y, head, body, side, text, style in (
-            ("idp", 20, "Microsoft Entra ID", "Says who people are and which groups they're in", "r:0.15", "sign-in", "cyan"),
-            ("hsm", 118, "Azure Key Vault HSM", "Holds the signing key and signs fingerprints", "r:0.4", "sign", "cyan"),
-            ("siem", 216, "SIEM", "Microsoft Sentinel, Splunk or another. Gets every audit entry", "r:0.62", "entries", "cyan"),
-            ("tsa", 330, "Timestamp service", "Optional. Confirms when something was signed", "r:0.88", "fingerprint", "plain")):
-        d.box(k, 570, y, 180, 74, head, body, style)
-        ax, ay = d._side("b", side)[:2]
+    d = Diagram("context", "Brigalow and what it connects to", 760, 470)
+    d.box("b", 270, 160, 220, 130, "Brigalow", "Checks scripts, applies your rules, gets them signed and records everything", "dark", 14)
+    for k, y, head, body, at, bend, style in (
+            ("dev", 10, "Script authors", "Upload scripts and download signed copies", 0.15, 245, "orange"),
+            ("rev", 118, "Reviewers", "Approve or reject risky scripts", 0.4, 218, "orange"),
+            ("adm", 226, "Administrators and auditors", "Manage people, read the audit log", 0.62, 218, "orange"),
+            ("ci", 372, "Build pipelines", "Submit scripts or fingerprints through the API", 0.88, 245, "plain")):
+        d.box(k, 10, y, 180, 74, head, body, style)
+        ax, ay = d._side(k, "r")[:2]
+        bx, by = d._side("b", f"l:{at}")[:2]
+        d.arrow(f"{k} r", f"b l:{at}", via=[(bend, ay), (bend, by)])
+    for k, y, head, body, at, bend, style in (
+            ("idp", 6, "Microsoft Entra ID", "Who people are, and their groups", 0.1, 506, "cyan"),
+            ("hsm", 84, "Azure Key Vault HSM", "Holds the key and signs fingerprints", 0.26, 524, "cyan"),
+            ("siem", 162, "SIEM", "Sentinel, Splunk or another", 0.42, 542, "cyan"),
+            ("mail", 240, "Email", "Microsoft 365, through Graph", 0.58, 542, "plain"),
+            ("intel", 318, "Threat feeds", "Lists of what attackers use", 0.74, 524, "plain"),
+            ("tsa", 396, "Timestamp service", "Confirms when it was signed", 0.9, 506, "plain")):
+        d.box(k, 570, y, 180, 64, head, body, style)
+        ax, ay = d._side("b", f"r:{at}")[:2]
         bx, by = d._side(k, "l")[:2]
-        bend = 515 if k in ("idp", "tsa") else 542
-        d.arrow(f"b {side}", f"{k} l", via=[(bend, ay), (bend, by)] if abs(ay - by) > 2 else ())
-    d.box("win", 270, 340, 220, 74, "Windows computers", "Run the signed copy. They never contact Brigalow.", "soft", dash=True)
+        d.arrow(f"b r:{at}", f"{k} l", via=[(bend, ay), (bend, by)])
+    d.box("win", 270, 372, 220, 74, "Windows computers", "Run the signed copy. They never contact Brigalow.", "soft", dash=True)
     d.arrow("b b", "win t", "signed scripts", dash=True, room=200)
     return d
 
@@ -411,6 +411,44 @@ def audit_chain():
     return d
 
 
+def mail_flow():
+    d = Diagram("mail-flow", "How a reviewer hears about a script", 760, 250)
+    d.node("app", 8, 20, 176, 66, "container-app", "Brigalow", "Works out who needs to know", "dark")
+    d.node("id", 234, 20, 176, 66, "managed-identity", "Managed identity", "Signs in without a password", size=11.5)
+    d.box("graph", 460, 20, 130, 66, "Microsoft Graph", "Sends from one mailbox only", "cyan", 11.5)
+    d.node("rev", 640, 20, 112, 66, "users", "Reviewer", "Gets an email", "orange", 11.5)
+    for a, b in (("app", "id"), ("id", "graph"), ("graph", "rev")):
+        d.arrow(f"{a} r", f"{b} l")
+    d.node("ent", 460, 160, 130, 66, "entra-id", "Entra ID", "Signs them in", size=11.5)
+    d.box("page", 234, 160, 176, 66, "The script's page", "They read it, then approve or reject", "good", 11.5)
+    d.arrow("rev b", "ent r", "opens the link", via=[(696, 193)], at=(696, 130), room=90)
+    d.arrow("ent l", "page r")
+    d.arrow("page l", "app b", "decision", via=[(96, 193)], at=(165, 193))
+    d.label(8, 240, "The email can't approve anything by itself.", 11.5, True, INK)
+    return d
+
+
+def threat_flow():
+    d = Diagram("threat-flow", "How threat lists are used", 760, 290)
+    d.box("feed", 8, 14, 170, 70, "Threat feeds", "TAXII 2.1, from organisations you choose", "cyan")
+    d.box("list", 236, 14, 190, 70, "Brigalow's copy", "Updated every hour. Withdrawn entries are removed", "plain")
+    d.arrow("feed r", "list l", "HTTPS", room=50)
+    d.box("up", 8, 134, 170, 62, "New script", "Its fingerprint, domains, addresses and links", "orange")
+    d.box("cmp", 236, 134, 190, 62, "Compare", "Before anything is signed", "dark")
+    d.box("blk", 500, 112, 252, 44, "On a list", "Blocked, or sent to a reviewer", "bad")
+    d.box("ok", 500, 172, 252, 44, "Not on a list", "The other checks decide", "good")
+    d.arrow("up r", "cmp l")
+    d.arrow("list b", "cmp t")
+    d.arrow("cmp r:0.3", "blk l", via=[(463, 152.6), (463, 134)], colour=RED)
+    d.arrow("cmp r:0.7", "ok l", via=[(463, 177.4), (463, 194)], colour=GREEN)
+    d.box("old", 8, 226, 170, 56, "Signed scripts", "What each one mentions", "orange")
+    d.box("again", 236, 226, 190, 56, "Compare again", "Whenever a list changes", "dark")
+    d.box("late", 500, 234, 252, 48, "Listed since", "Downloads stop, and administrators are told", "bad")
+    d.arrow("old r", "again l")
+    d.arrow("again r", "late l", via=[(463, 254), (463, 258)], colour=RED)
+    return d
+
+
 def scan():
     people = (("b", "Brigalow", "dark"), ("m", "Malware scan", "cyan"), ("c", "Code check", "cyan"), ("s", "Sandbox run", "cyan"))
     steps = (("st", "b", 0, "Starts a new container", "One per upload", "plain"), ("av", "m", 1, "ClamAV reads the file", "", "plain"), ("ast", "c", 1, "Rules read the code", "It isn't run here", "plain"),
@@ -514,4 +552,4 @@ GUIDES = [
     guide("guide-windows", "Running a signed script", (("u", "You", "orange"), ("w", "Windows", "cyan"), ("i", "IT team", "orange")), (("d", "u", 0, "Download the signed copy", "", "plain"), ("c", "u", 1, "Check its signature", "", "plain"), ("s", "w", 2, "Shows a status", "", "plain"), ("r", "u", 3, "Run it", "Valid", "good"), ("n", "u", 4, "Download it again", "HashMismatch or NotSigned", "warn"), ("h", "i", 3, "Set up trust", "UnknownError", "warn")),
           [("d", "c"), ("c", "s"), ("s", "r", "", GREEN), ("s", "h", "", AMBER), ("s", "n", "", AMBER)]),
 ]
-ALL = [sign_parts, sign_make, sign_check, sign_trust, sign_expiry, journey, context, components, azure, azure_network, azure_identity, azure_logging, azure_production, azure_environments, entra_setup, windows_setup, data_model, states, signin, audit_chain, scan, boundaries, deploy_stages, rollout, key_life, *GUIDES]
+ALL = [sign_parts, sign_make, sign_check, sign_trust, sign_expiry, journey, context, components, azure, azure_network, azure_identity, azure_logging, azure_production, azure_environments, entra_setup, windows_setup, data_model, states, signin, audit_chain, mail_flow, threat_flow, scan, boundaries, deploy_stages, rollout, key_life, *GUIDES]

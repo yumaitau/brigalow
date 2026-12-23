@@ -1,7 +1,7 @@
 {
   "common": {
-    "version": "1.0", "date": "23 December 2026", "iso": "2026-12-23", "describes": "Brigalow 0.0.1, as at 23 December 2026",
-    "history": [["1.0", "23 December 2026", "First edition"]]
+    "version": "1.1", "date": "23 December 2026", "iso": "2026-12-23", "describes": "Brigalow 0.0.1, as at 23 December 2026",
+    "history": [["1.0", "23 December 2026", "First edition"], ["1.1", "23 December 2026", "Added email, reminders and threat lists"]]
   },
   "documents": {
     "signing": {
@@ -25,7 +25,7 @@
     },
     "admin-guide": {
       "file": "Administrator-Guide", "title": "Administrator Guide", "kicker": "Guides for administrators and auditors", "part": "Guide",
-      "subtitle": "Manage people, signing policies and keys, read the audit log, connect your SIEM, and roll signing out to Windows.",
+      "subtitle": "Manage people, policies and keys, read the audit log, connect your SIEM, email and threat lists, and roll signing out to Windows.",
       "audience": "Administrators, auditors and key custodians",
       "about": "This explains how each part works and how to use it. For step-by-step checklists with sign-off, use the *Standard Operating Procedures*. To install Brigalow, use the *Azure Deployment Guide*."
     },

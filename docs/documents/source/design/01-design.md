@@ -35,13 +35,15 @@ PowerShell scripts run much of a Windows organisation, and attackers use them to
 | F8 | Administrators manage people and roles, and what they can upload | 9 |
 | F9 | Every action is recorded, searchable and exportable | 10 |
 | F10 | The audit log can go to a SIEM | 8, 10 |
+| F11 | People are emailed when something needs them, and reminded | 8, 11 |
+| F12 | Scripts are compared with threat lists, and again after signing | 5, 8 |
 
 ## How well it must do it
 
 | ID | Requirement | How it's met |
 |---|---|---|
 | N1 | Signing keys can't be copied | HSM keys marked non-exportable |
-| N2 | Data stays in Australia | Templates accept only Australian regions. Section 13 lists the exceptions |
+| N2 | Data stays in Australia | Templates accept only Australian regions. Section 14 lists the exceptions |
 | N3 | A failure never causes a signature | Every check has to finish and match |
 | N4 | Changes to the audit log can be detected | Chained entries, an offline checker and a SIEM copy |
 | N5 | Scripts up to 20 MB | Tested to nearly 20 MB in the sandbox, and 3 MB end to end on Azure |
@@ -134,6 +136,7 @@ PowerShell scripts run much of a Windows organisation, and attackers use them to
 |---|---|---|
 | Malware | ClamAV, with its list of known malware built into the image | The name of any match, and whether the scan finished |
 | Code | PowerShell's own parser, then about 30 rules | Findings, each with a line number |
+| Threat lists | Finds every domain, address and link, including simply hidden ones, and compares them and the file with your feeds | Which list, what it matched and the line |
 | Behaviour | Runs it as an ordinary user with no network, and records system calls | Programs started, files written or deleted, connections tried, and commands the sandbox doesn't have |
 
 Data files (`.psd1`) are parsed and scanned but not run.
@@ -142,12 +145,18 @@ Data files (`.psd1`) are parsed and scanned but not run.
 
 | Evidence | Result |
 |---|---|
-| Malware, or any high finding | **Block** |
+| Malware, a match with a threat list, or any other high finding | **Block** |
 | Any medium finding, any recorded behaviour, a run that didn't finish, or a command the sandbox doesn't have | **Review** |
 | Only low findings, or none | **Sign** |
 | The report is missing, late, too large, or doesn't match this script | **Fail.** Nothing is signed |
 
 The report must carry the random number Brigalow made for this scan and the script's exact fingerprint. An old or swapped report is refused.
+
+## After a script is signed
+
+![How threat lists are used](diagrams/threat-flow.png)
+
+Brigalow keeps a note of what each script mentions. When a threat list changes, it compares signed scripts again. A match stops downloads, adds an audit entry and emails administrators. It can't reach copies that are already on computers.
 
 ## Rejections and other explanations
 
@@ -210,6 +219,10 @@ Build systems can send a file's fingerprint instead of the file, using the `brig
 | `credentials` | Hashes of sessions and API tokens | Can be revoked |
 | `audit_entries` | Everything that happened | Add only |
 | `event_feeds` | The last entry each SIEM accepted | Yes, by the feed |
+| `outbox`, `mail_status` | Emails waiting to go, and whether sending works | Yes, by the scheduler |
+| `threat_feeds`, `indicators` | Each list, and how far it has got | Yes, as each list says |
+| `script_observables` | What each script mentions | Add only |
+| `late_matches` | Signed scripts that were listed later | Add only |
 | `rate_limits` | Recent request counts | Yes, and old ones are cleared |
 
 **Keeping organisations apart.** Every table that holds an organisation's data records which one it belongs to. The database itself enforces that, so a mistake in the code can't show one organisation another's data.
@@ -225,6 +238,8 @@ Build systems can send a file's fingerprint instead of the file, using the `brig
 | Azure Container Instances | Sandboxes | Managed identity | The script, inside your network | Scripts can't be checked |
 | Azure Monitor (Logs Ingestion) | Sentinel | Managed identity | Audit entries | Brigalow keeps its place and catches up |
 | Splunk, HTTPS, syslog | Other SIEMs | A token, or TLS | Audit entries | The same |
+| Microsoft Graph (optional) | Email | Managed identity | Names, script names, reasons and links | Emails wait, and are sent later if they still matter |
+| TAXII 2.1 feeds (optional) | Threat lists | A password or token | Nothing about scripts | The last copy is used, and each script says so |
 | Timestamp service | Proof of when | None | A fingerprint of the signature | Scripts that need one can't be signed |
 | Azure Artifact Signing (optional) | Another way to sign | Managed identity | A fingerprint | Requests that use it fail |
 | Your own checks, called gates (optional) | Extra rules before signing | A shared secret | IDs, the requester's verified details and the fingerprint | The request is refused |
@@ -277,6 +292,22 @@ Pipelines use a short-lived identity from the build system, or an API token limi
 
 **What it doesn't prove.** Someone with full control of the database could remove the newest entries, or rebuild the whole chain. A second copy shows that: your SIEM's, or a signed checkpoint. Checkpoints need an HSM connected through PKCS#11, so on Azure Key Vault, use the SIEM.
 
+# Things it does by itself
+
+Brigalow has its own scheduler, so it doesn't need another service to remind people or update lists. What it has to do is kept in the database, so a restart loses nothing and repeats nothing.
+
+![How a reviewer hears about a script](diagrams/mail-flow.png)
+
+| Job | How often |
+|---|---|
+| Look for emails to send, reminders that are due and warnings for administrators | Every 20 seconds |
+| Send audit entries to each SIEM | Every 5 seconds |
+| Look for threat lists that are due an update | Every 30 seconds. Each list is fetched every hour unless you change it |
+| Compare signed scripts with threat lists again | Every 30 seconds |
+| Close requests nobody decided, and scans that were interrupted | Every second |
+
+Each email has a unique reason, such as "this reviewer, this script, 24-hour reminder", and a reason is only ever used once. New items wait 45 seconds, so several uploads together make one email.
+
 # Running on Azure
 
 ![What the templates create in Azure](diagrams/azure.png)
@@ -320,6 +351,7 @@ The second picture is what we recommend for production. We haven't built it, and
 | Audit entries for Sentinel | Log Analytics in your region | No |
 | Audit entries for another SIEM | Wherever it's hosted. They include names, script names and reviewers' reasons | That depends on your SIEM |
 | Sign-in | Microsoft Entra ID | That depends on your Microsoft tenant, not Brigalow |
+| Emails | Your Microsoft 365 tenant | That depends on your Microsoft tenant |
 | Fingerprint for a timestamp | The timestamp service you choose | Possibly |
 | Fingerprint for Artifact Signing | Japan East, if you turn it on | Yes |
 
@@ -382,6 +414,8 @@ The likelihoods are our judgement. Replace them with your own.
 | F8 People | AT-USR-01 |
 | F9 Audit log | AT-LOG-01, AT-AUD-01 |
 | F10 SIEM | AT-SIEM-01, and the Azure results in `docs/proof/operations` |
+| F11 Email | AT-MAIL-01, against a stand-in for Microsoft Graph |
+| F12 Threat lists | AT-INTEL-01, against a stand-in TAXII server |
 | N1 Keys can't be copied | AT-KEY-03, with a software HSM. On Azure, Brigalow refuses to start with a key that can be exported |
 | N2 Data stays in Australia | The templates refuse other regions. There's no automated test |
 | N3 Fail closed | AT-SCR-05, AT-GATE-01 |
@@ -405,6 +439,8 @@ Each test is described in `docs/acceptance-tests.md` in the repository.
 | `[tsa]` | The timestamp service and its certificate |
 | `[[trust_anchors]]` | Root certificates that signing certificates must lead to |
 | `[[siem]]` | Where to send the audit log |
+| `[[email]]` | The mailbox to send from, the time zone and when to remind people |
+| `[[threat_feeds]]` | Each threat list, and what to do about a match |
 | `[rate_limit]` | Requests allowed for each person or token. The default is 600 a minute |
 | `[support]`, `logo_file` | Your help desk and logo |
 
@@ -423,3 +459,4 @@ Passwords never go in the settings file. They come from the environment, or from
 | **PKCS#11** | The standard way for programs to talk to an HSM |
 | **RFC 3161** | The standard for timestamps |
 | **SIEM** | A security team's system for watching logs |
+| **TAXII, STIX** | The standard ways to share threat lists, and to describe what's in them |

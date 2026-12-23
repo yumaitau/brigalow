@@ -128,7 +128,7 @@ A signed script keeps working wherever it is, even if you block its author. You 
    - Is anyone both an administrator and a key custodian? Split them up.
    - Are there still at least two administrators and two approvers?
 4. Change or block people with SOPs 2 and 3.
-5. Look for API tokens nobody needs. In **Audit log**, choose **Sign-ins and access** and look for **created an API token**. They last up to 30 days. To turn one off, see the *Administrator Guide*, guide 8.
+5. Look for API tokens nobody needs. In **Audit log**, choose **Sign-ins and access** and look for **created an API token**. They last up to 30 days. To turn one off, see the *Administrator Guide*, guide 10.
 
 **Check it worked.** The list matches what the system owner agreed to.
 
@@ -345,13 +345,16 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
 1. Open **Scripts** and choose **In progress**. Look for any that have been **Checking** for more than 15 minutes. Then choose **Not signed** and look for several that **Couldn't finish**.
 2. Open **Approvals**. Open anything that's been waiting a while and check **Decide by**. If it closes in the next day, remind its reviewers.
 3. Open **Sentinel** (or **Splunk**, or **SIEM**). It should say **Up to date** or **Sent**.
-4. Open **Users**. If anyone is under **Waiting for access**, check whether they should be.
-5. Open **Audit log** and choose **Sign-ins and access**. Look for access changes you didn't expect. Changes to groups are in Entra ID's audit log, not here.
+4. Open **Threat lists** and **Email**, if you use them. Both should have no warnings.
+5. Open **Users**. If anyone is under **Waiting for access**, check whether they should be.
+6. Open **Audit log** and choose **Sign-ins and access**. Look for access changes you didn't expect. Changes to groups are in Entra ID's audit log, not here.
 
 | If you see | Do this |
 |---|---|
 | Many scripts couldn't finish | *Administrator Guide*, "When something goes wrong" |
-| **Not getting through** | SOP 11 |
+| **Not getting through** on the SIEM page | SOP 11 |
+| A warning on **Email** or **Threat lists** | SOP 16 |
+| **Signed scripts now on a threat list** | SOP 17, straight away |
 | An access change nobody can explain | Block the person who made it (SOP 3) and tell your security team |
 | A blocked script that matched malware | Tell your security team, and check the author's computer |
 
@@ -517,9 +520,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
 | Time | About 20 minutes |
 :::
 
-This makes a temporary copy and leaves the real database alone.
-
-**Before you start.** The copy costs money while it exists, so finish on the same day.
+This makes a temporary copy and leaves the real database alone. The copy costs money while it exists, so finish on the same day.
 
 1. Open a working session (*Azure Deployment Guide*, section 12).
 2. Restore the latest backup to a new server. To choose a time, add `--restore-time`, such as `2027-02-01T09:00:00Z`.
@@ -555,7 +556,76 @@ This makes a temporary copy and leaves the real database alone.
 **Record.** How long the restore took, the entry number, and anything that didn't go to plan.
 
 ::: good
-We did this on Azure on 23 December 2026. The copy was ready in 8 minutes, and its last audit entry was number 183, the same as the live site. A larger database will take longer.
+We did this on Azure on 23 December 2026. The copy was ready in 8 minutes with every audit entry. A larger database takes longer.
 :::
 
-**In a real disaster.** Stop people using the site first. Restore to a new server, compare the last audit entry with your SIEM, and work out which decisions and access changes happened after that moment. The deployment tool connects Brigalow to the original server, so pointing it at a restored one means changing `db_host` in its settings. Plan for that before you need it, because we haven't automated or rehearsed that part.
+**In a real disaster.** Stop people using the site, restore to a new server, and compare the last audit entry with your SIEM. Then point Brigalow at the new server by changing `db_host` in its settings. The tool can't do that yet and we haven't rehearsed it, so plan it first.
+
+# Get email or a threat list working again
+
+::: card
+| Procedure | |
+|---|---|
+| Purpose | Restore Brigalow's emails or a threat list |
+| Who | Administrator, with the Azure operator or Exchange administrator |
+| When | The **Email** page says **Not getting through**, or **Threat lists** says **Can't update** |
+| Time | 15 to 60 minutes |
+:::
+
+Nothing is lost while either is down. Emails that still matter are sent when it's back. Scripts are compared with the last copy of the list, and each script's page says so.
+
+1. Open the page and read **What's wrong** and since when.
+2. Fix the cause:
+
+   | It says | What to do |
+   |---|---|
+   | Brigalow isn't allowed to send from this mailbox | Ask an Exchange administrator to run `Test-ServicePrincipalAuthorization` for Brigalow and the mailbox. A new permission can take two hours |
+   | Microsoft 365 has no mailbox at that address | Check whether it was renamed or deleted |
+   | Azure didn't give Brigalow a sign-in token | Open a working session (*Azure Deployment Guide*, section 12) and run the app command again |
+   | It didn't accept Brigalow's username or password | Get a new password from the feed's owner. Put it in the private folder and run the app command again |
+   | There's no collection at that address | Ask the feed's owner whether it moved |
+   | Brigalow couldn't connect | Check that your firewall allows the address on the page |
+
+3. For email, choose **Send me a test email**. For a threat list, wait five minutes and refresh the page.
+
+**Check it worked.** The page says **Working** or **Up to date**.
+
+**Record.** How long it was down, and why.
+
+# Deal with a threat list match
+
+::: card
+| Procedure | |
+|---|---|
+| Purpose | Act on a script that mentions something attackers use |
+| Who | Security team, with an administrator |
+| When | Straight away for a signed script. The same day for a blocked one |
+| Time | Depends on what you find |
+:::
+
+**If the script is already signed**
+
+Brigalow has stopped anyone downloading it, but copies on computers still run.
+
+1. Open **Threat lists** and choose the script. Its page says which list, what it matched and when.
+2. Treat it as real until you know otherwise. Follow SOP 4 to find and stop the copies.
+3. Talk to the author. Did they write that part? Where did it come from?
+4. Look at the other scripts they uploaded. In **Audit log**, search for their name.
+
+**If the script was blocked**
+
+1. Open the script and read **What the checks found**. Choose the line number.
+2. Ask the author why the address is there. If they don't know, treat their computer as suspect.
+
+**If the list is wrong**
+
+Do this only when your security team agrees that the address is safe.
+
+1. Open a working session (*Azure Deployment Guide*, section 12). Check that no script is **Checking**.
+2. In `$W/threat-feeds.json`, add the domain or address to that feed's `ignore` list, such as `"ignore": ["github.com"]`. This covers every name under it too.
+3. Run `source "$W/app-command"`, then store the private folder again.
+4. Tell the feed's owner, so they can correct it.
+
+**Check it worked.** The signed script can be downloaded again, or the blocked one passes when it's uploaded again.
+
+**Record.** The script, the list and what it matched, what you decided and who agreed. Review the `ignore` list every three months with SOP 5.

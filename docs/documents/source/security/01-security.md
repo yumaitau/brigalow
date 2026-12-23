@@ -29,7 +29,7 @@ Be clear about these with anyone relying on it.
 | **Fail closed** | A missing, late, mismatched or incomplete check never leads to a signature. There's no fallback to a weaker key |
 | **Two people for anything risky** | The author can't approve. Key custodians can't upload or approve. Nobody can change their own access |
 | **Evidence, then decision** | The sandbox rates what it finds, before the script runs. Brigalow turns those ratings into sign, review or block, and checks the report belongs to this script |
-| **Least privilege** | Brigalow's Azure identity can read and sign with keys, fetch its images, start and delete sandboxes, and add audit entries. It can't change, copy or delete keys |
+| **Least privilege** | Brigalow's Azure identity can read and sign with keys, fetch its images, start and delete sandboxes, and add audit entries. If you turn on email, it can send from one mailbox. It can't change, copy or delete keys |
 | **Nothing sent is trusted** | Every request is checked again on the server, whatever the page showed |
 | **Leave a trail** | An action and its audit entry are saved together, or not at all |
 | **No hidden powers** | There's no key export, no approve-all, and no override |
@@ -54,7 +54,7 @@ Be clear about these with anyone relying on it.
 | **B2** Browsers to Brigalow | Pages, uploads and decisions | HTTPS, session cookies, a check that each change came from our own page, and no code from other sites |
 | **B3** Brigalow to the HSM | Fingerprints to sign | Managed identity that can read keys and sign, and nothing else. Every signature is checked before it's used |
 | **B4** Brigalow to the database | Everything it stores | Encrypted connection. A login that can't change or delete audit entries. The database also refuses a query for the wrong organisation, which guards against mistakes in our code |
-| **B5** Brigalow to timestamps, SIEM and gates | Fingerprints, audit entries, small signed messages | HTTPS or TLS with a checked certificate. No redirects. Addresses come only from the operator |
+| **B5** Brigalow to timestamps, SIEM, gates, email and threat feeds | Fingerprints, audit entries, small signed messages, emails. Threat lists come back | HTTPS or TLS with a checked certificate. No redirects. Addresses come only from the operator |
 | **B6** Operators to Brigalow | Settings, database changes | A separate database login that never reaches the website |
 | **B7** Brigalow to the sandbox | One script, and a report coming back | The sandbox is treated as hostile. See section 6 |
 
@@ -80,6 +80,10 @@ The last column names the automated test for each threat, where there is one. We
 | Someone edits the audit log | The database login can't. Entries are chained. A copy goes to the SIEM | A database owner could rewrite it all. The SIEM's copy would show that | AT-AUD-01, AT-AUD-02 |
 | Audit entries don't reach the SIEM | Brigalow keeps its place, tries again, and shows the problem | Syslog doesn't confirm arrival | AT-SIEM-01 |
 | Someone in another organisation sees your data | Every record has an owner, checked in the database as well as in the code | None known | AT-TEN-01 |
+| Someone approves a script through an email, or tricks a reviewer with a fake one | Emails only link to the script's page, which needs a sign-in. No link decides anything | A convincing fake. The *User Guide* says how to check | AT-MAIL-01 |
+| Brigalow's identity sends email as someone else | Exchange limits it to one mailbox | An administrator who grants more than the guide says | Checked by hand |
+| A threat feed is wrong, hostile or down | A feed can only make results stricter, never get a script signed. Its text is limited and cleaned | A wrong entry blocks good scripts until an operator ignores it | AT-INTEL-01 |
+| A script is found to be harmful after it's signed | Signed scripts are compared again when a list changes. A match stops downloads and tells administrators | Copies already on computers still run | AT-INTEL-01 |
 | Too many requests | Limits per person and token, on size, and on how much runs at once | A large attack on the network itself | AT-OPS-02 |
 | Secrets end up in logs | Secrets come from files or the environment, and are hidden in messages | Secrets people put in their own scripts | AT-OPS-01 |
 | A component with a known flaw | Rust components are pinned and checked against a public list in every build | Flaws nobody has reported. The system packages in the images aren't checked automatically | Build audit |
@@ -107,7 +111,8 @@ The sandbox runs Linux, so a script that only does harm on Windows can look quie
 These block the script, and nobody can override them. The rules look for the common forms of each one. Other ways of doing the same thing go to a reviewer.
 
 
-- a match with known malware
+- a match with known malware, or a file on a threat list
+- a domain, address or link on a threat list, unless you choose to send those to a reviewer
 - code that PowerShell can't read
 - downloading code and running it, or decoding hidden text and running it
 - starting PowerShell with an encoded command
@@ -166,7 +171,7 @@ Anyone with **Owner** or **Contributor** on the resource group can read the webs
 
 | What | How |
 |---|---|
-| The controls in section 5 | 99 automated tests, against a real database, a software HSM and a test identity provider. All passed on 23 December 2026 |
+| The controls in section 5 | 122 automated tests, against a real database, a software HSM and a test identity provider. All passed on 23 December 2026 |
 | The sandbox's network | A script on the live test site tried Azure's DNS and metadata services and the internet. Nothing got through |
 | Restoring the database | A real restore on Azure. Every audit entry was there |
 | Signatures | Checked with OpenSSL and `osslsigncode`, which are independent of Brigalow, and on Windows PowerShell 5.1 |
@@ -184,6 +189,7 @@ Anyone with **Owner** or **Contributor** on the resource group can read the webs
 | **A penetration test by an outside company** | Someone who didn't build it will find things we didn't |
 | **An independent review of the script portal** | It's the newest and most exposed part |
 | Splunk, syslog and HTTPS feeds with real products | We used a stand-in |
+| Email with a real Microsoft 365 mailbox, and a real threat feed | We used stand-ins for both, including outages and wrong answers |
 | Heavy use by many people at once | We've tested size and limits, not hundreds of users |
 | The production design in the *Azure Deployment Guide* | It's a recommendation, not something we've built |
 | Physical HSMs from other vendors | We tested with software that behaves like one |
@@ -218,6 +224,7 @@ Brigalow is one part of the protection. These are yours.
 | Limit who has Owner and Contributor in Azure | They can change what runs |
 | Turn on `AllSigned` and App Control | Without them, unsigned scripts still run |
 | Connect a SIEM and set up alerts | It's your independent copy of the log |
+| Choose good threat lists, and look at matches the same day | A list is only as good as whoever runs it |
 | Choose approvers who read PowerShell | The review is only as good as the reviewer |
 | Rebuild the sandbox image often | Its list of known malware only changes when you do |
 | Tell people not to put passwords in scripts | Reviewers and auditors can read them, and Brigalow keeps them |
@@ -231,6 +238,6 @@ Brigalow is one part of the protection. These are yours.
 | A bad script was signed | Find where it went, and stop it on computers | SOP 4 |
 | An account may be compromised | Block it | SOP 3 |
 | The audit log fails verification | Keep everything as it is, and compare with the SIEM | SOP 13 |
-| A script matched malware | Look at the author's computer | SOP 10 |
+| A script matched malware or a threat list | Look at the author's computer, and stop any copies | SOP 17 |
 
 To report a security problem in Brigalow itself, open the **Security** tab of the repository on GitHub and choose **Report a vulnerability**. Please don't open a public issue. We'll reply within five business days.

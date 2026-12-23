@@ -21,6 +21,7 @@ Brigalow checks PowerShell scripts and signs the ones that pass. On Azure it run
 - A signing key that has never existed outside the HSM
 - Harmless scripts signed automatically, and risky ones sent to a reviewer
 - An audit log, with a copy in Log Analytics if you want one
+- Emails to reviewers and administrators, and checks against threat lists, if you want them
 
 ## How long it takes
 
@@ -51,6 +52,8 @@ Never let production computers trust the test certificate. Anyone who can get a 
 | How many approvals | 1 to start | System owner |
 | How long to keep uploads | Ask your records team. Brigalow doesn't delete them yet | Records team |
 | Which SIEM | Microsoft Sentinel is the simplest on Azure | Security team |
+| Email | A shared mailbox for Brigalow to send from | Exchange administrator |
+| Threat lists | Any TAXII 2.1 feed you can join | Security team |
 
 ## Which signing service
 
@@ -93,6 +96,7 @@ Use the [Azure pricing calculator](https://azure.microsoft.com/pricing/calculato
 | Brigalow | Database | 5432, encrypted | Yes |
 | Internet | Database | any | **No.** It has no public address |
 | Brigalow | Key Vault, Entra ID, Azure, data collection rule | 443 | Yes |
+| Brigalow | Microsoft Graph and your threat feeds, if you use them | 443 | Yes |
 | Brigalow | Anywhere else | any | Yes. The template doesn't limit it. A firewall can (section 11) |
 
 ## Azure permissions
@@ -106,6 +110,7 @@ Use the [Azure pricing calculator](https://azure.microsoft.com/pricing/calculato
 | Brigalow | Azure Container Instances Contributor | The sandbox resource group only |
 | Brigalow | A custom role that can only join containers to a subnet | The sandbox subnet only |
 | Brigalow | Monitoring Metrics Publisher, if you add Sentinel | The data collection rule only |
+| Brigalow | Application Mail.Send, if you add email. It's given in Exchange, not Azure | One mailbox only |
 | Key operator (a person) | Key Vault Crypto Officer | This vault only |
 
 Brigalow can use the signing key, but it can't change, copy or delete keys. Azure's ready-made **Key Vault Crypto User** role allows more than that, so the template makes a smaller one. The key operator can create keys and turn them off, but can't export them either.
@@ -122,7 +127,7 @@ You need:
 
 ![Deployment, start to finish](diagrams/deploy-stages.png)
 
-**Copy the commands from `docs/guides/azure-setup.md` in the repository, not from this document.** Long commands here can be split across lines. The file covers sections 5, 6, 8, 9 and 12. The commands in section 11 are only here.
+**Copy the commands from `docs/guides/azure-setup.md` in the repository, not from this document.** Long commands here can be split across lines. The file covers sections 5, 6, 8, 9 and 12. Sections 10.4 and 10.5 are in `email.md` and `threat-lists.md` beside it. The commands in section 11 are only here.
 
 Replace anything in angle brackets, such as `<subscription ID>`, along with the example names, *Example Department*, and the example network, `203.0.113.10/32`.
 
@@ -216,6 +221,8 @@ These need Entra ID P1. Temporary access and access reviews need P2 or Entra ID 
 | `--policies <auto>,<review>` | The names of the two signing policies. The default is `scripts-auto,scripts-review` |
 | `--tsa <folder>` | Turns on timestamps |
 | `--sentinel` | Sends the audit log to Log Analytics |
+| `--email-from <mailbox>` | Sends email from that mailbox. Add `--time-zone` if you aren't on Sydney time |
+| `--threat-feeds <file>` | Compares scripts with threat lists |
 | `--support-name`, `--support-email`, `--support-phone`, `--support-url` | Shows people where to get help, on every page |
 | `--artifact-signing <file>` | Adds Azure Artifact Signing |
 
@@ -287,6 +294,18 @@ Without timestamps, every signature stops working when the certificate expires.
    ```
 
 It can take a few minutes the first time.
+
+## Send email
+
+![How a reviewer hears about a script](diagrams/mail-flow.png)
+
+{{email: Set it up in Azure}}
+
+## Check scripts against threat lists
+
+![How threat lists are used](diagrams/threat-flow.png)
+
+{{threat-lists: Set it up in Azure}}
 
 # Get ready for production
 

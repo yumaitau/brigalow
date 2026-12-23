@@ -45,7 +45,24 @@ You stay signed in for up to an hour. If you're on a shared computer, sign out o
 | **Users** | Who can use Brigalow | Administrators |
 | **Audit log** | Everything that has happened | Administrators and auditors |
 | **Sentinel**, **Splunk** or **SIEM** | Whether your security team's system is getting a copy of the audit log | Administrators and auditors |
+| **Threat lists** | Lists of harmful files and addresses that scripts are compared with | Administrators and auditors |
+| **Email** | Whether Brigalow's emails are getting through | Administrators and auditors |
 | **Help** | Short versions of these guides | Everyone |
+
+## Emails you may get
+
+If your organisation has turned on email, Brigalow writes to you when something needs you.
+
+| If you | You get an email when |
+|---|---|
+| Review scripts | A script needs your decision, then a reminder if it's still waiting and another before it closes |
+| Upload scripts | A reviewer approves or rejects your script, or nobody decided in time |
+
+Scripts that are signed automatically don't send an email, because they only take a few minutes.
+
+**You can't approve from the email itself.** Choose **Read and decide**, sign in, read the script, then decide on its page.
+
+**To check an email is real,** make sure its links go to the address you normally use for Brigalow. It never asks for your password or attaches a script. If you aren't sure, open Brigalow yourself. Anything waiting for you is there too.
 
 # Get a script signed
 
@@ -130,6 +147,7 @@ The audit log keeps your name, the script's name, the ticket number, the result 
 |---|---|
 | **Malware scan** | Compares the script with known malware, using ClamAV |
 | **Code check** | Reads the code without running it, and looks for commands that could change something or hide something |
+| **Threat lists** | Compares the file, and every domain, address and link in it, with lists of what attackers use. Your organisation chooses the lists |
 | **Sandbox** | Runs the script in a sealed computer with no network, and records which programs it starts, which files it touches and what it tries to connect to. Data files (`.psd1`) are read but not run |
 
 Each finding has an effect:
@@ -187,7 +205,8 @@ The page names the people who can approve it, and when the request closes. If it
 | Tries to switch off antivirus script scanning | Take it out. If you didn't write that part, don't run the script, and tell your IT security team |
 | Clears or removes event logs | Take it out |
 | Loads a program straight from memory, or injects code | Take it out, or ask your IT team for another way to do the job |
-| This file matches known malware | Don't run it or upload it again. Tell your IT security team now |
+| This file matches known malware, or is on a threat list | Don't run it or upload it again. Tell your IT security team now |
+| Mentions an address which is on a threat list | If you didn't write that part, don't run the script, and tell your IT security team. If you know the address is safe, ask them to have it left out, then upload the script again |
 
 ## If a reviewer rejected it
 
@@ -424,6 +443,9 @@ No. Brigalow keeps what was signed so it can be checked later. If you uploaded s
 
 **Does a signed script expire?**
 It depends on your organisation's settings. With a timestamp, it keeps working. Without one, it stops when the certificate expires. Ask your administrator which you have.
+
+**My script was signed, but now I can't download it. Why?**
+Its page says. Either its signing key has been turned off, or a threat list has named something in it since. If it's a threat list, don't run the copy you have, and tell your IT security team.
 
 **Can I run it on my own computer at home?**
 It'll show as `UnknownError`, because that computer doesn't trust your organisation's certificate.
