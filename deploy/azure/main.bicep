@@ -297,7 +297,11 @@ resource environment 'Microsoft.App/managedEnvironments@2024-03-01' = {
 resource environmentLog 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
   name: 'logs'
   scope: environment
-  properties: { workspaceId: logs.id, logs: [{ categoryGroup: 'allLogs', enabled: true }] }
+  properties: {
+    workspaceId: logs.id
+    // Not 'allLogs': that adds a log of every web address opened, and a sign-in address holds a one-time code.
+    logs: [for category in ['ContainerAppConsoleLogs', 'ContainerAppSystemLogs']: { category: category, enabled: true }]
+  }
 }
 
 output registryName string = registry.name

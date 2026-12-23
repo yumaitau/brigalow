@@ -256,9 +256,12 @@ time_zone = {q(a.time_zone)}
     for feed in json.loads(pathlib.Path(a.threat_feeds).read_text()) if a.threat_feeds else []:
         if password := feed.pop("password", None):
             name = feed_secret(feed["name"])
-            assert password == "key-vault", f"{a.threat_feeds} mustn't hold a password. Write \"password\": \"key-vault\" and use the feed-password stage"
-            assert name not in used, "two threat feeds have names that are too alike"
-            assert in_vault("secrets", name), f"{feed['name']} has no password yet. Run --stage feed-password --feed \"{feed['name']}\" first"
+            if password != "key-vault":
+                raise SystemExit(f"{a.threat_feeds} mustn't hold a password. Write \"password\": \"key-vault\", and store the real one with --stage feed-password")
+            if name in used:
+                raise SystemExit("Two threat feeds have names that are too alike. Rename one")
+            if not in_vault("secrets", name):
+                raise SystemExit(f"{feed['name']} has no password yet. Run --stage feed-password --feed \"{feed['name']}\" first")
             used.add(name)
             feed |= {"secret_url": f"{out['vaultUrl'].rstrip('/')}/secrets/{name}", "client_id": out["identityClientId"]}
         extra += f"\n[[threat_feeds]]\norg = {q(state['org'])}\n" + "".join(f"{k} = {q(v)}\n" for k, v in feed.items())
