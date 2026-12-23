@@ -57,14 +57,32 @@ impl Outside {
             kind: threats::FeedKind::Indicators,
             url: format!("{}/api/collections/1/", self.https),
             username: Some("agency".into()),
+            secret_url: None,
+            client_id: None,
             secret_file: Some(self.dir.path().join("secret")),
-            secret_env: None,
             tls_ca_file: Self::ca(),
             every_minutes: 60,
             on_match: OnMatch::Block,
             min_confidence: 0,
             ignore: vec![],
         }
+    }
+    /// The same feed, with its password in Key Vault.
+    fn vaulted(&self, org: Uuid) -> threats::Feed {
+        let mut config = self.feed(org);
+        config.secret_file = None;
+        config.name = "Vaulted".into();
+        let identity = brigalow_crypto::azure::ManagedIdentity::new(
+            &self.identity,
+            "test-header".into(),
+            Uuid::from_u128(7),
+            &self.https,
+        )
+        .unwrap();
+        let url = format!("{}/secrets/threat-feed", self.https);
+        let secret =
+            threats::VaultSecret::new(url.parse().unwrap(), identity, Self::ca().as_ref()).unwrap();
+        threats::Feed::new(&config, Some(threats::Secret::Vault(secret))).unwrap()
     }
     fn mailer(&self, org: Uuid) -> Arc<mail::Mailer> {
         let config = mail::Config {
@@ -201,6 +219,24 @@ async fn at_intel_01_a_feed_is_followed_and_never_trusted() {
     assert_eq!(look("iwr https://evil.example/a").await, []);
     assert_eq!(look("iwr https://ok.example/bad.ps1").await, []);
     assert_eq!(look("iwr https://new.example/").await.len(), 1);
+    // With its password in Key Vault, a new one there is enough. If the vault won't answer, the page
+    // says that and not that the feed is broken.
+    let vaulted = tokio::task::block_in_place(|| outside.vaulted(f.orgs[0]));
+    for (vault, why) in [
+        ("403", "doesn\u{2019}t let Brigalow read"),
+        ("404", "isn\u{2019}t in Key Vault"),
+        ("200 wrong-password", "username or password"),
+    ] {
+        outside.say("vault", vault);
+        assert!(!vaulted.refresh(&tenant).await.unwrap());
+        let state = tenant.threat_feed("Vaulted").await.unwrap();
+        assert!(state.problem.unwrap().contains(why), "{vault}");
+    }
+    outside.say("vault", "200 feed-password");
+    assert!(vaulted.refresh(&tenant).await.unwrap());
+    let state = tenant.threat_feed("Vaulted").await.unwrap();
+    assert!(state.failing_since.is_none() && state.indicators == 1);
+
     // ATT&CK explains findings. It isn't a list of bad things, so nothing is ever compared with it.
     let technique = |id: &str, name: &str, retired: bool| {
         json!({"type":"attack-pattern","id":format!("attack-pattern--{id}"),"name":name,"revoked":retired,

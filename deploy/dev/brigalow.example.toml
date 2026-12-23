@@ -41,4 +41,4 @@ db_user = "brigalow_runtime"
 # name = "Example CERT"
 # url = "https://taxii.example/api/collections/<id>/"
 # username = "agency"
-# secret_file = "/path/to/password"
+# secret_file = "/path/to/password"      # on Azure, use secret_url and client_id for Key Vault

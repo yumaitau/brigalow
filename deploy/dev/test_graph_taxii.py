@@ -1,4 +1,4 @@
-"""Loopback-only stand-in for Microsoft Graph, a TAXII 2.1 feed and Azure's identity endpoint.
+"""Loopback-only stand-in for Microsoft Graph, Key Vault, a TAXII 2.1 feed and Azure's identity endpoint.
 
 Prints the HTTPS port, then the identity port. `status` holds the answer Graph gives, and `feed`
 the one the feed gives. `objects.json` is a list of [date added, object] pairs."""
@@ -46,6 +46,12 @@ class Https(Quiet):
     def do_GET(self):
         path, _, query = self.path.partition("?")
         query = dict(urllib.parse.parse_qsl(query))
+        if path == "/secrets/threat-feed":
+            # `vault` holds the status Key Vault gives, then the password.
+            status, _, password = (root / "vault").read_text().partition(" ")
+            if self.headers.get("Authorization") != "Bearer graph-token":
+                status = 401
+            return self.answer(int(status), json.dumps({"value": password}).encode())
         wanted = "Basic " + base64.b64encode(b"agency:feed-password").decode()
         status = int((root / "feed").read_text())
         if self.headers.get("Authorization") != wanted:
