@@ -29,7 +29,7 @@ Brigalow never claims a signature is publicly trusted. It reports the trust tier
 1. Organisations and projects with strict tenant isolation.
 2. Human sign-in by OpenID Connect; workload identity by OIDC tokens from CI platforms (GitHub Actions first, GitLab next).
 3. Roles: org admin, key custodian, project admin, approver, submitter, auditor. Requesters can't approve their own requests. Custodians can't sign.
-4. Key backends behind one trait: PKCS#11 (tested against SoftHSM2), a software backend for `lab` mode only, then cloud KMS backends.
+4. Key backends behind one trait: PKCS#11 (tested against SoftHSM2), Azure Key Vault HSM keys, Azure Artifact Signing profiles, a software backend for `lab` mode only, then other cloud KMS backends.
 5. Key lifecycle: generate in backend, CSR, import issued chain, validate chain, activate, disable, retire. No private key export, ever.
 6. Signing policies with a **purpose** (`test` or `release`). Release keys can't be bound to test policies.
 7. Submitter rules that match verified OIDC claims (issuer, repository, ref, workflow, environment), not self-reported metadata.
@@ -39,6 +39,7 @@ Brigalow never claims a signature is publicly trusted. It reports the trust tier
 11. Digest signing API and `brig` CLI that hashes locally. Outputs: raw signature, detached CMS/PKCS#7, and RFC 3161 timestamp tokens from a configured TSA.
 12. Append-only, hash-chained audit log with signed checkpoints and an offline verifier.
 13. Server-rendered admin web UI. No Node.js toolchain.
+14. Opt-in PowerShell script portal: upload, scan, sandbox, approve, sign, download ([decision 0004](../decisions/0004-script-intake.md)).
 
 ## Later (planned, not v1)
 
@@ -52,8 +53,8 @@ Brigalow never claims a signature is publicly trusted. It reports the trust tier
 
 - Being a public CA, or issuing anything presented as publicly trusted.
 - Certificate lifecycle management for TLS (that's a CLM product's job; see BlakCert).
-- A UI over Azure Key Vault (that's Keyring).
-- Uploading whole artifacts by default. Deep signing of nested packages is a later, opt-in feature.
+- A UI over Azure Key Vault (that's Keyring). Brigalow only signs with vault keys an operator registers.
+- Uploading whole artifacts by default. The script portal is the one opt-in exception. Deep signing of nested packages is a later, opt-in feature.
 - Inventing cryptography. Brigalow uses vetted libraries and HSM mechanisms only.
 - FIPS or Common Criteria claims. Brigalow can run against a validated HSM; Brigalow itself is not validated.
 

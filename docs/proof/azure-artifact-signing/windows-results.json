@@ -1,0 +1,79 @@
+[
+ {
+  "policy": "AllSigned",
+  "ps": "5.1.20348.6016",
+  "os": "Microsoft Windows NT 10.0.20348.0"
+ },
+ {
+  "ran": false,
+  "signer": "CN=companyyumaitcom.onmicrosoft.com, O=companyyumaitcom.onmicrosoft.com, OU=Yuma IT",
+  "timestamp": "CN=Sectigo Public Time Stamping Signer R37, O=Sectigo Limited, S=Greater London, C=GB",
+  "phase": "nothing trusted",
+  "status": "UnknownError",
+  "file": "signed.ps1"
+ },
+ {
+  "ran": false,
+  "signer": "CN=companyyumaitcom.onmicrosoft.com, O=companyyumaitcom.onmicrosoft.com, OU=Yuma IT",
+  "timestamp": "CN=Sectigo Public Time Stamping Signer R37, O=Sectigo Limited, S=Greater London, C=GB",
+  "phase": "nothing trusted",
+  "status": "HashMismatch",
+  "file": "altered.ps1"
+ },
+ {
+  "ran": false,
+  "signer": "",
+  "timestamp": "",
+  "phase": "nothing trusted",
+  "status": "NotSigned",
+  "file": "unsigned.ps1"
+ },
+ {
+  "ran": false,
+  "signer": "CN=companyyumaitcom.onmicrosoft.com, O=companyyumaitcom.onmicrosoft.com, OU=Yuma IT",
+  "timestamp": "CN=Sectigo Public Time Stamping Signer R37, O=Sectigo Limited, S=Greater London, C=GB",
+  "phase": "root trusted",
+  "status": "Valid",
+  "file": "signed.ps1"
+ },
+ {
+  "ran": false,
+  "signer": "CN=companyyumaitcom.onmicrosoft.com, O=companyyumaitcom.onmicrosoft.com, OU=Yuma IT",
+  "timestamp": "CN=Sectigo Public Time Stamping Signer R37, O=Sectigo Limited, S=Greater London, C=GB",
+  "phase": "root trusted",
+  "status": "HashMismatch",
+  "file": "altered.ps1"
+ },
+ {
+  "ran": false,
+  "signer": "",
+  "timestamp": "",
+  "phase": "root trusted",
+  "status": "NotSigned",
+  "file": "unsigned.ps1"
+ },
+ {
+  "ran": true,
+  "signer": "CN=companyyumaitcom.onmicrosoft.com, O=companyyumaitcom.onmicrosoft.com, OU=Yuma IT",
+  "timestamp": "CN=Sectigo Public Time Stamping Signer R37, O=Sectigo Limited, S=Greater London, C=GB",
+  "phase": "root and publisher certificate trusted",
+  "status": "Valid",
+  "file": "signed.ps1"
+ },
+ {
+  "ran": false,
+  "signer": "CN=companyyumaitcom.onmicrosoft.com, O=companyyumaitcom.onmicrosoft.com, OU=Yuma IT",
+  "timestamp": "CN=Sectigo Public Time Stamping Signer R37, O=Sectigo Limited, S=Greater London, C=GB",
+  "phase": "root and publisher certificate trusted",
+  "status": "HashMismatch",
+  "file": "altered.ps1"
+ },
+ {
+  "ran": false,
+  "signer": "",
+  "timestamp": "",
+  "phase": "root and publisher certificate trusted",
+  "status": "NotSigned",
+  "file": "unsigned.ps1"
+ }
+]

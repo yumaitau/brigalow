@@ -1,0 +1,18 @@
+# 0004: Opt-in script intake and Azure Key Vault custody
+
+Date: 2026-12-22. Status: accepted.
+
+## Decision
+
+1. Brigalow accepts whole PowerShell scripts through an opt-in portal. Digest-only signing stays the default everywhere else.
+2. Portal keys have their own purpose, `intake`. They can't be bound to other policies, and the direct signing API refuses them.
+3. The sandbox reports evidence; `brigalow-core` decides. Missing, late, mismatched or incomplete evidence never signs.
+4. Automatic signing is an allowlist of known harmless commands. High-risk results can't be overridden.
+5. PowerShell Authenticode encoding is implemented with the existing `cms` and `der` crates. It adds no cryptography: hashing is RustCrypto and signatures come from the key backend. An independent implementation verifies it in tests.
+6. Azure Key Vault is a production backend, limited to enabled, non-exportable `RSA-HSM` 3072-bit keys at an exact version, using a managed identity. There is no client-secret option.
+
+## Why
+
+Checking a script needs its contents, so digest-only can't work for this feature. A separate purpose keeps that exception from weakening anything else. The sandbox runs Linux, where a Windows-only action can silently do nothing and look clean, so a quiet run alone can't justify a signature.
+
+Justin approved the Azure deployment on 2026-12-22, in Australian regions only. Azure Artifact Signing is not offered in any Australian region, so it is not used. [Decision 0005](0005-artifact-signing.md) later changed that.

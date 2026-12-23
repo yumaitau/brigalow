@@ -1,5 +1,7 @@
 # Azure Artifact Signing evaluation
 
+> Superseded on 2026-12-23 by [decision 0005](../decisions/0005-artifact-signing.md), which adds a real adapter. Kept as the record of what we checked first.
+
 Decision: document a possible future remote backend; do not create an account or implement a production adapter in Phase 9. The CSC mock is not an Azure adapter. All observations below come from the [2026-11-11 evidence register, A1–A10](../research/evidence-register.md); they are dated vendor documentation, not independently exercised service behaviour.
 
 | Consideration | Evidence and implication |

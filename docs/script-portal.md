@@ -1,0 +1,85 @@
+# PowerShell script portal
+
+People upload a script in the browser. Brigalow scans it for malware, reviews the code, runs it in a sealed sandbox and signs it if it's safe. It is off unless you configure it.
+
+## What happens to a script
+
+1. **Upload.** `.ps1`, `.psm1` or `.psd1`, up to 1 MB, 20 at a time.
+2. **Malware scan** with ClamAV.
+3. **Code review rules**, using PowerShell's own parser.
+4. **Sandbox run.** The script runs as an unprivileged user in a new container with no network. Brigalow records the programs it starts, files it writes or deletes and connections it attempts.
+5. **Decision.**
+
+| Result | What happens |
+| --- | --- |
+| Clean or low | Signed automatically |
+| Medium | Waits for an approver who isn't the author |
+| High, or malware found | Blocked. Nobody can override it |
+| Any check fails or times out | Not signed |
+
+6. **Download** the signed copy. Your original file is unchanged.
+
+Automatic signing is deliberately narrow: only scripts made of commands known to read, calculate or print. Deleting a file, calling .NET directly or starting a program always needs a reviewer. The sandbox is Linux, so Windows-only commands can't be observed there and are sent for review too.
+
+## Make Windows require signed scripts
+
+Install your root certificate in *Trusted Root Certification Authorities* and the signing certificate in *Trusted Publishers*, using Group Policy or Intune. Then set the execution policy to `AllSigned`:
+
+```powershell
+Set-ExecutionPolicy AllSigned -Scope LocalMachine
+```
+
+Test on a few machines first: this blocks every unsigned script. Microsoft describes execution policy as a safeguard against mistakes, not a security boundary, so use App Control for Business as well where you need enforcement. In [our test](proof/app-control/README.md), `-ExecutionPolicy Bypass` got an unsigned script past `AllSigned` with full freedom; with App Control on, the same script ran restricted, and unsigned programs didn't run at all.
+
+Signatures without a timestamp stop being valid when the signing certificate expires. Configure a timestamp service, or re-sign before then. With Azure Artifact Signing, certificates last 72 hours, so set `timestamp` to `required` in both policies.
+
+### Artifact Signing and AllSigned
+
+`AllSigned` runs a script without asking only if its exact publisher certificate is in *Trusted Publishers*. Azure Artifact Signing replaces that certificate about once a day, so a computer that trusts today's certificate won't run a script signed tomorrow. We [tested this on Windows](proof/azure-artifact-signing/README.md#what-windows-did).
+
+| You enforce signing with | Use |
+| --- | --- |
+| Execution policy (`AllSigned`) | Your own HSM key and certificate, which stay the same |
+| App Control for Business only | Either. Its rules can name the profile's permanent identity (EKU), which survives renewal ([tested](proof/app-control/README.md)) |
+| Both, which we recommend | Your own HSM key and certificate |
+
+## Set it up
+
+1. Register a key with purpose `intake`, import its certificate chain and activate it.
+2. Create two policies on that key, both with purpose `intake`: one without approval, one with an approval rule.
+3. Add the portal to the server configuration, using the policy names:
+
+```toml
+[intake.scanner]
+kind = "http"                      # a sandbox container you isolate yourself
+url = "http://sandbox.internal:8088/"
+token_file = "/run/brigalow/sandbox-token"
+
+[[intake.bindings]]
+org = "<organisation UUID>"
+project = "<project UUID>"
+auto_policy = "scripts-auto"
+review_policy = "scripts-review"
+```
+
+On Azure, use `kind = "azure_container_instances"`, which creates and deletes one container per upload. See [the Azure deployment](../deploy/azure/README.md).
+
+Build the sandbox from `deploy/sandbox` and rebuild it daily: malware signatures are baked in because the sandbox has no network. Never give it a route out, a cloud identity or access to other systems. With `kind = "http"`, isolation is your responsibility.
+
+An `intake` key signs only scripts that went through these checks. Requests to sign a digest directly with it are refused.
+
+## Use it from a pipeline
+
+```sh
+curl --fail --data-binary @Get-Report.ps1 -H "Authorization: Bearer $BRIGALOW_TOKEN" \
+  "https://brigalow.example/v1/orgs/$ORG/projects/$PROJECT/scripts?name=Get-Report.ps1"   # returns an id
+curl --fail -H "Authorization: Bearer $BRIGALOW_TOKEN" "https://brigalow.example/v1/orgs/$ORG/scripts/$ID"
+curl --fail -H "Authorization: Bearer $BRIGALOW_TOKEN" "https://brigalow.example/v1/orgs/$ORG/scripts/$ID/signed" -o Get-Report.ps1
+```
+
+## Limits
+
+- A clean result means nothing bad was seen, not that a script is safe.
+- Uploads are stored in the database so reviewers and auditors can see what was signed. There is no automatic deletion yet. Don't upload scripts containing passwords; the checks flag common ones.
+- Office macros aren't supported.
+- Scripts with non-English characters must be saved as UTF-8 with BOM.

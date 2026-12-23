@@ -1,0 +1,51 @@
+# Macrosine compared with Brigalow
+
+Reviewed 22 December 2026 from Macrosine's public website, brochure, case study and product screenshots. We have not used the product. "Not stated" means its public material doesn't say, not that the feature is missing.
+
+## What it is
+
+[Macrosine](https://www.macrosine.com.au/) is owned by Fujitsu and developed by its subsidiary oobe. People upload Office files with macros, or PowerShell scripts, to a web portal. It scans them, runs them in a sandbox, signs the safe ones and returns them. Fujitsu says it is the only provider that can deploy it. It sells mainly to Australian organisations working towards the Essential Eight.
+
+Its [case study](https://docs.fujitsu/documents/apac-adauntingtaskofofficemacromanagementcasestudy/A-Daunting-Task-of-Office-Macro-Management-case-study-en-apac-20251217.pdf) describes a government agency with 900,000 files to assess. The lesson: the hard part is the backlog and the non-technical user, not the cryptography.
+
+## Side by side
+
+| | Macrosine | Brigalow |
+| --- | --- | --- |
+| PowerShell upload, scan, sandbox, sign, download | Yes | Yes (new) |
+| Office macros (VBA) | Yes | **No** |
+| Sandbox | FortiSandbox or Trellix IVX, bought separately (shown in screenshots) | Built in; Linux only, so Windows-only behaviour goes to a reviewer |
+| Risk levels | Clean, Low, Medium, High | Same levels, each with a plain reason and line number |
+| Risky result | An administrator can override the rating | Someone other than the author must approve. High risk can't be overridden |
+| Bulk upload | Yes, used at 900,000-file scale | 20 files at a time, plus an API |
+| Signing key | "Public and private digital certificate support"; HSM use not stated | HSM only in production; keys can't be exported |
+| Stops the signing key being used on unscanned files | Not stated | Yes, enforced by key purpose |
+| Tamper-evident audit you can verify offline | "Detailed logging" | Yes |
+| CI/CD signing | Not stated | Yes, with verified build identity |
+| ServiceNow and Splunk | Yes | No; signed webhooks only |
+| Dashboard, search, branding, dark mode setting | Yes | List only; follows the system's light or dark setting |
+| Where it runs | On-premises, Azure, AWS | Anywhere containers run; Azure Australia template included |
+| Price | Not published | Free, Apache-2.0 |
+| Track record | Government customers | None yet |
+
+## Where Brigalow is already stronger
+
+- **The key can't be misused.** The portal's key signs only what the portal scanned. Asking it to sign anything else is refused.
+- **It assumes the sandbox can be fooled.** Automatic signing is limited to scripts made only of known read, calculate and print commands. Everything else goes to a person.
+- **Reviewers see evidence.** They get the source, findings with line numbers and what the script did, not just a score.
+- **Open source**, so security teams can inspect it.
+
+## Where Macrosine is ahead
+
+1. **Office macros.** This is most of its market. The Essential Eight's highest macro level requires "V3" macro signatures. The usual tool is Microsoft's SignTool with its Office add-on, on Windows. The two open-source signers we use, jsign and osslsigncode, don't support it.
+2. **Backlog tools.** Finding, queueing and re-signing thousands of existing files.
+3. **Integrations** with ServiceNow, Splunk and commercial sandboxes.
+4. **Everyday polish**: dashboard, search, filters, help and branding.
+
+## Recommended order
+
+1. **Office macros with V3 signatures**, using a Windows signing worker that sends only digests to Brigalow. Without this we don't compete for most of its customers.
+2. **A Windows sandbox**, so fewer ordinary admin scripts need a reviewer.
+3. **Folder scan and bulk signing**, with a report of what is unsigned, signed with an old format, or risky.
+4. **Search, filters and a summary page**, then ServiceNow and Splunk.
+5. **An Essential Eight evidence export**: who checked what, when, with which signatures, plus a yearly trusted-publisher review reminder.

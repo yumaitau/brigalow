@@ -1,0 +1,120 @@
+[
+ {
+  "policy": "AllSigned",
+  "ps": "5.1.20348.6016",
+  "os": "Microsoft Windows NT 10.0.20348.0"
+ },
+ {
+  "ran": false,
+  "signer": "CN=Yuma IT Script Signing (test), O=Yuma IT",
+  "said": "powershell.exe : File C:\\t\\altered-Get-Total.ps1 cannot be loaded. The",
+  "phase": "before trust",
+  "status": "HashMismatch",
+  "file": "altered-Get-Total.ps1"
+ },
+ {
+  "ran": false,
+  "signer": "CN=Yuma IT Script Signing (test), O=Yuma IT",
+  "said": "powershell.exe : File C:\\t\\altered-Get-Total-Utf16.ps1 cannot be loaded. The",
+  "phase": "before trust",
+  "status": "HashMismatch",
+  "file": "altered-Get-Total-Utf16.ps1"
+ },
+ {
+  "ran": false,
+  "signer": "CN=Yuma IT Script Signing (test), O=Yuma IT",
+  "said": "powershell.exe : File C:\\t\\signed-Get-Total.ps1 cannot be loaded. A",
+  "phase": "before trust",
+  "status": "UnknownError",
+  "file": "signed-Get-Total.ps1"
+ },
+ {
+  "ran": false,
+  "signer": "CN=Yuma IT Script Signing (test), O=Yuma IT",
+  "said": "powershell.exe : File C:\\t\\signed-Get-Total-Utf16.ps1 cannot be loaded. A",
+  "phase": "before trust",
+  "status": "UnknownError",
+  "file": "signed-Get-Total-Utf16.ps1"
+ },
+ {
+  "ran": false,
+  "signer": "CN=Yuma IT Script Signing (test), O=Yuma IT",
+  "said": "powershell.exe : File C:\\t\\signed-Get-Total-Utf8.ps1 cannot be loaded. The",
+  "phase": "before trust",
+  "status": "UnknownError",
+  "file": "signed-Get-Total-Utf8.ps1"
+ },
+ {
+  "ran": false,
+  "signer": "",
+  "said": "powershell.exe : File C:\\t\\unsigned-Get-Total.ps1 cannot be loaded. The file",
+  "phase": "before trust",
+  "status": "NotSigned",
+  "file": "unsigned-Get-Total.ps1"
+ },
+ {
+  "trusted_publisher_store": "LocalMachine"
+ },
+ {
+  "ran": false,
+  "signer": "CN=Yuma IT Script Signing (test), O=Yuma IT",
+  "said": "powershell.exe : File C:\\t\\altered-Get-Total.ps1 cannot be loaded. The",
+  "phase": "after trust",
+  "status": "HashMismatch",
+  "file": "altered-Get-Total.ps1"
+ },
+ {
+  "ran": false,
+  "signer": "CN=Yuma IT Script Signing (test), O=Yuma IT",
+  "said": "powershell.exe : File C:\\t\\altered-Get-Total-Utf16.ps1 cannot be loaded. The",
+  "phase": "after trust",
+  "status": "HashMismatch",
+  "file": "altered-Get-Total-Utf16.ps1"
+ },
+ {
+  "ran": true,
+  "signer": "CN=Yuma IT Script Signing (test), O=Yuma IT",
+  "said": "Hello team, the total is 55",
+  "phase": "after trust",
+  "status": "Valid",
+  "file": "signed-Get-Total.ps1"
+ },
+ {
+  "ran": true,
+  "signer": "CN=Yuma IT Script Signing (test), O=Yuma IT",
+  "said": "Hello Zoë 東京, the total is 55",
+  "phase": "after trust",
+  "status": "Valid",
+  "file": "signed-Get-Total-Utf16.ps1"
+ },
+ {
+  "ran": true,
+  "signer": "CN=Yuma IT Script Signing (test), O=Yuma IT",
+  "said": "Hello Zoë 東京, the total is 55",
+  "phase": "after trust",
+  "status": "Valid",
+  "file": "signed-Get-Total-Utf8.ps1"
+ },
+ {
+  "ran": false,
+  "signer": "",
+  "said": "powershell.exe : File C:\\t\\unsigned-Get-Total.ps1 cannot be loaded. The file",
+  "phase": "after trust",
+  "status": "NotSigned",
+  "file": "unsigned-Get-Total.ps1"
+ },
+ {
+  "phase": "file",
+  "status": "Valid",
+  "chain_trusted": true,
+  "signer": "CN=Yuma IT File Signing (test), O=Yuma IT",
+  "file": "release-notes.txt"
+ },
+ {
+  "phase": "file",
+  "status": "Rejected",
+  "chain_trusted": true,
+  "signer": "CN=Yuma IT File Signing (test), O=Yuma IT",
+  "file": "altered release-notes.txt"
+ }
+]

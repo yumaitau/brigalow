@@ -27,6 +27,7 @@ Verification uses independent tools where possible (OpenSSL), so we aren't only 
 - **AT-ID-01 Human OIDC.** Against a local test IdP container, sign-in with PKCE works; a token with wrong `aud` or expired `exp` is rejected; group claim maps to the configured role.
 - **AT-ID-02 Workload OIDC.** With a local JWKS server, a correctly signed CI token matching a submitter rule is accepted. Rejected: unknown issuer, bad signature, `alg: none`, wrong audience, expired, claim mismatch on repo, ref or environment.
 - **AT-ID-03 Replay.** Reusing a request ID returns 409. A token past expiry is rejected even if previously accepted.
+- **AT-ID-04 Command-line sign-in.** Off unless configured. A token from an approved client gives the same actor as that person's browser sign-in, and a normal CSRF-protected session of at most one hour. Rejected: bad signature, wrong issuer or audience, unapproved client, missing scope (including ID and app-only tokens), no matching group, missing stable ID, expired, future-dated. Startup fails if the routes could give one person two identities.
 
 ## Keys and certificates
 
@@ -79,7 +80,7 @@ Verification uses independent tools where possible (OpenSSL), so we aren't only 
 
 ## Phase 1 automation
 
-`crates/brigalow-server/tests/identity.rs`, under the integration feature, exercises the actual axum router against the HTTPS Compose IdP/JWKS and real Postgres. AT-ID-01 covers PKCE, browser-bound single-use state, nonce, audience, expiry and mapped group permissions. AT-ID-02 covers valid workload claims, unknown issuer, signature/algorithm attacks, audience/expiry/nbf and repository/ref/environment/workflow mismatches. AT-ID-03 rechecks expiry after a prior success and rejects duplicate project request IDs with 409. AT-WEB-01 covers CSRF, cookie attributes, CSP, nosniff and Askama escaping. AT-TEN-01 generates object and mutation route checks from the registries used by router construction. API-token tests assert hashed storage, scope, expiry requirement and revocation. Pure RBAC tests enforce custodian separation.
+`crates/brigalow-server/tests/identity.rs`, under the integration feature, exercises the actual axum router against the HTTPS Compose IdP/JWKS and real Postgres. AT-ID-01 covers PKCE, browser-bound single-use state, nonce, audience, expiry and mapped group permissions. AT-ID-02 covers valid workload claims, unknown issuer, signature/algorithm attacks, audience/expiry/nbf and repository/ref/environment/workflow mismatches. AT-ID-03 rechecks expiry after a prior success and rejects duplicate project request IDs with 409. AT-ID-04 signs one person in through both routes with different `sub` values and asserts one actor, then tries each rejected token. AT-WEB-01 covers CSRF, cookie attributes, CSP, nosniff and Askama escaping. AT-TEN-01 generates object and mutation route checks from the registries used by router construction. API-token tests assert hashed storage, scope, expiry requirement and revocation. Pure RBAC tests enforce custodian separation.
 
 ## Phase 2 automation
 
@@ -123,3 +124,13 @@ AT-PUB-01 runs `tests/support/csc.rs` through the Linux tools acceptance suite. 
 ## Dependency remediation regressions
 
 AT-ID-01/02 additionally reject signed tokens with invalid nonce, issued-at/azp/multiple audiences, unsupported critical/type headers and incompatible/duplicate JWKS entries. Root and fuzz lockfiles pass `cargo audit --deny warnings` without exceptions in the dependency-audit workflow. All 35 acceptance IDs require local and hosted gates; image tests use only generated local test credentials, never vendor devices or production services.
+
+## Script portal
+
+- **AT-SCR-01 Independent verification.** Signed scripts in every accepted encoding verify with `osslsigncode`; changing one byte fails; a signature can't be attached to another script. Run: `crates/brigalow-crypto/tests/authenticode.rs` with `--features tool-tests`.
+- **AT-SCR-02 Clean script.** Upload through the browser form is scanned and signed; the download contains the exact upload plus a signature. Other submitters get 404. Run: `crates/brigalow-server/tests/support/intake.rs`.
+- **AT-SCR-03 Review.** A medium-risk script waits for approval, its author can't approve it, and untrusted text is escaped.
+- **AT-SCR-04 No bypass.** A direct digest request with an intake policy gets 403, and an intake key can't be bound to another policy purpose.
+- **AT-SCR-05 Fail closed.** Malware, a sandbox failure and a replayed report never create a signing request. Disabling the key stops downloads.
+- **AT-AZS-01 Replaced certificates.** With a signer that changes its certificate for every signature, each request keeps the certificate that made it, and OpenSSL verifies the CMS output. Refused: an uploaded certificate, an unconfigured root, another customer's profile under the same root, and our profile under another root. Run: `crates/brigalow-server/tests/support/managed.rs`. The Azure protocol, and the rules for issuers with and without a usage list, are tested against a local stand-in in `crates/brigalow-crypto/src/artifact_signing.rs`.
+- **AT-SCR-06 Sandbox.** With no network and no added privileges, the sandbox records process, network and file activity, times out hung scripts, detects EICAR, and hides its token and evidence from the sample. Every code rule has a positive case, including Windows-only actions that do nothing on Linux. Run: `python3 deploy/sandbox/test_sandbox.py --context <context>`.

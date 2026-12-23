@@ -1,6 +1,6 @@
 # Architecture
 
-Status: Phase 0 foundations implemented: config, health endpoint, tenant store, audit chain and offline verifier. Phase 1 adds OIDC, scoped tokens, sessions, RBAC and initial escaped administration pages. Phase 2 adds key backends, custodian lifecycle APIs, CSRs and validated certificate imports. Phase 3 adds immutable signing policies, durable signing intents, digest-only CLI requests, detached CMS and verified RFC 3161 timestamps. Phase 4 adds individual approvals, expiry, atomic release-window caps and signed notification webhooks. Phase 5 adds fail-closed signed gates and claim-bound DSSE provenance. Phase 6 adds a digest-only client PKCS#11 module and GitHub OIDC action. Phase 7 adds an operator-only private CA command with separate HSM/DB custody and a durable day-scoped issuance/revocation ledger. Phase 8 adds shared credential budgets, HSM-signed audit checkpoints, parser fuzzing, restore drills and lab-signed release artifacts. Phase 9 adds a lab-only, loopback HTTPS CSC mock backend with scoped credential references and verified digest signatures.
+Status: Phase 0 foundations implemented: config, health endpoint, tenant store, audit chain and offline verifier. Phase 1 adds OIDC, scoped tokens, sessions, RBAC and initial escaped administration pages. Phase 2 adds key backends, custodian lifecycle APIs, CSRs and validated certificate imports. Phase 3 adds immutable signing policies, durable signing intents, digest-only CLI requests, detached CMS and verified RFC 3161 timestamps. Phase 4 adds individual approvals, expiry, atomic release-window caps and signed notification webhooks. Phase 5 adds fail-closed signed gates and claim-bound DSSE provenance. Phase 6 adds a digest-only client PKCS#11 module and GitHub OIDC action. Phase 7 adds an operator-only private CA command with separate HSM/DB custody and a durable day-scoped issuance/revocation ledger. Phase 8 adds shared credential budgets, HSM-signed audit checkpoints, parser fuzzing, restore drills and lab-signed release artifacts. Phase 9 adds a lab-only, loopback HTTPS CSC mock backend with scoped credential references and verified digest signatures. The opt-in script portal adds uploads, an isolated sandbox and an Azure Key Vault HSM backend ([decision 0004](decisions/0004-script-intake.md)).
 
 ## Components
 
@@ -55,6 +55,21 @@ submitted -> authorised -> (awaiting_approval) -> (gating) -> signing -> signed
 6. **Timestamp** (optional): client or server obtains an RFC 3161 token from the configured TSA over the signature.
 7. **Record**: every transition appends to the audit chain inside the same database transaction as the state change.
 
+## Script portal
+
+```
+upload -> scanning -> blocked | failed
+                   \-> submitted -> (the signing request lifecycle above)
+```
+
+`brigalow-server` stores the upload, asks the sandbox for evidence and applies the verdict rules in `brigalow-core`. If they allow signing, it computes the PowerShell Authenticode digest itself and submits an ordinary signing request with the same ID, so approvals, gates, key checks and audit all still apply. The signed file is rebuilt from the stored bytes and signature at download, and both are verified again.
+
+The sandbox is a separate image (`deploy/sandbox`) with no access to Brigalow, its database or its keys.
+
+## Certificates the service replaces
+
+Most keys have one certificate that a custodian imports. Azure Artifact Signing issues a new one about once a day, so for those keys Brigalow stores the profile's permanent EKU and the root it must chain to. Each signature arrives with its own certificate. Brigalow checks the signature, the chain and the EKU, then stores that certificate with the request. Code that expects a fixed public key gets an error for these keys. See [decision 0005](decisions/0005-artifact-signing.md).
+
 ## Audit chain
 
 - Each entry: `seq`, `org_id`, `at`, `actor`, `action`, `subject`, `details` (JSON), `prev_hash`, `entry_hash = SHA-256(canonical(entry without entry_hash))`.
@@ -67,6 +82,7 @@ submitted -> authorised -> (awaiting_approval) -> (gating) -> signing -> signed
 ## Identity and tenancy
 
 - Humans: OIDC authorisation code + PKCE with any standards-compliant IdP. Group claims can map to roles.
+- Humans on the command line (off by default): an access token that an approved client, such as the Azure CLI, obtained for Brigalow is exchanged for an ordinary session with the same roles. Both routes must identify people by the same stable claim.
 - Workloads: OIDC ID tokens from CI (GitHub Actions first). Trust is configured per org as `{issuer, audience}` plus claim rules per submitter.
 - API tokens: for systems without OIDC. Hashed at rest, scoped to one project and one policy, mandatory expiry.
 - Tenancy: `org_id` on every tenant table, enforced in the store layer and tested by cross-tenant access tests on every endpoint.

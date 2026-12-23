@@ -1,0 +1,175 @@
+{
+ "system": "Microsoft Windows Server 2025 Datacenter 10.0.26100.0 ps: 5.1.26100.34029",
+ "events_with_correct_rules": "8037 azure.ps1 x6; 8029 unsigned.ps1 x6; 8029 altered.ps1 x6; 8037 signed.ps1 x6",
+ "events_with_someone_elses_rules": "8029 azure.ps1 x2; 8029 signed.ps1 x2",
+ "results": [
+  {
+   "phase": "AllSigned only",
+   "file": "signed.ps1",
+   "bypass_flag": false,
+   "result": "FullLanguage",
+   "what": "signed with the HSM key"
+  },
+  {
+   "phase": "AllSigned only",
+   "file": "altered.ps1",
+   "bypass_flag": false,
+   "result": "blocked",
+   "what": "signed, then one character changed"
+  },
+  {
+   "phase": "AllSigned only",
+   "file": "unsigned.ps1",
+   "bypass_flag": false,
+   "result": "blocked",
+   "what": "same script, unsigned"
+  },
+  {
+   "phase": "AllSigned only",
+   "file": "azure.ps1",
+   "bypass_flag": false,
+   "result": "blocked",
+   "what": "signed with Azure Artifact Signing"
+  },
+  {
+   "phase": "AllSigned only",
+   "file": "signed.ps1",
+   "bypass_flag": true,
+   "result": "FullLanguage",
+   "what": "signed with the HSM key"
+  },
+  {
+   "phase": "AllSigned only",
+   "file": "altered.ps1",
+   "bypass_flag": true,
+   "result": "FullLanguage",
+   "what": "signed, then one character changed"
+  },
+  {
+   "phase": "AllSigned only",
+   "file": "unsigned.ps1",
+   "bypass_flag": true,
+   "result": "FullLanguage",
+   "what": "same script, unsigned"
+  },
+  {
+   "phase": "AllSigned only",
+   "file": "azure.ps1",
+   "bypass_flag": true,
+   "result": "ran",
+   "what": "signed with Azure Artifact Signing"
+  },
+  {
+   "phase": "AllSigned only",
+   "file": "tool.exe",
+   "bypass_flag": false,
+   "result": "ran",
+   "what": "unsigned program"
+  },
+  {
+   "phase": "AllSigned and App Control",
+   "file": "signed.ps1",
+   "bypass_flag": false,
+   "result": "FullLanguage",
+   "what": "signed with the HSM key"
+  },
+  {
+   "phase": "AllSigned and App Control",
+   "file": "altered.ps1",
+   "bypass_flag": false,
+   "result": "blocked",
+   "what": "signed, then one character changed"
+  },
+  {
+   "phase": "AllSigned and App Control",
+   "file": "unsigned.ps1",
+   "bypass_flag": false,
+   "result": "blocked",
+   "what": "same script, unsigned"
+  },
+  {
+   "phase": "AllSigned and App Control",
+   "file": "azure.ps1",
+   "bypass_flag": false,
+   "result": "blocked",
+   "what": "signed with Azure Artifact Signing"
+  },
+  {
+   "phase": "AllSigned and App Control",
+   "file": "signed.ps1",
+   "bypass_flag": true,
+   "result": "FullLanguage",
+   "what": "signed with the HSM key"
+  },
+  {
+   "phase": "AllSigned and App Control",
+   "file": "altered.ps1",
+   "bypass_flag": true,
+   "result": "ConstrainedLanguage",
+   "what": "signed, then one character changed"
+  },
+  {
+   "phase": "AllSigned and App Control",
+   "file": "unsigned.ps1",
+   "bypass_flag": true,
+   "result": "ConstrainedLanguage",
+   "what": "same script, unsigned"
+  },
+  {
+   "phase": "AllSigned and App Control",
+   "file": "azure.ps1",
+   "bypass_flag": true,
+   "result": "ran",
+   "what": "signed with Azure Artifact Signing"
+  },
+  {
+   "phase": "AllSigned and App Control",
+   "file": "tool.exe",
+   "bypass_flag": false,
+   "result": "blocked",
+   "what": "unsigned program"
+  },
+  {
+   "phase": "App Control only",
+   "file": "signed.ps1",
+   "bypass_flag": false,
+   "result": "FullLanguage",
+   "what": "signed with the HSM key"
+  },
+  {
+   "phase": "App Control only",
+   "file": "altered.ps1",
+   "bypass_flag": false,
+   "result": "ConstrainedLanguage",
+   "what": "signed, then one character changed"
+  },
+  {
+   "phase": "App Control only",
+   "file": "unsigned.ps1",
+   "bypass_flag": false,
+   "result": "ConstrainedLanguage",
+   "what": "same script, unsigned"
+  },
+  {
+   "phase": "App Control only",
+   "file": "azure.ps1",
+   "bypass_flag": false,
+   "result": "ran",
+   "what": "signed with Azure Artifact Signing"
+  },
+  {
+   "phase": "Control, rules name someone else",
+   "file": "signed.ps1",
+   "bypass_flag": false,
+   "result": "ConstrainedLanguage",
+   "what": "signed with the HSM key"
+  },
+  {
+   "phase": "Control, rules name someone else",
+   "file": "azure.ps1",
+   "bypass_flag": false,
+   "result": "ran",
+   "what": "signed with Azure Artifact Signing"
+  }
+ ]
+}

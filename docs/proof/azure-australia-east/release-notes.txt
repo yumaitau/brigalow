@@ -1,0 +1,2 @@
+Brigalow signing test
+A normal file signed with an HSM key in Australia East.

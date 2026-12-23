@@ -1,8 +1,11 @@
 # Brigalow
 
-Open-source, self-hosted signing control plane. Build systems send a digest; Brigalow checks who is asking and whether policy allows it, has a key in an HSM sign it, and keeps a tamper-evident record.
+Open-source, self-hosted signing for software and scripts. Keys stay in an HSM, policy decides who can sign, and every step goes into a tamper-evident record.
 
-> **Status: implementation spans Phases 0–9; phase issues track local and hosted acceptance gates.** Implemented: OIDC/RBAC, tenant isolation, HSM/lab key custody, digest signing and CMS/timestamps, approvals, release windows, gates, provenance, native-tool integrations, optional private CA, rate limits, signed audit checkpoints and recovery drills. Phase 9 adds a local CSC mock only. See [phase issues](https://github.com/yumaitau/brigalow/issues) for the authoritative completion evidence. This remains development software; no production deployment or real CA integration has been performed.
+- **Build systems** send a digest. Brigalow checks who is asking and whether policy allows it, then has the HSM sign it.
+- **People** upload a PowerShell script in the browser. Brigalow scans it, runs it in a sealed sandbox, and signs it if the checks find nothing risky. Anything doubtful goes to a reviewer. See [the script portal](docs/script-portal.md).
+
+> **Status: implementation spans Phases 0–9; phase issues track local and hosted acceptance gates.** Implemented: OIDC/RBAC, tenant isolation, HSM/lab key custody, digest signing and CMS/timestamps, approvals, release windows, gates, provenance, native-tool integrations, optional private CA, rate limits, signed audit checkpoints and recovery drills. Phase 9 adds a local CSC mock only. See [phase issues](https://github.com/yumaitau/brigalow/issues) for the authoritative completion evidence. This remains development software. A test deployment runs in Azure Australia East; there is no production deployment or public CA integration.
 
 ## Why
 
@@ -10,12 +13,53 @@ Signing keys still end up on build agents and laptops. Commercial signing platfo
 
 ## Capabilities
 
-- Keep private keys in an HSM through PKCS#11. Software keys are lab-only; cloud KMS backends remain future work. No export.
-- Accept digests only; artifacts stay on the build machine.
-- Authenticate humans with OIDC and CI jobs with OIDC workload tokens, matched against rules (repo, branch, workflow, environment).
+- Keep private keys in an HSM, through PKCS#11 or Azure Key Vault Premium. Software keys are lab-only. No export.
+- Optionally sign with Azure Artifact Signing, where Microsoft holds the key and renews the certificate. See [the proof](docs/proof/azure-artifact-signing/README.md) and [when not to use it](docs/script-portal.md#artifact-signing-and-allsigned).
+- Accept digests only; artifacts stay on the build machine. The script portal is the one opt-in exception.
+- Check, sandbox and sign PowerShell scripts uploaded in the browser or by API. The portal's key can't sign anything that skipped the checks.
+- Authenticate humans with OIDC and CI jobs with OIDC workload tokens, matched against rules (repo, branch, workflow, environment). People can also sign in with the Azure CLI if you turn that on.
 - Enforce signing policies with a test or release purpose, async k-of-n approvals where one deny rejects, release windows with signature caps, and fail-closed pre-sign gates.
 - Produce raw signatures and detached CMS with RFC 3161 timestamps; a PKCS#11 module so existing tools (osslsigncode, jsign, cosign, GPG) work unchanged.
 - Record every step in a hash-chained audit log you can verify offline.
+
+## Proof: signing in Azure
+
+On 23 December 2026 a test deployment in Azure Australia East signed real PowerShell scripts and a normal file, using keys held in an Azure Key Vault HSM.
+
+![The Brigalow script portal showing three signed scripts, one waiting for review and one blocked](docs/proof/azure-australia-east/portal-results.png)
+
+| Uploaded | Result |
+| --- | --- |
+| Three harmless scripts (ASCII, UTF-8 with BOM, UTF-16) | Scanned, run in the sandbox and signed automatically, in one to two minutes each |
+| A script that restarts a service | Held for a reviewer. The author tried to approve it and was refused. A second person approved it and it was signed |
+| A script that downloads code and runs it | Blocked ([what the author sees](docs/proof/azure-australia-east/portal-blocked.png)) |
+| A normal file, through `brig sign` | Signed. OpenSSL and Windows both verify it |
+| A digest sent straight to the script key, skipping the checks | Refused |
+
+We then ran the first three scripts in a Windows Server 2022 container with Windows PowerShell 5.1 and the execution policy set to `AllSigned`:
+
+| File | Windows says | Did it run? |
+| --- | --- | --- |
+| Signed scripts, publisher trusted | `Valid` | Yes, all three |
+| Signed scripts, before trusting the publisher | `UnknownError` (untrusted root) | No |
+| Signed script with one character changed | `HashMismatch` | No |
+| The same script, unsigned | `NotSigned` | No |
+
+The signed files, certificates and raw results are in [docs/proof/azure-australia-east](docs/proof/azure-australia-east/README.md), with commands to check them yourself.
+
+The approved script and one automatic one also carry a timestamp, so their signatures outlive the certificate. An independent tool, `osslsigncode`, verifies both.
+
+### Signing with Azure Artifact Signing
+
+The same portal also signed a script with a real Azure Artifact Signing profile in Japan East, the closest region that offers it. `osslsigncode` verifies it. On Windows it is `Valid` and runs once the root and publisher certificate are trusted; altered and unsigned copies don't run. Because Microsoft replaces the certificate daily, it doesn't suit computers that rely on PowerShell's `AllSigned` policy. The file and results are in [docs/proof/azure-artifact-signing](docs/proof/azure-artifact-signing/README.md).
+
+### Enforcing it with App Control
+
+On Windows Server 2025, `AllSigned` alone could be sidestepped with `-ExecutionPolicy Bypass`. With App Control for Business added, scripts signed by Brigalow ran normally, sidestepped ones ran restricted, and an unsigned program didn't run. Results and policy steps are in [docs/proof/app-control](docs/proof/app-control/README.md).
+
+### What this doesn't show
+
+Public trust: both signers use private certificates that you have to install. The HSM examples come from a test CA with no revocation list, so software that insists on checking revocation will reject them. Ordinary files have been signed only with the HSM key, not with Artifact Signing.
 
 ## What it won't do
 
@@ -28,6 +72,9 @@ Brigalow's optional private CA supports self-hosted trust. Brigalow cannot act a
 | [docs/research/](docs/research/README.md) | Research on ten commercial signing products, with an evidence register and comparison |
 | [docs/product/scope.md](docs/product/scope.md) | Who it's for, trust tiers, scope and non-goals |
 | [docs/architecture.md](docs/architecture.md) | Components, request lifecycle, audit chain, identity, tenancy |
+| [docs/script-portal.md](docs/script-portal.md) | PowerShell upload, checks, review, setup and limits |
+| [docs/research/macrosine.md](docs/research/macrosine.md) | How Brigalow compares with Macrosine, and what to build next |
+| [deploy/azure/](deploy/azure/README.md) | Azure deployment in Australian regions, with optional Artifact Signing overseas |
 | [docs/threat-model.md](docs/threat-model.md) | Assets, boundaries, threats, controls |
 | [docs/acceptance-tests.md](docs/acceptance-tests.md) | Executable acceptance tests per phase |
 | [ROADMAP.md](ROADMAP.md) | Phased plan |

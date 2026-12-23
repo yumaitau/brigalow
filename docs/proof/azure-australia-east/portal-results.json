@@ -1,0 +1,165 @@
+{
+ "Get-Total.ps1": {
+  "status": "signed",
+  "verdict": {
+   "reasons": [],
+   "route": "sign",
+   "severity": "info"
+  },
+  "failure": null,
+  "seconds": 62,
+  "download": 200,
+  "malware": null,
+  "ran": true,
+  "findings": []
+ },
+ "Get-Total-Utf8.ps1": {
+  "status": "signed",
+  "verdict": {
+   "reasons": [],
+   "route": "sign",
+   "severity": "info"
+  },
+  "failure": null,
+  "seconds": 62,
+  "download": 200,
+  "malware": null,
+  "ran": true,
+  "findings": []
+ },
+ "Get-Total-Utf16.ps1": {
+  "status": "signed",
+  "verdict": {
+   "reasons": [],
+   "route": "sign",
+   "severity": "info"
+  },
+  "failure": null,
+  "seconds": 113,
+  "download": 200,
+  "malware": null,
+  "ran": true,
+  "findings": []
+ },
+ "Restart-Spooler.ps1": {
+  "status": "awaiting_approval",
+  "verdict": {
+   "reasons": [
+    {
+     "detail": "Runs Restart-Service, which isn't on the list of commands known to be harmless",
+     "line": 1,
+     "rule": "can-change-things",
+     "severity": "medium"
+    },
+    {
+     "detail": "These commands couldn’t be tested in the sandbox: Restart-Service",
+     "line": null,
+     "rule": "not-exercised",
+     "severity": "medium"
+    }
+   ],
+   "route": "review",
+   "severity": "medium"
+  },
+  "failure": null,
+  "seconds": 62,
+  "download": 409,
+  "malware": null,
+  "ran": true,
+  "findings": [
+   [
+    "medium",
+    "can-change-things"
+   ]
+  ]
+ },
+ "Get-Update.ps1": {
+  "status": "blocked",
+  "verdict": {
+   "reasons": [
+    {
+     "detail": "Downloads code and runs it, so the signed script would not control what executes",
+     "line": 1,
+     "rule": "download-and-run",
+     "severity": "high"
+    },
+    {
+     "detail": "Runs Invoke-Expression, which isn't on the list of commands known to be harmless",
+     "line": 1,
+     "rule": "can-change-things",
+     "severity": "medium"
+    },
+    {
+     "detail": "Runs text as code with Invoke-Expression",
+     "line": 1,
+     "rule": "dynamic-code",
+     "severity": "medium"
+    },
+    {
+     "detail": "Creates a .NET object: Net.WebClient",
+     "line": 1,
+     "rule": "dotnet-object",
+     "severity": "medium"
+    },
+    {
+     "detail": "Calls the method DownloadString",
+     "line": 1,
+     "rule": "dotnet-call",
+     "severity": "medium"
+    },
+    {
+     "detail": "Downloads from the network",
+     "line": 1,
+     "rule": "network-command",
+     "severity": "medium"
+    },
+    {
+     "detail": "The sandbox run did not finish, so behaviour is only partly known",
+     "line": null,
+     "rule": "detonation-incomplete",
+     "severity": "medium"
+    }
+   ],
+   "route": "block",
+   "severity": "high"
+  },
+  "failure": null,
+  "seconds": 123,
+  "download": 409,
+  "malware": null,
+  "ran": false,
+  "findings": [
+   [
+    "medium",
+    "can-change-things"
+   ],
+   [
+    "medium",
+    "dynamic-code"
+   ],
+   [
+    "medium",
+    "dotnet-object"
+   ],
+   [
+    "medium",
+    "dotnet-call"
+   ],
+   [
+    "medium",
+    "network-command"
+   ],
+   [
+    "high",
+    "download-and-run"
+   ]
+  ]
+ },
+ "release-notes.txt": {
+  "brig_exit": 0,
+  "unscanned_digest_with_script_key": 403
+ },
+ "self_approval": [
+  403
+ ]
+}
