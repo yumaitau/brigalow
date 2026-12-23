@@ -13,7 +13,7 @@ samples = ["dep:msi"]
 integration = []
 pkcs11-tests = []
 # Needs openssl and osslsigncode on PATH.
-tool-tests = []
+tool-tests = ["samples"]
 [dependencies]
 zeroize = "1"
 base64 = "0.22"
