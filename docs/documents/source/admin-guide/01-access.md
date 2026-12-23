@@ -271,6 +271,8 @@ Brigalow can email people from a Microsoft 365 mailbox when something needs them
 
 Several things for one person go in one email. If something is dealt with before the email goes, it's left out.
 
+![An email to a reviewer](images/message.png)
+
 ## Check it's working
 
 1. Choose **Email** in the menu.
@@ -278,6 +280,8 @@ Several things for one person go in one email. If something is dealt with before
 3. Look for **Brigalow can't email everyone**. It lists people whose sign-in name isn't an email address.
 
 If the page says **Not getting through**, follow SOP 16.
+
+![The Email page when something's wrong](images/email-failing.png)
 
 ## Why nobody can approve from an email
 

@@ -20,8 +20,14 @@
 
 1. Ask the person to open Brigalow and sign in once. They'll see **You don't have access yet**.
 2. Open **Users** and find them under **Waiting for access**.
+
+   ![People waiting for access are at the top of the Users page](images/users.png){.part}
+
 3. Check that the sign-in name is the right person, not just the display name. Two people can share a name.
 4. Choose **Give access** and tick the roles in the request.
+
+   ![Choosing someone's roles](images/user.png){.part}
+
 5. For a submitter, untick any type of file they shouldn't upload.
 6. Choose **Save access** and ask them to sign in again.
 
@@ -43,6 +49,9 @@
 1. Open **Users** and choose their name.
 2. For a role with a **tick box**, tick or untick it and choose **Save access**.
 3. For a role with a **padlock**, choose the link to its group, change the members there, then come back and choose **Only sign them out**.
+
+   ![A role from a group has a padlock. A role given in Brigalow has a tick box](images/user.png){.part}
+
 4. Ask them to sign in again.
 5. Open their page once more. If a role you took out of a group now has a tick box, it was given in Brigalow as well. Untick it and save.
 
@@ -72,6 +81,8 @@ You can't change your own access. Ask another administrator.
 
 **Check it worked.** Their page says they're blocked. They're signed out at once, and API tokens they made have stopped working.
 
+![A blocked person's page](images/user-blocked.png){.part}
+
 **If their account was compromised,** also:
 
 1. Open **Audit log**, search for their name, and set **From** to the last time you're sure it was really them.
@@ -93,6 +104,9 @@ You can't change your own access. Ask another administrator.
 A signed script keeps working wherever it is, even if you block its author. You have to stop it on the computers.
 
 1. Open the script's page. Note its name, who uploaded it, who approved it and when.
+
+   ![A signed script's page](images/signed.png){.part}
+
 2. In **Audit log**, search for the script's name to see who downloaded it. Open one of those entries with **Entry** and its number, and note `signed_sha256`. That's the fingerprint of the file on people's computers. The one on the script's page belongs to the unsigned original.
 3. Tell your security team. Ask them to look for that fingerprint on computers.
 4. Choose how to stop it:
@@ -121,6 +135,9 @@ A signed script keeps working wherever it is, even if you block its author. You 
 :::
 
 1. Open **Users**. Make a list of everyone and their roles.
+
+   ![Everyone with a role, and where it came from](images/users.png){.part}
+
 2. In Entra ID, open the key custodians' group and list its members. Custodians don't all appear on the **Users** page until they sign in.
 3. With the system owner, go through the list and ask:
    - Do they still work here, in the same job?
@@ -347,7 +364,13 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
 
 1. Open **Scripts** and choose **In progress**. Look for any that have been **Checking** for more than 15 minutes. Then choose **Not signed** and look for several that **Couldn't finish**.
 2. Open **Approvals**. Open anything that's been waiting a while and check **Decide by**. If it closes in the next day, remind its reviewers.
+
+   ![Scripts waiting for a reviewer](images/approvals.png){.part}
+
 3. Open **Sentinel** (or **Splunk**, or **SIEM**). It should say **Up to date** or **Sent**.
+
+   ![A connection that's up to date](images/siem.png){.part}
+
 4. Open **Threat lists** and **Email**, if you use them. Both should have no warnings.
 5. Open **Users**. If anyone is under **Waiting for access**, check whether they should be.
 6. Open **Audit log** and choose **Sign-ins and access**. Look for access changes you didn't expect. Changes to groups are in Entra ID's audit log, not here.
@@ -377,6 +400,9 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
 Nothing is lost while it's down. Brigalow remembers the last entry that arrived and carries on from there, trying again at least every five minutes.
 
 1. Open the SIEM page and read **What's wrong** and since when.
+
+   ![A connection that isn't getting through](images/siem-failing.png){.part}
+
 2. Fix the cause:
 
    | Likely cause | What to do |
@@ -444,6 +470,9 @@ The sandbox has no network, so it can't update itself. Its malware list is built
 :::
 
 1. Open **Audit log** and choose **Download as evidence**. This saves `brigalow-audit.jsonl`.
+
+   ![The Audit log page](images/audit-log.png){.part}
+
 2. Check it with the `brig` tool, which is inside the Brigalow image. This needs Docker and permission to download from your registry. If you don't have those, ask your Azure operator to do this step, or to give you a copy of `brig`.
 
    ```bash
@@ -580,6 +609,9 @@ We did this on Azure on 23 December 2026. The copy was ready in 8 minutes with e
 Nothing is lost while either is down. Emails that still matter are sent when it's back. Scripts are compared with the last copy of the list, and each script's page says so.
 
 1. Open the page and read **What's wrong** and since when.
+
+   ![The Email page when something's wrong](images/email-failing.png){.part}
+
 2. Fix the cause:
 
    | It says | What to do |
@@ -615,6 +647,9 @@ Nothing is lost while either is down. Emails that still matter are sent when it'
 Brigalow has stopped anyone downloading it, but copies on computers still run.
 
 1. Open **Threat lists** and choose the script. Its page says which list, what it matched and when.
+
+   ![A signed script that's now on a threat list](images/listed.png){.part}
+
 2. Treat it as real until you know otherwise. Follow SOP 4 to find and stop the copies.
 3. Talk to the author. Did they write that part? Where did it come from?
 4. Look at the other scripts they uploaded. In **Audit log**, search for their name.
@@ -622,6 +657,9 @@ Brigalow has stopped anyone downloading it, but copies on computers still run.
 **If the script was blocked**
 
 1. Open the script and read **What the checks found**. Choose the line number.
+
+   ![What matched, and on which list](images/indicators-found.png){.part}
+
 2. Ask the author why the address is there. If they don't know, treat their computer as suspect.
 
 **If the list is wrong**

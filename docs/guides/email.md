@@ -126,4 +126,4 @@ The **Email** page says what's wrong.
 
 Nothing is lost while it's down. When it's back, Brigalow sends what still matters and leaves out anything that's been dealt with.
 
-We tested this against a stand-in for Microsoft Graph, including an outage. On Azure, Brigalow's managed identity signed in to the real Graph, which correctly said that our test mailbox didn't exist. We haven't sent an email from a real mailbox yet, so use the test email before you rely on it.
+We tested this against a stand-in for Microsoft Graph, including an outage. On Azure, Brigalow then sent a real review email from a shared mailbox in another tenant, and the reviewer received it. We haven't tried a mailbox in Brigalow's own tenant, which skips one step, so send the test email before you rely on it.

@@ -39,6 +39,16 @@ Checked the same day, after every password moved into a Key Vault that's closed 
 | Moved the live test site to the new design and replaced every password | About 8 minutes. A harmless script was then signed and a dangerous one blocked |
 | Sent the audit log through a data collection endpoint and rule | All 253 entries were in the table, with no gaps or repeats, including the 11 made after the move |
 
+## Email from another tenant
+
+Checked the same day, with Brigalow in one Microsoft Entra tenant and the mailbox in another.
+
+| What we did | What happened |
+| --- | --- |
+| Turned on email before the mailbox's tenant had approved the app | Microsoft refused the sign-in, and the Email page said that organisation hadn't approved it. The emails waited |
+| Approved the app there, and let it send from one shared mailbox | The next email was accepted within seconds, with no password anywhere |
+| Uploaded a script that needs a reviewer | The reviewer was emailed about a minute after they next signed in, and confirmed it arrived and looked right |
+
 ## Other SIEMs
 
 Splunk, HTTPS and syslog were tested against a local stand-in, not a real product. That test includes an outage in the middle. See AT-SIEM-01 in the [acceptance tests](../../acceptance-tests.md).

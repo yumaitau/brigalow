@@ -24,15 +24,11 @@ import diagrams
 import draw
 import fonts
 import word
+from source import COMMON, DOCS, HERE, MARKDOWN, REPO, ROOT
+from source import body as words
 from PIL import Image
 
-HERE = pathlib.Path(__file__).resolve().parent
-ROOT = HERE.parent
-REPO = ROOT.parents[1]
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-MARKDOWN = "markdown+pipe_tables+fenced_divs+bracketed_spans+table_captions-implicit_figures+implicit_figures"
-DOCS = json.loads((ROOT / "documents.json").read_text())
-COMMON = DOCS["common"]
 
 
 def run(*command, **options):
@@ -57,24 +53,6 @@ def make_diagrams():
     return [make() for make in diagrams.ALL]
 
 
-# Step in azure-setup.md: section in the Azure Deployment Guide
-SECTIONS = {"1": "5.1", "2": "5.2", "3": "5.3", "4": "6.1", "5": "6.2", "6": "8", "7": "9", "8": "9", "9": "12"}
-
-
-def setup_step(heading, name):
-    """One section of a file in docs/guides, so the commands are written in one place only."""
-    guide = (REPO / f"docs/guides/{name}.md").read_text()
-    found = re.search(rf"^## {re.escape(heading)}\n(.*?)(?=^## |\Z)", guide, re.S | re.M)
-    assert found, f"{name}.md has no section called {heading}"
-    text = re.sub(r"\[([^\]]+)\]\((?!http)[^)]*\)", r"\1", found[1]).strip()
-    # The guide counts steps. This document has its own section numbers.
-    if name != "azure-setup":
-        return text
-    if heading == "Upgrading":  # a whole section here, so its own headings move up a level
-        text = re.sub(r"^### ", "## ", text, flags=re.M)
-    return re.sub(r"\bstep (\d)\b", lambda m: f"section {SECTIONS[m[1]]}", text)
-
-
 def control(doc):
     rows = [("Document", f"Brigalow {doc['title']}"), ("Version", COMMON["version"]), ("Date", COMMON["date"]), ("Status", doc.get("status", "Issued for review")),
             ("Describes", COMMON["describes"]), ("Sharing", "Public. It has no client, tenant or personal details"), ("Next review", "When Brigalow changes, or within 12 months")]
@@ -89,17 +67,13 @@ def control(doc):
 def build(name, work, made):
     doc = DOCS["documents"][name]
     meta = {**{k: doc[k] for k in ("title", "kicker", "subtitle", "audience")}, "part": doc.get("part", "Section"), "version": COMMON["version"], "date": COMMON["date"], "when": datetime.datetime.fromisoformat(COMMON["iso"])}
-    sources = sorted((ROOT / "source" / name).glob("[0-9][0-9]-*.md"))
     folder = work / name
     folder.mkdir()
     front = folder / "front.md"
     front.write_text(control(doc))
-    body = "\n\n".join(s.read_text() for s in sources)
-    body = re.sub(r"^\{\{([\w-]+): (.+)\}\}$", lambda m: setup_step(m[2], {"setup": "azure-setup"}.get(m[1], m[1])), body, flags=re.M)
+    body = words(name)
     # A question alone on its line keeps its answer on the next line.
     body = re.sub(r"^(\*\*.+\?\*\*)$", r"\1\\", body, flags=re.M)
-    for wrong in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", body):
-        assert (ROOT / wrong).is_file(), f"{name}: missing picture {wrong}"
     html_front = run("pandoc", front, "-f", MARKDOWN, "-t", "html5", "--lua-filter", HERE / "filter.lua")
     # PDF
     text = folder / "body.md"

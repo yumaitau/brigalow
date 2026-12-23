@@ -60,6 +60,8 @@ If your organisation has turned on email, Brigalow writes to you when something 
 
 Scripts that are signed automatically don't send an email, because they only take a few minutes.
 
+![An email to a reviewer](images/message.png)
+
 **You can't approve from the email itself.** Choose **Read and decide**, sign in, read the script, then decide on its page.
 
 **To check an email is real,** make sure its links go to the address you normally use for Brigalow. It never asks for your password or attaches a script. If you aren't sure, open Brigalow yourself. Anything waiting for you is there too.

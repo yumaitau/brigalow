@@ -252,6 +252,7 @@ Brigalow's optional private CA supports self-hosted trust. Brigalow cannot act a
 | [design.md](design.md) | How the web app looks: type, colour and layout rules |
 | [docs/architecture.md](docs/architecture.md) | Components, request lifecycle, audit chain, identity, tenancy |
 | [docs/guides/siem.md](docs/guides/siem.md) | Splunk, Microsoft Sentinel, syslog and HTTPS |
+| [docs/confluence](docs/confluence) | The same documents as pages to import into Confluence, with pictures |
 | [docs/guides/email.md](docs/guides/email.md) | Email from Microsoft 365: reviews, reminders and warnings |
 | [docs/guides/threat-lists.md](docs/guides/threat-lists.md) | TAXII 2.1 threat feeds, for files, domains, addresses and links |
 | [docs/compliance/essential-eight.md](docs/compliance/essential-eight.md) | What helps with the Essential Eight, and what doesn't |

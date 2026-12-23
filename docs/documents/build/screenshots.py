@@ -5,7 +5,8 @@
 """Photographs Brigalow's own pages, using the sample people and scripts from its tests.
 
 BRIGALOW_UI_DIR=/tmp/pages cargo test -p brigalow-server --lib
-uv run docs/documents/build/screenshots.py /tmp/pages
+uv run docs/documents/build/screenshots.py /tmp/pages          every picture
+uv run docs/documents/build/screenshots.py /tmp/pages email    some of them
 """
 import concurrent.futures
 import http.server
@@ -27,9 +28,12 @@ WIDTH = 960
 SHOTS = {
     "overview": ("overview", 760), "overview-author": ("overview-developer", 700), "scripts": ("scripts", 800), "scripts-errors": ("scripts-errors", 560), "checking": ("script-checking", 560),
     "signed": ("script-signed", 640), "indicators-none": ("script-signed", 940, 232, 612), "indicators-found": ("script-blocked", 1034, 232, 664), "review": ("script-review", 860), "own": ("script-own", 600), "rejected": ("script-rejected", 600), "blocked": ("script-blocked", 760), 
-    "failed": ("script-failed", 560), "approvals": ("approvals", 660), "users": ("users", 760), "user": ("user", 1080), "user-blocked": ("user-blocked", 640), "user-yourself": ("user-yourself", 560),
-    "audit-log": ("audit-log", 820), "siem": ("siem", 820), "threats": ("threats", 860), "email": ("email", 760), 
+    "failed": ("script-failed", 560), "approvals": ("approvals", 660), "users": ("users", 760), "user": ("user", 1080), "user-blocked": ("user-blocked", 600), "user-yourself": ("user-yourself", 560),
+    "audit-log": ("audit-log", 820), "siem": ("siem", 820), "threats": ("threats", 860), "email": ("email", 760), "message": ("mail-review", 640),
+    "siem-failing": ("siem-several", 1560, 232, 1040), "email-failing": ("email-failing", 520), "listed": ("script-listed", 760),
 }
+# An email is narrower than a page.
+WIDTHS = {"message": 660}
 PAGES = pathlib.Path(sys.argv[1])
 
 
@@ -43,13 +47,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         name = pathlib.PurePosixPath(path).name
         files = {"/static/ui-sdk.css": next(STATIC.glob("vendor/ui-sdk-core-*.css"))}
         file = files.get(path) or (STATIC / "vendor/fonts" / name if "/fonts/" in path else STATIC / name if path.startswith("/static/") else PAGES / f"{name}.html")
-        kind = {".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".woff2": "font/woff2"}.get(file.suffix, "text/html; charset=utf-8")
+        kind = {".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2"}.get(file.suffix, "text/html; charset=utf-8")
         if not file.is_file():
             return self.send_error(404)
         self.send_response(200)
         self.send_header("content-type", kind)
         self.end_headers()
-        self.wfile.write(file.read_bytes())
+        # In a real email, the logo travels inside the message.
+        self.wfile.write(file.read_bytes().replace(b"cid:brigalow-logo", b"/static/mail-logo.png"))
 
     def log_message(self, *_):
         pass
@@ -57,9 +62,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 def shoot(item):
     name, (page, height, *corner) = item
+    width = WIDTHS.get(name, WIDTH)
     with tempfile.TemporaryDirectory() as profile:
         raw = pathlib.Path(profile) / "shot.png"
-        subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=1.75", f"--user-data-dir={profile}/p", f"--window-size={WIDTH},{height}",
+        subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=1.75", f"--user-data-dir={profile}/p", f"--window-size={width},{height}",
                         "--virtual-time-budget=3000", "--blink-settings=preferredColorScheme=1", f"--screenshot={raw}", f"http://127.0.0.1:{port}/{page}"], check=True, capture_output=True)
         image = Image.open(raw).convert("RGB")
         if corner:
@@ -78,4 +84,4 @@ server = Server(("127.0.0.1", 0), Handler)
 port = server.server_port
 threading.Thread(target=server.serve_forever, daemon=True).start()
 with concurrent.futures.ThreadPoolExecutor(5) as pool:
-    print(*pool.map(shoot, SHOTS.items()))
+    print(*pool.map(shoot, [s for s in SHOTS.items() if s[0] in sys.argv[2:] or not sys.argv[2:]]))

@@ -190,6 +190,7 @@ Someone with **Owner** on the resource group can give themselves access to the v
 | App Control and `AllSigned` | On Windows Server 2025 |
 | Audit log | Verified on the live test site. An edited copy was refused |
 | SIEM delivery | To a real Azure Log Analytics workspace. Every entry arrived |
+| Email | A real review email, sent from a Microsoft 365 mailbox in another tenant without a password. The reviewer received it |
 | Source code | An AI-assisted review on 12 November 2026. It found one problem, now fixed. The script portal, Azure signing, command-line sign-in, user pages and SIEM feeds were added after that and weren't part of it |
 | Known flaws in Rust components | Checked in every build |
 | Secrets in the source code | Scanned on every pull request and every change to the main version |
@@ -201,7 +202,7 @@ Someone with **Owner** on the resource group can give themselves access to the v
 | **A penetration test by an outside company** | Someone who didn't build it will find things we didn't |
 | **An independent review of the script portal** | It's the newest and most exposed part |
 | Splunk, syslog and HTTPS feeds with real products | We used a stand-in |
-| Email with a real Microsoft 365 mailbox, and a real feed of harmful files and addresses | We used stand-ins for both, including outages and wrong answers. MITRE ATT&CK is connected for real, but has no files or addresses |
+| A real feed of harmful files and addresses | We used a stand-in, including outages and wrong answers. MITRE ATT&CK is connected for real, but has no files or addresses |
 | Heavy use by many people at once | We've tested size and limits, not hundreds of users |
 | The production design in the *Azure Deployment Guide* | It's a recommendation, not something we've built |
 | Physical HSMs from other vendors | We tested with software that behaves like one |

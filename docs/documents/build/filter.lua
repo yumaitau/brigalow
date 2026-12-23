@@ -15,14 +15,18 @@ function Figure(fig)
   if #text(fig.caption.long) == 0 then return nil end
   figures = figures + 1
   numbered(fig.caption, "Figure", figures)
-  return fig:walk({ Image = function(img)
-    if img.src:match("/?images/") then fig.classes:insert("shot") end
-    if img.classes:includes("part") then fig.classes:insert("part") end
+  -- Walking makes a copy, so the classes go on afterwards.
+  local classes = pandoc.List()
+  local out = fig:walk({ Image = function(img)
+    if img.src:match("/?images/") then classes:insert("shot") end
+    if img.classes:includes("part") then classes:insert("part") end
     if word then
       img.attributes.width = img.classes:includes("part") and "12cm" or "17.2cm"
     end
     return img
-  end }), fig.classes
+  end })
+  out.classes = classes
+  return out
 end
 
 -- Longer columns get more room. No column is narrower than its longest word needs.
@@ -83,7 +87,10 @@ end
 -- Pictures inside a list have less room.
 local function smaller(list)
   if not word then return nil end
-  return list:walk({ Image = function(img) img.attributes.width = "15.8cm"; return img end })
+  return list:walk({ Image = function(img)
+    if not img.classes:includes("part") then img.attributes.width = "15.8cm" end
+    return img
+  end })
 end
 OrderedList, BulletList = smaller, smaller
 
