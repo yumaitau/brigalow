@@ -12,6 +12,7 @@ pub mod admin;
 pub mod approvals;
 mod checkpoints;
 pub mod identity;
+pub mod intake;
 pub mod keys;
 pub mod private_ca;
 mod rate_limit;

@@ -1,0 +1,230 @@
+use crate::*;
+use brigalow_core::{
+    intake::{Intake, Report, Route, State, Verdict},
+    policy::RequestState,
+};
+pub struct Listed {
+    pub intake: Intake,
+    pub created_at: i64,
+    /// State of the signing request sharing this ID, once one exists.
+    pub request: Option<String>,
+}
+type Stored = (Json<Intake>, Vec<u8>, i64, Option<String>);
+impl Tenant {
+    pub async fn create_intake(&self, intake: &Intake, content: &[u8]) -> Result<(), Error> {
+        if intake.state != State::Scanning || intake.principal.org_id != self.org_id {
+            return Err(Error::Invalid);
+        }
+        let mut tx = self.begin().await?;
+        self.lock_audit(&mut tx).await?;
+        // One person cannot fill the scan queue for the organisation.
+        let active: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM brigalow.script_intakes WHERE org_id=$1 AND state='scanning' AND submitter=$2",
+        )
+        .bind(self.org_id)
+        .bind(&intake.principal.actor)
+        .fetch_one(&mut *tx)
+        .await?;
+        if active >= 50 {
+            return Err(Error::Conflict);
+        }
+        sqlx::query("INSERT INTO brigalow.script_intakes (org_id,id,project_id,submitter,content,state,record) VALUES ($1,$2,$3,$4,$5,$6,$7)")
+            .bind(self.org_id)
+            .bind(intake.id)
+            .bind(intake.project)
+            .bind(&intake.principal.actor)
+            .bind(content)
+            .bind(intake.state.as_str())
+            .bind(Json(intake))
+            .execute(&mut *tx)
+            .await?;
+        self.append(
+            &mut tx,
+            &intake.principal.actor,
+            "script.uploaded",
+            &intake.id.to_string(),
+            serde_json::json!({"name":intake.name,"sha256":intake.sha256,"size":intake.size}),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    pub async fn intake(&self, id: Uuid) -> Result<Option<(Listed, Vec<u8>)>, Error> {
+        let mut tx = self.begin().await?;
+        let row: Option<Stored> = sqlx::query_as(
+            "SELECT i.record, i.content, floor(extract(epoch FROM i.created_at))::bigint, r.state
+             FROM brigalow.script_intakes i LEFT JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
+             WHERE i.org_id=$1 AND i.id=$2",
+        )
+        .bind(self.org_id)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(row.map(|(Json(intake), content, created_at, request)| {
+            (
+                Listed {
+                    intake,
+                    created_at,
+                    request,
+                },
+                content,
+            )
+        }))
+    }
+    /// Newest first. `submitter` limits the list to one person's own uploads.
+    pub async fn intakes(&self, submitter: Option<&str>) -> Result<Vec<Listed>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<(Json<Intake>, i64, Option<String>)> = sqlx::query_as(
+            "SELECT i.record, floor(extract(epoch FROM i.created_at))::bigint, r.state
+             FROM brigalow.script_intakes i LEFT JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
+             WHERE i.org_id=$1 AND ($2::text IS NULL OR i.submitter=$2)
+             ORDER BY i.created_at DESC, i.id LIMIT 100",
+        )
+        .bind(self.org_id)
+        .bind(submitter)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows
+            .into_iter()
+            .map(|(Json(intake), created_at, request)| Listed {
+                intake,
+                created_at,
+                request,
+            })
+            .collect())
+    }
+    /// Commits evidence and its decision once. A late or duplicate result changes nothing.
+    pub async fn finish_scan(
+        &self,
+        id: Uuid,
+        outcome: Result<(Report, Verdict), &'static str>,
+    ) -> Result<Intake, Error> {
+        let mut tx = self.begin().await?;
+        self.lock_audit(&mut tx).await?;
+        let row: Option<Json<Intake>> = sqlx::query_scalar(
+            "SELECT record FROM brigalow.script_intakes WHERE org_id=$1 AND id=$2 AND state='scanning' FOR UPDATE",
+        )
+        .bind(self.org_id)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let mut intake = row.ok_or(Error::Conflict)?.0;
+        match outcome {
+            Ok((report, verdict)) => {
+                intake.state = if verdict.route == Route::Block {
+                    State::Blocked
+                } else {
+                    State::Submitted
+                };
+                intake.report = Some(report);
+                intake.verdict = Some(verdict);
+            }
+            Err(reason) => {
+                intake.state = State::Failed;
+                intake.failure = Some(reason.into());
+            }
+        }
+        self.update_intake(&mut tx, &intake).await?;
+        let details = serde_json::json!({
+            "outcome": intake.state,
+            "severity": intake.verdict.as_ref().map(|v| v.severity),
+            "route": intake.verdict.as_ref().map(|v| v.route),
+            "rules": intake.verdict.as_ref().map(|v| v.reasons.iter().take(50).map(|r| r.rule.clone()).collect::<Vec<_>>()),
+            "reason": intake.failure,
+        });
+        self.append(
+            &mut tx,
+            "system",
+            "script.scanned",
+            &id.to_string(),
+            details,
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(intake)
+    }
+    /// Records why a scanned script never became a signing request.
+    pub async fn fail_intake(&self, id: Uuid, reason: &'static str) -> Result<(), Error> {
+        let mut tx = self.begin().await?;
+        self.lock_audit(&mut tx).await?;
+        self.fail_locked(&mut tx, id, reason).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    async fn fail_locked(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        id: Uuid,
+        reason: &'static str,
+    ) -> Result<(), Error> {
+        let row: Option<Json<Intake>> = sqlx::query_scalar(
+            "SELECT record FROM brigalow.script_intakes i WHERE org_id=$1 AND id=$2 AND state IN ('scanning','submitted')
+             AND NOT EXISTS (SELECT 1 FROM brigalow.sign_requests r WHERE r.org_id=i.org_id AND r.id=i.id) FOR UPDATE",
+        )
+        .bind(self.org_id)
+        .bind(id)
+        .fetch_optional(&mut **tx)
+        .await?;
+        let Some(Json(mut intake)) = row else {
+            return Ok(());
+        };
+        intake.state = State::Failed;
+        intake.failure = Some(reason.into());
+        self.update_intake(tx, &intake).await?;
+        self.append(
+            tx,
+            "system",
+            "script.failed",
+            &id.to_string(),
+            serde_json::json!({"reason":reason}),
+        )
+        .await?;
+        Ok(())
+    }
+    async fn update_intake(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        intake: &Intake,
+    ) -> Result<(), Error> {
+        sqlx::query(
+            "UPDATE brigalow.script_intakes SET record=$3,state=$4 WHERE org_id=$1 AND id=$2",
+        )
+        .bind(self.org_id)
+        .bind(intake.id)
+        .bind(Json(intake))
+        .bind(intake.state.as_str())
+        .execute(&mut **tx)
+        .await?;
+        Ok(())
+    }
+    /// A restart loses in-flight scans. Fail them visibly instead of leaving them spinning.
+    pub async fn expire_intakes(&self) -> Result<(), Error> {
+        let mut tx = self.begin().await?;
+        let stale: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM brigalow.script_intakes i WHERE org_id=$1 AND state IN ('scanning','submitted')
+             AND created_at < clock_timestamp() - interval '30 minutes'
+             AND NOT EXISTS (SELECT 1 FROM brigalow.sign_requests r WHERE r.org_id=i.org_id AND r.id=i.id) LIMIT 20",
+        )
+        .bind(self.org_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        if !stale.is_empty() {
+            self.lock_audit(&mut tx).await?;
+            for id in stale {
+                self.fail_locked(&mut tx, id, "scan_interrupted").await?;
+            }
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+}
+/// What a person sees, combining scan state with the authoritative signing request.
+pub fn display_state(listed: &Listed) -> &str {
+    match (listed.intake.state, listed.request.as_deref()) {
+        (State::Submitted, Some(state)) => state,
+        (State::Submitted, None) => RequestState::Signing.as_str(),
+        (state, _) => state.as_str(),
+    }
+}

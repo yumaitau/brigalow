@@ -77,6 +77,50 @@ impl Admin {
         tx.commit().await?;
         Ok(created)
     }
+    /// Fixed-ID project so key and portal configuration can be written before first sign-in.
+    pub async fn create_project(&self, org_id: Uuid, id: Uuid, name: &str) -> Result<bool, Error> {
+        if name.is_empty() || name.chars().count() > 200 || org_id.is_nil() || id.is_nil() {
+            return Err(Error::Invalid);
+        }
+        let tenant = Tenant {
+            pool: self.pool.clone(),
+            org_id,
+        };
+        let mut tx = tenant.begin().await?;
+        tenant.lock_audit(&mut tx).await?;
+        let created = sqlx::query(
+            "INSERT INTO brigalow.projects(org_id,id,name) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
+        )
+        .bind(org_id)
+        .bind(id)
+        .bind(name)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+            == 1;
+        let actual: String =
+            sqlx::query_scalar("SELECT name FROM brigalow.projects WHERE org_id=$1 AND id=$2")
+                .bind(org_id)
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?;
+        if actual != name {
+            return Err(Error::Conflict);
+        }
+        if created {
+            tenant
+                .append(
+                    &mut tx,
+                    &self.actor,
+                    "project.created",
+                    &id.to_string(),
+                    serde_json::json!({"name": name}),
+                )
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(created)
+    }
     pub async fn close(&self) {
         self.pool.close().await;
     }
