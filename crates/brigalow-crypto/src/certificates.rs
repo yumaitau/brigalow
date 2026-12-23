@@ -103,7 +103,9 @@ pub fn validate_chain(
         .iter()
         .map(|c| webpki::anchor_from_trusted_cert(c).map_err(|_| Error::Certificate))
         .collect::<Result<_>>()?;
-    let usage = webpki::KeyUsage::required(&[0x2b, 6, 1, 5, 5, 7, 3, 3]);
+    // The leaf's code-signing EKU is required above. RFC 5280 lets an issuer omit the extension,
+    // and Microsoft's do; an issuer that has one must still allow code signing.
+    let usage = webpki::KeyUsage::required_if_present(&[0x2b, 6, 1, 5, 5, 7, 3, 3]);
     let time = rustls_pki_types::UnixTime::since_unix_epoch(std::time::Duration::from_secs(at));
     match end.verify_for_usage(
         webpki::ALL_VERIFICATION_ALGS,

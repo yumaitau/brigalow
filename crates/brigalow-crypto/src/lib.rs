@@ -1,6 +1,9 @@
 //! Signing custody boundary. This API deliberately has no private-key export operation.
+pub mod artifact_signing;
 pub mod attestation;
 pub mod audit;
+pub mod authenticode;
+pub mod azure;
 pub mod certificates;
 pub mod cms;
 pub mod csc_mock;
@@ -30,6 +33,12 @@ pub enum Error {
     Certificate,
 }
 pub type Result<T> = std::result::Result<T, Error>;
+/// A signature and the certificate path that belongs to it, leaf first.
+#[derive(Debug)]
+pub struct Certified {
+    pub signature: Vec<u8>,
+    pub chain: Vec<Vec<u8>>,
+}
 pub trait KeyBackend: Send + Sync {
     /// Readiness is explicit for production backends; no signature or key mutation.
     fn healthy(&self) -> bool {
@@ -50,6 +59,14 @@ pub trait KeyBackend: Send + Sync {
             return Err(Error::Algorithm);
         }
         self.sign_digest(key, DigestAlgorithm::Sha256, &sha2::Sha256::digest(message))
+    }
+    /// True when the service holds the key and replaces its certificate on its own schedule.
+    /// `public_key` and `sign_digest` must refuse such keys: use `sign_certified`.
+    fn managed(&self, _key: &Key) -> bool {
+        false
+    }
+    fn sign_certified(&self, _key: &Key, _digest: &[u8]) -> Result<Certified> {
+        Err(Error::Unavailable)
     }
     fn disable(&self, key: &Key) -> Result<()>;
     fn is_lab(&self) -> bool;

@@ -61,19 +61,34 @@ pub fn detached(
     if key.algorithm == Algorithm::Ed25519 {
         return Err(Error::Algorithm);
     }
-    let leaf = Certificate::from_der(chain.first().ok_or(Error::Certificate)?)
-        .map_err(|_| Error::Certificate)?;
-    if leaf
-        .tbs_certificate
-        .subject_public_key_info
-        .to_der()
-        .map_err(|_| Error::Certificate)?
-        != backend.public_key(key)?
-    {
+    if crate::artifact_signing::leaf_public_key(chain)? != backend.public_key(key)? {
         return Err(Error::Certificate);
     }
     let attrs = signed_attributes(digest)?;
     let signature = backend.sign_message(key, &attrs.to_der().map_err(|_| Error::Certificate)?)?;
+    assemble(attrs, signature, chain, key.algorithm)
+}
+/// For services that choose the certificate while signing. Returns the path they used.
+pub fn detached_certified(
+    backend: &dyn KeyBackend,
+    key: &Key,
+    digest: &[u8],
+) -> Result<(Detached, Vec<Vec<u8>>)> {
+    use sha2::Digest;
+    let attrs = signed_attributes(digest)?;
+    let message = attrs.to_der().map_err(|_| Error::Certificate)?;
+    let Certified { signature, chain } =
+        backend.sign_certified(key, &sha2::Sha256::digest(&message))?;
+    Ok((assemble(attrs, signature, &chain, key.algorithm)?, chain))
+}
+fn assemble(
+    attrs: Attributes,
+    signature: Vec<u8>,
+    chain: &[Vec<u8>],
+    algorithm: Algorithm,
+) -> Result<Detached> {
+    let leaf = Certificate::from_der(chain.first().ok_or(Error::Certificate)?)
+        .map_err(|_| Error::Certificate)?;
     let signer = SignerInfo {
         version: CmsVersion::V1,
         sid: SignerIdentifier::IssuerAndSerialNumber(IssuerAndSerialNumber {
@@ -82,7 +97,7 @@ pub fn detached(
         }),
         digest_alg: sha256_algorithm(),
         signed_attrs: Some(attrs),
-        signature_algorithm: signature_algorithm(key.algorithm),
+        signature_algorithm: signature_algorithm(algorithm),
         signature: OctetString::new(signature.clone()).map_err(|_| Error::Certificate)?,
         unsigned_attrs: None,
     };

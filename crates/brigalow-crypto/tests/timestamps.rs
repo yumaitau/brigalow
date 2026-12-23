@@ -19,6 +19,17 @@ fn openssl(dir: &Path, args: &[&str]) {
 }
 #[test]
 fn timestamp_nonce_imprint_signature_and_independent_verification() {
+    // Public services commonly sign with RSA and SHA-384.
+    for (key, digest) in [
+        ("ec", "sha256"),
+        ("rsa:3072", "sha256"),
+        ("rsa:3072", "sha384"),
+        ("rsa:3072", "sha512"),
+    ] {
+        round_trip(key, digest);
+    }
+}
+fn round_trip(tsa_key: &str, tsa_digest: &str) {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
     openssl(
@@ -51,9 +62,13 @@ fn timestamp_nonce_imprint_signature_and_independent_verification() {
             "req",
             "-new",
             "-newkey",
-            "ec",
+            tsa_key,
             "-pkeyopt",
-            "ec_paramgen_curve:P-256",
+            if tsa_key == "ec" {
+                "ec_paramgen_curve:P-256"
+            } else {
+                "rsa_keygen_pubexp:65537"
+            },
             "-nodes",
             "-keyout",
             "tsa.key",
@@ -95,7 +110,7 @@ fn timestamp_nonce_imprint_signature_and_independent_verification() {
         ],
     );
     std::fs::write(d.join("serial"), "01").unwrap();
-    std::fs::write(d.join("tsa.cnf"),"[tsa]\ndefault_tsa=tsa_config\n[tsa_config]\nserial=serial\ncrypto_device=builtin\nsigner_cert=tsa.pem\ncerts=ca.pem\nsigner_key=tsa.key\nsigner_digest=sha256\ndefault_policy=1.2.3.4.1\ndigests=sha256\naccuracy=secs:1\nordering=yes\ntsa_name=yes\ness_cert_id_chain=no\ness_cert_id_alg=sha256\n").unwrap();
+    std::fs::write(d.join("tsa.cnf"),format!("[tsa]\ndefault_tsa=tsa_config\n[tsa_config]\nserial=serial\ncrypto_device=builtin\nsigner_cert=tsa.pem\ncerts=ca.pem\nsigner_key=tsa.key\nsigner_digest={tsa_digest}\ndefault_policy=1.2.3.4.1\ndigests=sha256\naccuracy=secs:1\nordering=yes\ntsa_name=yes\ness_cert_id_chain=no\ness_cert_id_alg=sha256\n")).unwrap();
     let request = timestamp::request(b"test signature bytes").unwrap();
     std::fs::write(d.join("query.tsq"), request.to_der().unwrap()).unwrap();
     openssl(

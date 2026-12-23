@@ -1,0 +1,289 @@
+//! Authenticode encoding for PowerShell scripts. ASN.1 and text framing only: hashing is
+//! SHA-256 from RustCrypto and the signature always comes from a KeyBackend.
+use crate::{
+    cms::{attribute, oid, sha256_algorithm},
+    Error, Result,
+};
+use ::cms::{
+    cert::{CertificateChoices, IssuerAndSerialNumber},
+    content_info::{CmsVersion, ContentInfo},
+    signed_data::{
+        CertificateSet, EncapsulatedContentInfo, SignedData, SignerIdentifier, SignerInfo,
+        SignerInfos,
+    },
+};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use der::{
+    asn1::{ObjectIdentifier, OctetString, SetOfVec},
+    Any, Decode, Encode, Sequence,
+};
+use rsa::pkcs8::DecodePublicKey;
+use sha2::{Digest, Sha256};
+use spki::AlgorithmIdentifierOwned;
+use x509_cert::{attr::Attributes, Certificate};
+
+const INDIRECT_DATA: &str = "1.3.6.1.4.1.311.2.1.4";
+// Subject Interface Package {603BCC1F-4B59-4E08-B724-D2C6297EF351}, in GUID byte order.
+const POWERSHELL_SIP: [u8; 16] = [
+    0x1f, 0xcc, 0x3b, 0x60, 0x59, 0x4b, 0x08, 0x4e, 0xb7, 0x24, 0xd2, 0xc6, 0x29, 0x7e, 0xf3, 0x51,
+];
+const MARKER: &str = "# SIG # Begin signature block";
+
+#[derive(Sequence)]
+struct SipInfo {
+    version: u32,
+    id: OctetString,
+    reserved1: u32,
+    reserved2: u32,
+    reserved3: u32,
+    reserved4: u32,
+    reserved5: u32,
+}
+#[derive(Sequence)]
+struct SipAttribute {
+    kind: ObjectIdentifier,
+    value: SipInfo,
+}
+#[derive(Sequence)]
+struct DigestInfo {
+    algorithm: AlgorithmIdentifierOwned,
+    digest: OctetString,
+}
+#[derive(Sequence)]
+struct IndirectData {
+    data: SipAttribute,
+    digest: DigestInfo,
+}
+#[derive(Sequence)]
+struct StatementType {
+    kind: ObjectIdentifier,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ScriptError {
+    #[error("The script is already signed. Remove its signature block and upload it again.")]
+    AlreadySigned,
+    #[error("Save the script as UTF-8 with BOM. Windows PowerShell reads other encodings of non-English characters differently, which breaks signatures.")]
+    Encoding,
+}
+enum Text {
+    Bytes(String),
+    Utf16(String),
+}
+// The byte-order mark stays in the text: PowerShell signatures cover it.
+fn text(script: &[u8]) -> std::result::Result<Text, ScriptError> {
+    let text = if script.starts_with(&[0xef, 0xbb, 0xbf]) {
+        Text::Bytes(String::from_utf8(script.to_vec()).map_err(|_| ScriptError::Encoding)?)
+    } else if script.starts_with(&[0xff, 0xfe]) {
+        if !script.len().is_multiple_of(2) {
+            return Err(ScriptError::Encoding);
+        }
+        let units: Vec<u16> = script
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
+            .collect();
+        Text::Utf16(String::from_utf16(&units).map_err(|_| ScriptError::Encoding)?)
+    } else if script.is_ascii() {
+        Text::Bytes(String::from_utf8(script.to_vec()).map_err(|_| ScriptError::Encoding)?)
+    } else {
+        return Err(ScriptError::Encoding);
+    };
+    let (Text::Bytes(body) | Text::Utf16(body)) = &text;
+    if body.contains('\0') {
+        return Err(ScriptError::Encoding);
+    }
+    if body.contains(MARKER) {
+        return Err(ScriptError::AlreadySigned);
+    }
+    Ok(text)
+}
+/// Decoded text for display, without the byte-order mark.
+pub fn source(script: &[u8]) -> Option<String> {
+    let (Text::Bytes(body) | Text::Utf16(body)) = text(script).ok()?;
+    Some(body.trim_start_matches('\u{feff}').to_owned())
+}
+pub fn check(script: &[u8]) -> std::result::Result<(), ScriptError> {
+    text(script).map(|_| ())
+}
+fn content(script: &[u8]) -> Result<IndirectData> {
+    let (Text::Bytes(body) | Text::Utf16(body)) = text(script).map_err(|_| Error::Algorithm)?;
+    let mut hash = Sha256::new();
+    for unit in body.encode_utf16() {
+        hash.update(unit.to_le_bytes());
+    }
+    Ok(IndirectData {
+        data: SipAttribute {
+            kind: oid("1.3.6.1.4.1.311.2.1.30"),
+            value: SipInfo {
+                version: 0x10000,
+                id: OctetString::new(POWERSHELL_SIP).map_err(|_| Error::Certificate)?,
+                reserved1: 0,
+                reserved2: 0,
+                reserved3: 0,
+                reserved4: 0,
+                reserved5: 0,
+            },
+        },
+        digest: DigestInfo {
+            algorithm: sha256_algorithm(),
+            digest: OctetString::new(hash.finalize().to_vec()).map_err(|_| Error::Certificate)?,
+        },
+    })
+}
+fn attributes(content: &Any) -> Result<Attributes> {
+    let any = |v: std::result::Result<Any, der::Error>| v.map_err(|_| Error::Certificate);
+    SetOfVec::try_from(vec![
+        attribute(
+            "1.2.840.113549.1.9.3",
+            any(Any::encode_from(&oid(INDIRECT_DATA)))?,
+        )?,
+        attribute(
+            "1.3.6.1.4.1.311.2.1.11",
+            any(Any::encode_from(&StatementType {
+                kind: oid("1.3.6.1.4.1.311.2.1.21"),
+            }))?,
+        )?,
+        // SpcSpOpusInfo with every optional field absent.
+        attribute(
+            "1.3.6.1.4.1.311.2.1.12",
+            any(Any::new(der::Tag::Sequence, []))?,
+        )?,
+        attribute(
+            "1.2.840.113549.1.9.4",
+            // PKCS#7 hashes the content value without its outer tag and length.
+            any(Any::encode_from(
+                &OctetString::new(Sha256::digest(content.value()).to_vec())
+                    .map_err(|_| Error::Certificate)?,
+            ))?,
+        )?,
+    ])
+    .map_err(|_| Error::Certificate)
+}
+/// SHA-256 of the DER signed attributes: the only value the signing key ever sees.
+pub fn digest(script: &[u8]) -> Result<[u8; 32]> {
+    let content = Any::encode_from(&content(script)?).map_err(|_| Error::Certificate)?;
+    let attributes = attributes(&content)?
+        .to_der()
+        .map_err(|_| Error::Certificate)?;
+    Ok(Sha256::digest(attributes).into())
+}
+/// Embeds a backend signature, refusing any signature that does not verify for this script.
+pub fn embed(
+    script: &[u8],
+    chain: &[Vec<u8>],
+    signature: &[u8],
+    timestamp: Option<&[u8]>,
+) -> Result<Vec<u8>> {
+    let error = |_| Error::Certificate;
+    let leaf = Certificate::from_der(chain.first().ok_or(Error::Certificate)?).map_err(error)?;
+    let public = leaf
+        .tbs_certificate
+        .subject_public_key_info
+        .to_der()
+        .map_err(error)?;
+    rsa::PublicKey::from_public_key_der(&public)
+        .map_err(|_| Error::Algorithm)?
+        .pkcs1v15_verify_prehash::<rsa::sha2::Sha256>(&digest(script)?, signature)
+        .map_err(|_| Error::Backend)?;
+    let content = Any::encode_from(&content(script)?).map_err(error)?;
+    let signer = SignerInfo {
+        version: CmsVersion::V1,
+        sid: SignerIdentifier::IssuerAndSerialNumber(IssuerAndSerialNumber {
+            issuer: leaf.tbs_certificate.issuer,
+            serial_number: leaf.tbs_certificate.serial_number,
+        }),
+        digest_alg: sha256_algorithm(),
+        signed_attrs: Some(attributes(&content)?),
+        signature_algorithm: AlgorithmIdentifierOwned {
+            oid: oid("1.2.840.113549.1.1.1"),
+            parameters: Some(Any::null()),
+        },
+        signature: OctetString::new(signature).map_err(error)?,
+        unsigned_attrs: None,
+    };
+    let certificates = chain
+        .iter()
+        .map(|c| {
+            Certificate::from_der(c)
+                .map(CertificateChoices::Certificate)
+                .map_err(error)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut data = SignedData {
+        version: CmsVersion::V1,
+        digest_algorithms: SetOfVec::try_from(vec![sha256_algorithm()]).map_err(error)?,
+        encap_content_info: EncapsulatedContentInfo {
+            econtent_type: oid(INDIRECT_DATA),
+            econtent: Some(content),
+        },
+        certificates: Some(CertificateSet(
+            SetOfVec::try_from(certificates).map_err(error)?,
+        )),
+        crls: None,
+        signer_infos: SignerInfos(SetOfVec::try_from(vec![signer]).map_err(error)?),
+    };
+    if let Some(token) = timestamp {
+        let token = ContentInfo::from_der(token).map_err(error)?;
+        let mut signers = data.signer_infos.0.into_vec();
+        // Microsoft's RFC 3161 countersignature attribute.
+        signers[0].unsigned_attrs = Some(
+            SetOfVec::try_from(vec![attribute(
+                "1.3.6.1.4.1.311.3.3.1",
+                Any::encode_from(&token).map_err(error)?,
+            )?])
+            .map_err(error)?,
+        );
+        data.signer_infos = SignerInfos(SetOfVec::try_from(signers).map_err(error)?);
+    }
+    let der = ContentInfo {
+        content_type: oid("1.2.840.113549.1.7.2"),
+        content: Any::encode_from(&data).map_err(error)?,
+    }
+    .to_der()
+    .map_err(error)?;
+    let encoded = STANDARD.encode(der);
+    let mut block = format!("\r\n{MARKER}\r\n");
+    for line in encoded.as_bytes().chunks(64) {
+        block.push_str("# ");
+        block.push_str(std::str::from_utf8(line).map_err(|_| Error::Certificate)?);
+        block.push_str("\r\n");
+    }
+    block.push_str("# SIG # End signature block\r\n");
+    let mut output = script.to_vec();
+    match text(script).map_err(|_| Error::Algorithm)? {
+        Text::Bytes(_) => output.extend_from_slice(block.as_bytes()),
+        Text::Utf16(_) => output.extend(block.encode_utf16().flat_map(u16::to_le_bytes)),
+    }
+    Ok(output)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rejects_ambiguous_encodings_and_existing_signatures() {
+        assert_eq!(check(b"Write-Output 1"), Ok(()));
+        assert_eq!(check("\u{feff}Write-Output 'caf\u{e9}'".as_bytes()), Ok(()));
+        assert_eq!(
+            check("Write-Output 'caf\u{e9}'".as_bytes()),
+            Err(ScriptError::Encoding)
+        );
+        assert_eq!(check(b"a\0b"), Err(ScriptError::Encoding));
+        assert_eq!(
+            check(format!("1\r\n{MARKER}\r\n").as_bytes()),
+            Err(ScriptError::AlreadySigned)
+        );
+    }
+    #[test]
+    fn digest_covers_every_byte_including_the_byte_order_mark() {
+        assert_ne!(digest(b"a\n").unwrap(), digest(b"a\r\n").unwrap());
+        let utf16: Vec<u8> = "\u{feff}a\n"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let utf8 = "\u{feff}a\n".as_bytes();
+        assert_eq!(digest(utf8).unwrap(), digest(&utf16).unwrap());
+        assert_ne!(digest(utf8).unwrap(), digest(b"a\n").unwrap());
+    }
+}
