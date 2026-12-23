@@ -5,11 +5,25 @@ use uuid::Uuid;
 
 /// The database and the sandbox enforce the same limit.
 pub const MAX_SCRIPT_BYTES: usize = 20 * 1_048_576;
-pub const FILE_TYPES: [&str; 3] = ["ps1", "psm1", "psd1"];
-/// The type in a script's name: "ps1" for "Get-Thing.PS1".
+/// What an administrator can let someone upload. Every Office file with macros is one type.
+pub const FILE_TYPES: [&str; 4] = ["ps1", "psm1", "psd1", MACROS];
+pub const MACROS: &str = "office";
+const MACRO_REVIEW: &str = "macro-review";
+pub const MACRO_ENDINGS: [&str; 8] = [
+    "docm", "dotm", "xlsm", "xltm", "xlam", "pptm", "potm", "ppam",
+];
+/// The type in a file's name: "ps1" for "Get-Thing.PS1", and "office" for "Budget.xlsm".
 pub fn file_type(name: &str) -> Option<&'static str> {
     let (_, end) = name.rsplit_once('.')?;
-    FILE_TYPES.into_iter().find(|t| end.eq_ignore_ascii_case(t))
+    if MACRO_ENDINGS.iter().any(|t| end.eq_ignore_ascii_case(t)) {
+        return Some(MACROS);
+    }
+    FILE_TYPES
+        .into_iter()
+        .find(|t| *t != MACROS && end.eq_ignore_ascii_case(t))
+}
+pub fn is_macro(name: &str) -> bool {
+    file_type(name) == Some(MACROS)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -96,7 +110,7 @@ pub struct Verdict {
 }
 impl Report {
     /// Binds evidence to one upload, bounds it, and fails closed on anything incomplete.
-    pub fn verdict(&self, nonce: Uuid, sha256: &str) -> Result<Verdict, &'static str> {
+    pub fn verdict(&self, nonce: Uuid, name: &str, sha256: &str) -> Result<Verdict, &'static str> {
         if self.version != 1 || self.nonce != nonce || self.sha256 != sha256 {
             return Err("scan_report_binding");
         }
@@ -122,7 +136,14 @@ impl Report {
             add("antivirus", Severity::High, format!("Matched {name}"));
         }
         let run = &self.detonation;
-        if run.timed_out || !run.completed {
+        if is_macro(name) {
+            // Whatever the sandbox says, a macro never signs without a person.
+            add(
+                MACRO_REVIEW,
+                Severity::Medium,
+                "Every macro needs a reviewer, because Brigalow can\u{2019}t safely run one to see what it does".into(),
+            );
+        } else if run.timed_out || !run.completed {
             add(
                 "detonation-incomplete",
                 Severity::Medium,
@@ -154,8 +175,13 @@ impl Report {
 impl Verdict {
     /// The most serious reason decides.
     fn from_reasons(mut reasons: Vec<Finding>) -> Self {
-        reasons.sort_by_key(|r| std::cmp::Reverse(r.severity));
+        // What was found comes before the reminder that every macro needs a reviewer.
+        reasons.sort_by_key(|r| (std::cmp::Reverse(r.severity), r.rule == MACRO_REVIEW));
         let severity = reasons.first().map_or(Severity::Info, |r| r.severity);
+        if severity == Severity::High {
+            // Nobody reviews a blocked file.
+            reasons.retain(|r| r.rule != MACRO_REVIEW);
+        }
         Self {
             severity,
             route: match severity {
@@ -165,6 +191,10 @@ impl Verdict {
             },
             reasons,
         }
+    }
+    /// What to show a reader. That a macro needs a reviewer isn't something the checks found.
+    pub fn found(&self) -> impl Iterator<Item = &Finding> {
+        self.reasons.iter().filter(|r| r.rule != MACRO_REVIEW)
     }
     /// Adds findings from outside the sandbox. They can only make the result stricter.
     pub fn with(mut self, more: Vec<Finding>) -> Self {
@@ -242,7 +272,36 @@ mod tests {
         }
     }
     fn route(r: &Report) -> Route {
-        r.verdict(Uuid::from_u128(1), "aa").unwrap().route
+        r.verdict(Uuid::from_u128(1), "a.ps1", "aa").unwrap().route
+    }
+    #[test]
+    fn a_macro_always_goes_to_a_person() {
+        let of = |r: &Report| {
+            let v = r.verdict(Uuid::from_u128(1), "Budget.XLSM", "aa").unwrap();
+            (v.route, v.reasons.len())
+        };
+        // Even if the sandbox claims it ran perfectly, and with one clear reason when it didn't.
+        assert_eq!(of(&report()), (Route::Review, 1));
+        let mut r = report();
+        r.detonation.completed = false;
+        assert_eq!(of(&r), (Route::Review, 1));
+        r.antivirus.infected = Some("Eicar".into());
+        assert_eq!(of(&r), (Route::Block, 1));
+        // The reminder comes after anything that was really found.
+        let v = report()
+            .verdict(Uuid::from_u128(1), "a.docm", "aa")
+            .unwrap();
+        let more = Finding {
+            rule: "macro-email".into(),
+            severity: Severity::Medium,
+            detail: String::new(),
+            line: None,
+        };
+        let v = v.with(vec![more]);
+        assert_eq!(
+            (v.route, v.reasons[0].rule.as_str()),
+            (Route::Review, "macro-email")
+        );
     }
     #[test]
     fn only_complete_clean_evidence_signs_without_review() {
@@ -286,15 +345,18 @@ mod tests {
     }
     #[test]
     fn unbound_or_incomplete_reports_fail_closed() {
-        assert!(report().verdict(Uuid::from_u128(2), "aa").is_err());
-        assert!(report().verdict(Uuid::from_u128(1), "bb").is_err());
+        assert!(report().verdict(Uuid::from_u128(2), "a.ps1", "aa").is_err());
+        assert!(report().verdict(Uuid::from_u128(1), "a.ps1", "bb").is_err());
         let mut r = report();
         r.antivirus.completed = false;
-        assert!(r.verdict(Uuid::from_u128(1), "aa").is_err());
+        assert!(r.verdict(Uuid::from_u128(1), "a.ps1", "aa").is_err());
     }
     #[test]
     fn names_cannot_carry_paths_or_markup() {
         assert!(valid_name("Get-Report.ps1"));
+        assert!(valid_name("Budget (2027).xlsm") && is_macro("a.DocM"));
+        // Without macros, or in the old formats, there's nothing Brigalow can sign.
+        assert!(!valid_name("a.docx") && !valid_name("a.doc") && !valid_name("a.office"));
         for bad in [
             "a.exe",
             ".ps1",

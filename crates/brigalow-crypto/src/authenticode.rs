@@ -45,9 +45,9 @@ struct SipAttribute {
     value: SipInfo,
 }
 #[derive(Sequence)]
-struct DigestInfo {
-    algorithm: AlgorithmIdentifierOwned,
-    digest: OctetString,
+pub(crate) struct DigestInfo {
+    pub algorithm: AlgorithmIdentifierOwned,
+    pub digest: OctetString,
 }
 #[derive(Sequence)]
 struct IndirectData {
@@ -162,16 +162,18 @@ fn attributes(content: &Any) -> Result<Attributes> {
     .map_err(|_| Error::Certificate)
 }
 /// SHA-256 of the DER signed attributes: the only value the signing key ever sees.
-pub fn digest(script: &[u8]) -> Result<[u8; 32]> {
-    let content = Any::encode_from(&content(script)?).map_err(|_| Error::Certificate)?;
-    let attributes = attributes(&content)?
+pub(crate) fn to_sign(content: &Any) -> Result<[u8; 32]> {
+    let attributes = attributes(content)?
         .to_der()
         .map_err(|_| Error::Certificate)?;
     Ok(Sha256::digest(attributes).into())
 }
-/// Embeds a backend signature, refusing any signature that does not verify for this script.
-pub fn embed(
-    script: &[u8],
+pub fn digest(script: &[u8]) -> Result<[u8; 32]> {
+    to_sign(&Any::encode_from(&content(script)?).map_err(|_| Error::Certificate)?)
+}
+/// A complete signature over `content`, refusing any that doesn't verify.
+pub(crate) fn signed_data(
+    content: Any,
     chain: &[Vec<u8>],
     signature: &[u8],
     timestamp: Option<&[u8]>,
@@ -185,9 +187,8 @@ pub fn embed(
         .map_err(error)?;
     rsa::PublicKey::from_public_key_der(&public)
         .map_err(|_| Error::Algorithm)?
-        .pkcs1v15_verify_prehash::<rsa::sha2::Sha256>(&digest(script)?, signature)
+        .pkcs1v15_verify_prehash::<rsa::sha2::Sha256>(&to_sign(&content)?, signature)
         .map_err(|_| Error::Backend)?;
-    let content = Any::encode_from(&content(script)?).map_err(error)?;
     let signer = SignerInfo {
         version: CmsVersion::V1,
         sid: SignerIdentifier::IssuerAndSerialNumber(IssuerAndSerialNumber {
@@ -237,12 +238,22 @@ pub fn embed(
         );
         data.signer_infos = SignerInfos(SetOfVec::try_from(signers).map_err(error)?);
     }
-    let der = ContentInfo {
+    ContentInfo {
         content_type: oid("1.2.840.113549.1.7.2"),
         content: Any::encode_from(&data).map_err(error)?,
     }
     .to_der()
-    .map_err(error)?;
+    .map_err(error)
+}
+/// Embeds a backend signature, refusing any signature that does not verify for this script.
+pub fn embed(
+    script: &[u8],
+    chain: &[Vec<u8>],
+    signature: &[u8],
+    timestamp: Option<&[u8]>,
+) -> Result<Vec<u8>> {
+    let content = Any::encode_from(&content(script)?).map_err(|_| Error::Certificate)?;
+    let der = signed_data(content, chain, signature, timestamp)?;
     let encoded = STANDARD.encode(der);
     let mut block = format!("\r\n{MARKER}\r\n");
     for line in encoded.as_bytes().chunks(64) {

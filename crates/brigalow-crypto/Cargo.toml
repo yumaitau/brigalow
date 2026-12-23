@@ -8,6 +8,8 @@ rust-version.workspace = true
 [lints]
 workspace = true
 [features]
+# Makes small Office files for tests.
+samples = []
 integration = []
 pkcs11-tests = []
 # Needs openssl and osslsigncode on PATH.
@@ -36,5 +38,12 @@ uuid.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+# Office files: a zip holding a compound file that holds the macros.
+zip = {version="9.10",default-features=false,features=["deflate-flate2"]}
+# Only here to choose the all-Rust version of the compression that zip uses.
+flate2 = {version="1.1",default-features=false,features=["rust_backend"]}
+cfb = "0.17"
+quick-xml = "0.42"
+encoding_rs = "0.8"
 [dev-dependencies]
 tempfile.workspace = true

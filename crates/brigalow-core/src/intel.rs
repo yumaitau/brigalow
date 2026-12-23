@@ -320,7 +320,7 @@ fn joined(line: &str) -> String {
         let quote = rest.as_bytes()[at];
         let after = rest[at + 1..].trim_start();
         let next = after
-            .strip_prefix('+')
+            .strip_prefix(['+', '&'])
             .map(str::trim_start)
             .filter(|n| n.as_bytes().first() == Some(&quote));
         match next {

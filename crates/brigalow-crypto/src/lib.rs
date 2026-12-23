@@ -1,4 +1,5 @@
 //! Signing custody boundary. This API deliberately has no private-key export operation.
+pub mod artifact;
 pub mod artifact_signing;
 pub mod attestation;
 pub mod audit;
@@ -7,6 +8,7 @@ pub mod azure;
 pub mod certificates;
 pub mod cms;
 pub mod csc_mock;
+pub mod office;
 pub mod pkcs11;
 pub mod private_ca;
 pub mod software;

@@ -8,6 +8,7 @@ pub mod gates;
 pub mod intake;
 pub mod intel;
 pub mod keys;
+pub mod macros;
 pub mod policy;
 pub mod rbac;
 pub mod text;

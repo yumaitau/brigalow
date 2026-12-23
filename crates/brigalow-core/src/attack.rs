@@ -6,6 +6,7 @@
 use crate::intake::Finding;
 
 const POWERSHELL: &str = "T1059.001";
+const VISUAL_BASIC: &str = "T1059.005";
 
 pub fn techniques(finding: &Finding) -> &'static [&'static str] {
     let mentions = |word: &str| finding.detail.contains(word);
@@ -24,6 +25,15 @@ pub fn techniques(finding: &Finding) -> &'static [&'static str] {
         "stored-password" => &["T1552.001"],
         "compiled-code" => &["T1027.004"],
         "deleted-file" => &["T1070.004"],
+        "macro-autorun" | "macro-runs-program" | "macro-dynamic-code" => &[VISUAL_BASIC],
+        "macro-download-and-run" => &["T1105", VISUAL_BASIC],
+        "macro-hidden-text" => &["T1140", VISUAL_BASIC],
+        "macro-windows-api" => &["T1106"],
+        "macro-registry" => &["T1112"],
+        "macro-wmi" => &["T1047"],
+        "macro-remote-template" => &["T1221"],
+        "macro-changes-macros" => &["T1137.001"],
+        "macro-security-tamper" => &["T1553.006"],
         "system-tool-abuse" if mentions("certutil") => &["T1140", "T1105"],
         "system-tool-abuse" if mentions("bitsadmin") => &["T1197"],
         "system-tool-abuse" if mentions("mshta") => &["T1218.005"],
@@ -88,6 +98,29 @@ mod tests {
             assert!(!techniques(&finding(rule, "")).is_empty(), "{rule}");
         }
         assert!(techniques(&finding("can-change-things", "")).is_empty());
+        let rules = concat!(
+            include_str!("macros.rs"),
+            include_str!("../../brigalow-crypto/src/office/mod.rs")
+        );
+        for rule in [
+            "macro-autorun",
+            "macro-runs-program",
+            "macro-dynamic-code",
+            "macro-download-and-run",
+            "macro-hidden-text",
+            "macro-windows-api",
+            "macro-registry",
+            "macro-wmi",
+            "macro-remote-template",
+            "macro-changes-macros",
+            "macro-security-tamper",
+        ] {
+            assert!(
+                rules.contains(&format!("\"{rule}\"")),
+                "{rule} isn't a rule"
+            );
+            assert!(!techniques(&finding(rule, "")).is_empty(), "{rule}");
+        }
     }
     #[test]
     fn the_same_technique_is_listed_once() {
