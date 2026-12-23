@@ -123,6 +123,15 @@ impl Tenant {
         tx.commit().await?;
         Ok(id)
     }
+    pub async fn organisation_name(&self) -> Result<Option<String>, Error> {
+        let mut tx = self.begin().await?;
+        let name = sqlx::query_scalar("SELECT name FROM brigalow.organisations WHERE org_id=$1")
+            .bind(self.org_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(name)
+    }
     pub async fn project_name(&self, id: Uuid) -> Result<Option<String>, Error> {
         let mut tx = self.begin().await?;
         let name =

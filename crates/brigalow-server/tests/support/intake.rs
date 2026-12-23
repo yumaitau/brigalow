@@ -449,6 +449,43 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
         200
     );
     assert_eq!(fetch(&f, &author, &download).await.0, 409);
+
+    // The overview counts the same uploads, and a script can be approved only from its own page.
+    let overview = fetch(&f, &reviewer, &format!("/orgs/{org}")).await;
+    assert_eq!(overview.0, 200);
+    let overview = String::from_utf8(overview.2).unwrap();
+    assert!(overview.contains("Recent uploads") && overview.contains("risky.ps1"));
+    let request_page = fetch(&f, &reviewer, &format!("/orgs/{org}/requests/{signed_id}")).await;
+    let request_page = String::from_utf8(request_page.2).unwrap();
+    assert!(request_page.contains("Open the script and findings"));
+    assert!(!request_page.contains("value=\"approve\""));
+
+    // Signing out ends the session and lands on a page, not an empty response.
+    let response = f
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/orgs/{org}/logout"))
+                .header("origin", "https://brigalow.test")
+                .header("cookie", &author.0)
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from(format!("csrf={}", author.1)))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 303);
+    assert_eq!(response.headers()["location"], format!("/orgs/{org}"));
+    assert!(response.headers()["set-cookie"]
+        .to_str()
+        .unwrap()
+        .contains("Max-Age=0"));
+    assert_eq!(
+        fetch(&f, &author, &format!("/orgs/{org}/scripts")).await.0,
+        401
+    );
     f.store.close().await;
     f.admin.close().await;
 }

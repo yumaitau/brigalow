@@ -1,23 +1,28 @@
-{% extends "base.html" %}
-{% block title %}Organisation · Brigalow{% endblock %}
-{% block nav %}{% let current = "home" %}{% include "_nav.html" %}<form method="post" action="/orgs/{{ org }}/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button data-slot="button" type="submit">Sign out</button></form>{% endblock %}
-{% block banner %}{% include "_lab.html" %}{% endblock %}
+{% extends "app.html" %}
+{% block title %}Overview · Brigalow{% endblock %}
 {% block content %}
-<header class="page-header"><h1>Brigalow</h1><p class="muted">Manage projects, keys and signing requests.</p></header>
-{% if scripts %}<section class="panel">
-<div class="panel-header"><h2>Scripts</h2><p class="muted">Upload a PowerShell script to have it checked and signed.</p></div>
-<div class="actions"><a data-slot="button" data-variant="solid" href="/orgs/{{ org }}/scripts">Open scripts</a></div>
+<header class="page-header"><div class="page-heading"><h1>Overview</h1><p>{% if shell.scripts %}Check and sign scripts, and review what’s waiting.{% else %}Review signing requests and manage projects.{% endif %}</p></div>
+{% if shell.can_upload %}<a data-slot="button" data-variant="solid" href="/orgs/{{ shell.org }}/scripts#upload">Upload scripts</a>{% endif %}</header>
+<section aria-label="Summary" class="tiles">
+<a class="tile" href="/orgs/{{ shell.org }}/requests"><span class="tile-label">Waiting for approval</span><span class="tile-value"{% if pending > 0 %} data-tone="warn"{% endif %}>{{ pending }}{% if pending == 100 %}+{% endif %}</span></a>
+{% if let Some(s) = uploads %}
+<div class="tile"><span class="tile-label">Being checked or signed</span><span class="tile-value">{{ s.busy }}</span></div>
+<div class="tile"><span class="tile-label">Signed</span><span class="tile-value">{{ s.signed }}</span></div>
+<div class="tile"><span class="tile-label">Blocked, denied or failed</span><span class="tile-value">{{ s.stopped }}</span></div>
+{% endif %}
 </section>
-{% endif %}<section class="panel">
-<div class="panel-header"><h2>Signing requests</h2><p class="muted">Review each digest, identity and policy before deciding.</p></div>
-<div class="actions"><a data-slot="button"{% if !scripts %} data-variant="solid"{% endif %} href="/orgs/{{ org }}/requests">Pending signing requests</a></div>
+{% if let Some(s) = uploads %}
+<section class="panel" aria-labelledby="recent-heading">
+<div class="panel-header panel-header-row"><div><h2 id="recent-heading">Recent uploads</h2><p>{% if s.total == 100 %}Script totals above cover the latest 100 {% if s.all %}uploads{% else %}of your uploads{% endif %}.{% else if s.all %}Everyone’s scripts, newest first.{% else %}Your scripts, newest first.{% endif %}</p></div>{% if s.total > 0 %}<a href="/orgs/{{ shell.org }}/scripts">View all</a>{% endif %}</div>
+{% if s.recent.is_empty() %}<p class="empty">No scripts yet.{% if shell.can_upload %} Upload one to have it checked and signed.{% endif %}</p>{% else %}{% let rows = &s.recent %}{% let all = s.all %}{% include "_uploads.html" %}{% endif %}
 </section>
+{% endif %}
 {% if can_manage %}
-<section class="panel">
-<div class="panel-header"><h2>New project</h2><p class="muted">Projects group keys, policies and signing requests.</p></div>
-<form method="post" action="/orgs/{{ org }}/projects" class="stack"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="request_id" value="{{ request_id }}">
+<section class="panel" aria-labelledby="project-heading">
+<div class="panel-header"><h2 id="project-heading">New project</h2><p>Projects group keys, policies and signing requests.</p></div>
+<form method="post" action="/orgs/{{ shell.org }}/projects" class="panel-body form"><input type="hidden" name="csrf" value="{{ shell.csrf }}"><input type="hidden" name="request_id" value="{{ request_id }}">
 <div data-slot="field"><label data-slot="field-label" for="project-name">Project name</label><input data-slot="input" id="project-name" name="name" required maxlength="200" autocomplete="off" aria-describedby="project-name-hint"><p data-slot="field-description" id="project-name-hint">Up to 200 characters.</p></div>
-<div class="actions"><button data-slot="button" data-variant="solid" type="submit">Create project</button></div>
+<div class="actions"><button data-slot="button" type="submit">Create project</button></div>
 </form>
 </section>
 {% endif %}

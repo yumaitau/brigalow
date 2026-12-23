@@ -1,8 +1,7 @@
-{% extends "base.html" %}
+{% extends "app.html" %}
 {% block title %}{{ name }} · Brigalow{% endblock %}
-{% block nav %}{% let current = "" %}{% include "_nav.html" %}{% endblock %}
-{% block banner %}{% include "_lab.html" %}{% endblock %}
 {% block content %}
-<header class="page-header"><p class="eyebrow">Project</p><h1>{{ name }}</h1></header>
-<p><a class="back" href="/orgs/{{ org }}">Back to organisation</a></p>
+<p class="crumb"><a href="/orgs/{{ shell.org }}">Overview</a></p>
+<header class="page-header"><div class="page-heading"><h1>{{ name }}</h1><p>Project</p></div></header>
+<section class="panel" aria-labelledby="project-details"><div class="panel-header"><h2 id="project-details">Details</h2></div><dl class="details"><dt>Project ID</dt><dd><code>{{ id }}</code></dd></dl></section>
 {% endblock %}

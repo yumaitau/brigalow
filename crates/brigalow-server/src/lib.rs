@@ -8,6 +8,8 @@ pub mod notifications;
 pub mod rate_limit;
 pub mod scanner;
 pub mod signing;
+#[cfg(test)]
+mod ui_tests;
 pub mod web;
 use axum::{
     extract::{DefaultBodyLimit, Path, State},
@@ -101,6 +103,7 @@ pub fn application(state: AppState) -> Router {
         .route("/static/htmx.js", get(approvals::htmx))
         .route("/static/ui-sdk.css", get(approvals::ui_css))
         .route("/static/app.css", get(approvals::app_css))
+        .route("/static/fonts/{name}", get(approvals::font))
         .route("/orgs/{org}/requests", get(approvals::queue))
         .route("/orgs/{org}/requests/{id}", get(approvals::page))
         .route("/orgs/{org}/requests/{id}/decisions", post(approvals::form))

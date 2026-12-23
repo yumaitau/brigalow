@@ -337,18 +337,59 @@ fn attachment((name, bytes): (String, Vec<u8>)) -> Response {
         .into_response()
 }
 
-struct Row {
-    id: Uuid,
-    name: String,
-    when: String,
-    who: String,
-    status: Status,
+pub(crate) struct Row {
+    pub id: Uuid,
+    pub name: String,
+    pub when: String,
+    pub who: String,
+    pub status: Status,
+}
+impl Row {
+    fn new(listed: &Listed, viewer: &str) -> Self {
+        Self {
+            id: listed.intake.id,
+            name: listed.intake.name.clone(),
+            when: when(listed.created_at),
+            who: who(&listed.intake.principal.actor, viewer),
+            status: status(listed),
+        }
+    }
+}
+/// Counts for the overview, over the same uploads the scripts page lists for this person.
+pub(crate) struct Summary {
+    pub total: usize,
+    pub busy: usize,
+    pub signed: usize,
+    pub stopped: usize,
+    pub all: bool,
+    pub recent: Vec<Row>,
+}
+pub(crate) async fn summary(state: &AppState, p: &Principal) -> Result<Summary> {
+    let all = sees_all(p);
+    let listed = state
+        .store
+        .tenant(p.org_id)
+        .intakes((!all).then_some(p.actor.as_str()))
+        .await?;
+    let count = |f: fn(&Status) -> bool| listed.iter().filter(|l| f(&status(l))).count();
+    Ok(Summary {
+        total: listed.len(),
+        busy: count(|s| s.busy),
+        signed: count(|s| s.tone == "ok"),
+        stopped: count(|s| s.tone == "bad"),
+        all,
+        recent: listed
+            .iter()
+            .take(5)
+            .map(|l| Row::new(l, &p.actor))
+            .collect(),
+    })
 }
 #[derive(Clone, Copy)]
-struct Status {
-    label: &'static str,
-    tone: &'static str,
-    busy: bool,
+pub(crate) struct Status {
+    pub label: &'static str,
+    pub tone: &'static str,
+    pub busy: bool,
 }
 fn status(listed: &Listed) -> Status {
     let (label, tone, busy) = match display_state(listed) {
@@ -363,7 +404,7 @@ fn status(listed: &Listed) -> Status {
     };
     Status { label, tone, busy }
 }
-fn when(at: i64) -> String {
+pub(crate) fn when(at: i64) -> String {
     time::OffsetDateTime::from_unix_timestamp(at)
         .ok()
         .map(|t| {
@@ -379,7 +420,7 @@ fn when(at: i64) -> String {
         .unwrap_or_default()
 }
 /// OIDC actors are stored as a JSON [issuer, subject] pair. Show just enough to tell people apart.
-fn who(actor: &str, viewer: &str) -> String {
+pub(crate) fn who(actor: &str, viewer: &str) -> String {
     if actor == viewer {
         return "You".into();
     }
@@ -394,19 +435,16 @@ fn who(actor: &str, viewer: &str) -> String {
 }
 #[derive(Template)]
 #[template(path = "scripts.html")]
-struct ListTemplate {
-    org: Uuid,
-    lab: bool,
-    scripts: bool,
-    csrf: String,
-    can_upload: bool,
-    all: bool,
-    projects: Vec<(Uuid, String)>,
-    rows: Vec<Row>,
-    errors: Vec<(String, String)>,
-    accepted: usize,
-    busy: bool,
-    max_files: usize,
+pub(crate) struct ListTemplate {
+    pub shell: web::Shell,
+    pub can_upload: bool,
+    pub all: bool,
+    pub projects: Vec<(Uuid, String)>,
+    pub rows: Vec<Row>,
+    pub errors: Vec<(String, String)>,
+    pub accepted: usize,
+    pub busy: bool,
+    pub max_files: usize,
 }
 async fn render_list(
     state: &AppState,
@@ -431,20 +469,11 @@ async fn render_list(
         .intakes((!all).then_some(p.actor.as_str()))
         .await?
         .iter()
-        .map(|l| Row {
-            id: l.intake.id,
-            name: l.intake.name.clone(),
-            when: when(l.created_at),
-            who: who(&l.intake.principal.actor, &p.actor),
-            status: status(l),
-        })
+        .map(|l| Row::new(l, &p.actor))
         .collect();
     Ok(Html(
         ListTemplate {
-            org,
-            lab: state.mode == crate::config::Mode::Lab,
-            scripts: true,
-            csrf: session.csrf.clone().unwrap_or_default(),
+            shell: web::Shell::load(state, org, session, "scripts").await?,
             can_upload: p.allows(Action::Submit) && !projects.is_empty(),
             all,
             projects,
@@ -541,35 +570,32 @@ async fn upload_form(
     };
     Ok(Redirect::to(&target).into_response())
 }
-struct Reason {
-    level: &'static str,
-    tone: &'static str,
-    detail: String,
-    line: Option<u32>,
+pub(crate) struct Reason {
+    pub level: &'static str,
+    pub tone: &'static str,
+    pub detail: String,
+    pub line: Option<u32>,
 }
 #[derive(Template)]
 #[template(path = "script.html")]
-struct PageTemplate {
-    org: Uuid,
-    id: Uuid,
-    lab: bool,
-    scripts: bool,
-    name: String,
-    when: String,
-    who: String,
-    sha256: String,
-    size: usize,
-    status: Status,
-    headline: &'static str,
-    advice: &'static str,
-    can_download: bool,
-    can_decide: bool,
-    cannot_decide: bool,
-    csrf: String,
-    reasons: Vec<Reason>,
-    checked: bool,
-    engine: String,
-    lines: Vec<String>,
+pub(crate) struct PageTemplate {
+    pub shell: web::Shell,
+    pub id: Uuid,
+    pub name: String,
+    pub when: String,
+    pub who: String,
+    pub sha256: String,
+    pub size: usize,
+    pub status: Status,
+    pub headline: &'static str,
+    pub advice: &'static str,
+    pub can_download: bool,
+    pub can_decide: bool,
+    pub cannot_decide: bool,
+    pub reasons: Vec<Reason>,
+    pub checked: bool,
+    pub engine: String,
+    pub lines: Vec<String>,
 }
 fn explain(listed: &Listed) -> (&'static str, &'static str) {
     let reasons = listed.intake.verdict.iter().flat_map(|v| &v.reasons);
@@ -628,7 +654,7 @@ async fn page(
     }
     let (listed, content) = visible(&state, p, id).await?;
     let shown = display_state(&listed);
-    let (headline, advice) = explain(&listed);
+    let (mut headline, mut advice) = explain(&listed);
     let can_decide = shown == "awaiting_approval"
         && state
             .store
@@ -637,6 +663,10 @@ async fn page(
             .await?
             .and_then(|r| r.approval)
             .is_some_and(|a| a.may_decide(p, crate::auth::now()));
+    if can_decide {
+        headline = "Waiting for your decision";
+        advice = "Read the findings and the source, then decide at the bottom of the page.";
+    }
     let reasons = listed
         .intake
         .verdict
@@ -659,10 +689,8 @@ async fn page(
         .collect();
     let source = authenticode::source(&content).unwrap_or_default();
     let view = PageTemplate {
-        org,
+        shell: web::Shell::load(&state, org, &session, "scripts").await?,
         id,
-        lab: state.mode == crate::config::Mode::Lab,
-        scripts: true,
         name: listed.intake.name.clone(),
         when: when(listed.created_at),
         who: who(&listed.intake.principal.actor, &p.actor),
@@ -674,7 +702,6 @@ async fn page(
         can_download: shown == "signed",
         can_decide,
         cannot_decide: shown == "awaiting_approval" && p.allows(Action::Approve) && !can_decide,
-        csrf: session.csrf.clone().unwrap_or_default(),
         reasons,
         checked: listed.intake.report.is_some(),
         engine: listed

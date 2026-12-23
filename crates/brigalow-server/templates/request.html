@@ -1,34 +1,30 @@
-{% extends "base.html" %}
+{% extends "app.html" %}
 {% block head %}<meta name="htmx-config" content='{"includeIndicatorCSS":false}'><script src="/static/htmx.js" defer></script>{% endblock %}
 {% block title %}{{ artifact }} · Signing request · Brigalow{% endblock %}
-{% block nav %}{% let current = "requests" %}{% include "_nav.html" %}{% endblock %}
-{% block banner %}{% include "_lab.html" %}{% endblock %}
 {% block content %}
-<header class="page-header"><p class="eyebrow">Signing request</p><div class="page-header-row"><h1>{{ artifact }}</h1><span class="badge"{% if status == "awaiting_approval" %} data-tone="warn"{% else if status == "signed" %} data-tone="ok"{% else if status == "rejected" || status == "failed" || status == "expired" %} data-tone="bad"{% endif %}>{% if status == "awaiting_approval" %}Needs review{% else %}{{ status }}{% endif %}</span></div></header>
-{% if is_script && scripts %}<section class="panel" aria-labelledby="script-heading"><div class="panel-header"><h2 id="script-heading">Read the script before you decide</h2><p class="muted">See its source, what the checks found, and what it did in the sandbox.</p></div><div class="actions"><a data-slot="button" href="/orgs/{{ org }}/scripts/{{ id }}">Open script and findings</a></div></section>{% endif %}
+<p class="crumb"><a href="/orgs/{{ shell.org }}/requests">Approvals</a></p>
+<header class="page-header"><div class="page-heading"><h1>{{ artifact }}</h1><p class="state"><span class="badge"{% if !tone.is_empty() %} data-tone="{{ tone }}"{% endif %}>{{ status }}</span></p><p>Signing request</p></div></header>
 <section class="panel" aria-labelledby="details-heading">
-<h2 id="details-heading">Request</h2>
-<dl class="details"><dt>Request</dt><dd class="mono">{{ id }}</dd><dt>Status</dt><dd>{{ status }}</dd><dt>SHA-256 digest</dt><dd><code class="digest">{{ digest }}</code></dd><dt>Policy</dt><dd>{{ policy_name }}</dd><dt>Key</dt><dd><span class="mono">{{ key_id }}</span> · {{ algorithm }}</dd><dt>Trust</dt><dd>{{ trust }}</dd></dl>
-<p class="muted">Trust tier records operator configuration. external-ca identifies an outside-CA anchor; relying platforms decide whether to trust a signature.</p>
+<div class="panel-header"><h2 id="details-heading">Request</h2></div>
+<dl class="details"><dt>Request ID</dt><dd><code>{{ id }}</code></dd><dt>SHA-256 digest</dt><dd><code>{{ digest }}</code></dd><dt>Policy</dt><dd>{{ policy_name }}</dd><dt>Key</dt><dd><code>{{ key_id }}</code> · {{ algorithm }}</dd><dt>Trust</dt><dd>{{ trust }}<p class="hint">This records how your operator set up the key. Each computer still decides whether to trust the signature.</p></dd></dl>
 </section>
-<div class="grid-2">
+<div class="columns">
 <section class="panel" aria-labelledby="claims-heading">
-<div class="panel-header"><h2 id="claims-heading">Verified identity claims</h2><p class="muted">Checked by Brigalow against the identity provider.</p></div>
-{% if claims.is_empty() %}<p class="muted">None.</p>{% else %}<dl class="details">{% for (name, value) in claims %}<dt>{{ name }}</dt><dd>{{ value }}</dd>{% endfor %}</dl>{% endif %}
+<div class="panel-header"><h2 id="claims-heading">Verified identity claims</h2><p>Checked by Brigalow against the identity provider.</p></div>
+{% if claims.is_empty() %}<p class="panel-body">None.</p>{% else %}<dl class="details">{% for (name, value) in claims %}<dt>{{ name }}</dt><dd><code>{{ value }}</code></dd>{% endfor %}</dl>{% endif %}
 </section>
-<section class="panel panel-unverified" aria-labelledby="metadata-heading">
-<div class="panel-header"><h2 id="metadata-heading">Submitter metadata (unverified)</h2><p class="muted">Supplied by the submitter. Do not rely on it.</p></div>
-{% if metadata.is_empty() %}<p class="muted">None.</p>{% else %}<dl class="details">{% for (name, value) in metadata %}<dt>{{ name }}</dt><dd>{{ value }}</dd>{% endfor %}</dl>{% endif %}
+<section class="panel" data-unverified aria-labelledby="metadata-heading">
+<div class="panel-header"><h2 id="metadata-heading">Submitter metadata (unverified)</h2><p>Supplied by the submitter. Do not rely on it.</p></div>
+{% if metadata.is_empty() %}<p class="panel-body">None.</p>{% else %}<dl class="details">{% for (name, value) in metadata %}<dt>{{ name }}</dt><dd><code>{{ value }}</code></dd>{% endfor %}</dl>{% endif %}
 </section>
 </div>
 <section class="panel" aria-labelledby="gates-heading">
-<h2 id="gates-heading">Pre-sign gates</h2>
-{% if gates.is_empty() %}<p class="muted">No gates configured.</p>{% else %}<ul class="rows">{% for (name,status) in gates %}<li><span class="row-title">{{ name }}</span><span class="badge"{% if status == "Passed" %} data-tone="ok"{% else if status.starts_with("Failed") %} data-tone="bad"{% endif %}>{{ status }}</span></li>{% endfor %}</ul>{% endif %}
+<div class="panel-header"><h2 id="gates-heading">Pre-sign gates</h2><p>Automatic checks that must pass before anything is signed.</p></div>
+{% if gates.is_empty() %}<p class="panel-body">No gates configured.</p>{% else %}<table class="table"><thead><tr><th scope="col">Gate</th><th scope="col">Result</th></tr></thead><tbody>{% for (name,status) in gates %}<tr><td data-label="Gate">{{ name }}</td><td data-label="Result"><span class="badge"{% if status == "Passed" %} data-tone="ok"{% else if status.starts_with("Failed") %} data-tone="bad"{% endif %}>{{ status }}</span></td></tr>{% endfor %}</tbody></table>{% endif %}
 </section>
 <section class="panel" aria-labelledby="approval-heading">
-<div class="panel-header"><h2 id="approval-heading">Approval</h2><p class="muted">{{ approval_summary }}</p></div>
-{% if !decisions.is_empty() %}<ul class="rows">{% for (actor, decision) in decisions %}<li><span class="mono">{{ actor }}</span><span class="badge"{% if decision.starts_with("Approved") %} data-tone="ok"{% else %} data-tone="bad"{% endif %}>{{ decision }}</span></li>{% endfor %}</ul>{% endif %}
-{% if can_decide %}<form method="post" action="/orgs/{{ org }}/requests/{{ id }}/decisions" hx-boost="true" class="actions"><input type="hidden" name="csrf" value="{{ csrf }}"><button data-slot="button" data-variant="solid" name="decision" value="approve" type="submit">Approve this request</button><button data-slot="button" data-variant="destructive" name="decision" value="deny" type="submit">Deny this request</button></form>{% endif %}
+<div class="panel-header"><h2 id="approval-heading">Approval</h2><p>{{ approval_summary }}</p></div>
+{% if !decisions.is_empty() %}<table class="table"><thead><tr><th scope="col">Reviewer</th><th scope="col">Decision</th></tr></thead><tbody>{% for (actor, decision) in decisions %}<tr><td data-label="Reviewer">{{ actor }}</td><td data-label="Decision"><span class="badge"{% if decision.starts_with("Approved") %} data-tone="ok"{% else %} data-tone="bad"{% endif %}>{{ decision }}</span></td></tr>{% endfor %}</tbody></table>{% endif %}
+{% if is_script && shell.scripts %}<p class="panel-body"><a data-slot="button"{% if can_decide %} data-variant="solid"{% endif %} href="/orgs/{{ shell.org }}/scripts/{{ id }}">{% if can_decide %}Read the script and decide{% else %}Open the script and findings{% endif %}</a></p>{% else if can_decide %}<form method="post" action="/orgs/{{ shell.org }}/requests/{{ id }}/decisions" hx-boost="true" class="panel-body actions"><input type="hidden" name="csrf" value="{{ shell.csrf }}"><button data-slot="button" data-variant="solid" name="decision" value="approve" type="submit">Approve this request</button><button data-slot="button" data-variant="destructive" name="decision" value="deny" type="submit">Deny this request</button></form>{% endif %}
 </section>
-<p><a class="back" href="/orgs/{{ org }}/requests">Back to pending requests</a></p>
 {% endblock %}

@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block body %}
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<div class="sidebar">
+<a class="brand" href="/orgs/{{ shell.org }}">{% include "_mark.html" %}Brigalow</a>
+<nav class="nav" aria-label="Primary">
+<a href="/orgs/{{ shell.org }}"{% if shell.at == "overview" %} aria-current="page"{% endif %}><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3h6v6H3zM11 3h6v4h-6zM11 9h6v8h-6zM3 11h6v6H3z"/></svg>Overview</a>
+{% if shell.scripts %}<a href="/orgs/{{ shell.org }}/scripts"{% if shell.at == "scripts" %} aria-current="page"{% endif %}><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 4h15v12h-15zM5.5 8l2.5 2-2.5 2M10 12.5h4"/></svg>Scripts</a>{% endif %}
+<a href="/orgs/{{ shell.org }}/requests"{% if shell.at == "requests" %} aria-current="page"{% endif %}><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 2.5h12v15H4zM7 10l2 2 4-4.5"/></svg>Approvals</a>
+</nav>
+</div>
+<div class="workspace">
+<header class="topbar">
+<p class="topbar-org">{{ shell.org_name }}</p>
+<p class="topbar-role">{{ shell.role }}</p>
+<form method="post" action="/orgs/{{ shell.org }}/logout"><input type="hidden" name="csrf" value="{{ shell.csrf }}"><button data-slot="button" type="submit">Sign out</button></form>
+</header>
+{% if shell.lab %}<p class="lab-banner" role="status"><strong>LAB MODE</strong> — test use only. Release signing unavailable.</p>{% endif %}
+<main id="main" class="page" tabindex="-1">
+{% block content %}{% endblock %}
+</main>
+</div>
+</div>
+{% endblock %}

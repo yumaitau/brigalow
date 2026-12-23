@@ -10,7 +10,7 @@ use axum::{
     response::{Html, IntoResponse, Redirect, Response},
     Form, Json,
 };
-use brigalow_core::rbac::{Action, Principal, Scope};
+use brigalow_core::rbac::{Action, Principal, Role, Scope};
 use brigalow_store::{identity::Credential, ObjectKind};
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
@@ -77,13 +77,74 @@ pub const TENANT_MUTATIONS: [(&str, &str); 3] = [
 
 #[derive(Template)]
 #[template(path = "error.html")]
-struct ErrorTemplate {
-    heading: &'static str,
-    advice: &'static str,
-    back: Option<String>,
+pub(crate) struct ErrorTemplate {
+    pub heading: &'static str,
+    pub advice: &'static str,
+    /// Where to go next, and what the button says.
+    pub next: Option<(String, &'static str)>,
+}
+/// The frame around every signed-in page.
+pub(crate) struct Shell {
+    pub at: &'static str,
+    pub org: Uuid,
+    pub org_name: String,
+    pub role: String,
+    pub lab: bool,
+    pub scripts: bool,
+    pub can_upload: bool,
+    pub csrf: String,
+}
+impl Shell {
+    pub(crate) async fn load(
+        state: &AppState,
+        org: Uuid,
+        session: &Credential,
+        at: &'static str,
+    ) -> Result<Self> {
+        let scripts = crate::intake::enabled(state, org);
+        Ok(Self {
+            at,
+            org,
+            org_name: state
+                .store
+                .tenant(org)
+                .organisation_name()
+                .await?
+                .unwrap_or_default(),
+            role: role_label(&session.principal.roles),
+            lab: state.mode == crate::config::Mode::Lab,
+            scripts,
+            can_upload: scripts && session.principal.allows(Action::Submit),
+            csrf: session.csrf.clone().unwrap_or_default(),
+        })
+    }
+}
+fn role_label(roles: &[Role]) -> String {
+    let name = |role: &Role| match role {
+        Role::OrgAdmin => "Administrator",
+        Role::KeyCustodian => "Key custodian",
+        Role::ProjectAdmin => "Project administrator",
+        Role::Approver => "Approver",
+        Role::Submitter => "Submitter",
+        Role::Auditor => "Auditor",
+    };
+    roles.iter().map(name).collect::<Vec<_>>().join(", ")
 }
 /// People get a page they can act on. API clients keep the JSON body and the same status.
 fn error_page(status: StatusCode, path: &str) -> Option<Response> {
+    if let Some(rest) = path.strip_prefix("/auth/") {
+        let mut parts = rest.split('/');
+        let (org, provider) = (parts.next()?.parse::<Uuid>().ok()?, parts.next()?);
+        if !status.is_client_error() && !status.is_server_error() {
+            return None;
+        }
+        let view = ErrorTemplate {
+            heading: "Sign-in didn\u{2019}t finish",
+            advice: "Start again. If it keeps happening, tell your administrator. Your account may not have access yet.",
+            next: Some((format!("/auth/{org}/{provider}/login"), "Sign in again")),
+        };
+        return Some((status, Html(view.render().ok()?)).into_response());
+    }
     let org = path.strip_prefix("/orgs/")?.split('/').next()?;
     let (heading, advice) = match status {
         StatusCode::UNAUTHORIZED => (
@@ -120,8 +181,8 @@ fn error_page(status: StatusCode, path: &str) -> Option<Response> {
     let view = ErrorTemplate {
         heading,
         advice,
-        back: (status != StatusCode::UNAUTHORIZED && org.parse::<Uuid>().is_ok())
-            .then(|| format!("/orgs/{org}")),
+        next: (status != StatusCode::UNAUTHORIZED && org.parse::<Uuid>().is_ok())
+            .then(|| (format!("/orgs/{org}"), "Back to Brigalow")),
     };
     Some((status, Html(view.render().ok()?)).into_response())
 }
@@ -132,6 +193,7 @@ pub async fn security(request: Request, next: Next) -> Response {
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.contains("text/html"))
         .then(|| request.uri().path().to_owned());
+    let font = request.uri().path().starts_with("/static/fonts/");
     let mut response = next.run(request).await;
     let html = response
         .headers()
@@ -143,11 +205,18 @@ pub async fn security(request: Request, next: Next) -> Response {
     {
         response = replacement;
     }
+    let response_ok = response.status().is_success();
     let h = response.headers_mut();
-    h.insert("content-security-policy","default-src 'none'; connect-src 'self'; style-src 'self'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'".parse().unwrap());
+    h.insert("content-security-policy","default-src 'none'; connect-src 'self'; font-src 'self'; style-src 'self'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'".parse().unwrap());
     h.insert("x-content-type-options", "nosniff".parse().unwrap());
     h.insert("referrer-policy", "no-referrer".parse().unwrap());
-    h.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    // Fonts never change under the same name; reloading them would make text flicker on every page.
+    let cache = if font && response_ok {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-store"
+    };
+    h.insert(header::CACHE_CONTROL, cache.parse().unwrap());
     response
 }
 fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
@@ -458,11 +527,11 @@ pub struct Callback {
 }
 #[derive(Template)]
 #[template(path = "complete.html")]
-struct CompleteTemplate<'a> {
-    org: Uuid,
-    provider: &'a str,
-    state: &'a str,
-    code: &'a str,
+pub(crate) struct CompleteTemplate<'a> {
+    pub org: Uuid,
+    pub provider: &'a str,
+    pub state: &'a str,
+    pub code: &'a str,
 }
 pub async fn callback(
     Path((org, provider)): Path<(Uuid, String)>,
@@ -561,13 +630,12 @@ pub async fn complete(
 }
 #[derive(Template)]
 #[template(path = "home.html")]
-struct HomeTemplate<'a> {
-    request_id: Uuid,
-    org: Uuid,
-    csrf: &'a str,
-    lab: bool,
-    scripts: bool,
-    can_manage: bool,
+pub(crate) struct HomeTemplate {
+    pub shell: Shell,
+    pub request_id: Uuid,
+    pub can_manage: bool,
+    pub pending: usize,
+    pub uploads: Option<crate::intake::Summary>,
 }
 pub async fn home(
     State(state): State<AppState>,
@@ -578,14 +646,21 @@ pub async fn home(
     if !credential.principal.allows(Action::Read) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
+    let shell = Shell::load(&state, org, &credential, "overview").await?;
+    let uploads = if shell.scripts {
+        Some(crate::intake::summary(&state, &credential.principal).await?)
+    } else {
+        None
+    };
     Ok(Html(
         HomeTemplate {
+            shell,
             request_id: Uuid::new_v4(),
-            org,
-            csrf: credential.csrf.as_deref().unwrap_or(""),
-            lab: state.mode == crate::config::Mode::Lab,
-            scripts: crate::intake::enabled(&state, org),
             can_manage: credential.principal.allows(Action::ManageProject),
+            pending: crate::approvals::pending(&state, &credential.principal)
+                .await?
+                .len(),
+            uploads,
         }
         .render()
         .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?,
@@ -609,7 +684,8 @@ pub async fn logout(
         .tenant(org)
         .revoke_credential(credential.id, &credential.principal.actor)
         .await?;
-    let mut response = StatusCode::NO_CONTENT.into_response();
+    // Land on the signed-out page. An empty answer would leave the old page on screen.
+    let mut response = Redirect::to(&format!("/orgs/{org}")).into_response();
     response.headers_mut().insert(
         header::SET_COOKIE,
         "__Host-brigalow=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0"
@@ -648,11 +724,10 @@ pub async fn project_form(
 }
 #[derive(Template)]
 #[template(path = "project.html")]
-struct ProjectTemplate<'a> {
-    org: Uuid,
-    name: &'a str,
-    lab: bool,
-    scripts: bool,
+pub(crate) struct ProjectTemplate<'a> {
+    pub shell: Shell,
+    pub id: Uuid,
+    pub name: &'a str,
 }
 pub async fn project_page(
     State(state): State<AppState>,
@@ -671,10 +746,9 @@ pub async fn project_page(
         .ok_or(WebError(StatusCode::NOT_FOUND))?;
     Ok(Html(
         ProjectTemplate {
-            org,
+            shell: Shell::load(&state, org, &credential, "").await?,
+            id,
             name: &name,
-            lab: state.mode == crate::config::Mode::Lab,
-            scripts: crate::intake::enabled(&state, org),
         }
         .render()
         .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?,

@@ -1,10 +1,13 @@
-{% extends "base.html" %}
-{% block title %}Pending requests · Brigalow{% endblock %}
-{% block nav %}{% let current = "requests" %}{% include "_nav.html" %}{% endblock %}
-{% block banner %}{% include "_lab.html" %}{% endblock %}
+{% extends "app.html" %}
+{% block title %}Approvals · Brigalow{% endblock %}
 {% block content %}
-<header class="page-header"><h1>Pending signing requests</h1><p class="muted">Open each request to review its digest, identity and policy before deciding.</p></header>
+<header class="page-header"><div class="page-heading"><h1>Approvals</h1><p>Signing requests waiting for a decision. Open each one and check it before you decide.</p></div></header>
+<section class="panel" aria-label="Pending signing requests">
 {% if requests.is_empty() %}<p class="empty">No requests are waiting for a decision.</p>{% else %}
-<ul class="rows">{% for (id, name) in requests %}<li><a class="row-link" href="/orgs/{{ org }}/requests/{{ id }}"><span class="row-title">{{ name }}</span><span class="mono muted">{{ id }}</span></a></li>{% endfor %}</ul>
+<table class="table">
+<thead><tr><th scope="col">File</th><th scope="col">Requested by</th><th scope="col">Policy</th><th scope="col">Request ID</th></tr></thead>
+<tbody>{% for r in requests %}<tr><td data-label="File"><a class="cell-link" href="/orgs/{{ shell.org }}/requests/{{ r.id }}">{{ r.name }}</a></td><td data-label="Requested by">{{ r.who }}</td><td data-label="Policy">{{ r.policy }}</td><td data-label="Request ID"><code>{{ r.id }}</code></td></tr>{% endfor %}</tbody>
+</table>
 {% endif %}
+</section>
 {% endblock %}

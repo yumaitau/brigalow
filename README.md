@@ -77,6 +77,7 @@ Brigalow's optional private CA supports self-hosted trust. Brigalow cannot act a
 | --- | --- |
 | [docs/research/](docs/research/README.md) | Research on ten commercial signing products, with an evidence register and comparison |
 | [docs/product/scope.md](docs/product/scope.md) | Who it's for, trust tiers, scope and non-goals |
+| [design.md](design.md) | How the web app looks: type, colour and layout rules |
 | [docs/architecture.md](docs/architecture.md) | Components, request lifecycle, audit chain, identity, tenancy |
 | [docs/script-portal.md](docs/script-portal.md) | PowerShell upload, checks, review, setup and limits |
 | [docs/research/macrosine.md](docs/research/macrosine.md) | How Brigalow compares with Macrosine, and what to build next |

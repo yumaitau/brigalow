@@ -170,26 +170,36 @@ pub async fn close_window(
 }
 #[derive(Template)]
 #[template(path = "request.html")]
-struct RequestTemplate<'a> {
-    org: Uuid,
-    id: Uuid,
-    lab: bool,
-    scripts: bool,
-    is_script: bool,
-    artifact: &'a str,
-    digest: String,
-    status: &'a str,
-    policy_name: &'a str,
-    key_id: String,
-    algorithm: &'a str,
-    trust: &'a str,
-    claims: Vec<(&'a str, &'a str)>,
-    metadata: Vec<(&'a str, &'a str)>,
-    decisions: Vec<(&'a str, &'a str)>,
-    approval_summary: String,
-    gates: Vec<(String, String)>,
-    can_decide: bool,
-    csrf: &'a str,
+pub(crate) struct RequestTemplate<'a> {
+    pub shell: web::Shell,
+    pub id: Uuid,
+    pub is_script: bool,
+    pub artifact: &'a str,
+    pub digest: String,
+    pub status: &'static str,
+    pub tone: &'static str,
+    pub policy_name: &'a str,
+    pub key_id: String,
+    pub algorithm: &'a str,
+    pub trust: &'a str,
+    pub claims: Vec<(&'a str, &'a str)>,
+    pub metadata: Vec<(&'a str, &'a str)>,
+    pub decisions: Vec<(String, &'static str)>,
+    pub approval_summary: String,
+    pub gates: Vec<(String, String)>,
+    pub can_decide: bool,
+}
+/// The same words and colours the script pages use for the same states.
+fn status(state: RequestState) -> (&'static str, &'static str) {
+    match state {
+        RequestState::AwaitingApproval => ("Needs review", "warn"),
+        RequestState::Gating => ("Running gates", ""),
+        RequestState::Signing => ("Signing", ""),
+        RequestState::Signed => ("Signed", "ok"),
+        RequestState::Rejected => ("Denied", "bad"),
+        RequestState::Expired => ("Review expired", "bad"),
+        RequestState::Failed => ("Couldn\u{2019}t finish", "bad"),
+    }
 }
 pub async fn page(
     State(state): State<AppState>,
@@ -216,7 +226,15 @@ pub async fn page(
             .approval
             .as_ref()
             .is_some_and(|a| a.may_decide(&session.principal, crate::auth::now()));
-    let approval_summary=match &request.approval {Some(a)=>format!("{} of {} individual approvals required. Any deny rejects while approval is pending. Deadline: {} UTC.",a.rule.required,a.rule.approvers.len(),time::OffsetDateTime::from_unix_timestamp(a.expires_at).map_err(|_|WebError(StatusCode::INTERNAL_SERVER_ERROR))?.format(&time::format_description::well_known::Rfc3339).map_err(|_|WebError(StatusCode::INTERNAL_SERVER_ERROR))?),None=>"No approval required by this policy.".into()};
+    let approval_summary = match &request.approval {
+        Some(a) => format!(
+            "Needs {} of {} named reviewers. One denial stops it. Closes {}.",
+            a.rule.required,
+            a.rule.approvers.len(),
+            crate::intake::when(a.expires_at)
+        ),
+        None => "This policy doesn\u{2019}t need approval.".into(),
+    };
     let (key_id, algorithm, trust) = match &request.key {
         Some(key) => (
             key.key.id.to_string(),
@@ -234,11 +252,10 @@ pub async fn page(
         ),
         None => ("Unavailable".into(), "Unavailable", "Untrusted"),
     };
+    let (status, tone) = status(request.state);
     let view = RequestTemplate {
-        org,
+        shell: web::Shell::load(&state, org, &session, "requests").await?,
         id,
-        lab: state.mode == crate::config::Mode::Lab,
-        scripts: crate::intake::enabled(&state, org),
         is_script: request
             .policy
             .as_ref()
@@ -250,7 +267,8 @@ pub async fn page(
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect(),
-        status: request.state.as_str(),
+        status,
+        tone,
         policy_name: request
             .policy
             .as_ref()
@@ -278,7 +296,7 @@ pub async fn page(
                     .iter()
                     .map(|(actor, d)| {
                         (
-                            actor.as_str(),
+                            crate::intake::who(actor, &session.principal.actor),
                             if *d == Decision::Approve {
                                 "Approved"
                             } else {
@@ -315,7 +333,6 @@ pub async fn page(
             .unwrap_or_default(),
         approval_summary,
         can_decide,
-        csrf: session.csrf.as_deref().unwrap_or(""),
     };
     Ok(Html(view.render().map_err(|_| {
         WebError(StatusCode::INTERNAL_SERVER_ERROR)
@@ -323,11 +340,32 @@ pub async fn page(
 }
 #[derive(Template)]
 #[template(path = "requests.html")]
-struct QueueTemplate {
-    org: Uuid,
-    lab: bool,
-    scripts: bool,
-    requests: Vec<(Uuid, String)>,
+pub(crate) struct QueueTemplate {
+    pub shell: web::Shell,
+    pub requests: Vec<Pending>,
+}
+pub(crate) struct Pending {
+    pub id: Uuid,
+    pub name: String,
+    pub who: String,
+    pub policy: String,
+}
+/// Requests waiting for a decision that this person may see, up to the store's limit of 100.
+pub(crate) async fn pending(state: &AppState, p: &Principal) -> Result<Vec<Pending>> {
+    Ok(state
+        .store
+        .tenant(p.org_id)
+        .pending_requests()
+        .await?
+        .into_iter()
+        .filter(|r| p.permits_scope(r.project, Some(r.submission.policy)))
+        .map(|r| Pending {
+            id: r.submission.request_id,
+            who: crate::intake::who(&r.requester, &p.actor),
+            policy: r.policy.map(|p| p.name).unwrap_or_default(),
+            name: r.submission.artifact_name,
+        })
+        .collect())
 }
 pub async fn queue(
     State(state): State<AppState>,
@@ -338,24 +376,10 @@ pub async fn queue(
     if !session.principal.allows(Action::Read) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
-    let tenant = state.store.tenant(org);
-    let requests = tenant
-        .pending_requests()
-        .await?
-        .into_iter()
-        .filter(|r| {
-            session
-                .principal
-                .permits_scope(r.project, Some(r.submission.policy))
-        })
-        .map(|r| (r.submission.request_id, r.submission.artifact_name))
-        .collect();
     Ok(Html(
         QueueTemplate {
-            org,
-            lab: state.mode == crate::config::Mode::Lab,
-            scripts: crate::intake::enabled(&state, org),
-            requests,
+            shell: web::Shell::load(&state, org, &session, "requests").await?,
+            requests: pending(&state, &session.principal).await?,
         }
         .render()
         .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?,
@@ -394,6 +418,17 @@ pub async fn ui_css() -> impl IntoResponse {
         [("content-type", "text/css; charset=utf-8")],
         include_str!("../static/vendor/ui-sdk-core-0.1.0-beta.6-web.css"),
     )
+}
+pub async fn font(Path(name): Path<String>) -> Response {
+    let bytes: &'static [u8] = match name.as_str() {
+        "plex-sans-latin.woff2" => include_bytes!("../static/vendor/fonts/plex-sans-latin.woff2"),
+        "plex-sans-latin-ext.woff2" => {
+            include_bytes!("../static/vendor/fonts/plex-sans-latin-ext.woff2")
+        }
+        "plex-mono-latin.woff2" => include_bytes!("../static/vendor/fonts/plex-mono-latin.woff2"),
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    ([("content-type", "font/woff2")], bytes).into_response()
 }
 pub async fn app_css() -> impl IntoResponse {
     (
