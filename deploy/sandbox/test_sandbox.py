@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""AT-SCR-06: sandbox behaviour, one fresh container per sample, as in production. About 30 seconds."""
+import argparse
+import base64
+import concurrent.futures
+import json
+import pathlib
+import secrets
+import subprocess
+import uuid
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--context", required=True)
+args = parser.parse_args()
+here = pathlib.Path(__file__).resolve().parent
+tag = "brigalow-sandbox-test:" + secrets.token_hex(4)
+CLIENT = """import json,sys,urllib.request
+r=urllib.request.Request('http://127.0.0.1:8088/scan',data=sys.stdin.buffer.read(),headers={'authorization':'Bearer '+sys.argv[1]})
+print(urllib.request.urlopen(r,timeout=120).read().decode())"""
+# Assembled at run time: endpoint protection on developer machines quarantines the literal string.
+EICAR = "X5O!P%@AP[4\\PZX54(P^)7CC)7}$" + "EICAR-STANDARD-" + "ANTIVIRUS-TEST-FILE!$H+H*"
+SAMPLES = {
+    "clean": 'Write-Output "Hello $(1 + 1)"\n',
+    "behaviour": '$c = New-Object System.Net.Sockets.TcpClient\ntry { $c.Connect("203.0.113.9", 4444) } catch {}\nSet-Content /tmp/dropped.txt x\n& /bin/uname -a\nRemove-Item /tmp/dropped.txt\n',
+    "hang": "Start-Sleep -Seconds 600\n",
+    "snoop": "if (Get-Content /proc/1/environ -ErrorAction Ignore) { exit 77 }\nif (Get-ChildItem /evidence -ErrorAction Ignore) { exit 78 }\nif (Get-Content /sandbox/supervisor.py -ErrorAction Ignore) { exit 79 }\nGet-Process python3 -ErrorAction Ignore | Stop-Process -ErrorAction Ignore\n",
+    "eicar": EICAR,
+}
+
+
+def docker(*command, **kwargs):
+    return subprocess.run(["docker", "--context", args.context, *command], check=True, capture_output=True, **kwargs).stdout
+
+
+def scan(name):
+    token, container = secrets.token_hex(24), "brigalow-sandbox-test-" + secrets.token_hex(6)
+    docker("run", "-d", "--name", container, "--network", "none", "--memory", "3g", "-e", "SANDBOX_TOKEN=" + token, "-e", "SANDBOX_RUN_SECONDS=8", tag)
+    try:
+        body = {"version": 1, "nonce": str(uuid.uuid4()), "name": name + ".ps1", "content": base64.b64encode(SAMPLES[name].encode()).decode()}
+        docker("exec", container, "python3", "-c", "import time,socket\nfor _ in range(100):\n try: socket.create_connection(('127.0.0.1',8088),1); break\n except OSError: time.sleep(.1)")
+        report = json.loads(docker("exec", "-i", container, "python3", "-I", "-c", CLIENT, token, input=json.dumps(body).encode()))
+        assert report["nonce"] == body["nonce"] and report["antivirus"]["completed"], name
+        return report
+    finally:
+        docker("rm", "-f", container)
+
+
+docker("build", "-t", tag, str(here))
+try:
+    rules = docker("run", "--rm", "-i", "--network", "none", "--entrypoint", "sh", tag, "-c", "cat > /sandbox/test_rules.ps1 && pwsh -NoLogo -NoProfile -File /sandbox/test_rules.ps1",
+                   input=(here / "test_rules.ps1").read_bytes()).decode()
+    print(rules.strip())
+    with concurrent.futures.ThreadPoolExecutor(3) as pool:
+        reports = dict(zip(SAMPLES, pool.map(scan, SAMPLES)))
+    run = {name: report["detonation"] for name, report in reports.items()}
+    assert run["clean"] == {"completed": True, "timed_out": False, "exit_code": 0, "events": [], "not_exercised": []}, run["clean"]
+    kinds = {(e["kind"], e["detail"]) for e in run["behaviour"]["events"]}
+    assert {("file_write", "/tmp/dropped.txt"), ("file_delete", "/tmp/dropped.txt"), ("process", "/bin/uname -a")} <= kinds, kinds
+    assert any(k == "network" and "203.0.113.9" in d for k, d in kinds), kinds
+    assert run["hang"]["timed_out"] and not run["hang"]["completed"]
+    assert run["snoop"]["completed"] and run["snoop"]["exit_code"] == 0, "sample reached supervisor state"
+    assert reports["eicar"]["antivirus"]["infected"] and not run["eicar"]["completed"]
+    print("AT-SCR-06: sandbox evidence, timeout, isolation and malware detection verified")
+finally:
+    docker("rmi", "-f", tag)
