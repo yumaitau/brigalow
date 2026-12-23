@@ -150,7 +150,7 @@ You need:
 
 ![Deployment, start to finish](diagrams/deploy-stages.png)
 
-**Copy the commands from `docs/guides/azure-setup.md` in the repository, not from this document.** Long commands here can be split across lines. The file covers sections 5, 6, 8, 9 and 12. Sections 10.4 and 10.5 are in `email.md` and `threat-lists.md` beside it. The commands in section 11 are only here.
+**Copy the commands from `docs/guides/azure-setup.md` in the repository, not from this document.** Long commands here can be split across lines. The file covers sections 5, 6, 8, 9 and 12. Sections 10.4 to 10.6 are in `email.md` and `threat-lists.md` beside it. The commands in section 11 are only here.
 
 Replace anything in angle brackets, such as `<subscription ID>`, along with the example names, *Example Department*, and the example network, `203.0.113.10/32`.
 
@@ -246,6 +246,7 @@ These need Entra ID P1. Temporary access and access reviews need P2 or Entra ID 
 | `--tsa <folder>` | Turns on timestamps |
 | `--sentinel` | Sends the audit log to Log Analytics |
 | `--email-from <mailbox>` | Sends email from that mailbox. Add `--time-zone` if you aren't on Sydney time |
+| `--email-tenant <ID>`, `--email-app <ID>` | Needed only if the mailbox is in another tenant |
 | `--threat-feeds <file>` | Compares scripts with threat lists |
 | `--support-name`, `--support-email`, `--support-phone`, `--support-url` | Shows people where to get help, on every page |
 | `--artifact-signing <file>` | Adds Azure Artifact Signing |
@@ -327,6 +328,10 @@ It can take a few minutes the first time.
 ![How a reviewer hears about a script](diagrams/mail-flow.png)
 
 {{email: Set it up in Azure}}
+
+## Send email from another tenant
+
+{{email: When the mailbox is in another tenant}}
 
 ## Check scripts against threat lists
 

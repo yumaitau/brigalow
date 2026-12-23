@@ -81,7 +81,7 @@ The last column names the automated test for each threat, where there is one. We
 | Audit entries don't reach the SIEM | Brigalow keeps its place, tries again, and shows the problem | Syslog doesn't confirm arrival | AT-SIEM-01 |
 | Someone in another organisation sees your data | Every record has an owner, checked in the database as well as in the code | None known | AT-TEN-01 |
 | Someone approves a script through an email, or tricks a reviewer with a fake one | Emails only link to the script's page, which needs a sign-in. No link decides anything | A convincing fake. The *User Guide* says how to check | AT-MAIL-01 |
-| Brigalow's identity sends email as someone else | Exchange limits it to one mailbox | An administrator who grants more than the guide says | Checked by hand |
+| Brigalow's identity sends email as someone else | Exchange limits it to one mailbox, even when the mailbox is in another tenant | An administrator who grants more than the guide says | Checked by hand |
 | A threat feed is wrong, hostile or down | A feed can only make results stricter, never get a script signed. Its text is limited and cleaned | A wrong entry blocks good scripts until an operator ignores it | AT-INTEL-01 |
 | A script is found to be harmful after it's signed | Signed scripts are compared again when a list changes. A match stops downloads and tells administrators | Copies already on computers still run | AT-INTEL-01 |
 | Too many requests | Limits per person and token, on size, and on how much runs at once | A large attack on the network itself | AT-OPS-02 |
@@ -183,7 +183,7 @@ Someone with **Owner** on the resource group can give themselves access to the v
 
 | What | How |
 |---|---|
-| The controls in section 5 | 128 automated tests, against a real database, a software HSM and a test identity provider. All passed on 23 December 2026 |
+| The controls in section 5 | 130 automated tests, against a real database, a software HSM and a test identity provider. All passed on 23 December 2026 |
 | The sandbox's network | A script on the live test site tried Azure's DNS and metadata services and the internet. Nothing got through |
 | Restoring the database | A real restore on Azure. Every audit entry was there |
 | Signatures | Checked with OpenSSL and `osslsigncode`, which are independent of Brigalow, and on Windows PowerShell 5.1 |

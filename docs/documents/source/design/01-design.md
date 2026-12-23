@@ -239,7 +239,7 @@ Build systems can send a file's fingerprint instead of the file, using the `brig
 | Azure Container Instances | Sandboxes | Managed identity | The script, inside your network | Scripts can't be checked |
 | Azure Monitor, through a data collection endpoint and rule | Sentinel | Managed identity | Audit entries | Brigalow keeps its place and catches up |
 | Splunk, HTTPS, syslog | Other SIEMs | A token, or TLS | Audit entries | The same |
-| Microsoft Graph (optional) | Email | Managed identity | Names, script names, reasons and links | Emails wait, and are sent later if they still matter |
+| Microsoft Graph (optional) | Email | Managed identity. For a mailbox in another tenant, an app that trusts it | Names, script names, reasons and links | Emails wait, and are sent later if they still matter |
 | TAXII 2.1 feeds (optional) | Threat lists | A password or token, kept in Key Vault | Nothing about scripts | The last copy is used, and each script says so |
 | Timestamp service | Proof of when | None | A fingerprint of the signature | Scripts that need one can't be signed |
 | Azure Artifact Signing (optional) | Another way to sign | Managed identity | A fingerprint | Requests that use it fail |

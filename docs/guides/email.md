@@ -18,7 +18,7 @@ People are written to at their sign-in name, so that has to be their email addre
 
 ## Set it up in Azure
 
-You need a mailbox, an Exchange administrator, and Brigalow [installed in Azure](azure-setup.md).
+You need a mailbox, an Exchange administrator, and Brigalow [installed in Azure](azure-setup.md). These steps are for a mailbox in the same Microsoft Entra tenant as Brigalow. If yours is in another one, such as when email and Azure belong to different organisations, follow the next section instead.
 
 1. Create a shared mailbox, such as `brigalow@example.gov.au`.
 2. In a [working session](azure-setup.md#open-a-working-session), get the two IDs Exchange needs:
@@ -52,6 +52,49 @@ You need a mailbox, an Exchange administrator, and Brigalow [installed in Azure]
 
 Exchange can take between 30 minutes and 2 hours to notice a new permission. Until then, the page says Brigalow isn't allowed to send from the mailbox. It keeps trying.
 
+## When the mailbox is in another tenant
+
+A managed identity only works in its own tenant. So you register a small app that trusts it, and the other tenant approves that app. There's still no password: the app has none, and only Brigalow's identity can use it.
+
+**In Brigalow's tenant**
+
+1. In a [working session](azure-setup.md#open-a-working-session), register the app. It needs no permissions of its own:
+
+   ```bash
+   MAIL_APP=$(az ad app create --display-name "Brigalow email" --sign-in-audience AzureADMultipleOrgs --query appId -o tsv)
+   az ad app federated-credential create --id "$MAIL_APP" --parameters "{
+     \"name\": \"brigalow\",
+     \"issuer\": \"https://login.microsoftonline.com/$(az account show --subscription "$S" --query tenantId -o tsv)/v2.0\",
+     \"subject\": \"$(output identityPrincipalId)\",
+     \"audiences\": [\"api://AzureADTokenExchange\"]}"
+   echo "$MAIL_APP"
+   ```
+
+**In the mailbox's tenant**
+
+2. Create a shared mailbox, such as `brigalow@example.gov.au`.
+3. An administrator signs in to that tenant with the Azure CLI and approves the app. This prints the ID Exchange needs:
+
+   ```bash
+   az login --tenant <the mailbox's tenant ID> --allow-no-subscriptions
+   az ad sp create --id <app ID from step 1> --query id -o tsv
+   ```
+
+4. An Exchange administrator runs the PowerShell commands from the section above. For `<AppId>`, use the app ID from step 1. For `<ObjectId>`, use the ID from step 3 here. **Don't use the managed identity's IDs,** because that tenant doesn't know them.
+
+**Back in the working session**
+
+5. Add these to `$W/app-command`, then run it:
+
+   ```bash
+   --email-from brigalow@example.gov.au --time-zone Australia/Sydney \
+   --email-tenant <the mailbox's tenant ID> --email-app <app ID from step 1>
+   ```
+
+6. In Brigalow, open **Email** and choose **Send me a test email**.
+
+To stop Brigalow sending, the mailbox's tenant can delete the app from its **Enterprise applications** at any time.
+
 ## Settings
 
 If you don't use our Azure tool, add this to Brigalow's configuration. It only works where Azure provides a managed identity, such as Container Apps or App Service.
@@ -61,6 +104,8 @@ If you don't use our Azure tool, add this to Brigalow's configuration. It only w
 org = "<organisation UUID>"
 from = "brigalow@example.gov.au"
 client_id = "<client ID of Brigalow's managed identity>"
+tenant_id = "<tenant ID>"           # only if the mailbox is in another tenant
+app_id = "<app ID>"                 # and the app that tenant approved
 time_zone = "Australia/Sydney"      # for the times in emails; UTC if you leave it out
 remind_after_hours = [24]           # up to 168, and up to 10 times altogether
 remind_before_hours = [24]
@@ -74,8 +119,10 @@ The **Email** page says what's wrong.
 | --- | --- |
 | Brigalow isn't allowed to send from this mailbox | Wait two hours after step 3, then run the test command again. Check that the scope's filter matches the mailbox's alias |
 | Microsoft 365 has no mailbox at that address | Check the address, and that it's a mailbox and not only a group |
+| The organisation that owns the mailbox hasn't approved Brigalow's email app | An administrator in the mailbox's tenant needs to do step 3 of *When the mailbox is in another tenant* |
+| The organisation that owns the mailbox didn't let Brigalow sign in | Compare the app's federated credential with Brigalow's identity: the issuer, subject and audience must match exactly. Then check that tenant's sign-in logs, under **Service principal sign-ins** |
 | Azure didn't give Brigalow a sign-in token | The managed identity was removed from the app. Run the app command again |
-| Brigalow couldn't reach Microsoft Graph | Something is blocking `graph.microsoft.com` |
+| Brigalow couldn't reach Microsoft Graph, or Microsoft's sign-in service | Something is blocking `graph.microsoft.com` or `login.microsoftonline.com` |
 
 Nothing is lost while it's down. When it's back, Brigalow sends what still matters and leaves out anything that's been dealt with.
 

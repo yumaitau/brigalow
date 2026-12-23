@@ -586,6 +586,7 @@ Nothing is lost while either is down. Emails that still matter are sent when it'
    |---|---|
    | Brigalow isn't allowed to send from this mailbox | Ask an Exchange administrator to run `Test-ServicePrincipalAuthorization` for Brigalow and the mailbox. A new permission can take two hours |
    | Microsoft 365 has no mailbox at that address | Check whether it was renamed or deleted |
+   | The organisation that owns the mailbox hasn't approved Brigalow's email app | Ask that organisation's administrator whether it was deleted from **Enterprise applications**. If so, they need to approve it again and repeat the Exchange steps |
    | Azure didn't give Brigalow a sign-in token | Open a working session (*Azure Deployment Guide*, section 12) and run the app command again |
    | It didn't accept Brigalow's username or password | Get a new password from the feed's owner. In a working session, run `deploy --stage feed-password --feed "<feed name>"` and type it in |
    | The feed's password isn't in Key Vault, or Key Vault doesn't let Brigalow read it | Run the same command. It stores the password and gives Brigalow permission again |
