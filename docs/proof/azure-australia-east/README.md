@@ -30,4 +30,11 @@ For the timestamped scripts, also give the tool your system's trusted roots. The
 osslsigncode verify -CAfile /tmp/brigalow-test-root.pem -TSA-CAfile /etc/ssl/cert.pem -in Restart-Spooler.ps1
 ```
 
+If it says it can't decode the revocation list, download the list yourself and add it:
+
+```bash
+curl -s http://crl.sectigo.com/SectigoPublicTimeStampingCAR41.crl | openssl crl -inform DER -out /tmp/tsa-crl.pem
+osslsigncode verify -CAfile /tmp/brigalow-test-root.pem -TSA-CAfile /etc/ssl/cert.pem -TSA-CRLfile /tmp/tsa-crl.pem -in Restart-Spooler.ps1
+```
+
 Don't install the test root on a computer you care about.
