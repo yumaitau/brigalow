@@ -242,7 +242,7 @@ impl Tenant {
         let approval = request.approval.as_mut().ok_or(Error::Invalid)?;
         if !p.allows(brigalow_core::rbac::Action::Approve)
             || !approval.independent_of(&p.actor)
-            || !approval.rule.approvers.contains(&p.actor)
+            || !approval.rule.names(&p.actor)
         {
             return Err(Error::Forbidden);
         }

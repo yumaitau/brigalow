@@ -1,0 +1,233 @@
+//! Who can use Brigalow. Roles come from the identity provider's groups, plus what an administrator
+//! gives here. Every change is audited and signs the person out, so it applies at once.
+use crate::{Error, Tenant};
+use brigalow_core::rbac::Role;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Access {
+    pub roles: Vec<Role>,
+    /// `None` allows every type of script.
+    pub file_types: Option<Vec<String>>,
+    pub blocked: bool,
+}
+/// Someone who has signed in at least once, whether or not they were let in.
+#[derive(Debug, Clone)]
+pub struct User {
+    pub actor: String,
+    pub name: String,
+    pub login: Option<String>,
+    pub seen_at: i64,
+    /// Roles their groups gave them at the last sign-in.
+    pub group_roles: Vec<Role>,
+    pub access: Access,
+    pub changed_by: Option<String>,
+    pub changed_at: Option<i64>,
+}
+impl User {
+    pub fn roles(&self) -> Vec<Role> {
+        combined(&self.group_roles, &self.access.roles)
+    }
+}
+/// Roles from both places, each once.
+pub fn combined(groups: &[Role], given: &[Role]) -> Vec<Role> {
+    Role::EVERY
+        .into_iter()
+        .filter(|r| groups.contains(r) || given.contains(r))
+        .collect()
+}
+fn roles(names: Vec<String>) -> Vec<Role> {
+    names.iter().filter_map(|n| Role::parse(n)).collect()
+}
+fn names(roles: &[Role]) -> Vec<String> {
+    roles.iter().map(|r| r.as_str().to_string()).collect()
+}
+type Row = (
+    String,
+    String,
+    Option<String>,
+    i64,
+    Vec<String>,
+    Option<Vec<String>>,
+    Option<Vec<String>>,
+    Option<bool>,
+    Option<String>,
+    Option<i64>,
+);
+impl Tenant {
+    pub async fn access(&self, actor: &str) -> Result<Access, Error> {
+        let mut tx = self.begin().await?;
+        let row: Option<(Vec<String>, Option<Vec<String>>, bool)> = sqlx::query_as(
+            "SELECT roles, file_types, blocked FROM brigalow.access WHERE org_id=$1 AND actor=$2",
+        )
+        .bind(self.org_id)
+        .bind(actor)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(row
+            .map(|(given, file_types, blocked)| Access {
+                roles: roles(given),
+                file_types,
+                blocked,
+            })
+            .unwrap_or_default())
+    }
+    /// Everyone who has signed in, by name.
+    pub async fn users(&self) -> Result<Vec<User>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT p.actor, p.name, p.login, floor(extract(epoch FROM p.seen_at))::bigint, p.group_roles,
+                    a.roles, a.file_types, a.blocked, a.changed_by, floor(extract(epoch FROM a.changed_at))::bigint
+             FROM brigalow.people p LEFT JOIN brigalow.access a ON a.org_id=p.org_id AND a.actor=p.actor
+             WHERE p.org_id=$1 ORDER BY lower(p.name), p.actor LIMIT 5000",
+        )
+        .bind(self.org_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows
+            .into_iter()
+            .map(
+                |(
+                    actor,
+                    name,
+                    login,
+                    seen_at,
+                    groups,
+                    given,
+                    file_types,
+                    blocked,
+                    changed_by,
+                    changed_at,
+                )| User {
+                    actor,
+                    name,
+                    login,
+                    seen_at,
+                    group_roles: roles(groups),
+                    access: Access {
+                        roles: roles(given.unwrap_or_default()),
+                        file_types,
+                        blocked: blocked.unwrap_or_default(),
+                    },
+                    changed_by,
+                    changed_at,
+                },
+            )
+            .collect())
+    }
+    /// Replaces what an administrator gave `actor`, and signs them out so it applies at once.
+    pub async fn set_access(&self, by: &str, actor: &str, access: &Access) -> Result<(), Error> {
+        // Nobody changes their own access, so one account can't give itself a second role.
+        if by == actor {
+            return Err(Error::Forbidden);
+        }
+        if access.roles.iter().any(|r| !r.can_be_given()) {
+            return Err(Error::Invalid);
+        }
+        let mut tx = self.begin().await?;
+        self.lock_audit(&mut tx).await?;
+        let was: Option<(Vec<String>, Option<Vec<String>>, bool)> = sqlx::query_as(
+            "SELECT roles, file_types, blocked FROM brigalow.access WHERE org_id=$1 AND actor=$2",
+        )
+        .bind(self.org_id)
+        .bind(actor)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let (old_roles, old_types, was_blocked) = was.unwrap_or_default();
+        let known: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM brigalow.people WHERE org_id=$1 AND actor=$2)",
+        )
+        .bind(self.org_id)
+        .bind(actor)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !known {
+            return Err(Error::NotFound);
+        }
+        sqlx::query(
+            "INSERT INTO brigalow.access (org_id,actor,roles,file_types,blocked,changed_by) VALUES ($1,$2,$3,$4,$5,$6)
+             ON CONFLICT (org_id,actor) DO UPDATE SET roles=excluded.roles, file_types=excluded.file_types,
+                 blocked=excluded.blocked, changed_by=excluded.changed_by, changed_at=clock_timestamp()",
+        )
+        .bind(self.org_id)
+        .bind(actor)
+        .bind(names(&access.roles))
+        .bind(&access.file_types)
+        .bind(access.blocked)
+        .bind(by)
+        .execute(&mut *tx)
+        .await?;
+        let ended = self.end_sessions(&mut tx, actor, access.blocked).await?;
+        self.append(
+            &mut tx,
+            by,
+            "access.changed",
+            actor,
+            serde_json::json!({
+                "roles":names(&access.roles),"file_types":access.file_types,"blocked":access.blocked,
+                "was":{"roles":old_roles,"file_types":old_types,"blocked":was_blocked},
+                "sessions_ended":ended
+            }),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    pub async fn sign_out_everywhere(&self, by: &str, actor: &str) -> Result<(), Error> {
+        let mut tx = self.begin().await?;
+        self.lock_audit(&mut tx).await?;
+        let ended = self.end_sessions(&mut tx, actor, false).await?;
+        self.append(
+            &mut tx,
+            by,
+            "access.signed_out",
+            actor,
+            serde_json::json!({"sessions_ended":ended}),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    /// API tokens outlast a session, so blocking someone ends the ones they issued too.
+    async fn end_sessions(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        actor: &str,
+        tokens: bool,
+    ) -> Result<i64, Error> {
+        let ended = sqlx::query(
+            "UPDATE brigalow.credentials SET revoked=true WHERE org_id=$1 AND NOT revoked AND expires_at>clock_timestamp()
+             AND ((kind='session' AND principal->>'actor'=$2) OR ($3 AND principal->>'credential_owner'=$2))",
+        )
+        .bind(self.org_id)
+        .bind(actor)
+        .bind(tokens)
+        .execute(&mut **tx)
+        .await?;
+        Ok(ended.rows_affected() as i64)
+    }
+    pub async fn waiting_for_access(&self) -> Result<i64, Error> {
+        let mut tx = self.begin().await?;
+        let count = sqlx::query_scalar(
+            "SELECT count(*) FROM brigalow.people p LEFT JOIN brigalow.access a ON a.org_id=p.org_id AND a.actor=p.actor
+             WHERE p.org_id=$1 AND cardinality(p.group_roles)=0 AND coalesce(cardinality(a.roles),0)=0 AND NOT coalesce(a.blocked,false)",
+        )
+        .bind(self.org_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(count)
+    }
+    /// Someone proved who they are but isn't allowed in. Kept so administrators can see it.
+    pub async fn refused(&self, actor: &str, blocked: bool) -> Result<(), Error> {
+        self.record(
+            actor,
+            "access.refused",
+            actor,
+            serde_json::json!({"reason":if blocked {"blocked"} else {"no_role"}}),
+        )
+        .await?;
+        Ok(())
+    }
+}

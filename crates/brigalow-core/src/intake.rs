@@ -3,7 +3,14 @@ use crate::rbac::Principal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-pub const MAX_SCRIPT_BYTES: usize = 1_048_576;
+/// The database and the sandbox enforce the same limit.
+pub const MAX_SCRIPT_BYTES: usize = 20 * 1_048_576;
+pub const FILE_TYPES: [&str; 3] = ["ps1", "psm1", "psd1"];
+/// The type in a script's name: "ps1" for "Get-Thing.PS1".
+pub fn file_type(name: &str) -> Option<&'static str> {
+    let (_, end) = name.rsplit_once('.')?;
+    FILE_TYPES.into_iter().find(|t| end.eq_ignore_ascii_case(t))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -185,13 +192,13 @@ pub struct Intake {
     pub report: Option<Report>,
     pub verdict: Option<Verdict>,
     pub failure: Option<String>,
+    /// Ticket or change number the uploader gave, for matching with a service desk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
 }
 pub fn valid_name(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
     (5..=200).contains(&name.len())
-        && [".ps1", ".psm1", ".psd1"]
-            .iter()
-            .any(|ext| lower.ends_with(ext))
+        && file_type(name).is_some()
         && !name.starts_with('.')
         && name
             .chars()

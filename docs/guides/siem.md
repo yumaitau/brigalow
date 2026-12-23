@@ -1,0 +1,88 @@
+# Send the audit log to your SIEM
+
+Brigalow can send every audit log entry to Splunk, Microsoft Sentinel, or anything that accepts syslog or HTTPS. You can send to more than one.
+
+It starts with the first entry ever made, and only moves on once your SIEM accepts an entry. If the SIEM is down, Brigalow keeps trying and catches up later. An entry can arrive twice, but is never skipped. `Seq` is unique within your organisation, so use it to remove repeats.
+
+## See whether it's working
+
+Open **Audit log**. **Your SIEM** at the top shows each connection, whether it's up to date, and if not, why and since when.
+
+![The audit log page. One SIEM is up to date. Another isn't getting through, because it refused Brigalow's credentials](../images/audit-log.png)
+
+## Splunk
+
+1. In Splunk, create an HTTP Event Collector token with **indexer acknowledgement** turned off.
+2. Save the token in a file only Brigalow can read (mode `0600`).
+3. Add this to Brigalow's configuration and restart it:
+
+```toml
+[[siem]]
+org = "<organisation UUID>"
+name = "Splunk"
+
+[siem.to]
+kind = "splunk"
+url = "https://splunk.example:8088/services/collector/event"
+token_file = "/run/brigalow/splunk-token"
+tls_ca_file = "/run/brigalow/splunk-ca.pem"   # only if your own CA issued its certificate
+```
+
+Entries arrive with source type `brigalow:audit`. To find rejections:
+
+```
+sourcetype="brigalow:audit" event.Action="approval.decided" event.Details.decision="deny"
+```
+
+## Microsoft Sentinel
+
+If Brigalow runs in Azure from our templates, add `--sentinel` when you run the `app` stage. It creates a table called `Brigalow_CL` in Brigalow's Log Analytics workspace and lets only Brigalow's own identity write to it. There's no password to store.
+
+Then turn on Microsoft Sentinel for that workspace. To find rejections:
+
+```kusto
+Brigalow_CL
+| where Action == "approval.decided" and Details.decision == "deny"
+| project TimeGenerated, ActorName, Reason = tostring(Details.reason), Subject
+```
+
+To use a workspace you already have, deploy [`sentinel.bicep`](../../deploy/azure/sentinel.bicep) to it and use its outputs:
+
+```toml
+[siem.to]
+kind = "sentinel"
+endpoint = "https://<rule>.australiaeast-1.ingest.monitor.azure.com"
+rule_id = "dcr-<id>"
+stream = "Custom-Brigalow"
+client_id = "<client ID of Brigalow's managed identity>"
+```
+
+## Syslog
+
+For QRadar, ArcSight, LogRhythm and most others. Messages follow RFC 5424 with JSON inside, and always use TLS.
+
+```toml
+[siem.to]
+kind = "syslog"
+host = "siem.example"
+port = 6514
+tls_ca_file = "/run/brigalow/siem-ca.pem"
+```
+
+Syslog sends no receipts. If your SIEM accepts a message and then loses it, Brigalow can't tell. Use Splunk, Sentinel or HTTPS if you need that certainty.
+
+## Anything else
+
+`kind = "https"` posts a JSON list of entries to `url` with `Authorization: Bearer <token>`. Any 2xx answer means accepted. Service desk tools such as ServiceNow and Jira can receive this through an integration platform: match on `Action`, and on `Details.reference` for the ticket number someone typed when uploading.
+
+## What's in an entry
+
+| Field | Meaning |
+| --- | --- |
+| `TimeGenerated` | When it happened, in UTC |
+| `Seq` | Entry number, with no gaps |
+| `Actor`, `ActorName`, `ActorLogin` | Who did it. `Actor` never changes; names can |
+| `Action` | What they did, such as `script.uploaded`, `approval.decided` or `access.changed` |
+| `Subject` | What they did it to |
+| `Details` | More about it. This includes reviewers' reasons and script names, but never a script's contents |
+| `PrevHash`, `EntryHash` | Links each entry to the one before, so a missing or edited entry shows |

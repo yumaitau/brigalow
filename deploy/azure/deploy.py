@@ -20,6 +20,9 @@ p.add_argument("--organisation", help="name shown on every page; needed once, fo
 p.add_argument("--policies", default="scripts-auto,scripts-review", help="automatic and review policy names")
 p.add_argument("--tsa", help="folder with url, signer.pem and root.pem for an HTTPS RFC 3161 service")
 p.add_argument("--artifact-signing", help="JSON: url, root (PEM file) and profiles [{id, purpose, account, profile}]")
+p.add_argument("--sentinel", action="store_true", help="send the audit log to a Log Analytics table that Microsoft Sentinel can use")
+for name in ("name", "email", "phone", "url"):
+    p.add_argument("--support-" + name, help="shown on every page as the place to get help")
 p.add_argument("--stage", choices=["prepare", "database", "migrate", "app"], required=True)
 a = p.parse_args()
 here, work = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.work)
@@ -147,6 +150,23 @@ profile = {q(b["profile"])}
 url = {q((tsa / "url").read_text().strip())}
 signer_file = "/run/brigalow/tsa-signer.pem"
 anchors = ["/run/brigalow/tsa-root.pem"]
+"""
+    support = {k: getattr(a, "support_" + k) for k in ("name", "email", "phone", "url") if getattr(a, "support_" + k)}
+    if support:
+        extra += "\n[support]\n" + "".join(f"{k} = {q(v)}\n" for k, v in support.items())
+    if a.sentinel:
+        siem = deploy("sentinel.bicep", {"location": location, "workspaceName": "brigalow-logs", "identityName": out["identityId"].rsplit("/", 1)[1]}, "brigalow-sentinel")
+        extra += f"""
+[[siem]]
+org = {q(state["org"])}
+name = "Microsoft Sentinel"
+
+[siem.to]
+kind = "sentinel"
+endpoint = {q(siem["endpoint"]["value"])}
+rule_id = {q(siem["ruleId"]["value"])}
+stream = "Custom-Brigalow"
+client_id = {q(out["identityClientId"])}
 """
     config = f"""mode = "production"
 bind = "0.0.0.0:8080"

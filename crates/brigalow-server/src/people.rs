@@ -1,5 +1,6 @@
 //! Turns stored actors into names people recognise. Display only: permissions and approval
 //! exclusions compare actors, because names can change and two people can share one.
+use brigalow_core::approvals::ANY_REVIEWER;
 use brigalow_store::{people::Person, Error, Tenant};
 use std::collections::HashMap;
 
@@ -15,7 +16,7 @@ pub(crate) fn clean(value: &str, max: usize) -> Option<String> {
     (!short.is_empty()).then_some(short)
 }
 /// OIDC actors are stored as a JSON [issuer, subject] pair. Show just enough to tell people apart.
-fn short_id(actor: &str) -> String {
+pub(crate) fn short_id(actor: &str) -> String {
     let subject = serde_json::from_str::<(String, String)>(actor)
         .map(|(_, s)| s)
         .unwrap_or_else(|_| actor.into());
@@ -75,6 +76,7 @@ impl People {
     pub(crate) fn short(&self, actor: &str) -> String {
         match self.known.get(actor) {
             _ if actor == self.viewer => "You".into(),
+            _ if actor == ANY_REVIEWER => "another reviewer".into(),
             Some(p) if !p.shared && !p.name.eq_ignore_ascii_case("you") => p.name.clone(),
             _ => self.full(actor),
         }
@@ -98,6 +100,8 @@ impl People {
     pub(crate) fn full(&self, actor: &str) -> String {
         match self.known.get(actor) {
             _ if actor == self.viewer => "You".into(),
+            // Someone whose provider sends no name is stored under their short ID.
+            Some(p) if p.login.is_none() && p.name == short_id(actor) => p.name.clone(),
             Some(p) => format!(
                 "{} ({})",
                 p.name,
@@ -106,6 +110,28 @@ impl People {
             None => short_id(actor),
         }
     }
+    pub(crate) fn login(&self, actor: &str) -> String {
+        self.known
+            .get(actor)
+            .and_then(|p| p.login.clone())
+            .unwrap_or_else(|| actor.into())
+    }
+}
+/// Names at the start of a sentence. Only our own words get a capital: a sign-in ID is shown as it is.
+pub(crate) fn starting(names: &str) -> String {
+    if names.starts_with("another reviewer") {
+        sentence(names)
+    } else {
+        names.into()
+    }
+}
+/// For the start of a sentence.
+pub(crate) fn sentence(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|c| c.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
 }
 #[cfg(test)]
 mod tests {

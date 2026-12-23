@@ -24,7 +24,8 @@ impl Tenant {
 
     pub async fn credential(&self, hash: &str, kind: &str) -> Result<Option<Credential>, Error> {
         let mut tx = self.begin().await?;
-        let row:Option<(Uuid,Json<Principal>,Option<String>,i64)>=sqlx::query_as("SELECT id,principal,csrf,extract(epoch FROM expires_at)::bigint FROM brigalow.credentials WHERE org_id=$1 AND secret_hash=$2 AND kind=$3 AND NOT revoked AND expires_at>clock_timestamp()")
+        let row:Option<(Uuid,Json<Principal>,Option<String>,i64)>=sqlx::query_as("SELECT id,principal,csrf,extract(epoch FROM expires_at)::bigint FROM brigalow.credentials WHERE org_id=$1 AND secret_hash=$2 AND kind=$3 AND NOT revoked AND expires_at>clock_timestamp()
+             AND NOT EXISTS (SELECT 1 FROM brigalow.access a WHERE a.org_id=$1 AND a.blocked AND a.actor IN (principal->>'actor', principal->>'credential_owner'))")
             .bind(self.org_id).bind(hash).bind(kind).fetch_optional(&mut *tx).await?;
         tx.commit().await?;
         Ok(row.map(|(id, p, csrf, expires_at)| Credential {

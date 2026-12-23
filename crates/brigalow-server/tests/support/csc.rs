@@ -79,6 +79,7 @@ async fn at_pub_01_tool_csc_digest_only_fail_closed() {
     };
     f.router = application(AppState {
         intake: None,
+        portal: Default::default(),
         workers: Default::default(),
         rate_limit: Default::default(),
         gates: Default::default(),

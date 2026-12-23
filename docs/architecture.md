@@ -83,6 +83,9 @@ Most keys have one certificate that a custodian imports. Azure Artifact Signing 
 
 - Humans: OIDC authorisation code + PKCE with any standards-compliant IdP. Group claims can map to roles.
 - Names: at each sign-in Brigalow stores the name and login the identity provider sent, in `brigalow.people`, and shows them beside uploads, requests and decisions. They are display only. Roles, approval exclusions and audit entries use the actor, which is the issuer and subject. The name stays after someone leaves, so old records remain readable; an operator can delete the row.
+- Access: roles come from identity provider groups, plus any an administrator gives on the Users page (`brigalow.access`). Someone who signs in with neither is remembered but gets no session. Nobody can change their own access, and custodian roles come only from groups.
+- Reviewers: a policy can name people, or `role:approver` for anyone with the Approver role when they decide.
+- Event feeds: a background task per SIEM reads the audit log in order and remembers the last entry each one accepted (`brigalow.event_feeds`). See [the SIEM guide](guides/siem.md).
 - Decisions: who, when and why are in `brigalow.approval_decisions`, separate from the signing record because existing `brig` clients reject records with fields they don't know. Upgrading fills in who and when for earlier decisions from the audit log. They show "No reason was recorded".
 - The site root leads to sign-in when one organisation is configured. With several, it names none of them.
 - A signed-out browser that opens a page goes straight to the sign-in service when there is only one, then back to that page. With several services, people choose first.

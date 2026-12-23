@@ -1,0 +1,1 @@
+<p class="help">Need help? {% if let Some(url) = &support.url %}<a href="{{ url }}">{{ support.name }}</a>{% else %}{{ support.name }}{% endif %}{% if let Some(phone) = &support.phone %} <a href="tel:{{ support.dial() }}">{{ phone }}</a>{% endif %}{% if let Some(email) = &support.email %} <a href="mailto:{{ email }}">{{ email }}</a>{% endif %}</p>

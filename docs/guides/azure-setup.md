@@ -183,16 +183,14 @@ The last reply should include `"state":"active"`.
 
 ## 8. Say who approves what
 
-You need two policies: one for scripts that pass every check, and one for scripts a person must read. Each approver is written as the sign-in service and the person's object ID.
+You need two policies: one for scripts that pass every check, and one for scripts a person must read. In the second, `role:approver` means anyone with the Approver role can decide, except on their own scripts.
 
 ```bash
-python3 - "$KEY" "$(az account show --subscription "$S" --query tenantId -o tsv)" <approver object ID> <another> > "$W/policies.txt" <<'PY'
+python3 - "$KEY" > "$W/policies.txt" <<'PY'
 import json, sys
-key, tenant, people = sys.argv[1], sys.argv[2], sys.argv[3:]
-who = [json.dumps([f"https://login.microsoftonline.com/{tenant}/v2.0", p], separators=(",", ":")) for p in people]
-rule = {"approvers": who, "required": 1, "ttl_seconds": 604800}
+rule = {"approvers": ["role:approver"], "required": 1, "ttl_seconds": 604800}
 for name, approval in (("scripts-auto", None), ("scripts-review", rule)):
-    print(json.dumps({"name": name, "key": key, "purpose": "intake", "claims": {}, "algorithms": ["rsa3072"],
+    print(json.dumps({"name": name, "key": sys.argv[1], "purpose": "intake", "claims": {}, "algorithms": ["rsa3072"],
                       "timestamp": "disabled", "approval": approval}))
 PY
 while IFS= read -r policy; do
@@ -200,14 +198,14 @@ while IFS= read -r policy; do
 done < "$W/policies.txt"
 ```
 
-Policies can't be edited. To change the approvers later, create policies with new names and deploy again with `--policies new-auto,new-review`.
+To need two approvals, set `required` to 2. Policies can't be edited: create new ones with new names, then deploy again with `--policies new-auto,new-review`.
 
 Without timestamps, signatures stop working when the certificate expires. [Add a timestamp service](../../deploy/azure/README.md#add-timestamps), then use `"timestamp": "required"`.
 
 ## 9. Finish
 
 1. Remove yourself from `brigalow-custodians`. Custodians can't upload or approve.
-2. Add your developers to `brigalow-submitters` and your reviewers to `brigalow-approvers`.
+2. Let people in. Either add them to `brigalow-submitters` and `brigalow-approvers`, or ask them to sign in once and give them a role on the **Users** page.
 3. Store the two database passwords in your password manager, then delete the private folder with `rm -r "$W"`.
 4. Open the site, sign in and upload a script.
 
@@ -219,7 +217,8 @@ Group changes reach a browser at the next sign-in. The Azure CLI can take about 
 | --- | --- |
 | The page doesn't load, or says access is denied | Your address isn't in `--allow`. Run the `app` stage again with every range you need |
 | Microsoft says the reply address doesn't match | Compare the app registration's redirect address with `$B/auth/$ORG/entra/callback` |
-| "Sign-in didn't finish" | The person isn't in any of the four groups, or their browser used the wrong account. They can choose **Use a different account** |
+| "You don't have access yet" | Give them a role on the **Users** page, or add them to a group |
+| "Sign-in didn't finish" | They took more than five minutes, or their browser used the wrong account. They can choose **Use a different account** |
 | A script says "The checks couldn't finish" | Look for errors in the sandbox resource group, whose name ends in `-sandbox` |
 | A command returns `Forbidden` | You're missing the role for that step, or your Azure CLI token is older than the group change |
 

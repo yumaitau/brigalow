@@ -1,6 +1,6 @@
 //! Explains where a script or request is up to: what happened, why, who decided, when, and what
 //! to do next. Display only. Nothing here decides anything.
-use crate::people::People;
+use crate::people::{starting, People};
 use brigalow_core::{
     approvals::{Approval, Decision, WhyNot},
     intake::{Severity, State},
@@ -38,7 +38,7 @@ pub(crate) enum Value {
     /// Someone's own words.
     Quote(String),
     /// What the checks found, with the line each one is on.
-    Findings(Vec<(String, Option<u32>)>),
+    Findings(Vec<(String, Option<(u32, String)>)>),
     Time(When),
 }
 pub(crate) struct Outcome {
@@ -185,7 +185,7 @@ fn ended(
             rows.push(("Why", text("Nobody made a decision in time.")));
             let asked = progress.approval.iter().flat_map(Approval::remaining);
             if let Some(names) = people.any_of(asked) {
-                rows.push(("It was waiting for", text(names)));
+                rows.push(("It was waiting for", text(starting(&names))));
             }
             rows.extend(time(progress.closed_at));
             rows.push((
@@ -240,7 +240,13 @@ pub(crate) fn request(progress: &Progress, requester: &str, people: &People) -> 
     let words = ("file", "submit it again");
     ended(&progress.state, progress, requester, people, words)
 }
-pub(crate) fn script(listed: &Listed, p: &Principal, now: i64, people: &People) -> Outcome {
+pub(crate) fn script(
+    listed: &Listed,
+    p: &Principal,
+    now: i64,
+    page: usize,
+    people: &People,
+) -> Outcome {
     let wait = |headline: &str, intro: &str| Outcome {
         headline: headline.into(),
         intro: intro.into(),
@@ -258,7 +264,7 @@ pub(crate) fn script(listed: &Listed, p: &Principal, now: i64, people: &People) 
         ("awaiting_approval", Some(Progress { approval: Some(approval), .. })) => {
             waiting(approval, p, now, people)
         }
-        ("blocked", _) => blocked(listed),
+        ("blocked", _) => blocked(listed, page),
         (state, Some(progress)) => {
             let mut outcome = ended(state, progress, uploader, people, words)
                 .unwrap_or_else(|| wait("Waiting for a reviewer", ""));
@@ -296,10 +302,13 @@ fn waiting(approval: &Approval, p: &Principal, now: i64, people: &People) -> Out
             text(
                 people
                     .any_of(approval.remaining().filter(|a| **a != p.actor))
-                    .unwrap_or_else(|| {
-                        "Nobody can approve it yet. Ask your administrator to add a reviewer."
-                            .into()
-                    }),
+                    .map_or_else(
+                        || {
+                            "Nobody can approve it yet. Ask your administrator to add a reviewer."
+                                .into()
+                        },
+                        |names| starting(&names),
+                    ),
             ),
         ));
         (
@@ -319,7 +328,7 @@ fn waiting(approval: &Approval, p: &Principal, now: i64, people: &People) -> Out
         again: false,
     }
 }
-fn blocked(listed: &Listed) -> Outcome {
+fn blocked(listed: &Listed, page: usize) -> Outcome {
     let stops: Vec<_> = listed
         .intake
         .verdict
@@ -347,7 +356,15 @@ fn blocked(listed: &Listed) -> Outcome {
     let mut rows = vec![
         (
             "Why",
-            Value::Findings(stops.iter().map(|r| (r.detail.clone(), r.line)).collect()),
+            Value::Findings(
+                stops
+                    .iter()
+                    .map(|r| {
+                        let line = r.line.map(|l| (l, crate::intake::line_link(l, page)));
+                        (r.detail.clone(), line)
+                    })
+                    .collect(),
+            ),
         ),
         (
             "Blocked by",

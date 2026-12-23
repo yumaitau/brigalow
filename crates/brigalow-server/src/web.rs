@@ -1,5 +1,6 @@
 use crate::{
     auth::{self, Identity},
+    portal::Support,
     AppState,
 };
 use askama::Template;
@@ -13,6 +14,7 @@ use axum::{
 use brigalow_core::rbac::{Action, Principal, Role, Scope};
 use brigalow_store::{identity::Credential, ObjectKind};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
@@ -79,9 +81,10 @@ pub const TENANT_MUTATIONS: [(&str, &str); 3] = [
 #[template(path = "error.html")]
 pub(crate) struct ErrorTemplate {
     pub heading: &'static str,
-    pub advice: &'static str,
+    pub advice: std::borrow::Cow<'static, str>,
     /// Where to go next, and what each button says. The first is the main one.
     pub actions: Vec<(String, &'static str)>,
+    pub support: Option<Arc<Support>>,
 }
 /// The frame around every signed-in page.
 pub(crate) struct Shell {
@@ -96,6 +99,14 @@ pub(crate) struct Shell {
     pub can_upload: bool,
     /// Requests this person can decide right now.
     pub to_review: usize,
+    pub can_manage_users: bool,
+    /// People who signed in and are waiting for an administrator.
+    pub to_admit: i64,
+    pub can_audit: bool,
+    /// SIEMs that aren't accepting entries, for people who can see the audit log.
+    pub failing_feeds: Vec<String>,
+    pub support: Option<Arc<Support>>,
+    pub logo: bool,
     pub csrf: String,
 }
 impl Shell {
@@ -107,6 +118,18 @@ impl Shell {
     ) -> Result<Self> {
         let scripts = crate::intake::enabled(state, org);
         let (tenant, actor) = (state.store.tenant(org), &session.principal.actor);
+        let can_audit = session.principal.allows(Action::Audit);
+        let mut failing_feeds = vec![];
+        for feed in state
+            .portal
+            .feeds
+            .iter()
+            .filter(|f| can_audit && f.org == org)
+        {
+            if tenant.feed(&feed.name).await?.failing_since.is_some() {
+                failing_feeds.push(feed.name.clone());
+            }
+        }
         Ok(Self {
             at,
             org,
@@ -127,20 +150,34 @@ impl Shell {
             } else {
                 0
             },
+            can_manage_users: session.principal.allows(Action::ManageIdentity),
+            to_admit: if session.principal.allows(Action::ManageIdentity) {
+                tenant.waiting_for_access().await?
+            } else {
+                0
+            },
+            can_audit,
+            failing_feeds,
+            support: state.portal.support.clone(),
+            logo: state.portal.logo.is_some(),
             csrf: session.csrf.clone().unwrap_or_default(),
         })
     }
 }
 fn role_label(roles: &[Role]) -> String {
-    let name = |role: &Role| match role {
-        Role::OrgAdmin => "Administrator",
-        Role::KeyCustodian => "Key custodian",
-        Role::ProjectAdmin => "Project administrator",
-        Role::Approver => "Approver",
-        Role::Submitter => "Submitter",
-        Role::Auditor => "Auditor",
-    };
-    roles.iter().map(name).collect::<Vec<_>>().join(", ")
+    roles
+        .iter()
+        .map(|r| crate::users::role_name(*r))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+pub async fn logo(State(state): State<AppState>) -> Result<Response> {
+    let logo = state
+        .portal
+        .logo
+        .as_ref()
+        .ok_or(WebError(StatusCode::NOT_FOUND))?;
+    Ok(([(header::CONTENT_TYPE, logo.kind)], logo.bytes.clone()).into_response())
 }
 /// People get a page they can act on. API clients keep the JSON body and the same status.
 fn error_page(status: StatusCode, path: &str) -> Option<Response> {
@@ -151,8 +188,9 @@ fn error_page(status: StatusCode, path: &str) -> Option<Response> {
             return None;
         }
         let view = ErrorTemplate {
+            support: None,
             heading: "Sign-in didn\u{2019}t finish",
-            advice: "Try again, or use a different account. If it still doesn\u{2019}t work, ask your administrator whether your account has access.",
+            advice: "Try again, or use a different account. If it still doesn\u{2019}t work, ask your administrator whether your account has access.".into(),
             actions: vec![
                 (format!("/auth/{org}/{provider}/login"), "Sign in again"),
                 (
@@ -183,7 +221,7 @@ fn error_page(status: StatusCode, path: &str) -> Option<Response> {
         ),
         StatusCode::PAYLOAD_TOO_LARGE => (
             "That upload is too big",
-            "Each script can be up to 1 MB. Upload fewer or smaller files.",
+            "Each script can be up to 20 MB, and one upload up to 100 MB. Upload fewer or smaller files.",
         ),
         StatusCode::TOO_MANY_REQUESTS => ("Too many requests", "Wait a minute, then try again."),
         s if s.is_client_error() => (
@@ -198,7 +236,8 @@ fn error_page(status: StatusCode, path: &str) -> Option<Response> {
     };
     let view = ErrorTemplate {
         heading,
-        advice,
+        advice: advice.into(),
+        support: None,
         actions: org
             .parse::<Uuid>()
             .ok()
@@ -673,8 +712,9 @@ pub async fn signed_out(
         return Ok(Redirect::to(&format!("/orgs/{org}")).into_response());
     }
     let page = ErrorTemplate {
+        support: None,
         heading: "You\u{2019}re signed out",
-        advice: "On a shared computer, sign out of your work account too.",
+        advice: "On a shared computer, sign out of your work account too.".into(),
         actions: vec![
             (format!("/orgs/{org}/sign-in"), "Sign in"),
             (
@@ -744,6 +784,51 @@ pub async fn callback(
         .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?,
     ))
 }
+/// Works out what this person may do: roles from their groups, plus any an administrator gave them.
+/// Someone with neither is remembered, so an administrator can let them in, but gets no session.
+async fn admit(state: &AppState, org: Uuid, person: &mut auth::SignedIn) -> Result<()> {
+    let tenant = state.store.tenant(org);
+    let actor = person.principal.actor.clone();
+    let name = person
+        .name
+        .clone()
+        .or_else(|| person.login.clone())
+        .unwrap_or_else(|| crate::people::short_id(&actor));
+    let groups = std::mem::take(&mut person.principal.roles);
+    tenant
+        .remember_person(&actor, &name, person.login.as_deref(), &groups)
+        .await?;
+    let access = tenant.access(&actor).await?;
+    person.principal.roles = brigalow_store::access::combined(&groups, &access.roles);
+    if access.blocked || person.principal.roles.is_empty() {
+        tenant.refused(&actor, access.blocked).await?;
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    Ok(())
+}
+fn no_access(state: &AppState, org: Uuid, provider: &str, person: &auth::SignedIn) -> Response {
+    let who = person
+        .login
+        .as_deref()
+        .map(|l| format!("You signed in as {l}. "))
+        .unwrap_or_default();
+    let page = ErrorTemplate {
+        heading: "You don\u{2019}t have access yet",
+        advice: format!("{who}Ask a Brigalow administrator to give you access. They can already see your name in their list of users.").into(),
+        support: state.portal.support.clone(),
+        actions: vec![
+            (format!("/auth/{org}/{provider}/login"), "Try again"),
+            (
+                format!("/auth/{org}/{provider}/login?choose=true"),
+                "Use a different account",
+            ),
+        ],
+    };
+    match page.render() {
+        Ok(page) => (StatusCode::FORBIDDEN, Html(page)).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
 /// Returns the session cookie and its CSRF value.
 async fn start_session(
     state: &AppState,
@@ -762,11 +847,6 @@ async fn start_session(
             actor,
         )
         .await?;
-    if let Some(name) = &person.name {
-        tenant
-            .remember_person(actor, name, person.login.as_deref())
-            .await?;
-    }
     let cookie = format!(
         "__Host-brigalow={org}.{token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age={}",
         (person.expires - auth::now()).max(0)
@@ -787,7 +867,8 @@ pub async fn cli(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .ok_or(WebError(StatusCode::UNAUTHORIZED))?;
-    let person = identity(&state)?.cli(org, &provider, token).await?;
+    let mut person = identity(&state)?.cli(org, &provider, token).await?;
+    admit(&state, org, &mut person).await?;
     let (cookie, csrf) = start_session(&state, org, &person).await?;
     let mut response = Json(serde_json::json!({
         "csrf": csrf, "expires_at": person.expires, "actor": person.principal.actor, "roles": person.principal.roles
@@ -812,7 +893,7 @@ pub async fn complete(
         }
         None => Err(auth::AuthError),
     };
-    let (person, next) = match attempt {
+    let (mut person, next) = match attempt {
         Ok(done) => done,
         // The form was sent twice, and the first one already signed them in.
         Err(_) if session(&state, &headers, org).await.is_ok() => {
@@ -820,6 +901,12 @@ pub async fn complete(
         }
         Err(refused) => return Err(refused.into()),
     };
+    match admit(&state, org, &mut person).await {
+        Err(WebError(StatusCode::FORBIDDEN)) => {
+            return Ok(no_access(&state, org, &provider, &person))
+        }
+        other => other?,
+    }
     let (cookie, _) = start_session(&state, org, &person).await?;
     let mut response = Redirect::to(&next.unwrap_or(home)).into_response();
     response.headers_mut().append(header::SET_COOKIE, cookie);

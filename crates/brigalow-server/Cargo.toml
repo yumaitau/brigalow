@@ -38,9 +38,11 @@ rand = "0.8"
 subtle = "2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "blocking"] }
 jsonwebtoken = { version = "11.1", default-features = false, features = ["aws_lc_rs"] }
-askama = { version = "0.16.1", default-features = false, features = ["derive", "std"] }
+askama = { version = "0.16.1", default-features = false, features = ["derive", "std", "urlencode"] }
 url = "2"
 futures-util = "0.3"
+# Syslog over TLS. The same TLS stack reqwest already uses.
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 
 [features]
 integration = []

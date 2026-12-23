@@ -6,7 +6,7 @@ People upload a script in the browser. Brigalow scans it for malware, reviews th
 
 ## What happens to a script
 
-1. **Upload.** `.ps1`, `.psm1` or `.psd1`, up to 1 MB, 20 at a time.
+1. **Upload.** `.ps1`, `.psm1` or `.psd1`, up to 20 MB each and 100 MB together, 20 at a time. Add a ticket number if you use them.
 2. **Malware scan** with ClamAV.
 3. **Code review rules**, using PowerShell's own parser.
 4. **Sandbox run.** The script runs as an unprivileged user in a new container with no network. Brigalow records the programs it starts, files it writes or deletes and connections it attempts.
@@ -48,7 +48,7 @@ Signatures without a timestamp stop being valid when the signing certificate exp
 ## Set it up
 
 1. Register a key with purpose `intake`, import its certificate chain and activate it.
-2. Create two policies on that key, both with purpose `intake`: one without approval, one with an approval rule.
+2. Create two policies on that key, both with purpose `intake`: one without approval, one with an approval rule. Use `role:approver` as the approver to let everyone with the Approver role decide, so you can manage reviewers on the Users page.
 3. Add the portal to the server configuration, using the policy names:
 
 ```toml
@@ -74,7 +74,7 @@ An `intake` key signs only scripts that went through these checks. Requests to s
 
 ```sh
 curl --fail --data-binary @Get-Report.ps1 -H "Authorization: Bearer $BRIGALOW_TOKEN" \
-  "https://brigalow.example/v1/orgs/$ORG/projects/$PROJECT/scripts?name=Get-Report.ps1"   # returns an id
+  "https://brigalow.example/v1/orgs/$ORG/projects/$PROJECT/scripts?name=Get-Report.ps1&reference=CHG0031337"   # returns an id
 curl --fail -H "Authorization: Bearer $BRIGALOW_TOKEN" "https://brigalow.example/v1/orgs/$ORG/scripts/$ID"
 curl --fail -H "Authorization: Bearer $BRIGALOW_TOKEN" "https://brigalow.example/v1/orgs/$ORG/scripts/$ID/signed" -o Get-Report.ps1
 ```
@@ -84,4 +84,5 @@ curl --fail -H "Authorization: Bearer $BRIGALOW_TOKEN" "https://brigalow.example
 - A clean result means nothing bad was seen, not that a script is safe.
 - Uploads are stored in the database so reviewers and auditors can see what was signed. There is no automatic deletion yet. Don't upload scripts containing passwords; the checks flag common ones.
 - Office macros aren't supported.
+- Very long scripts are shown 5,000 lines at a time. Reviewers can download the original to read it in an editor.
 - Scripts with non-English characters must be saved as UTF-8 with BOM.

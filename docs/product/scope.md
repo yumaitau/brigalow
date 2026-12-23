@@ -40,6 +40,8 @@ Brigalow never claims a signature is publicly trusted. It reports the trust tier
 12. Append-only, hash-chained audit log with signed checkpoints and an offline verifier.
 13. Server-rendered admin web UI. No Node.js toolchain.
 14. Opt-in PowerShell script portal: upload, scan, sandbox, approve, sign, download ([decision 0004](../decisions/0004-script-intake.md)).
+15. User management in the browser: roles, file types, blocking and signing people out.
+16. Audit log in the browser, with search and download, and delivery to a SIEM.
 
 ## Later (planned, not v1)
 

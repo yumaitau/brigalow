@@ -238,9 +238,13 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/", listener.local_addr().unwrap());
     tokio::spawn(async move {
-        axum::serve(listener, Router::new().route("/scan", post(sandbox)))
-            .await
-            .unwrap();
+        let big = axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024);
+        axum::serve(
+            listener,
+            Router::new().route("/scan", post(sandbox)).layer(big),
+        )
+        .await
+        .unwrap();
     });
     let scanner = tokio::task::spawn_blocking(move || {
         Scanner::new(Target::Http {
@@ -264,6 +268,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
             )
             .unwrap(),
         ),
+        portal: Default::default(),
         workers: Default::default(),
         rate_limit: Default::default(),
         gates: Default::default(),
@@ -384,7 +389,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     );
     assert_eq!(settle(&f, &author, id).await["status"], "signed");
 
-    // AT-SCR-06: a rejection needs a reason, and everyone who sees the script sees why, who and when.
+    // AT-SCR-07: a rejection needs a reason, and everyone who sees the script sees why, who and when.
     let id = id_from(
         &upload(&f, &author, &[("reject.ps1", b"RISKY again")])
             .await
@@ -518,11 +523,72 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     );
     assert_eq!(upload(&f, &reviewer, &[("a.ps1", clean)]).await.0, 403);
 
+    // Scripts well over 1 MB work, and one over the limit is refused with a reason.
+    let big = [
+        b"# ".to_vec(),
+        vec![b'x'; 3_000_000],
+        b"\r\nGet-Date\r\n".to_vec(),
+    ]
+    .concat();
+    let (status, headers, _) = upload(&f, &author, &[("Big Script.ps1", &big)]).await;
+    assert_eq!(status, 303);
+    let big_id = id_from(&headers);
+    assert_eq!(settle(&f, &author, big_id).await["status"], "signed");
+    let page = html(&author, format!("/orgs/{org}/scripts/{big_id}")).await;
+    assert!(page.contains("more characters on this line") && page.len() < 100_000);
+    let original = fetch(
+        &f,
+        &author,
+        &format!("/orgs/{org}/scripts/{big_id}/original"),
+    )
+    .await;
+    assert!(original.0.is_success() && original.2 == big);
+    assert!(original.1["content-disposition"]
+        .to_str()
+        .unwrap()
+        .ends_with(".ps1.txt"));
+    let huge = vec![b'#'; 20 * 1_048_576 + 1];
+    let (status, _, page) = upload(&f, &author, &[("Huge.ps1", &huge)]).await;
+    assert!(status == 422 && page.contains("20 MB or smaller"));
+    // Search looks at every upload, not just the page of recent ones.
+    let list = html(&author, format!("/orgs/{org}/scripts?q=big%20scr")).await;
+    assert!(list.contains("Big Script.ps1") && !list.contains("reject.ps1"));
+    // An administrator can limit someone to certain types of file.
+    let tenant = f.store.tenant(org);
+    tenant
+        .remember_person("script-author", "Sam Riley", Some("sam@example.test"), &[])
+        .await
+        .unwrap();
+    let access = brigalow_store::access::Access {
+        file_types: Some(vec!["psm1".into()]),
+        ..Default::default()
+    };
+    tenant
+        .set_access("someone-else", "script-author", &access)
+        .await
+        .unwrap();
+    assert_eq!(
+        fetch(&f, &author, &format!("/orgs/{org}/scripts")).await.0,
+        401
+    );
+    let limited = role_session(&f, "script-author", vec![Role::Submitter]).await;
+    let (status, _, page) = upload(&f, &limited, &[("a.ps1", clean), ("b.psm1", clean)]).await;
+    assert_eq!(status, 422);
+    assert!(
+        page.contains("allowed to upload .ps1 files") && page.contains("1 script is being checked")
+    );
+    tenant
+        .set_access("someone-else", "script-author", &Default::default())
+        .await
+        .unwrap();
+    let author = role_session(&f, "script-author", vec![Role::Submitter]).await;
+
     let entries = f.store.tenant(org).audit_page(0, 1000).await.unwrap();
     for action in [
         "script.uploaded",
         "script.scanned",
         "script.downloaded",
+        "script.read",
         "request.signed",
     ] {
         assert!(entries.iter().any(|e| e.action == action), "{action}");
@@ -540,7 +606,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     let overview = fetch(&f, &reviewer, &format!("/orgs/{org}")).await;
     assert_eq!(overview.0, 200);
     let overview = String::from_utf8(overview.2).unwrap();
-    assert!(overview.contains("Recent uploads") && overview.contains("reject.ps1"));
+    assert!(overview.contains("Recent uploads") && overview.contains("Big Script.ps1"));
     let request_page = fetch(&f, &reviewer, &format!("/orgs/{org}/requests/{signed_id}")).await;
     let request_page = String::from_utf8(request_page.2).unwrap();
     assert!(request_page.contains("Open the script and findings"));

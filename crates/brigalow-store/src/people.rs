@@ -1,5 +1,6 @@
 //! Names people signed in with. Authorisation always uses the actor, never anything here.
 use crate::{Error, Tenant};
+use brigalow_core::rbac::Role;
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,16 +16,24 @@ impl Tenant {
         actor: &str,
         name: &str,
         login: Option<&str>,
+        group_roles: &[Role],
     ) -> Result<(), Error> {
         let mut tx = self.begin().await?;
         sqlx::query(
-            "INSERT INTO brigalow.people (org_id,actor,name,login) VALUES ($1,$2,$3,$4)
-             ON CONFLICT (org_id,actor) DO UPDATE SET name=excluded.name, login=excluded.login, seen_at=clock_timestamp()",
+            "INSERT INTO brigalow.people (org_id,actor,name,login,group_roles) VALUES ($1,$2,$3,$4,$5)
+             ON CONFLICT (org_id,actor) DO UPDATE SET name=excluded.name, login=excluded.login,
+                 group_roles=excluded.group_roles, seen_at=clock_timestamp()",
         )
         .bind(self.org_id)
         .bind(actor)
         .bind(name)
         .bind(login)
+        .bind(
+            group_roles
+                .iter()
+                .map(|r| r.as_str().to_string())
+                .collect::<Vec<_>>(),
+        )
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;

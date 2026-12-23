@@ -156,7 +156,7 @@ pub struct KeyVaultBinding {
     pub key_name: String,
     pub key_version: String,
 }
-fn managed_identity(
+pub(crate) fn managed_identity(
     client_id: uuid::Uuid,
     resource: &str,
 ) -> Result<brigalow_crypto::azure::ManagedIdentity, ConfigError> {
@@ -282,6 +282,9 @@ pub struct Config {
     pub csc_mock: Option<CscMockConfig>,
     pub notifications: Vec<crate::notifications::Config>,
     pub gates: Vec<crate::gates::Config>,
+    pub support: Option<crate::portal::Support>,
+    pub logo_file: Option<PathBuf>,
+    pub siem: Vec<crate::feeds::Config>,
     hsm_pin: Option<Secret>,
 }
 impl fmt::Debug for Config {
@@ -324,6 +327,9 @@ struct FileConfig {
     intake: Option<IntakeConfig>,
     notifications: Option<Vec<crate::notifications::Config>>,
     gates: Option<Vec<crate::gates::Config>>,
+    support: Option<crate::portal::Support>,
+    logo_file: Option<PathBuf>,
+    siem: Option<Vec<crate::feeds::Config>>,
 }
 
 pub(crate) fn secret_file(path: &Path) -> Result<String, ConfigError> {
@@ -493,6 +499,9 @@ impl Config {
             )?,
             notifications: file.notifications.unwrap_or_default(),
             gates: file.gates.unwrap_or_default(),
+            support: file.support,
+            logo_file: file.logo_file,
+            siem: file.siem.unwrap_or_default(),
             mode,
             bind,
             db_host: env("BRIGALOW_DB_HOST")?

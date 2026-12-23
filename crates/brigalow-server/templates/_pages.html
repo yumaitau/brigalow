@@ -1,0 +1,1 @@
+{% if !pages.is_empty() %}<nav class="filters" aria-label="Lines">{% for p in pages %}<a href="?page={{ p.number }}#source-heading"{% if p.current %} aria-current="true"{% endif %}>Lines {{ p.label }}</a>{% endfor %}</nav>{% endif %}

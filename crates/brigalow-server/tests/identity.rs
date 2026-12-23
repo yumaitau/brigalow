@@ -203,6 +203,7 @@ async fn fixture() -> Fixture {
     .unwrap();
     let router = application(AppState {
         intake: None,
+        portal: Default::default(),
         workers: Default::default(),
         rate_limit: Default::default(),
         gates: Default::default(),
@@ -393,6 +394,7 @@ async fn at_id_04_command_line_sign_in_is_the_same_person_with_the_same_limits()
     let serve = |identity| {
         application(AppState {
             intake: None,
+            portal: Default::default(),
             workers: Default::default(),
             rate_limit: Default::default(),
             gates: Default::default(),
@@ -438,8 +440,6 @@ async fn at_id_04_command_line_sign_in_is_the_same_person_with_the_same_limits()
         json!({"scp":null}),
         json!({"scp":"clip openid"}),
         json!({"idtyp":"app"}),
-        json!({"groups":["strangers"]}),
-        json!({"groups":null}),
         json!({"oid":null}),
         json!({"exp":now-1}),
         json!({"iat":now+120}),
@@ -469,6 +469,12 @@ async fn at_id_04_command_line_sign_in_is_the_same_person_with_the_same_limits()
     for token in rejected {
         let response = call(&f, &token).await;
         assert_eq!(response.status(), 401);
+        assert!(response.headers().get("set-cookie").is_none());
+    }
+    // Known people without a role get no session either, but an administrator can let them in.
+    for change in [json!({"groups":["strangers"]}), json!({"groups":null})] {
+        let response = call(&f, &mint(change, false).await).await;
+        assert_eq!(response.status(), 403);
         assert!(response.headers().get("set-cookie").is_none());
     }
     let response = call(&f, &valid).await;
@@ -1862,6 +1868,7 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
     .unwrap();
     f.router = application(AppState {
         intake: None,
+        portal: Default::default(),
         workers: Default::default(),
         rate_limit: Default::default(),
         gates: Default::default(),
@@ -1906,6 +1913,7 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
         .unwrap();
     f.router = application(AppState {
         intake: None,
+        portal: Default::default(),
         workers: Default::default(),
         rate_limit: brigalow_server::rate_limit::RateLimit {
             requests: 2,
@@ -2086,6 +2094,7 @@ async fn at_apr_01_03_and_rel_01_02_individual_decisions_and_atomic_caps() {
     let notifications = brigalow_server::notifications::Notifications::new(&[config]).unwrap();
     f.router = application(AppState {
         intake: None,
+        portal: Default::default(),
         workers: Default::default(),
         rate_limit: Default::default(),
         gates: Default::default(),
@@ -2730,6 +2739,7 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
     assert!(!gates.configured(f.orgs[1], &["pass".into()]));
     let worker_state = AppState {
         intake: None,
+        portal: Default::default(),
         workers: Default::default(),
         rate_limit: Default::default(),
         gates,
@@ -3184,6 +3194,7 @@ async fn at_int_01_native_tools_through_remote_pkcs11() {
     f.identity = Identity::new(config, Mode::Lab).unwrap();
     f.router = application(AppState {
         intake: None,
+        portal: Default::default(),
         workers: Default::default(),
         rate_limit: Default::default(),
         store: f.store.clone(),
@@ -3372,6 +3383,7 @@ async fn at_ops_02_per_credential_rate_limits_and_audit() {
     let second = role_session(&f, "independent-budget", vec![Role::Auditor]).await;
     f.router = application(AppState {
         intake: None,
+        portal: Default::default(),
         workers: Default::default(),
         rate_limit: brigalow_server::rate_limit::RateLimit {
             requests: 100,
@@ -3470,5 +3482,7 @@ mod csc;
 mod intake;
 #[path = "support/managed.rs"]
 mod managed;
+#[path = "support/operate.rs"]
+mod operate;
 #[path = "support/people.rs"]
 mod people;

@@ -1,0 +1,407 @@
+//! Running the site: who gets in, what the audit log shows, and what reaches a SIEM.
+use super::*;
+use brigalow_server::feeds;
+use std::{io::BufRead, os::unix::fs::PermissionsExt};
+
+fn serve(f: &Fixture, org: Uuid) -> Router {
+    let authority = Authority {
+        org_id: org,
+        name: "entra".into(),
+        issuer: f.issuer.clone(),
+        jwks_url: format!("{}/jwks", f.issuer),
+        human: Some(HumanConfig {
+            client_id: "cli-app".into(),
+            scope: "openid profile".into(),
+            authorization_url: format!("{}/authorize", f.issuer),
+            token_url: format!("{}/token", f.issuer),
+            group_roles: BTreeMap::from([("admins".into(), Role::OrgAdmin)]),
+            subject_claim: "oid".into(),
+            cli: Some(auth::CliConfig {
+                scope: "cli".into(),
+                clients: vec!["azure-cli".into()],
+            }),
+        }),
+        workloads: vec![],
+    };
+    let config = IdentityConfig {
+        public_url: "https://brigalow.test".into(),
+        ca_file: Some(std::env::var("BRIGALOW_TEST_DB_CA_FILE").unwrap().into()),
+        authorities: vec![authority],
+    };
+    application(AppState {
+        intake: None,
+        portal: Default::default(),
+        workers: Default::default(),
+        rate_limit: Default::default(),
+        gates: Default::default(),
+        notifications: Default::default(),
+        tsa: None,
+        keys: Some(f.keys.clone()),
+        store: f.store.clone(),
+        mode: Mode::Lab,
+        identity: Some(Identity::new(config, Mode::Lab).unwrap()),
+    })
+}
+/// Signs in as someone in these groups. Returns the status, the cookie and the CSRF value.
+async fn sign_in(f: &Fixture, who: &str, groups: &[&str]) -> (u16, (String, String)) {
+    let claims = json!({"aud":"cli-app","azp":"azure-cli","scp":"cli","sub":"pairwise","oid":who,
+        "name":format!("{who} Example"),"preferred_username":format!("{who}@example.test"),"groups":groups});
+    let minted: Value = f
+        .http
+        .post(format!("{}/mint", f.issuer))
+        .json(&json!({"claims":claims}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let request = Request::builder()
+        .method("POST")
+        .uri(format!("/auth/{}/entra/cli", f.orgs[0]))
+        .header(
+            "authorization",
+            format!("Bearer {}", minted["token"].as_str().unwrap()),
+        )
+        .body(Body::empty())
+        .unwrap();
+    let response = f.router.clone().oneshot(request).await.unwrap();
+    let status = response.status().as_u16();
+    let cookie = response
+        .headers()
+        .get("set-cookie")
+        .map(|c| c.to_str().unwrap().split(';').next().unwrap().to_owned())
+        .unwrap_or_default();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    let csrf = body["csrf"].as_str().unwrap_or_default().to_owned();
+    (status, (cookie, csrf))
+}
+async fn get(f: &Fixture, who: &(String, String), path: &str) -> (u16, String) {
+    let (status, _, body) = request(f, "GET", path, Some(&who.0), None, None, Value::Null).await;
+    (status.as_u16(), body)
+}
+async fn change(f: &Fixture, who: &(String, String), page: &str, fields: &[(&str, &str)]) -> u16 {
+    let form = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("csrf", &who.1)
+        .extend_pairs(fields)
+        .finish();
+    let request = Request::builder()
+        .method("POST")
+        .uri(page)
+        .header("origin", "https://brigalow.test")
+        .header("cookie", &who.0)
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(Body::from(form))
+        .unwrap();
+    f.router
+        .clone()
+        .oneshot(request)
+        .await
+        .unwrap()
+        .status()
+        .as_u16()
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn at_usr_01_administrators_decide_who_gets_in() {
+    let mut f = fixture().await;
+    let org = f.orgs[0];
+    f.router = serve(&f, org);
+    let users = format!("/orgs/{org}/users");
+
+    // Someone without a role proves who they are, gets no session, and shows up for approval.
+    let (status, nobody) = sign_in(&f, "kim", &["strangers"]).await;
+    assert_eq!((status, nobody.0.as_str()), (403, ""));
+    let (status, admin) = sign_in(&f, "priya", &["admins"]).await;
+    assert_eq!(status, 200);
+    let (status, list) = get(&f, &admin, &users).await;
+    assert_eq!(status, 200);
+    let (waiting, people) = list.split_once("people-heading").unwrap();
+    assert!(waiting.contains("kim Example") && waiting.contains(", 1 waiting for access"));
+    assert!(people.contains("priya Example") && !people.contains("kim Example"));
+    let key = |page: &str, name: &str| {
+        let (before, _) = page.split_once(&format!("Give access to {name}")).unwrap();
+        let (_, link) = before.rsplit_once("/users/").unwrap();
+        link.split('"').next().unwrap().to_owned()
+    };
+    let kim = format!("{users}/{}", key(&list, "kim Example"));
+
+    // Giving a role lets them in with exactly that role.
+    let give = [("do", "save"), ("role", "submitter"), ("type", "psm1")];
+    let forged = (admin.0.clone(), "wrong".to_owned());
+    assert_eq!(change(&f, &forged, &kim, &give).await, 403);
+    assert_eq!(change(&f, &admin, &kim, &give).await, 303);
+    let (status, kim_session) = sign_in(&f, "kim", &["strangers"]).await;
+    assert_eq!(status, 200);
+    assert_eq!(get(&f, &kim_session, &format!("/orgs/{org}")).await.0, 200);
+    for path in [
+        &users,
+        &kim,
+        &format!("/orgs/{org}/audit"),
+        &format!("/orgs/{org}/audit/export?format=csv"),
+    ] {
+        assert_eq!(get(&f, &kim_session, path).await.0, 403, "{path}");
+    }
+    assert_eq!(change(&f, &kim_session, &kim, &give).await, 403);
+    let page = get(&f, &admin, &kim).await.1;
+    assert!(
+        page.contains("value=\"submitter\" checked>") && page.contains("value=\"psm1\" checked>")
+    );
+    assert!(page.contains("value=\"ps1\">"));
+
+    // Keys can't be reached this way, and nobody can change their own access.
+    let keys = [("do", "save"), ("role", "key_custodian")];
+    assert_eq!(change(&f, &admin, &kim, &keys).await, 422);
+    let (_, own) = list.split_once("people-heading").unwrap();
+    let own = own
+        .split_once("/users/")
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap();
+    let own = format!("{users}/{own}");
+    assert!(get(&f, &admin, &own)
+        .await
+        .1
+        .contains("change your own access"));
+    assert_eq!(
+        change(&f, &admin, &own, &[("do", "save"), ("role", "approver")]).await,
+        403
+    );
+    assert_eq!(change(&f, &admin, &own, &[("do", "block")]).await, 403);
+
+    // A submitter who can upload nothing is a mistake, so it's refused with a reason.
+    let nothing = [("do", "save"), ("role", "submitter")];
+    assert_eq!(change(&f, &admin, &kim, &nothing).await, 422);
+
+    // Changes and blocks apply at once, to sessions that are already open.
+    assert_eq!(
+        change(&f, &admin, &kim, &[("do", "save"), ("role", "auditor")]).await,
+        303
+    );
+    assert_eq!(get(&f, &kim_session, &format!("/orgs/{org}")).await.0, 401);
+    let (_, auditor) = sign_in(&f, "kim", &[]).await;
+    assert_eq!(
+        get(&f, &auditor, &format!("/orgs/{org}/audit")).await.0,
+        200
+    );
+    assert_eq!(get(&f, &auditor, &users).await.0, 403);
+    assert_eq!(change(&f, &admin, &kim, &[("do", "block")]).await, 303);
+    assert_eq!(get(&f, &auditor, &format!("/orgs/{org}")).await.0, 401);
+    // Blocking wins over a role from a sign-in group.
+    assert_eq!(sign_in(&f, "kim", &["admins"]).await.0, 403);
+    assert_eq!(change(&f, &admin, &kim, &[("do", "unblock")]).await, 303);
+    let (status, kim_session) = sign_in(&f, "kim", &[]).await;
+    assert_eq!(status, 200);
+    assert_eq!(change(&f, &admin, &kim, &[("do", "sign_out")]).await, 303);
+    assert_eq!(get(&f, &kim_session, &format!("/orgs/{org}")).await.0, 401);
+
+    // AT-LOG-01: all of that is in the audit log, in words, and can be searched and downloaded.
+    let audit = format!("/orgs/{org}/audit");
+    let page = get(&f, &admin, &audit).await.1;
+    for text in [
+        "Blocked kim Example",
+        "Changed access for kim Example",
+        "Added Submitter. Can upload only Modules (.psm1).",
+        "Added Auditor. Removed Submitter.",
+        "Unblocked kim Example",
+        "Signed in but has no access yet",
+        "Tried to sign in, but is blocked",
+        "Not connected.",
+    ] {
+        assert!(page.contains(text), "{text}");
+    }
+    let found = get(&f, &admin, &format!("{audit}?q=KIM&show=access"))
+        .await
+        .1;
+    assert!(found.contains("Blocked kim Example") && !found.contains("Created a project"));
+    let none = get(&f, &admin, &format!("{audit}?q=no-such-thing")).await.1;
+    assert!(none.contains("Nothing matches."));
+    // Dates narrow the page and the spreadsheet. The evidence always has everything.
+    for (dates, any) in [("from=2020-01-01", true), ("to=2020-01-01", false)] {
+        let page = get(&f, &admin, &format!("{audit}?q=&{dates}")).await.1;
+        assert_eq!(!page.contains("Nothing matches."), any, "{dates}");
+        let (_, sheet) = get(&f, &admin, &format!("{audit}/export?format=csv&{dates}")).await;
+        assert_eq!(sheet.lines().count() > 1, any, "{dates}");
+    }
+    let (_, evidence) = get(&f, &admin, &format!("{audit}/export?format=jsonl")).await;
+    let mut verifier = brigalow_core::audit::Verifier::default();
+    for line in evidence.lines() {
+        verifier.push(&serde_json::from_str(line).unwrap()).unwrap();
+    }
+    assert!(verifier.finish().unwrap() > 10);
+    assert!(evidence
+        .trim_end()
+        .lines()
+        .last()
+        .unwrap()
+        .contains("audit.exported"));
+    let (_, sheet) = get(&f, &admin, &format!("{audit}/export?format=csv")).await;
+    assert!(sheet.starts_with("Entry,Time (UTC),Who,") && sheet.contains("kim@example.test"));
+    f.store.close().await;
+    f.admin.close().await;
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn at_siem_01_every_entry_arrives_even_after_an_outage() {
+    let f = fixture().await;
+    let org = f.orgs[0];
+    let tenant = f.store.tenant(org);
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str, content: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, content).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        path
+    };
+    let (token, wrong) = (file("token", "siem-token"), file("wrong", "other-token"));
+    let status = file("status", "503");
+    let mut siem = ChildGuard(
+        std::process::Command::new("python3")
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../deploy/dev/test_siem.py"
+            ))
+            .arg(std::env::var("BRIGALOW_TEST_TLS_CERT_FILE").unwrap())
+            .arg(std::env::var("BRIGALOW_TEST_TLS_KEY_FILE").unwrap())
+            .arg(dir.path())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut ports = String::new();
+    std::io::BufReader::new(siem.0.stdout.take().unwrap())
+        .read_line(&mut ports)
+        .unwrap();
+    let (https, syslog) = ports.trim().split_once(' ').unwrap();
+    let ca = std::path::PathBuf::from(std::env::var("BRIGALOW_TEST_DB_CA_FILE").unwrap());
+    let config = |name: &str, to| feeds::Config {
+        org,
+        name: name.into(),
+        to,
+    };
+    let url = |path: &str| format!("https://127.0.0.1:{https}/{path}");
+    let built = feeds::build(&[
+        config(
+            "splunk",
+            feeds::To::Splunk {
+                url: url("splunk"),
+                token_file: token.clone(),
+                tls_ca_file: Some(ca.clone()),
+            },
+        ),
+        config(
+            "https",
+            feeds::To::Https {
+                url: url("https"),
+                token_file: token.clone(),
+                tls_ca_file: Some(ca.clone()),
+            },
+        ),
+        config(
+            "syslog",
+            feeds::To::Syslog {
+                host: "127.0.0.1".into(),
+                port: syslog.parse().unwrap(),
+                tls_ca_file: ca.clone(),
+            },
+        ),
+        config(
+            "wrong",
+            feeds::To::Https {
+                url: url("wrong"),
+                token_file: wrong,
+                tls_ca_file: Some(ca),
+            },
+        ),
+        config(
+            "untrusted",
+            feeds::To::Https {
+                url: url("untrusted"),
+                token_file: token,
+                tls_ca_file: None,
+            },
+        ),
+    ])
+    .unwrap();
+    let [splunk, plain, syslog, wrong, untrusted] = &built[..] else {
+        panic!("five feeds");
+    };
+    for i in 0..620 {
+        tenant
+            .record(
+                "sam",
+                "test.recorded",
+                &i.to_string(),
+                json!({"note":"line\none"}),
+            )
+            .await
+            .unwrap();
+    }
+    let last = tenant.last_entry().await.unwrap();
+
+    // While the SIEM is down nothing is marked as sent, and the page can say why.
+    for feed in [splunk, plain] {
+        assert!(!feed.deliver(&tenant).await.unwrap());
+        let state = tenant.feed(&feed.name).await.unwrap();
+        assert_eq!(state.seq, 0);
+        assert!(state.failing_since.is_some() && state.problem.unwrap().contains("too busy"));
+    }
+    std::fs::write(&status, "200").unwrap();
+    for (feed, problem) in [(wrong, "credentials"), (untrusted, "certificate")] {
+        assert!(!feed.deliver(&tenant).await.unwrap());
+        let state = tenant.feed(&feed.name).await.unwrap();
+        assert!(state.seq == 0 && state.problem.unwrap().contains(problem));
+    }
+    // Then everything arrives, once and in order, and later entries follow on.
+    let seqs = |name: &str| -> Vec<i64> {
+        let text =
+            std::fs::read_to_string(dir.path().join(format!("{name}.jsonl"))).unwrap_or_default();
+        text.lines()
+            .map(|line| {
+                let value: Value = serde_json::from_str(line).unwrap();
+                let event = match &value {
+                    Value::String(message) => serde_json::from_str(
+                        message
+                            .split_once(" - {")
+                            .map(|(_, e)| format!("{{{e}"))
+                            .unwrap()
+                            .as_str(),
+                    )
+                    .unwrap(),
+                    value => value.get("event").unwrap_or(value).clone(),
+                };
+                event["Seq"].as_i64().unwrap()
+            })
+            .collect()
+    };
+    for feed in [splunk, plain, syslog] {
+        while feed.deliver(&tenant).await.unwrap() {}
+        let state = tenant.feed(&feed.name).await.unwrap();
+        assert_eq!(
+            (state.seq, state.failing_since),
+            (last, None),
+            "{}",
+            feed.name
+        );
+    }
+    tenant
+        .record("sam", "test.recorded", "later", Value::Null)
+        .await
+        .unwrap();
+    for feed in [splunk, plain, syslog] {
+        feed.deliver(&tenant).await.unwrap();
+    }
+    let expected: Vec<i64> = (1..=last + 1).collect();
+    for name in ["splunk", "https", "syslog"] {
+        for _ in 0..100 {
+            if seqs(name).len() == expected.len() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert_eq!(seqs(name), expected, "{name}");
+    }
+    f.store.close().await;
+    f.admin.close().await;
+}

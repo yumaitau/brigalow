@@ -20,7 +20,8 @@ Open-source, self-hosted signing for software and scripts. Keys stay in an HSM, 
 - [Get a script signed](#get-a-script-signed), for anyone who writes PowerShell
 - [Review a script](#review-a-script), for approvers
 - [Make Windows run only signed scripts](#make-windows-run-only-signed-scripts), for the people who manage your PCs
-- [Set up Brigalow in Azure](docs/guides/azure-setup.md), for administrators
+- [Manage people and check the audit log](#manage-people-and-check-the-audit-log), for administrators and auditors
+- [Send the audit log to your SIEM](docs/guides/siem.md) and [set up Brigalow in Azure](docs/guides/azure-setup.md), for the people who run it
 
 The pictures use sample data. Sam writes scripts and Alex reviews them.
 
@@ -34,7 +35,7 @@ In the wrong account? Choose **Sign out**, then **Use a different account**.
 
 ![The signed-out page, with buttons to sign in or use a different account](docs/images/signed-out.png)
 
-**2. Upload your script.** Choose **Scripts** in the sidebar. Drag your files onto the box, or choose them, then select **Check and sign**. You can upload up to 20 `.ps1`, `.psm1` or `.psd1` files at once.
+**2. Upload your script.** Choose **Scripts** in the sidebar. Drag your files onto the box, or choose them, then select **Check and sign**. You can upload up to 20 `.ps1`, `.psm1` or `.psd1` files at once, 20 MB each. If your team uses tickets, add the ticket or change number so people can search for it later.
 
 ![The Scripts page, with an upload box above a list of your uploads and their status](docs/images/upload.png)
 
@@ -99,9 +100,31 @@ If any answer is no, choose **Reject this script** and say why. A reason is requ
 
 Approving lets this exact file be signed. The audit log records every decision, with its reason.
 
-**Looking for a past decision?** Open **Scripts** and choose **Signed** or **Not signed**. Each row says who decided and why.
+**Looking for a past decision?** Recent ones are at the bottom of **Approvals**. For older ones, open **Scripts** and search for the file name or ticket number.
 
 **No Approve button?** You can't approve your own script, even if you're an approver. The page tells you who can. Nobody can approve a blocked script. If nobody decides in time, the request closes and the author can upload it again.
+
+### Manage people and check the audit log
+
+**Let someone in.** Ask them to open Brigalow and sign in once. They'll see a page saying they don't have access yet, and a number appears beside **Users** for you. Choose **Give access**, tick their roles and select **Save access**.
+
+![The Users page. One person is waiting for access. Five others are listed with their roles and status](docs/images/users.png)
+
+| Role | What they can do |
+| --- | --- |
+| Submitter | Upload scripts and download the signed copies. You can limit them to certain file types |
+| Approver | Read risky scripts, then approve or reject them. Never their own |
+| Auditor | Read everything, including the audit log. Change nothing |
+| Project administrator | Create projects and signing policies |
+| Administrator | Manage users and projects, and read the audit log |
+
+Roles can also come from your sign-in groups. Those show on the page, but you change them in the group. Key custodians only come from a group, so nobody who manages users can give themselves the keys. You can't change your own access.
+
+**Remove someone.** Open their name and choose **Block**. It takes effect straight away, even if they're signed in.
+
+**See who did what.** Open **Audit log** and search for a person, script or ticket number. **Download for Excel** gives you a readable copy. **Download as evidence** gives you the exact entries, which anyone can check for missing or changed ones with `brig audit verify`.
+
+![The audit log, with a search box above entries that say who did what and when](docs/images/audit-log.png)
 
 ### Make Windows run only signed scripts
 
@@ -207,6 +230,8 @@ Brigalow's optional private CA supports self-hosted trust. Brigalow cannot act a
 | [docs/product/scope.md](docs/product/scope.md) | Who it's for, trust tiers, scope and non-goals |
 | [design.md](design.md) | How the web app looks: type, colour and layout rules |
 | [docs/architecture.md](docs/architecture.md) | Components, request lifecycle, audit chain, identity, tenancy |
+| [docs/guides/siem.md](docs/guides/siem.md) | Splunk, Microsoft Sentinel, syslog and HTTPS |
+| [docs/compliance/essential-eight.md](docs/compliance/essential-eight.md) | What helps with the Essential Eight, and what doesn't |
 | [docs/script-portal.md](docs/script-portal.md) | PowerShell upload, checks, review, setup and limits |
 | [docs/research/macrosine.md](docs/research/macrosine.md) | How Brigalow compares with Macrosine, and what to build next |
 | [deploy/azure/](deploy/azure/README.md) | Azure deployment in Australian regions, with optional Artifact Signing overseas |

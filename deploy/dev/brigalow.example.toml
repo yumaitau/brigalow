@@ -8,3 +8,22 @@ db_user = "brigalow_runtime"
 # db_ca_file = "/path/to/local-test-ca.crt"
 # db_password_file = "/path/to/password"  # alternative: BRIGALOW_DB_PASSWORD
 # hsm_pin_file = "/path/to/pin"          # alternative: BRIGALOW_HSM_PIN
+
+# Shown on every page as the place to get help. Only name is needed.
+# [support]
+# name = "IT Service Desk"
+# email = "help@example.gov.au"
+# phone = "02 5550 1234"
+# url = "https://help.example.gov.au"
+
+# Your organisation's logo, shown at the top of each page. PNG or SVG, up to 256 KB.
+# logo_file = "/path/to/logo.svg"        # must come before any [section]
+
+# Send the audit log to a SIEM. See docs/guides/siem.md.
+# [[siem]]
+# org = "00000000-0000-0000-0000-000000000000"
+# name = "Splunk"
+# [siem.to]
+# kind = "splunk"
+# url = "https://splunk.example:8088/services/collector/event"
+# token_file = "/path/to/token"

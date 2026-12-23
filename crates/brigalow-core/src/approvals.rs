@@ -29,10 +29,21 @@ pub struct Rule {
     #[serde(default = "default_expiry")]
     pub ttl_seconds: u32,
 }
+/// Stands for everyone who has the Approver role when they decide, so reviewers can be managed as
+/// people come and go. A person's actor is never this value.
+pub const ANY_REVIEWER: &str = "role:approver";
 impl Rule {
+    pub fn any_reviewer(&self) -> bool {
+        self.approvers.iter().any(|a| a == ANY_REVIEWER)
+    }
+    /// Whether this rule lets `actor` decide. They still need the Approver role.
+    pub fn names(&self, actor: &str) -> bool {
+        self.any_reviewer() || self.approvers.iter().any(|a| a == actor)
+    }
     pub fn valid(&self) -> bool {
         self.required > 0
-            && usize::from(self.required) <= self.approvers.len()
+            && self.required <= 32
+            && (self.any_reviewer() || usize::from(self.required) <= self.approvers.len())
             && self.approvers.len() <= 32
             && self.ttl_seconds > 0
             && self.ttl_seconds <= 86400 * 7
@@ -101,7 +112,7 @@ impl Approval {
         }
         let mut approvals = 0usize;
         for (actor, decision) in &self.decisions {
-            if !self.rule.approvers.contains(actor) || !self.independent_of(actor) {
+            if !self.rule.names(actor) || !self.independent_of(actor) {
                 continue;
             }
             match decision {
@@ -134,7 +145,7 @@ impl Approval {
             Some(WhyNot::OwnRequest)
         } else if self.decisions.contains_key(&p.actor) {
             Some(WhyNot::AlreadyDecided)
-        } else if !p.allows(Action::Approve) || !self.rule.approvers.contains(&p.actor) {
+        } else if !p.allows(Action::Approve) || !self.rule.names(&p.actor) {
             Some(WhyNot::NotNamed)
         } else {
             None
@@ -151,13 +162,13 @@ impl Approval {
         self.status(now) == Status::Pending
             && p.allows(Action::Approve)
             && self.independent_of(&p.actor)
-            && self.rule.approvers.contains(&p.actor)
+            && self.rule.names(&p.actor)
             && !self.decisions.contains_key(&p.actor)
     }
     pub fn decide(&mut self, p: &Principal, decision: Decision, now: i64) -> Result<Status, Error> {
         if !p.allows(Action::Approve)
             || !self.independent_of(&p.actor)
-            || !self.rule.approvers.contains(&p.actor)
+            || !self.rule.names(&p.actor)
         {
             return Err(Error::Forbidden);
         }
@@ -284,6 +295,40 @@ mod tests {
         );
         assert_eq!(a.status(220), Status::Expired);
         assert_eq!(a.decide(&bob, Decision::Approve, 220), Err(Error::Closed));
+    }
+    #[test]
+    fn any_reviewer_still_needs_the_role_and_independence() {
+        let rule = |required| Rule {
+            approvers: vec![ANY_REVIEWER.into()],
+            required,
+            ttl_seconds: 60,
+        };
+        assert!(rule(2).valid() && !rule(0).valid() && !rule(33).valid());
+        let mut approval = Approval::new(rule(2), "sam".into(), 100).unwrap();
+        let reviewer = |actor| p(actor, vec![Role::Approver]);
+        for refused in [
+            reviewer("sam"),
+            p("jo", vec![Role::Submitter]),
+            p("jo", vec![Role::Approver, Role::KeyCustodian]),
+        ] {
+            assert!(!approval.may_decide(&refused, 101));
+            assert_eq!(
+                approval.decide(&refused, Decision::Approve, 101),
+                Err(Error::Forbidden)
+            );
+        }
+        assert_eq!(
+            approval.decide(&reviewer("jo"), Decision::Approve, 101),
+            Ok(Status::Pending)
+        );
+        assert_eq!(
+            approval.decide(&reviewer("jo"), Decision::Approve, 101),
+            Err(Error::Duplicate)
+        );
+        assert_eq!(
+            approval.decide(&reviewer("alex"), Decision::Approve, 101),
+            Ok(Status::Approved)
+        );
     }
     #[test]
     fn a_denial_needs_a_readable_reason() {

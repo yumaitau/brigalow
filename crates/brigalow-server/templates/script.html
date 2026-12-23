@@ -14,13 +14,15 @@
 {% if checked %}
 <section class="panel" aria-labelledby="found-heading">
 <div class="panel-header"><h2 id="found-heading">What the checks found</h2><p>Malware scan ({{ engine }}), code review rules and a sandbox run with no network access.</p></div>
-{% if reasons.is_empty() %}<p class="panel-body">Nothing to report.</p>{% else %}<table class="table" data-wide><thead><tr><th scope="col">Finding</th><th scope="col">Line</th><th scope="col">Effect</th></tr></thead><tbody>{% for r in reasons %}<tr><td data-label="Finding">{{ r.detail }}</td><td data-label="Line">{% if let Some(line) = r.line %}<a href="#L{{ line }}">Line {{ line }}</a>{% else %}Whole script{% endif %}</td><td data-label="Effect"><span class="badge"{% if !r.tone.is_empty() %} data-tone="{{ r.tone }}"{% endif %}>{{ r.level }}</span></td></tr>{% endfor %}</tbody></table>{% endif %}
+{% if reasons.is_empty() %}<p class="panel-body">Nothing to report.</p>{% else %}<table class="table" data-wide><thead><tr><th scope="col">Finding</th><th scope="col">Line</th><th scope="col">Effect</th></tr></thead><tbody>{% for r in reasons %}<tr><td data-label="Finding">{{ r.detail }}</td><td data-label="Line">{% if let Some(line) = r.line %}<a href="{{ r.href }}">Line {{ line }}</a>{% else %}Whole script{% endif %}</td><td data-label="Effect"><span class="badge"{% if !r.tone.is_empty() %} data-tone="{{ r.tone }}"{% endif %}>{{ r.level }}</span></td></tr>{% endfor %}</tbody></table>{% endif %}
 </section>
 {% endif %}
 <section class="panel" aria-labelledby="source-heading">
-<div class="panel-header"><h2 id="source-heading">Source</h2></div>
-<dl class="details"><dt>Size</dt><dd>{{ lines.len() }} line{% if lines.len() != 1 %}s{% endif %}, {{ size }} bytes</dd><dt>SHA-256</dt><dd><code>{{ sha256 }}</code></dd></dl>
-<ol class="source" aria-label="Script source">{% for line in lines %}<li id="L{{ loop.index }}"><code>{{ line }}</code></li>{% endfor %}</ol>
+<div class="panel-header panel-header-row"><h2 id="source-heading">Source</h2>{% if checked %}<a href="/orgs/{{ shell.org }}/scripts/{{ id }}/original">Download the original</a>{% endif %}</div>
+<dl class="details"><dt>Size</dt><dd>{{ total }} line{% if total != 1 %}s{% endif %}, {{ size }} bytes</dd>{% if let Some(reference) = &reference %}<dt>Ticket</dt><dd>{{ reference }}</dd>{% endif %}<dt>SHA-256</dt><dd><code>{{ sha256 }}</code></dd></dl>
+{% include "_pages.html" %}
+<ol class="source" aria-label="Script source" start="{{ first }}">{% for line in lines %}<li id="L{{ first + loop.index0 }}"><code>{{ line }}</code></li>{% endfor %}</ol>
+{% include "_pages.html" %}
 </section>
 {% if can_decide %}{% let noun = "script" %}{% let asker = &who %}{% include "_decide.html" %}{% endif %}
 </div>

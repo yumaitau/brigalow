@@ -32,6 +32,11 @@ use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 const MAX_FILES: usize = 20;
+/// Everything in one upload. It's held in memory while the form is read.
+const MAX_UPLOAD_BYTES: usize = 100 * 1_048_576;
+/// How much source one page shows. Longer scripts are split into pages, never cut short.
+const PAGE_LINES: usize = 5000;
+const LONGEST_LINE: usize = 5000;
 pub const UPLOAD: &str = "/v1/orgs/{org}/projects/{id}/scripts";
 pub const STATUS: &str = "/v1/orgs/{org}/scripts/{id}";
 pub const SIGNED: &str = "/v1/orgs/{org}/scripts/{id}/signed";
@@ -51,6 +56,8 @@ pub struct Service {
     pub bindings: Arc<Vec<Binding>>,
     pub scanner: Arc<Scanner>,
     pub slots: Arc<Semaphore>,
+    /// Uploads being read. Each can hold 100 MB, so the rest wait their turn.
+    pub uploads: Arc<Semaphore>,
 }
 impl Service {
     pub fn new(
@@ -69,6 +76,7 @@ impl Service {
             bindings: Arc::new(bindings),
             scanner: Arc::new(scanner),
             slots: Arc::new(Semaphore::new(3)),
+            uploads: Arc::new(Semaphore::new(2)),
         })
     }
     fn binding(&self, org: Uuid, project: Uuid) -> Option<&Binding> {
@@ -86,16 +94,30 @@ pub fn enabled(state: &AppState, org: Uuid) -> bool {
         .as_ref()
         .is_some_and(|s| s.bindings.iter().any(|b| b.org == org))
 }
+/// Whether risky scripts go to particular people instead of anyone with the Approver role.
+pub(crate) async fn names_reviewers(state: &AppState, org: Uuid) -> Result<bool> {
+    let tenant = state.store.tenant(org);
+    let bindings = state.intake.iter().flat_map(|s| s.bindings.iter());
+    for b in bindings.filter(|b| b.org == org) {
+        let policy = tenant.policy_named(b.project, &b.review_policy).await?;
+        let rule = policy.and_then(|p| p.approval);
+        if rule.is_some_and(|r| !r.any_reviewer()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route(
             "/orgs/{org}/scripts",
             get(list)
                 .post(upload_form)
-                .layer(DefaultBodyLimit::max(MAX_FILES * MAX_SCRIPT_BYTES + 65536)),
+                .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES + 65536)),
         )
         .route("/orgs/{org}/scripts/{id}", get(page))
         .route("/orgs/{org}/scripts/{id}/download", get(download_page))
+        .route("/orgs/{org}/scripts/{id}/original", get(original_page))
         .route(
             UPLOAD,
             post(upload_api).layer(DefaultBodyLimit::max(MAX_SCRIPT_BYTES)),
@@ -138,14 +160,11 @@ async fn accept(
     p: &Principal,
     project: Uuid,
     name: &str,
+    reference: Option<String>,
     content: Vec<u8>,
 ) -> std::result::Result<Uuid, String> {
     if !intake::valid_name(name) {
-        let lower = name.to_ascii_lowercase();
-        let powershell = [".ps1", ".psm1", ".psd1"]
-            .iter()
-            .any(|e| lower.ends_with(e));
-        return Err(if powershell {
+        return Err(if intake::file_type(name).is_some() {
             "Rename the file using only letters, numbers, spaces, dots, dashes, underscores and brackets ( )."
         } else {
             "Only PowerShell files ending in .ps1, .psm1 or .psd1 can be signed."
@@ -153,7 +172,18 @@ async fn accept(
         .into());
     }
     if content.is_empty() || content.len() > MAX_SCRIPT_BYTES {
-        return Err("Scripts must be between 1 byte and 1 MB.".into());
+        return Err("Scripts must have something in them and be 20 MB or smaller.".into());
+    }
+    let access = state
+        .store
+        .tenant(p.org_id)
+        .access(p.credential_owner.as_ref().unwrap_or(&p.actor))
+        .await
+        .map_err(|_| "The upload could not be saved. Try again.")?;
+    if let (Some(allowed), Some(kind)) = (access.file_types, intake::file_type(name)) {
+        if !allowed.iter().any(|a| a == kind) {
+            return Err(format!("You aren\u{2019}t allowed to upload .{kind} files. Ask your administrator if you need to."));
+        }
     }
     authenticode::check(&content).map_err(|e| e.to_string())?;
     let record = Intake {
@@ -167,6 +197,7 @@ async fn accept(
         report: None,
         verdict: None,
         failure: None,
+        reference,
     };
     state
         .store
@@ -182,7 +213,9 @@ async fn accept(
     let id = record.id;
     let state = state.clone();
     tokio::spawn(async move {
-        if process(&state, record, content).await.is_err() {
+        // The database has the content now. Waiting uploads don't hold it in memory as well.
+        drop(content);
+        if process(&state, record).await.is_err() {
             tracing::warn!(%id, "script intake interrupted");
         }
     });
@@ -191,7 +224,6 @@ async fn accept(
 async fn process(
     state: &AppState,
     record: Intake,
-    content: Vec<u8>,
 ) -> std::result::Result<(), brigalow_store::Error> {
     use brigalow_store::Error;
     let service = state.intake.as_ref().ok_or(Error::Invalid)?.clone();
@@ -202,6 +234,7 @@ async fn process(
         .acquire_owned()
         .await
         .map_err(|_| Error::Invalid)?;
+    let (_, content) = tenant.intake(record.id).await?.ok_or(Error::NotFound)?;
     let nonce = Uuid::new_v4();
     let (scanner, name, bytes) = (
         service.scanner.clone(),
@@ -402,7 +435,7 @@ pub(crate) async fn summary(state: &AppState, p: &Principal) -> Result<Summary> 
     let listed = state
         .store
         .tenant(p.org_id)
-        .intakes((!all).then_some(p.actor.as_str()))
+        .intakes((!all).then_some(p.actor.as_str()), None)
         .await?;
     let people = people_in(state, p, &listed[..listed.len().min(5)]).await?;
     let count = |f: fn(&Status) -> bool| listed.iter().filter(|l| f(&status(l))).count();
@@ -472,6 +505,8 @@ impl Show {
 struct ListQuery {
     #[serde(default)]
     show: Show,
+    #[serde(default)]
+    q: String,
 }
 pub(crate) struct Filter {
     pub name: &'static str,
@@ -502,6 +537,9 @@ pub(crate) struct ListTemplate {
     pub projects: Vec<(Uuid, String)>,
     pub filters: Vec<Filter>,
     pub show: &'static str,
+    pub search: String,
+    /// File types this person may upload, if an administrator has limited them.
+    pub only: Option<Vec<String>>,
     pub rows: Vec<Row>,
     pub errors: Vec<(String, String)>,
     pub accepted: usize,
@@ -512,7 +550,7 @@ async fn render_list(
     state: &AppState,
     org: Uuid,
     session: &brigalow_store::identity::Credential,
-    show: Show,
+    (show, search): (Show, &str),
     errors: Vec<(String, String)>,
     accepted: usize,
 ) -> Result<Html<String>> {
@@ -528,7 +566,12 @@ async fn render_list(
         }
     }
     let all = sees_all(p);
-    let listed = tenant.intakes((!all).then_some(p.actor.as_str())).await?;
+    let listed = tenant
+        .intakes(
+            (!all).then_some(p.actor.as_str()),
+            (!search.is_empty()).then_some(search),
+        )
+        .await?;
     let people = people_in(state, p, &listed).await?;
     let now = crate::auth::now();
     let rows: Vec<Row> = listed
@@ -545,6 +588,8 @@ async fn render_list(
             projects,
             show: filters.iter().find(|f| f.current).map_or("all", |f| f.name),
             filters,
+            search: search.into(),
+            only: tenant.access(&p.actor).await?.file_types,
             busy,
             rows,
             errors,
@@ -563,7 +608,8 @@ async fn list(
 ) -> Result<Html<String>> {
     service(&state)?;
     let session = web::session(&state, &headers, org).await?;
-    render_list(&state, org, &session, query.show, vec![], 0).await
+    let search: String = query.q.trim().chars().take(200).collect();
+    render_list(&state, org, &session, (query.show, &search), vec![], 0).await
 }
 async fn upload_form(
     State(state): State<AppState>,
@@ -578,18 +624,27 @@ async fn upload_form(
     if !session.principal.allows(Action::Submit) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
+    let _turn = service(&state)?
+        .uploads
+        .acquire()
+        .await
+        .map_err(|_| WebError(StatusCode::SERVICE_UNAVAILABLE))?;
     let (mut csrf, mut project, mut files, mut too_many) = (None, None, vec![], false);
+    let mut reference = None;
     while let Some(field) = form.next_field().await.map_err(bad)? {
         match field.name() {
             Some("csrf") => csrf = Some(field.text().await.map_err(bad)?),
             Some("project") => {
                 project = field.text().await.map_err(bad)?.parse::<Uuid>().ok();
             }
+            Some("reference") => {
+                reference = crate::people::clean(&field.text().await.map_err(bad)?, 100);
+            }
             Some("file") => {
                 // The token precedes the files, so nothing is buffered for a forged request.
                 web::csrf(&session, csrf.as_deref())?;
                 let name = field.file_name().unwrap_or_default().to_string();
-                let content = field.bytes().await.map_err(bad)?.to_vec();
+                let content = Vec::from(field.bytes().await.map_err(bad)?);
                 if name.is_empty() && content.is_empty() {
                     continue;
                 }
@@ -621,7 +676,16 @@ async fn upload_form(
     }
     let (count, mut last, mut accepted) = (files.len(), None, 0);
     for (name, content) in files {
-        match accept(&state, &session.principal, project, &name, content).await {
+        match accept(
+            &state,
+            &session.principal,
+            project,
+            &name,
+            reference.clone(),
+            content,
+        )
+        .await
+        {
             Ok(id) => {
                 last = Some(id);
                 accepted += 1;
@@ -630,7 +694,7 @@ async fn upload_form(
         }
     }
     if !errors.is_empty() {
-        let page = render_list(&state, org, &session, Show::All, errors, accepted).await?;
+        let page = render_list(&state, org, &session, (Show::All, ""), errors, accepted).await?;
         return Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response());
     }
     let target = match last {
@@ -644,6 +708,8 @@ pub(crate) struct Reason {
     pub tone: &'static str,
     pub detail: String,
     pub line: Option<u32>,
+    /// Where that line is, which can be on another page of a long script.
+    pub href: String,
 }
 #[derive(Template)]
 #[template(path = "script.html")]
@@ -666,11 +732,29 @@ pub(crate) struct PageTemplate {
     pub reasons: Vec<Reason>,
     pub checked: bool,
     pub engine: String,
+    pub reference: Option<String>,
+    /// Lines in the whole script, and the number of the first one shown.
+    pub total: usize,
+    pub first: usize,
     pub lines: Vec<String>,
+    pub pages: Vec<SourcePage>,
+    /// What this page shows, when that isn't the whole script.
+    pub part: Option<String>,
+}
+pub(crate) struct SourcePage {
+    pub label: String,
+    pub number: usize,
+    pub current: bool,
+}
+#[derive(Default, Deserialize)]
+struct PageQuery {
+    #[serde(default)]
+    page: usize,
 }
 async fn page(
     State(state): State<AppState>,
     Path((org, id)): Path<(Uuid, Uuid)>,
+    Query(query): Query<PageQuery>,
     headers: HeaderMap,
 ) -> Result<Html<String>> {
     service(&state)?;
@@ -682,7 +766,8 @@ async fn page(
     let (listed, content) = visible(&state, p, id).await?;
     let people = people_in(&state, p, std::slice::from_ref(&listed)).await?;
     let shell = web::Shell::load(&state, org, &session, "scripts").await?;
-    view(shell, p, crate::auth::now(), &listed, &content, &people)
+    let now = crate::auth::now();
+    view(shell, p, now, &listed, &content, query.page, &people)
         .render()
         .map(Html)
         .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))
@@ -693,9 +778,16 @@ pub(crate) fn view(
     now: i64,
     listed: &Listed,
     content: &[u8],
+    page: usize,
     people: &People,
 ) -> PageTemplate {
     let shown = outcome::state(listed);
+    let source = authenticode::source(content).unwrap_or_default();
+    let total = source.lines().count();
+    let last_page = total.div_ceil(PAGE_LINES).max(1);
+    let page = page.clamp(1, last_page);
+    let skipped = (page - 1) * PAGE_LINES;
+    let shown_lines = || source.lines().skip(skipped).take(PAGE_LINES);
     let reasons = listed
         .intake
         .verdict
@@ -714,10 +806,10 @@ pub(crate) fn view(
             },
             detail: r.detail.clone(),
             line: r.line,
+            href: r.line.map(|l| line_link(l, page)).unwrap_or_default(),
         })
         .collect();
-    let source = authenticode::source(content).unwrap_or_default();
-    let outcome = outcome::script(listed, p, now, people);
+    let outcome = outcome::script(listed, p, now, page, people);
     PageTemplate {
         can_retry: outcome.again && shell.can_upload && listed.intake.principal.actor == p.actor,
         decided: listed
@@ -748,12 +840,52 @@ pub(crate) fn view(
             .as_ref()
             .map(|r| r.antivirus.engine.clone())
             .unwrap_or_default(),
-        lines: source.lines().map(visible_line).collect(),
+        reference: listed.intake.reference.clone(),
+        total,
+        first: skipped + 1,
+        part: if last_page > 1 {
+            let end = (page * PAGE_LINES).min(total);
+            Some(format!("lines {}\u{2013}{end} of {total}", skipped + 1))
+        } else {
+            shown_lines()
+                .any(|l| l.chars().nth(LONGEST_LINE).is_some())
+                .then(|| "part of a very long line".into())
+        },
+        lines: shown_lines().map(visible_line).collect(),
+        pages: (1..=last_page)
+            .filter(|_| last_page > 1)
+            .map(|number| SourcePage {
+                label: format!(
+                    "{}\u{2013}{}",
+                    (number - 1) * PAGE_LINES + 1,
+                    (number * PAGE_LINES).min(total)
+                ),
+                number,
+                current: number == page,
+            })
+            .collect(),
+    }
+}
+/// A link to one line of the source, on whichever page it's on.
+pub(crate) fn line_link(line: u32, showing: usize) -> String {
+    let page = (line.max(1) as usize - 1) / PAGE_LINES + 1;
+    if page == showing {
+        format!("#L{line}")
+    } else {
+        format!("?page={page}#L{line}")
     }
 }
 /// Shows bidirectional and invisible characters, which can make code read differently to how it runs.
 fn visible_line(line: &str) -> String {
-    line.chars()
+    let hidden = line.chars().skip(LONGEST_LINE).count();
+    let end = if hidden > 0 {
+        format!("\u{27e8}{hidden} more characters on this line. Download the original to read them.\u{27e9}")
+    } else {
+        String::new()
+    };
+    let start: String = line
+        .chars()
+        .take(LONGEST_LINE)
         .map(|c| {
             if brigalow_core::text::disguises(c) {
                 format!("\u{27e8}U+{:04X}\u{27e9}", c as u32)
@@ -761,7 +893,39 @@ fn visible_line(line: &str) -> String {
                 c.to_string()
             }
         })
-        .collect()
+        .collect();
+    start + &end
+}
+/// The upload itself, for reading a long script in an editor. It's named so it can't be run by
+/// accident, and known malware is never handed out.
+async fn original_page(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    service(&state)?;
+    let session = web::session(&state, &headers, org).await?;
+    let p = &session.principal;
+    let (listed, content) = visible(&state, p, id).await?;
+    let report = listed
+        .intake
+        .report
+        .as_ref()
+        .ok_or(WebError(StatusCode::CONFLICT))?;
+    if report.antivirus.infected.is_some() {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    state
+        .store
+        .tenant(org)
+        .record(
+            &p.actor,
+            "script.read",
+            &id.to_string(),
+            serde_json::json!({"sha256":listed.intake.sha256}),
+        )
+        .await?;
+    Ok(attachment((format!("{}.txt", listed.intake.name), content)))
 }
 async fn download_page(
     State(state): State<AppState>,
@@ -776,6 +940,8 @@ async fn download_page(
 #[serde(deny_unknown_fields)]
 struct UploadQuery {
     name: String,
+    /// Ticket or change number, if there is one.
+    reference: Option<String>,
 }
 async fn upload_api(
     State(state): State<AppState>,
@@ -798,7 +964,19 @@ async fn upload_api(
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     Ok(
-        match accept(&state, &p, project, &query.name, body.to_vec()).await {
+        match accept(
+            &state,
+            &p,
+            project,
+            &query.name,
+            query
+                .reference
+                .as_deref()
+                .and_then(|r| crate::people::clean(r, 100)),
+            body.into(),
+        )
+        .await
+        {
             Ok(id) => (StatusCode::ACCEPTED, Json(serde_json::json!({"id":id}))).into_response(),
             Err(message) => (
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -854,6 +1032,7 @@ async fn status_api(
         "id": id,
         "name": listed.intake.name,
         "sha256": listed.intake.sha256,
+        "reference": listed.intake.reference,
         "status": display_state(&listed),
         "verdict": listed.intake.verdict,
         "report": listed.intake.report,

@@ -1,0 +1,23 @@
+{% extends "app.html" %}
+{% block title %}{{ row.name }} · Users · Brigalow{% endblock %}
+{% block content %}
+<p class="crumb"><a href="/orgs/{{ shell.org }}/users">Users</a></p>
+<header class="page-header"><div class="page-heading"><h1>{{ row.name }}</h1><p class="state"><span class="badge" data-tone="{{ row.tone }}">{{ row.status }}</span></p><p>{% if !row.login.is_empty() %}{{ row.login }}. {% endif %}Last signed in {{ row.seen }}.{% if let Some((by, at)) = changed %} Access last changed by {{ by }}, {{ at }}.{% endif %}</p></div>
+<a data-slot="button" href="/orgs/{{ shell.org }}/audit?q={{ row.login|urlencode }}">See their activity</a></header>
+{% if let Some((heading, detail)) = done %}<section class="panel" data-tone="ok"><div class="panel-header" role="status"><h2>{{ heading }}</h2><p>{{ detail }}</p></div></section>{% endif %}
+{% if is_self %}<section class="panel" data-tone="warn"><div class="panel-header"><h2>This is you</h2><p>You can’t change your own access. Ask another administrator.</p></div></section>{% endif %}
+<form method="post" action="/orgs/{{ shell.org }}/users/{{ row.key }}" class="sections"><input type="hidden" name="csrf" value="{{ shell.csrf }}">
+<fieldset class="panel"{% if is_self %} disabled{% endif %}><legend class="unseen">Access</legend>
+<div class="panel-header"><h2>Roles</h2><p>Someone can have more than one.</p></div>
+<div class="panel-body choices">{% for c in roles %}<label class="choice"><input type="checkbox" name="role" value="{{ c.value }}"{% if c.on %} checked{% endif %}{% if c.fixed %} disabled{% endif %}><span class="note"><strong>{{ c.label }}</strong><span>{{ c.detail }}</span>{% if c.fixed && c.on %}<small>Comes from their sign-in groups. Change it there.</small>{% else if c.fixed %}<small>Can only be given through your sign-in groups, so nobody who manages users can also give themselves the keys.</small>{% endif %}</span></label>{% endfor %}</div>
+{% if named_reviewers %}<p class="panel-body"><strong>Approvers also need naming in your signing policy.</strong> Yours lists particular reviewers for risky scripts. To let everyone with the Approver role decide, use a policy whose approver is <code>role:approver</code>.</p>{% endif %}
+<div class="panel-header" data-next><h2>What they can upload</h2><p>Only matters if they’re a submitter. Most modules come with a manifest, so tick both for those.</p></div>
+<div class="panel-body choices">{% for c in file_types %}<label class="choice"><input type="checkbox" name="type" value="{{ c.value }}"{% if c.on %} checked{% endif %}><span>{{ c.label }}</span></label>{% endfor %}</div>
+{% if !is_self %}<div class="panel-body actions"><button data-slot="button" data-variant="solid" name="do" value="save" type="submit">Save access</button><p class="hint">Saving signs them out, so the change applies straight away.</p></div>{% endif %}
+</fieldset>
+{% if !is_self %}<section class="panel" aria-labelledby="stop-heading">
+<div class="panel-header"><h2 id="stop-heading">Remove or pause access</h2><p>{% if blocked %}{{ row.name }} is blocked, whatever roles they have.{% else %}Block someone who has left. They’re signed out now and can’t sign in again, and API tokens they made stop working for good. Their history stays in the audit log.{% endif %}</p></div>
+<div class="panel-body actions">{% if blocked %}<button data-slot="button" name="do" value="unblock" type="submit">Unblock {{ row.name }}</button>{% else %}<button data-slot="button" data-variant="destructive" name="do" value="block" type="submit">Block {{ row.name }}</button><button data-slot="button" name="do" value="sign_out" type="submit">Only sign them out</button>{% endif %}</div>
+</section>{% endif %}
+</form>
+{% endblock %}

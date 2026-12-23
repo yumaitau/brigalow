@@ -40,6 +40,14 @@ To set it up, follow the [step-by-step guide](../../docs/guides/azure-setup.md).
 
 `--tsa` takes a folder with three files: `url`, `signer.pem` and `root.pem`. Each `.pem` holds one certificate and nothing else, or the new version won't start and the old one keeps running. The service must use HTTPS and always sign with the same certificate. Sectigo's works. Microsoft's rotates between several certificates, so Brigalow refuses it.
 
+### Send the audit log to Microsoft Sentinel
+
+Add `--sentinel` to the `app` stage. It creates a `Brigalow_CL` table in the same Log Analytics workspace, in Australia, that only Brigalow's identity can write to. See [the SIEM guide](../../docs/guides/siem.md).
+
+### Show people where to get help
+
+Add `--support-name "IT Service Desk"` to the `app` stage, with any of `--support-email`, `--support-phone` and `--support-url`. It appears on every page.
+
 ## Signing in
 
 People open the site's address and choose **Sign in**, which uses Microsoft Entra ID. Brigalow remembers the name and login Entra sends, to show who uploaded or approved what. You can also let them use an Azure CLI they're already signed in to, which helps when a passkey won't work in the browser at hand:
@@ -54,7 +62,7 @@ az account get-access-token --subscription <subscription> --scope api://<client-
   | curl --fail --silent --config - --request POST --cookie-jar session.txt https://<brigalow>/auth/<org>/entra/cli
 ```
 
-`session.txt` works like a password for up to an hour. Keep it private and delete it when you finish. Groups still decide what each person can do. The Azure CLI reuses its token until it expires, so a group change can take about 90 minutes to reach new sign-ins.
+`session.txt` works like a password for up to an hour. Keep it private and delete it when you finish. The same roles apply as in the browser. The Azure CLI reuses its token until it expires, so a group change can take about 90 minutes to reach new sign-ins.
 
 ## What the app identity can do
 

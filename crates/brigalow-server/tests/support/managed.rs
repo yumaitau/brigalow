@@ -150,6 +150,7 @@ async fn at_azs_01_replaced_certificates_are_pinned_to_one_profile_and_root() {
     f.keys.backend = backend.clone();
     f.router = application(AppState {
         intake: None,
+        portal: Default::default(),
         workers: Default::default(),
         rate_limit: Default::default(),
         gates: Default::default(),

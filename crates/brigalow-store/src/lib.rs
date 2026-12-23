@@ -8,6 +8,8 @@ use sqlx::{
 use std::time::Duration;
 use uuid::Uuid;
 
+pub mod access;
+pub mod activity;
 pub mod admin;
 pub mod approvals;
 mod checkpoints;

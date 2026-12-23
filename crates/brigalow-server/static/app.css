@@ -647,6 +647,101 @@ small {
   font-variant-numeric: tabular-nums;
 }
 
+/* Search boxes */
+.search {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+}
+
+.search [type="search"] {
+  max-width: 24rem;
+  flex: 1 1 12rem;
+}
+
+.date {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--ui-muted-foreground);
+}
+
+.date input {
+  width: auto;
+}
+
+.source + .filters {
+  padding-block-start: var(--space-4);
+}
+
+/* Who to ask for help */
+.help {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+  padding: var(--space-4) var(--space-5);
+  color: var(--night-ink);
+}
+
+.help a {
+  color: var(--night-strong);
+}
+
+.gate .help {
+  justify-content: center;
+  padding: 0;
+}
+
+.topbar-logo {
+  max-width: 8rem;
+  height: 1.75rem;
+  margin-inline-end: var(--space-3);
+  object-fit: contain;
+  vertical-align: middle;
+}
+
+/* Tick boxes with an explanation */
+fieldset {
+  margin: 0;
+  padding: 0;
+}
+
+.choices {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.panel-header[data-next] {
+  border-top: 1px solid var(--ui-border);
+}
+
+.choice {
+  display: flex;
+  align-items: start;
+  gap: var(--space-3);
+}
+
+.choice input {
+  width: 1.25rem;
+  height: 1.25rem;
+  flex: none;
+  margin: 0;
+  accent-color: var(--brand);
+}
+
+/* The stored form of an audit entry */
+summary {
+  width: fit-content;
+  color: var(--ui-muted-foreground);
+  font-size: var(--text-label);
+  cursor: pointer;
+}
+
+.raw {
+  margin: var(--space-2) 0 0;
+  white-space: pre-wrap;
+}
+
 /* Summary */
 .tiles {
   display: grid;
@@ -761,6 +856,14 @@ a.tile:hover {
 
 .table[data-notes] td:nth-child(3) {
   width: 34%;
+}
+
+.table[data-log] :is(th, td):first-child {
+  width: 14rem;
+}
+
+.table[data-log] td:nth-child(2) {
+  white-space: nowrap;
 }
 
 /* A button in a row must not make the row taller than its neighbours. */
@@ -974,7 +1077,7 @@ body:has(.gate) {
     border-radius: 0;
   }
 
-  .decide p {
+  .decide p:not([data-part]) {
     display: none;
   }
 
@@ -1002,6 +1105,18 @@ body:has(.gate) {
 
   .filters a {
     padding-block: var(--space-3);
+  }
+
+  .help {
+    display: none;
+  }
+
+  .gate .help {
+    display: flex;
+  }
+
+  .search [data-slot="input"] {
+    height: 2.75rem;
   }
 
   .details dt {
@@ -1040,6 +1155,7 @@ body:has(.gate) {
   .table :is(th, td):first-child,
   .table[data-wide] :is(th, td):first-child,
   .table[data-even] :is(th, td):first-child,
+  .table[data-log] :is(th, td):first-child,
   .table[data-notes] :is(th, td):first-child,
   .table[data-notes] td:nth-child(3) {
     display: grid;

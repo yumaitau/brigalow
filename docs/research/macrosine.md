@@ -1,6 +1,6 @@
 # Macrosine compared with Brigalow
 
-Reviewed 22 December 2026 from Macrosine's public website, brochure, case study and product screenshots. We have not used the product. "Not stated" means its public material doesn't say, not that the feature is missing.
+Reviewed 22 December 2026, and again on 23 December against its [features page](https://www.macrosine.com.au/features), from Macrosine's public website, brochure, case study and product screenshots. We have not used the product. "Not stated" means its public material doesn't say, not that the feature is missing.
 
 ## What it is
 
@@ -12,18 +12,26 @@ Its [case study](https://docs.fujitsu/documents/apac-adauntingtaskofofficemacrom
 
 | | Macrosine | Brigalow |
 | --- | --- | --- |
-| PowerShell upload, scan, sandbox, sign, download | Yes | Yes (new) |
+| PowerShell upload, scan, sandbox, sign, download | Yes | Yes |
 | Office macros (VBA) | Yes | **No** |
 | Sandbox | FortiSandbox or Trellix IVX, bought separately (shown in screenshots) | Built in; Linux only, so Windows-only behaviour goes to a reviewer |
 | Risk levels | Clean, Low, Medium, High | Same levels, each with a plain reason and line number |
 | Risky result | An administrator can override the rating | Someone other than the author must approve. High risk can't be overridden |
-| Bulk upload | Yes, used at 900,000-file scale | 20 files at a time, plus an API |
+| Bulk upload | Yes, used at 900,000-file scale | 20 files and 100 MB at a time, plus an API |
 | Signing key | "Public and private digital certificate support"; HSM use not stated | HSM only in production; keys can't be exported |
 | Stops the signing key being used on unscanned files | Not stated | Yes, enforced by key purpose |
-| Tamper-evident audit you can verify offline | "Detailed logging" | Yes |
+| Tamper-evident audit you can verify offline | "Detailed logging and auditing" | Yes, with search and download in the browser |
+| Why a script was rejected, by whom and when | Not stated | Yes. Reviewers must give a reason |
+| User management | "Configurable user permissions based on roles and file types" | Yes, by role and file type |
 | CI/CD signing | Not stated | Yes, with verified build identity |
-| ServiceNow and Splunk | Yes | No; signed webhooks only |
-| Dashboard, search, branding, dark mode setting | Yes | List only; follows the system's light or dark setting |
+| Splunk, Sentinel and other SIEMs | Splunk | Splunk, Microsoft Sentinel, syslog and HTTPS |
+| Service management tools | ServiceNow | Ticket number on every upload, sent with each event. No ready-made ServiceNow app |
+| Dashboard, search, filters | Yes | Yes |
+| Portal branding and support details | Yes | Your logo and help desk details. Colours are fixed |
+| Public and private certificates | Yes | Yes, using a certificate you import |
+| Compliance help | ACSC, AESCSF, ADHA, Essential Eight | [Essential Eight notes](../compliance/essential-eight.md) only |
+| User guides | Yes | Yes |
+| Product support | Paid, from Fujitsu | None included |
 | Where it runs | On-premises, Azure, AWS | Anywhere containers run; Azure Australia template included |
 | Price | Not published | Free, Apache-2.0 |
 | Track record | Government customers | None yet |
@@ -37,15 +45,15 @@ Its [case study](https://docs.fujitsu/documents/apac-adauntingtaskofofficemacrom
 
 ## Where Macrosine is ahead
 
-1. **Office macros.** This is most of its market. The Essential Eight's highest macro level requires "V3" macro signatures. The usual tool is Microsoft's SignTool with its Office add-on, on Windows. The two open-source signers we use, jsign and osslsigncode, don't support it.
+1. **Office macros.** This is most of its market, and Brigalow doesn't handle them at all. The Essential Eight's highest macro level requires "V3" macro signatures. The usual tool is Microsoft's SignTool with its Office add-on, on Windows. The two open-source signers we use, jsign and osslsigncode, don't support it.
 2. **Backlog tools.** Finding, queueing and re-signing thousands of existing files.
-3. **Integrations** with ServiceNow, Splunk and commercial sandboxes.
-4. **Everyday polish**: dashboard, search, filters, help and branding.
+3. **Ready-made integrations** with ServiceNow and commercial sandboxes.
+4. **More script types.** It says it supports "a range of scripting files". Brigalow accepts `.ps1`, `.psm1` and `.psd1`.
+5. **A supported product** with a vendor to call and government customers already using it.
 
 ## Recommended order
 
 1. **Office macros with V3 signatures**, using a Windows signing worker that sends only digests to Brigalow. Without this we don't compete for most of its customers.
 2. **A Windows sandbox**, so fewer ordinary admin scripts need a reviewer.
 3. **Folder scan and bulk signing**, with a report of what is unsigned, signed with an old format, or risky.
-4. **Search, filters and a summary page**, then ServiceNow and Splunk.
-5. **An Essential Eight evidence export**: who checked what, when, with which signatures, plus a yearly trusted-publisher review reminder.
+4. **A ServiceNow app.**

@@ -54,7 +54,7 @@ impl Tenant {
             &intake.principal.actor,
             "script.uploaded",
             &intake.id.to_string(),
-            serde_json::json!({"name":intake.name,"sha256":intake.sha256,"size":intake.size}),
+            serde_json::json!({"name":intake.name,"sha256":intake.sha256,"size":intake.size,"reference":intake.reference}),
         )
         .await?;
         tx.commit().await?;
@@ -88,8 +88,13 @@ impl Tenant {
             }),
         )
     }
-    /// Newest first. `submitter` limits the list to one person's own uploads.
-    pub async fn intakes(&self, submitter: Option<&str>) -> Result<Vec<Listed>, Error> {
+    /// Newest first. `submitter` limits the list to one person's own uploads, and `search` to names,
+    /// ticket numbers and SHA-256 hashes that contain it.
+    pub async fn intakes(
+        &self,
+        submitter: Option<&str>,
+        search: Option<&str>,
+    ) -> Result<Vec<Listed>, Error> {
         let mut tx = self.begin().await?;
         type Row = (Json<Intake>, i64, Option<i64>, Option<Json<Progress>>);
         let rows: Vec<Row> = sqlx::query_as(concat!(
@@ -98,10 +103,12 @@ impl Tenant {
             progress!(),
             " FROM brigalow.script_intakes i LEFT JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
              WHERE i.org_id=$1 AND ($2::text IS NULL OR i.submitter=$2)
+               AND ($3::text IS NULL OR strpos(lower(concat_ws(' ', i.record->>'name', i.record->>'reference', i.record->>'sha256')), lower($3)) > 0)
              ORDER BY i.created_at DESC, i.id LIMIT 100"
         ))
         .bind(self.org_id)
         .bind(submitter)
+        .bind(search)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;

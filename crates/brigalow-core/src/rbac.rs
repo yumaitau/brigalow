@@ -11,6 +11,34 @@ pub enum Role {
     Submitter,
     Auditor,
 }
+impl Role {
+    pub const EVERY: [Self; 6] = [
+        Self::OrgAdmin,
+        Self::ProjectAdmin,
+        Self::Approver,
+        Self::Submitter,
+        Self::Auditor,
+        Self::KeyCustodian,
+    ];
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::OrgAdmin => "org_admin",
+            Self::KeyCustodian => "key_custodian",
+            Self::ProjectAdmin => "project_admin",
+            Self::Approver => "approver",
+            Self::Submitter => "submitter",
+            Self::Auditor => "auditor",
+        }
+    }
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::EVERY.into_iter().find(|r| r.as_str() == value)
+    }
+    /// Roles an administrator can give inside Brigalow. Custodians come only from the identity
+    /// provider, so nobody who runs the site can also reach the keys by themselves.
+    pub fn can_be_given(self) -> bool {
+        self != Self::KeyCustodian
+    }
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Read,
@@ -68,6 +96,14 @@ impl Principal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn role_names_match_their_stored_form() {
+        for role in Role::EVERY {
+            assert_eq!(serde_json::to_value(role).unwrap(), role.as_str());
+            assert_eq!(Role::parse(role.as_str()), Some(role));
+        }
+        assert!(!Role::KeyCustodian.can_be_given());
+    }
     #[test]
     fn least_privilege_and_custodian_separation() {
         let mut p = Principal {

@@ -1,17 +1,21 @@
 pub mod approvals;
 pub mod auth;
 pub mod config;
+pub mod feeds;
 pub mod gates;
 pub mod intake;
 pub mod keys;
+mod log;
 pub mod notifications;
 mod outcome;
 mod people;
+pub mod portal;
 pub mod rate_limit;
 pub mod scanner;
 pub mod signing;
 #[cfg(test)]
 mod ui_tests;
+mod users;
 pub mod web;
 use axum::{
     extract::{DefaultBodyLimit, Path, State},
@@ -37,6 +41,7 @@ pub struct AppState {
     pub gates: gates::Gates,
     /// None unless the operator configures script intake; uploads are off by default.
     pub intake: Option<intake::Service>,
+    pub portal: portal::Portal,
 }
 pub fn router(store: Store, mode: Mode) -> Router {
     application(AppState {
@@ -50,6 +55,7 @@ pub fn router(store: Store, mode: Mode) -> Router {
         notifications: Default::default(),
         gates: Default::default(),
         intake: None,
+        portal: Default::default(),
     })
 }
 pub fn application(state: AppState) -> Router {
@@ -112,6 +118,14 @@ pub fn application(state: AppState) -> Router {
         .route("/static/ui-sdk.css", get(approvals::ui_css))
         .route("/static/app.css", get(approvals::app_css))
         .route("/static/fonts/{name}", get(approvals::font))
+        .route("/static/organisation-logo", get(web::logo))
+        .route("/orgs/{org}/audit", get(log::page))
+        .route("/orgs/{org}/audit/export", get(log::export))
+        .route("/orgs/{org}/users", get(users::list))
+        .route(
+            "/orgs/{org}/users/{key}",
+            get(users::page).post(users::change),
+        )
         .route("/orgs/{org}/requests", get(approvals::queue))
         .route("/orgs/{org}/requests/{id}", get(approvals::page))
         .route("/orgs/{org}/requests/{id}/decisions", post(approvals::form))

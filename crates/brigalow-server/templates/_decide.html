@@ -1,5 +1,5 @@
 <section class="panel decide" aria-labelledby="decide-heading">
-<div><h2 id="decide-heading">Your decision</h2><p>Approving lets this exact {{ noun }} be signed. If you reject it, you’ll be asked why.</p></div>
+<div><h2 id="decide-heading">Your decision</h2><p>Approving lets this exact {{ noun }} be signed. If you reject it, you’ll be asked why.</p>{% if let Some(part) = part %}<p data-part><strong>You’re looking at {{ part }}.</strong> Read the rest, or download the original, before you decide.</p>{% endif %}</div>
 <div class="actions"><form method="post" action="/orgs/{{ shell.org }}/requests/{{ id }}/decisions"><input type="hidden" name="csrf" value="{{ shell.csrf }}"><button data-slot="button" data-variant="solid" name="decision" value="approve" type="submit">Approve this {{ noun }}</button></form><button data-slot="button" data-variant="destructive" type="button" popovertarget="reject">Reject this {{ noun }}</button></div>
 </section>
 <div class="dialog" id="reject" popover role="dialog" aria-labelledby="reject-heading">

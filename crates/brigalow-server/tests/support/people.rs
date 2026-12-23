@@ -27,6 +27,7 @@ async fn at_id_05_names_are_display_only_and_sign_in_is_reachable() {
     let serve = |authorities| {
         application(AppState {
             intake: None,
+            portal: Default::default(),
             workers: Default::default(),
             rate_limit: Default::default(),
             gates: Default::default(),
@@ -153,15 +154,15 @@ async fn at_id_05_names_are_display_only_and_sign_in_is_reachable() {
         .await
         .unwrap();
     assert!(!known[&sam_actor].shared);
-    // A provider that sends no name still works, and nothing is stored.
+    // A provider that sends no name still works. They're listed by ID, so they can be managed.
     let (_, quiet) = sign_in(json!({"oid":"quiet"})).await;
-    assert!(f
+    let known = f
         .store
         .tenant(org)
-        .people(&[quiet])
+        .people(std::slice::from_ref(&quiet))
         .await
-        .unwrap()
-        .is_empty());
+        .unwrap();
+    assert_eq!(known[&quiet].name, "quiet");
 
     // The plain address offers sign-in, and takes signed-in people straight in.
     let login = format!("href=\"/auth/{org}/entra/login\"");

@@ -3,17 +3,22 @@
 use crate::{
     approvals::{Entry, Pending, QueueTemplate, RequestTemplate, Settled},
     intake::{filter, view, ListTemplate, PageTemplate, Row, Show, Summary},
+    log::{self, Group, LogTemplate, Siem},
     outcome::{self, When},
     people::People,
+    portal::Support,
+    users::{self, ListTemplate as UsersTemplate},
     web::{CompleteTemplate, ErrorTemplate, HomeTemplate, ProjectTemplate, Shell, SignInTemplate},
 };
 use askama::Template;
 use brigalow_core::{
     approvals::{Approval, Decision, Rule},
+    audit::{Entry as AuditEntry, Event, GENESIS},
     intake::{Antivirus, Detonation, Finding, Intake, Report, Route, Severity, State, Verdict},
     rbac::{Principal, Role},
 };
 use brigalow_store::{
+    access::{Access, User},
     approvals::{Decided, Progress},
     intake::Listed,
 };
@@ -36,6 +41,17 @@ fn shell(at: &'static str) -> Shell {
         scripts: true,
         can_upload: true,
         to_review: 1,
+        can_manage_users: false,
+        to_admit: 0,
+        can_audit: false,
+        failing_feeds: vec![],
+        support: Some(std::sync::Arc::new(Support {
+            name: "IT Service Desk".into(),
+            email: None,
+            phone: Some("02 5550 1234".into()),
+            url: Some("https://help.example.gov.au".into()),
+        })),
+        logo: false,
         csrf: "token".into(),
     }
 }
@@ -45,6 +61,154 @@ fn developer(at: &'static str) -> Shell {
         role: "Submitter".into(),
         to_review: 0,
         ..shell(at)
+    }
+}
+/// Priya runs the site.
+fn administrator(at: &'static str) -> Shell {
+    Shell {
+        name: Some("Priya Shah".into()),
+        role: "Administrator".into(),
+        to_review: 0,
+        can_upload: false,
+        can_manage_users: true,
+        to_admit: 1,
+        can_audit: true,
+        ..shell(at)
+    }
+}
+fn user(name: &str, groups: &[Role], given: &[Role], blocked: bool) -> User {
+    let login = name.to_lowercase().replace(' ', ".");
+    User {
+        actor: login.clone(),
+        name: name.into(),
+        login: Some(format!("{login}@example.gov.au")),
+        seen_at: NOW - 5400,
+        group_roles: groups.to_vec(),
+        access: Access {
+            roles: given.to_vec(),
+            file_types: None,
+            blocked,
+        },
+        changed_by: (!given.is_empty() || blocked).then(|| "priya".into()),
+        changed_at: (!given.is_empty() || blocked).then_some(NOW - 86400),
+    }
+}
+fn audit() -> LogTemplate {
+    let entries = [
+        (
+            "system",
+            "script.scanned",
+            serde_json::json!({"outcome":"submitted","route":"review"}),
+        ),
+        (
+            "sam",
+            "script.uploaded",
+            serde_json::json!({"name":"Restart-PrintSpooler.ps1","reference":"CHG0031337"}),
+        ),
+        (
+            "alex",
+            "approval.decided",
+            serde_json::json!({"decision":"deny","reason":REASON}),
+        ),
+        (
+            "priya",
+            "access.changed",
+            serde_json::json!({"roles":["submitter"],"file_types":["psm1","psd1"],"blocked":false,"was":{"roles":["auditor"],"file_types":null,"blocked":false}}),
+        ),
+        (
+            "kim",
+            "access.refused",
+            serde_json::json!({"reason":"no_role"}),
+        ),
+        (
+            "sam",
+            "credential.issued",
+            serde_json::json!({"kind":"session"}),
+        ),
+    ];
+    let script = Uuid::from_u128(11);
+    let files = [(script, ("Restart-PrintSpooler.ps1".to_string(), true))].into();
+    let lines = entries
+        .into_iter()
+        .enumerate()
+        .map(|(i, (actor, action, details))| {
+            let event = Event {
+                org_id: Uuid::from_u128(1),
+                at: (NOW - 300 * i as i64) * 1000,
+                actor: actor.into(),
+                action: action.into(),
+                subject: match action {
+                    "access.changed" => "sam".into(),
+                    "script.scanned" | "script.uploaded" | "approval.decided" => script.to_string(),
+                    _ => String::new(),
+                },
+                details,
+            };
+            let entry = AuditEntry::new(812 - i as u64, GENESIS.to_string(), event).unwrap();
+            log::line(&entry, Uuid::from_u128(1), &people("priya"), &files)
+        })
+        .collect();
+    let siem = |name: &str, kind, behind, confirms, failing: Option<&str>| Siem {
+        name: name.into(),
+        kind,
+        behind,
+        // Nothing has been sent since it stopped getting through.
+        sent: Some(When(NOW - if failing.is_some() { 1260 } else { 5 })),
+        confirms,
+        failing: failing.map(|p| (When(NOW - 1200), p.into())),
+    };
+    LogTemplate {
+        shell: Shell {
+            failing_feeds: vec!["Backup".into()],
+            ..administrator("log")
+        },
+        from: String::new(),
+        to: String::new(),
+        carry: "q=".into(),
+        period: String::new(),
+        search: String::new(),
+        show: "all",
+        groups: vec![
+            Group {
+                name: "all",
+                label: "Everything",
+                current: true,
+            },
+            Group {
+                name: "scripts",
+                label: "Scripts",
+                current: false,
+            },
+            Group {
+                name: "decisions",
+                label: "Decisions",
+                current: false,
+            },
+            Group {
+                name: "access",
+                label: "Sign-ins and access",
+                current: false,
+            },
+            Group {
+                name: "settings",
+                label: "Keys and settings",
+                current: false,
+            },
+        ],
+        lines,
+        older: Some(763),
+        first_page: true,
+        siems: vec![
+            siem("Security operations", "Microsoft Sentinel", 0, true, None),
+            siem("Data centre", "Syslog", 0, false, None),
+            siem(
+                "Backup",
+                "Splunk",
+                37,
+                true,
+                Some("It refused Brigalow\u{2019}s credentials."),
+            ),
+        ],
     }
 }
 fn person(actor: &str) -> Principal {
@@ -139,10 +303,25 @@ fn sample(kind: Sample) -> (Listed, String) {
     };
     let (name, who, source, reasons): (_, _, &[&str], _) = match kind {
         Checking => ("Get-Licence-Report.ps1", "alex", &largest, vec![]),
-        Waiting => ("Restart-PrintSpooler.ps1", "sam", &restart, unknown("Restart-Service", 3)),
-        Rejected => ("Remove-OldProfiles.ps1", "sam", &profiles, unknown("Remove-CimInstance", 5)),
+        Waiting => (
+            "Restart-PrintSpooler.ps1",
+            "sam",
+            &restart,
+            unknown("Restart-Service", 3),
+        ),
+        Rejected => (
+            "Remove-OldProfiles.ps1",
+            "sam",
+            &profiles,
+            unknown("Remove-CimInstance", 5),
+        ),
         Signed => ("Get-LargeFiles.ps1", "sam", &largest, vec![]),
-        Approved => ("Restart-IIS.ps1", "sam", &restart, unknown("Restart-Service", 3)),
+        Approved => (
+            "Restart-IIS.ps1",
+            "sam",
+            &restart,
+            unknown("Restart-Service", 3),
+        ),
         Blocked => (
             "Get-Update.ps1",
             "sam",
@@ -151,16 +330,31 @@ fn sample(kind: Sample) -> (Listed, String) {
                 finding(
                     Severity::High,
                     "download-and-run",
-                    "Downloads code and runs it, so the signed script would not control what executes",
+                    "Downloads code and runs it, so nobody can check what will really run",
                     2,
                 ),
-                finding(Severity::Medium, "dynamic-code", "Runs text as code with Invoke-Expression", 2),
+                finding(
+                    Severity::Medium,
+                    "dynamic-code",
+                    "Runs text as code with Invoke-Expression",
+                    2,
+                ),
                 finding(Severity::Medium, "network", "Downloads from the network", 2),
             ],
         ),
         Failed => ("Get-DiskSpace.psm1", "alex", &largest, vec![]),
-        Expired => ("Set-Proxy.ps1", "sam", &restart, unknown("Set-ItemProperty", 3)),
-        Unexplained => ("Clear-Temp.ps1", "sam", &profiles, unknown("Remove-Item", 5)),
+        Expired => (
+            "Set-Proxy.ps1",
+            "sam",
+            &restart,
+            unknown("Set-ItemProperty", 3),
+        ),
+        Unexplained => (
+            "Clear-Temp.ps1",
+            "sam",
+            &profiles,
+            unknown("Remove-Item", 5),
+        ),
         Unsignable => ("Get-Uptime.ps1", "sam", &largest, vec![]),
     };
     let content = source.join("\n") + "\n";
@@ -245,6 +439,7 @@ fn sample(kind: Sample) -> (Listed, String) {
                 reasons,
             }),
             failure: (kind == Failed).then(|| "sandbox_start_timeout".into()),
+            reference: (kind == Waiting).then(|| "CHG0031337".into()),
         },
         created_at: at,
         checked_at: (kind != Checking).then_some(at + 120),
@@ -265,6 +460,7 @@ fn script(kind: Sample, viewer: &str) -> PageTemplate {
         NOW,
         &listed,
         content.as_bytes(),
+        1,
         &people(viewer),
     )
 }
@@ -291,6 +487,8 @@ fn list(viewer: &str, show: Show, rows: Vec<Row>) -> ListTemplate {
         projects: vec![(Uuid::from_u128(2), "Internal scripts".into())],
         show: filters.iter().find(|f| f.current).unwrap().name,
         filters,
+        search: String::new(),
+        only: None,
         busy,
         rows,
         errors: vec![],
@@ -541,6 +739,91 @@ fn pages() -> Vec<(&'static str, String)> {
                 .render(),
             ),
         ),
+        (
+            "script-long",
+            render({
+                let (listed, _) = sample(Sample::Waiting);
+                let long = format!("$x = '{}'\n", "A".repeat(9000)) + &"Get-Date\n".repeat(12_345);
+                view(shell("scripts"), &person("alex"), NOW, &listed, long.as_bytes(), 1, &people("alex")).render()
+            }),
+        ),
+        (
+            "users",
+            render(
+                UsersTemplate {
+                    shell: administrator("users"),
+                    search: String::new(),
+                    waiting: vec![users::row(&user("Kim Tran", &[], &[], false))],
+                    people: vec![
+                        users::row(&user("Alex Chen", &[Role::Approver, Role::Submitter], &[], false)),
+                        users::row(&user("Jo Nguyen", &[], &[Role::Approver], false)),
+                        users::row(&user("Lee Park", &[Role::Submitter], &[], true)),
+                        users::row(&user("Priya Shah", &[Role::OrgAdmin], &[], false)),
+                        users::row(&user("Sam Riley", &[], &[Role::Submitter], false)),
+                    ],
+                }
+                .render(),
+            ),
+        ),
+        (
+            "user",
+            render(
+                users::view(
+                    administrator("users"),
+                    &user("Jo Nguyen", &[Role::Submitter], &[Role::Approver], false),
+                    false,
+                    Some("you".into()),
+                )
+                .render(),
+            ),
+        ),
+        (
+            "user-blocked",
+            render({
+                let user = user("Lee Park", &[Role::Submitter], &[], true);
+                let mut page = users::view(administrator("users"), &user, false, Some("you".into()));
+                page.done = users::done("block", "Lee Park");
+                page
+            }
+            .render()),
+        ),
+        (
+            "overview-administrator",
+            render(
+                HomeTemplate {
+                    shell: Shell {
+                        failing_feeds: vec!["Backup".into()],
+                        ..administrator("overview")
+                    },
+                    is_approver: false,
+                    ..overview("alex")
+                }
+                .render(),
+            ),
+        ),
+        (
+            "scripts-limited",
+            render(
+                ListTemplate {
+                    only: Some(vec!["psm1".into(), "psd1".into()]),
+                    ..list("sam", Show::All, rows("sam"))
+                }
+                .render(),
+            ),
+        ),
+        (
+            "user-yourself",
+            render(
+                users::view(
+                    administrator("users"),
+                    &user("Priya Shah", &[Role::OrgAdmin], &[], false),
+                    true,
+                    None,
+                )
+                .render(),
+            ),
+        ),
+        ("audit-log", render(audit().render())),
         ("request", render(request(false, false).render())),
         ("request-rejected", render(request(false, true).render())),
         ("request-script", render(request(true, false).render())),
@@ -565,7 +848,8 @@ fn pages() -> Vec<(&'static str, String)> {
             render(
                 ErrorTemplate {
                     heading: "Page not found",
-                    advice: "It may not exist, or your account may not be allowed to see it.",
+                    support: None,
+                    advice: "It may not exist, or your account may not be allowed to see it.".into(),
                     actions: vec![("/orgs/x".into(), "Back to Brigalow")],
                 }
                 .render(),
@@ -576,7 +860,8 @@ fn pages() -> Vec<(&'static str, String)> {
             render(
                 ErrorTemplate {
                     heading: "You\u{2019}re signed out",
-                    advice: "On a shared computer, sign out of your work account too.",
+                    support: None,
+                    advice: "On a shared computer, sign out of your work account too.".into(),
                     actions: vec![("/a".into(), "Sign in"), ("/b".into(), "Use a different account")],
                 }
                 .render(),
@@ -587,13 +872,78 @@ fn pages() -> Vec<(&'static str, String)> {
             render(
                 ErrorTemplate {
                     heading: "Sign-in didn\u{2019}t finish",
-                    advice: "Try again, or use a different account. If it still doesn\u{2019}t work, ask your administrator whether your account has access.",
+                    support: None,
+                    advice: "Try again, or use a different account. If it still doesn\u{2019}t work, ask your administrator whether your account has access.".into(),
                     actions: vec![("/a".into(), "Sign in again"), ("/b".into(), "Use a different account")],
                 }
                 .render(),
             ),
         ),
     ]
+}
+#[test]
+fn long_scripts_are_split_and_say_so() {
+    let (_, html) = pages()
+        .into_iter()
+        .find(|(n, _)| *n == "script-long")
+        .unwrap();
+    assert!(html.contains("You\u{2019}re looking at lines 1\u{2013}5000 of 12346."));
+    assert!(
+        html.contains("4007 more characters on this line")
+            && html.matches(">Lines 10001\u{2013}12346</a>").count() == 2
+    );
+    assert!(html.contains("id=\"L5000\"") && !html.contains("id=\"L5001\""));
+    // A finding on a later page links to that page, and one on this page stays on it.
+    assert_eq!(crate::intake::line_link(5001, 1), "?page=2#L5001");
+    assert_eq!(crate::intake::line_link(5000, 1), "#L5000");
+}
+/// Administrators see what they can change, and why they can't change the rest.
+#[test]
+fn users_page_explains_its_limits() {
+    let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+    let user = page("user");
+    let role = |value: &str| {
+        let (_, rest) = user.split_once(&format!("value=\"{value}\"")).unwrap();
+        rest.split_once('>').unwrap().0.to_string()
+    };
+    assert_eq!(role("submitter"), " checked disabled");
+    assert_eq!(role("approver"), " checked");
+    assert_eq!(role("auditor"), "");
+    assert_eq!(role("key_custodian"), " disabled");
+    let blocked = page("user-blocked");
+    assert!(
+        blocked.contains("<h2>Lee Park is blocked</h2>") && blocked.contains(">Unblock Lee Park<")
+    );
+    let limited = page("scripts-limited");
+    assert!(
+        limited.contains("accept=\".psm1,.psd1\"")
+            && limited.contains("You can upload .psm1 and .psd1 files.")
+    );
+    let overview = page("overview-administrator");
+    assert!(
+        overview.contains("1 person is waiting for access")
+            && overview.contains("Backup isn\u{2019}t getting audit entries")
+    );
+    let own = page("user-yourself");
+    assert!(
+        own.contains("change your own access")
+            && !own.contains("Save access")
+            && !own.contains(">Block<")
+    );
+    let audit = page("audit-log");
+    for text in [
+        "Rejected a request",
+        "Ticket CHG0031337",
+        "Added Submitter. Removed Auditor. Can upload only Modules (.psm1), Module manifests (.psd1).",
+        "Reason: \u{201c}This removes",
+        "Syslog doesn\u{2019}t confirm delivery.",
+        "Nothing is lost.",
+        "Changed access for Sam Riley",
+        "Signed in but has no access yet",
+        "37 waiting to be sent",
+    ] {
+        assert!(audit.contains(text), "{text}");
+    }
 }
 /// Someone whose script wasn't signed must be able to tell why, who decided, when, and what to do.
 #[test]

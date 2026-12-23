@@ -246,6 +246,11 @@ pub async fn page(
             .as_ref()
             .is_some_and(|a| a.may_decide(&session.principal, crate::auth::now()));
     let approval_summary = match &request.approval {
+        Some(a) if a.rule.any_reviewer() => format!(
+            "Needs {} approval{} from anyone with the Approver role. One rejection stops it.",
+            a.rule.required,
+            if a.rule.required == 1 { "" } else { "s" },
+        ),
         Some(a) => format!(
             "Needs {} of {} named reviewers. One rejection stops it.",
             a.rule.required,
@@ -430,7 +435,7 @@ pub(crate) fn why_not(approval: &Approval, p: &Principal, people: &People) -> Op
     };
     let others = approval.remaining().filter(|a| **a != p.actor);
     Some(match people.any_of(others) {
-        Some(names) => format!("{reason} {names} can."),
+        Some(names) => format!("{reason} {} can.", crate::people::starting(&names)),
         None => format!(
             "{reason} Nobody else is set up to approve it, so ask your administrator to add a reviewer."
         ),
@@ -540,7 +545,8 @@ pub async fn form(
         let back = crate::intake::page_for(&state, &session.principal, id).await;
         let page = web::ErrorTemplate {
             heading: "Your reason is missing or too long",
-            advice: "Nothing was decided. Go back and say why you\u{2019}re rejecting it, in up to 1,000 characters.",
+            support: None,
+            advice: "Nothing was decided. Go back and say why you\u{2019}re rejecting it, in up to 1,000 characters.".into(),
             actions: vec![(back, "Go back")],
         }
         .render()

@@ -366,6 +366,7 @@ dependencies = [
  "thiserror",
  "time",
  "tokio",
+ "tokio-rustls",
  "toml",
  "tower",
  "tracing",

@@ -89,6 +89,16 @@ async fn run() -> Result<(), &'static str> {
         .map_err(|_| "invalid TSA configuration")?;
     let gates = brigalow_server::gates::Gates::new(&config.gates)?;
     let notifications = brigalow_server::notifications::Notifications::new(&config.notifications)?;
+    let portal_config = config.clone();
+    let portal = tokio::task::spawn_blocking(move || {
+        brigalow_server::portal::Portal::new(
+            portal_config.support.clone(),
+            portal_config.logo_file.as_deref(),
+            &portal_config.siem,
+        )
+    })
+    .await
+    .map_err(|_| "site settings startup failed")??;
     let intake_config = config.clone();
     let intake = tokio::task::spawn_blocking(move || intake_config.script_intake())
         .await
@@ -122,7 +132,14 @@ async fn run() -> Result<(), &'static str> {
         notifications,
         gates,
         intake,
+        portal,
     };
+    let feeds: Vec<_> = app
+        .portal
+        .feeds
+        .iter()
+        .map(|feed| tokio::spawn(brigalow_server::feeds::run(store.clone(), feed.clone())))
+        .collect();
     let maintenance_task = identity.as_ref().map(|identity| {
         let mut orgs: Vec<_> = identity
             .config
@@ -169,6 +186,10 @@ async fn run() -> Result<(), &'static str> {
     if let Some(task) = maintenance_task {
         task.abort();
         let _ = task.await;
+    }
+    for feed in feeds {
+        feed.abort();
+        let _ = feed.await;
     }
     workers.drain().await;
     store.close().await;

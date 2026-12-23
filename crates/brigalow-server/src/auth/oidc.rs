@@ -180,17 +180,15 @@ impl Identity {
         h: &HumanConfig,
         claims: &serde_json::Value,
     ) -> Result<SignedIn, AuthError> {
-        let groups = claims["groups"].as_array().ok_or(AuthError)?;
+        // No groups, or too many for the provider to list, means no roles from them. The caller
+        // decides whether the person has any other way in.
         let mut roles = Vec::new();
-        for group in groups {
+        for group in claims["groups"].as_array().into_iter().flatten() {
             if let Some(role) = group.as_str().and_then(|g| h.group_roles.get(g)) {
                 if !roles.contains(role) {
                     roles.push(*role);
                 }
             }
-        }
-        if roles.is_empty() {
-            return Err(AuthError);
         }
         let text = |name: &str, max| {
             claims[name]
