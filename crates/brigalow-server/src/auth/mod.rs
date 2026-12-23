@@ -14,14 +14,37 @@ use std::{
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
+pub fn default_scope() -> String {
+    "openid groups".into()
+}
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HumanConfig {
     pub client_id: String,
+    /// Microsoft Entra ID rejects a `groups` scope: use `openid` and enable its groups claim.
+    #[serde(default = "default_scope")]
+    pub scope: String,
     pub authorization_url: String,
     pub token_url: String,
     #[serde(default)]
     pub group_roles: BTreeMap<String, Role>,
+    /// The claim that identifies a person. Entra's `sub` can differ between applications, so
+    /// `oid` (which needs the `profile` scope) is required before command-line sign-in.
+    #[serde(default = "default_subject_claim")]
+    pub subject_claim: String,
+    /// None unless the operator lets people sign in with another tool's access token.
+    #[serde(default)]
+    pub cli: Option<CliConfig>,
+}
+pub fn default_subject_claim() -> String {
+    "sub".into()
+}
+/// Command-line sign-in: which clients may ask, and the permission their token must carry.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CliConfig {
+    pub scope: String,
+    pub clients: Vec<String>,
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -108,7 +131,32 @@ impl Identity {
                 return Err(AuthError);
             }
             if let Some(h) = &a.human {
-                if !valid(&h.authorization_url) || !valid(&h.token_url) || h.client_id.is_empty() {
+                if !valid(&h.authorization_url)
+                    || !valid(&h.token_url)
+                    || h.client_id.is_empty()
+                    || !h.scope.split(' ').any(|s| s == "openid")
+                    || !["sub", "oid"].contains(&h.subject_claim.as_str())
+                {
+                    return Err(AuthError);
+                }
+                if h.cli.as_ref().is_some_and(|c| {
+                    h.subject_claim != "oid"
+                        || c.scope.is_empty()
+                        || c.scope.contains(' ')
+                        || c.clients.is_empty()
+                        || c.clients.iter().any(String::is_empty)
+                }) {
+                    return Err(AuthError);
+                }
+                // One person must be one actor however they sign in, or they could submit as
+                // one identity and approve as the other.
+                if config.authorities.iter().any(|b| {
+                    b.org_id == a.org_id
+                        && b.issuer == a.issuer
+                        && b.human
+                            .as_ref()
+                            .is_some_and(|other| other.subject_claim != h.subject_claim)
+                }) {
                     return Err(AuthError);
                 }
             }
@@ -270,16 +318,20 @@ impl Identity {
         claims: &serde_json::Value,
         roles: Vec<Role>,
         scope: Option<Scope>,
-        human: bool,
+        human: Option<&HumanConfig>,
     ) -> Result<Principal, AuthError> {
-        let sub = claims["sub"].as_str().ok_or(AuthError)?;
+        let subject = human.map_or("sub", |h| h.subject_claim.as_str());
+        let sub = claims[subject]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or(AuthError)?;
         Ok(Principal {
             org_id: a.org_id,
             credential_owner: None,
             actor: serde_json::to_string(&(&a.issuer, sub)).map_err(|_| AuthError)?,
             roles,
             scope,
-            human,
+            human: human.is_some(),
             claims: [
                 "iss",
                 "sub",

@@ -63,10 +63,10 @@ async fn run() -> Result<(), &'static str> {
                     {
                         return Err("invalid trust anchor configuration");
                     }
-                    let der = std::fs::read(&path.file).map_err(|_| "cannot read trust anchor")?;
-                    if der.len() > 65536 {
-                        return Err("trust anchor too large");
-                    }
+                    let bytes =
+                        std::fs::read(&path.file).map_err(|_| "cannot read trust anchor")?;
+                    let der = brigalow_server::config::certificate_der(bytes)
+                        .map_err(|_| "invalid trust anchor")?;
                     Ok(brigalow_server::keys::Anchor {
                         name: path.name.clone(),
                         tier: path.tier,
@@ -89,6 +89,14 @@ async fn run() -> Result<(), &'static str> {
         .map_err(|_| "invalid TSA configuration")?;
     let gates = brigalow_server::gates::Gates::new(&config.gates)?;
     let notifications = brigalow_server::notifications::Notifications::new(&config.notifications)?;
+    let intake_config = config.clone();
+    let intake = tokio::task::spawn_blocking(move || intake_config.script_intake())
+        .await
+        .map_err(|_| "script intake startup failed")?
+        .map_err(|e| {
+            tracing::error!(error=%e, "script intake configuration rejected");
+            "script intake startup failed"
+        })?;
     let store = Store::connect(config.database_options()).await.map_err(|_| {
         tracing::error!(?config, "database startup failed; check availability, TLS, migrations and restricted runtime role");
         "database startup failed"
@@ -113,6 +121,7 @@ async fn run() -> Result<(), &'static str> {
         tsa,
         notifications,
         gates,
+        intake,
     };
     let maintenance_task = identity.as_ref().map(|identity| {
         let mut orgs: Vec<_> = identity
@@ -142,6 +151,9 @@ async fn run() -> Result<(), &'static str> {
                     }
                     if tenant.prune_rate_limits().await.is_err() {
                         tracing::warn!("rate limit cleanup failed");
+                    }
+                    if tenant.expire_intakes().await.is_err() {
+                        tracing::warn!("script intake maintenance failed");
                     }
                     if tenant.expire_requests().await.is_err() {
                         tracing::warn!("approval expiry maintenance failed");

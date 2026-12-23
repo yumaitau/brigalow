@@ -75,8 +75,74 @@ pub const TENANT_MUTATIONS: [(&str, &str); 3] = [
     ("DELETE", "/v1/orgs/{org}/tokens/{id}"),
 ];
 
+#[derive(Template)]
+#[template(path = "error.html")]
+struct ErrorTemplate {
+    heading: &'static str,
+    advice: &'static str,
+    back: Option<String>,
+}
+/// People get a page they can act on. API clients keep the JSON body and the same status.
+fn error_page(status: StatusCode, path: &str) -> Option<Response> {
+    let org = path.strip_prefix("/orgs/")?.split('/').next()?;
+    let (heading, advice) = match status {
+        StatusCode::UNAUTHORIZED => (
+            "You\u{2019}ve been signed out",
+            "Sign in again using the link your administrator gave you.",
+        ),
+        StatusCode::FORBIDDEN => (
+            "You can\u{2019}t do that",
+            "Your account doesn\u{2019}t have permission. Ask your administrator if you think it should.",
+        ),
+        StatusCode::NOT_FOUND => (
+            "Page not found",
+            "It may not exist, or your account may not be allowed to see it.",
+        ),
+        StatusCode::CONFLICT if path.ends_with("/download") => (
+            "There\u{2019}s no signed copy to download",
+            "The script isn\u{2019}t signed, or its signing key has been turned off. Ask your administrator.",
+        ),
+        StatusCode::PAYLOAD_TOO_LARGE => (
+            "That upload is too big",
+            "Each script can be up to 1 MB. Upload fewer or smaller files.",
+        ),
+        StatusCode::TOO_MANY_REQUESTS => ("Too many requests", "Wait a minute, then try again."),
+        s if s.is_client_error() => (
+            "That didn\u{2019}t work",
+            "Go back, refresh the page and try again.",
+        ),
+        s if s.is_server_error() => (
+            "Something went wrong",
+            "Try again shortly. Tell your administrator if it keeps happening.",
+        ),
+        _ => return None,
+    };
+    let view = ErrorTemplate {
+        heading,
+        advice,
+        back: (status != StatusCode::UNAUTHORIZED && org.parse::<Uuid>().is_ok())
+            .then(|| format!("/orgs/{org}")),
+    };
+    Some((status, Html(view.render().ok()?)).into_response())
+}
 pub async fn security(request: Request, next: Next) -> Response {
+    let page = request
+        .headers()
+        .get(header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("text/html"))
+        .then(|| request.uri().path().to_owned());
     let mut response = next.run(request).await;
+    let html = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .is_some_and(|v| v.as_bytes().starts_with(b"text/html"));
+    if let Some(replacement) = page
+        .filter(|_| !html)
+        .and_then(|path| error_page(response.status(), &path))
+    {
+        response = replacement;
+    }
     let h = response.headers_mut();
     h.insert("content-security-policy","default-src 'none'; connect-src 'self'; style-src 'self'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'".parse().unwrap());
     h.insert("x-content-type-options", "nosniff".parse().unwrap());
@@ -421,6 +487,55 @@ pub async fn callback(
         .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?,
     ))
 }
+/// Returns the session cookie and its CSRF value.
+async fn start_session(
+    state: &AppState,
+    org: Uuid,
+    principal: &Principal,
+    expires: i64,
+) -> Result<(header::HeaderValue, String)> {
+    let token = auth::random_secret();
+    let csrf = auth::random_secret();
+    state
+        .store
+        .tenant(org)
+        .issue_credential(
+            &auth::hash(&token),
+            principal,
+            Some(&csrf),
+            expires,
+            &principal.actor,
+        )
+        .await?;
+    let cookie = format!(
+        "__Host-brigalow={org}.{token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age={}",
+        (expires - auth::now()).max(0)
+    )
+    .parse()
+    .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
+    Ok((cookie, csrf))
+}
+/// Command-line sign-in. The token travels in a header no web page can set across origins, and
+/// the result is an ordinary session: same roles, lifetime, Origin and CSRF rules.
+pub async fn cli(
+    State(state): State<AppState>,
+    Path((org, provider)): Path<(Uuid, String)>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let token = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .ok_or(WebError(StatusCode::UNAUTHORIZED))?;
+    let (principal, expires) = identity(&state)?.cli(org, &provider, token).await?;
+    let (cookie, csrf) = start_session(&state, org, &principal, expires).await?;
+    let mut response = Json(serde_json::json!({
+        "csrf": csrf, "expires_at": expires, "actor": principal.actor, "roles": principal.roles
+    }))
+    .into_response();
+    response.headers_mut().append(header::SET_COOKIE, cookie);
+    Ok(response)
+}
 pub async fn complete(
     State(state): State<AppState>,
     Path((org, provider)): Path<(Uuid, String)>,
@@ -433,29 +548,9 @@ pub async fn complete(
     let (principal, expires) = identity(&state)?
         .complete(org, &provider, &query.state, &query.code, &browser)
         .await?;
-    let token = auth::random_secret();
-    let csrf = auth::random_secret();
-    state
-        .store
-        .tenant(org)
-        .issue_credential(
-            &auth::hash(&token),
-            &principal,
-            Some(&csrf),
-            expires,
-            &principal.actor,
-        )
-        .await?;
+    let (cookie, _) = start_session(&state, org, &principal, expires).await?;
     let mut response = Redirect::to(&format!("/orgs/{org}")).into_response();
-    response.headers_mut().append(
-        header::SET_COOKIE,
-        format!(
-            "__Host-brigalow={org}.{token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age={}",
-            (expires - auth::now()).max(0)
-        )
-        .parse()
-        .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?,
-    );
+    response.headers_mut().append(header::SET_COOKIE, cookie);
     response.headers_mut().append(
         header::SET_COOKIE,
         "__Host-brigalow-login=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0"
@@ -471,6 +566,7 @@ struct HomeTemplate<'a> {
     org: Uuid,
     csrf: &'a str,
     lab: bool,
+    scripts: bool,
     can_manage: bool,
 }
 pub async fn home(
@@ -488,6 +584,7 @@ pub async fn home(
             org,
             csrf: credential.csrf.as_deref().unwrap_or(""),
             lab: state.mode == crate::config::Mode::Lab,
+            scripts: crate::intake::enabled(&state, org),
             can_manage: credential.principal.allows(Action::ManageProject),
         }
         .render()
@@ -555,6 +652,7 @@ struct ProjectTemplate<'a> {
     org: Uuid,
     name: &'a str,
     lab: bool,
+    scripts: bool,
 }
 pub async fn project_page(
     State(state): State<AppState>,
@@ -576,6 +674,7 @@ pub async fn project_page(
             org,
             name: &name,
             lab: state.mode == crate::config::Mode::Lab,
+            scripts: crate::intake::enabled(&state, org),
         }
         .render()
         .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?,

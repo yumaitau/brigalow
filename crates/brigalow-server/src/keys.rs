@@ -13,7 +13,7 @@ use brigalow_core::{
     rbac::Action,
     Purpose, TrustTier,
 };
-use brigalow_crypto::{certificates, KeyBackend};
+use brigalow_crypto::{artifact_signing, certificates, KeyBackend};
 use serde::Deserialize;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -68,6 +68,42 @@ fn service(state: &AppState) -> Result<&KeyService> {
 fn crypto(_: brigalow_crypto::Error) -> WebError {
     WebError(StatusCode::UNPROCESSABLE_ENTITY)
 }
+async fn current_chain(
+    service: &KeyService,
+    key: &brigalow_core::keys::Key,
+) -> Result<Vec<Vec<u8>>> {
+    let (backend, key) = (service.backend.clone(), key.clone());
+    tokio::task::spawn_blocking(move || artifact_signing::current_chain(backend.as_ref(), &key))
+        .await
+        .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?
+        .map_err(crypto)
+}
+/// A replaced certificate must chain to the same anchor and carry the same profile identity that
+/// a custodian accepted. Anything else is a different signer.
+pub(crate) fn verify_managed(
+    service: &KeyService,
+    record: &KeyRecord,
+    chain: &[Vec<u8>],
+) -> brigalow_crypto::Result<()> {
+    let anchor = service
+        .anchors
+        .iter()
+        .find(|a| Some(&a.name) == record.anchor.as_ref())
+        .ok_or(brigalow_crypto::Error::Certificate)?;
+    let trust = certificates::validate_chain(
+        &artifact_signing::leaf_public_key(chain)?,
+        chain,
+        std::slice::from_ref(&anchor.der),
+        crate::auth::now() as u64,
+    )?;
+    if trust != TrustTier::Private
+        || record.profile_ekus.is_empty()
+        || artifact_signing::profile_ekus(chain)? != record.profile_ekus
+    {
+        return Err(brigalow_crypto::Error::Certificate);
+    }
+    Ok(())
+}
 pub async fn generate(
     State(state): State<AppState>,
     Path((org, project)): Path<(Uuid, Uuid)>,
@@ -101,7 +137,13 @@ pub async fn generate(
         } else {
             backend.generate(input.algorithm, input.purpose)?
         };
-        match backend.public_key(&key) {
+        let public = if backend.managed(&key) {
+            artifact_signing::current_chain(backend.as_ref(), &key)
+                .and_then(|chain| artifact_signing::leaf_public_key(&chain))
+        } else {
+            backend.public_key(&key)
+        };
+        match public {
             Ok(public) => Ok((key, public)),
             Err(e) => {
                 if !remote {
@@ -134,6 +176,7 @@ pub async fn generate(
         public_key,
         anchor: None,
         chain: vec![],
+        profile_ekus: vec![],
         revision: 0,
     };
     if let Err(e) = tenant.insert_key(&p.actor, &record, remote).await {
@@ -198,7 +241,19 @@ pub async fn mutate(
             if !matches!(record.state, KeyState::Generated | KeyState::Certified) {
                 return Err(WebError(StatusCode::CONFLICT));
             }
-            let chain = input.chain.ok_or(WebError(StatusCode::BAD_REQUEST))?;
+            let managed = service.backend.managed(&record.key);
+            let chain = if managed {
+                // The service supplies its own certificate; an uploaded one would be ignored.
+                if input.chain.is_some() {
+                    return Err(WebError(StatusCode::BAD_REQUEST));
+                }
+                let chain = current_chain(service, &record.key).await?;
+                record.public_key = artifact_signing::leaf_public_key(&chain).map_err(crypto)?;
+                record.profile_ekus = artifact_signing::profile_ekus(&chain).map_err(crypto)?;
+                chain
+            } else {
+                input.chain.ok_or(WebError(StatusCode::BAD_REQUEST))?
+            };
             let at = crate::auth::now() as u64;
             let all_roots: Vec<_> = service.anchors.iter().map(|a| a.der.clone()).collect();
             let mut trust =
@@ -221,6 +276,10 @@ pub async fn mutate(
                     }
                 }
             }
+            // Later certificates are accepted only under this anchor, so there must be one.
+            if managed && record.anchor.is_none() {
+                return Err(WebError(StatusCode::UNPROCESSABLE_ENTITY));
+            }
             record.trust = if service.backend.is_lab() {
                 TrustTier::Lab
             } else {
@@ -235,14 +294,20 @@ pub async fn mutate(
                 return Err(WebError(StatusCode::CONFLICT));
             }
             // Resolve the persistent backend object before granting signing authority.
-            let backend = service.backend.clone();
-            let key = record.key.clone();
-            let public = tokio::task::spawn_blocking(move || backend.public_key(&key))
-                .await
-                .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?
-                .map_err(crypto)?;
-            if public != record.public_key {
-                return Err(WebError(StatusCode::CONFLICT));
+            if service.backend.managed(&record.key) {
+                let chain = current_chain(service, &record.key).await?;
+                verify_managed(service, &record, &chain)
+                    .map_err(|_| WebError(StatusCode::CONFLICT))?;
+            } else {
+                let backend = service.backend.clone();
+                let key = record.key.clone();
+                let public = tokio::task::spawn_blocking(move || backend.public_key(&key))
+                    .await
+                    .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?
+                    .map_err(crypto)?;
+                if public != record.public_key {
+                    return Err(WebError(StatusCode::CONFLICT));
+                }
             }
             "key.activated"
         }

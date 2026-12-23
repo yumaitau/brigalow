@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block head %}<meta name="htmx-config" content='{"includeIndicatorCSS":false}'><script src="/static/htmx.js" defer></script>{% endblock %}
+{% block title %}{% if !errors.is_empty() %}Error: {% endif %}Scripts · Brigalow{% endblock %}
+{% block nav %}{% let current = "scripts" %}{% include "_nav.html" %}{% endblock %}
+{% block banner %}{% include "_lab.html" %}{% endblock %}
+{% block content %}
+<header class="page-header"><h1>Scripts</h1><p class="muted">Upload a PowerShell script to have it checked, run in a sealed sandbox, and signed if the checks find nothing risky.</p></header>
+{% if !errors.is_empty() %}<section class="panel notice" data-tone="bad" tabindex="-1" autofocus aria-labelledby="errors-heading"><h2 id="errors-heading">{% if accepted == 0 %}No scripts were uploaded{% else if accepted == 1 %}1 script is being checked. These files weren’t accepted{% else %}{{ accepted }} scripts are being checked. These files weren’t accepted{% endif %}</h2><ul class="rows">{% for (name, message) in errors %}<li><span class="row-title">{{ name }}</span><span>{{ message }}</span></li>{% endfor %}</ul></section>{% endif %}
+{% if can_upload %}
+<section class="panel" aria-labelledby="upload-heading">
+<h2 id="upload-heading">Check and sign scripts</h2>
+<form method="post" action="/orgs/{{ org }}/scripts" enctype="multipart/form-data" class="stack"><input type="hidden" name="csrf" value="{{ csrf }}">
+{% if projects.len() == 1 %}<input type="hidden" name="project" value="{{ projects[0].0 }}">{% else %}<div data-slot="field"><label data-slot="field-label" for="project">Project</label><select data-slot="input" id="project" name="project" required>{% for (id, name) in projects %}<option value="{{ id }}">{{ name }}</option>{% endfor %}</select></div>{% endif %}
+<div data-slot="field"><label data-slot="field-label" for="file">PowerShell files</label><input class="file" id="file" name="file" type="file" multiple required accept=".ps1,.psm1,.psd1" {% if errors.is_empty() %}aria-describedby="file-hint"{% else %}aria-invalid="true" aria-describedby="file-hint errors-heading"{% endif %}><p data-slot="field-description" id="file-hint">Up to {{ max_files }} files, 1 MB each. Drag them onto the box or choose them.</p></div>
+<div class="actions"><button data-slot="button" data-variant="solid" type="submit">Check and sign</button></div>
+</form>
+</section>
+{% endif %}
+<section id="recent" class="stack" aria-labelledby="recent-heading"{% if busy %} hx-get="/orgs/{{ org }}/scripts" hx-trigger="every 10s" hx-select="#recent" hx-target="#recent" hx-swap="outerMorph" hx-status:4xx="swap:none" hx-status:5xx="swap:none"{% endif %}>
+<h2 id="recent-heading">{% if rows.len() == 100 %}Latest 100 uploads{% else if all %}All uploads{% else %}Your uploads{% endif %}</h2>
+{% if busy %}<p class="muted">Some scripts are still being checked. <a href="/orgs/{{ org }}/scripts">Refresh</a></p>{% endif %}
+{% if rows.is_empty() %}<p class="empty">No scripts yet.{% if can_upload %} Choose one above to get started.{% endif %}</p>{% else %}
+<ul class="rows">{% for row in rows %}<li><a class="row-link" href="/orgs/{{ org }}/scripts/{{ row.id }}"><span class="row-main"><span class="row-title">{{ row.name }}</span><span class="muted">{{ row.when }}{% if all %} · {{ row.who }}{% endif %}</span></span><span class="badge"{% if !row.status.tone.is_empty() %} data-tone="{{ row.status.tone }}"{% endif %}>{{ row.status.label }}</span></a></li>{% endfor %}</ul>
+{% endif %}
+</section>
+{% endblock %}

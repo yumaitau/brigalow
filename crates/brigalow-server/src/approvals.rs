@@ -174,6 +174,8 @@ struct RequestTemplate<'a> {
     org: Uuid,
     id: Uuid,
     lab: bool,
+    scripts: bool,
+    is_script: bool,
     artifact: &'a str,
     digest: String,
     status: &'a str,
@@ -236,6 +238,11 @@ pub async fn page(
         org,
         id,
         lab: state.mode == crate::config::Mode::Lab,
+        scripts: crate::intake::enabled(&state, org),
+        is_script: request
+            .policy
+            .as_ref()
+            .is_some_and(|p| p.purpose == brigalow_core::Purpose::Intake),
         artifact: &request.submission.artifact_name,
         digest: request
             .submission
@@ -319,6 +326,7 @@ pub async fn page(
 struct QueueTemplate {
     org: Uuid,
     lab: bool,
+    scripts: bool,
     requests: Vec<(Uuid, String)>,
 }
 pub async fn queue(
@@ -346,6 +354,7 @@ pub async fn queue(
         QueueTemplate {
             org,
             lab: state.mode == crate::config::Mode::Lab,
+            scripts: crate::intake::enabled(&state, org),
             requests,
         }
         .render()
@@ -366,8 +375,13 @@ pub async fn form(
     web::check_origin(&state, &headers)?;
     let session = web::session(&state, &headers, org).await?;
     web::csrf(&session, Some(&input.csrf))?;
-    let _response = decide_as(&state, &session.principal, id, input.decision).await?;
-    Ok(Redirect::to(&format!("/orgs/{org}/requests/{id}")).into_response())
+    let (_, Json(request)) = decide_as(&state, &session.principal, id, input.decision).await?;
+    let script = crate::intake::enabled(&state, org)
+        && request
+            .policy
+            .is_some_and(|p| p.purpose == brigalow_core::Purpose::Intake);
+    let page = if script { "scripts" } else { "requests" };
+    Ok(Redirect::to(&format!("/orgs/{org}/{page}/{id}")).into_response())
 }
 pub async fn htmx() -> impl IntoResponse {
     (

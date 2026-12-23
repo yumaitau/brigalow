@@ -67,11 +67,30 @@ fn at_key_01_production_software_refused_before_database_connection() {
 }
 
 #[test]
+fn artifact_signing_never_runs_without_the_hsm_backend() {
+    let text = "backend='software'\nmode='lab'\n[artifact_signing]\nurl='https://jpe.codesigning.azure.net/'\nclient_id='00000000-0000-0000-0000-000000000001'\nbindings=[]\n";
+    let load = |text: &str| {
+        brigalow_server::config::Config::from_sources(text, |key| {
+            Ok((key == "BRIGALOW_DB_PASSWORD").then(|| "unused".to_string()))
+        })
+    };
+    assert!(load(text).is_err());
+    assert!(load(&text.replace("software", "azure_key_vault")).is_ok());
+}
+
+#[test]
 fn at_ops_04_production_server_requires_backend_and_identity() {
     for (backend, expected) in [
-        ("disabled", "production server requires PKCS#11 backend"),
+        (
+            "disabled",
+            "production server requires a PKCS#11 or Azure Key Vault HSM backend",
+        ),
         (
             "pkcs11",
+            "production server requires identity configuration",
+        ),
+        (
+            "azure_key_vault",
             "production server requires identity configuration",
         ),
     ] {

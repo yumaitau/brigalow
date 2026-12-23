@@ -56,7 +56,7 @@ class Handler(BaseHTTPRequestHandler):
             if not pending or pending["expires"]<=time.time():return self.reply(400,{})
             challenge=b64(hashlib.sha256(q.get("code_verifier","").encode()).digest())
             if q.get("grant_type")!="authorization_code" or challenge!=pending["code_challenge"] or q.get("client_id")!=pending["client_id"] or q.get("redirect_uri")!=pending["redirect_uri"]:return self.reply(400,{})
-            claims={"iss":self.issuer(),"sub":"test-human","aud":pending["client_id"],"iat":int(time.time()),"exp":int(time.time())+300,"nonce":pending["nonce"],"groups":["admins"]}
+            claims={"iss":self.issuer(),"sub":"test-human","oid":"test-object","aud":pending["client_id"],"iat":int(time.time()),"exp":int(time.time())+300,"nonce":pending["nonce"],"groups":["admins"]}
             # Auth-code tests request deliberately invalid ID tokens using distinct client IDs.
             if pending["client_id"]=="wrong-audience":claims["aud"]="unrelated"
             if pending["client_id"]=="expired":claims["exp"]=int(time.time())-1

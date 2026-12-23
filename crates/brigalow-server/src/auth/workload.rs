@@ -39,7 +39,7 @@ impl Identity {
                 .claims
                 .iter()
                 .find(|(k, v)| !claim_matches(claims.get(*k), v))?;
-            let p = Self::principal(a, &claims, vec![], None, false).ok()?;
+            let p = Self::principal(a, &claims, vec![], None, None).ok()?;
             return Some((p.actor, name.clone()));
         }
         None
@@ -105,7 +105,7 @@ impl Identity {
                 project: rule.project,
                 policy: rule.policy,
             }),
-            false,
+            None,
         )
     }
 }

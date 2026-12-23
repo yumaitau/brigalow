@@ -1,0 +1,454 @@
+//! AT-SCR-02..05 against real Postgres, sessions and signing, with a scripted sandbox.
+use super::*;
+use axum::{routing::post, Json};
+use brigalow_core::keys::KeyRecord;
+use brigalow_server::{
+    intake::{Binding, Service},
+    scanner::{Scanner, Target},
+};
+use sha2::{Digest, Sha256};
+use std::time::Duration;
+
+/// Behaves according to markers in the uploaded script.
+async fn sandbox(headers: HeaderMap, Json(input): Json<Value>) -> (StatusCode, Json<Value>) {
+    use base64::Engine;
+    assert_eq!(headers["authorization"], "Bearer sandbox-token");
+    let content = base64::engine::general_purpose::STANDARD
+        .decode(input["content"].as_str().unwrap())
+        .unwrap();
+    let text = String::from_utf8_lossy(&content).to_string();
+    if text.contains("CRASH") {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({})));
+    }
+    let nonce = if text.contains("REPLAY") {
+        json!(Uuid::new_v4())
+    } else {
+        input["nonce"].clone()
+    };
+    let findings = if text.contains("RISKY") {
+        json!([{"rule":"can-change-things","severity":"medium","detail":"<img src=x> changes things","line":1}])
+    } else {
+        json!([])
+    };
+    (
+        StatusCode::OK,
+        Json(json!({
+            "version":1,"nonce":nonce,"sha256":format!("{:x}",Sha256::digest(&content)),
+            "antivirus":{"engine":"stub","completed":true,"infected":text.contains("VIRUS").then_some("Test.Virus")},
+            "findings":findings,
+            "detonation":{"completed":true,"timed_out":false,"exit_code":0,"events":[],"not_exercised":[]}
+        })),
+    )
+}
+async fn upload(
+    f: &Fixture,
+    who: &(String, String),
+    files: &[(&str, &[u8])],
+) -> (StatusCode, HeaderMap, String) {
+    upload_as(f, who, &who.1, "https://brigalow.test", files).await
+}
+async fn upload_as(
+    f: &Fixture,
+    who: &(String, String),
+    csrf: &str,
+    origin: &str,
+    files: &[(&str, &[u8])],
+) -> (StatusCode, HeaderMap, String) {
+    let mut body = vec![];
+    for (name, value) in [
+        ("csrf", csrf.to_string()),
+        ("project", f.objects[0][0].to_string()),
+    ] {
+        body.extend(
+            format!("--B\r\ncontent-disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n")
+                .bytes(),
+        );
+    }
+    for (name, content) in files {
+        body.extend(format!("--B\r\ncontent-disposition: form-data; name=\"file\"; filename=\"{name}\"\r\ncontent-type: text/plain\r\n\r\n").bytes());
+        body.extend(*content);
+        body.extend(b"\r\n");
+    }
+    body.extend(b"--B--\r\n");
+    let response = f
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/orgs/{}/scripts", f.orgs[0]))
+                .header("origin", origin)
+                .header("cookie", &who.0)
+                .header("content-type", "multipart/form-data; boundary=B")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let (status, headers) = (response.status(), response.headers().clone());
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (status, headers, String::from_utf8(bytes.to_vec()).unwrap())
+}
+async fn fetch(
+    f: &Fixture,
+    who: &(String, String),
+    path: &str,
+) -> (StatusCode, HeaderMap, Vec<u8>) {
+    let response = f
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(path)
+                .header("cookie", &who.0)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let (status, headers) = (response.status(), response.headers().clone());
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (status, headers, bytes.to_vec())
+}
+async fn settle(f: &Fixture, who: &(String, String), id: Uuid) -> Value {
+    for _ in 0..200 {
+        let (status, _, body) =
+            fetch(f, who, &format!("/v1/orgs/{}/scripts/{id}", f.orgs[0])).await;
+        assert_eq!(status, 200);
+        let value: Value = serde_json::from_slice(&body).unwrap();
+        if !matches!(
+            value["status"].as_str().unwrap(),
+            "scanning" | "signing" | "gating"
+        ) {
+            return value;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("script did not settle");
+}
+fn id_from(headers: &HeaderMap) -> Uuid {
+    headers["location"]
+        .to_str()
+        .unwrap()
+        .rsplit('/')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn at_scr_02_05_upload_scan_review_sign_and_download() {
+    let mut f = fixture().await;
+    let (org, project) = (f.orgs[0], f.objects[0][0]);
+    let custodian = role_session(&f, "script-custodian", vec![Role::KeyCustodian]).await;
+    let admin = role_session(&f, "script-admin", vec![Role::OrgAdmin]).await;
+    let author = role_session(&f, "script-author", vec![Role::Submitter]).await;
+    let other = role_session(&f, "script-other", vec![Role::Submitter]).await;
+    let reviewer = role_session(&f, "script-reviewer", vec![Role::Approver]).await;
+
+    // Off by default: no page, no API.
+    assert_eq!(
+        fetch(&f, &author, &format!("/orgs/{org}/scripts")).await.0,
+        404
+    );
+
+    let created = json_as(
+        &f,
+        &format!("/v1/orgs/{org}/projects/{project}/keys"),
+        &custodian,
+        json!({"algorithm":"rsa3072","purpose":"intake","offline":false}),
+    )
+    .await;
+    assert_eq!(created.0, 201);
+    let key: KeyRecord = serde_json::from_str(&created.2).unwrap();
+    let key_path = format!("/v1/orgs/{org}/keys/{}", key.key.id);
+    let csr = json_as(
+        &f,
+        &format!("{key_path}/csr"),
+        &custodian,
+        json!({"subject":"CN=Script test"}),
+    )
+    .await;
+    let csr: Value = serde_json::from_str(&csr.2).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let secrets = std::path::PathBuf::from(std::env::var("BRIGALOW_TEST_SECRETS").unwrap());
+    std::fs::write(temp.path().join("csr"), csr["csr"].as_str().unwrap()).unwrap();
+    std::fs::write(temp.path().join("ext"), "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=codeSigning\n").unwrap();
+    assert!(std::process::Command::new("openssl")
+        .current_dir(temp.path())
+        .args([
+            "x509",
+            "-req",
+            "-in",
+            "csr",
+            "-days",
+            "1",
+            "-extfile",
+            "ext",
+            "-outform",
+            "DER",
+            "-out",
+            "leaf.der",
+            "-set_serial",
+            "77",
+            "-CA"
+        ])
+        .arg(secrets.join("ca.crt"))
+        .arg("-CAkey")
+        .arg(secrets.join("ca.key"))
+        .output()
+        .unwrap()
+        .status
+        .success());
+    let chain = json!({"chain":[std::fs::read(temp.path().join("leaf.der")).unwrap()]});
+    assert_eq!(
+        json_as(&f, &format!("{key_path}/certificate"), &custodian, chain)
+            .await
+            .0,
+        200
+    );
+    assert_eq!(
+        json_as(&f, &format!("{key_path}/activate"), &custodian, json!({}))
+            .await
+            .0,
+        200
+    );
+    let policies = format!("/v1/orgs/{org}/projects/{project}/policies");
+    let mut ids = vec![];
+    for (name, approval) in [
+        ("scripts-auto", Value::Null),
+        (
+            "scripts-review",
+            json!({"approvers":["script-reviewer","script-author"],"required":1,"ttl_seconds":600}),
+        ),
+    ] {
+        let result = json_as(&f, &policies, &admin, json!({"name":name,"key":key.key.id,"purpose":"intake","claims":{},"algorithms":["rsa3072"],"timestamp":"disabled","approval":approval})).await;
+        assert_eq!(result.0, 201, "{}", result.2);
+        ids.push(
+            serde_json::from_str::<Value>(&result.2).unwrap()["id"]
+                .as_str()
+                .unwrap()
+                .parse::<Uuid>()
+                .unwrap(),
+        );
+    }
+    // An intake key cannot be bound to an ordinary policy.
+    assert_ne!(json_as(&f, &policies, &admin, json!({"name":"sneaky","key":key.key.id,"purpose":"test","claims":{},"algorithms":["rsa3072"],"timestamp":"disabled"})).await.0, 201);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        axum::serve(listener, Router::new().route("/scan", post(sandbox)))
+            .await
+            .unwrap();
+    });
+    let scanner = tokio::task::spawn_blocking(move || {
+        Scanner::new(Target::Http {
+            url: url.parse().unwrap(),
+            token: "sandbox-token".to_string().into(),
+        })
+        .unwrap()
+    })
+    .await
+    .unwrap();
+    f.router = application(AppState {
+        intake: Some(
+            Service::new(
+                vec![Binding {
+                    org,
+                    project,
+                    auto_policy: "scripts-auto".into(),
+                    review_policy: "scripts-review".into(),
+                }],
+                scanner,
+            )
+            .unwrap(),
+        ),
+        workers: Default::default(),
+        rate_limit: Default::default(),
+        gates: Default::default(),
+        notifications: Default::default(),
+        tsa: None,
+        keys: Some(f.keys.clone()),
+        store: f.store.clone(),
+        mode: Mode::Lab,
+        identity: Some(f.identity.clone()),
+    });
+
+    // AT-SCR-04: the same key refuses a digest that skipped scanning.
+    let direct = json!({"request_id":Uuid::new_v4(),"policy":ids[0],"digest_alg":"sha256","digest":vec![7;32],"artifact_name":"x.ps1","format":"raw"});
+    assert_eq!(
+        json_as(
+            &f,
+            &format!("/v1/orgs/{org}/projects/{project}/sign-requests"),
+            &author,
+            direct
+        )
+        .await
+        .0,
+        403
+    );
+
+    // AT-SCR-02: clean script is signed and the download still contains the exact upload.
+    let clean = b"Write-Output 'hello'\r\n";
+    let (status, headers, _) = upload(&f, &author, &[("Hello World.ps1", clean)]).await;
+    assert_eq!(status, 303);
+    let signed_id = id_from(&headers);
+    assert_eq!(settle(&f, &author, signed_id).await["status"], "signed");
+    let download = format!("/orgs/{org}/scripts/{signed_id}/download");
+    let (status, headers, bytes) = fetch(&f, &author, &download).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        headers["content-disposition"],
+        "attachment; filename*=UTF-8''Hello%20World.ps1"
+    );
+    assert!(bytes.starts_with(clean));
+    assert!(String::from_utf8(bytes)
+        .unwrap()
+        .trim_end()
+        .ends_with("# SIG # End signature block"));
+
+    // Other submitters and tenants cannot tell it exists.
+    for path in [
+        format!("/orgs/{org}/scripts/{signed_id}"),
+        download.clone(),
+        format!("/v1/orgs/{org}/scripts/{signed_id}"),
+        format!("/v1/orgs/{org}/scripts/{signed_id}/signed"),
+    ] {
+        assert_eq!(fetch(&f, &other, &path).await.0, 404, "{path}");
+    }
+    let listing =
+        String::from_utf8(fetch(&f, &other, &format!("/orgs/{org}/scripts")).await.2).unwrap();
+    assert!(!listing.contains("Hello World.ps1"));
+
+    // AT-SCR-03: risky scripts wait for someone other than the author, with escaped evidence.
+    let id = id_from(
+        &upload(
+            &f,
+            &author,
+            &[("risky.ps1", b"RISKY # <script>alert(1)</script>")],
+        )
+        .await
+        .1,
+    );
+    assert_eq!(settle(&f, &author, id).await["status"], "awaiting_approval");
+    assert_eq!(
+        fetch(&f, &author, &format!("/orgs/{org}/scripts/{id}/download"))
+            .await
+            .0,
+        409
+    );
+    let page = String::from_utf8(
+        fetch(&f, &reviewer, &format!("/orgs/{org}/scripts/{id}"))
+            .await
+            .2,
+    )
+    .unwrap();
+    assert!(
+        page.contains("Approve this script")
+            && !page.contains("<script>alert")
+            && !page.contains("<img")
+    );
+    let decide = format!("/v1/orgs/{org}/requests/{id}/decisions");
+    let own = role_session(&f, "script-author", vec![Role::Submitter, Role::Approver]).await;
+    assert_eq!(
+        json_as(&f, &decide, &own, json!({"decision":"approve"}))
+            .await
+            .0,
+        403
+    );
+    assert!(
+        json_as(&f, &decide, &reviewer, json!({"decision":"approve"}))
+            .await
+            .0
+            .is_success()
+    );
+    assert_eq!(settle(&f, &author, id).await["status"], "signed");
+
+    // AT-SCR-05: malware, scanner failure and replayed reports never produce a signature.
+    for (name, body, expected) in [
+        ("virus.ps1", "VIRUS", "blocked"),
+        ("crash.ps1", "CRASH", "failed"),
+        ("replay.ps1", "REPLAY", "failed"),
+    ] {
+        let id = id_from(&upload(&f, &author, &[(name, body.as_bytes())]).await.1);
+        assert_eq!(settle(&f, &author, id).await["status"], expected, "{name}");
+        assert_eq!(
+            fetch(&f, &author, &format!("/orgs/{org}/scripts/{id}/download"))
+                .await
+                .0,
+            409
+        );
+        assert!(f
+            .store
+            .tenant(org)
+            .sign_request(id)
+            .await
+            .unwrap()
+            .is_none());
+    }
+    // Bulk upload keeps good files and explains bad ones.
+    let (status, _, page) = upload(
+        &f,
+        &author,
+        &[
+            ("ok.ps1", clean),
+            ("bad.exe", b"MZ"),
+            ("latin.ps1", b"\xe9"),
+        ],
+    )
+    .await;
+    assert_eq!(status, 422);
+    assert!(
+        page.contains("ok.ps1")
+            && page.contains("Only PowerShell files")
+            && page.contains("1 script is being checked")
+            && page.contains("UTF-8 with BOM")
+    );
+    // Forged requests and wrong roles are refused.
+    assert_eq!(
+        upload_as(
+            &f,
+            &author,
+            "wrong",
+            "https://brigalow.test",
+            &[("a.ps1", clean)]
+        )
+        .await
+        .0,
+        403
+    );
+    assert_eq!(
+        upload_as(
+            &f,
+            &author,
+            &author.1,
+            "https://evil.test",
+            &[("a.ps1", clean)]
+        )
+        .await
+        .0,
+        403
+    );
+    assert_eq!(upload(&f, &reviewer, &[("a.ps1", clean)]).await.0, 403);
+
+    let entries = f.store.tenant(org).audit_page(0, 1000).await.unwrap();
+    for action in [
+        "script.uploaded",
+        "script.scanned",
+        "script.downloaded",
+        "request.signed",
+    ] {
+        assert!(entries.iter().any(|e| e.action == action), "{action}");
+    }
+    // Disabling the key stops further downloads.
+    assert_eq!(
+        json_as(&f, &format!("{key_path}/disable"), &custodian, json!({}))
+            .await
+            .0,
+        200
+    );
+    assert_eq!(fetch(&f, &author, &download).await.0, 409);
+    f.store.close().await;
+    f.admin.close().await;
+}

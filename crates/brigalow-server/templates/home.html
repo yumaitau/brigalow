@@ -4,9 +4,13 @@
 {% block banner %}{% include "_lab.html" %}{% endblock %}
 {% block content %}
 <header class="page-header"><h1>Brigalow</h1><p class="muted">Manage projects, keys and signing requests.</p></header>
-<section class="panel">
+{% if scripts %}<section class="panel">
+<div class="panel-header"><h2>Scripts</h2><p class="muted">Upload a PowerShell script to have it checked and signed.</p></div>
+<div class="actions"><a data-slot="button" data-variant="solid" href="/orgs/{{ org }}/scripts">Open scripts</a></div>
+</section>
+{% endif %}<section class="panel">
 <div class="panel-header"><h2>Signing requests</h2><p class="muted">Review each digest, identity and policy before deciding.</p></div>
-<div class="actions"><a data-slot="button" data-variant="solid" href="/orgs/{{ org }}/requests">Pending signing requests</a></div>
+<div class="actions"><a data-slot="button"{% if !scripts %} data-variant="solid"{% endif %} href="/orgs/{{ org }}/requests">Pending signing requests</a></div>
 </section>
 {% if can_manage %}
 <section class="panel">

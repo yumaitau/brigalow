@@ -372,6 +372,85 @@ a[data-slot="button"] {
   font-size: var(--text-sm);
 }
 
+/* Script portal */
+.stack-lg {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+.stack:has(> .rows),
+.stack:has(> .empty) {
+  max-width: none;
+}
+
+.row-main {
+  display: flex;
+  flex: 1 1 14rem;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.row-link:has(.row-main) {
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+}
+
+.notice[data-tone="bad"] {
+  border-color: color-mix(in oklab, var(--ui-destructive) 50%, var(--ui-background));
+}
+
+.file {
+  width: 100%;
+  padding: 1.5rem 1rem;
+  border: 1px dashed var(--ui-input);
+  border-radius: var(--ui-radius);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.file:hover {
+  border-color: var(--ui-ring);
+}
+
+.file:focus-visible {
+  outline: 2px solid var(--ui-ring);
+  outline-offset: 2px;
+}
+
+.finding {
+  flex: 1 1 16rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.source {
+  max-height: 32rem;
+  margin: 0;
+  padding: 0.75rem 0 0.75rem 3.5rem;
+  overflow: auto;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  background: var(--surface);
+  color: var(--ui-muted-foreground);
+  font-family: var(--ui-font-mono);
+  font-size: var(--text-sm);
+}
+
+.source code {
+  padding: 0;
+  background: none;
+  color: var(--ui-foreground);
+  /* Wrap, never scroll sideways: padding must not hide code from a reviewer. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.source li:target {
+  background: var(--warn-bg);
+}
+
 /* Centred card for the sign-in hand-off. */
 .centre {
   align-items: center;

@@ -25,6 +25,7 @@ fn authorize_url(
     state: &str,
     challenge: &str,
     nonce: &str,
+    scope: &str,
 ) -> Result<url::Url, AuthError> {
     url::Url::parse(redirect).map_err(|_| AuthError)?;
     let mut url = url::Url::parse(authorization_url).map_err(|_| AuthError)?;
@@ -42,7 +43,7 @@ fn authorize_url(
         .append_pair("code_challenge", challenge)
         .append_pair("code_challenge_method", "S256")
         .append_pair("redirect_uri", redirect)
-        .append_pair("scope", "openid groups")
+        .append_pair("scope", scope)
         .append_pair("nonce", nonce);
     Ok(url)
 }
@@ -80,6 +81,7 @@ impl Identity {
             &state,
             &pkce_s256(&pkce),
             &nonce,
+            &h.scope,
         )?;
         let browser = random_secret();
         let mut pending = self.pending.lock().await;
@@ -146,6 +148,28 @@ impl Identity {
         let token = response["id_token"].as_str().ok_or(AuthError)?;
         let (claims, _) = self.verified(a, token, &h.client_id).await?;
         validate_id_claims(&claims, &h.client_id, &p.nonce, now())?;
+        Self::person(a, h, &claims)
+    }
+    /// Signs a person in with an access token that an approved tool, such as the Azure CLI,
+    /// obtained for Brigalow. It grants exactly what browser sign-in would.
+    pub async fn cli(
+        &self,
+        org: Uuid,
+        provider: &str,
+        token: &str,
+    ) -> Result<(Principal, i64), AuthError> {
+        let a = self.authority(org, provider)?;
+        let h = a.human.as_ref().ok_or(AuthError)?;
+        let cli = h.cli.as_ref().ok_or(AuthError)?;
+        let (claims, _) = self.verified(a, token, &h.client_id).await?;
+        validate_cli_claims(&claims, &h.client_id, cli, now())?;
+        Self::person(a, h, &claims)
+    }
+    fn person(
+        a: &Authority,
+        h: &HumanConfig,
+        claims: &serde_json::Value,
+    ) -> Result<(Principal, i64), AuthError> {
         let groups = claims["groups"].as_array().ok_or(AuthError)?;
         let mut roles = Vec::new();
         for group in groups {
@@ -159,10 +183,34 @@ impl Identity {
             return Err(AuthError);
         }
         Ok((
-            Self::principal(a, &claims, roles, None, true)?,
+            Self::principal(a, claims, roles, None, Some(h))?,
             claims["exp"].as_i64().ok_or(AuthError)?.min(now() + 3600),
         ))
     }
+}
+
+/// Delegated access tokens only, after JWT signature/issuer/audience/time validation. `scp` is
+/// absent from ID tokens and app-only tokens, so neither can be replayed here.
+fn validate_cli_claims(
+    claims: &serde_json::Value,
+    client: &str,
+    cli: &CliConfig,
+    now: i64,
+) -> Result<(), AuthError> {
+    let issued = claims["iat"].as_i64().ok_or(AuthError)?;
+    let allowed = |value: &str| cli.clients.iter().any(|c| c == value);
+    if claims["aud"].as_str() != Some(client)
+        || !claims["azp"].as_str().is_some_and(allowed)
+        || !claims["scp"]
+            .as_str()
+            .is_some_and(|s| s.split(' ').any(|s| s == cli.scope))
+        || claims["idtyp"].as_str() == Some("app")
+        || issued < 0
+        || issued > now + 30
+    {
+        return Err(AuthError);
+    }
+    Ok(())
 }
 
 /// Narrow OIDC authorization-code profile, after JWT signature/issuer/time validation.
@@ -221,6 +269,7 @@ mod tests {
             "st",
             "ch",
             "no",
+            "openid groups",
         )
         .unwrap();
         let q: Vec<(String, String)> = url.query_pairs().into_owned().collect();
@@ -254,10 +303,19 @@ mod tests {
             "mailto:idp@test",
         ] {
             assert!(
-                authorize_url(bad, "c", redirect, "s", "ch", "n").is_err(),
+                authorize_url(bad, "c", redirect, "s", "ch", "n", "openid").is_err(),
                 "{bad}"
             );
         }
-        assert!(authorize_url("https://idp.test/a", "c", "relative", "s", "ch", "n").is_err());
+        assert!(authorize_url(
+            "https://idp.test/a",
+            "c",
+            "relative",
+            "s",
+            "ch",
+            "n",
+            "openid"
+        )
+        .is_err());
     }
 }

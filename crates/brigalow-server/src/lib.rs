@@ -2,9 +2,11 @@ pub mod approvals;
 pub mod auth;
 pub mod config;
 pub mod gates;
+pub mod intake;
 pub mod keys;
 pub mod notifications;
 pub mod rate_limit;
+pub mod scanner;
 pub mod signing;
 pub mod web;
 use axum::{
@@ -29,6 +31,8 @@ pub struct AppState {
     pub tsa: Option<brigalow_crypto::timestamp::Client>,
     pub notifications: notifications::Notifications,
     pub gates: gates::Gates,
+    /// None unless the operator configures script intake; uploads are off by default.
+    pub intake: Option<intake::Service>,
 }
 pub fn router(store: Store, mode: Mode) -> Router {
     application(AppState {
@@ -41,6 +45,7 @@ pub fn router(store: Store, mode: Mode) -> Router {
         tsa: None,
         notifications: Default::default(),
         gates: Default::default(),
+        intake: None,
     })
 }
 pub fn application(state: AppState) -> Router {
@@ -105,11 +110,13 @@ pub fn application(state: AppState) -> Router {
         .route("/auth/{org}/{provider}/login", get(web::login))
         .route("/auth/{org}/{provider}/callback", get(web::callback))
         .route("/auth/{org}/{provider}/complete", post(web::complete))
+        .route("/auth/{org}/{provider}/cli", post(web::cli))
         .route("/orgs/{org}", get(web::home))
         .route("/orgs/{org}/projects", post(web::project_form))
         .route("/orgs/{org}/projects/{id}", get(web::project_page))
         .route("/orgs/{org}/logout", post(web::logout))
         .layer(DefaultBodyLimit::max(65536))
+        .merge(intake::routes())
         .layer(middleware::from_fn(web::security))
         .with_state(state)
 }

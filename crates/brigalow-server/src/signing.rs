@@ -169,6 +169,10 @@ pub async fn submit(
     if !p.allows(Action::Submit) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
+    // Intake keys sign only digests Brigalow derived from bytes it scanned itself.
+    if existing.is_some_and(|policy| policy.purpose == Purpose::Intake) {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
     let backend = state
         .keys
         .as_ref()
@@ -312,7 +316,14 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
     };
     let result = produce(state, &request).await;
     match result {
-        Ok((output, timestamp, attestation)) => {
+        Ok((output, timestamp, attestation, chain)) => {
+            // Record the certificate that made this signature, not the one seen at registration.
+            if let (Some(chain), Some(key)) = (chain, request.key.as_mut()) {
+                if let Ok(public) = brigalow_crypto::artifact_signing::leaf_public_key(&chain) {
+                    key.public_key = public;
+                }
+                key.chain = chain;
+            }
             request.attestation = attestation;
             request.output = Some(output);
             request.timestamp = timestamp;
@@ -326,7 +337,12 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
     tenant.finish_sign(&request).await?;
     Ok(Some(request))
 }
-type Produced = (Vec<u8>, Option<Vec<u8>>, Option<serde_json::Value>);
+type Produced = (
+    Vec<u8>,
+    Option<Vec<u8>>,
+    Option<serde_json::Value>,
+    Option<Vec<Vec<u8>>>,
+);
 async fn produce(
     state: &AppState,
     request: &SignRequest,
@@ -338,8 +354,14 @@ async fn produce(
     if key.backend != service.id {
         return Err(Error::Unavailable);
     }
+    let managed = service.backend.managed(&key.key);
     // Revalidate certificate expiry/path before producing each certificate-bearing signature.
-    if key.chain.is_empty() {
+    // Managed certificates arrive with the signature and are checked then.
+    if managed {
+        if key.profile_ekus.is_empty() {
+            return Err(Error::Certificate);
+        }
+    } else if key.chain.is_empty() {
         if policy.purpose == Purpose::Release {
             return Err(Error::Certificate);
         }
@@ -377,25 +399,42 @@ async fn produce(
         None
     };
     let backend = service.backend.clone();
+    let record = key;
     let key = key.clone();
     let input = request.submission.clone();
-    let (mut output, signature) = tokio::task::spawn_blocking(move || {
+    let (mut output, signature, chain) = tokio::task::spawn_blocking(move || {
+        if managed {
+            return match input.format {
+                Format::Raw => {
+                    let s = backend.sign_certified(&key.key, &input.digest)?;
+                    Ok((s.signature.clone(), s.signature, Some(s.chain)))
+                }
+                Format::Cms => {
+                    let (s, chain) =
+                        cms::detached_certified(backend.as_ref(), &key.key, &input.digest)?;
+                    Ok((s.der, s.signature, Some(chain)))
+                }
+            };
+        }
         if backend.public_key(&key.key)? != key.public_key {
             return Err(Error::Unavailable);
         }
         match input.format {
             Format::Raw => {
                 let s = backend.sign_digest(&key.key, input.digest_alg, &input.digest)?;
-                Ok((s.clone(), s))
+                Ok((s.clone(), s, None))
             }
             Format::Cms => {
                 let s = cms::detached(backend.as_ref(), &key.key, &input.digest, &key.chain)?;
-                Ok((s.der, s.signature))
+                Ok((s.der, s.signature, None))
             }
         }
     })
     .await
     .map_err(|_| Error::Backend)??;
+    if let Some(chain) = &chain {
+        crate::keys::verify_managed(service, record, chain)?;
+    }
     let mut token = None;
     if policy.timestamp != Timestamp::Disabled {
         let result = match &state.tsa {
@@ -429,5 +468,5 @@ async fn produce(
     } else {
         None
     };
-    Ok((output, token, attestation))
+    Ok((output, token, attestation, chain))
 }

@@ -139,10 +139,13 @@ async fn fixture() -> Fixture {
                     format!("{issuer}/jwks")
                 },
                 human: Some(HumanConfig {
+                    scope: auth::default_scope(),
                     client_id: client.into(),
                     authorization_url: format!("{issuer}/authorize"),
                     token_url: format!("{issuer}/token"),
                     group_roles: BTreeMap::from([("admins".into(), Role::OrgAdmin)]),
+                    subject_claim: auth::default_subject_claim(),
+                    cli: None,
                 }),
                 workloads: if client == "valid" {
                     vec![WorkloadRule {
@@ -199,6 +202,7 @@ async fn fixture() -> Fixture {
     )
     .unwrap();
     let router = application(AppState {
+        intake: None,
         workers: Default::default(),
         rate_limit: Default::default(),
         gates: Default::default(),
@@ -349,6 +353,171 @@ async fn login(f: &Fixture, org: Uuid) -> (String, String) {
         .unwrap()
         .to_owned();
     (cookie, csrf)
+}
+#[tokio::test]
+async fn at_id_04_command_line_sign_in_is_the_same_person_with_the_same_limits() {
+    let mut f = fixture().await;
+    let org = f.orgs[0];
+    let config = |subject: &str, cli: bool| IdentityConfig {
+        public_url: "https://brigalow.test".into(),
+        ca_file: Some(std::env::var("BRIGALOW_TEST_DB_CA_FILE").unwrap().into()),
+        authorities: vec![Authority {
+            org_id: org,
+            name: "entra".into(),
+            issuer: f.issuer.clone(),
+            jwks_url: format!("{}/jwks", f.issuer),
+            human: Some(HumanConfig {
+                client_id: "cli-app".into(),
+                scope: "openid profile".into(),
+                authorization_url: format!("{}/authorize", f.issuer),
+                token_url: format!("{}/token", f.issuer),
+                group_roles: BTreeMap::from([("admins".into(), Role::OrgAdmin)]),
+                subject_claim: subject.into(),
+                cli: cli.then(|| auth::CliConfig {
+                    scope: "cli".into(),
+                    clients: vec!["azure-cli".into()],
+                }),
+            }),
+            workloads: vec![],
+        }],
+    };
+    // Pairwise `sub` values would make one person two actors, so that setup must not start.
+    assert!(Identity::new(config("sub", true), Mode::Lab).is_err());
+    assert!(Identity::new(config("email", false), Mode::Lab).is_err());
+    let mut mixed = config("oid", true);
+    let mut second = config("sub", false).authorities.remove(0);
+    second.name = "second".into();
+    mixed.authorities.push(second);
+    assert!(Identity::new(mixed, Mode::Lab).is_err());
+
+    let serve = |identity| {
+        application(AppState {
+            intake: None,
+            workers: Default::default(),
+            rate_limit: Default::default(),
+            gates: Default::default(),
+            notifications: Default::default(),
+            tsa: None,
+            keys: Some(f.keys.clone()),
+            store: f.store.clone(),
+            mode: Mode::Lab,
+            identity: Some(identity),
+        })
+    };
+    let off = serve(Identity::new(config("oid", false), Mode::Lab).unwrap());
+    let on = serve(Identity::new(config("oid", true), Mode::Lab).unwrap());
+    let path = format!("/auth/{org}/entra/cli");
+    let good = json!({"aud":"cli-app","azp":"azure-cli","scp":"cli","sub":"pairwise-for-cli","oid":"test-object","groups":["admins"]});
+    let mint = |change: Value, bad: bool| {
+        let mut claims = good.clone();
+        for (name, value) in change.as_object().unwrap() {
+            if value.is_null() {
+                claims.as_object_mut().unwrap().remove(name);
+            } else {
+                claims[name] = value.clone();
+            }
+        }
+        let request = f
+            .http
+            .post(format!("{}/mint", f.issuer))
+            .json(&json!({"claims":claims,"bad":bad}));
+        async move {
+            let body: Value = request.send().await.unwrap().json().await.unwrap();
+            body["token"].as_str().unwrap().to_owned()
+        }
+    };
+    let valid = mint(json!({}), false).await;
+    let now = auth::now();
+    let mut rejected = vec![mint(json!({}), true).await, "not-a-token".to_owned()];
+    for change in [
+        json!({"aud":"other-app"}),
+        json!({"aud":["cli-app","other-app"]}),
+        json!({"azp":"unapproved-tool"}),
+        json!({"azp":null}),
+        // An ID token or an app-only token carries no delegated scope.
+        json!({"scp":null}),
+        json!({"scp":"clip openid"}),
+        json!({"idtyp":"app"}),
+        json!({"groups":["strangers"]}),
+        json!({"groups":null}),
+        json!({"oid":null}),
+        json!({"exp":now-1}),
+        json!({"iat":now+120}),
+        json!({"iss":"https://other-issuer.test"}),
+    ] {
+        rejected.push(mint(change, false).await);
+    }
+    f.router = off;
+    let call = |f: &Fixture, token: &str| {
+        let (router, path, token) = (f.router.clone(), path.clone(), token.to_owned());
+        async move {
+            router
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(path)
+                        .header("authorization", format!("Bearer {token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(call(&f, &valid).await.status(), 401, "off by default");
+    f.router = on;
+    for token in rejected {
+        let response = call(&f, &token).await;
+        assert_eq!(response.status(), 401);
+        assert!(response.headers().get("set-cookie").is_none());
+    }
+    let response = call(&f, &valid).await;
+    assert_eq!(response.status(), 200);
+    let cookie = response.headers()["set-cookie"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    for attribute in ["Secure", "HttpOnly", "SameSite=Strict", "Path=/"] {
+        assert!(cookie.contains(attribute));
+    }
+    let cookie = cookie.split(';').next().unwrap().to_owned();
+    let body: Value =
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(body["expires_at"].as_i64().unwrap() <= auth::now() + 3600);
+    assert_eq!(body["roles"], json!(["org_admin"]));
+    // The session obeys the ordinary CSRF rule.
+    let projects = format!("/v1/orgs/{org}/projects");
+    let input = json!({"name":"From the command line","request_id":Uuid::new_v4()});
+    for (csrf, expected) in [(None, 403), (body["csrf"].as_str(), 201)] {
+        let (status, _, _) = request(
+            &f,
+            "POST",
+            &projects,
+            Some(&cookie),
+            None,
+            csrf,
+            input.clone(),
+        )
+        .await;
+        assert_eq!(status, expected);
+    }
+    // The same person through a browser has a different `sub` but must be the same actor.
+    let (binding, state, code) = begin(&f, org, "entra").await;
+    assert_eq!(
+        complete(&f, org, "entra", &binding, &state, &code).await.0,
+        303
+    );
+    let actors: Vec<(String, String)> = sqlx::query_as(
+        "SELECT principal->>'actor', principal->'claims'->>'sub' FROM brigalow.credentials WHERE org_id=$1",
+    )
+    .bind(org)
+    .fetch_all(&f.admin)
+    .await
+    .unwrap();
+    assert_eq!(actors.len(), 2);
+    assert_eq!(actors[0].0, actors[1].0);
+    assert_ne!(actors[0].1, actors[1].1);
+    assert_eq!(body["actor"], json!(actors[0].0));
 }
 #[tokio::test]
 async fn at_id_01_pkce_nonce_groups_and_one_use_browser_bound_login() {
@@ -1666,6 +1835,7 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
     )
     .unwrap();
     f.router = application(AppState {
+        intake: None,
         workers: Default::default(),
         rate_limit: Default::default(),
         gates: Default::default(),
@@ -1709,6 +1879,7 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
         .await
         .unwrap();
     f.router = application(AppState {
+        intake: None,
         workers: Default::default(),
         rate_limit: Default::default(),
         gates: Default::default(),
@@ -1873,6 +2044,7 @@ async fn at_apr_01_03_and_rel_01_02_individual_decisions_and_atomic_caps() {
     };
     let notifications = brigalow_server::notifications::Notifications::new(&[config]).unwrap();
     f.router = application(AppState {
+        intake: None,
         workers: Default::default(),
         rate_limit: Default::default(),
         gates: Default::default(),
@@ -2497,6 +2669,7 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
     let gates = brigalow_server::gates::Gates::new(&configs).unwrap();
     assert!(!gates.configured(f.orgs[1], &["pass".into()]));
     let worker_state = AppState {
+        intake: None,
         workers: Default::default(),
         rate_limit: Default::default(),
         gates,
@@ -2722,6 +2895,7 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
     }
     f.identity = Identity::new(identities, Mode::Lab).unwrap();
     f.router = application(AppState {
+        intake: None,
         identity: Some(f.identity.clone()),
         ..worker_state
     });
@@ -2949,6 +3123,7 @@ async fn at_int_01_native_tools_through_remote_pkcs11() {
     }
     f.identity = Identity::new(config, Mode::Lab).unwrap();
     f.router = application(AppState {
+        intake: None,
         workers: Default::default(),
         rate_limit: Default::default(),
         store: f.store.clone(),
@@ -3136,6 +3311,7 @@ async fn at_ops_02_per_credential_rate_limits_and_audit() {
     let first = role_session(&f, "rate-budget", vec![Role::OrgAdmin]).await;
     let second = role_session(&f, "independent-budget", vec![Role::Auditor]).await;
     f.router = application(AppState {
+        intake: None,
         workers: Default::default(),
         rate_limit: brigalow_server::rate_limit::RateLimit {
             requests: 100,
@@ -3230,3 +3406,7 @@ async fn at_ops_02_per_credential_rate_limits_and_audit() {
 #[cfg(feature = "tool-tests")]
 #[path = "support/csc.rs"]
 mod csc;
+#[path = "support/intake.rs"]
+mod intake;
+#[path = "support/managed.rs"]
+mod managed;

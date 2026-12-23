@@ -18,7 +18,7 @@ time = {version="0.3",features=["formatting"]}
 brigalow-crypto = { path = "../brigalow-crypto" }
 brigalow-core = { path = "../brigalow-core" }
 brigalow-store = { path = "../brigalow-store" }
-axum = "0.8"
+axum = { version = "0.8", features = ["multipart"] }
 tokio.workspace = true
 sqlx.workspace = true
 serde.workspace = true
@@ -36,7 +36,7 @@ hmac = "0.12"
 base64 = "0.22"
 rand = "0.8"
 subtle = "2"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "blocking"] }
 jsonwebtoken = { version = "11.1", default-features = false, features = ["aws_lc_rs"] }
 askama = { version = "0.16.1", default-features = false, features = ["derive", "std"] }
 url = "2"

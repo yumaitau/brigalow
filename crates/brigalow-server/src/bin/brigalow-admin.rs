@@ -18,6 +18,14 @@ enum Command {
         #[arg(long)]
         name: String,
     },
+    ProjectCreate {
+        #[arg(long)]
+        org: Uuid,
+        #[arg(long)]
+        project: Uuid,
+        #[arg(long)]
+        name: String,
+    },
 }
 async fn run(args: Args) -> Result<(), ()> {
     let config = Config::load().map_err(|_| ())?;
@@ -27,6 +35,9 @@ async fn run(args: Args) -> Result<(), ()> {
     let result = match args.command {
         Command::Migrate => admin.migrate().await,
         Command::OrgCreate { org, name } => admin.create_org(org, &name).await.map(|_| ()),
+        Command::ProjectCreate { org, project, name } => {
+            admin.create_project(org, project, &name).await.map(|_| ())
+        }
     };
     admin.close().await;
     result.map_err(|_| ())

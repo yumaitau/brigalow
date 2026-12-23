@@ -32,6 +32,7 @@ pub enum Backend {
     Software,
     Pkcs11,
     CscMock,
+    AzureKeyVault,
 }
 
 #[derive(Deserialize)]
@@ -40,6 +41,22 @@ pub struct AnchorConfig {
     pub name: String,
     pub tier: brigalow_core::TrustTier,
     pub file: PathBuf,
+}
+
+/// Secret and config stores often carry text only, so PEM is accepted as well as DER.
+pub fn certificate_der(bytes: Vec<u8>) -> Result<Vec<u8>, ConfigError> {
+    use der::{DecodePem, Encode};
+    let der = if bytes.starts_with(b"-----BEGIN") {
+        x509_cert::Certificate::from_pem(&bytes)
+            .and_then(|c| c.to_der())
+            .map_err(|_| ConfigError("invalid PEM certificate"))?
+    } else {
+        bytes
+    };
+    if der.len() > 65536 {
+        return Err(ConfigError("certificate too large"));
+    }
+    Ok(der)
 }
 
 #[derive(Deserialize)]
@@ -55,11 +72,11 @@ impl TsaConfig {
         let read = |path: &PathBuf| {
             std::fs::read(path).map_err(|_| ConfigError("cannot read TSA certificate"))
         };
-        let signer = read(&self.signer_file)?;
+        let signer = certificate_der(read(&self.signer_file)?)?;
         let anchors = self
             .anchors
             .iter()
-            .map(read)
+            .map(|path| certificate_der(read(path)?))
             .collect::<Result<Vec<_>, _>>()?;
         let ca = self.tls_ca_file.as_ref().map(read).transpose()?;
         brigalow_crypto::timestamp::Client::new(&self.url, ca.as_deref(), signer, anchors)
@@ -121,7 +138,132 @@ impl CscMockConfig {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeyVaultConfig {
+    pub url: String,
+    /// Client ID of the user-assigned managed identity. There is no client-secret option.
+    pub client_id: uuid::Uuid,
+    pub bindings: Vec<KeyVaultBinding>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeyVaultBinding {
+    pub id: uuid::Uuid,
+    pub org: uuid::Uuid,
+    pub project: uuid::Uuid,
+    pub purpose: brigalow_core::Purpose,
+    pub key_name: String,
+    pub key_version: String,
+}
+fn managed_identity(
+    client_id: uuid::Uuid,
+    resource: &str,
+) -> Result<brigalow_crypto::azure::ManagedIdentity, ConfigError> {
+    let var = |name| std::env::var(name).map_err(|_| ConfigError("managed identity unavailable"));
+    brigalow_crypto::azure::ManagedIdentity::new(
+        &var("IDENTITY_ENDPOINT")?,
+        var("IDENTITY_HEADER")?,
+        client_id,
+        resource,
+    )
+    .map_err(|_| ConfigError("managed identity unavailable"))
+}
+impl KeyVaultConfig {
+    fn backend(&self) -> Result<brigalow_crypto::azure::KeyVault, ConfigError> {
+        let bindings = self
+            .bindings
+            .iter()
+            .map(|b| brigalow_crypto::azure::Binding {
+                id: b.id,
+                org: b.org,
+                project: b.project,
+                purpose: b.purpose,
+                key_name: b.key_name.clone(),
+                key_version: b.key_version.clone(),
+            })
+            .collect();
+        brigalow_crypto::azure::KeyVault::new(
+            &self.url,
+            managed_identity(self.client_id, "https://vault.azure.net")?,
+            bindings,
+        )
+        .map_err(|_| ConfigError("Key Vault startup failed; no fallback allowed"))
+    }
+}
+
+/// Optional certificate profiles next to the Key Vault keys, never instead of them.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArtifactSigningConfig {
+    pub url: String,
+    pub client_id: uuid::Uuid,
+    pub bindings: Vec<ArtifactSigningBinding>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArtifactSigningBinding {
+    pub id: uuid::Uuid,
+    pub org: uuid::Uuid,
+    pub project: uuid::Uuid,
+    pub purpose: brigalow_core::Purpose,
+    pub account: String,
+    pub profile: String,
+}
+impl ArtifactSigningConfig {
+    fn backend(&self) -> Result<brigalow_crypto::artifact_signing::ArtifactSigning, ConfigError> {
+        use brigalow_crypto::artifact_signing::{ArtifactSigning, Binding, RESOURCE};
+        let bindings = self
+            .bindings
+            .iter()
+            .map(|b| Binding {
+                id: b.id,
+                org: b.org,
+                project: b.project,
+                purpose: b.purpose,
+                account: b.account.clone(),
+                profile: b.profile.clone(),
+            })
+            .collect();
+        ArtifactSigning::new(
+            &self.url,
+            managed_identity(self.client_id, RESOURCE)?,
+            bindings,
+        )
+        .map_err(|_| ConfigError("invalid Artifact Signing configuration"))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IntakeConfig {
+    pub scanner: ScannerConfig,
+    pub bindings: Vec<crate::intake::Binding>,
+}
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ScannerConfig {
+    Http {
+        url: String,
+        token_file: PathBuf,
+    },
+    AzureContainerInstances {
+        client_id: uuid::Uuid,
+        subscription: uuid::Uuid,
+        resource_group: String,
+        location: String,
+        subnet_id: String,
+        image: String,
+        registry_server: String,
+        registry_username: String,
+    },
+}
+
 pub struct Config {
+    pub key_vault: Option<KeyVaultConfig>,
+    pub artifact_signing: Option<ArtifactSigningConfig>,
+    pub intake: Option<IntakeConfig>,
+    sandbox_registry_password: Option<Secret>,
     pub rate_limit: crate::rate_limit::RateLimit,
     pub mode: Mode,
     pub bind: SocketAddr,
@@ -177,6 +319,9 @@ struct FileConfig {
     trust_anchors: Option<Vec<AnchorConfig>>,
     tsa: Option<TsaConfig>,
     csc_mock: Option<CscMockConfig>,
+    key_vault: Option<KeyVaultConfig>,
+    artifact_signing: Option<ArtifactSigningConfig>,
+    intake: Option<IntakeConfig>,
     notifications: Option<Vec<crate::notifications::Config>>,
     gates: Option<Vec<crate::gates::Config>>,
 }
@@ -226,8 +371,10 @@ impl Config {
     /// Server startup only: owner tools intentionally do not load a signing backend.
     pub fn require_server(&self, identity_present: bool) -> Result<(), ConfigError> {
         if self.mode == Mode::Production {
-            if self.backend != Backend::Pkcs11 {
-                return Err(ConfigError("production server requires PKCS#11 backend"));
+            if !matches!(self.backend, Backend::Pkcs11 | Backend::AzureKeyVault) {
+                return Err(ConfigError(
+                    "production server requires a PKCS#11 or Azure Key Vault HSM backend",
+                ));
             }
             if !identity_present {
                 return Err(ConfigError(
@@ -303,6 +450,7 @@ impl Config {
             Some("software") => Backend::Software,
             Some("pkcs11") => Backend::Pkcs11,
             Some("csc_mock") => Backend::CscMock,
+            Some("azure_key_vault") => Backend::AzureKeyVault,
             Some("disabled") => Backend::Disabled,
             None => file.backend.unwrap_or_default(),
             _ => return Err(ConfigError("invalid key backend")),
@@ -312,6 +460,11 @@ impl Config {
         }
         if (backend == Backend::CscMock || file.csc_mock.is_some()) && mode != Mode::Lab {
             return Err(ConfigError("CSC mock backend requires lab mode"));
+        }
+        if file.artifact_signing.is_some() && backend != Backend::AzureKeyVault {
+            return Err(ConfigError(
+                "Artifact Signing requires the Azure Key Vault backend",
+            ));
         }
         let rate_limit = file.rate_limit.unwrap_or_default();
         if !rate_limit.valid() {
@@ -330,6 +483,14 @@ impl Config {
             trust_anchors: file.trust_anchors.unwrap_or_default(),
             tsa: file.tsa,
             csc_mock: file.csc_mock,
+            key_vault: file.key_vault,
+            artifact_signing: file.artifact_signing,
+            intake: file.intake,
+            sandbox_registry_password: read_secret(
+                "BRIGALOW_SANDBOX_REGISTRY_PASSWORD",
+                "BRIGALOW_SANDBOX_REGISTRY_PASSWORD_FILE",
+                None,
+            )?,
             notifications: file.notifications.unwrap_or_default(),
             gates: file.gates.unwrap_or_default(),
             mode,
@@ -374,6 +535,20 @@ impl Config {
         use brigalow_crypto::{pkcs11::Hsm, software::Software};
         let backend: std::sync::Arc<dyn brigalow_crypto::KeyBackend> = match self.backend {
             Backend::Disabled => return Ok(None),
+            Backend::AzureKeyVault => {
+                let vault = self
+                    .key_vault
+                    .as_ref()
+                    .ok_or(ConfigError("Key Vault configuration required"))?
+                    .backend()?;
+                match &self.artifact_signing {
+                    Some(signing) => std::sync::Arc::new(
+                        brigalow_crypto::artifact_signing::Azure::new(vault, signing.backend()?)
+                            .map_err(|_| ConfigError("duplicate Azure key binding"))?,
+                    ),
+                    None => std::sync::Arc::new(vault),
+                }
+            }
             Backend::CscMock => {
                 if self.mode != Mode::Lab {
                     return Err(ConfigError("CSC mock backend requires lab mode"));
@@ -407,6 +582,76 @@ impl Config {
             ),
         };
         Ok(Some(backend))
+    }
+
+    /// Uploads stay off unless the operator configures both a sandbox and policies.
+    pub fn script_intake(&self) -> Result<Option<crate::intake::Service>, ConfigError> {
+        use crate::scanner::{Azure, Scanner, Target};
+        let Some(intake) = &self.intake else {
+            return Ok(None);
+        };
+        let target = match &intake.scanner {
+            ScannerConfig::Http { url, token_file } => {
+                let url = reqwest::Url::parse(url)
+                    .ok()
+                    .filter(|u| {
+                        matches!(u.scheme(), "http" | "https")
+                            && u.host_str().is_some()
+                            && u.path() == "/"
+                            && u.username().is_empty()
+                            && u.password().is_none()
+                    })
+                    .ok_or(ConfigError("invalid sandbox URL"))?;
+                Target::Http {
+                    url,
+                    token: Zeroizing::new(secret_file(token_file)?),
+                }
+            }
+            ScannerConfig::AzureContainerInstances {
+                client_id,
+                subscription,
+                resource_group,
+                location,
+                subnet_id,
+                image,
+                registry_server,
+                registry_username,
+            } => {
+                // A mutable tag would let the sandbox change without review.
+                if !image.contains("@sha256:")
+                    || resource_group.is_empty()
+                    || !resource_group
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                {
+                    return Err(ConfigError(
+                        "sandbox requires a digest-pinned image and a valid resource group",
+                    ));
+                }
+                Target::Azure(Box::new(Azure {
+                    identity: managed_identity(*client_id, "https://management.azure.com/")?,
+                    subscription: *subscription,
+                    resource_group: resource_group.clone(),
+                    location: location.clone(),
+                    subnet_id: subnet_id.clone(),
+                    image: image.clone(),
+                    registry_server: registry_server.clone(),
+                    registry_username: registry_username.clone(),
+                    registry_password: self
+                        .sandbox_registry_password
+                        .as_ref()
+                        .ok_or(ConfigError("sandbox registry password required"))?
+                        .0
+                        .clone(),
+                }))
+            }
+        };
+        crate::intake::Service::new(
+            intake.bindings.clone(),
+            Scanner::new(target).map_err(ConfigError)?,
+        )
+        .map(Some)
+        .map_err(ConfigError)
     }
 
     pub fn database_options(&self) -> PgConnectOptions {
