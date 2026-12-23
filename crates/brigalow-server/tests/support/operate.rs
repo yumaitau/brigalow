@@ -197,6 +197,28 @@ async fn at_usr_01_administrators_decide_who_gets_in() {
     assert_eq!(change(&f, &admin, &kim, &[("do", "sign_out")]).await, 303);
     assert_eq!(get(&f, &kim_session, &format!("/orgs/{org}")).await.0, 401);
 
+    // After an upgrade, people keep the roles their last session had instead of looking locked out.
+    let mut tx = f.admin.begin().await.unwrap();
+    let forget = "UPDATE brigalow.people SET group_roles='{}' WHERE org_id=$1";
+    sqlx::query(forget)
+        .bind(org)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let upgrade = include_str!("../../../brigalow-store/migrations/0015_known_roles.sql");
+    sqlx::query(upgrade).execute(&mut *tx).await.unwrap();
+    let known: Vec<(String, Vec<String>)> = sqlx::query_as(
+        "SELECT name, group_roles FROM brigalow.people WHERE org_id=$1 ORDER BY name",
+    )
+    .bind(org)
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    // Kim's roles were given here, not by a group, so they aren't mistaken for one.
+    assert_eq!(known[0], ("kim Example".into(), vec![]));
+    assert_eq!(known[1], ("priya Example".into(), vec!["org_admin".into()]));
+    tx.rollback().await.unwrap();
+
     // AT-LOG-01: all of that is in the audit log, in words, and can be searched and downloaded.
     let audit = format!("/orgs/{org}/audit");
     let page = get(&f, &admin, &audit).await.1;
