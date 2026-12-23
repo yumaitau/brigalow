@@ -52,41 +52,56 @@
   --space-8: 2rem;
   --space-12: 3rem;
 
-  /* Colour, anchored on eucalypt green. */
-  --canvas: light-dark(oklch(0.972 0.004 165), oklch(0.165 0.008 165));
-  --ui-background: light-dark(oklch(0.997 0.001 165), oklch(0.205 0.009 165));
-  --ui-foreground: light-dark(oklch(0.235 0.015 165), oklch(0.935 0.006 165));
-  --ui-muted: light-dark(oklch(0.955 0.007 165), oklch(0.255 0.011 165));
-  --ui-muted-foreground: light-dark(oklch(0.45 0.014 165), oklch(0.735 0.012 165));
-  --ui-border: light-dark(oklch(0.895 0.007 165), oklch(0.31 0.011 165));
-  --ui-input: light-dark(oklch(0.66 0.012 165), oklch(0.52 0.013 165));
-  --ui-primary: light-dark(oklch(0.415 0.085 163), oklch(0.79 0.1 163));
-  --ui-primary-foreground: light-dark(oklch(0.985 0.004 165), oklch(0.19 0.03 165));
-  --ui-destructive: light-dark(oklch(0.485 0.17 27), oklch(0.76 0.13 25));
-  --ui-ring: light-dark(oklch(0.53 0.12 163), oklch(0.72 0.12 163));
+  /* Colour, from the Brigalow banner: midnight sky, outback orange, cyan rim light. */
+  --canvas: light-dark(oklch(0.97 0.005 267), oklch(0.17 0.02 267));
+  --ui-background: light-dark(oklch(0.997 0.001 267), oklch(0.21 0.024 267));
+  --ui-foreground: light-dark(oklch(0.225 0.03 267), oklch(0.94 0.008 267));
+  --ui-muted: light-dark(oklch(0.953 0.008 267), oklch(0.26 0.028 267));
+  --ui-muted-foreground: light-dark(oklch(0.45 0.025 267), oklch(0.75 0.018 267));
+  --ui-border: light-dark(oklch(0.893 0.01 267), oklch(0.32 0.028 267));
+  --ui-input: light-dark(oklch(0.64 0.02 267), oklch(0.54 0.03 267));
+  --brand: oklch(0.7 0.18 50);
+  --brand-light: oklch(0.79 0.16 64);
+  --brand-ink: oklch(0.179 0.022 267);
+  --lab: oklch(0.87 0.15 95);
+  --ui-primary: var(--brand);
+  --ui-primary-foreground: var(--brand-ink);
+  --link: light-dark(oklch(0.47 0.12 245), oklch(0.8 0.1 235));
+  --ui-destructive: light-dark(oklch(0.48 0.18 18), oklch(0.77 0.13 15));
+  --ui-ring: light-dark(oklch(0.56 0.13 242), oklch(0.75 0.12 238));
   --ui-ring-border: var(--ui-ring);
   --ui-radius: 0.25rem;
   --radius-panel: 0.5rem;
-  --ok: light-dark(oklch(0.425 0.1 150), oklch(0.81 0.12 150));
-  --ok-bg: light-dark(oklch(0.96 0.03 155), oklch(0.27 0.035 155));
-  --ok-line: light-dark(oklch(0.83 0.07 152), oklch(0.42 0.06 152));
-  --warn: light-dark(oklch(0.435 0.09 65), oklch(0.86 0.1 82));
-  --warn-bg: light-dark(oklch(0.965 0.045 88), oklch(0.285 0.04 78));
-  --warn-line: light-dark(oklch(0.82 0.1 82), oklch(0.46 0.07 78));
+  --ok: light-dark(oklch(0.425 0.1 152), oklch(0.82 0.12 152));
+  --ok-bg: light-dark(oklch(0.96 0.03 155), oklch(0.27 0.04 160));
+  --ok-line: light-dark(oklch(0.83 0.07 152), oklch(0.43 0.06 155));
+  --warn: light-dark(oklch(0.45 0.09 90), oklch(0.88 0.12 95));
+  --warn-bg: light-dark(oklch(0.967 0.05 98), oklch(0.27 0.035 80));
+  --warn-line: light-dark(oklch(0.83 0.11 95), oklch(0.5 0.08 82));
   --bad: var(--ui-destructive);
-  --bad-bg: light-dark(oklch(0.965 0.018 22), oklch(0.27 0.045 22));
-  --bad-line: light-dark(oklch(0.84 0.07 22), oklch(0.45 0.09 22));
-  --rail: light-dark(oklch(0.25 0.03 168), oklch(0.135 0.012 168));
-  --rail-ink: oklch(0.86 0.014 165);
-  --rail-strong: oklch(0.98 0.006 165);
-  --rail-active: light-dark(oklch(0.345 0.045 167), oklch(0.255 0.03 167));
-  --rail-focus: oklch(0.82 0.11 163);
+  --bad-bg: light-dark(oklch(0.965 0.017 12), oklch(0.27 0.05 12));
+  --bad-line: light-dark(oklch(0.84 0.07 14), oklch(0.46 0.1 14));
+
+  /* The night sky behind the sidebar, sign-in and error pages. The same in both modes. */
+  --night: oklch(0.175 0.022 267);
+  --night-line: oklch(0.3 0.03 267);
+  --night-active: oklch(0.29 0.035 267);
+  --night-ink: oklch(0.86 0.014 267);
+  --night-strong: oklch(0.985 0.004 267);
+  --dusk: oklch(0.27 0.045 10);
+  --ember: oklch(0.5 0.14 45);
+  --glow: oklch(0.34 0.08 35);
+  --rim: oklch(0.75 0.12 238);
 }
 
 *,
 *::before,
 *::after {
   box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
 }
 
 html {
@@ -156,7 +171,7 @@ code {
 
 /* Buttons that are links keep the button colours; :where lets any component override this. */
 :where(a:not([data-slot])) {
-  color: var(--ui-primary);
+  color: var(--link);
   font-weight: var(--weight-medium);
   text-underline-offset: 0.2em;
 }
@@ -204,40 +219,36 @@ code {
 }
 
 .sidebar {
-  background: var(--rail);
-  color: var(--rail-ink);
+  background: var(--night);
+  box-shadow: inset -1px 0 var(--night-line);
+  color: var(--night-ink);
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  font-size: var(--text-section);
-  font-weight: var(--weight-semibold);
-  text-decoration: none;
 }
 
-.mark {
-  width: 1.25rem;
-  height: 1.25rem;
+.logo {
+  height: 1.875rem;
   flex: none;
-  fill: var(--ui-ring);
 }
 
-.mark-vein {
-  fill: none;
-  stroke: var(--rail);
-  stroke-width: 1.25;
+.logo-light {
+  stop-color: var(--brand-light);
+}
+
+.logo-deep {
+  stop-color: var(--brand);
+}
+
+.logo-word {
+  fill: var(--night-strong);
 }
 
 .sidebar .brand {
   height: 3.5rem;
   padding-inline: var(--space-5);
-  color: var(--rail-strong);
-}
-
-.sidebar .mark {
-  fill: var(--rail-focus);
 }
 
 .nav {
@@ -252,23 +263,27 @@ code {
   gap: var(--space-3);
   padding: var(--space-2);
   border-radius: var(--ui-radius);
-  color: var(--rail-ink);
+  color: var(--night-ink);
   text-decoration: none;
   white-space: nowrap;
 }
 
 .nav a:hover,
 .nav a[aria-current="page"] {
-  background: var(--rail-active);
-  color: var(--rail-strong);
+  background: var(--night-active);
+  color: var(--night-strong);
+}
+
+.nav a[aria-current="page"] .icon {
+  color: var(--brand);
 }
 
 .count {
   margin-inline-start: auto;
   padding-inline: var(--space-2);
   border-radius: var(--ui-radius);
-  background: var(--rail-focus);
-  color: var(--rail);
+  background: var(--brand);
+  color: var(--brand-ink);
   font-size: var(--text-label);
   font-weight: var(--weight-semibold);
 }
@@ -282,7 +297,7 @@ code {
 }
 
 .sidebar :focus-visible {
-  outline-color: var(--rail-focus);
+  outline-color: var(--rim);
 }
 
 .icon {
@@ -329,15 +344,26 @@ code {
   font-size: var(--text-body);
 }
 
+/* Beside the page, navigation stays in view however long the page is. */
+@media (min-width: 48.01rem) {
+  .sidebar {
+    position: sticky;
+    top: 0;
+    align-self: start;
+    height: 100vh;
+    overflow-y: auto;
+    background: linear-gradient(to top, var(--glow) -2rem, var(--dusk) 4rem, var(--night) 16rem);
+  }
+}
+
 /* Lab mode must be impossible to miss, including beside the approve button. */
 .lab-banner {
   position: sticky;
   z-index: 1;
   top: 0;
   padding: var(--space-2) var(--space-8);
-  border-bottom: 1px solid var(--warn-line);
-  background: var(--warn-bg);
-  color: var(--warn);
+  background: var(--lab);
+  color: var(--brand-ink);
 }
 
 /* Page */
@@ -556,6 +582,16 @@ a.tile:hover {
   overflow-wrap: anywhere;
 }
 
+/* Inside a coloured panel, a table takes the panel's colours. */
+.panel[data-tone] .table th {
+  background: none;
+  color: var(--ui-foreground);
+}
+
+.panel[data-tone="bad"] :is(.table, .table td) {
+  border-color: var(--bad-line);
+}
+
 /* The file name's link covers its whole row. IDs stay above it so they can be selected. */
 .table tr:has(.cell-link),
 .table tr:has(.cell-link) code {
@@ -697,13 +733,44 @@ a.tile:hover {
   background: var(--warn-bg);
 }
 
-/* Sign-in and errors */
+/* Sign-in and errors: one panel under the night sky, dark in both modes. */
+html:has(.gate) {
+  color-scheme: dark;
+  min-height: 100%;
+  background:
+    radial-gradient(
+        120% 50vh at 50% 112%,
+        var(--ember),
+        oklch(from var(--ember) l c h / 0.4) 40%,
+        oklch(from var(--ember) l c h / 0.1) 72%,
+        transparent
+      )
+      fixed,
+    linear-gradient(to top, var(--dusk), var(--night) 75vh) fixed;
+}
+
+body:has(.gate) {
+  background: none;
+}
+
 .gate {
   display: grid;
-  gap: var(--space-4);
+  gap: var(--space-6);
   max-width: 28rem;
   margin-inline: auto;
-  padding: 16vh var(--space-4) var(--space-8);
+  padding: 18vh var(--space-4) var(--space-8);
+}
+
+.gate .brand {
+  justify-content: center;
+}
+
+.gate .logo {
+  height: 3rem;
+}
+
+.gate .actions [data-slot="button"] {
+  flex: 1;
 }
 
 @media (max-width: 60rem) {
@@ -763,6 +830,7 @@ a.tile:hover {
 
   .decide {
     margin-inline: calc(var(--space-4) * -1);
+    padding-inline: var(--space-4);
     border-inline: 0;
     border-radius: 0;
   }
@@ -781,8 +849,11 @@ a.tile:hover {
   }
 
   .tile {
-    align-content: space-between;
     padding: var(--space-3) var(--space-4);
+  }
+
+  .tile-label {
+    min-height: 3em;
   }
 
   .details {

@@ -8,7 +8,7 @@ Enterprise tool, not a marketing site. People come here to upload a script, or t
 
 - **Genre:** modern-minimal.
 - **Every signed-in page:** sidebar, top bar, page heading, then panels. No page invents its own layout.
-- **Sign-in and error pages:** one centred panel, no sidebar.
+- **Sign-in and error pages:** the logo and one centred panel under a night sky, no sidebar. Dark in both modes.
 
 ## Type
 
@@ -17,7 +17,7 @@ One family, IBM Plex Sans, bundled with the app so it works offline. IBM Plex Mo
 | Token | Size | Used for |
 | --- | --- | --- |
 | `--text-title` | 24px | Page heading and summary numbers |
-| `--text-section` | 16px | Panel headings, brand |
+| `--text-section` | 16px | Panel headings |
 | `--text-body` | 14px | Everything else, including buttons, fields, hints, tables and code |
 | `--text-label` | 12px | Table headings, badges and phone navigation |
 
@@ -25,11 +25,17 @@ Weights: 400 for text, 500 for labels and links, 600 for headings. No other size
 
 ## Colour
 
-Tokens are in `app.css`, each with a light and a dark value. The anchor hue is eucalypt green (165).
+Colours come from the Brigalow banner: a midnight sky, outback orange and cyan rim light. Tokens are in `app.css`. Page colours have a light and a dark value, and greys lean towards midnight blue (hue 267).
 
-- **Green** marks the main action, the current page and focus. Nothing decorative.
-- **Status colours** always come with a word: green signed, amber needs review, red stopped, grey in progress.
-- **Sidebar** stays dark in both modes.
+- **Orange** marks the main action, the current page and the count of work waiting. Text on orange is midnight, because white on orange is too hard to read.
+- **Blue** marks links and keyboard focus, so neither looks like an action or a status.
+- **Status colours** always come with a word: green signed, gold needs review, crimson stopped, grey in progress. Gold and crimson sit well away from the brand orange.
+- **Night sky** fills the sidebar and the sign-in and error pages in both modes, with a sunset glow at the bottom. It's drawn in CSS. No photographs.
+- All text has a contrast of at least 4.5 to 1.
+
+## Logo
+
+A shield with a leaf inside, amber on the left half and deeper orange on the right, then the word Brigalow in white. It's one inline SVG, `templates/_logo.html`, and the shield alone is the browser tab icon. The word is drawn as shapes, so the page still uses one font family. The logo always sits on the night sky.
 
 ## Parts
 
