@@ -5,9 +5,31 @@ param([Parameter(Mandatory)][string]$Path)
 $ErrorActionPreference = 'Stop'
 $tokens = $null; $problems = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tokens, [ref]$problems)
-$findings = [System.Collections.Generic.List[object]]::new()
+# One pass over the script collects everything the rules look at. Scripts can be 20 MB.
+class Collector : System.Management.Automation.Language.AstVisitor {
+    $Commands = [System.Collections.Generic.List[object]]::new()
+    $Calls = [System.Collections.Generic.List[object]]::new()
+    $Redirections = [System.Collections.Generic.List[object]]::new()
+    $Drives = [System.Collections.Generic.List[object]]::new()
+    $Functions = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    [System.Management.Automation.Language.AstVisitAction] VisitCommand([System.Management.Automation.Language.CommandAst]$a) { $this.Commands.Add($a); return 'Continue' }
+    [System.Management.Automation.Language.AstVisitAction] VisitInvokeMemberExpression([System.Management.Automation.Language.InvokeMemberExpressionAst]$a) { $this.Calls.Add($a); return 'Continue' }
+    [System.Management.Automation.Language.AstVisitAction] VisitFileRedirection([System.Management.Automation.Language.FileRedirectionAst]$a) { $this.Redirections.Add($a); return 'Continue' }
+    [System.Management.Automation.Language.AstVisitAction] VisitVariableExpression([System.Management.Automation.Language.VariableExpressionAst]$a) {
+        if ($a.VariablePath.IsDriveQualified) { $this.Drives.Add($a) }
+        return 'Continue'
+    }
+    [System.Management.Automation.Language.AstVisitAction] VisitFunctionDefinition([System.Management.Automation.Language.FunctionDefinitionAst]$a) { [void]$this.Functions.Add($a.Name); return 'Continue' }
+}
+$seen = [Collector]::new()
+$ast.Visit($seen)
+# Each finding is kept once, with a count. See the end of this file for why.
+$findings = [ordered]@{}
 function Add-Finding($Rule, $Severity, $Detail, $Line) {
-    $findings.Add([ordered]@{ rule = $Rule; severity = $Severity; detail = $Detail; line = $Line })
+    if ($Detail.Length -gt 300) { $Detail = $Detail.Substring(0, 300) + '...' }
+    $key = "$Rule|$Detail"
+    if ($findings.Contains($key)) { $findings[$key].times++ }
+    else { $findings[$key] = @{ rule = $Rule; severity = $Severity; detail = $Detail; line = $Line; times = 1 } }
 }
 foreach ($p in $problems | Select-Object -First 5) {
     Add-Finding 'syntax-error' 'high' "PowerShell can't read this line: $($p.Message)" $p.Extent.StartLineNumber
@@ -20,7 +42,9 @@ Get-Alias | ForEach-Object { $aliases[$_.Name] = $_.Definition }
     sleep = 'Start-Sleep'; tee = 'Tee-Object'; write = 'Write-Output'; echo = 'Write-Output'; man = 'help'; mount = 'New-PSDrive'; clear = 'Clear-Host'
     diff = 'Compare-Object'; kill = 'Stop-Process'; rmdir = 'Remove-Item'; start = 'Start-Process'; ac = 'Add-Content'; compare = 'Compare-Object'; cpp = 'Copy-ItemProperty'
 }.GetEnumerator() | ForEach-Object { $aliases[$_.Key] = $_.Value }
-$defined = @($ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object Name)
+$defined = $seen.Functions
+$harmless = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+$exists = @{}
 $unknown = [System.Collections.Generic.List[string]]::new()
 $download = $null; $execute = $null
 $tame = '^((Get|Select|Where|Sort|Group|Measure|Format|Write|ConvertTo|ConvertFrom|Compare|Join|Split|Test|Resolve)-[A-Za-z]+|ForEach-Object|Out-(String|Null|Host|Default)|New-TimeSpan|Start-Sleep|Import-Csv|Set-StrictMode|Set-Variable|New-Variable|Export-ModuleMember)$'
@@ -29,9 +53,10 @@ $notTame = '^(Get-Credential|Test-(Connection|NetConnection|WSMan)|Get-(WmiObjec
 $safeTypes = '^(System\.)?(math|string|char|int|int32|int64|long|double|decimal|bool|byte|datetime|datetimeoffset|timespan|guid|version|array|uri|regex|Text\.RegularExpressions\.Regex|convert|pscustomobject|psobject|ordered|hashtable|Management\.Automation\.PSObject|Collections\.(ArrayList|Hashtable)|Collections\.Generic\.[A-Za-z]+(`\d)?(\[.*\])?|Text\.StringBuilder|IO\.Path)$'
 $riskyMembers = '^(Delete|Kill|Invoke.*|Start|Create.*|Write.*|Save.*|Copy.*|Move.*|Set.*|Open.*|Load.*|Connect.*|Download.*|Upload.*|Send.*|Run.*|Exec.*|Change.*|Put|Terminate|Shutdown|Reboot|Encrypt|Decrypt|GetMethod.*|GetType|GetField.*|GetProperty.*|NewScriptBlock)$'
 
-foreach ($c in $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.CommandAst] }, $true)) {
-    $line = $c.Extent.StartLineNumber; $text = $c.Extent.Text
+foreach ($c in $seen.Commands) {
     $raw = $c.GetCommandName()
+    if ($raw -and $harmless.Contains($raw)) { continue }
+    $line = $c.Extent.StartLineNumber; $text = $c.Extent.Text
     if (-not $raw) {
         $first = $c.CommandElements[0]
         if ($first -isnot [System.Management.Automation.Language.ScriptBlockExpressionAst]) {
@@ -40,8 +65,11 @@ foreach ($c in $ast.FindAll({ $args[0] -is [System.Management.Automation.Languag
         continue
     }
     $name = if ($aliases.ContainsKey($raw)) { $aliases[$raw] } else { ($raw -split '\\')[-1] }
-    if ($raw -notin $defined -and $name -notin $defined -and -not (Get-Command -Name $name -ErrorAction Ignore)) { $unknown.Add($name) }
-    if ($raw -notin $defined -and ($name -notmatch $tame -or $name -match $notTame)) {
+    if (-not $exists.ContainsKey($name)) { $exists[$name] = [bool](Get-Command -Name $name -ErrorAction Ignore) }
+    if (-not $defined.Contains($raw) -and -not $defined.Contains($name) -and -not $exists[$name]) { $unknown.Add($name) }
+    # Nothing below can say anything about these, however they're used.
+    if ($exists[$name] -and $name -match $tame -and $name -notmatch $notTame -and $name -notin 'ForEach-Object', 'ConvertTo-SecureString') { [void]$harmless.Add($raw); continue }
+    if (-not $defined.Contains($raw) -and ($name -notmatch $tame -or $name -match $notTame)) {
         if ($name -eq 'New-Object') {
             $type = @($c.CommandElements | Select-Object -Skip 1 | Where-Object { $_ -isnot [System.Management.Automation.Language.CommandParameterAst] })[0]
             if ($type -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $type.Value -match $safeTypes) { continue }
@@ -69,7 +97,7 @@ foreach ($c in $ast.FindAll({ $args[0] -is [System.Management.Automation.Languag
         }
     }
 }
-foreach ($m in $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.InvokeMemberExpressionAst] }, $true)) {
+foreach ($m in $seen.Calls) {
     $line = $m.Extent.StartLineNumber
     if ($m.Member -isnot [System.Management.Automation.Language.StringConstantExpressionAst]) {
         Add-Finding 'dynamic-method' 'medium' 'Calls a method whose name is worked out at run time' $line
@@ -80,12 +108,12 @@ foreach ($m in $ast.FindAll({ $args[0] -is [System.Management.Automation.Languag
         Add-Finding 'dotnet-call' 'medium' "Calls the method $($m.Member.Value)" $line
     }
 }
-foreach ($r in $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FileRedirectionAst] }, $true)) {
+foreach ($r in $seen.Redirections) {
     if ($r.Location.Extent.Text -ne '$null') { Add-Finding 'writes-file' 'medium' "Writes output to a file: $($r.Location.Extent.Text)" $r.Extent.StartLineNumber }
 }
-foreach ($v in $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.VariableExpressionAst] }, $true)) {
+foreach ($v in $seen.Drives) {
     # ${C:\file} reads or writes a file through variable syntax.
-    if ($v.VariablePath.IsDriveQualified -and $v.VariablePath.DriveName -ne 'env') { Add-Finding 'drive-variable' 'medium' "Uses $($v.Extent.Text) to reach a file or function" $v.Extent.StartLineNumber }
+    if ($v.VariablePath.DriveName -ne 'env') { Add-Finding 'drive-variable' 'medium' "Uses $($v.Extent.Text) to reach a file or function" $v.Extent.StartLineNumber }
 }
 foreach ($u in $ast.UsingStatements) {
     if ($u.UsingStatementKind -ne 'Namespace') { Add-Finding 'loads-code' 'medium' "Loads other code: $($u.Extent.Text)" $u.Extent.StartLineNumber }
@@ -109,7 +137,16 @@ if ($web.Success) {
     $download = $at
 }
 if ($download -and ($execute -or $body -match '(?i)\[scriptblock\]::Create')) {
-    Add-Finding 'download-and-run' 'high' 'Downloads code and runs it, so the signed script would not control what executes' $download
+    Add-Finding 'download-and-run' 'high' 'Downloads code and runs it, so nobody can check what will really run' $download
 }
 if ($body -match '(?i)FromBase64String' -and $execute) { Add-Finding 'hidden-code' 'high' 'Decodes hidden text and runs it' $execute }
-[ordered]@{ findings = @($findings); unknown = @($unknown | Sort-Object -Unique) } | ConvertTo-Json -Depth 5 -Compress
+# Brigalow accepts 200 findings. Put the worst first, so padding a script with small ones can't push a
+# serious one off the end, and say so when there were more.
+$order = @{ high = 0; medium = 1; low = 2; info = 3 }
+$sorted = @($findings.Values | Sort-Object -Stable { $order[$_.severity] })
+$kept = @($sorted | Select-Object -First 190 | ForEach-Object {
+    $detail = if ($_.times -gt 1) { "$($_.detail) ($($_.times) times)" } else { $_.detail }
+    [ordered]@{ rule = $_.rule; severity = $_.severity; detail = $detail; line = $_.line }
+})
+if ($sorted.Count -gt 190) { $kept += [ordered]@{ rule = 'more-findings'; severity = 'medium'; detail = "There are $($sorted.Count - 190) more things to review than fit in this list"; line = $null } }
+[ordered]@{ findings = $kept; unknown = @($unknown | Sort-Object -Unique) } | ConvertTo-Json -Depth 5 -Compress

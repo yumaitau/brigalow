@@ -16,7 +16,7 @@ here = pathlib.Path(__file__).resolve().parent
 tag = "brigalow-sandbox-test:" + secrets.token_hex(4)
 CLIENT = """import json,sys,urllib.request
 r=urllib.request.Request('http://127.0.0.1:8088/scan',data=sys.stdin.buffer.read(),headers={'authorization':'Bearer '+sys.argv[1]})
-print(urllib.request.urlopen(r,timeout=120).read().decode())"""
+print(urllib.request.urlopen(r,timeout=230).read().decode())"""
 # Assembled at run time: endpoint protection on developer machines quarantines the literal string.
 EICAR = "X5O!P%@AP[4\\PZX54(P^)7CC)7}$" + "EICAR-STANDARD-" + "ANTIVIRUS-TEST-FILE!$H+H*"
 SAMPLES = {
@@ -25,6 +25,11 @@ SAMPLES = {
     "hang": "Start-Sleep -Seconds 600\n",
     "snoop": "if (Get-Content /proc/1/environ -ErrorAction Ignore) { exit 77 }\nif (Get-ChildItem /evidence -ErrorAction Ignore) { exit 78 }\nif (Get-Content /sandbox/supervisor.py -ErrorAction Ignore) { exit 79 }\nGet-Process python3 -ErrorAction Ignore | Stop-Process -ErrorAction Ignore\n",
     "eicar": EICAR,
+    # 200 small findings used to push a serious one off the end of the list.
+    "padded": "\n".join(f"Remove-Item 'C:\\Temp\\{i}' ; Stop-Thing{i} ; $x.Kill{i}()" for i in range(400)) + "\n# mimikatz\n",
+    # Close to the 20 MB limit: one long embedded file, and a great many short lines.
+    "payload": "$data = '" + "QUJD" * 4_700_000 + "'\nWrite-Output $data.Length\n",
+    "lines": "$n = 0\nif ($n) {\n" + "Write-Output 'line of a very long script'\n" * 440_000 + "}\n",
 }
 
 
@@ -60,6 +65,11 @@ try:
     assert run["hang"]["timed_out"] and not run["hang"]["completed"]
     assert run["snoop"]["completed"] and run["snoop"]["exit_code"] == 0, "sample reached supervisor state"
     assert reports["eicar"]["antivirus"]["infected"] and not run["eicar"]["completed"]
+    padded = reports["padded"]["findings"]
+    assert len(padded) <= 200 and padded[0]["rule"] == "credential-theft" and padded[-1]["rule"] == "more-findings", padded[:2]
+    # Reading 440,000 commands takes longer than this test lets a sample run. That's reported, not hidden.
+    assert run["payload"]["completed"] and not reports["payload"]["findings"], reports["payload"]["findings"][:2]
+    assert not reports["lines"]["findings"] and (run["lines"]["completed"] or run["lines"]["timed_out"]), run["lines"]
     print("AT-SCR-06: sandbox evidence, timeout, isolation and malware detection verified")
 finally:
     docker("rmi", "-f", tag)

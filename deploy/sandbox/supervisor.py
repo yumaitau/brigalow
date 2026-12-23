@@ -24,6 +24,7 @@ IDLE_SECONDS = 900
 SAMPLE_UID = 20001
 TOKEN = os.environ.pop("SANDBOX_TOKEN", "")
 HOME = "/home/sample"
+MAX_BYTES = 20 * 1_048_576  # Brigalow enforces the same limit.
 # Files PowerShell and .NET create for themselves on every start.
 NOISE = re.compile(
     r"^(/dev/|/proc/|/home/sample/\.(cache|local|config|dotnet)(/|$)|/tmp/(\.dotnet|clr-debug-pipe|dotnet-diagnostic|CoreFxPipe|"
@@ -33,12 +34,20 @@ CLEAN_ENV = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": HOME, "LANG": "C.UT
              "POWERSHELL_TELEMETRY_OPTOUT": "1", "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "POWERSHELL_UPDATECHECK": "Off"}
 
 
+# ClamAV calls a file it skipped for size "OK". Set its limits well above ours, and report anything
+# that still exceeds one instead of trusting it.
+SCAN_LIMITS = ["--max-filesize=100M", "--max-scansize=400M", "--max-scantime=140000", "--alert-exceeds-max=yes"]
+
+
 def antivirus(path):
-    result = subprocess.run(["clamscan", "--no-summary", "--stdout", path], capture_output=True, text=True, timeout=150)
+    result = subprocess.run(["clamscan", "--no-summary", "--stdout", *SCAN_LIMITS, path], capture_output=True, text=True, timeout=150)
     version = subprocess.run(["clamscan", "--version"], capture_output=True, text=True, timeout=30).stdout.strip()
     match = re.search(r": (.+) FOUND", result.stdout)
-    return {"engine": version[:120] or "ClamAV", "completed": result.returncode in (0, 1),
-            "infected": match.group(1)[:200] if match else None}
+    found = match.group(1)[:200] if match else None
+    # Not malware, but not checked in full either. Say it didn't finish.
+    skipped = bool(found and found.startswith("Heuristics.Limits.Exceeded"))
+    return {"engine": version[:120] or "ClamAV", "completed": result.returncode in (0, 1) and not skipped,
+            "infected": None if skipped else found}
 
 
 def static(path):
@@ -133,7 +142,7 @@ def scan(request):
         raise ValueError("version")
     content = base64.b64decode(request["content"], validate=True)
     suffix = os.path.splitext(request["name"])[1].lower()
-    if suffix not in (".ps1", ".psm1", ".psd1") or not 0 < len(content) <= 1_048_576:
+    if suffix not in (".ps1", ".psm1", ".psd1") or not 0 < len(content) <= MAX_BYTES:
         raise ValueError("input")
     os.makedirs("/evidence", mode=0o700, exist_ok=True)
     path = "/evidence/sample" + suffix
@@ -173,7 +182,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path != "/scan" or not hmac.compare_digest(given.encode(), f"Bearer {TOKEN}".encode()):
             return self.reply(404, {})
         size = int(self.headers.get("content-length", "0"))
-        if not 0 < size <= 1_500_000:
+        if not 0 < size <= MAX_BYTES * 4 // 3 + 4096:
             return self.reply(413, {})
         reusable = os.environ.get("SANDBOX_REUSABLE") == "1"
         if not Handler.used.acquire(blocking=reusable):
