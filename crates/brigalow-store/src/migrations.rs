@@ -119,6 +119,13 @@ pub static MIGRATOR: LazyLock<Migrator> = LazyLock::new(|| {
             include_str!("../migrations/0016_email_and_threat_intel.sql").into_sql_str(),
             false,
         ),
+        Migration::new(
+            17,
+            "attack techniques".into(),
+            MigrationType::Simple,
+            include_str!("../migrations/0017_attack_techniques.sql").into_sql_str(),
+            false,
+        ),
     ])
 });
 

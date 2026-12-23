@@ -1269,3 +1269,11 @@ body:has(.gate) {
     padding-inline: 3rem var(--space-3);
   }
 }
+
+/* Addresses a script mentions. */
+.mentions {
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}

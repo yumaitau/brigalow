@@ -72,6 +72,35 @@ pub struct Match {
     pub found: String,
     pub line: Option<u32>,
 }
+/// One threat list a script was compared with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListUsed {
+    pub name: String,
+    pub entries: i64,
+    /// When it last changed or was confirmed, as Unix seconds. Never, if it hadn't loaded.
+    pub updated: Option<i64>,
+}
+/// Somewhere a script mentions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mentioned {
+    pub value: String,
+    pub line: Option<u32>,
+}
+/// What a script was compared with, and what that found. Kept with the script, because lists change.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Compared {
+    pub lists: Vec<ListUsed>,
+    /// How many domains, addresses and links it mentions, and the first few of them.
+    pub mentions: usize,
+    pub shown: Vec<Mentioned>,
+    pub matches: Vec<Match>,
+}
+impl Compared {
+    /// The lists that had something to compare with.
+    pub fn loaded(&self) -> impl Iterator<Item = &ListUsed> {
+        self.lists.iter().filter(|l| l.updated.is_some())
+    }
+}
 /// What to do about a script that names a listed address. A listed file is always blocked.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

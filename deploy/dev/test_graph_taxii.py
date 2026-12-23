@@ -54,7 +54,7 @@ class Https(Quiet):
             status = 404
         elif self.headers.get("Accept") != TAXII:
             status = 406
-        elif query.get("match[type]") != "indicator":
+        elif query.get("match[type]") not in ("indicator", "attack-pattern"):
             status = 400
         if status != 200:
             return self.answer(status, Location="https://elsewhere.example/")

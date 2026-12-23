@@ -54,6 +54,7 @@ impl Outside {
         threats::Config {
             org,
             name: "Example CERT".into(),
+            kind: threats::FeedKind::Indicators,
             url: format!("{}/api/collections/1/", self.https),
             username: Some("agency".into()),
             secret_file: Some(self.dir.path().join("secret")),
@@ -200,6 +201,40 @@ async fn at_intel_01_a_feed_is_followed_and_never_trusted() {
     assert_eq!(look("iwr https://evil.example/a").await, []);
     assert_eq!(look("iwr https://ok.example/bad.ps1").await, []);
     assert_eq!(look("iwr https://new.example/").await.len(), 1);
+    // ATT&CK explains findings. It isn't a list of bad things, so nothing is ever compared with it.
+    let technique = |id: &str, name: &str, retired: bool| {
+        json!({"type":"attack-pattern","id":format!("attack-pattern--{id}"),"name":name,"revoked":retired,
+               "external_references":[{"source_name":"mitre-attack","external_id":id}],
+               "kill_chain_phases":[{"kill_chain_name":"mitre-attack","phase_name":"execution"}]})
+    };
+    outside.say(
+        "objects.json",
+        &listing(&[
+            (1, technique("T1059.001", "PowerShell", false)),
+            (2, technique("T1105", "Ingress Tool Transfer", false)),
+            (3, technique("T1562.001", "Impair Defenses", true)),
+        ]),
+    );
+    let mut config = outside.feed(f.orgs[0]);
+    config.name = "ATT&CK".into();
+    config.kind = threats::FeedKind::Techniques;
+    let attack = tokio::task::spawn_blocking(move || threats::build(&[config]).unwrap())
+        .await
+        .unwrap();
+    assert!(attack[0].refresh(&tenant).await.unwrap());
+    let state = tenant.threat_feed("ATT&CK").await.unwrap();
+    assert_eq!((state.indicators, state.unused), (2, 0));
+    let names = vec!["ATT&CK".to_string()];
+    let known = tenant
+        .techniques(&names, &["T1059.001", "T1562.001"])
+        .await
+        .unwrap();
+    assert_eq!(known.len(), 1);
+    assert_eq!(
+        (known[0].name.as_str(), known[0].tactics.as_slice()),
+        ("PowerShell", &["execution".to_string()][..])
+    );
+    assert_eq!(other.techniques(&names, &["T1059.001"]).await.unwrap(), []);
     f.store.close().await;
     f.admin.close().await;
 }
@@ -257,6 +292,7 @@ pub(crate) async fn a_feed_changes_what_can_be_signed(
     let (signed, status, page) = send("Early.ps1", "iwr https://later.example/a").await;
     assert_eq!(status, "signed");
     assert!(page.contains("threat list hasn\u{2019}t loaded yet"));
+    assert!(page.contains("No malware found, but addresses weren\u{2019}t compared"));
 
     outside.say(
         "objects.json",
@@ -270,6 +306,11 @@ pub(crate) async fn a_feed_changes_what_can_be_signed(
     assert_eq!(status, "blocked");
     assert!(page.contains("Mentions evil.example, which is on the Example CERT threat list"));
     assert!(!page.contains("<b>1</b>") && page.contains("Line 1"));
+    assert!(page.contains("On a threat list: evil.example"));
+    let (_, status, page) = send("Fine.ps1", "iwr https://fine.example").await;
+    assert_eq!(status, "signed");
+    assert!(page.contains("No known indicators of compromise found"));
+    assert!(page.contains("2 compared. None are on a threat list"));
     // One under a listed domain might be someone else's, so a person decides.
     let (_, status, _) = send("Under.ps1", "iwr https://www.evil.example").await;
     assert_eq!(status, "awaiting_approval");

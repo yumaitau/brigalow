@@ -206,6 +206,9 @@ pub struct Intake {
     /// Ticket or change number the uploader gave, for matching with a service desk.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reference: Option<String>,
+    /// Missing on scripts checked before there were threat lists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compared: Option<crate::intel::Compared>,
 }
 pub fn valid_name(name: &str) -> bool {
     (5..=200).contains(&name.len())

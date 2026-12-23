@@ -10,7 +10,7 @@ use crate::{
     people::People,
     portal::Support,
     siem::{Connection, SiemTemplate},
-    threats::{FeedView, LateView, ThreatsTemplate},
+    threats::{indicators, FeedKind, FeedView, LateView, ThreatsTemplate},
     users::{self, ListTemplate as UsersTemplate, Provider},
     web::{CompleteTemplate, ErrorTemplate, HomeTemplate, ProjectTemplate, Shell, SignInTemplate},
 };
@@ -18,13 +18,18 @@ use askama::Template;
 use brigalow_core::{
     approvals::{Approval, Decision, Rule},
     audit::{Entry as AuditEntry, Event, GENESIS},
-    intake::{Antivirus, Detonation, Finding, Intake, Report, Route, Severity, State, Verdict},
+    intake::{
+        Antivirus, Detonation, Event as SandboxEvent, EventKind, Finding, Intake, Report, Route,
+        Severity, State, Verdict,
+    },
+    intel::{Compared, Kind, ListUsed, Match, Mentioned},
     rbac::{Principal, Role},
 };
 use brigalow_store::{
     access::{Access, User},
     approvals::{Decided, Progress},
     intake::Listed,
+    intel::Technique,
 };
 use uuid::Uuid;
 
@@ -131,6 +136,7 @@ fn guides() -> Vec<(&'static str, String)> {
 fn threat_lists(trouble: bool) -> ThreatsTemplate {
     let feed = |name: &str, host: &str, failing: bool| FeedView {
         name: name.into(),
+        kind: FeedKind::Indicators,
         host: host.into(),
         every: "Every hour".into(),
         blocks: true,
@@ -152,6 +158,13 @@ fn threat_lists(trouble: bool) -> ThreatsTemplate {
         feeds: if trouble {
             vec![
                 feed("Example CERT", "taxii.cert.example", false),
+                FeedView {
+                    kind: FeedKind::Techniques,
+                    every: "Every day".into(),
+                    indicators: "706".into(),
+                    unused: None,
+                    ..feed("MITRE ATT&CK", "attack-taxii.mitre.org", false)
+                },
                 feed("Industry sharing group", "feeds.example.org", true),
             ]
         } else {
@@ -485,7 +498,13 @@ fn sample(kind: Sample) -> (Listed, String) {
                     "Runs text as code with Invoke-Expression",
                     2,
                 ),
-                finding(Severity::Medium, "network", "Downloads from the network", 2),
+                finding(Severity::Medium, "network-command", "Downloads from the network", 2),
+                finding(
+                    Severity::High,
+                    "threat-list",
+                    "Mentions updates.example.com, which is on the Example CERT threat list as \u{201c}Loader C2\u{201d}",
+                    2,
+                ),
             ],
         ),
         Failed => ("Get-DiskSpace.psm1", "alex", &largest, vec![]),
@@ -586,6 +605,7 @@ fn sample(kind: Sample) -> (Listed, String) {
             }),
             failure: (kind == Failed).then(|| "sandbox_start_timeout".into()),
             reference: (kind == Waiting).then(|| "CHG0031337".into()),
+            compared: checked.then(|| compared(kind == Blocked)),
         },
         created_at: at,
         checked_at: (kind != Checking).then_some(at + 120),
@@ -600,7 +620,7 @@ fn script(kind: Sample, viewer: &str) -> PageTemplate {
     } else {
         shell("scripts")
     };
-    view(
+    let mut page = view(
         shell,
         &person(viewer),
         NOW,
@@ -608,7 +628,56 @@ fn script(kind: Sample, viewer: &str) -> PageTemplate {
         content.as_bytes(),
         1,
         &people(viewer),
-    )
+    );
+    let known = [
+        ("T1059.001", "PowerShell"),
+        ("T1105", "Ingress Tool Transfer"),
+    ]
+    .map(|(id, name)| Technique {
+        id: id.into(),
+        technique: id.into(),
+        name: name.into(),
+        tactics: vec![],
+    });
+    if let Some(verdict) = &listed.intake.verdict {
+        page.explain(&verdict.reasons, &known);
+    }
+    page
+}
+fn compared(found: bool) -> Compared {
+    let mentions = |value: &str| Mentioned {
+        value: value.into(),
+        line: Some(2),
+    };
+    Compared {
+        lists: vec![ListUsed {
+            name: "Example CERT".into(),
+            entries: 48_213,
+            updated: Some(NOW - 900),
+        }],
+        mentions: if found { 2 } else { 0 },
+        shown: if found {
+            vec![
+                mentions("updates.example.com"),
+                mentions("https://updates.example.com/steps.ps1"),
+            ]
+        } else {
+            vec![]
+        },
+        matches: if found {
+            vec![Match {
+                feed: "Example CERT".into(),
+                indicator: "indicator--1".into(),
+                name: "Loader C2".into(),
+                kind: Kind::Domain,
+                listed: "updates.example.com".into(),
+                found: "updates.example.com".into(),
+                line: Some(2),
+            }]
+        } else {
+            vec![]
+        },
+    }
 }
 /// What the list holds for this person: Sam sees only their own uploads.
 fn rows(viewer: &str) -> Vec<Row> {
@@ -1168,6 +1237,71 @@ fn emails_say_what_to_do_and_nothing_can_decide_from_one() {
         assert!(!html.contains(text), "{text}");
     }
 }
+/// "Nothing found" is only said about what was really compared.
+#[test]
+fn every_script_says_whether_anything_known_to_be_bad_was_found() {
+    let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+    let clean = page("script-signed");
+    for text in [
+        "No known indicators of compromise found",
+        ">None found<",
+        "Its fingerprints aren\u{2019}t on a threat list",
+        "It didn\u{2019}t try to connect to anything",
+        "Example CERT, 48,213 entries, updated <time",
+    ] {
+        assert!(clean.contains(text), "{text}");
+    }
+    let bad = page("script-blocked");
+    for text in [
+        "Indicators of compromise found",
+        "On a threat list: updates.example.com",
+        "<code>https://updates.example.com/steps.ps1</code>, line 2",
+        "T1105 Ingress Tool Transfer",
+        "https://attack.mitre.org/techniques/T1059/001/",
+    ] {
+        assert!(bad.contains(text), "{text}");
+    }
+    assert!(!page("script-checking").contains("indicators-heading"));
+
+    let (listed, _) = sample(Sample::Signed);
+    let mut intake = listed.intake;
+    // Without a list, it doesn't claim the addresses are clean.
+    let compared = intake.compared.as_mut().unwrap();
+    compared.lists[0].updated = None;
+    compared.mentions = 3;
+    let some = indicators(&intake).unwrap();
+    assert_eq!((some.label, some.tone), ("Partly checked", ""));
+    assert_eq!(
+        some.addresses,
+        "3 found, but not compared with a threat list"
+    );
+    assert!(some.lists.is_empty() && some.file.contains("Not compared"));
+    // A malware match counts on its own, and says why the sandbox has nothing to say.
+    let report = intake.report.as_mut().unwrap();
+    report.antivirus.infected = Some("Win.Test.EICAR".into());
+    report.detonation.completed = false;
+    let bad = indicators(&intake).unwrap();
+    assert_eq!(
+        (bad.label, bad.malware.as_str()),
+        ("Found", "Matched Win.Test.EICAR")
+    );
+    assert!(bad.sandbox.contains("already blocked"));
+    // What it tried to reach is shown even when nothing is listed.
+    let report = intake.report.as_mut().unwrap();
+    report.antivirus.infected = None;
+    report.detonation.events = vec![SandboxEvent {
+        kind: EventKind::Network,
+        detail: "203.0.113.9 port 443".into(),
+    }];
+    let tried = indicators(&intake).unwrap();
+    assert_eq!(tried.sandbox, "Tried to reach 203.0.113.9 port 443");
+    // Scripts from before this existed say so.
+    intake.compared = None;
+    assert!(indicators(&intake)
+        .unwrap()
+        .addresses
+        .contains("Not looked for"));
+}
 #[test]
 fn threat_lists_and_email_pages_say_what_is_wrong() {
     let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
@@ -1178,6 +1312,8 @@ fn threat_lists_and_email_pages_say_what_is_wrong() {
         "It didn\u{2019}t accept Brigalow",
         "48,213",
         ", 2 need attention",
+        "Explains findings to reviewers",
+        "706",
     ] {
         assert!(lists.contains(text), "{text}");
     }

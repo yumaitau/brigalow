@@ -13,6 +13,16 @@ pub struct Indicator {
     pub valid_from: Option<i64>,
     pub valid_until: Option<i64>,
 }
+/// An ATT&CK technique, from a feed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Technique {
+    /// The feed's own ID for it.
+    pub id: String,
+    /// Such as "T1059.001".
+    pub technique: String,
+    pub name: String,
+    pub tactics: Vec<String>,
+}
 /// How a feed is going. Times are Unix seconds.
 #[derive(Debug, Clone, Default)]
 pub struct ThreatFeed {
@@ -187,6 +197,61 @@ current!(),
         tx.commit().await?;
         Ok(())
     }
+    /// Stores one page of techniques. Like indicators, each object replaces what it said before.
+    pub async fn save_techniques(
+        &self,
+        feed: &str,
+        seen: &[String],
+        keep: &[Technique],
+    ) -> Result<(), Error> {
+        let mut tx = self.begin().await?;
+        sqlx::query("DELETE FROM brigalow.techniques WHERE org_id=$1 AND feed=$2 AND id=ANY($3)")
+            .bind(self.org_id)
+            .bind(feed)
+            .bind(seen)
+            .execute(&mut *tx)
+            .await?;
+        for t in keep {
+            sqlx::query("INSERT INTO brigalow.techniques (org_id,feed,id,technique,name,tactics) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING")
+                .bind(self.org_id)
+                .bind(feed)
+                .bind(&t.id)
+                .bind(&t.technique)
+                .bind(&t.name)
+                .bind(&t.tactics)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+    /// The named techniques that the named feeds still have.
+    pub async fn techniques(
+        &self,
+        feeds: &[String],
+        wanted: &[&str],
+    ) -> Result<Vec<Technique>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<(String, String, String, Vec<String>)> = sqlx::query_as(
+            "SELECT DISTINCT ON (technique) id, technique, name, tactics FROM brigalow.techniques
+             WHERE org_id=$1 AND feed=ANY($2) AND technique=ANY($3) ORDER BY technique, feed, id",
+        )
+        .bind(self.org_id)
+        .bind(feeds)
+        .bind(wanted)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, technique, name, tactics)| Technique {
+                id,
+                technique,
+                name,
+                tactics,
+            })
+            .collect())
+    }
     pub async fn threat_feed(&self, name: &str) -> Result<ThreatFeed, Error> {
         let mut tx = self.begin().await?;
         type Row = (
@@ -207,7 +272,8 @@ current!(),
         .fetch_optional(&mut *tx)
         .await?;
         let indicators: i64 = sqlx::query_scalar(
-            "SELECT count(DISTINCT id) FROM brigalow.indicators WHERE org_id=$1 AND feed=$2",
+            "SELECT (SELECT count(DISTINCT id) FROM brigalow.indicators WHERE org_id=$1 AND feed=$2)
+                  + (SELECT count(*) FROM brigalow.techniques WHERE org_id=$1 AND feed=$2)",
         )
         .bind(self.org_id)
         .bind(name)

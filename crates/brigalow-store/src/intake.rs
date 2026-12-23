@@ -4,6 +4,7 @@ use crate::{
 };
 use brigalow_core::{
     intake::{Intake, Report, Route, State, Verdict},
+    intel::Compared,
     policy::RequestState,
 };
 pub struct Listed {
@@ -126,7 +127,7 @@ impl Tenant {
     pub async fn finish_scan(
         &self,
         id: Uuid,
-        outcome: Result<(Report, Verdict), &'static str>,
+        outcome: Result<(Report, Verdict, Compared), &'static str>,
     ) -> Result<Intake, Error> {
         let mut tx = self.begin().await?;
         self.lock_audit(&mut tx).await?;
@@ -139,7 +140,7 @@ impl Tenant {
         .await?;
         let mut intake = row.ok_or(Error::Conflict)?.0;
         match outcome {
-            Ok((report, verdict)) => {
+            Ok((report, verdict, compared)) => {
                 intake.state = if verdict.route == Route::Block {
                     State::Blocked
                 } else {
@@ -147,6 +148,7 @@ impl Tenant {
                 };
                 intake.report = Some(report);
                 intake.verdict = Some(verdict);
+                intake.compared = Some(compared);
             }
             Err(reason) => {
                 intake.state = State::Failed;
@@ -159,6 +161,9 @@ impl Tenant {
             "severity": intake.verdict.as_ref().map(|v| v.severity),
             "route": intake.verdict.as_ref().map(|v| v.route),
             "rules": intake.verdict.as_ref().map(|v| v.reasons.iter().take(50).map(|r| r.rule.clone()).collect::<Vec<_>>()),
+            "techniques": intake.verdict.as_ref().map(|v| brigalow_core::attack::all(&v.reasons)),
+            "threat_lists": intake.compared.as_ref().map(|c| c.loaded().map(|l| l.name.clone()).collect::<Vec<_>>()),
+            "threat_matches": intake.compared.as_ref().map(|c| c.matches.len()),
             "reason": intake.failure,
         });
         self.append(

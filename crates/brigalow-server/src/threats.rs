@@ -12,11 +12,14 @@ use axum::{
     response::Html,
 };
 use brigalow_core::{
-    intake::{EventKind, Finding, Report, Severity},
-    intel::{self, Kind, Match, Observable, OnMatch},
+    intake::{EventKind, Finding, Intake, Report, Severity},
+    intel::{self, Compared, Kind, ListUsed, Match, Mentioned, Observable, OnMatch},
     rbac::Action,
 };
-use brigalow_store::{intel::Indicator, Store, Tenant};
+use brigalow_store::{
+    intel::{Indicator, Technique},
+    Store, Tenant,
+};
 use serde::Deserialize;
 use serde_json::Value;
 use sha2::Digest;
@@ -34,6 +37,8 @@ const MAX_BODY: usize = 64 * 1_048_576;
 pub struct Config {
     pub org: Uuid,
     pub name: String,
+    #[serde(default)]
+    pub kind: FeedKind,
     /// The collection's own address, ending in /collections/<id>/.
     pub url: String,
     pub username: Option<String>,
@@ -52,6 +57,16 @@ pub struct Config {
     #[serde(default)]
     pub ignore: Vec<String>,
 }
+/// What a feed is for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FeedKind {
+    /// Files and addresses that attackers use. Scripts are compared with these.
+    #[default]
+    Indicators,
+    /// MITRE ATT&CK techniques. They explain findings and never decide anything.
+    Techniques,
+}
 fn hourly() -> u32 {
     60
 }
@@ -63,6 +78,7 @@ enum Auth {
 pub struct Feed {
     pub org: Uuid,
     pub name: String,
+    pub kind: FeedKind,
     pub host: String,
     pub every_minutes: u32,
     pub on_match: OnMatch,
@@ -137,6 +153,7 @@ pub fn build(configs: &[Config]) -> Result<Vec<Arc<Feed>>, &'static str> {
             Ok(Arc::new(Feed {
                 org: c.org,
                 name: c.name.clone(),
+                kind: c.kind,
                 host: url.host_str().unwrap_or_default().into(),
                 every_minutes: c.every_minutes,
                 on_match: c.on_match,
@@ -170,6 +187,7 @@ struct Envelope {
 struct Page {
     seen: Vec<String>,
     keep: Vec<Indicator>,
+    techniques: Vec<Technique>,
     unused: i64,
 }
 fn moment(value: &Value) -> Option<i64> {
@@ -225,6 +243,52 @@ fn read(objects: &[Value], min_confidence: u8) -> Page {
     }
     page
 }
+/// Reads ATT&CK's own objects. Retired techniques are forgotten.
+fn read_techniques(objects: &[Value]) -> Page {
+    let mut page = Page::default();
+    for object in objects {
+        let (Some("attack-pattern"), Some(id)) = (object["type"].as_str(), object["id"].as_str())
+        else {
+            continue;
+        };
+        if id.is_empty() || id.len() > 200 || id.chars().any(char::is_control) {
+            continue;
+        }
+        page.seen.push(id.into());
+        let yes = |key: &str| object[key].as_bool() == Some(true);
+        if yes("revoked") || yes("x_mitre_deprecated") {
+            continue;
+        }
+        let list = |key: &str| object[key].as_array().into_iter().flatten();
+        let technique = list("external_references")
+            .find(|r| r["source_name"] == "mitre-attack")
+            .and_then(|r| r["external_id"].as_str())
+            .filter(|t| technique_id(t));
+        let name = object["name"]
+            .as_str()
+            .and_then(|n| crate::people::clean(n, 120));
+        match (technique, name) {
+            (Some(technique), Some(name)) => page.techniques.push(Technique {
+                id: id.into(),
+                technique: technique.into(),
+                name,
+                tactics: list("kill_chain_phases")
+                    .filter_map(|p| p["phase_name"].as_str())
+                    .filter_map(|p| crate::people::clean(&p.replace('-', " "), 60))
+                    .take(20)
+                    .collect(),
+            }),
+            _ => page.unused += 1,
+        }
+    }
+    page
+}
+/// "T1059" or "T1059.001".
+fn technique_id(id: &str) -> bool {
+    let (main, sub) = id.split_once('.').unwrap_or((id, "000"));
+    let digits = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
+    main.strip_prefix('T').is_some_and(|m| digits(m, 4)) && digits(sub, 3)
+}
 impl Feed {
     async fn page(
         &self,
@@ -234,7 +298,11 @@ impl Feed {
         let mut url = self.objects.clone();
         {
             let mut query = url.query_pairs_mut();
-            query.append_pair("match[type]", "indicator");
+            let wanted = match self.kind {
+                FeedKind::Indicators => "indicator",
+                FeedKind::Techniques => "attack-pattern",
+            };
+            query.append_pair("match[type]", wanted);
             query.append_pair("limit", &PAGE.to_string());
             if let Some(after) = added_after {
                 query.append_pair("added_after", after);
@@ -304,10 +372,13 @@ impl Feed {
         let (mut next, mut latest, mut unused, mut changed) = (None::<String>, None, 0, false);
         for _ in 0..MAX_PAGES {
             let (envelope, last) = self.page(from.as_deref(), next.as_deref()).await?;
-            let min = self.min_confidence;
+            let (min, kind) = (self.min_confidence, self.kind);
             let (page, more, after) = tokio::task::spawn_blocking(move || {
                 (
-                    read(&envelope.objects, min),
+                    match kind {
+                        FeedKind::Indicators => read(&envelope.objects, min),
+                        FeedKind::Techniques => read_techniques(&envelope.objects),
+                    },
                     envelope.more,
                     envelope.next.filter(|n| !n.is_empty() && n.len() <= 2000),
                 )
@@ -316,10 +387,19 @@ impl Feed {
             .map_err(|_| STORE)?;
             if !page.seen.is_empty() {
                 changed = true;
-                tenant
-                    .save_indicators(&self.name, &page.seen, &page.keep)
-                    .await
-                    .map_err(|_| STORE)?;
+                match kind {
+                    FeedKind::Indicators => {
+                        tenant
+                            .save_indicators(&self.name, &page.seen, &page.keep)
+                            .await
+                    }
+                    FeedKind::Techniques => {
+                        tenant
+                            .save_techniques(&self.name, &page.seen, &page.techniques)
+                            .await
+                    }
+                }
+                .map_err(|_| STORE)?;
             }
             unused += page.unused;
             latest = last.or(latest);
@@ -363,8 +443,23 @@ impl Feed {
 pub fn of(feeds: &[Arc<Feed>], org: Uuid) -> Vec<Arc<Feed>> {
     feeds.iter().filter(|f| f.org == org).cloned().collect()
 }
-fn names(feeds: &[Arc<Feed>]) -> Vec<String> {
-    feeds.iter().map(|f| f.name.clone()).collect()
+/// Feeds of one kind, by name.
+fn names(feeds: &[Arc<Feed>], kind: FeedKind) -> Vec<String> {
+    let wanted = feeds.iter().filter(|f| f.kind == kind);
+    wanted.map(|f| f.name.clone()).collect()
+}
+/// What ATT&CK calls the techniques related to these findings, if a feed has them.
+pub(crate) async fn explain(
+    feeds: &[Arc<Feed>],
+    tenant: &Tenant,
+    findings: &[Finding],
+) -> Result<Vec<Technique>, brigalow_store::Error> {
+    let feeds = names(feeds, FeedKind::Techniques);
+    let wanted = brigalow_core::attack::all(findings);
+    if feeds.is_empty() || wanted.is_empty() {
+        return Ok(vec![]);
+    }
+    tenant.techniques(&feeds, &wanted).await
 }
 /// What a file is and mentions. Slow for a very large script, so never call it on an async thread.
 fn read_script(content: &[u8]) -> (Vec<Observable>, bool) {
@@ -382,14 +477,14 @@ fn read_script(content: &[u8]) -> (Vec<Observable>, bool) {
     }));
     (all, too_many)
 }
-/// Checks an upload against every feed. An error means it wasn't checked, so it mustn't be signed.
+/// Compares an upload with every list. An error means it wasn't compared, so it mustn't be signed.
 pub(crate) async fn check(
     feeds: &[Arc<Feed>],
     tenant: &Tenant,
     id: Uuid,
     content: Vec<u8>,
     report: &Report,
-) -> Result<Vec<Finding>, brigalow_store::Error> {
+) -> Result<(Vec<Finding>, Compared), brigalow_store::Error> {
     let (mut all, too_many) = tokio::task::spawn_blocking(move || read_script(&content))
         .await
         .map_err(|_| brigalow_store::Error::Invalid)?;
@@ -409,8 +504,23 @@ pub(crate) async fn check(
         }
     }
     tenant.save_observables(id, &all).await?;
-    if feeds.is_empty() {
-        return Ok(vec![]);
+    let mut places: Vec<_> = all.iter().filter(|o| !o.kind.is_file()).collect();
+    places.sort_by_key(|o| (o.line.unwrap_or(u32::MAX), o.kind));
+    let mut compared = Compared {
+        mentions: places.len(),
+        shown: places
+            .iter()
+            .take(20)
+            .map(|o| Mentioned {
+                value: o.value.chars().take(200).collect(),
+                line: o.line,
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let lists = names(feeds, FeedKind::Indicators);
+    if lists.is_empty() {
+        return Ok((vec![], compared));
     }
     let mut findings = vec![];
     let note = |severity, detail: String| Finding {
@@ -425,34 +535,38 @@ pub(crate) async fn check(
             "Mentions more addresses than Brigalow can check against threat lists".into(),
         ));
     }
-    for m in tenant.listed(&names(feeds), &all).await? {
+    for m in tenant.listed(&lists, &all).await? {
         if let Some(feed) = feeds.iter().find(|f| f.name == m.feed) {
-            if !feed.ignores(&m) && findings.len() < 50 {
+            if !feed.ignores(&m) && compared.matches.len() < 50 {
                 findings.push(m.finding(feed.on_match));
+                compared.matches.push(m);
             }
         }
     }
-    for feed in feeds {
-        let state = tenant.threat_feed(&feed.name).await?;
+    for name in lists {
+        let state = tenant.threat_feed(&name).await?;
         if state.checked_at.is_none() {
             findings.push(note(
                 Severity::Info,
                 format!(
-                    "The {} threat list hasn\u{2019}t loaded yet, so it wasn\u{2019}t used",
-                    feed.name
+                    "The {name} threat list hasn\u{2019}t loaded yet, so it wasn\u{2019}t used"
                 ),
             ));
         } else if state.failing_since.is_some() {
             findings.push(note(
                 Severity::Info,
                 format!(
-                    "The {} threat list couldn\u{2019}t be updated, so an older copy was used",
-                    feed.name
+                    "The {name} threat list couldn\u{2019}t be updated, so an older copy was used"
                 ),
             ));
         }
+        compared.lists.push(ListUsed {
+            name,
+            entries: state.indicators,
+            updated: state.checked_at,
+        });
     }
-    Ok(findings)
+    Ok((findings, compared))
 }
 /// Signed scripts a feed has listed since, that nobody has chosen to ignore.
 pub(crate) async fn late(
@@ -507,14 +621,109 @@ pub async fn tick(tenant: &Tenant, feeds: &[Arc<Feed>]) -> Result<(), brigalow_s
             feed.refresh(tenant).await?;
         }
     }
-    tenant.find_late_matches(&names(feeds)).await?;
+    tenant
+        .find_late_matches(&names(feeds, FeedKind::Indicators))
+        .await?;
     Ok(())
 }
 
+/// Whether anything known to be harmful was found, and exactly what was compared.
+pub(crate) struct Indicators {
+    pub tone: &'static str,
+    pub label: &'static str,
+    pub heading: &'static str,
+    pub malware: String,
+    pub file: String,
+    pub addresses: String,
+    pub sandbox: String,
+    pub shown: Vec<Mentioned>,
+    /// Name, number of entries, and when each list was last known to be right.
+    pub lists: Vec<(String, String, When)>,
+}
+/// `None` until the checks have finished.
+pub(crate) fn indicators(intake: &Intake) -> Option<Indicators> {
+    let report = intake.report.as_ref()?;
+    let none = Compared::default();
+    let compared = intake.compared.as_ref().unwrap_or(&none);
+    let any_lists = compared.loaded().next().is_some();
+    let malware = report.antivirus.infected.as_ref();
+    let (files, places): (Vec<_>, Vec<_>) = compared.matches.iter().partition(|m| m.kind.is_file());
+    let (tone, label, heading) = if malware.is_some() || !compared.matches.is_empty() {
+        ("bad", "Found", "Indicators of compromise found")
+    } else if any_lists {
+        (
+            "ok",
+            "None found",
+            "No known indicators of compromise found",
+        )
+    } else {
+        (
+            "",
+            "Partly checked",
+            "No malware found, but addresses weren\u{2019}t compared",
+        )
+    };
+    let each = |all: &[&Match], what: fn(&Match) -> &str| {
+        let mut seen: Vec<_> = all.iter().map(|m| what(m)).collect();
+        seen.dedup();
+        seen.join(", ")
+    };
+    let run = &report.detonation;
+    let mut tried: Vec<_> = run
+        .events
+        .iter()
+        .filter(|e| e.kind == EventKind::Network)
+        .map(|e| e.detail.as_str())
+        .collect();
+    tried.dedup();
+    let blocked = malware.is_some() || report.findings.iter().any(|f| f.severity == Severity::High);
+    Some(Indicators {
+        tone,
+        label,
+        heading,
+        malware: malware.map_or_else(|| "No match".into(), |name| format!("Matched {name}")),
+        file: if !files.is_empty() {
+            format!("On {}", each(&files, |m| &m.feed))
+        } else if any_lists {
+            "Its fingerprints aren\u{2019}t on a threat list".into()
+        } else {
+            "Not compared with a threat list".into()
+        },
+        addresses: match (compared.mentions, places.is_empty()) {
+            (_, false) => format!("On a threat list: {}", each(&places, |m| &m.found)),
+            (0, _) if intake.compared.is_none() => "Not looked for when this was checked".into(),
+            (0, _) => "It doesn\u{2019}t mention any".into(),
+            (n, _) if any_lists => format!("{n} compared. None are on a threat list"),
+            (n, _) => format!("{n} found, but not compared with a threat list"),
+        },
+        sandbox: if !tried.is_empty() {
+            let more = tried.len().saturating_sub(10);
+            tried.truncate(10);
+            let more = if more > 0 {
+                format!(" and {more} more")
+            } else {
+                String::new()
+            };
+            format!("Tried to reach {}{more}", tried.join(", "))
+        } else if blocked {
+            "Not run, because the script was already blocked".into()
+        } else if run.timed_out || !run.completed {
+            "None seen, but the run didn\u{2019}t finish".into()
+        } else {
+            "It didn\u{2019}t try to connect to anything".into()
+        },
+        shown: compared.shown.clone(),
+        lists: compared
+            .loaded()
+            .filter_map(|l| Some((l.name.clone(), thousands(l.entries), When(l.updated?))))
+            .collect(),
+    })
+}
 pub(crate) struct FeedView {
     pub name: String,
     pub host: String,
     pub every: String,
+    pub kind: FeedKind,
     pub blocks: bool,
     pub checked: Option<When>,
     pub failing: Option<(When, String)>,
@@ -544,7 +753,7 @@ pub(crate) fn how_often(minutes: u32) -> String {
         _ => format!("Every {minutes} minutes"),
     }
 }
-fn thousands(number: i64) -> String {
+pub(crate) fn thousands(number: i64) -> String {
     let digits = number.to_string();
     let mut out = String::new();
     for (i, digit) in digits.chars().enumerate() {
@@ -573,6 +782,7 @@ pub async fn page(
             name: feed.name.clone(),
             host: feed.host.clone(),
             every: how_often(feed.every_minutes),
+            kind: feed.kind,
             blocks: feed.on_match == OnMatch::Block,
             checked: now.checked_at.map(When),
             failing: now.failing_since.map(When).zip(now.problem),
@@ -613,6 +823,7 @@ mod tests {
         Config {
             org: Uuid::nil(),
             name: "Example".into(),
+            kind: FeedKind::Indicators,
             url: "https://taxii.example/api/collections/1/".into(),
             username: None,
             secret_file: None,
@@ -664,6 +875,40 @@ mod tests {
         assert_eq!(page.keep[0].value, "evil.example");
         assert!(!page.keep[0].name.contains('\u{202e}'));
         assert_eq!(page.keep[0].valid_until, Some(1_893_456_000));
+    }
+    #[test]
+    fn techniques_are_read_the_way_mitre_writes_them() {
+        let technique = |id: &str, extra: Value| {
+            let mut o = json!({"type":"attack-pattern","id":format!("attack-pattern--{id}"),"name":"PowerShell",
+                "external_references":[{"source_name":"other","external_id":"X"},{"source_name":"mitre-attack","external_id":id,"url":"javascript:alert(1)"}],
+                "kill_chain_phases":[{"kill_chain_name":"mitre-attack","phase_name":"defense-impairment"}]});
+            for (k, v) in extra.as_object().unwrap() {
+                o[k] = v.clone();
+            }
+            o
+        };
+        let page = read_techniques(&[
+            technique("T1059.001", json!({})),
+            technique("T1562.001", json!({"revoked":true})),
+            technique("T1000", json!({"x_mitre_deprecated":true})),
+            technique("TA0002", json!({})),
+            json!({"type":"indicator","id":"indicator--1"}),
+        ]);
+        assert_eq!(
+            (page.seen.len(), page.techniques.len(), page.unused),
+            (4, 1, 1)
+        );
+        assert_eq!(page.techniques[0].technique, "T1059.001");
+        assert_eq!(page.techniques[0].tactics, ["defense impairment"]);
+        for bad in [
+            "T105",
+            "T1059.1",
+            "T1059.001/..",
+            "1059",
+            "T\u{661}\u{662}\u{663}\u{664}",
+        ] {
+            assert!(!technique_id(bad), "{bad}");
+        }
     }
     #[test]
     fn a_name_you_rely_on_can_be_ignored() {

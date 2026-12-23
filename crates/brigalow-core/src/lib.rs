@@ -2,6 +2,7 @@
 //! No I/O lives in this crate.
 
 pub mod approvals;
+pub mod attack;
 pub mod audit;
 pub mod gates;
 pub mod intake;

@@ -198,6 +198,7 @@ async fn accept(
         verdict: None,
         failure: None,
         reference,
+        compared: None,
     };
     state
         .store
@@ -241,21 +242,24 @@ async fn process(
         record.name.clone(),
         content.clone(),
     );
-    let mut outcome = tokio::task::spawn_blocking(move || scanner.scan(nonce, &name, &bytes))
+    let outcome = tokio::task::spawn_blocking(move || scanner.scan(nonce, &name, &bytes))
         .await
         .unwrap_or(Err("sandbox_failed"))
         .and_then(|report| {
             let verdict = report.verdict(nonce, &record.sha256)?;
             Ok((report, verdict))
         });
-    if let Ok((report, verdict)) = outcome {
-        let feeds = crate::threats::of(&state.portal.threats, record.principal.org_id);
-        // Not being able to check a list isn't the same as not being on it.
-        outcome = crate::threats::check(&feeds, &tenant, record.id, content.clone(), &report)
-            .await
-            .map(|found| (report, verdict.with(found)))
-            .map_err(|_| "threat_check_failed");
-    }
+    let outcome = match outcome {
+        Err(reason) => Err(reason),
+        Ok((report, verdict)) => {
+            let feeds = crate::threats::of(&state.portal.threats, record.principal.org_id);
+            // Not being able to check a list isn't the same as not being on it.
+            crate::threats::check(&feeds, &tenant, record.id, content.clone(), &report)
+                .await
+                .map(|(found, compared)| (report, verdict.with(found), compared))
+                .map_err(|_| "threat_check_failed")
+        }
+    };
     let done = tenant.finish_scan(record.id, outcome).await?;
     let Some(verdict) = done.verdict.filter(|v| v.route != Route::Block) else {
         return Ok(());
@@ -741,6 +745,8 @@ pub(crate) struct Reason {
     pub line: Option<u32>,
     /// Where that line is, which can be on another page of a long script.
     pub href: String,
+    /// Related ATT&CK techniques: what to call each one, and where to read about it.
+    pub techniques: Vec<(String, String)>,
 }
 #[derive(Template)]
 #[template(path = "script.html")]
@@ -756,6 +762,8 @@ pub(crate) struct PageTemplate {
     pub steps: [Step; 4],
     /// A threat list has named this script since it was signed.
     pub listed_since: Option<ListedSince>,
+    pub indicators: Option<crate::threats::Indicators>,
+    pub has_techniques: bool,
     pub can_download: bool,
     pub can_decide: bool,
     /// The uploader can fix this by uploading again.
@@ -802,7 +810,12 @@ async fn page(
     let now = crate::auth::now();
     let mut page = view(shell, p, now, &listed, &content, query.page, &people);
     let feeds = crate::threats::of(&state.portal.threats, org);
-    let late = crate::threats::late(&feeds, &state.store.tenant(org), Some(id)).await?;
+    let tenant = state.store.tenant(org);
+    if let Some(verdict) = &listed.intake.verdict {
+        let known = crate::threats::explain(&feeds, &tenant, &verdict.reasons).await?;
+        page.explain(&verdict.reasons, &known);
+    }
+    let late = crate::threats::late(&feeds, &tenant, Some(id)).await?;
     if let Some(l) = late.into_iter().next() {
         page.listed_since = Some(ListedSince {
             why: format!(
@@ -817,6 +830,29 @@ async fn page(
     page.render()
         .map(Html)
         .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))
+}
+impl PageTemplate {
+    /// Adds what ATT&CK calls each finding. The findings are in the same order as the verdict's.
+    pub(crate) fn explain(
+        &mut self,
+        findings: &[brigalow_core::intake::Finding],
+        known: &[brigalow_store::intel::Technique],
+    ) {
+        for (reason, finding) in self.reasons.iter_mut().zip(findings) {
+            for id in brigalow_core::attack::techniques(finding) {
+                if let Some(t) = known.iter().find(|t| t.technique == *id) {
+                    self.has_techniques = true;
+                    reason.techniques.push((
+                        format!("{id} {}", t.name),
+                        format!(
+                            "https://attack.mitre.org/techniques/{}/",
+                            id.replace('.', "/")
+                        ),
+                    ));
+                }
+            }
+        }
+    }
 }
 pub(crate) struct ListedSince {
     pub why: String,
@@ -857,6 +893,7 @@ pub(crate) fn view(
             detail: r.detail.clone(),
             line: r.line,
             href: r.line.map(|l| line_link(l, page)).unwrap_or_default(),
+            techniques: vec![],
         })
         .collect();
     let outcome = outcome::script(listed, p, now, page, people);
@@ -876,6 +913,8 @@ pub(crate) fn view(
         outcome,
         steps: outcome::steps(listed, people),
         listed_since: None,
+        indicators: crate::threats::indicators(&listed.intake),
+        has_techniques: false,
         can_download: shown == "signed",
         can_decide: shown == "awaiting_approval"
             && listed
@@ -1088,6 +1127,7 @@ async fn status_api(
         "verdict": listed.intake.verdict,
         "report": listed.intake.report,
         "failure": listed.intake.failure,
+        "compared": listed.intake.compared,
         "decisions": listed.request.as_ref().map(|r| &r.decisions),
     })))
 }
