@@ -238,6 +238,7 @@ For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment to
 | A key changed | starts with `key.` | This should only happen when you've planned it |
 | A policy was created | `policy.created` | It could lower the number of approvals |
 | A signed script turned up on a threat list | `threat.found_later` | It may already be on computers |
+| A script used a particular technique | `script.scanned`, with the ATT&CK number in `Details.techniques` | For example, `T1685` is turning off security tools |
 | No entries for a day | none | Brigalow or the feed may have stopped |
 
 For Microsoft Sentinel, this search finds changes to keys, policies and access:
@@ -289,6 +290,25 @@ Threat lists come from organisations that track attackers, such as a national cy
 ![How threat lists are used](diagrams/threat-flow.png)
 
 ![The Threat lists page](images/threats.png)
+
+## Two kinds of list
+
+| Kind | What's in it | What Brigalow does with it |
+|---|---|---|
+| **Indicators** | Harmful files, and addresses attackers use | Compares every script with it. A match blocks the script, or sends it to a reviewer |
+| **Techniques** | MITRE ATT&CK, a public list of how attackers work | Explains findings, with a link to read more. It never blocks anything |
+
+Connect at least one list of indicators. With only ATT&CK, scripts' pages say that addresses weren't compared.
+
+## What a script's page says
+
+| It says | What it means |
+|---|---|
+| **No known indicators of compromise found** | Everything was compared, and nothing matched |
+| **Indicators of compromise found** | Something matched. The page says what, and on which list |
+| **No malware found, but addresses weren't compared** | No list of indicators was available |
+
+![Something found. The page says what, and on which list](images/indicators-found.png)
 
 ## What happens to a match
 

@@ -136,7 +136,8 @@ PowerShell scripts run much of a Windows organisation, and attackers use them to
 |---|---|---|
 | Malware | ClamAV, with its list of known malware built into the image | The name of any match, and whether the scan finished |
 | Code | PowerShell's own parser, then about 30 rules | Findings, each with a line number |
-| Threat lists | Finds every domain, address and link, including simply hidden ones, and compares them and the file with your feeds | Which list, what it matched and the line |
+| Threat lists | Finds every domain, address and link, including simply hidden ones, and compares them and the file with your feeds | Whether anything matched, what was compared, and with which lists |
+| MITRE ATT&CK | Links each finding to the techniques it's related to | Technique numbers. They never change the result |
 | Behaviour | Runs it as an ordinary user with no network, and records system calls | Programs started, files written or deleted, connections tried, and commands the sandbox doesn't have |
 
 Data files (`.psd1`) are parsed and scanned but not run.
@@ -220,7 +221,7 @@ Build systems can send a file's fingerprint instead of the file, using the `brig
 | `audit_entries` | Everything that happened | Add only |
 | `event_feeds` | The last entry each SIEM accepted | Yes, by the feed |
 | `outbox`, `mail_status` | Emails waiting to go, and whether sending works | Yes, by the scheduler |
-| `threat_feeds`, `indicators` | Each list, and how far it has got | Yes, as each list says |
+| `threat_feeds`, `indicators`, `techniques` | Each list, and how far it has got | Yes, as each list says |
 | `script_observables` | What each script mentions | Add only |
 | `late_matches` | Signed scripts that were listed later | Add only |
 | `rate_limits` | Recent request counts | Yes, and old ones are cleared |

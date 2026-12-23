@@ -1,7 +1,7 @@
 {
   "common": {
     "version": "1.1", "date": "23 December 2026", "iso": "2026-12-23", "describes": "Brigalow 0.0.1, as at 23 December 2026",
-    "history": [["1.0", "23 December 2026", "First edition"], ["1.1", "23 December 2026", "Added email, reminders and threat lists"]]
+    "history": [["1.0", "23 December 2026", "First edition"], ["1.1", "23 December 2026", "Added email, reminders, threat lists, MITRE ATT&CK and indicator results"]]
   },
   "documents": {
     "signing": {

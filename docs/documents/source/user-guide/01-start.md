@@ -158,6 +158,26 @@ Each finding has an effect:
 | **Caution** | It might be fine, but a reviewer has to look |
 | **Stops signing** | The script is blocked until this is taken out |
 
+## Were any signs of an attack found?
+
+Once a script has been checked, its page answers this directly. An *indicator of compromise* is something known to belong to an attack: a harmful file, or an address attackers use.
+
+![Nothing found. The page lists what was compared](images/indicators-none.png)
+
+| The page says | What it means |
+|---|---|
+| **No known indicators of compromise found** | The malware scan, the file and every address in it were compared, and nothing matched |
+| **Indicators of compromise found** | Something matched. The page says what, and on which list |
+| **No malware found, but addresses weren't compared** | The malware scan was clean, but there was no list of addresses to compare with |
+
+Underneath, you can see each address the script mentions, and anything it tried to connect to in the sandbox.
+
+"None found" means nothing matched what's known today. It isn't a promise that the script is safe.
+
+## What the numbers beside a finding mean
+
+A number such as **T1059.001 PowerShell** is a technique from MITRE ATT&CK, a public list of how attackers work. Choose it to read more. Ordinary scripts use many of the same techniques, so a number on its own doesn't mean something is wrong.
+
 ## What gets signed straight away
 
 Scripts that only read files, calculate or print. These always need a reviewer:

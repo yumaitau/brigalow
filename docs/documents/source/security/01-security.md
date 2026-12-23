@@ -171,7 +171,7 @@ Anyone with **Owner** or **Contributor** on the resource group can read the webs
 
 | What | How |
 |---|---|
-| The controls in section 5 | 122 automated tests, against a real database, a software HSM and a test identity provider. All passed on 23 December 2026 |
+| The controls in section 5 | 127 automated tests, against a real database, a software HSM and a test identity provider. All passed on 23 December 2026 |
 | The sandbox's network | A script on the live test site tried Azure's DNS and metadata services and the internet. Nothing got through |
 | Restoring the database | A real restore on Azure. Every audit entry was there |
 | Signatures | Checked with OpenSSL and `osslsigncode`, which are independent of Brigalow, and on Windows PowerShell 5.1 |
@@ -189,7 +189,7 @@ Anyone with **Owner** or **Contributor** on the resource group can read the webs
 | **A penetration test by an outside company** | Someone who didn't build it will find things we didn't |
 | **An independent review of the script portal** | It's the newest and most exposed part |
 | Splunk, syslog and HTTPS feeds with real products | We used a stand-in |
-| Email with a real Microsoft 365 mailbox, and a real threat feed | We used stand-ins for both, including outages and wrong answers |
+| Email with a real Microsoft 365 mailbox, and a real feed of harmful files and addresses | We used stand-ins for both, including outages and wrong answers. MITRE ATT&CK is connected for real, but has no files or addresses |
 | Heavy use by many people at once | We've tested size and limits, not hundreds of users |
 | The production design in the *Azure Deployment Guide* | It's a recommendation, not something we've built |
 | Physical HSMs from other vendors | We tested with software that behaves like one |

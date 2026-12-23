@@ -14,6 +14,35 @@ It sees through simple hiding: an address split into pieces, written as `bad[.]e
 
 **It keeps checking after signing.** When a feed adds something that a signed script mentions, Brigalow stops anyone downloading that script, shows it at the top of the **Threat lists** page, adds `threat.found_later` to the audit log, and emails administrators. Copies already on computers still run, so your security team has to deal with those.
 
+## What a script's page says
+
+Once a script has been checked, its page says one of three things:
+
+| It says | When |
+| --- | --- |
+| **No known indicators of compromise found** | The malware scan was clean, and neither the file nor any address in it is on a list |
+| **Indicators of compromise found** | Something matched. The page says what, and on which list |
+| **No malware found, but addresses weren't compared** | The malware scan was clean, but no list of files and addresses was available |
+
+Underneath, it lists the addresses the script mentions with their line numbers, what it tried to reach in the sandbox, and each list with its size and last update. The same details are in the API's answer, under `compared`.
+
+## Explain findings with MITRE ATT&CK
+
+[MITRE ATT&CK](https://attack.mitre.org/) is a public list of the techniques attackers use. It has no files or addresses, so it can't show whether a script is harmful. Brigalow uses it to explain findings instead: a reviewer sees "T1059.001 PowerShell" under a finding, with a link to read more, and your SIEM gets the numbers in `Details.techniques`. It never changes a result.
+
+It's free and needs no account. Follow the steps below with this entry:
+
+```json
+{
+  "name": "MITRE ATT&CK",
+  "kind": "techniques",
+  "url": "https://attack-taxii.mitre.org/api/v21/collections/x-mitre-collection--1f5f1533-f617-4ca8-9ab4-6a02367fa019/",
+  "every_minutes": 1440
+}
+```
+
+Connect a feed with real indicators as well. With only ATT&CK connected, pages say that addresses weren't compared.
+
 ## Set it up in Azure
 
 1. Ask the feed's owner for the address of one collection, which ends in `/collections/<id>/`, and a username and password or a token.
@@ -48,6 +77,7 @@ If you don't use our Azure tool, add this to Brigalow's configuration:
 [[threat_feeds]]
 org = "<organisation UUID>"
 name = "Example CERT"
+kind = "indicators"                                  # or "techniques", for MITRE ATT&CK
 url = "https://taxii.example/api/collections/<id>/"
 username = "agency"                                  # leave out to use the secret as a token
 secret_file = "/run/brigalow/feed-password"          # mode 0600; or secret_env = "NAME"
@@ -75,4 +105,4 @@ If a feed is often wrong, set `on_match` to `review`, or raise `min_confidence`.
 - It sends nothing about your scripts to the feed's owner. It downloads the list and compares it here.
 - Client certificates aren't supported, only passwords and tokens.
 
-We tested this against a stand-in TAXII server, including wrong passwords, outages, redirects, several pages and withdrawn entries. We haven't connected it to a real feed yet.
+We tested this against a stand-in TAXII server, including wrong passwords, outages, redirects, several pages and withdrawn entries. ATT&CK is connected to MITRE's real server. We haven't connected a real feed of files and addresses yet.

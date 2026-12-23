@@ -13,6 +13,8 @@ Checked on 23 December 2026 (Australian time) on the test deployment in Azure Au
 | Restored the database to a new server, checked it, then deleted it | Ready in 8 minutes. The last audit entry was 183, the same as the live site |
 | Sent a test entry from the Sentinel page | It reached the table, with all 183 entries present |
 | Ran a script in the sandbox that tried to reach other systems | **The first try could look up a name through Azure's own DNS.** "Deny everything" doesn't cover that service. With rules that name Azure's DNS, metadata and licensing services, nothing got through |
+| Asked Microsoft Graph to send an email from a mailbox that doesn't exist | The managed identity signed in without a password. Graph said there's no such mailbox, and the Email page said so too. No email was sent |
+| Connected to MITRE ATT&CK's TAXII 2.1 server | Connected and up to date |
 
 The count came from this query:
 
