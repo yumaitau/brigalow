@@ -280,6 +280,7 @@ You need two accounts: one that can submit and one that can approve. Add them to
 | A dangerous script is blocked | Upload the test script below | **Blocked**, naming the line |
 | Windows accepts it | Run a signed script on a computer that trusts your certificate | `Valid`, and it runs |
 | Windows notices changes | Add a space to a signed script and check it | `HashMismatch` |
+| The vault's log is recording | Wait 20 minutes after the install. In the workspace, choose **Logs** and run `AZKVAuditLogs` | Entries with addresses that start with `10.60.` |
 
 This test script is safe, because the address doesn't exist, but Brigalow should block it:
 

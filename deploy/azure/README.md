@@ -92,7 +92,7 @@ How the vault is protected:
 - **It's closed to the internet.** Brigalow reaches it through a private endpoint. Azure Resource Manager can still add keys and secrets, for people with a role that allows it, but can't read secrets back.
 - **Nobody is given a role that opens it,** including the person who runs the templates.
 - **Nothing in it can be deleted for good** for 90 days, by anyone.
-- **Every use is logged** in the Log Analytics workspace: who, what, when and from which address.
+- **Every use is logged** in the Log Analytics workspace: who, what, when and from which address. Azure takes about 20 minutes to start recording after the first install, and keeps nothing from before that.
 
 An Azure **Owner** can still give themselves access, and anyone who can change the container app can change what it runs. Keep those roles few and temporary, and alert on changes to them.
 
