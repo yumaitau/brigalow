@@ -29,6 +29,8 @@ pub(crate) struct Row {
     pub name: String,
     pub login: String,
     pub roles: String,
+    /// Where the roles are managed.
+    pub source: String,
     pub status: &'static str,
     pub tone: &'static str,
     pub seen: When,
@@ -40,6 +42,7 @@ pub(crate) struct ListTemplate {
     pub search: String,
     pub waiting: Vec<Row>,
     pub people: Vec<Row>,
+    pub provider: &'static str,
 }
 /// A role as a tick box.
 pub(crate) struct Choice {
@@ -47,8 +50,68 @@ pub(crate) struct Choice {
     pub label: &'static str,
     pub detail: &'static str,
     pub on: bool,
-    /// Set by a sign-in group, so it can't be changed here.
-    pub fixed: bool,
+}
+/// A role that a group in the identity provider gives, which only that group can take away.
+pub(crate) struct GroupRole {
+    pub label: &'static str,
+    pub detail: &'static str,
+    pub groups: Vec<Group>,
+}
+pub(crate) struct Group {
+    pub id: String,
+    /// The group's own page, where we know how to link to it.
+    pub url: Option<String>,
+}
+/// The identity provider someone signs in with, in words, and which groups give which role.
+#[derive(Clone)]
+pub(crate) struct Provider {
+    pub name: &'static str,
+    entra: bool,
+    group_roles: std::collections::BTreeMap<String, Role>,
+}
+impl Provider {
+    pub(crate) fn new(
+        issuer: &str,
+        group_roles: &std::collections::BTreeMap<String, Role>,
+    ) -> Self {
+        let entra = issuer.starts_with("https://login.microsoftonline.com/");
+        Self {
+            name: if entra {
+                "Microsoft Entra ID"
+            } else {
+                "your sign-in service"
+            },
+            entra,
+            group_roles: group_roles.clone(),
+        }
+    }
+    /// The one this person uses, or the organisation's first.
+    pub(crate) fn of(state: &AppState, org: Uuid, actor: &str) -> Self {
+        let issuer = serde_json::from_str::<(String, String)>(actor).map(|(issuer, _)| issuer);
+        let mut people = state
+            .identity
+            .iter()
+            .flat_map(|i| &i.config.authorities)
+            .filter(|a| a.org_id == org && a.human.is_some());
+        let first = people.clone().next();
+        let theirs = people.find(|a| issuer.as_ref().is_ok_and(|i| *i == a.issuer));
+        match theirs.or(first).and_then(|a| Some((a, a.human.as_ref()?))) {
+            Some((a, human)) => Self::new(&a.issuer, &human.group_roles),
+            None => Self::new("", &Default::default()),
+        }
+    }
+    fn groups(&self, role: Role) -> Vec<Group> {
+        self.group_roles
+            .iter()
+            .filter(|(_, r)| **r == role)
+            .map(|(id, _)| Group {
+                id: id.clone(),
+                url: (self.entra && id.parse::<Uuid>().is_ok()).then(|| {
+                    format!("https://portal.azure.com/#view/Microsoft_AAD_IAM/GroupDetailsMenuBlade/~/Overview/groupId/{id}/menuId/")
+                }),
+            })
+            .collect()
+    }
 }
 #[derive(Template)]
 #[template(path = "user.html")]
@@ -56,6 +119,13 @@ pub(crate) struct UserTemplate {
     pub shell: Shell,
     pub row: Row,
     pub is_self: bool,
+    /// What the identity provider is called.
+    pub provider: &'static str,
+    /// Roles they have from groups there.
+    pub from_groups: Vec<GroupRole>,
+    /// The role that can only come from there, when they don't have it.
+    pub custodian: Option<GroupRole>,
+    /// Roles that can be given and taken away here.
     pub roles: Vec<Choice>,
     pub file_types: Vec<Choice>,
     pub blocked: bool,
@@ -65,6 +135,15 @@ pub(crate) struct UserTemplate {
     /// The policy for risky scripts names its reviewers, so the Approver role isn't enough.
     pub named_reviewers: bool,
 }
+/// In the order people meet them.
+pub(crate) const EVERY: [Role; 6] = [
+    Role::Submitter,
+    Role::Approver,
+    Role::Auditor,
+    Role::ProjectAdmin,
+    Role::OrgAdmin,
+    Role::KeyCustodian,
+];
 pub(crate) fn role_name(role: Role) -> &'static str {
     match role {
         Role::OrgAdmin => "Administrator",
@@ -87,7 +166,7 @@ pub(crate) fn endings(types: &[String]) -> String {
     let types: Vec<_> = types.iter().map(|t| format!(".{t}")).collect();
     types.join(" and ")
 }
-fn role_detail(role: Role) -> &'static str {
+pub(crate) fn role_detail(role: Role) -> &'static str {
     match role {
         Role::Submitter => "Uploads scripts and downloads the signed copies.",
         Role::Approver => "Reads risky scripts and approves or rejects them. Never their own.",
@@ -97,7 +176,23 @@ fn role_detail(role: Role) -> &'static str {
         Role::KeyCustodian => "Manages signing keys. Can\u{2019}t upload or approve anything.",
     }
 }
-pub(crate) fn row(user: &User) -> Row {
+fn source(user: &User, provider: &str) -> String {
+    let (groups, given) = (&user.group_roles, &user.access.roles);
+    let here: Vec<_> = given.iter().filter(|r| !groups.contains(r)).collect();
+    match (groups.is_empty(), here.is_empty()) {
+        (true, true) => String::new(),
+        (false, true) => format!("Managed in {provider}"),
+        (true, false) => "Given in Brigalow".into(),
+        (false, false) => {
+            let here: Vec<_> = here.into_iter().map(|r| role_name(*r)).collect();
+            format!(
+                "{} given in Brigalow, the rest managed in {provider}",
+                here.join(" and ")
+            )
+        }
+    }
+}
+pub(crate) fn row(user: &User, provider: &str) -> Row {
     let roles = user.roles();
     let (status, tone) = if user.access.blocked {
         ("Blocked", "bad")
@@ -124,6 +219,7 @@ pub(crate) fn row(user: &User) -> Row {
                 .collect::<Vec<_>>()
                 .join(", ")
         },
+        source: source(user, provider),
         status,
         tone,
         seen: When(user.seen_at),
@@ -154,12 +250,15 @@ pub async fn list(
     let session = admin(&state, &headers, org).await?;
     let wanted = query.q.trim().to_lowercase();
     let rows = state.store.tenant(org).users().await?;
-    let rows = rows.iter().map(row).filter(|r| {
-        wanted.is_empty()
-            || [&r.name, &r.login, &r.roles]
-                .iter()
-                .any(|v| v.to_lowercase().contains(&wanted))
-    });
+    let rows = rows
+        .iter()
+        .map(|u| row(u, Provider::of(&state, org, &u.actor).name))
+        .filter(|r| {
+            wanted.is_empty()
+                || [&r.name, &r.login, &r.roles]
+                    .iter()
+                    .any(|v| v.to_lowercase().contains(&wanted))
+        });
     let (waiting, people) = rows.partition(|r| r.tone == "warn");
     html(
         ListTemplate {
@@ -167,6 +266,7 @@ pub async fn list(
             search: query.q.trim().into(),
             waiting,
             people,
+            provider: Provider::of(&state, org, &session.principal.actor).name,
         }
         .render(),
     )
@@ -225,7 +325,8 @@ pub async fn page(
     };
     let shell = Shell::load(&state, org, &session, "users").await?;
     let is_self = user.actor == session.principal.actor;
-    let mut page = view(shell, &user, is_self, changed_by);
+    let provider = Provider::of(&state, org, &user.actor);
+    let mut page = view(shell, &user, is_self, changed_by, &provider);
     page.done = done(&query.done, &user.name);
     page.named_reviewers = crate::intake::names_reviewers(&state, org).await?;
     html(page.render())
@@ -235,6 +336,7 @@ pub(crate) fn view(
     user: &User,
     is_self: bool,
     changed_by: Option<String>,
+    provider: &Provider,
 ) -> UserTemplate {
     let allowed = |kind: &str| {
         user.access
@@ -242,30 +344,33 @@ pub(crate) fn view(
             .as_ref()
             .is_none_or(|types| types.iter().any(|t| t == kind))
     };
+    let group_role = |role| GroupRole {
+        label: role_name(role),
+        detail: role_detail(role),
+        groups: provider.groups(role),
+    };
     UserTemplate {
         shell,
-        row: row(user),
+        row: row(user, provider.name),
         is_self,
-        roles: [
-            Role::Submitter,
-            Role::Approver,
-            Role::Auditor,
-            Role::ProjectAdmin,
-            Role::OrgAdmin,
-            Role::KeyCustodian,
-        ]
-        .into_iter()
-        .map(|role| {
-            let from_group = user.group_roles.contains(&role);
-            Choice {
+        provider: provider.name,
+        from_groups: EVERY
+            .into_iter()
+            .filter(|r| user.group_roles.contains(r))
+            .map(group_role)
+            .collect(),
+        custodian: (!user.group_roles.contains(&Role::KeyCustodian))
+            .then(|| group_role(Role::KeyCustodian)),
+        roles: EVERY
+            .into_iter()
+            .filter(|r| r.can_be_given() && !user.group_roles.contains(r))
+            .map(|role| Choice {
                 value: role.as_str(),
                 label: role_name(role),
                 detail: role_detail(role),
-                on: from_group || user.access.roles.contains(&role),
-                fixed: from_group || !role.can_be_given(),
-            }
-        })
-        .collect(),
+                on: user.access.roles.contains(&role),
+            })
+            .collect(),
         file_types: FILE_TYPES
             .into_iter()
             .map(|kind| Choice {
@@ -273,7 +378,6 @@ pub(crate) fn view(
                 label: type_name(kind),
                 detail: "",
                 on: allowed(kind),
-                fixed: false,
             })
             .collect(),
         blocked: user.access.blocked,

@@ -3,6 +3,7 @@ pub mod auth;
 pub mod config;
 pub mod feeds;
 pub mod gates;
+mod help;
 pub mod intake;
 pub mod keys;
 mod log;
@@ -121,6 +122,8 @@ pub fn application(state: AppState) -> Router {
         .route("/static/organisation-logo", get(web::logo))
         .route("/orgs/{org}/audit", get(log::page))
         .route("/orgs/{org}/audit/export", get(log::export))
+        .route("/orgs/{org}/help", get(help::index_page))
+        .route("/orgs/{org}/help/{topic}", get(help::topic_page))
         .route("/orgs/{org}/users", get(users::list))
         .route(
             "/orgs/{org}/users/{key}",

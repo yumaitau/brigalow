@@ -55,6 +55,7 @@ A shield with a leaf inside, amber on the left half and deeper orange on the rig
 - "Rejected" means a person said no. "Blocked" means the checks did. "Couldn't finish" means a fault. Never mix them up.
 - Every status in a list has a few words beside it saying why.
 - Times show in the reader's own time zone, and in UTC if scripts are off.
+- Every page links to the guide for what people do there, and **Help** is at the top of every page. Guides use the exact words on the buttons. A test fails if a guide names a button, link or status that doesn't exist, so change the guide with the screen.
 - If someone can't do something, say why and who can. Never just leave the button out.
 - Work waiting for this person shows as a count in the sidebar and a prompt on the overview.
 - Lab mode must be impossible to miss.

@@ -1,7 +1,7 @@
 {% extends "app.html" %}
 {% block title %}Approvals · Brigalow{% endblock %}
 {% block content %}
-<header class="page-header"><div class="page-heading"><h1>Approvals</h1><p>Scripts and files that need a person’s decision before they’re signed.</p></div></header>
+<header class="page-header"><div class="page-heading"><h1>Approvals</h1><p>Scripts and files that need a person’s decision before they’re signed. <a href="/orgs/{{ shell.org }}/help/review">How to review a script</a></p></div></header>
 {% if is_approver %}<section class="panel" aria-labelledby="mine-heading">
 <div class="panel-header"><h2 id="mine-heading">Waiting for you</h2>{% if !mine.is_empty() %}<p>Open each one, read it, then approve or reject it.</p>{% endif %}</div>
 {% if mine.is_empty() %}<p class="empty">Nothing needs your decision right now.{% if !others.is_empty() %} The ones below are waiting for someone else.{% endif %}</p>{% else %}

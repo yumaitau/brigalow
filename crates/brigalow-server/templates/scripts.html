@@ -2,7 +2,7 @@
 {% block head %}<meta name="htmx-config" content='{"includeIndicatorCSS":false}'><script src="/static/htmx.js" defer></script>{% endblock %}
 {% block title %}{% if !errors.is_empty() %}Error: {% endif %}Scripts · Brigalow{% endblock %}
 {% block content %}
-<header class="page-header"><div class="page-heading"><h1>Scripts</h1><p>Harmless scripts are signed straight away. Risky ones go to a reviewer. Dangerous ones are blocked.</p></div></header>
+<header class="page-header"><div class="page-heading"><h1>Scripts</h1><p>Harmless scripts are signed straight away. Risky ones go to a reviewer. Dangerous ones are blocked. <a href="/orgs/{{ shell.org }}/help/sign-script">How to get a script signed</a></p></div></header>
 {% if !errors.is_empty() %}<section class="panel" data-tone="bad" tabindex="-1" autofocus aria-labelledby="errors-heading"><div class="panel-header"><h2 id="errors-heading">{% if accepted == 0 %}No scripts were uploaded{% else if accepted == 1 %}1 script is being checked. These files weren’t accepted{% else %}{{ accepted }} scripts are being checked. These files weren’t accepted{% endif %}</h2></div><table class="table"><thead><tr><th scope="col">File</th><th scope="col">What to fix</th></tr></thead><tbody>{% for (name, message) in errors %}<tr><td data-label="File">{{ name }}</td><td data-label="What to fix">{{ message }}</td></tr>{% endfor %}</tbody></table></section>{% endif %}
 {% if can_upload %}
 <section class="panel" id="upload" aria-labelledby="upload-heading">

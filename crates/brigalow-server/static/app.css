@@ -709,6 +709,8 @@ fieldset {
 .choices {
   display: grid;
   gap: var(--space-4);
+  margin: 0;
+  list-style: none;
 }
 
 .panel-header[data-next] {
@@ -727,6 +729,80 @@ fieldset {
   flex: none;
   margin: 0;
   accent-color: var(--brand);
+}
+
+/* Numbered steps in guides */
+.how {
+  display: grid;
+  gap: var(--space-3);
+  max-width: 75ch;
+  padding: 0 var(--space-5) var(--space-5);
+  counter-reset: how;
+  list-style: none;
+}
+
+.how li {
+  position: relative;
+  min-height: 1.5rem;
+  padding-inline-start: 2.25rem;
+  counter-increment: how;
+}
+
+.how li::before {
+  content: counter(how);
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  background: var(--ui-foreground);
+  color: var(--ui-background);
+  font-size: var(--text-label);
+  font-weight: var(--weight-semibold);
+  line-height: 1.5rem;
+  text-align: center;
+}
+
+b {
+  font-weight: var(--weight-semibold);
+}
+
+.bullets {
+  display: grid;
+  gap: var(--space-2);
+  max-width: 75ch;
+  margin: 0;
+  padding-block-start: 0;
+  padding-inline-start: 2.5rem;
+}
+
+.how + .table {
+  border-top: 1px solid var(--ui-border);
+}
+
+.guides {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.guides li {
+  position: relative;
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-4) var(--space-5);
+  border-top: 1px solid var(--ui-border);
+}
+
+.guides li:hover {
+  background: var(--ui-muted);
+}
+
+/* The whole row opens the guide. */
+.guides a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
 }
 
 /* The stored form of an audit entry */

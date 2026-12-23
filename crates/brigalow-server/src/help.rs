@@ -1,0 +1,144 @@
+//! Step-by-step guides inside the product. A test checks that every button a guide names exists.
+use crate::{
+    users::{role_detail, role_name, Provider, EVERY},
+    web::{self, Result, Shell, WebError},
+    AppState,
+};
+use askama::Template;
+use axum::{
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
+    response::Html,
+};
+use brigalow_core::rbac::{Action, Principal};
+use uuid::Uuid;
+
+pub(crate) struct Topic {
+    pub slug: &'static str,
+    pub title: &'static str,
+    pub summary: &'static str,
+    /// What someone must be able to do for this guide to be theirs. `Read` means everyone.
+    needs: Action,
+}
+pub(crate) const TOPICS: [Topic; 8] = [
+    Topic {
+        slug: "start",
+        title: "How Brigalow works",
+        summary: "What it\u{2019}s for, what happens to a script and who does what.",
+        needs: Action::Read,
+    },
+    Topic {
+        slug: "sign-script",
+        title: "Get a script signed",
+        summary: "Upload a script, wait for the result and use the signed copy.",
+        needs: Action::Submit,
+    },
+    Topic {
+        slug: "not-signed",
+        title: "Fix a script that wasn\u{2019}t signed",
+        summary: "Why it was blocked or rejected, and how to fix the common causes.",
+        needs: Action::Submit,
+    },
+    Topic {
+        slug: "review",
+        title: "Review a script",
+        summary: "What to read, what to ask yourself, and how to approve or reject it.",
+        needs: Action::Approve,
+    },
+    Topic {
+        slug: "people",
+        title: "Manage people\u{2019}s access",
+        summary: "Let someone in, change what they can do, or remove them.",
+        needs: Action::ManageIdentity,
+    },
+    Topic {
+        slug: "audit",
+        title: "Use the audit log",
+        summary: "Find out who did what, give an assessor evidence and check your SIEM.",
+        needs: Action::Audit,
+    },
+    Topic {
+        slug: "run-signed",
+        title: "Run a signed script on Windows",
+        summary: "Check a signature, run the script and understand what Windows says.",
+        needs: Action::Read,
+    },
+    Topic {
+        slug: "statuses",
+        title: "What everything means",
+        summary: "Every status and effect, and the words Brigalow uses.",
+        needs: Action::Read,
+    },
+];
+#[derive(Template)]
+#[template(path = "help.html")]
+pub(crate) struct IndexTemplate {
+    pub shell: Shell,
+    pub yours: Vec<&'static Topic>,
+    pub others: Vec<&'static Topic>,
+}
+#[derive(Template)]
+#[template(path = "help_topic.html")]
+pub(crate) struct TopicTemplate {
+    pub shell: Shell,
+    pub topic: &'static Topic,
+    pub next: Option<&'static Topic>,
+    pub provider: &'static str,
+    pub roles: Vec<(&'static str, &'static str)>,
+}
+pub(crate) fn index(shell: Shell, p: &Principal) -> IndexTemplate {
+    let (yours, others) = TOPICS.iter().partition(|t| p.allows(t.needs));
+    IndexTemplate {
+        shell,
+        yours,
+        others,
+    }
+}
+pub(crate) fn topic(
+    shell: Shell,
+    p: &Principal,
+    slug: &str,
+    provider: &'static str,
+) -> Option<TopicTemplate> {
+    let at = TOPICS.iter().position(|t| t.slug == slug)?;
+    Some(TopicTemplate {
+        shell,
+        topic: &TOPICS[at],
+        next: TOPICS[at + 1..].iter().find(|t| p.allows(t.needs)),
+        provider,
+        roles: EVERY
+            .into_iter()
+            .map(|r| (role_name(r), role_detail(r)))
+            .collect(),
+    })
+}
+fn html(page: std::result::Result<String, askama::Error>) -> Result<Html<String>> {
+    page.map(Html)
+        .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))
+}
+async fn reader(state: &AppState, headers: &HeaderMap, org: Uuid) -> Result<(Shell, Principal)> {
+    let session = web::session(state, headers, org).await?;
+    if !session.principal.allows(Action::Read) {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    let shell = Shell::load(state, org, &session, "help").await?;
+    Ok((shell, session.principal))
+}
+pub async fn index_page(
+    State(state): State<AppState>,
+    Path(org): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Html<String>> {
+    let (shell, p) = reader(&state, &headers, org).await?;
+    html(index(shell, &p).render())
+}
+pub async fn topic_page(
+    State(state): State<AppState>,
+    Path((org, slug)): Path<(Uuid, String)>,
+    headers: HeaderMap,
+) -> Result<Html<String>> {
+    let (shell, p) = reader(&state, &headers, org).await?;
+    let provider = Provider::of(&state, org, &p.actor).name;
+    let page = topic(shell, &p, &slug, provider).ok_or(WebError(StatusCode::NOT_FOUND))?;
+    html(page.render())
+}

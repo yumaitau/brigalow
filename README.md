@@ -23,6 +23,8 @@ Open-source, self-hosted signing for software and scripts. Keys stay in an HSM, 
 - [Manage people and check the audit log](#manage-people-and-check-the-audit-log), for administrators and auditors
 - [Send the audit log to your SIEM](docs/guides/siem.md) and [set up Brigalow in Azure](docs/guides/azure-setup.md), for the people who run it
 
+The same guides are inside Brigalow. Choose **Help** at the top of any page to see the ones for your role.
+
 The pictures use sample data. Sam writes scripts and Alex reviews them.
 
 ### Get a script signed
@@ -118,11 +120,13 @@ Approving lets this exact file be signed. The audit log records every decision, 
 | Project administrator | Create projects and signing policies |
 | Administrator | Manage users and projects, and read the audit log |
 
-Roles can also come from your sign-in groups. Those show on the page, but you change them in the group. Key custodians only come from a group, so nobody who manages users can give themselves the keys. You can't change your own access.
+**Can't untick a role?** It comes from a group in your sign-in service, such as Microsoft Entra ID. Their page lists those roles separately, with a padlock and a link to the group. Take them out of the group, then choose **Only sign them out**. Key custodians always come from a group, so nobody who manages users can give themselves the keys. You can't change your own access.
+
+![Jo Nguyen's page. One role is managed in Microsoft Entra ID, with steps to take it away. The others have tick boxes](docs/images/user.png)
 
 **Remove someone.** Open their name and choose **Block**. It takes effect straight away, even if they're signed in.
 
-**See who did what.** Open **Audit log** and search for a person, script or ticket number. **Download for Excel** gives you a readable copy. **Download as evidence** gives you the exact entries, which anyone can check for missing or changed ones with `brig audit verify`.
+**See who did what.** Open **Audit log** and search for a person, script or ticket number. **Download for Excel** gives you a readable copy. **Download as evidence** gives you the exact entries, and `brig audit verify` shows whether any were changed or taken out of the middle.
 
 ![The audit log, with a search box above entries that say who did what and when](docs/images/audit-log.png)
 

@@ -18,6 +18,7 @@
 <header class="topbar">
 <p class="topbar-org">{% if shell.logo %}<img class="topbar-logo" src="/static/organisation-logo" alt="">{% endif %}{{ shell.org_name }}</p>
 <p class="topbar-person">{% if let Some(name) = &shell.name %}<strong>{{ name }}</strong>{% endif %}{{ shell.role }}</p>
+<a data-slot="button" href="/orgs/{{ shell.org }}/help"{% if shell.at == "help" %} aria-current="page"{% endif %}>Help</a>
 <form method="post" action="/orgs/{{ shell.org }}/logout"><input type="hidden" name="csrf" value="{{ shell.csrf }}"><button data-slot="button" type="submit">Sign out</button></form>
 </header>
 {% if shell.lab %}<p class="lab-banner" role="status"><strong>LAB MODE</strong> — test use only. Release signing unavailable.</p>{% endif %}

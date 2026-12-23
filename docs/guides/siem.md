@@ -87,4 +87,4 @@ We [tested this with real Azure logs](../proof/operations/README.md). Splunk, HT
 | `Action` | What they did, such as `script.uploaded`, `approval.decided` or `access.changed` |
 | `Subject` | What they did it to |
 | `Details` | More about it. This includes reviewers' reasons and script names, but never a script's contents |
-| `PrevHash`, `EntryHash` | Links each entry to the one before, so a missing or edited entry shows |
+| `PrevHash`, `EntryHash` | Links each entry to the one before, so an edited entry shows, and so does a gap in the middle |

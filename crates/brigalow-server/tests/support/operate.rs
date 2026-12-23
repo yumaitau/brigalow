@@ -149,6 +149,21 @@ async fn at_usr_01_administrators_decide_who_gets_in() {
     );
     assert!(page.contains("value=\"ps1\">"));
 
+    // Everyone who's let in can read the guides, and theirs come first.
+    let help = get(&f, &kim_session, &format!("/orgs/{org}/help")).await;
+    let (yours, others) = help.1.split_once("Guides for other roles").unwrap();
+    assert!(yours.contains("Get a script signed") && others.contains("access"));
+    let guide = get(&f, &kim_session, &format!("/orgs/{org}/help/people")).await;
+    assert!(guide.0 == 200 && guide.1.contains("managed in your sign-in service"));
+    assert_eq!(
+        get(&f, &kim_session, &format!("/orgs/{org}/help/nope"))
+            .await
+            .0,
+        404
+    );
+    let nobody = (String::new(), String::new());
+    assert_eq!(get(&f, &nobody, &format!("/orgs/{org}/help")).await.0, 401);
+
     // Keys can't be reached this way, and nobody can change their own access.
     let keys = [("do", "save"), ("role", "key_custodian")];
     assert_eq!(change(&f, &admin, &kim, &keys).await, 422);

@@ -2,12 +2,13 @@
 //! so they can be opened in a browser without a database or sign-in.
 use crate::{
     approvals::{Entry, Pending, QueueTemplate, RequestTemplate, Settled},
+    help,
     intake::{filter, view, ListTemplate, PageTemplate, Row, Show, Summary},
     log::{self, Group, LogTemplate, Siem},
     outcome::{self, When},
     people::People,
     portal::Support,
-    users::{self, ListTemplate as UsersTemplate},
+    users::{self, ListTemplate as UsersTemplate, Provider},
     web::{CompleteTemplate, ErrorTemplate, HomeTemplate, ProjectTemplate, Shell, SignInTemplate},
 };
 use askama::Template;
@@ -25,6 +26,7 @@ use brigalow_store::{
 use uuid::Uuid;
 
 const CSS: &str = include_str!("../static/app.css");
+const ENTRA: &str = "Microsoft Entra ID";
 const DIGEST: &str = "95193a6ecf24230e2cd96955f15a381c8a5b08e7a493b8480bfbec46da1bebd0";
 const NOW: i64 = 1_798_000_500;
 const REASON: &str = "This removes the profiles of service accounts too.\nSkip accounts that start with svc-, and list what it will remove before it removes anything.";
@@ -92,6 +94,33 @@ fn user(name: &str, groups: &[Role], given: &[Role], blocked: bool) -> User {
         changed_by: (!given.is_empty() || blocked).then(|| "priya".into()),
         changed_at: (!given.is_empty() || blocked).then_some(NOW - 86400),
     }
+}
+fn provider() -> Provider {
+    let groups = [
+        ("3f1c2a90-0000-4000-8000-000000000001", Role::Submitter),
+        ("3f1c2a90-0000-4000-8000-000000000002", Role::Approver),
+        ("3f1c2a90-0000-4000-8000-000000000003", Role::OrgAdmin),
+        ("3f1c2a90-0000-4000-8000-000000000004", Role::KeyCustodian),
+    ];
+    let groups = groups.map(|(id, role)| (id.to_string(), role)).into();
+    Provider::new("https://login.microsoftonline.com/example/v2.0", &groups)
+}
+fn guides() -> Vec<(&'static str, String)> {
+    let everything = Principal {
+        roles: vec![Role::Submitter, Role::Approver, Role::OrgAdmin],
+        ..person("alex")
+    };
+    help::TOPICS
+        .iter()
+        .map(|t| {
+            let shell = Shell {
+                name: Some("Priya Shah".into()),
+                ..administrator("help")
+            };
+            let page = help::topic(shell, &everything, t.slug, ENTRA).unwrap();
+            (t.slug, page.render().unwrap())
+        })
+        .collect()
 }
 fn audit() -> LogTemplate {
     let entries = [
@@ -753,14 +782,15 @@ fn pages() -> Vec<(&'static str, String)> {
                 UsersTemplate {
                     shell: administrator("users"),
                     search: String::new(),
-                    waiting: vec![users::row(&user("Kim Tran", &[], &[], false))],
+                    waiting: vec![users::row(&user("Kim Tran", &[], &[], false), ENTRA)],
                     people: vec![
-                        users::row(&user("Alex Chen", &[Role::Approver, Role::Submitter], &[], false)),
-                        users::row(&user("Jo Nguyen", &[], &[Role::Approver], false)),
-                        users::row(&user("Lee Park", &[Role::Submitter], &[], true)),
-                        users::row(&user("Priya Shah", &[Role::OrgAdmin], &[], false)),
-                        users::row(&user("Sam Riley", &[], &[Role::Submitter], false)),
+                        users::row(&user("Alex Chen", &[Role::Approver, Role::Submitter], &[], false), ENTRA),
+                        users::row(&user("Jo Nguyen", &[Role::Submitter], &[Role::Approver], false), ENTRA),
+                        users::row(&user("Lee Park", &[Role::Submitter], &[], true), ENTRA),
+                        users::row(&user("Priya Shah", &[Role::OrgAdmin], &[], false), ENTRA),
+                        users::row(&user("Sam Riley", &[], &[Role::Submitter], false), ENTRA),
                     ],
+                    provider: ENTRA,
                 }
                 .render(),
             ),
@@ -773,6 +803,7 @@ fn pages() -> Vec<(&'static str, String)> {
                     &user("Jo Nguyen", &[Role::Submitter], &[Role::Approver], false),
                     false,
                     Some("you".into()),
+                    &provider(),
                 )
                 .render(),
             ),
@@ -781,7 +812,7 @@ fn pages() -> Vec<(&'static str, String)> {
             "user-blocked",
             render({
                 let user = user("Lee Park", &[Role::Submitter], &[], true);
-                let mut page = users::view(administrator("users"), &user, false, Some("you".into()));
+                let mut page = users::view(administrator("users"), &user, false, Some("you".into()), &provider());
                 page.done = users::done("block", "Lee Park");
                 page
             }
@@ -819,9 +850,24 @@ fn pages() -> Vec<(&'static str, String)> {
                     &user("Priya Shah", &[Role::OrgAdmin], &[], false),
                     true,
                     None,
+                    &provider(),
                 )
                 .render(),
             ),
+        ),
+        (
+            "help",
+            render(help::index(developer("help"), &person("sam")).render()),
+        ),
+        (
+            "help-administrator",
+            render({
+                let priya = Principal {
+                    roles: vec![Role::OrgAdmin],
+                    ..person("alex")
+                };
+                help::index(administrator("help"), &priya).render()
+            }),
         ),
         ("audit-log", render(audit().render())),
         ("request", render(request(false, false).render())),
@@ -897,23 +943,135 @@ fn long_scripts_are_split_and_say_so() {
     assert_eq!(crate::intake::line_link(5001, 1), "?page=2#L5001");
     assert_eq!(crate::intake::line_link(5000, 1), "#L5000");
 }
+/// Guides are only useful while they match the screen.
+#[test]
+fn guides_name_only_buttons_links_and_messages_that_exist() {
+    let screens: String = pages().into_iter().map(|(_, html)| html).collect();
+    let rules = include_str!("../../../deploy/sandbox/analyse.ps1").replace('\'', "\u{2019}");
+    let guides = guides();
+    let mut named = 0;
+    for (slug, html) in &guides {
+        for label in html.split("<b class=\"ui\">").skip(1) {
+            let label = label.split("</b>").next().unwrap();
+            assert!(screens.contains(&format!(">{label}")), "{slug}: {label}");
+            named += 1;
+        }
+        for link in html
+            .split("href=\"/orgs/00000000-0000-0000-0000-000000000001")
+            .skip(1)
+        {
+            let path = link.split(['"', '?', '#']).next().unwrap();
+            let known = match path.strip_prefix("/help/") {
+                Some(topic) => help::TOPICS.iter().any(|t| t.slug == topic),
+                None => [
+                    "",
+                    "/scripts",
+                    "/requests",
+                    "/users",
+                    "/audit",
+                    "/help",
+                    "/logout",
+                ]
+                .contains(&path),
+            };
+            assert!(known, "{slug}: {path}");
+        }
+    }
+    assert!(named > 30, "{named}");
+    let guide = |slug: &str| &guides.iter().find(|(s, _)| *s == slug).unwrap().1;
+    // Every status and effect someone can see is explained.
+    let statuses = guide("statuses");
+    let seen = EVERY.iter().map(|kind| script(*kind, "alex").status.label);
+    for label in seen.chain(["Signing", "Note", "Caution", "Stops signing"]) {
+        assert!(statuses.contains(&format!(">{label}</span>")), "{label}");
+    }
+    // The fixes use the scanner's own words.
+    let fixes = guide("not-signed");
+    for message in [
+        "PowerShell can\u{2019}t read this line",
+        "Downloads code and runs it",
+        "Decodes hidden text and runs it",
+        "Starts PowerShell with a hidden, encoded command",
+        "which is often misused to load malware",
+        "Changes Microsoft Defender settings",
+        "Refers to password-stealing tools",
+        "Tries to switch off antivirus script scanning",
+        "Clears or removes event logs",
+        "Loads a program straight from memory",
+    ] {
+        assert!(
+            rules.contains(message) && fixes.contains(message),
+            "{message}"
+        );
+    }
+    assert!(fixes.contains("This file matches known malware"));
+}
+#[test]
+fn help_puts_your_own_guides_first() {
+    let sam = help::index(developer("help"), &person("sam"));
+    let slugs = |topics: &[&help::Topic]| topics.iter().map(|t| t.slug).collect::<Vec<_>>();
+    assert_eq!(
+        slugs(&sam.yours),
+        [
+            "start",
+            "sign-script",
+            "not-signed",
+            "run-signed",
+            "statuses"
+        ]
+    );
+    assert_eq!(slugs(&sam.others), ["review", "people", "audit"]);
+    assert!(help::topic(developer("help"), &person("sam"), "nope", ENTRA).is_none());
+    // Someone who signs in another way isn't told to go to Microsoft.
+    let other = Provider::new(
+        "https://idp.example",
+        &[("admins".to_string(), Role::OrgAdmin)].into(),
+    );
+    let page = users::view(
+        administrator("users"),
+        &user("Jo Nguyen", &[Role::OrgAdmin], &[], false),
+        false,
+        None,
+        &other,
+    );
+    let html = page.render().unwrap();
+    assert!(
+        html.contains("Roles managed in your sign-in service") && html.contains("Group: admins")
+    );
+    assert!(!html.contains("Entra") && !html.contains("portal.azure.com"));
+}
 /// Administrators see what they can change, and why they can't change the rest.
 #[test]
 fn users_page_explains_its_limits() {
     let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+    // Roles from a group are shown apart, with the way to change them. The rest can be ticked.
     let user = page("user");
-    let role = |value: &str| {
-        let (_, rest) = user.split_once(&format!("value=\"{value}\"")).unwrap();
-        rest.split_once('>').unwrap().0.to_string()
-    };
-    assert_eq!(role("submitter"), " checked disabled");
-    assert_eq!(role("approver"), " checked");
-    assert_eq!(role("auditor"), "");
-    assert_eq!(role("key_custodian"), " disabled");
+    let (from_groups, here) = user.split_once("<fieldset").unwrap();
+    for text in [
+        "Roles managed in Microsoft Entra ID",
+        "<strong>Submitter</strong>",
+        "groupId/3f1c2a90-0000-4000-8000-000000000001/",
+        "tick Jo Nguyen, then choose <b>Remove</b>",
+    ] {
+        assert!(from_groups.contains(text), "{text}");
+    }
+    assert!(!here.contains("value=\"submitter\"") && !here.contains("value=\"key_custodian\""));
+    assert!(here.contains("value=\"approver\" checked>") && here.contains("value=\"auditor\">"));
+    assert!(here.contains("Other roles you can give here"));
+    let list = page("users");
+    for text in [
+        "Managed in Microsoft Entra ID",
+        "Given in Brigalow",
+        "Approver given in Brigalow, the rest managed in Microsoft Entra ID",
+    ] {
+        assert!(list.contains(text), "{text}");
+    }
     let blocked = page("user-blocked");
     assert!(
         blocked.contains("<h2>Lee Park is blocked</h2>") && blocked.contains(">Unblock Lee Park<")
     );
+    // There's no sign-out button for someone who is blocked, so nothing may say to use it.
+    assert!(!blocked.contains("Only sign them out"));
     let limited = page("scripts-limited");
     assert!(
         limited.contains("accept=\".psm1,.psd1\"")
@@ -1060,7 +1218,11 @@ fn every_ending_says_why_who_when_and_what_next() {
 }
 #[test]
 fn every_page_uses_one_frame_and_no_inline_styles() {
-    for (name, html) in pages() {
+    let guides = guides()
+        .into_iter()
+        .map(|(s, html)| (format!("help-{s}"), html));
+    let pages = pages().into_iter().map(|(n, html)| (n.to_string(), html));
+    for (name, html) in pages.chain(guides) {
         if let Ok(dir) = std::env::var("BRIGALOW_UI_DIR") {
             std::fs::write(format!("{dir}/{name}.html"), &html).unwrap();
         }

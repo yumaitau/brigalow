@@ -1,0 +1,13 @@
+<section class="panel"><div class="panel-header"><h2>Check the signature</h2></div>
+<ol class="how"><li>On the script’s page in Brigalow, choose <b class="ui">Download signed script</b>.</li><li>In File Explorer, open the folder you saved it to. Type <code>powershell</code> in the address bar and press Enter.</li><li>Type this, with your script’s name, and press Enter: <code>Get-AuthenticodeSignature ".\Your Script.ps1"</code></li><li>Look under <b>Status</b>, then use the table below.</li></ol></section>
+<section class="panel"><div class="panel-header"><h2>What the status means</h2></div>
+<table class="table" data-even><thead><tr><th scope="col">Windows says</th><th scope="col">What it means</th><th scope="col">What to do</th></tr></thead><tbody>
+<tr><td data-label="Windows says"><code>Valid</code></td><td data-label="What it means">The signature is good.</td><td data-label="What to do">Run it.</td></tr>
+<tr><td data-label="Windows says"><code>HashMismatch</code></td><td data-label="What it means">Something changed after it was signed.</td><td data-label="What to do">Download it from Brigalow again. If you need to change it, edit your original and upload that.</td></tr>
+<tr><td data-label="Windows says"><code>NotSigned</code></td><td data-label="What it means">This is the original, not the signed copy.</td><td data-label="What to do">Download the signed copy from Brigalow.</td></tr>
+<tr><td data-label="Windows says"><code>UnknownError</code></td><td data-label="What it means">This computer usually doesn’t trust your organisation’s certificate yet.</td><td data-label="What to do">Ask your IT team to set it up.</td></tr>
+</tbody></table></section>
+<section class="panel"><div class="panel-header"><h2>Run it</h2></div>
+<ol class="how"><li>Type this, with your script’s name, and press Enter: <code>&amp; ".\Your Script.ps1"</code></li><li>For a module, which ends in .psm1, type <code>Import-Module ".\Your Module.psm1"</code> instead.</li><li>If Windows asks whether to trust the publisher, check that the name is your organisation’s before you agree. If you aren’t sure, ask your IT team.</li><li>If it says “running scripts is disabled on this system” or “is not digitally signed”, don’t change the setting yourself. Check that you’re using the signed copy, then ask your IT team.</li></ol></section>
+<section class="panel"><div class="panel-header"><h2>Things that break a signature</h2></div>
+<ul class="panel-body bullets"><li>Editing the script, even one space</li><li>Copying the text into a new file</li><li>Tools that change line endings or tidy up code, including some source control settings</li></ul></section>
