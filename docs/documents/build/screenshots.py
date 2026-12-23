@@ -24,13 +24,15 @@ CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 OUT = pathlib.Path(__file__).resolve().parents[1] / "images"
 # Narrow enough that the words are still readable on a printed page.
 WIDTH = 960
-# name: (page, height to show), then how much to cut off the left and top to show one panel
+# name: (page, height to show), then how much to cut off the left and top to show one panel, and where to stop
 SHOTS = {
     "overview": ("overview", 760), "overview-author": ("overview-developer", 700), "scripts": ("scripts", 800), "scripts-errors": ("scripts-errors", 560), "checking": ("script-checking", 560),
     "signed": ("script-signed", 640), "indicators-none": ("script-signed", 940, 232, 612), "indicators-found": ("script-blocked", 1034, 232, 664), "review": ("script-review", 860), "own": ("script-own", 600), "rejected": ("script-rejected", 600), "blocked": ("script-blocked", 760), 
     "failed": ("script-failed", 560), "approvals": ("approvals", 660), "users": ("users", 760), "user": ("user", 1080), "user-blocked": ("user-blocked", 600), "user-yourself": ("user-yourself", 560),
     "audit-log": ("audit-log", 820), "siem": ("siem", 820), "threats": ("threats", 860), "email": ("email", 760), "message": ("mail-review", 640),
     "siem-failing": ("siem-several", 1560, 232, 1040), "email-failing": ("email-failing", 520), "listed": ("script-listed", 760),
+    "macro-scripts": ("scripts-with-macros", 590), "macro-review": ("macro-review", 860), "macro-findings": ("macro-review", 2000, 232, 922, 1800), "macro-code": ("macro-review", 2600, 232, 1806),
+    "macro-signed": ("macro-signed", 600), "macro-blocked": ("macro-blocked", 580), "user-types": ("user", 1520, 232, 1118, 1440),
 }
 # An email is narrower than a page.
 WIDTHS = {"message": 660}
@@ -69,8 +71,8 @@ def shoot(item):
                         "--virtual-time-budget=3000", "--blink-settings=preferredColorScheme=1", f"--screenshot={raw}", f"http://127.0.0.1:{port}/{page}"], check=True, capture_output=True)
         image = Image.open(raw).convert("RGB")
         if corner:
-            left, top = (int(n * image.width / WIDTH) for n in corner)
-            image = image.crop((left, top, image.width, image.height))
+            left, top, stop = (int(n * image.width / WIDTH) for n in (*corner, height)[:3])
+            image = image.crop((left, top, image.width, stop))
         # Cut the empty space under short pages: rows where everything right of the menu is one colour.
         content = image.crop((int(image.width * 0.25), 0, image.width, image.height))
         bottom = image.height

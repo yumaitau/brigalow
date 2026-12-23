@@ -1,13 +1,13 @@
 # What you're installing
 
-Brigalow checks PowerShell scripts and signs the ones that pass. On Azure it runs in your own subscription, in an Australian region, and uses Microsoft Entra ID for sign-in.
+Brigalow checks PowerShell scripts and signs the ones that pass. It can do the same for macros in Office files, if you turn that on. On Azure it runs in your own subscription, in an Australian region, and uses Microsoft Entra ID for sign-in.
 
 ![What the templates create in Azure](diagrams/azure.png)
 
 | Azure service | What it does here | Size in our template |
 |---|---|---|
 | **Container Apps** | Runs Brigalow's website and API | One copy, 0.5 CPU, 1 GB of memory |
-| **Container Instances** | Runs each script in a throwaway sandbox | 2 CPU, 4 GB, for a few minutes per upload |
+| **Container Instances** | Scans each upload, and runs scripts, in a throwaway sandbox | 2 CPU, 4 GB, for a few minutes per upload |
 | **Key Vault Premium** | Holds the signing keys in an HSM, and every password | RSA 3072-bit keys that can't be exported |
 | **Private endpoint** | The only way in to Key Vault | One |
 | **Azure Database for PostgreSQL** | Keeps scripts, decisions and the audit log | Version 16, Burstable B1ms, 32 GB |
@@ -56,6 +56,7 @@ Never let production computers trust the test certificate. Anyone who can get a 
 | Which SIEM | Microsoft Sentinel is the simplest on Azure | Security team |
 | Email | A shared mailbox for Brigalow to send from | Exchange administrator |
 | Threat lists | Any TAXII 2.1 feed you can join | Security team |
+| Office macros | Off to start with. Turn them on at your test site and do the test in SOP 19 before you turn them on in production | Security team |
 
 ## Which signing service
 
@@ -248,6 +249,7 @@ These need Entra ID P1. Temporary access and access reviews need P2 or Entra ID 
 | `--email-from <mailbox>` | Sends email from that mailbox. Add `--time-zone` if you aren't on Sydney time |
 | `--email-tenant <ID>`, `--email-app <ID>` | Needed only if the mailbox is in another tenant |
 | `--threat-feeds <file>` | Compares scripts with threat lists |
+| `--macros` | Accepts Word, Excel and PowerPoint files with macros |
 | `--support-name`, `--support-email`, `--support-phone`, `--support-url` | Shows people where to get help, on every page |
 | `--artifact-signing <file>` | Adds Azure Artifact Signing |
 
@@ -350,6 +352,20 @@ It can take a few minutes the first time.
 {{threat-lists: Set it up in Azure}}
 
 ![The Threat lists page](images/threats.png)
+
+## Accept Office files with macros
+
+People can then upload Word, Excel and PowerPoint files, and a reviewer reads every macro before it's signed.
+
+1. If you installed Brigalow before 24 December 2026, upgrade it first (section 13). Older versions don't know about Office files and won't start with this option.
+2. Add `--macros` to `$W/app-command` and run it.
+3. On the **Users** page, check who can upload Office files.
+
+![The Scripts page when Office files are turned on](images/macro-scripts.png)
+
+::: warning
+We haven't yet opened a file that Brigalow signed in desktop Office. Do the test in SOP 19 with your own version before anyone relies on it.
+:::
 
 # Get ready for production
 
@@ -493,4 +509,5 @@ More problems that come up during an install:
 | `--work must be private (0700)` | Run `chmod 700 "$W"` |
 | Loading the certificate returns 422 | The certificate isn't for this key, isn't for code signing, or doesn't lead to `root.pem`. Load the signing certificate first in the list |
 | Every script says **Couldn't finish** | Look in the sandbox resource group. The usual causes are a quota for Container Instances or a policy that blocks them |
+| Every Office file says **Couldn't finish**, but scripts are fine | Build the sandbox image again (section 5.3), then run the app command |
 | Every script waits for review | The checks are being careful. Try one that only prints text |

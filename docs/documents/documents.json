@@ -1,7 +1,7 @@
 {
   "common": {
-    "version": "1.5", "date": "23 December 2026", "iso": "2026-12-23", "describes": "Brigalow 0.0.1, as at 23 December 2026",
-    "history": [["1.0", "23 December 2026", "First edition"], ["1.1", "23 December 2026", "Added email, reminders, threat lists, MITRE ATT&CK and indicator results"], ["1.2", "23 December 2026", "Every password now in a closed Key Vault, and audit entries sent through a data collection endpoint"], ["1.3", "23 December 2026", "Email from a mailbox in another tenant"], ["1.4", "23 December 2026", "Screenshots in the procedures and Azure guide, and the logo in emails"], ["1.5", "23 December 2026", "ASD Essentials, which replaced the Essential Eight"]]
+    "version": "1.6", "date": "24 December 2026", "iso": "2026-12-24", "describes": "Brigalow 0.0.1, as at 24 December 2026",
+    "history": [["1.0", "23 December 2026", "First edition"], ["1.1", "23 December 2026", "Added email, reminders, threat lists, MITRE ATT&CK and indicator results"], ["1.2", "23 December 2026", "Every password now in a closed Key Vault, and audit entries sent through a data collection endpoint"], ["1.3", "23 December 2026", "Email from a mailbox in another tenant"], ["1.4", "23 December 2026", "Screenshots in the procedures and Azure guide, and the logo in emails"], ["1.5", "23 December 2026", "ASD Essentials, which replaced the Essential Eight"], ["1.6", "24 December 2026", "Macros in Word, Excel and PowerPoint files"]]
   },
   "documents": {
     "signing": {
@@ -19,19 +19,19 @@
     },
     "user-guide": {
       "file": "User-Guide", "title": "User Guide", "kicker": "Guides for script authors and reviewers", "part": "Guide",
-      "subtitle": "Step by step: get a script signed, fix one that wasn't, review someone else's, and run a signed script.",
-      "audience": "Script authors, reviewers and people who run scripts",
+      "subtitle": "Step by step: get a script or Office macros signed, fix what wasn't, review someone else's, and use the signed copy.",
+      "audience": "People who write, review or use scripts and Office macros",
       "about": "Each guide stands alone, so go straight to the one you need. The pictures use made-up people and scripts. The same guides, in a shorter form, are in Brigalow under **Help**."
     },
     "admin-guide": {
       "file": "Administrator-Guide", "title": "Administrator Guide", "kicker": "Guides for administrators and auditors", "part": "Guide",
-      "subtitle": "Manage people, policies and keys, read the audit log, connect your SIEM, email and threat lists, and roll signing out to Windows.",
+      "subtitle": "Manage people, policies and keys, read the audit log, connect your SIEM, email and threat lists, set up Office macros, and roll signing out to Windows.",
       "audience": "Administrators, auditors and key custodians",
       "about": "This explains how each part works and how to use it. For step-by-step checklists with sign-off, use the *Standard Operating Procedures*. To install Brigalow, use the *Azure Deployment Guide*."
     },
     "procedures": {
       "file": "Standard-Operating-Procedures", "title": "Standard Operating Procedures", "kicker": "Procedures for running Brigalow", "part": "SOP",
-      "subtitle": "Numbered procedures for access, keys, monitoring, upgrades and incidents.",
+      "subtitle": "Numbered procedures for access, keys, monitoring, upgrades, Office macros and incidents.",
       "audience": "Administrators, key custodians and operators",
       "about": "Each procedure says who does it, when, how to check it worked and what to keep as a record. Change the names, contacts and timing to suit your organisation before you adopt them.\n\nWhere we haven't rehearsed a procedure on Azure, it says so. Rehearse those on your test site first.",
       "sign_off": ["System owner", "Cyber security adviser", "Operations manager"], "toc": 1

@@ -131,6 +131,29 @@ Open **Audit log** as the administrator.
 "Everything we just did is here: who uploaded, what the checks said, who approved and when. It can't be edited, and your security team gets a copy in Sentinel as it happens."
 :::
 
+## Three more minutes: Office macros
+
+Add this if your audience uses macros and they're turned on at your site. The day before, make a workbook with a macro in it and save it as `.xlsm`. This one saves the sheet as a PDF:
+
+```vb
+Sub SaveReport()
+    ActiveSheet.ExportAsFixedFormat xlTypePDF, ThisWorkbook.Path & "\Report.pdf"
+End Sub
+```
+
+1. As the author, upload the workbook. Point out that every Office file goes to a reviewer, even when the checks find nothing.
+2. As the reviewer, open it from **Approvals**. Show the finding, the list of macros and the code.
+
+   ![What the checks found, and the macros in the workbook](images/macro-findings.png){.part}
+
+3. Choose **Approve these macros**. Show that the signed file is ready.
+
+::: say
+"Macros are how a lot of attacks arrive, and most people can't see what's inside one. Brigalow opens the workbook up, points out the risky parts and shows a reviewer every line. Then it signs the macros and forms, not the rest of the workbook."
+:::
+
+**Stop there.** Don't open the signed file in Office in front of an audience until you've done the test in SOP 19 yourself. We haven't yet done it.
+
 # If something goes wrong
 
 | Problem | What to do |
@@ -162,10 +185,13 @@ Signing doesn't stop unsigned scripts. Windows does, with `AllSigned` and App Co
 Scripts that are already signed keep working, because computers check signatures by themselves. You can't sign new ones until it's back.
 
 **Can it sign Office macros?**
-Not yet. If that matters to you, tell us, because it affects how much of ASD Essentials it helps with.
+Yes, if you turn it on. It takes current Word, Excel and PowerPoint files, and a person reads every macro before it's signed. It's new: we haven't yet opened a signed file in desktop Office, so it needs testing with your version first.
+
+**Does it run macros to see what they do?**
+No. That needs Windows and Office. It scans the file, points out risks in the code and shows a reviewer every line.
 
 **Does it help with ASD Essentials or the Essential Eight?**
-Yes, with parts of both, mainly making sure only checked and authorised scripts run. It doesn't make you compliant by itself. Section 10 of the *Security* document says what it covers and what you still have to do.
+Yes, with parts of both, mainly making sure only checked and authorised scripts run. It can help with macros too, once you've tested that. It doesn't make you compliant by itself. Section 10 of the *Security* document says what it covers and what you still have to do.
 
 **How does it compare with other products?**
 Ask any product the same questions. Where are the keys? Can an administrator override a block? Can I check the audit log without trusting the vendor? Can I read the source code? For Brigalow, the answers are: in an HSM in Australia, no, yes, and yes.

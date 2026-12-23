@@ -95,7 +95,7 @@ You can't change your own access. Ask another administrator.
 ::: card
 | Procedure | |
 |---|---|
-| Purpose | Limit the harm from a signed script that turns out to be wrong or malicious |
+| Purpose | Limit the harm from a signed script or macro that turns out to be wrong or malicious |
 | Who | Administrator and the security team |
 | When | Straight away |
 | Time | Depends on how far it has spread |
@@ -108,14 +108,14 @@ A signed script keeps working wherever it is, even if you block its author. You 
    ![A signed script's page](images/signed.png){.part}
 
 2. In **Audit log**, search for the script's name to see who downloaded it. Open one of those entries with **Entry** and its number, and note `signed_sha256`. That's the fingerprint of the file on people's computers. The one on the script's page belongs to the unsigned original.
-3. Tell your security team. Ask them to look for that fingerprint on computers.
+3. Tell your security team. Ask them to look for that fingerprint on computers. **For an Office file, look for its name as well,** because the fingerprint changes as soon as someone saves the file.
 4. Choose how to stop it:
 
    | Option | Stops | Side effects |
    |---|---|---|
    | Delete the file where it was shared | Honest use | Copies elsewhere still run |
-   | Add a deny rule for that file to App Control | That exact file, everywhere App Control is on | None for other scripts |
-   | Stop trusting the signing certificate (SOP 9) | Everything signed with that key | Every other script stops too |
+   | Add a deny rule for that file to App Control | That exact script, everywhere App Control is on. It doesn't stop Office files | None for other scripts |
+   | Stop trusting the signing certificate (SOP 9) | Everything signed with that key | Every other script and macro stops too |
 
 5. Work out how it got through. If a reviewer missed it, talk about what to look for. If the checks missed it, report it to the Brigalow project without including anything sensitive.
 
@@ -145,7 +145,7 @@ A signed script keeps working wherever it is, even if you block its author. You 
    - Is anyone both an administrator and a key custodian? Split them up.
    - Are there still at least two administrators and two approvers?
 4. Change or block people with SOPs 2 and 3.
-5. Look for API tokens nobody needs. In **Audit log**, choose **Sign-ins and access** and look for **created an API token**. They last up to 30 days. To turn one off, see the *Administrator Guide*, guide 10.
+5. Look for API tokens nobody needs. In **Audit log**, choose **Sign-ins and access** and look for **created an API token**. They last up to 30 days. To turn one off, see the *Administrator Guide*, guide 11.
 
 **Check it worked.** The list matches what the system owner agreed to.
 
@@ -232,7 +232,7 @@ Requests that were already waiting keep the rule they started with.
    (Get-AuthenticodeSignature .\Any-Signed-Script.ps1).SignerCertificate.NotAfter
    ```
 
-2. Find out whether your scripts have timestamps. If they don't, every one has to be signed again before that date. Make a list now.
+2. Find out whether your scripts and Office files have timestamps. If they don't, every one has to be signed again before that date. Make a list now.
 
 **In the maintenance window**
 
@@ -341,7 +341,7 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
 **Decide about computers**
 
 6. If nothing bad was signed, leave the old certificate trusted. Existing scripts keep working.
-7. If something bad was signed, or you can't tell, remove the certificate from *Trusted Publishers* and add it to *Untrusted Certificates* on every computer. **Every script signed with it stops running,** so tell people first. Ask your certificate authority to revoke it as well.
+7. If something bad was signed, or you can't tell, remove the certificate from *Trusted Publishers* and add it to *Untrusted Certificates* on every computer. **Every script and macro signed with it stops running,** so tell people first. Ask your certificate authority to revoke it as well.
 
 **Get going again**
 
@@ -725,3 +725,80 @@ AZKVAuditLogs
     ClientId = tostring(Identity.claim.appid), ResultSignature
 ```
 :::
+
+# Turn on Office macros
+
+::: card
+| Procedure | |
+|---|---|
+| Purpose | Let people get the macros in Word, Excel and PowerPoint files signed |
+| Who | Azure operator, administrator and Windows team |
+| When | Your security team agrees. Test site first, then production |
+| Time | 1 hour, and a short interruption |
+:::
+
+::: warning
+**We haven't yet opened a file that Brigalow signed in desktop Office.** The test in steps 5 to 7 is what tells you it works with your version. Don't skip it, and don't go on to production if it fails.
+:::
+
+**Before you start.** Set up a test Windows computer. It needs your usual version of Office, the test site's certificates (*Administrator Guide*, guide 9, step 1) and the Office policies in guide 10. Read guide 8 in the *User Guide* with the people who'll review macros.
+
+**If your site was installed or last upgraded before 24 December 2026,** upgrade it first with SOP 14. Older versions don't know about macros and won't start with this option. The upgrade rebuilds the sandbox image too, so you can skip step 2.
+
+**Turn it on**
+
+1. Open a working session (*Azure Deployment Guide*, section 12). Check that no script is **Checking**, because this restarts Brigalow and interrupts them.
+2. Build a new sandbox image. An old one doesn't know about Office files, so none of them would finish:
+
+   ```bash
+   az acr build --subscription "$S" -r "$R" -t brigalow-sandbox:1 --platform linux/amd64 deploy/sandbox
+   ```
+
+3. In `$W/app-command`, add `--macros` to the end of the command. Then run it:
+
+   ```bash
+   source "$W/app-command"
+   ```
+
+4. Open **Users**. For each submitter who shouldn't upload Office files, untick **Office files with macros** and choose **Save access**. Anyone who could already upload every type can upload these too, so do this straight away.
+
+   ![Choosing what someone can upload](images/user-types.png){.part}
+
+**Test it**
+
+5. On the test computer, make a workbook with this macro and save it as `.xlsm`. In Excel, press **Alt+F11**, choose **Insert**, then **Module**, and paste:
+
+   ```vb
+   Sub Auto_Open()
+       MsgBox "This macro ran"
+   End Sub
+   ```
+
+6. Upload it to Brigalow, have a second person approve it, and download the signed copy.
+7. Do each of these, in order:
+
+   | Do this | You should see |
+   |---|---|
+   | Open your original | The macro doesn't run |
+   | Open the signed copy | "This macro ran", with no question about trusting it |
+   | Type in a cell of the signed copy, save, close and open it again | "This macro ran" |
+   | Change the macro's message in the signed copy, save, close and open it again | The macro doesn't run |
+
+   Repeat this with:
+
+   - a Word file, with the macro named `AutoOpen`. Type in the document instead of a cell
+   - a PowerPoint file, with the macro named `Test`. It won't run by itself, so press **Alt+F8** and run it each time
+   - one of your own files, with a form if you use them
+
+**If any result is different,** stop, turn macros off as described below, and report it to the Brigalow project without including anything sensitive.
+
+**Move to production**
+
+8. Repeat steps 1 to 4 on the production site.
+9. Have the Windows team set the Office policies for a few people first. Move on when nothing they need has stopped working.
+
+**Check it worked.** The **Scripts** page offers **Upload scripts or Office files**, and a signed macro runs on a pilot computer that refuses unsigned ones.
+
+**If it goes wrong.** Take `--macros` out of `$W/app-command` and run it again. Nobody can upload new Office files. Ones already waiting can still be approved, so reject those in **Approvals**. People can still download the ones already signed. If Office is stopping work people need, undo the policy for them while you find out why.
+
+**Record.** The change number, the version of Office you tested, the result of each test, and who can upload and review macros.

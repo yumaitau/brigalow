@@ -13,7 +13,9 @@ This document describes how Brigalow's script portal is designed: what it has to
 | Records, integrations and identity | Daily use: *User Guide* and *Administrator Guide* |
 | Limits, risks and decisions | Procedures: *Standard Operating Procedures* |
 
-Brigalow can also sign other kinds of files by their fingerprint, from build pipelines and signing tools. Section 6 covers that briefly.
+The portal can also check and sign the macros in Word, Excel and PowerPoint files. That's off unless you turn it on, and sections 5 and 6 cover it.
+
+Brigalow can sign other kinds of files by their fingerprint, from build pipelines and signing tools. Section 6 covers that briefly.
 
 # What it has to do
 
@@ -37,6 +39,7 @@ PowerShell scripts run much of a Windows organisation, and attackers use them to
 | F10 | The audit log can go to a SIEM | 8, 10 |
 | F11 | People are emailed when something needs them, and reminded | 8, 11 |
 | F12 | Scripts are compared with threat lists, and again after signing | 5, 8 |
+| F13 | If it's turned on, macros in Office files are checked, read by a person and signed | 5, 6 |
 
 ## How well it must do it
 
@@ -69,6 +72,8 @@ PowerShell scripts run much of a Windows organisation, and attackers use them to
 
 **The key only signs what came through the portal.** A key set up for scripts refuses any other request, so there's no side door.
 
+**What's signed is what was read.** An Office file can hold a second, compiled copy of its macros. Brigalow removes it and signs the code the reviewer saw, along with any forms.
+
 **Rules can't be edited, only replaced.** Each signature records the policy that allowed it, so that record stays true.
 
 # Architecture
@@ -78,9 +83,9 @@ PowerShell scripts run much of a Windows organisation, and attackers use them to
 | Part | What it does |
 |---|---|
 | **brigalow-server** | The website and API. Handles sign-in, uploads, scanning, signing and SIEM feeds |
-| **brigalow-core** | The rules: verdicts, approvals, roles, policies and the audit chain. It has no network or disk access, which makes it easier to test and review |
+| **brigalow-core** | The rules: verdicts, risks in macros, approvals, roles, policies and the audit chain. It has no network or disk access, which makes it easier to test and review |
 | **brigalow-store** | All database access. Every query is limited to one organisation |
-| **brigalow-crypto** | Talks to HSMs, builds and checks signatures, certificates and timestamps |
+| **brigalow-crypto** | Talks to HSMs, builds and checks signatures, certificates and timestamps. Reads and signs Office files |
 | **brig** | Command-line tool for signing files and checking audit logs |
 | **brigalow-pkcs11** | Lets existing signing tools use Brigalow |
 | **Operator tools** | `brigalow-admin` for the database, `brigalow-audit` for signed checkpoints, `brigalow-ca` for an optional private certificate authority |
@@ -118,8 +123,8 @@ PowerShell scripts run much of a Windows organisation, and attackers use them to
 
 | Limit | Value |
 |---|---|
-| File types | `.ps1`, `.psm1`, `.psd1`. Administrators can limit these for each person |
-| Script size | 20 MB |
+| File types | `.ps1`, `.psm1`, `.psd1`, and Office files with macros if they're turned on. Administrators can limit these for each person |
+| File size | 20 MB |
 | Upload size and count | 100 MB and 20 files |
 | Scripts being checked at once, for each person | 50 |
 | Scans at the same time | 3 |
@@ -127,6 +132,7 @@ PowerShell scripts run much of a Windows organisation, and attackers use them to
 | Time a script may run | 45 seconds |
 | Findings kept | 200, most serious first |
 | Source shown on one page | 5,000 lines |
+| Inside an Office file | 5,000 parts and 200 MB once unpacked, 20 MB of macro project and 10 MB of code |
 
 ## The checks
 
@@ -136,11 +142,25 @@ PowerShell scripts run much of a Windows organisation, and attackers use them to
 |---|---|---|
 | Malware | ClamAV, with its list of known malware built into the image | The name of any match, and whether the scan finished |
 | Code | PowerShell's own parser, then about 30 rules | Findings, each with a line number |
-| Threat lists | Finds every domain, address and link, including simply hidden ones, and compares them and the file with your feeds | Whether anything matched, what was compared, and with which lists |
+| Threat lists | Finds every domain, address and link, including simply hidden ones, and compares them and the file with your feeds | Whether anything matched, what was compared, and with which lists. For an Office file, it compares only addresses in the macros and forms |
 | MITRE ATT&CK | Links each finding to the techniques it's related to | Technique numbers. They never change the result |
 | Behaviour | Runs it as an ordinary user with no network, and records system calls | Programs started, files written or deleted, connections tried, and commands the sandbox doesn't have |
 
 Data files (`.psd1`) are parsed and scanned but not run.
+
+## Office files with macros
+
+This is off unless you set `macros = true` for a project. Then the portal also accepts `.docm`, `.dotm`, `.xlsm`, `.xltm`, `.xlam`, `.pptm`, `.potm` and `.ppam`. They use the same page, malware scan, threat lists, approvals and audit log as scripts. This is what differs:
+
+| Step | What happens |
+|---|---|
+| **Read** | Brigalow reads the file itself and strictly. If any part could be understood in two ways, it refuses the file, because Office might understand it differently |
+| **Refuse** | Older formats, files with a password, Excel 4.0 macro sheets, documents already signed as a whole, and files with no macros. The page says what to do about each |
+| **Scan** | ClamAV scans the file in a new container. It isn't opened or run there, because the sandbox is Linux and has no Office |
+| **Look for risks** | Almost 30 rules look at the code and the file: macros that run by themselves, start programs, use the internet or hide text, hidden modules, and links to other files |
+| **Review** | A person decides unless the checks block the file, even if nothing was found. They see all the code, with the line numbers Office's editor shows, and the plain English text Brigalow finds in forms. Pictures and other data in a form are signed but not shown |
+
+A reviewer who downloads the code gets a text file, never the Office file, so nothing they open can run.
 
 ## The verdict
 
@@ -148,6 +168,7 @@ Data files (`.psd1`) are parsed and scanned but not run.
 |---|---|
 | Malware, a match with a threat list, or any other high finding | **Block** |
 | Any medium finding, any recorded behaviour, a run that didn't finish, or a command the sandbox doesn't have | **Review** |
+| An Office file with macros and no high finding | **Review**, always |
 | Only low findings, or none | **Sign** |
 | The report is missing, late, too large, or doesn't match this script | **Fail.** Nothing is signed |
 
@@ -176,6 +197,21 @@ Every finished script shows a panel that says what happened, why, who decided, w
 5. When someone downloads the script, Brigalow rebuilds the signed copy from the stored script and signature, and checks both again.
 
 If the connection drops after the HSM was asked, Brigalow doesn't try again by itself. It marks the request as failed, and nobody gets a signature. The vault may still have made one, so its log can show a signature that Brigalow doesn't have.
+
+## How an Office file is signed
+
+![What happens to each part of an Office file](diagrams/macro-parts.png)
+
+1. Brigalow reads the macro project and writes a new one from what it read: the code, the project's settings, and any forms. The compiled copy and any older signature are left out.
+2. It works out the fingerprint of the new project the way Microsoft's specification describes, with the differences we found in files Office signed.
+3. The HSM signs it, with the same key, policies and timestamp service as scripts.
+4. Brigalow puts the project and its signature back in the document. Everything else in the file keeps its content.
+
+It makes only Microsoft's newest macro signature, called V3. The older two are weaker: they're based on MD5, or leave out parts of the project. Office needs an update from about March 2021 or later to accept V3.
+
+::: warning
+**We haven't yet opened one of these files in desktop Office.** Brigalow works out the same fingerprint as Office for three files that Office signed, and a separate program agrees with it. That isn't proof that Office accepts the result. SOP 19 has the test to do first, and `docs/decisions/0006` lists what's still to prove.
+:::
 
 ## Keys
 
@@ -212,7 +248,7 @@ Build systems can send a file's fingerprint instead of the file, using the `brig
 | `organisations`, `projects` | Names and IDs | Add only |
 | `signing_keys` | Public key, certificates, state and purpose | State moves forward |
 | `policies` | Signing rules | Never edited |
-| `script_intakes` | The script, its fingerprint, scan report, verdict and ticket number | State moves forward |
+| `script_intakes` | The script or Office file, its fingerprint, scan report, verdict and ticket number | State moves forward |
 | `sign_requests` | Who asked, under which policy, and the signature | State moves forward |
 | `approval_decisions` | Who, when, yes or no, and why | Add only |
 | `access` | Roles and file types given in Brigalow, and blocks | Yes, by administrators |
@@ -228,7 +264,7 @@ Build systems can send a file's fingerprint instead of the file, using the `brig
 
 **Keeping organisations apart.** Every table that holds an organisation's data records which one it belongs to. The database itself enforces that, so a mistake in the code can't show one organisation another's data.
 
-**Personal information.** Names, sign-in names, what people did and when. Scripts may contain more. Nothing is deleted automatically yet, so agree on how long to keep it.
+**Personal information.** Names, sign-in names, what people did and when. Scripts may contain more, and Office files can contain anything that was in the document. Nothing is deleted automatically yet, so agree on how long to keep it.
 
 # What it connects to
 
@@ -236,7 +272,7 @@ Build systems can send a file's fingerprint instead of the file, using the `brig
 |---|---|---|---|---|
 | Microsoft Entra ID | Sign-in | OpenID Connect with PKCE | Nothing about scripts | Nobody new can sign in |
 | Azure Key Vault | Signing, and its own passwords | Managed identity, over a private connection | A fingerprint | Nothing can be signed, and the site may be unavailable |
-| Azure Container Instances | Sandboxes | Managed identity | The script, inside your network | Scripts can't be checked |
+| Azure Container Instances | Sandboxes | Managed identity | The script or Office file, inside your network | Scripts can't be checked |
 | Azure Monitor, through a data collection endpoint and rule | Sentinel | Managed identity | Audit entries | Brigalow keeps its place and catches up |
 | Splunk, HTTPS, syslog | Other SIEMs | A token, or TLS | Audit entries | The same |
 | Microsoft Graph (optional) | Email | Managed identity. For a mailbox in another tenant, an app that trusts it | Names, script names, reasons and links | Emails wait, and are sent later if they still matter |
@@ -249,7 +285,7 @@ Build systems can send a file's fingerprint instead of the file, using the `brig
 
 | Request | Does |
 |---|---|
-| `POST /v1/orgs/{org}/projects/{project}/scripts` | Uploads a script |
+| `POST /v1/orgs/{org}/projects/{project}/scripts` | Uploads a script or Office file |
 | `GET /v1/orgs/{org}/scripts/{id}` | Gets its status |
 | `GET /v1/orgs/{org}/scripts/{id}/signed` | Downloads the signed copy |
 | `POST /v1/orgs/{org}/projects/{project}/policies` | Creates a policy |
@@ -377,13 +413,15 @@ A fingerprint can't be turned back into a script.
 | Malware signatures refresh only when the image is rebuilt | They can go out of date | SOP 12 |
 | Changing the signing certificate on Azure needs a pause | Nobody can sign during it | SOP 8 |
 | No page for keys or policies | Custodians and administrators use commands | Follow the procedures |
-| Office macros aren't supported | They need another tool | Block them, or use something else |
+| Signed macros haven't been tested in desktop Office | Office may not accept them | Test with your own version first (SOP 19) |
+| Macros can't be run in the sandbox | A person has to read every one | Allow time for reviews, and choose reviewers who read VBA |
+| A macro signature doesn't cover cells, text or pictures | Code that takes a command from a cell can be redirected | Reviewers are told to look for it |
 
 ## Risks
 
 | Risk | Likelihood | Harm | Response |
 |---|---|---|---|
-| Reviewers approve without reading | Medium | High | Choose people who read PowerShell, and check a sample of approvals each quarter |
+| Reviewers approve without reading | Medium | High | Choose people who read PowerShell, and VBA if you sign macros, and check a sample of approvals each quarter |
 | Someone with Azure Owner changes what's running | Low | High | Make that access temporary, and alert on changes |
 | A malicious script passes every check | Low | High | App Control, endpoint protection and a quick response (SOP 4) |
 | The certificate expires without a plan | Medium | Medium | Timestamps, and a reminder two months ahead |
@@ -399,6 +437,7 @@ The likelihoods are our judgement. Replace them with your own.
 | Automatic signing uses an allowlist | A quiet run on Linux proves little about Windows | `docs/decisions/0004` |
 | Blocks can't be overridden | An override would become the normal way through | `docs/decisions/0004` |
 | Azure Artifact Signing is optional | It has no Australian region, and its certificate changes daily | `docs/decisions/0005` |
+| A person approves every macro, and compiled code is removed | Brigalow can't run macros, and the compiled copy can differ from what was read | `docs/decisions/0006` |
 | Key custodian comes only from the identity provider | Running the site should never lead to the keys | `docs/threat-model.md` |
 
 # Requirements and their tests
@@ -417,6 +456,7 @@ The likelihoods are our judgement. Replace them with your own.
 | F10 SIEM | AT-SIEM-01, and the Azure results in `docs/proof/operations` |
 | F11 Email | AT-MAIL-01, against a stand-in for Microsoft Graph |
 | F12 Threat lists | AT-INTEL-01, against a stand-in TAXII server |
+| F13 Office macros | AT-MAC-01 to AT-MAC-04. Opening a signed file in desktop Office is a manual test we haven't done yet |
 | N1 Keys can't be copied | AT-KEY-03, with a software HSM. On Azure, Brigalow refuses to start with a key that can be exported |
 | N2 Data stays in Australia | The templates refuse other regions. There's no automated test |
 | N3 Fail closed | AT-SCR-05, AT-GATE-01 |
@@ -436,7 +476,7 @@ Each test is described in `docs/acceptance-tests.md` in the repository.
 | `backend` | Where keys live: `azure_key_vault`, `pkcs11` or `software` |
 | `[key_vault]` | The vault's address, and which keys belong to which project |
 | `[intake.scanner]` | How sandboxes are started |
-| `[[intake.bindings]]` | Which policies the portal uses |
+| `[[intake.bindings]]` | Which policies the portal uses, and whether it accepts Office files (`macros`) |
 | `[tsa]` | The timestamp service and its certificate |
 | `[[trust_anchors]]` | Root certificates that signing certificates must lead to |
 | `[[siem]]` | Where to send the audit log |
@@ -454,6 +494,7 @@ Passwords never go in the settings file. They come from the environment, or from
 | **Authenticode** | Microsoft's standard for signing programs and scripts |
 | **CMS, PKCS #7** | The standard container for a signature and its certificates |
 | **HSM** | Hardware security module. It uses keys without giving them out |
+| **Macro, VBA** | A small program inside an Office file, and the language it's written in |
 | **Managed identity** | An Azure service's own login, with no password |
 | **OpenID Connect** | The standard way to sign in through another service |
 | **PKCE** | A protection against someone intercepting a sign-in |
@@ -461,3 +502,4 @@ Passwords never go in the settings file. They come from the environment, or from
 | **RFC 3161** | The standard for timestamps |
 | **SIEM** | A security team's system for watching logs |
 | **TAXII, STIX** | The standard ways to share threat lists, and to describe what's in them |
+| **V3 signature** | Microsoft's newest kind of signature for macros |

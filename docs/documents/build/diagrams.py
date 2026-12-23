@@ -42,6 +42,24 @@ def sign_make():
     return d
 
 
+def macro_parts():
+    d = Diagram("macro-parts", "What happens to each part of an Office file", 760, 350)
+    d.label(10, 22, "Your file", 13, True, INK)
+    d.label(400, 22, "The signed copy", 13, True, INK)
+    rows = (("text", "Cells, text and pictures", "", "plain", "Kept, but not read or signed", "They can change later, and the signature won't show it", "soft"),
+            ("code", "Macros and forms", "The code people can read", "orange", "Kept, and signed", "A person reads them first. Changing them breaks the signature", "good"),
+            ("comp", "Compiled copy of the macros", "Office makes this, and people can't read it", "plain", "Removed", "It could differ from the code the reviewer reads", "bad"),
+            ("old", "Any older signature", "", "plain", "Removed", "It wouldn't match any more", "bad"))
+    for i, (k, head, body, style, after, why, result) in enumerate(rows):
+        y = 36 + i * 62
+        d.box(k, 10, y, 300, 50, head, body, style, align="left")
+        d.box(k + "x", 400, y, 350, 50, after, why, result, align="left", dash=result == "soft")
+        d.arrow(f"{k} r", f"{k}x l", colour={"good": GREEN, "bad": RED}.get(result, INK))
+    d.box("sig", 400, 288, 350, 50, "New signature", "Made by a key that never leaves the HSM", "orange", align="left")
+    d.label(10, 306, "Brigalow adds one signature of its own. It covers only the macros and forms.", 11.5, room=300)
+    return d
+
+
 def sign_check():
     d = Diagram("sign-check", "What Windows checks before it runs a signed script", 760, 430)
     rows = (("q1", "Is there a signature?", "NotSigned", "This is the original, or the signature was deleted"),
@@ -539,7 +557,7 @@ def key_life():
 def guide(name, title, people, steps, links, row=84):
     def make():
         d = lanes(name, title, people, steps, links, row=row)
-        if name == "guide-review":
+        if name in ("guide-review", "guide-macros"):
             x, y, w, h, _ = d.boxes["ad"]
             sx, sy, sw, sh, _ = d.boxes["sg"]
             d.arrow("sg r", "ad b", via=[(x + w / 2, sy + sh / 2)], colour=GREEN)
@@ -555,6 +573,8 @@ GUIDES = [
           [("o", "w"), ("w", "q", "rejected"), ("w", "e", "blocked"), ("q", "e"), ("e", "g"), ("g", "n")]),
     guide("guide-review", "Reviewing a script", (A, R, B), (("o", "r", 0, "Open Approvals", "", "plain"), ("f", "r", 1, "Read the findings", "", "plain"), ("s", "r", 2, "Read all the source", "", "plain"), ("y", "r", 3, "Approve or reject", "", "warn"), ("rs", "a", 3, "Rejected", "Reads your reason", "bad"), ("sg", "b", 3, "Approved", "Signs it", "dark"), ("ad", "a", 4, "Downloads it", "", "good")),
           [("o", "f"), ("f", "s"), ("s", "y"), ("y", "sg", "", GREEN), ("y", "rs", "", RED)]),
+    guide("guide-macros", "Getting Office macros signed", (A, R, B), (("p", "a", 0, "Save as .docm, .xlsm or .pptm", "", "plain"), ("u", "a", 1, "Upload it", "Scripts page", "plain"), ("c", "b", 1, "Scans it, finds the risks", "Never runs it", "dark"), ("no", "a", 2, "Blocked", "Told how to fix it", "bad"), ("s", "r", 2, "Reads every macro", "Always a person", "warn"), ("rs", "a", 3, "Rejected", "Told the reason", "bad"), ("sg", "b", 3, "Approved", "Signs what was read", "dark"), ("ad", "a", 4, "Downloads the signed copy", "", "good")),
+          [("p", "u"), ("u", "c"), ("c", "no", "", RED), ("c", "s"), ("s", "sg", "", GREEN), ("s", "rs", "", RED)]),
     guide("guide-people", "Giving someone access", (("n", "New person", "orange"), ("d", "Admin", "orange"), B), (("s", "n", 0, "Signs in once", "", "plain"), ("w", "b", 0, "Lists them as waiting", "", "dark"), ("u", "d", 1, "Opens Users", "", "plain"), ("g", "d", 2, "Ticks their roles", "", "plain"), ("v", "d", 3, "Saves", "", "good"), ("r", "b", 3, "Records it and signs them out", "", "dark"), ("a", "n", 4, "Signs in again", "Has the roles", "good")),
           [("s", "w"), ("w", "u"), ("u", "g"), ("g", "v"), ("v", "r"), ("v", "a")]),
     guide("guide-audit", "Giving an assessor evidence", (("d", "Admin or auditor", "orange"), ("o", "Security team", "orange"), ("x", "Assessor", "cyan")), (("o1", "d", 0, "Open Audit log", "", "plain"), ("e", "d", 1, "Download as evidence", "", "plain"), ("c", "o", 1, "Looks up the last entry", "In the SIEM", "plain"), ("s", "d", 2, "Send them together", "", "plain"), ("v", "x", 3, "Runs brig audit verify", "", "dark"), ("k", "x", 4, "Compares the last entry", "", "good")),
@@ -564,4 +584,4 @@ GUIDES = [
     guide("guide-windows", "Running a signed script", (("u", "You", "orange"), ("w", "Windows", "cyan"), ("i", "IT team", "orange")), (("d", "u", 0, "Download the signed copy", "", "plain"), ("c", "u", 1, "Check its signature", "", "plain"), ("s", "w", 2, "Shows a status", "", "plain"), ("r", "u", 3, "Run it", "Valid", "good"), ("n", "u", 4, "Download it again", "HashMismatch or NotSigned", "warn"), ("h", "i", 3, "Set up trust", "UnknownError", "warn")),
           [("d", "c"), ("c", "s"), ("s", "r", "", GREEN), ("s", "h", "", AMBER), ("s", "n", "", AMBER)]),
 ]
-ALL = [sign_parts, sign_make, sign_check, sign_trust, sign_expiry, journey, context, components, azure, azure_network, azure_identity, azure_logging, azure_production, azure_environments, entra_setup, windows_setup, data_model, states, signin, audit_chain, mail_flow, threat_flow, scan, boundaries, deploy_stages, rollout, key_life, *GUIDES]
+ALL = [sign_parts, sign_make, macro_parts, sign_check, sign_trust, sign_expiry, journey, context, components, azure, azure_network, azure_identity, azure_logging, azure_production, azure_environments, entra_setup, windows_setup, data_model, states, signin, audit_chain, mail_flow, threat_flow, scan, boundaries, deploy_stages, rollout, key_life, *GUIDES]

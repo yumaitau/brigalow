@@ -19,8 +19,8 @@ You can use both. A person has every role they get from either place, so taking 
 
 | | Submitter | Approver | Auditor | Project administrator | Administrator | Key custodian |
 |---|---|---|---|---|---|---|
-| Upload scripts | Yes | | | | | Never |
-| Read all scripts | Own only | Yes | Yes | Yes | Yes | |
+| Upload scripts and Office files | Yes | | | | | Never |
+| Read all uploads | Own only | Yes | Yes | Yes | Yes | |
 | Approve or reject | | Yes, not own | | | | Never |
 | Create projects and policies | | | | Yes | Yes | |
 | Manage people | | | | | Yes | |
@@ -31,7 +31,7 @@ You can use both. A person has every role they get from either place, so taking 
 
 ## Rules nobody can get around
 
-- Nobody can approve their own script.
+- Nobody can approve their own script or macros.
 - Nobody can change their own access.
 - Nobody can override a block.
 - Key custodians can't upload or approve, whatever other roles they have.
@@ -58,7 +58,7 @@ Have at least two administrators and at least two approvers. An administrator ca
 2. Open **Users**. They're under **Waiting for access**.
 3. Choose **Give access** beside their name.
 4. Tick the roles they need.
-5. If they're a submitter, untick any type of file they shouldn't upload. All are ticked to start with.
+5. If they're a submitter, untick any type of file they shouldn't upload. All are ticked to start with, including Office files if you've turned those on.
 6. Choose **Save access**, then ask them to sign in again.
 
 If you use groups, add them to the right group before they first sign in and they won't need any of this.
@@ -101,7 +101,7 @@ A policy is a rule for one kind of signing: which key to use, who may ask, who h
 | Policy | Used for | Approval |
 |---|---|---|
 | **Automatic** | Scripts that pass every check | None |
-| **Review** | Scripts the checks send to a person | One or more approvers |
+| **Review** | Scripts the checks send to a person, and every Office file that isn't blocked | One or more approvers |
 
 ## What you can set
 
@@ -341,7 +341,7 @@ Comparing happens inside Brigalow. Nothing about your scripts is sent to whoever
 
 # Roll signing out to Windows
 
-Getting scripts signed doesn't stop unsigned ones. Windows does that, once you turn it on.
+Getting scripts signed doesn't stop unsigned ones. Windows does that, once you turn it on. Office macros have their own settings, which are in guide 10.
 
 ![Getting your certificate onto computers](diagrams/windows-setup.png)
 
@@ -407,9 +407,75 @@ If you use Azure Artifact Signing instead of your own key, use App Control only.
 
 Go group by group. Move on only when nothing that people need has been stopped. Keep a way back: know how to remove the policy from one computer quickly.
 
+# Office macros
+
+Brigalow can sign the macros in Word, Excel and PowerPoint files. It's off until you turn it on.
+
+::: warning
+**Test it with your own version of Office before you rely on it.** We haven't yet opened a file that Brigalow signed in desktop Office. We do know that Brigalow works out the same fingerprint as Office for three files that Office signed. SOP 19 has the test.
+:::
+
+## How it differs from scripts
+
+| | PowerShell scripts | Office macros |
+|---|---|---|
+| **Who decides** | Harmless ones are signed automatically | A person, unless the checks block it |
+| **Sandbox** | Runs the script | Scans the file for malware. It can't run macros |
+| **What's signed** | The whole script | The macros and forms. Not cells, text or pictures |
+| **What makes computers insist on it** | `AllSigned` and App Control | Office's own macro settings |
+| **What it needs** | Windows PowerShell or PowerShell 7 | Word, Excel or PowerPoint on Windows, updated since about March 2021 |
+
+Expect more work for reviewers. Choose some who can read VBA, the language macros are written in.
+
+## Turn it on
+
+Your Azure operator adds one option and restarts Brigalow. SOP 19 has the steps, including a test and a way back.
+
+Turning it off again stops new uploads. People can still download files that are already signed.
+
+## Choose who can upload Office files
+
+![The types of file one person can upload](images/user-types.png)
+
+::: note
+**When you turn macros on, anyone who can already upload every type of file can upload Office files too.** People you've limited to certain types can't, until you tick the new box.
+:::
+
+1. Open **Users** and choose the person's name.
+2. Under **What they can upload**, tick or untick **Office files with macros**.
+3. Choose **Save access**. They're signed out, and the change applies when they sign in again.
+
+## Set up Office to insist on signatures
+
+Signing macros doesn't stop unsigned ones. Office does that, once you set these policies. They need the current Office policy templates, and Microsoft says they don't work with Microsoft 365 Apps for business.
+
+| Policy | Set it to | What it does |
+|---|---|---|
+| **VBA Macro Notification Settings**. In Excel, it's **Macro Notification Settings** | **Disable all except digitally signed macros**, and tick **Require macros to be signed by a trusted publisher** | Runs only macros signed with a certificate you've put on the computer |
+| The same policy | Tick **Block certificates from trusted publishers that are only installed in the current user certificate store** | Stops people trusting publishers for themselves |
+| **Only trust VBA macros that use V3 signatures** | **Enabled**, once nothing you need has an older signature | Ignores the older, weaker signatures. Brigalow makes only V3 |
+| **Block macros from running in Office files from the Internet** | **Enabled** | Stops unsigned macros in downloads and email attachments |
+
+They're under **User Configuration, Policies, Administrative Templates**. The V3 policy is in **Microsoft Office 2016, Security Settings, Trust Center**. The others are set for each program, such as **Microsoft Word 2016, Word Options, Security, Trust Center**. The names say 2016 for newer versions too.
+
+For people who don't need macros at all, choose **Disable all without notification** instead. In Excel, these choices say *VBA* where the others say *all*.
+
+**The certificate is the same one scripts use.** If you've followed guide 9, it's already in *Trusted Publishers*. If not, do step 1 there first. Trusting it covers everything signed with it, so it should cover macros as well as scripts. SOP 19 tests that.
+
+## Things that catch people out
+
+| What happens | Why | What to do |
+|---|---|---|
+| A signed Excel add-in (`.xlam`) is blocked | Excel blocks add-ins marked as coming from the internet, even signed ones | Give them out from a folder you've made a *Trusted Location* that only administrators can change |
+| A signed macro that calls Windows directly doesn't work | Some organisations block that for every macro, and ASD asks for it at Essential Eight levels 2 and 3 | Ask the author to use an ordinary Office command |
+| An old signed macro stops working | You turned on the V3 policy, and it has an older signature | Upload it to Brigalow and use the new copy |
+| Someone edits a macro in the signed copy | That removes the signature | They change their own copy and upload it again |
+
+These settings come from Microsoft's guides to [macros from the internet](https://learn.microsoft.com/microsoft-365-apps/security/internet-macros-blocked), [trusted publishers](https://learn.microsoft.com/microsoft-365-apps/security/trusted-publisher) and [V3 signatures](https://support.microsoft.com/topic/2b8b3cae-ad64-4b4b-aa85-c4a98ca6da87). Check them for changes before you roll this out.
+
 # API tokens for pipelines
 
-A build pipeline can upload scripts with an API token instead of a person's sign-in. Its scripts go through the same checks, and risky ones still wait for a reviewer.
+A build pipeline can upload scripts with an API token instead of a person's sign-in. Its scripts go through the same checks, and risky ones still wait for a reviewer. So does every Office file.
 
 ## Create one
 
@@ -455,7 +521,7 @@ Blocking the person who made a token also turns it off.
 | Names and sign-ins | Database | Kept, so old records still make sense |
 | Database backups | Azure | 7 days with our template. You can set up to 35 |
 
-Agree on how long to keep uploads with your records team before you start. Uploaded scripts can contain server names and other internal details.
+Agree on how long to keep uploads with your records team before you start. Uploaded scripts can contain server names and other internal details, and Office files can contain anything that was in the document.
 
 ## Show people where to get help
 
@@ -471,7 +537,9 @@ Your help desk's name, phone, email and web address can appear on every page. On
 | Someone in the right group has no roles | They joined after signing in, or belong to so many groups that Entra ID leaves the list out | Ask them to sign in again. If that doesn't help, give the role on the **Users** page |
 | **Couldn't finish**, once | A sandbox didn't start | Ask them to upload it again |
 | **Couldn't finish**, every time | Sandboxes can't start. The registry, network or Azure quota may have changed | Look at the sandbox resource group, whose name ends in `-sandbox` |
-| Everything needs review | That's normal for scripts that change things | Read guide 3 in the *User Guide* |
+| Everything needs review | That's normal for scripts that change things, and for all Office files | Read guide 3 in the *User Guide* |
+| Every Office file **couldn't finish**, but scripts are fine | The sandbox image is older than macro support | Rebuild it with SOP 12 |
+| Office says a signed file's macros are blocked | It's the original and not the signed copy, the certificate isn't in *Trusted Publishers*, or Office is too old. If it's none of those, Office may not accept Brigalow's signature | See guide 10, then repeat the test in SOP 19 and report what you find |
 | One signed script can't be downloaded | A threat list has named it. Its page says which | SOP 17 |
 | No signed scripts can be downloaded | The key has been disabled | See SOP 9 |
 | **Not getting through** on the SIEM page | An expired token, a changed address or an untrusted certificate | SOP 11 |

@@ -47,6 +47,18 @@ Signing uses two keys that belong together.
 
 That's why a computer can check a signature without being able to forge one, and without contacting Brigalow.
 
+## Office files are different
+
+A macro is a small program inside a Word, Excel or PowerPoint file. Brigalow can sign those too, if you turn it on.
+
+A script is one piece of text, so its signature covers all of it. An Office file has many parts, and Microsoft designed its macro signature to cover only the macros and forms.
+
+![What happens to each part of an Office file](diagrams/macro-parts.png)
+
+::: say
+"The seal is on the macros, not on the whole workbook. It says we've read the code. It says nothing about the numbers in the cells."
+:::
+
 # How Brigalow makes one
 
 ## First, the script has to earn it
@@ -67,6 +79,8 @@ Brigalow doesn't sign whatever it's given. Every script goes through the same ch
 
 Restarting a service isn't wrong. It just means a person should look first.
 
+**Office macros always wait for a reviewer.** Brigalow scans the file and points out risks in the code, but it can't run a macro safely to see what it does. Dangerous macros are still blocked.
+
 ## Then, it's signed
 
 ![How a signature is made](diagrams/sign-make.png)
@@ -78,6 +92,8 @@ Restarting a service isn't wrong. It just means a person should look first.
 5. Brigalow adds the signature to a copy of the script, then checks the result before anyone can download it.
 
 The person's original isn't touched. They download a signed copy and use that.
+
+**Office files have one more step.** Office can keep a macro twice: as the code people read, and as a compiled copy that computers run. If the two differed, a reviewer could approve one thing and the computer could run another. Brigalow removes the compiled copy and signs the code the reviewer saw.
 
 # What Windows does with it
 
@@ -167,6 +183,8 @@ We tested both on Windows Server 2025:
 
 Microsoft calls `AllSigned` a way to prevent mistakes, not a security boundary. Use it for good habits, and App Control for protection. The *Administrator Guide* covers rolling them out.
 
+Neither one controls Office macros. Office has its own setting, which runs only macros signed by a publisher you trust. Guide 10 in the *Administrator Guide* covers it.
+
 # A real script, checked step by step
 
 This is one of the scripts Brigalow signed in Azure. It's in the public repository, in `docs/proof/azure-australia-east`, so you can repeat this yourself.
@@ -247,11 +265,13 @@ Cover these points in order:
 4. **What gets blocked.** Encoded commands, download-and-run, turning off Defender, and similar. The page shows the line and how to fix it.
 5. **What breaks a signature.** Any edit at all. Keep your original, change that, and upload it again.
 6. **What not to put in a script.** Passwords. Reviewers and auditors can read what you upload.
+7. **Office macros,** if you've turned them on. Upload the file the same way. A person always reads the code first.
 
 ## To a security assessor
 
 - Keys are RSA 3072-bit, made in Azure Key Vault Premium's HSM and marked non-exportable. Brigalow's own identity can read and sign with them, and nothing else.
 - Scripts get standard Microsoft Authenticode signatures with SHA-256. Windows and `osslsigncode` both verify them.
+- Office macros get Microsoft's newest macro signature, called V3. We haven't yet tested those in desktop Office.
 - Nobody can approve their own script. People who manage keys can't upload or approve.
 - A missing or incomplete check never leads to a signature.
 - The audit log is add-only and each entry is chained to the one before. It's also sent to your SIEM.
@@ -278,7 +298,9 @@ Then the key is on everyone's computer, where it can be copied. Nobody has check
 No. If you turn on timestamps or Azure Artifact Signing, those services receive fingerprints only.
 
 **Does this cover Office macros?**
-No. Brigalow signs PowerShell scripts through the portal. It can sign other files by their fingerprint, but it doesn't check them, and it doesn't handle macros.
+Yes, if you turn it on. People upload Word, Excel and PowerPoint files the same way as scripts, and a person reads every macro before it's signed.
+
+It's new, so test it with your own version of Office before you rely on it. Brigalow works out the same fingerprint as Office for the files we compared, but we haven't yet opened a file it signed in desktop Office. The signature needs a version of Office updated since about March 2021.
 
 **Can we use a certificate from a public authority instead?**
 Brigalow signs with the certificate you give its key. For scripts that only run on your own computers, your own authority is simpler, and you control it.
@@ -294,6 +316,7 @@ Brigalow signs with the certificate you give its key. For scripts that only run 
 | **Certificate authority (CA)** | Whoever issues certificates. Many organisations run their own |
 | **Fingerprint, hash, digest** | Three words for the number worked out from a file's contents |
 | **HSM** | Hardware security module. It uses keys without ever giving them out |
+| **Macro** | A small program inside a Word, Excel or PowerPoint file, written in a language called VBA |
 | **Private key** | The half that makes signatures. Kept secret |
 | **Public key** | The half that checks signatures. Safe to share |
 | **Root certificate** | The top of the chain. A computer that trusts it trusts what it vouches for |
@@ -301,3 +324,4 @@ Brigalow signs with the certificate you give its key. For scripts that only run 
 | **SHA-256** | The method used to work out the fingerprint |
 | **SIEM** | Your security team's system for watching logs, such as Microsoft Sentinel |
 | **Timestamp** | Independent proof of when something was signed |
+| **V3 signature** | Microsoft's newest kind of signature for macros. Older kinds had a flaw that let someone change a signed macro |

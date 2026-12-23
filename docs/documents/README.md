@@ -1,15 +1,15 @@
 # Brigalow documents
 
-Each one comes as a PDF to read and a Word file to edit. They describe Brigalow as at 23 December 2026.
+Each one comes as a PDF to read and a Word file to edit. They describe Brigalow as at 24 December 2026.
 
 **Using Confluence?** Import the pages in [`docs/confluence`](../confluence) instead. They have the same words and pictures, with one file for each page.
 
 | Document | For | PDF | Word |
 | --- | --- | --- | --- |
 | **How Script Signing Works.** What a signature is, what Windows does with it, and how to explain it | Everyone | [PDF](Brigalow-How-Script-Signing-Works.pdf) | [Word](Brigalow-How-Script-Signing-Works.docx) |
-| **User Guide.** Get a script signed, fix one, review one, run one | Script authors and reviewers | [PDF](Brigalow-User-Guide.pdf) | [Word](Brigalow-User-Guide.docx) |
-| **Administrator Guide.** People, policies, keys, the audit log, Sentinel, email, threat lists, and rolling out to Windows | Administrators and auditors | [PDF](Brigalow-Administrator-Guide.pdf) | [Word](Brigalow-Administrator-Guide.docx) |
-| **Standard Operating Procedures.** 18 numbered procedures, including emergencies and restoring a backup | Administrators and operators | [PDF](Brigalow-Standard-Operating-Procedures.pdf) | [Word](Brigalow-Standard-Operating-Procedures.docx) |
+| **User Guide.** Get a script or Office macros signed, fix one, review one, run one | Script and macro authors, and reviewers | [PDF](Brigalow-User-Guide.pdf) | [Word](Brigalow-User-Guide.docx) |
+| **Administrator Guide.** People, policies, keys, the audit log, Sentinel, email, threat lists, Office macros, and rolling out to Windows | Administrators and auditors | [PDF](Brigalow-Administrator-Guide.pdf) | [Word](Brigalow-Administrator-Guide.docx) |
+| **Standard Operating Procedures.** 19 numbered procedures, including emergencies and restoring a backup | Administrators and operators | [PDF](Brigalow-Standard-Operating-Procedures.pdf) | [Word](Brigalow-Standard-Operating-Procedures.docx) |
 | **Azure Deployment Guide.** Plan, install, check, harden and upgrade | Azure and identity teams | [PDF](Brigalow-Azure-Deployment-Guide.pdf) | [Word](Brigalow-Azure-Deployment-Guide.docx) |
 | **Solution Design.** How it's built, and why | Architects and assessors | [PDF](Brigalow-Solution-Design.pdf) | [Word](Brigalow-Solution-Design.docx) |
 | **Security.** What could go wrong, how it's controlled, and what's left | Security teams and assessors | [PDF](Brigalow-Security.pdf) | [Word](Brigalow-Security.docx) |

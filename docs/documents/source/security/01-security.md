@@ -19,6 +19,7 @@ Be clear about these with anyone relying on it.
 - **Two people working together.** An author and an approver who agree can get a risky script signed. The log will name them both.
 - **A reviewer who doesn't read.** Brigalow shows them what matters, but can't make them look.
 - **A clever script the checks don't recognise.** Clean means nothing bad was seen.
+- **The rest of an Office file.** Brigalow checks and signs macros and forms, not cells, text or pictures. If a macro takes a command from a cell, someone can change that cell without breaking the signature.
 - **Someone who controls the server.** They could ask the HSM to sign things until they're stopped. They couldn't take the key away.
 - **Computers that don't enforce signing.** That's a Windows setting, covered in the *Administrator Guide*.
 
@@ -41,7 +42,7 @@ Be clear about these with anyone relying on it.
 | Signing key | Whoever can use it can sign as your organisation | Key Vault HSM |
 | The right to ask for a signature | Accounts, approvals and policies are ways to use the key | Entra ID and the database |
 | Audit log | You need it to work out what happened | Database, and your SIEM |
-| Uploaded scripts | They can reveal server names and how you work | Database |
+| Uploaded scripts and Office files | They can reveal server names and how you work. An Office file can contain anything that was in the document | Database |
 | Certificates your computers trust | Whoever adds one can run scripts on them | Group Policy or Intune |
 
 # Where trust changes
@@ -56,7 +57,7 @@ Be clear about these with anyone relying on it.
 | **B4** Brigalow to the database | Everything it stores | Encrypted connection. A login that can't change or delete audit entries. The database also refuses a query for the wrong organisation, which guards against mistakes in our code |
 | **B5** Brigalow to timestamps, SIEM, gates, email and threat feeds | Fingerprints, audit entries, small signed messages, emails. Threat lists come back | HTTPS or TLS with a checked certificate. No redirects. Addresses come only from the operator |
 | **B6** Operators to Brigalow | Settings, database changes | A separate database login that never reaches the website |
-| **B7** Brigalow to the sandbox | One script, and a report coming back | The sandbox is treated as hostile. See section 6 |
+| **B7** Brigalow to the sandbox | One script or Office file, and a report coming back | The sandbox is treated as hostile. See section 6 |
 
 # What could go wrong
 
@@ -84,6 +85,10 @@ The last column names the automated test for each threat, where there is one. We
 | Brigalow's identity sends email as someone else | Exchange limits it to one mailbox, even when the mailbox is in another tenant | An administrator who grants more than the guide says | Checked by hand |
 | A threat feed is wrong, hostile or down | A feed can only make results stricter, never get a script signed. Its text is limited and cleaned | A wrong entry blocks good scripts until an operator ignores it | AT-INTEL-01 |
 | A script is found to be harmful after it's signed | Signed scripts are compared again when a list changes. A match stops downloads and tells administrators | Copies already on computers still run | AT-INTEL-01 |
+| An Office file shows a reviewer one thing and runs another | Brigalow rebuilds the macros from the code it showed, and leaves out the compiled copy and old signatures. It refuses a file that could be read two ways, and points out hidden modules and links to other files | Someone could add a compiled copy after signing. We don't know whether Office would refuse to run it. Forms are signed whole, but the reviewer sees only the plain English text Brigalow finds in them | AT-MAC-01, AT-MAC-02 |
+| A macro does harm that no check sees | A person has to approve every macro, whatever the checks say | A reviewer's mistake | AT-MAC-01 |
+| A signed macro takes its orders from a cell | The page and the guide tell reviewers that cells aren't signed, and to ask why the code uses them | A reviewer who doesn't notice | None. It relies on the reviewer |
+| A damaged or huge Office file stops Brigalow working | Limits on its size once unpacked, on its parts and on its code. Every build also feeds damaged files to the code that reads them | A flaw in the code that reads Office files. It runs in Brigalow itself, not in the sandbox | Fuzz test in every build |
 | Too many requests | Limits per person and token, on size, and on how much runs at once | A large attack on the network itself | AT-OPS-02 |
 | Secrets end up in logs | Secrets come from Key Vault, files or the environment, and are hidden in messages | Secrets people put in their own scripts | AT-OPS-01 |
 | Someone steals a password from the vault | Closed to the internet. Nobody has a role that opens it, and each identity can read only its own | An Azure Owner can give themselves access. The vault's log would show it | Checked on Azure |
@@ -108,10 +113,11 @@ The riskiest thing Brigalow does is run a script it knows nothing about.
 
 The sandbox runs Linux, so a script that only does harm on Windows can look quiet there. That's why a quiet run never leads to a signature by itself.
 
+**Office files are never run or opened.** The sandbox only scans them for malware. Brigalow reads their macros itself, and a person decides unless the checks block the file.
+
 ## What the rules treat as dangerous
 
 These block the script, and nobody can override them. The rules look for the common forms of each one. Other ways of doing the same thing go to a reviewer.
-
 
 - a match with known malware, or a file on a threat list
 - a domain, address or link on a threat list, unless you choose to send those to a reviewer
@@ -123,6 +129,16 @@ These block the script, and nobody can override them. The rules look for the com
 - injecting code into memory, or loading a program straight from memory
 - names of password-stealing tools
 - clearing or removing event logs
+
+These block an Office macro:
+
+- a match with known malware or a threat list, as for scripts
+- starting PowerShell with a hidden command
+- downloading something, saving it and starting a program
+- tools often misused to load malware
+- changing Office's own macro security settings
+- using Windows functions that put code into memory
+- names of password-stealing tools
 
 # Identity and access
 
@@ -149,7 +165,7 @@ Key custodians need it, because keys have no page of their own. If you turn it o
 |---|---|
 | Script signing key | RSA 3072-bit, made in Azure Key Vault Premium's HSM, non-exportable |
 | Fingerprints | SHA-256 |
-| Signature format | Microsoft Authenticode, in CMS (PKCS #7) |
+| Signature format | Microsoft Authenticode, in CMS (PKCS #7). Office macros use Microsoft's V3 macro signature |
 | Timestamps | RFC 3161, from one service whose certificate is pinned |
 | Connections | HTTPS or TLS with certificate checking always on |
 | Audit chain | SHA-256 over a standard form of each entry (RFC 8785) |
@@ -183,15 +199,16 @@ Someone with **Owner** on the resource group can give themselves access to the v
 
 | What | How |
 |---|---|
-| The controls in section 5 | 130 automated tests, against a real database, a software HSM and a test identity provider. All passed on 23 December 2026 |
+| The controls in section 5 | 149 automated tests, against a real database, a software HSM and a test identity provider. All passed on 24 December 2026 |
 | The sandbox's network | A script on the live test site tried Azure's DNS and metadata services and the internet. Nothing got through |
 | Restoring the database | A real restore on Azure. Every audit entry was there |
-| Signatures | Checked with OpenSSL and `osslsigncode`, which are independent of Brigalow, and on Windows PowerShell 5.1 |
+| Script signatures | Checked with OpenSSL and `osslsigncode`, which are independent of Brigalow, and on Windows PowerShell 5.1 |
 | App Control and `AllSigned` | On Windows Server 2025 |
 | Audit log | Verified on the live test site. An edited copy was refused |
 | SIEM delivery | To a real Azure Log Analytics workspace. Every entry arrived |
 | Email | A real review email, sent from a Microsoft 365 mailbox in another tenant without a password. The reviewer received it |
-| Source code | An AI-assisted review on 12 November 2026. It found one problem, now fixed. The script portal, Azure signing, command-line sign-in, user pages and SIEM feeds were added after that and weren't part of it |
+| Source code | An AI-assisted review on 12 November 2026. It found one problem, now fixed. The script portal, Azure signing, command-line sign-in, user pages, SIEM feeds and Office macros were added after that and weren't part of it |
+| Reading Office files | Brigalow works out the same fingerprint as Office for three files that Office signed. A separate program agrees with it. We fed it 15,015 deliberately damaged files on 23 December 2026 with no failures, and every build repeats a shorter run |
 | Known flaws in Rust components | Checked in every build |
 | Secrets in the source code | Scanned on every pull request and every change to the main version |
 
@@ -201,6 +218,7 @@ Someone with **Owner** on the resource group can give themselves access to the v
 |---|---|
 | **A penetration test by an outside company** | Someone who didn't build it will find things we didn't |
 | **An independent review of the script portal** | It's the newest and most exposed part |
+| **Signed macros in desktop Word, Excel and PowerPoint** | We don't yet know that Office accepts them. Macros are off unless you turn them on, and SOP 19 has the test to do first |
 | Splunk, syslog and HTTPS feeds with real products | We used a stand-in |
 | A real feed of harmful files and addresses | We used a stand-in, including outages and wrong answers. MITRE ATT&CK is connected for real, but has no files or addresses |
 | Heavy use by many people at once | We've tested size and limits, not hundreds of users |
@@ -222,13 +240,14 @@ Brigalow doesn't make you compliant, and nobody has certified it. Your assessor 
 | Principle | What Brigalow does | What you still do |
 |---|---|---|
 | **Trustworthy software** (PRO-07). Only verified and authorised software runs | Checks each script, records who authorised it, and signs it so Windows can tell | Turn on App Control or `AllSigned`. Keep a register of exceptions with end dates |
+| **Trustworthy software** (PRO-07). ASD's transition guide says arrangements for trusted macro publishers can be evidence | Has a person read every macro, then signs it with Microsoft's V3 signature. We haven't tested the result in desktop Office yet, so don't count on it until you have | Set Office to run only macros from trusted publishers, and turn macros off for people who don't need them |
 | **Trustworthy software** (PRO-07). Administrative tools are limited to an approved set and known places | Gives you an approved set of administrative scripts | Limit where they run, and who can run them |
-| **Cyber supply chain security** (PRO-16). Software is checked before use | Scans each script, compares it with threat lists and runs it in a sandbox | Everything that isn't a PowerShell script |
+| **Cyber supply chain security** (PRO-16). Software is checked before use | Scans each script, compares it with threat lists and runs it in a sandbox | Everything that isn't a PowerShell script or an Office macro |
 | **Centralised event logging** (DET-01). Logs are protected, and sent to a central store | Its own log is add-only and chained, and goes to your SIEM | Protect that store, and collect your other logs |
 | **Secure administration** (PRO-05). Administrative changes are recorded | Records changes made in Brigalow to people's access, projects, policies and keys | Record changes to your Entra ID groups, and what scripts change on your computers |
 | **Identity, credential and access management** (PRO-13). Passwords left in code are found | Spots one common way of writing a password in a script, and sends it to a reviewer | Use a proper secret scanner on your scripts and everything else |
 
-**What it doesn't cover.** Microsoft Office macros, watching what runs on computers (DET-04), computer settings (PRO-04), and the rest of ASD Essentials.
+**What it doesn't cover.** Watching what runs on computers (DET-04), computer settings (PRO-04), which include Office's macro settings, and the rest of ASD Essentials.
 
 ## If you still report on the Essential Eight
 
@@ -240,7 +259,10 @@ Brigalow doesn't make you compliant, and nobody has certified it. Your assessor 
 | PowerShell uses Constrained Language Mode | 3 | Signed scripts run with full access under App Control, and others are restricted | Enforce App Control |
 | PowerShell events are logged centrally | 2 and 3 | Nothing. Windows makes these | Turn them on in Group Policy or Intune |
 | Event logs are protected from change | 2 and 3 | Its own log is add-only and chained, and goes to your SIEM | Protect your other logs |
-| Office macros are checked and signed | 1 to 3 | **Nothing.** Brigalow doesn't handle macros | Use another tool, or block macros |
+| Macros are checked for malicious code before they're signed | 3 | Scans each file, and a person reads every macro | Choose reviewers who read VBA |
+| Only macros from a trusted publisher run, and only with a V3 signature | 3 | Makes only V3 signatures. We haven't tested them in desktop Office yet | Test them (SOP 19), then set the Office policies in the *Administrator Guide*, guide 10 |
+| Macros can't call Windows directly | 2 and 3 | Points these out to the reviewer | Block them on your computers |
+| Macros are off for people who don't need them, blocked in files from the internet and scanned by antivirus, and people can't change the settings | 1 to 3 | Nothing. These are settings on your computers | Set them in Group Policy or Intune |
 
 ## Evidence for an assessor
 
@@ -260,9 +282,10 @@ Brigalow is one part of the protection. These are yours.
 | Require multi-factor authentication and a managed computer | An approver's account can get scripts signed |
 | Limit who has Owner and Contributor in Azure | They can change what runs |
 | Turn on `AllSigned` and App Control | Without them, unsigned scripts still run |
+| If you sign macros, set Office to run only those from trusted publishers | App Control and `AllSigned` don't control macros |
 | Connect a SIEM and set up alerts | It's your independent copy of the log |
 | Choose good threat lists, and look at matches the same day | A list is only as good as whoever runs it |
-| Choose approvers who read PowerShell | The review is only as good as the reviewer |
+| Choose approvers who read PowerShell, and VBA if you sign macros | The review is only as good as the reviewer |
 | Rebuild the sandbox image often | Its list of known malware only changes when you do |
 | Tell people not to put passwords in scripts | Reviewers and auditors can read them, and Brigalow keeps them |
 | Get an independent security review | We built this, so we aren't the right people to assess it |

@@ -20,13 +20,14 @@ Open-source, self-hosted signing for software and scripts. Keys stay in an HSM, 
 Branded PDF and Word copies to read, share or adapt. [See all eight](docs/documents/README.md).
 
 - [How script signing works](docs/documents/Brigalow-How-Script-Signing-Works.pdf), in plain language, with words you can use to explain it
-- [User guide](docs/documents/Brigalow-User-Guide.pdf), [administrator guide](docs/documents/Brigalow-Administrator-Guide.pdf) and [17 operating procedures](docs/documents/Brigalow-Standard-Operating-Procedures.pdf)
+- [User guide](docs/documents/Brigalow-User-Guide.pdf), [administrator guide](docs/documents/Brigalow-Administrator-Guide.pdf) and [19 operating procedures](docs/documents/Brigalow-Standard-Operating-Procedures.pdf)
 - [Azure deployment guide](docs/documents/Brigalow-Azure-Deployment-Guide.pdf), [solution design](docs/documents/Brigalow-Solution-Design.pdf) and [security](docs/documents/Brigalow-Security.pdf)
 
 ## Guides
 
 - [Get a script signed](#get-a-script-signed), for anyone who writes PowerShell
 - [Review a script](#review-a-script), for approvers
+- [Get Office macros signed](#get-office-macros-signed), for anyone with macros in Word, Excel or PowerPoint, and the people who review them
 - [Make Windows run only signed scripts](#make-windows-run-only-signed-scripts), for the people who manage your PCs
 - [Manage people and check the audit log](#manage-people-and-check-the-audit-log), for administrators and auditors
 - [Send the audit log to your SIEM](docs/guides/siem.md), [send email](docs/guides/email.md), [check scripts against threat lists](docs/guides/threat-lists.md) and [set up Brigalow in Azure](docs/guides/azure-setup.md), for the people who run it
@@ -115,6 +116,24 @@ Approving lets this exact file be signed. The audit log records every decision, 
 **Looking for a past decision?** Recent ones are at the bottom of **Approvals**. For older ones, open **Scripts** and search for the file name or ticket number.
 
 **No Approve button?** You can't approve your own script, even if you're an approver. The page tells you who can. Nobody can approve a blocked script. If nobody decides in time, the request closes and the author can upload it again.
+
+### Get Office macros signed
+
+Whoever runs your Brigalow server has to turn this on first. **Test it with your own version of Office before you rely on it:** we haven't yet opened a signed file in desktop Office. [What's still to prove](docs/decisions/0006-office-macros.md#still-to-prove).
+
+**1. Upload the file.** Save it as a type that allows macros, such as `.docm`, `.xlsm` or `.pptm`. Take out passwords and private information, because Brigalow keeps a copy of the whole file. Then add it on the **Scripts** page, the same way as a script.
+
+**2. A reviewer reads the macros.** Brigalow can't run a macro safely to see what it does, so a person reads every one. The page points out the risky parts and lists every macro in the file:
+
+![What the checks found in a workbook, with the macro and line for each, above a list of every macro in the file](docs/documents/images/macro-findings.png)
+
+The code is underneath, with the line numbers Office's editor shows and the decision at the bottom of the screen:
+
+![The code from each macro, with buttons to approve or reject these macros](docs/documents/images/macro-code.png)
+
+**3. Download the signed file.** Use that copy. The signature covers the macros and any forms, not the cells, text or pictures. Changing a macro removes it.
+
+Dangerous macros are blocked, and nobody can override that. The [user guide](docs/documents/Brigalow-User-Guide.pdf) says how to fix one.
 
 ### Manage people and check the audit log
 
