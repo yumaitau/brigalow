@@ -1,4 +1,5 @@
-// Brigalow test deployment. Every resource is regional and Australian by construction.
+// Everything Brigalow runs on. Every resource is regional and Australian by construction.
+// deploy.py --stage azure runs this, and makes the passwords. They go straight into Key Vault.
 targetScope = 'resourceGroup'
 
 @description('Only Australian regions with Container Apps, Key Vault Premium and Container Instances.')
@@ -8,21 +9,29 @@ param location string = 'australiaeast'
 @minLength(3)
 @maxLength(11)
 param name string = 'brigalow'
-@description('Object ID of the operator who creates and manages keys.')
-param operatorObjectId string
+@description('A new password for the database owner. The server and the vault change together.')
 @secure()
-param databasePassword string
+param databaseOwnerPassword string
+@description('How long a deleted vault, key or secret can be recovered. Azure fixes this when the vault is made.')
+@minValue(7)
+@maxValue(90)
+param vaultRecoveryDays int = 90
 
 var suffix = substring(uniqueString(subscription().id, resourceGroup().id), 0, 6)
 var tags = { app: 'brigalow', purpose: 'signing-test' }
 var roles = {
   acrPull: '7f951dda-4ed3-4680-a7ca-43fe172d538d'
-  cryptoOfficer: '14b46e9e-c2b7-41b4-b07b-48a6ebf60603'
   containerInstances: '5d977122-f97e-4b4d-a52f-6b43003ddb4d'
 }
 
 resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
   name: '${name}-id'
+  location: location
+  tags: tags
+}
+// Database set-up jobs run as this one. The website can't use it, so it can never read the owner's password.
+resource setup 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
+  name: '${name}-setup-id'
   location: location
   tags: tags
 }
@@ -109,13 +118,20 @@ resource network 'Microsoft.Network/virtualNetworks@2024-05-01' = {
         properties: {
           addressPrefix: '10.60.3.0/28'
           delegations: [{ name: 'pg', properties: { serviceName: 'Microsoft.DBforPostgreSQL/flexibleServers' } }]
+          // Azure adds this for the server's own backups. Naming it here stops a later run removing it.
+          serviceEndpoints: [{ service: 'Microsoft.Storage', locations: ['australiaeast', 'australiasoutheast'] }]
         }
+      }
+      {
+        name: 'private'
+        properties: { addressPrefix: '10.60.4.0/27', defaultOutboundAccess: false }
       }
     ]
   }
   resource app 'subnets' existing = { name: 'app' }
   resource sandbox 'subnets' existing = { name: 'sandbox' }
   resource database 'subnets' existing = { name: 'database' }
+  resource private 'subnets' existing = { name: 'private' }
 }
 // Lets the app place sandboxes in this one subnet and nothing else on the network.
 resource joinRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
@@ -145,7 +161,14 @@ resource pull 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   scope: registry
   properties: { principalId: identity.properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.acrPull) }
 }
+resource setupPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(registry.id, setup.id, roles.acrPull)
+  scope: registry
+  properties: { principalId: setup.properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.acrPull) }
+}
 
+// Holds the signing keys and every password. Only Brigalow's own network can reach it. Nobody is given a
+// role that opens it: keys and passwords are put in through Azure Resource Manager, which can't read them back.
 resource vault 'Microsoft.KeyVault/vaults@2023-07-01' = {
   name: '${name}-kv-${suffix}'
   location: location
@@ -155,7 +178,55 @@ resource vault 'Microsoft.KeyVault/vaults@2023-07-01' = {
     sku: { family: 'A', name: 'premium' }
     enableRbacAuthorization: true
     enableSoftDelete: true
-    softDeleteRetentionInDays: 7
+    softDeleteRetentionInDays: vaultRecoveryDays
+    enablePurgeProtection: true
+    publicNetworkAccess: 'Disabled'
+    // Resource Manager needs the bypass to make a key. It still needs a role, like anyone else.
+    networkAcls: { defaultAction: 'Deny', bypass: 'AzureServices' }
+  }
+}
+resource vaultDns 'Microsoft.Network/privateDnsZones@2020-06-01' = {
+  name: 'privatelink.vaultcore.azure.net'
+  location: 'global'
+  tags: tags
+  resource link 'virtualNetworkLinks' = {
+    name: 'net'
+    location: 'global'
+    properties: { registrationEnabled: false, virtualNetwork: { id: network.id } }
+  }
+}
+resource vaultEndpoint 'Microsoft.Network/privateEndpoints@2024-05-01' = {
+  name: '${name}-kv-link'
+  location: location
+  tags: tags
+  properties: {
+    subnet: { id: network::private.id }
+    customNetworkInterfaceName: '${name}-kv-link-nic'
+    privateLinkServiceConnections: [{ name: 'vault', properties: { privateLinkServiceId: vault.id, groupIds: ['vault'] } }]
+  }
+  resource records 'privateDnsZoneGroups' = {
+    name: 'default'
+    properties: { privateDnsZoneConfigs: [{ name: 'vault', properties: { privateDnsZoneId: vaultDns.id } }] }
+  }
+}
+// Every signature, every password read and every refusal, with who and from where.
+resource vaultLog 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
+  name: 'audit'
+  scope: vault
+  properties: {
+    workspaceId: logs.id
+    logAnalyticsDestinationType: 'Dedicated'
+    logs: [{ categoryGroup: 'audit', enabled: true }]
+  }
+}
+module ownerPassword 'secret.bicep' = {
+  name: 'brigalow-db-owner-password'
+  params: {
+    vaultName: vault.name
+    secretName: 'db-owner-password'
+    value: databaseOwnerPassword
+    about: 'Brigalow database owner. Set-up jobs only'
+    readers: [setup.properties.principalId]
   }
 }
 // Azure's own Key Vault Crypto User role can also change keys and back them up. Signing needs neither.
@@ -173,12 +244,6 @@ resource signer 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   scope: vault
   properties: { principalId: identity.properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: signRole.id }
 }
-resource keyOperator 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(vault.id, operatorObjectId, roles.cryptoOfficer)
-  scope: vault
-  properties: { principalId: operatorObjectId, principalType: 'User', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.cryptoOfficer) }
-}
-
 resource dns 'Microsoft.Network/privateDnsZones@2020-06-01' = {
   name: '${name}-${suffix}.private.postgres.database.azure.com'
   location: 'global'
@@ -197,7 +262,7 @@ resource postgres 'Microsoft.DBforPostgreSQL/flexibleServers@2024-08-01' = {
   properties: {
     version: '16'
     administratorLogin: 'brigalow_owner'
-    administratorLoginPassword: databasePassword
+    administratorLoginPassword: databaseOwnerPassword
     storage: { storageSizeGB: 32 }
     backup: { backupRetentionDays: 7, geoRedundantBackup: 'Disabled' }
     network: { delegatedSubnetResourceId: network::database.id, privateDnsZoneArmResourceId: dns.id }
@@ -210,7 +275,13 @@ resource logs 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
   name: '${name}-logs'
   location: location
   tags: tags
-  properties: { sku: { name: 'PerGB2018' }, retentionInDays: 30, workspaceCapping: { dailyQuotaGb: 1 } }
+  properties: {
+    sku: { name: 'PerGB2018' }
+    retentionInDays: 30
+    workspaceCapping: { dailyQuotaGb: 1 }
+    // No shared key works here, so only an Azure identity with a role can write to it.
+    features: { disableLocalAuth: true }
+  }
 }
 resource environment 'Microsoft.App/managedEnvironments@2024-03-01' = {
   name: '${name}-env'
@@ -219,11 +290,14 @@ resource environment 'Microsoft.App/managedEnvironments@2024-03-01' = {
   properties: {
     vnetConfiguration: { infrastructureSubnetId: network::app.id, internal: false }
     workloadProfiles: [{ name: 'Consumption', workloadProfileType: 'Consumption' }]
-    appLogsConfiguration: {
-      destination: 'log-analytics'
-      logAnalyticsConfiguration: { customerId: logs.properties.customerId, sharedKey: logs.listKeys().primarySharedKey }
-    }
+    // Azure Monitor passes the logs on (below). The 'log-analytics' choice would need the workspace's shared key.
+    appLogsConfiguration: { destination: 'azure-monitor' }
   }
+}
+resource environmentLog 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
+  name: 'logs'
+  scope: environment
+  properties: { workspaceId: logs.id, logs: [{ categoryGroup: 'allLogs', enabled: true }] }
 }
 
 output registryName string = registry.name
@@ -233,8 +307,10 @@ output vaultUrl string = vault.properties.vaultUri
 output identityId string = identity.id
 output identityClientId string = identity.properties.clientId
 output identityPrincipalId string = identity.properties.principalId
+output setupPrincipalId string = setup.properties.principalId
 output environmentName string = environment.name
 output domain string = environment.properties.defaultDomain
 output databaseHost string = postgres.properties.fullyQualifiedDomainName
 output sandboxSubnetId string = network::sandbox.id
+output workspaceName string = logs.name
 output containerInstancesRole string = roles.containerInstances

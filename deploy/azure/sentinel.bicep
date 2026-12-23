@@ -26,11 +26,19 @@ resource table 'Microsoft.OperationalInsights/workspaces/tables@2023-09-01' = {
   name: 'Brigalow_CL'
   properties: { schema: { name: 'Brigalow_CL', columns: columns } }
 }
-resource rule 'Microsoft.Insights/dataCollectionRules@2023-03-11' = {
-  name: 'brigalow-audit'
+// Entries come in through this endpoint. For private access only, put it in an Azure Monitor Private Link
+// Scope and set publicNetworkAccess to Disabled.
+resource collector 'Microsoft.Insights/dataCollectionEndpoints@2023-03-11' = {
+  name: 'brigalow-dce'
   location: location
-  kind: 'Direct'
+  properties: { networkAcls: { publicNetworkAccess: 'Enabled' } }
+}
+// Without `kind: 'Direct'`, the rule has no address of its own, so the endpoint is the only way in.
+resource rule 'Microsoft.Insights/dataCollectionRules@2023-03-11' = {
+  name: 'brigalow-audit-log'
+  location: location
   properties: {
+    dataCollectionEndpointId: collector.id
     streamDeclarations: { 'Custom-Brigalow': { columns: columns } }
     destinations: { logAnalytics: [{ name: 'workspace', workspaceResourceId: workspace.id }] }
     dataFlows: [{ streams: ['Custom-Brigalow'], destinations: ['workspace'], transformKql: 'source', outputStream: 'Custom-Brigalow_CL' }]
@@ -47,5 +55,5 @@ resource publish 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '3913510d-42f4-4e42-8a64-420c390055eb')
   }
 }
-output endpoint string = rule.properties.endpoints.logsIngestion
+output endpoint string = collector.properties.logsIngestion.endpoint
 output ruleId string = rule.properties.immutableId
