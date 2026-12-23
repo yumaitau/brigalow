@@ -44,6 +44,14 @@ To set it up, follow the [step-by-step guide](../../docs/guides/azure-setup.md).
 
 Add `--sentinel` to the `app` stage. It creates a `Brigalow_CL` table in the same Log Analytics workspace, in Australia, that only Brigalow's identity can write to. See [the SIEM guide](../../docs/guides/siem.md).
 
+### Send email
+
+Add `--email-from <mailbox>` to the `app` stage, with `--time-zone` if you aren't on Sydney time. Brigalow sends as its managed identity, so there's no password. An Exchange administrator has to allow it first. See [the email guide](../../docs/guides/email.md).
+
+### Check scripts against threat feeds
+
+Add `--threat-feeds <file>` to the `app` stage. Passwords become Container Apps secrets. See [the threat list guide](../../docs/guides/threat-lists.md).
+
 ### Show people where to get help
 
 Add `--support-name "IT Service Desk"` to the `app` stage, with any of `--support-email`, `--support-phone` and `--support-url`. It appears on every page.
@@ -70,5 +78,7 @@ az account get-access-token --subscription <subscription> --scope api://<client-
 - Pull images from this one registry.
 - Create and delete container instances in the separate sandbox resource group.
 - Join containers to the sandbox subnet, and nothing else on the network.
+- Add entries to the audit table, if you use `--sentinel`.
+- Send email from one mailbox, if an Exchange administrator allows it.
 
 It cannot create, import, export or delete keys. An operator does that with `Key Vault Crypto Officer`.

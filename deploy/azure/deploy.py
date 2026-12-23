@@ -23,6 +23,9 @@ p.add_argument("--artifact-signing", help="JSON: url, root (PEM file) and profil
 p.add_argument("--sentinel", action="store_true", help="send the audit log to a Log Analytics table that Microsoft Sentinel can use")
 for name in ("name", "email", "phone", "url"):
     p.add_argument("--support-" + name, help="shown on every page as the place to get help")
+p.add_argument("--email-from", help="mailbox Brigalow's managed identity may send from; see docs/guides/email.md")
+p.add_argument("--time-zone", default="Australia/Sydney", help="time zone for the times in emails")
+p.add_argument("--threat-feeds", help="JSON list of TAXII 2.1 collections; see docs/guides/threat-lists.md")
 p.add_argument("--server", help="name of a restored database server, for the check-restore stage")
 p.add_argument("--stage", choices=["prepare", "database", "migrate", "check-restore", "app"], required=True)
 a = p.parse_args()
@@ -177,6 +180,21 @@ rule_id = {q(siem["ruleId"]["value"])}
 stream = "Custom-Brigalow"
 client_id = {q(out["identityClientId"])}
 """
+    if a.email_from:
+        extra += f"""
+[[email]]
+org = {q(state["org"])}
+from = {q(a.email_from)}
+client_id = {q(out["identityClientId"])}
+time_zone = {q(a.time_zone)}
+"""
+    feed_secrets = {}
+    for i, feed in enumerate(json.loads(pathlib.Path(a.threat_feeds).read_text()) if a.threat_feeds else []):
+        password = feed.pop("password_file", None)
+        if password:
+            feed_secrets[f"brigalow-feed-{i}"] = (pathlib.Path(a.threat_feeds).parent / password).read_text().strip()
+            feed["secret_env"] = f"BRIGALOW_FEED_{i}"
+        extra += f"\n[[threat_feeds]]\norg = {q(state['org'])}\n" + "".join(f"{k} = {q(v)}\n" for k, v in feed.items())
     config = f"""mode = "production"
 bind = "0.0.0.0:8080"
 db_host = {q(out["databaseHost"])}
@@ -228,5 +246,5 @@ review_policy = {q(review)}
                   "group_roles": {entra["admins"]: "org_admin", entra["custodians"]: "key_custodian", entra["submitters"]: "submitter", entra["approvers"]: "approver"}}}]}
     deploy("app.bicep", {"location": location, "image": digest("brigalow"), "registryServer": out["registryServer"], "allowedAddresses": a.allow, "config": config,
                          "identityConfig": json.dumps(identity), "certificates": certificates, "databasePassword": secret("app_password"),
-                         "sandboxRegistryPassword": secret("sandbox_registry")}, "brigalow-app")
+                         "sandboxRegistryPassword": secret("sandbox_registry"), "feedSecrets": feed_secrets}, "brigalow-app")
     print(url, "sign in at", f"{url}/auth/{state['org']}/entra/login")

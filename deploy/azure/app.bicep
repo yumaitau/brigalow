@@ -17,8 +17,13 @@ param certificates array
 param databasePassword string
 @secure()
 param sandboxRegistryPassword string
+@description('Threat feed passwords, as { "brigalow-feed-0": "..." }. Each becomes an environment variable.')
+@secure()
+param feedSecrets object = {}
 
 var certificateSecrets = [for c in certificates: { name: c.name, value: c.value }]
+var feedSecretList = [for s in items(feedSecrets): { name: s.key, value: s.value }]
+var feedVariables = [for s in items(feedSecrets): { name: toUpper(replace(s.key, '-', '_')), secretRef: s.key }]
 var certificateFiles = [for c in certificates: { secretRef: c.name, path: '${c.name}.pem' }]
 
 resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = { name: '${name}-id' }
@@ -47,7 +52,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
         { name: 'identity', value: identityConfig }
         { name: 'db-password', value: databasePassword }
         { name: 'sandbox-registry', value: sandboxRegistryPassword }
-      ], certificateSecrets)
+      ], certificateSecrets, feedSecretList)
     }
     template: {
       // Sign-in state and scan workers are process-local: never run more than one.
@@ -64,14 +69,14 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
         name: 'brigalow'
         image: image
         resources: { cpu: json('0.5'), memory: '1Gi' }
-        env: [
+        env: concat([
           { name: 'BRIGALOW_CONFIG', value: '/run/brigalow/config.toml' }
           { name: 'BRIGALOW_IDENTITY_FILE', value: '/run/brigalow/identity.json' }
           { name: 'BRIGALOW_DB_PASSWORD', secretRef: 'db-password' }
           { name: 'BRIGALOW_SANDBOX_REGISTRY_PASSWORD', secretRef: 'sandbox-registry' }
           // Azure doesn't restart the app when only stored files change. A new value here does.
-          { name: 'SETTINGS_FINGERPRINT', value: uniqueString(config, identityConfig, string(certificates)) }
-        ]
+          { name: 'SETTINGS_FINGERPRINT', value: uniqueString(config, identityConfig, string(certificates), string(feedSecrets)) }
+        ], feedVariables)
         volumeMounts: [{ volumeName: 'config', mountPath: '/run/brigalow' }]
         probes: [
           { type: 'Liveness', httpGet: { path: '/livez', port: 8080 }, periodSeconds: 30, timeoutSeconds: 5 }
