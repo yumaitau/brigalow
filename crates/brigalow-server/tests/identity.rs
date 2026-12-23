@@ -867,6 +867,8 @@ async fn at_ten_01_routes_at_web_01_csrf_xss_and_at_id_03_replay() {
         .unwrap()
         .contains("unsafe-inline"));
     assert_eq!(h["x-content-type-options"], "nosniff");
+    // With "no-referrer", real browsers send "Origin: null" and every form below is refused.
+    assert_eq!(h["referrer-policy"], "same-origin");
     // Every current ordinary form rejects a missing or incorrect CSRF token.
     for suffix in ["projects", "logout"] {
         let response = f
