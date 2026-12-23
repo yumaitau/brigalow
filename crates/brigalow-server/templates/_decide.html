@@ -1,0 +1,11 @@
+<section class="panel decide" aria-labelledby="decide-heading">
+<div><h2 id="decide-heading">Your decision</h2><p>Approving lets this exact {{ noun }} be signed. If you reject it, you’ll be asked why.</p></div>
+<div class="actions"><form method="post" action="/orgs/{{ shell.org }}/requests/{{ id }}/decisions"><input type="hidden" name="csrf" value="{{ shell.csrf }}"><button data-slot="button" data-variant="solid" name="decision" value="approve" type="submit">Approve this {{ noun }}</button></form><button data-slot="button" data-variant="destructive" type="button" popovertarget="reject">Reject this {{ noun }}</button></div>
+</section>
+<div class="dialog" id="reject" popover role="dialog" aria-labelledby="reject-heading">
+<form class="form" method="post" action="/orgs/{{ shell.org }}/requests/{{ id }}/decisions"><input type="hidden" name="csrf" value="{{ shell.csrf }}">
+<h2 id="reject-heading">Why are you rejecting this {{ noun }}?</h2>
+<div data-slot="field"><label data-slot="field-label" for="reason">Reason</label><textarea data-slot="textarea" id="reason" name="reason" rows="5" required maxlength="1000" autofocus aria-describedby="reason-hint"></textarea><p data-slot="field-description" id="reason-hint">Say what’s wrong and what would fix it. {{ asker }} will see this, with your name and the time.</p></div>
+<div class="actions"><button data-slot="button" data-variant="destructive" name="decision" value="deny" type="submit">Reject this {{ noun }}</button><button data-slot="button" type="button" popovertarget="reject" popovertargetaction="hide">Cancel</button></div>
+</form>
+</div>

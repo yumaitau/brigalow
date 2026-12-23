@@ -8,6 +8,7 @@ pub mod intake;
 pub mod keys;
 pub mod policy;
 pub mod rbac;
+pub mod text;
 pub mod windows;
 
 /// What a signing policy or key is for. Release keys must never be used by

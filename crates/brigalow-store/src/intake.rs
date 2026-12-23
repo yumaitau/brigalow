@@ -1,4 +1,7 @@
-use crate::*;
+use crate::{
+    approvals::{progress, Progress},
+    *,
+};
 use brigalow_core::{
     intake::{Intake, Report, Route, State, Verdict},
     policy::RequestState,
@@ -6,10 +9,18 @@ use brigalow_core::{
 pub struct Listed {
     pub intake: Intake,
     pub created_at: i64,
-    /// State of the signing request sharing this ID, once one exists.
-    pub request: Option<String>,
+    /// When the automatic checks finished, or gave up.
+    pub checked_at: Option<i64>,
+    /// The signing request sharing this ID, once one exists.
+    pub request: Option<Progress>,
 }
-type Stored = (Json<Intake>, Vec<u8>, i64, Option<String>);
+type Stored = (
+    Json<Intake>,
+    Vec<u8>,
+    i64,
+    Option<i64>,
+    Option<Json<Progress>>,
+);
 impl Tenant {
     pub async fn create_intake(&self, intake: &Intake, content: &[u8]) -> Result<(), Error> {
         if intake.state != State::Scanning || intake.principal.org_id != self.org_id {
@@ -51,36 +62,44 @@ impl Tenant {
     }
     pub async fn intake(&self, id: Uuid) -> Result<Option<(Listed, Vec<u8>)>, Error> {
         let mut tx = self.begin().await?;
-        let row: Option<Stored> = sqlx::query_as(
-            "SELECT i.record, i.content, floor(extract(epoch FROM i.created_at))::bigint, r.state
-             FROM brigalow.script_intakes i LEFT JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
-             WHERE i.org_id=$1 AND i.id=$2",
-        )
+        let row: Option<Stored> = sqlx::query_as(concat!(
+            "SELECT i.record, i.content, floor(extract(epoch FROM i.created_at))::bigint,
+                    floor(extract(epoch FROM i.checked_at))::bigint, ",
+            progress!(),
+            " FROM brigalow.script_intakes i LEFT JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
+             WHERE i.org_id=$1 AND i.id=$2"
+        ))
         .bind(self.org_id)
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(row.map(|(Json(intake), content, created_at, request)| {
-            (
-                Listed {
-                    intake,
-                    created_at,
-                    request,
-                },
-                content,
-            )
-        }))
+        Ok(
+            row.map(|(Json(intake), content, created_at, checked_at, request)| {
+                (
+                    Listed {
+                        intake,
+                        created_at,
+                        checked_at,
+                        request: request.map(|r| r.0),
+                    },
+                    content,
+                )
+            }),
+        )
     }
     /// Newest first. `submitter` limits the list to one person's own uploads.
     pub async fn intakes(&self, submitter: Option<&str>) -> Result<Vec<Listed>, Error> {
         let mut tx = self.begin().await?;
-        let rows: Vec<(Json<Intake>, i64, Option<String>)> = sqlx::query_as(
-            "SELECT i.record, floor(extract(epoch FROM i.created_at))::bigint, r.state
-             FROM brigalow.script_intakes i LEFT JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
+        type Row = (Json<Intake>, i64, Option<i64>, Option<Json<Progress>>);
+        let rows: Vec<Row> = sqlx::query_as(concat!(
+            "SELECT i.record, floor(extract(epoch FROM i.created_at))::bigint,
+                    floor(extract(epoch FROM i.checked_at))::bigint, ",
+            progress!(),
+            " FROM brigalow.script_intakes i LEFT JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
              WHERE i.org_id=$1 AND ($2::text IS NULL OR i.submitter=$2)
-             ORDER BY i.created_at DESC, i.id LIMIT 100",
-        )
+             ORDER BY i.created_at DESC, i.id LIMIT 100"
+        ))
         .bind(self.org_id)
         .bind(submitter)
         .fetch_all(&mut *tx)
@@ -88,10 +107,11 @@ impl Tenant {
         tx.commit().await?;
         Ok(rows
             .into_iter()
-            .map(|(Json(intake), created_at, request)| Listed {
+            .map(|(Json(intake), created_at, checked_at, request)| Listed {
                 intake,
                 created_at,
-                request,
+                checked_at,
+                request: request.map(|r| r.0),
             })
             .collect())
     }
@@ -189,7 +209,7 @@ impl Tenant {
         intake: &Intake,
     ) -> Result<(), Error> {
         sqlx::query(
-            "UPDATE brigalow.script_intakes SET record=$3,state=$4 WHERE org_id=$1 AND id=$2",
+            "UPDATE brigalow.script_intakes SET record=$3,state=$4,checked_at=clock_timestamp() WHERE org_id=$1 AND id=$2",
         )
         .bind(self.org_id)
         .bind(intake.id)
@@ -222,8 +242,8 @@ impl Tenant {
 }
 /// What a person sees, combining scan state with the authoritative signing request.
 pub fn display_state(listed: &Listed) -> &str {
-    match (listed.intake.state, listed.request.as_deref()) {
-        (State::Submitted, Some(state)) => state,
+    match (listed.intake.state, &listed.request) {
+        (State::Submitted, Some(request)) => &request.state,
         (State::Submitted, None) => RequestState::Signing.as_str(),
         (state, _) => state.as_str(),
     }

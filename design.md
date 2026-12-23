@@ -42,12 +42,19 @@ A shield with a leaf inside, amber on the left half and deeper orange on the rig
 - **Panel:** one border, 8px corners, no shadow. Panels are never nested.
 - **Table:** for any list with more than one fact per row. On phones each row becomes a labelled block.
 - **Badge:** square-cornered tag with a word.
-- **Buttons:** at most one solid button per view, or one per row where each row needs the same action. Deny is outlined red, never solid.
+- **Buttons:** at most one solid button per view, or one per row where each row needs the same action. Reject is outlined red, never solid.
+- **Progress:** four steps on every script page: uploaded, checked, reviewed, signed.
+- **Result:** one panel that says why, who, when and what to do next, in that order, for every way a script can end.
+- **Box:** only for asking why something is rejected. Everything else happens on the page.
 - **Motion:** none, apart from instant hover and focus states.
 
 ## Rules
 
-- Approve and Deny stay on screen while a reviewer reads, in a bar at the bottom. The evidence is always on the same page, so nobody decides from a list.
+- Approve and Reject stay on screen while a reviewer reads, in a bar at the bottom. The evidence is always on the same page, so nobody decides from a list.
+- A rejection always has a reason, and the person who asked sees it with the reviewer's name and the time.
+- "Rejected" means a person said no. "Blocked" means the checks did. "Couldn't finish" means a fault. Never mix them up.
+- Every status in a list has a few words beside it saying why.
+- Times show in the reader's own time zone, and in UTC if scripts are off.
 - If someone can't do something, say why and who can. Never just leave the button out.
 - Work waiting for this person shows as a count in the sidebar and a prompt on the overview.
 - Lab mode must be impossible to miss.

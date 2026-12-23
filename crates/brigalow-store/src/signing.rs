@@ -257,7 +257,7 @@ impl Tenant {
                 }
             }
             request.policy = Some(policy);
-            sqlx::query("INSERT INTO brigalow.sign_requests (org_id,id,project_id,policy_id,record,state,dispatch_at) VALUES ($1,$2,$3,$4,$5,$6,CASE WHEN $6 IN ('signing','gating') THEN clock_timestamp() END)").bind(self.org_id).bind(request.submission.request_id).bind(project).bind(request.submission.policy).bind(Json(&request)).bind(request.state.as_str()).execute(&mut *tx).await?;
+            sqlx::query("INSERT INTO brigalow.sign_requests (org_id,id,project_id,policy_id,record,state,dispatch_at,closed_at) VALUES ($1,$2,$3,$4,$5,$6,CASE WHEN $6 IN ('signing','gating') THEN clock_timestamp() END,CASE WHEN $6='rejected' THEN clock_timestamp() END)").bind(self.org_id).bind(request.submission.request_id).bind(project).bind(request.submission.policy).bind(Json(&request)).bind(request.state.as_str()).execute(&mut *tx).await?;
         } else {
             request.failure = Some("unknown_policy_or_project".into());
         }
@@ -307,7 +307,7 @@ impl Tenant {
         } else {
             "failed"
         };
-        let changed=sqlx::query("UPDATE brigalow.sign_requests SET record=$3,state=$4,dispatch_at=NULL,dispatched=false WHERE org_id=$1 AND id=$2 AND state='signing' AND dispatched").bind(self.org_id).bind(request.submission.request_id).bind(Json(request)).bind(state).execute(&mut *tx).await?.rows_affected();
+        let changed=sqlx::query("UPDATE brigalow.sign_requests SET record=$3,state=$4,dispatch_at=NULL,dispatched=false,closed_at=clock_timestamp() WHERE org_id=$1 AND id=$2 AND state='signing' AND dispatched").bind(self.org_id).bind(request.submission.request_id).bind(Json(request)).bind(state).execute(&mut *tx).await?.rows_affected();
         if changed != 1 {
             return Err(Error::Conflict);
         }

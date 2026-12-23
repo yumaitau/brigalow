@@ -1,4 +1,5 @@
 use crate::{
+    outcome::{self, Outcome, Value, When},
     people::People,
     web::{self, Result, WebError},
     AppState,
@@ -47,12 +48,16 @@ pub const ROUTES: [(Route, &str, &str); 4] = [
 #[serde(deny_unknown_fields)]
 pub struct DecisionInput {
     pub decision: Decision,
+    /// Needed to deny. The person who asked sees it.
+    #[serde(default)]
+    pub reason: Option<String>,
 }
 async fn decide_as(
     state: &AppState,
     p: &Principal,
     id: Uuid,
     decision: Decision,
+    reason: Option<&str>,
 ) -> Result<(StatusCode, Json<SignRequest>)> {
     let tenant = state.store.tenant(p.org_id);
     let request = tenant
@@ -74,6 +79,7 @@ async fn decide_as(
             p,
             id,
             decision,
+            reason,
             state.mode == crate::config::Mode::Lab || keys.backend.is_lab(),
         )
         .await?;
@@ -90,7 +96,7 @@ pub async fn decide(
     Json(input): Json<DecisionInput>,
 ) -> Result<(StatusCode, Json<SignRequest>)> {
     let p = web::authenticate(&state, &headers, org, None, true).await?;
-    decide_as(&state, &p, id, input.decision).await
+    decide_as(&state, &p, id, input.decision, input.reason.as_deref()).await
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -186,22 +192,32 @@ pub(crate) struct RequestTemplate<'a> {
     pub trust: &'a str,
     pub claims: Vec<(&'a str, &'a str)>,
     pub metadata: Vec<(&'a str, &'a str)>,
-    pub decisions: Vec<(String, &'static str)>,
+    pub outcome: Option<Outcome>,
+    pub decisions: Vec<Entry>,
     pub approval_summary: String,
+    pub closes: Option<When>,
     pub gates: Vec<(String, String)>,
     pub can_decide: bool,
     pub why_not: Option<String>,
 }
+/// One reviewer's decision, as the page shows it.
+pub(crate) struct Entry {
+    pub who: String,
+    pub label: &'static str,
+    pub tone: &'static str,
+    pub at: When,
+    pub reason: Option<String>,
+}
 /// The same words and colours the script pages use for the same states.
-fn status(state: RequestState) -> (&'static str, &'static str) {
+fn status(state: RequestState, failure: Option<&str>) -> (&'static str, &'static str) {
     match state {
         RequestState::AwaitingApproval => ("Needs review", "warn"),
         RequestState::Gating => ("Running gates", ""),
         RequestState::Signing => ("Signing", ""),
         RequestState::Signed => ("Signed", "ok"),
-        RequestState::Rejected => ("Denied", "bad"),
-        RequestState::Expired => ("Review expired", "bad"),
-        RequestState::Failed => ("Couldn\u{2019}t finish", "bad"),
+        RequestState::Rejected if failure == Some("approval_denied") => ("Rejected", "bad"),
+        RequestState::Expired => ("Not reviewed", "bad"),
+        RequestState::Rejected | RequestState::Failed => ("Couldn\u{2019}t finish", "bad"),
     }
 }
 pub async fn page(
@@ -231,10 +247,9 @@ pub async fn page(
             .is_some_and(|a| a.may_decide(&session.principal, crate::auth::now()));
     let approval_summary = match &request.approval {
         Some(a) => format!(
-            "Needs {} of {} named reviewers. One denial stops it. Closes {}.",
+            "Needs {} of {} named reviewers. One rejection stops it.",
             a.rule.required,
             a.rule.approvers.len(),
-            crate::intake::when(a.expires_at)
         ),
         None => "This policy doesn\u{2019}t need approval.".into(),
     };
@@ -256,14 +271,12 @@ pub async fn page(
         None => ("Unavailable".into(), "Unavailable", "Untrusted"),
     };
     let people = People::load(&tenant, &session.principal.actor, involved(&request)).await?;
-    let (status, tone) = status(request.state);
+    let progress = tenant.progress(id).await?;
+    let (status, tone) = status(request.state, request.failure.as_deref());
     let view = RequestTemplate {
         shell: web::Shell::load(&state, org, &session, "requests").await?,
         id,
-        is_script: request
-            .policy
-            .as_ref()
-            .is_some_and(|p| p.purpose == brigalow_core::Purpose::Intake),
+        is_script: is_script(&request),
         artifact: &request.submission.artifact_name,
         requester: people.full(&request.requester),
         digest: request
@@ -293,25 +306,28 @@ pub async fn page(
             .iter()
             .map(|(k, v)| (k.as_str(), v.as_str()))
             .collect(),
-        decisions: request
+        outcome: progress
+            .as_ref()
+            .and_then(|p| outcome::request(p, &request.requester, &people)),
+        decisions: progress
+            .iter()
+            .flat_map(|p| &p.decisions)
+            .map(|d| {
+                let approved = d.decision == Decision::Approve;
+                Entry {
+                    who: people.full(&d.actor),
+                    label: if approved { "Approved" } else { "Rejected" },
+                    tone: if approved { "ok" } else { "bad" },
+                    at: When(d.at),
+                    reason: d.reason.clone(),
+                }
+            })
+            .collect(),
+        closes: request
             .approval
             .as_ref()
-            .map(|a| {
-                a.decisions
-                    .iter()
-                    .map(|(actor, d)| {
-                        (
-                            people.full(actor),
-                            if *d == Decision::Approve {
-                                "Approved"
-                            } else {
-                                "Denied"
-                            },
-                        )
-                    })
-                    .collect()
-            })
-            .unwrap_or_default(),
+            .filter(|_| request.state == RequestState::AwaitingApproval)
+            .map(|a| When(a.expires_at)),
         gates: request
             .policy
             .as_ref()
@@ -355,13 +371,25 @@ pub(crate) struct QueueTemplate {
     pub is_approver: bool,
     pub mine: Vec<Pending>,
     pub others: Vec<Pending>,
+    pub decided: Vec<Settled>,
+}
+/// A request somebody decided.
+pub(crate) struct Settled {
+    pub href: String,
+    pub name: String,
+    pub who: String,
+    pub label: &'static str,
+    pub tone: &'static str,
+    /// Who decided and why.
+    pub note: String,
+    pub at: Option<When>,
 }
 pub(crate) struct Pending {
     /// Scripts open on the page with their findings. Everything else opens the request.
     pub href: String,
     pub name: String,
     pub who: String,
-    pub policy: String,
+    pub closes: Option<When>,
     pub why_not: Option<String>,
 }
 /// How many requests are waiting for this person, and how many they can see in total.
@@ -379,8 +407,19 @@ async fn visible_pending(
     p: &Principal,
 ) -> Result<Vec<brigalow_core::policy::SignRequest>> {
     let mut requests = state.store.tenant(p.org_id).pending_requests().await?;
-    requests.retain(|r| p.permits_scope(r.project, Some(r.submission.policy)));
+    requests.retain(|r| may_list(p, r));
     Ok(requests)
+}
+fn is_script(request: &SignRequest) -> bool {
+    request
+        .policy
+        .as_ref()
+        .is_some_and(|p| p.purpose == brigalow_core::Purpose::Intake)
+}
+/// Scripts are private to whoever uploaded them, reviewers, administrators and auditors.
+fn may_list(p: &Principal, r: &SignRequest) -> bool {
+    p.permits_scope(r.project, Some(r.submission.policy))
+        && (!is_script(r) || r.requester == p.actor || crate::intake::sees_all(p))
 }
 /// One sentence on why this person can't decide, and who can.
 pub(crate) fn why_not(approval: &Approval, p: &Principal, people: &People) -> Option<String> {
@@ -417,28 +456,49 @@ pub async fn queue(
     }
     let p = &session.principal;
     let requests = visible_pending(&state, p).await?;
+    let mut settled = state.store.tenant(org).decided_requests().await?;
+    settled.retain(|(r, _)| may_list(p, r));
+    settled.truncate(20);
     let people = People::load(
         &state.store.tenant(org),
         &p.actor,
-        requests.iter().flat_map(involved),
+        requests
+            .iter()
+            .chain(settled.iter().map(|(r, _)| r))
+            .flat_map(involved),
     )
     .await?;
     let scripts = crate::intake::enabled(&state, org);
+    let href = |r: &SignRequest| {
+        let page = if scripts && is_script(r) {
+            "scripts"
+        } else {
+            "requests"
+        };
+        format!("/orgs/{org}/{page}/{}", r.submission.request_id)
+    };
+    let decided = settled
+        .iter()
+        .map(|(r, progress)| {
+            let (label, tone) = status(r.state, r.failure.as_deref());
+            Settled {
+                href: href(r),
+                name: r.submission.artifact_name.clone(),
+                who: people.short(&r.requester),
+                label,
+                tone,
+                note: outcome::settled(&progress.state, progress, &people),
+                at: progress.closed_at.map(When),
+            }
+        })
+        .collect();
     let (mut mine, mut others) = (vec![], vec![]);
     for r in requests {
-        let script = scripts
-            && r.policy
-                .as_ref()
-                .is_some_and(|p| p.purpose == brigalow_core::Purpose::Intake);
-        let (page, id) = (
-            if script { "scripts" } else { "requests" },
-            r.submission.request_id,
-        );
         let row = Pending {
-            href: format!("/orgs/{org}/{page}/{id}"),
+            href: href(&r),
             who: people.short(&r.requester),
             why_not: r.approval.as_ref().and_then(|a| why_not(a, p, &people)),
-            policy: r.policy.map(|p| p.name).unwrap_or_default(),
+            closes: r.approval.as_ref().map(|a| When(a.expires_at)),
             name: r.submission.artifact_name,
         };
         if row.why_not.is_none() {
@@ -453,6 +513,7 @@ pub async fn queue(
             is_approver: p.allows(Action::Approve),
             mine,
             others,
+            decided,
         }
         .render()
         .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?,
@@ -462,6 +523,8 @@ pub async fn queue(
 pub struct DecisionForm {
     csrf: String,
     decision: Decision,
+    #[serde(default)]
+    reason: Option<String>,
 }
 pub async fn form(
     State(state): State<AppState>,
@@ -472,13 +535,21 @@ pub async fn form(
     web::check_origin(&state, &headers)?;
     let session = web::session(&state, &headers, org).await?;
     web::csrf(&session, Some(&input.csrf))?;
-    let (_, Json(request)) = decide_as(&state, &session.principal, id, input.decision).await?;
-    let script = crate::intake::enabled(&state, org)
-        && request
-            .policy
-            .is_some_and(|p| p.purpose == brigalow_core::Purpose::Intake);
-    let page = if script { "scripts" } else { "requests" };
-    Ok(Redirect::to(&format!("/orgs/{org}/{page}/{id}")).into_response())
+    let reason = input.reason.as_deref();
+    if brigalow_core::approvals::reason(input.decision, reason).is_err() {
+        let back = crate::intake::page_for(&state, &session.principal, id).await;
+        let page = web::ErrorTemplate {
+            heading: "Your reason is missing or too long",
+            advice: "Nothing was decided. Go back and say why you\u{2019}re rejecting it, in up to 1,000 characters.",
+            actions: vec![(back, "Go back")],
+        }
+        .render()
+        .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
+        return Ok((StatusCode::UNPROCESSABLE_ENTITY, Html(page)).into_response());
+    }
+    let _ = decide_as(&state, &session.principal, id, input.decision, reason).await?;
+    let page = crate::intake::page_for(&state, &session.principal, id).await;
+    Ok(Redirect::to(&page).into_response())
 }
 pub async fn htmx() -> impl IntoResponse {
     (
@@ -490,6 +561,12 @@ pub async fn complete_js() -> impl IntoResponse {
     (
         [("content-type", "text/javascript; charset=utf-8")],
         include_str!("../static/complete.js"),
+    )
+}
+pub async fn times_js() -> impl IntoResponse {
+    (
+        [("content-type", "text/javascript; charset=utf-8")],
+        include_str!("../static/times.js"),
     )
 }
 pub async fn favicon() -> impl IntoResponse {

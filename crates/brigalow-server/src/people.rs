@@ -8,10 +8,7 @@ pub(crate) fn clean(value: &str, max: usize) -> Option<String> {
     let visible: String = value
         .chars()
         .map(|c| if c.is_whitespace() { ' ' } else { c })
-        .filter(|c| {
-            !c.is_control()
-                && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
-        })
+        .filter(|c| !c.is_control() && !brigalow_core::text::disguises(*c))
         .collect();
     let joined = visible.split_whitespace().collect::<Vec<_>>().join(" ");
     let short: String = joined.chars().take(max).collect();
@@ -45,6 +42,34 @@ impl People {
             viewer: viewer.into(),
             known: tenant.people(&wanted).await?,
         })
+    }
+    pub(crate) fn viewer(&self) -> &str {
+        &self.viewer
+    }
+    /// `full`, for the middle of a sentence.
+    pub(crate) fn mention(&self, actor: &str) -> String {
+        if actor == self.viewer {
+            "you".into()
+        } else {
+            self.full(actor)
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn sample(viewer: &str, known: &[(&str, &str, &str)]) -> Self {
+        Self {
+            viewer: viewer.into(),
+            known: known
+                .iter()
+                .map(|(actor, name, login)| {
+                    let person = Person {
+                        name: (*name).into(),
+                        login: Some((*login).into()),
+                        shared: false,
+                    };
+                    ((*actor).to_string(), person)
+                })
+                .collect(),
+        }
     }
     /// For lists: the name, plus the login only where the name alone could mislead.
     pub(crate) fn short(&self, actor: &str) -> String {

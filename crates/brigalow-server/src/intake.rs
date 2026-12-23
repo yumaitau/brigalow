@@ -1,6 +1,7 @@
 //! Opt-in script portal: upload, scan, detonate, decide, sign, download.
 //! The browser never supplies a digest here; Brigalow derives it from the scanned bytes.
 use crate::{
+    outcome::{self, Mark, Outcome, Step, Value, When},
     people::People,
     scanner::Scanner,
     web::{self, Result, WebError},
@@ -103,7 +104,7 @@ pub fn routes() -> Router<AppState> {
         .route(SIGNED, get(download_api))
 }
 /// Reviewers and auditors see every upload; everyone else sees only their own.
-fn sees_all(p: &Principal) -> bool {
+pub(crate) fn sees_all(p: &Principal) -> bool {
     p.human
         && p.roles.iter().any(|r| {
             matches!(
@@ -125,6 +126,12 @@ async fn visible(state: &AppState, p: &Principal, id: Uuid) -> Result<(Listed, V
         return Err(WebError(StatusCode::NOT_FOUND));
     }
     Ok((listed, content))
+}
+/// The page where this person can read a request: the script's own page if it has one.
+pub(crate) async fn page_for(state: &AppState, p: &Principal, id: Uuid) -> String {
+    let script = enabled(state, p.org_id) && visible(state, p, id).await.is_ok();
+    let page = if script { "scripts" } else { "requests" };
+    format!("/orgs/{}/{page}/{id}", p.org_id)
 }
 async fn accept(
     state: &AppState,
@@ -341,28 +348,49 @@ fn attachment((name, bytes): (String, Vec<u8>)) -> Response {
 pub(crate) struct Row {
     pub id: Uuid,
     pub name: String,
-    pub when: String,
+    pub when: When,
     pub who: String,
     pub status: Status,
+    /// Why it has that status, in a few words.
+    pub note: String,
+    /// When that was settled.
+    pub at: Option<When>,
 }
 impl Row {
-    fn new(listed: &Listed, people: &People) -> Self {
+    pub(crate) fn new(listed: &Listed, p: &Principal, now: i64, people: &People) -> Self {
         Self {
             id: listed.intake.id,
             name: listed.intake.name.clone(),
-            when: when(listed.created_at),
+            when: When(listed.created_at),
             who: people.short(&listed.intake.principal.actor),
             status: status(listed),
+            note: outcome::note(listed, p, now, people),
+            at: outcome::settled_at(listed),
         }
     }
 }
+/// Everyone whose name these scripts may need: uploaders, reviewers and whoever decided.
+fn involved(listed: &[Listed]) -> Vec<&str> {
+    let mut actors = vec![];
+    for l in listed {
+        actors.push(l.intake.principal.actor.as_str());
+        if let Some(request) = &l.request {
+            if let Some(approval) = &request.approval {
+                actors.extend(approval.rule.approvers.iter().map(String::as_str));
+            }
+            actors.extend(request.decisions.iter().map(|d| d.actor.as_str()));
+        }
+    }
+    actors
+}
 async fn people_in(state: &AppState, p: &Principal, listed: &[Listed]) -> Result<People> {
-    let actors = listed.iter().map(|l| l.intake.principal.actor.as_str());
-    Ok(People::load(&state.store.tenant(p.org_id), &p.actor, actors).await?)
+    let actors = involved(listed);
+    Ok(People::load(&state.store.tenant(p.org_id), &p.actor, actors.into_iter()).await?)
 }
 /// Counts for the overview, over the same uploads the scripts page lists for this person.
 pub(crate) struct Summary {
     pub total: usize,
+    pub review: usize,
     pub busy: usize,
     pub signed: usize,
     pub stopped: usize,
@@ -380,6 +408,7 @@ pub(crate) async fn summary(state: &AppState, p: &Principal) -> Result<Summary> 
     let count = |f: fn(&Status) -> bool| listed.iter().filter(|l| f(&status(l))).count();
     Ok(Summary {
         total: listed.len(),
+        review: count(|s| s.tone == "warn"),
         busy: count(|s| s.busy),
         signed: count(|s| s.tone == "ok"),
         stopped: count(|s| s.tone == "bad"),
@@ -387,7 +416,7 @@ pub(crate) async fn summary(state: &AppState, p: &Principal) -> Result<Summary> 
         recent: listed
             .iter()
             .take(5)
-            .map(|l| Row::new(l, &people))
+            .map(|l| Row::new(l, p, crate::auth::now(), &people))
             .collect(),
     })
 }
@@ -398,32 +427,71 @@ pub(crate) struct Status {
     pub busy: bool,
 }
 fn status(listed: &Listed) -> Status {
-    let (label, tone, busy) = match display_state(listed) {
+    let (label, tone, busy) = match outcome::state(listed) {
         "scanning" => ("Checking", "", true),
         "signing" | "gating" => ("Signing", "", true),
         "awaiting_approval" => ("Needs review", "warn", false),
         "signed" => ("Signed", "ok", false),
         "blocked" => ("Blocked", "bad", false),
-        "rejected" => ("Denied", "bad", false),
-        "expired" => ("Review expired", "bad", false),
+        "rejected" => ("Rejected", "bad", false),
+        "expired" => ("Not reviewed", "bad", false),
         _ => ("Couldn\u{2019}t finish", "bad", false),
     };
     Status { label, tone, busy }
 }
-pub(crate) fn when(at: i64) -> String {
-    time::OffsetDateTime::from_unix_timestamp(at)
-        .ok()
-        .map(|t| {
-            format!(
-                "{} {} {}, {:02}:{:02} UTC",
-                t.day(),
-                &t.month().to_string()[..3],
-                t.year(),
-                t.hour(),
-                t.minute()
-            )
+/// Which uploads the list shows.
+#[derive(Clone, Copy, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Show {
+    #[default]
+    All,
+    Review,
+    Busy,
+    Signed,
+    Stopped,
+}
+impl Show {
+    pub(crate) const EVERY: [(Self, &'static str, &'static str); 5] = [
+        (Self::All, "all", "All"),
+        (Self::Review, "review", "Needs review"),
+        (Self::Busy, "busy", "In progress"),
+        (Self::Signed, "signed", "Signed"),
+        (Self::Stopped, "stopped", "Not signed"),
+    ];
+    pub(crate) fn includes(self, status: &Status) -> bool {
+        match self {
+            Self::All => true,
+            Self::Review => status.tone == "warn",
+            Self::Busy => status.busy,
+            Self::Signed => status.tone == "ok",
+            Self::Stopped => status.tone == "bad",
+        }
+    }
+}
+#[derive(Default, Deserialize)]
+struct ListQuery {
+    #[serde(default)]
+    show: Show,
+}
+pub(crate) struct Filter {
+    pub name: &'static str,
+    pub label: &'static str,
+    pub count: usize,
+    pub current: bool,
+}
+/// Keeps the rows to show, and counts every group so nobody clicks into an empty one.
+pub(crate) fn filter(mut rows: Vec<Row>, show: Show) -> (Vec<Row>, Vec<Filter>) {
+    let filters = Show::EVERY
+        .into_iter()
+        .map(|(group, name, label)| Filter {
+            name,
+            label,
+            count: rows.iter().filter(|r| group.includes(&r.status)).count(),
+            current: group == show,
         })
-        .unwrap_or_default()
+        .collect();
+    rows.retain(|r| show.includes(&r.status));
+    (rows, filters)
 }
 #[derive(Template)]
 #[template(path = "scripts.html")]
@@ -432,6 +500,8 @@ pub(crate) struct ListTemplate {
     pub can_upload: bool,
     pub all: bool,
     pub projects: Vec<(Uuid, String)>,
+    pub filters: Vec<Filter>,
+    pub show: &'static str,
     pub rows: Vec<Row>,
     pub errors: Vec<(String, String)>,
     pub accepted: usize,
@@ -442,6 +512,7 @@ async fn render_list(
     state: &AppState,
     org: Uuid,
     session: &brigalow_store::identity::Credential,
+    show: Show,
     errors: Vec<(String, String)>,
     accepted: usize,
 ) -> Result<Html<String>> {
@@ -459,14 +530,22 @@ async fn render_list(
     let all = sees_all(p);
     let listed = tenant.intakes((!all).then_some(p.actor.as_str())).await?;
     let people = people_in(state, p, &listed).await?;
-    let rows: Vec<Row> = listed.iter().map(|l| Row::new(l, &people)).collect();
+    let now = crate::auth::now();
+    let rows: Vec<Row> = listed
+        .iter()
+        .map(|l| Row::new(l, p, now, &people))
+        .collect();
+    let busy = rows.iter().any(|r| r.status.busy);
+    let (rows, filters) = filter(rows, show);
     Ok(Html(
         ListTemplate {
             shell: web::Shell::load(state, org, session, "scripts").await?,
             can_upload: p.allows(Action::Submit) && !projects.is_empty(),
             all,
             projects,
-            busy: rows.iter().any(|r| r.status.busy),
+            show: filters.iter().find(|f| f.current).map_or("all", |f| f.name),
+            filters,
+            busy,
             rows,
             errors,
             accepted,
@@ -479,11 +558,12 @@ async fn render_list(
 async fn list(
     State(state): State<AppState>,
     Path(org): Path<Uuid>,
+    Query(query): Query<ListQuery>,
     headers: HeaderMap,
 ) -> Result<Html<String>> {
     service(&state)?;
     let session = web::session(&state, &headers, org).await?;
-    render_list(&state, org, &session, vec![], 0).await
+    render_list(&state, org, &session, query.show, vec![], 0).await
 }
 async fn upload_form(
     State(state): State<AppState>,
@@ -550,7 +630,7 @@ async fn upload_form(
         }
     }
     if !errors.is_empty() {
-        let page = render_list(&state, org, &session, errors, accepted).await?;
+        let page = render_list(&state, org, &session, Show::All, errors, accepted).await?;
         return Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response());
     }
     let target = match last {
@@ -571,63 +651,22 @@ pub(crate) struct PageTemplate {
     pub shell: web::Shell,
     pub id: Uuid,
     pub name: String,
-    pub when: String,
     pub who: String,
     pub sha256: String,
     pub size: usize,
     pub status: Status,
-    pub headline: &'static str,
-    pub advice: String,
+    pub outcome: Outcome,
+    pub steps: [Step; 4],
     pub can_download: bool,
     pub can_decide: bool,
+    /// The uploader can fix this by uploading again.
+    pub can_retry: bool,
+    /// This person has already decided on it.
+    pub decided: bool,
     pub reasons: Vec<Reason>,
     pub checked: bool,
     pub engine: String,
     pub lines: Vec<String>,
-}
-fn explain(listed: &Listed) -> (&'static str, &'static str) {
-    let reasons = listed.intake.verdict.iter().flat_map(|v| &v.reasons);
-    let rule = |name: &str| reasons.clone().any(|r| r.rule == name);
-    let only_syntax = reasons
-        .clone()
-        .filter(|r| r.severity == intake::Severity::High)
-        .all(|r| r.rule == "syntax-error");
-    match display_state(listed) {
-        "scanning" => (
-            "Checking this script",
-            "Scanning it for malware, then running it in a sealed sandbox. This usually takes a few minutes, and you can leave this page.",
-        ),
-        "signing" | "gating" => ("Signing this script", "The checks passed. The signature is being created."),
-        "signed" => (
-            "Your signed copy is ready",
-            "Download it and use this copy, not your original. It\u{2019}s trusted only on computers your IT team has set up for your organisation\u{2019}s certificate. Editing it breaks the signature.",
-        ),
-        "awaiting_approval" => (
-            "Waiting for a reviewer",
-            "The uploader doesn\u{2019}t need to do anything. A reviewer has to decide before this can be signed. Check back here for the result.",
-        ),
-        "blocked" if rule("antivirus") => (
-            "This file matches known malware",
-            "It wasn\u{2019}t signed. Don\u{2019}t run it or upload it again. Tell your IT security team now.",
-        ),
-        "blocked" if only_syntax => (
-            "PowerShell can\u{2019}t read this script",
-            "It wasn\u{2019}t signed. Fix the line shown below and upload it again.",
-        ),
-        "blocked" => (
-            "Not signed",
-            "This script does something we don\u{2019}t sign. Ask whoever wrote it to change the items marked \u{201c}Stops signing\u{201d}. If you don\u{2019}t know where it came from, don\u{2019}t run it.",
-        ),
-        "rejected" => (
-            "This script wasn\u{2019}t approved",
-            "Talk to your reviewer or administrator before uploading it again.",
-        ),
-        "expired" => ("Not signed", "Nobody reviewed it in time. Upload it again to restart."),
-        _ => (
-            "The checks couldn\u{2019}t finish",
-            "Nothing was signed. Upload the script again, and tell your administrator if it keeps happening.",
-        ),
-    }
 }
 async fn page(
     State(state): State<AppState>,
@@ -641,26 +680,22 @@ async fn page(
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     let (listed, content) = visible(&state, p, id).await?;
-    let shown = display_state(&listed);
-    let (mut headline, advice) = explain(&listed);
-    let mut advice = advice.to_string();
-    let (mut can_decide, tenant) = (false, state.store.tenant(org));
-    if shown == "awaiting_approval" {
-        if let Some(request) = tenant.sign_request(id).await? {
-            let people =
-                People::load(&tenant, &p.actor, crate::approvals::involved(&request)).await?;
-            if let Some(approval) = &request.approval {
-                can_decide = approval.may_decide(p, crate::auth::now());
-                if can_decide {
-                    headline = "Waiting for your decision";
-                    advice = "Read the findings and the source, then choose Approve or Deny. The buttons stay at the bottom of the screen.".into();
-                } else if let Some(reason) = crate::approvals::why_not(approval, p, &people) {
-                    headline = "Waiting for someone else to approve";
-                    advice = reason;
-                }
-            }
-        }
-    }
+    let people = people_in(&state, p, std::slice::from_ref(&listed)).await?;
+    let shell = web::Shell::load(&state, org, &session, "scripts").await?;
+    view(shell, p, crate::auth::now(), &listed, &content, &people)
+        .render()
+        .map(Html)
+        .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))
+}
+pub(crate) fn view(
+    shell: web::Shell,
+    p: &Principal,
+    now: i64,
+    listed: &Listed,
+    content: &[u8],
+    people: &People,
+) -> PageTemplate {
+    let shown = outcome::state(listed);
     let reasons = listed
         .intake
         .verdict
@@ -669,7 +704,7 @@ async fn page(
         .map(|r| Reason {
             level: match r.severity {
                 intake::Severity::High => "Stops signing",
-                intake::Severity::Medium => "Needs review",
+                intake::Severity::Medium => "Caution",
                 _ => "Note",
             },
             tone: match r.severity {
@@ -681,22 +716,30 @@ async fn page(
             line: r.line,
         })
         .collect();
-    let source = authenticode::source(&content).unwrap_or_default();
-    let view = PageTemplate {
-        shell: web::Shell::load(&state, org, &session, "scripts").await?,
-        id,
+    let source = authenticode::source(content).unwrap_or_default();
+    let outcome = outcome::script(listed, p, now, people);
+    PageTemplate {
+        can_retry: outcome.again && shell.can_upload && listed.intake.principal.actor == p.actor,
+        decided: listed
+            .request
+            .as_ref()
+            .is_some_and(|r| r.decisions.iter().any(|d| d.actor == p.actor)),
+        shell,
+        id: listed.intake.id,
         name: listed.intake.name.clone(),
-        when: when(listed.created_at),
-        who: people_in(&state, p, std::slice::from_ref(&listed))
-            .await?
-            .full(&listed.intake.principal.actor),
+        who: people.full(&listed.intake.principal.actor),
         sha256: listed.intake.sha256.clone(),
         size: listed.intake.size,
-        status: status(&listed),
-        headline,
-        advice,
+        status: status(listed),
+        outcome,
+        steps: outcome::steps(listed, people),
         can_download: shown == "signed",
-        can_decide,
+        can_decide: shown == "awaiting_approval"
+            && listed
+                .request
+                .as_ref()
+                .and_then(|r| r.approval.as_ref())
+                .is_some_and(|a| a.may_decide(p, now)),
         reasons,
         checked: listed.intake.report.is_some(),
         engine: listed
@@ -706,22 +749,17 @@ async fn page(
             .map(|r| r.antivirus.engine.clone())
             .unwrap_or_default(),
         lines: source.lines().map(visible_line).collect(),
-    };
-    Ok(Html(view.render().map_err(|_| {
-        WebError(StatusCode::INTERNAL_SERVER_ERROR)
-    })?))
+    }
 }
 /// Shows bidirectional and invisible characters, which can make code read differently to how it runs.
 fn visible_line(line: &str) -> String {
     line.chars()
-        .map(|c| match c {
-            '\u{200b}'..='\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2060}'..='\u{2069}'
-            | '\u{feff}' => {
+        .map(|c| {
+            if brigalow_core::text::disguises(c) {
                 format!("\u{27e8}U+{:04X}\u{27e9}", c as u32)
+            } else {
+                c.to_string()
             }
-            c => c.to_string(),
         })
         .collect()
 }
@@ -820,6 +858,7 @@ async fn status_api(
         "verdict": listed.intake.verdict,
         "report": listed.intake.report,
         "failure": listed.intake.failure,
+        "decisions": listed.request.as_ref().map(|r| &r.decisions),
     })))
 }
 async fn download_api(

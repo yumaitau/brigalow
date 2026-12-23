@@ -1,0 +1,607 @@
+//! Explains where a script or request is up to: what happened, why, who decided, when, and what
+//! to do next. Display only. Nothing here decides anything.
+use crate::people::People;
+use brigalow_core::{
+    approvals::{Approval, Decision, WhyNot},
+    intake::{Severity, State},
+    rbac::Principal,
+};
+use brigalow_store::{
+    approvals::{Decided, Progress},
+    intake::{display_state, Listed},
+};
+use std::fmt;
+
+/// A moment, written in UTC. `times.js` shows it in the reader's own time zone.
+#[derive(Clone, Copy)]
+pub(crate) struct When(pub i64);
+impl fmt::Display for When {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Ok(t) = time::OffsetDateTime::from_unix_timestamp(self.0) else {
+            return Ok(());
+        };
+        let (year, month, day, hour, minute) = (t.year(), t.month(), t.day(), t.hour(), t.minute());
+        write!(
+            f,
+            "<time datetime=\"{year:04}-{:02}-{day:02}T{hour:02}:{minute:02}:{:02}Z\">{day} {} {year}, {hour:02}:{minute:02} UTC</time>",
+            u8::from(month),
+            t.second(),
+            &month.to_string()[..3],
+        )
+    }
+}
+// Only digits, month names and our own tag.
+impl askama::filters::HtmlSafe for When {}
+
+pub(crate) enum Value {
+    Text(String),
+    /// Someone's own words.
+    Quote(String),
+    /// What the checks found, with the line each one is on.
+    Findings(Vec<(String, Option<u32>)>),
+    Time(When),
+}
+pub(crate) struct Outcome {
+    pub headline: String,
+    /// One paragraph, while there's still something to wait for.
+    pub intro: String,
+    pub rows: Vec<(&'static str, Value)>,
+    /// Uploading it again is the way forward.
+    pub again: bool,
+}
+fn text(value: impl Into<String>) -> Value {
+    Value::Text(value.into())
+}
+fn time(at: Option<i64>) -> Option<(&'static str, Value)> {
+    at.map(|at| ("When", Value::Time(When(at))))
+}
+const NEXT: &str = "What to do next";
+
+/// A script's state, telling a reviewer's "no" apart from a fault that also stopped signing.
+pub(crate) fn state(listed: &Listed) -> &str {
+    match display_state(listed) {
+        "rejected" if !listed.request.as_ref().is_some_and(by_a_person) => "failed",
+        state => state,
+    }
+}
+pub(crate) fn by_a_person(progress: &Progress) -> bool {
+    progress.failure.as_deref() == Some("approval_denied")
+}
+fn denial(p: &Progress) -> Option<&Decided> {
+    p.decisions.iter().find(|d| d.decision == Decision::Deny)
+}
+fn approvals(p: &Progress) -> impl Iterator<Item = &Decided> {
+    p.decisions
+        .iter()
+        .filter(|d| d.decision == Decision::Approve)
+}
+fn all_of(names: Vec<String>) -> String {
+    match names.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
+    }
+}
+/// Stored failure codes in plain words, and whether trying again could help.
+fn fault(code: &str) -> (&'static str, bool) {
+    match code {
+        "scan_interrupted" => ("Brigalow restarted during the checks.", true),
+        "antivirus_incomplete" => ("The malware scan didn\u{2019}t finish.", true),
+        "scan_report_binding" | "scan_report_size" | "sandbox_report_invalid" => (
+            "The sandbox sent back a result that couldn\u{2019}t be trusted.",
+            true,
+        ),
+        "signing_unavailable"
+        | "store_unavailable"
+        | "signing_request_failed"
+        | "signing_or_timestamp_failed" => ("The signing service didn\u{2019}t respond.", true),
+        "signing_outcome_unknown" | "gate_interrupted" => ("Signing was interrupted.", true),
+        "policy_changed" => ("The signing policy changed while this was waiting.", true),
+        "gate_failed" => ("A required automatic check failed.", false),
+        "release_window_required_or_exhausted" => ("No release window was open.", false),
+        "intake_not_configured"
+        | "intake_policy_invalid"
+        | "key_binding"
+        | "algorithm"
+        | "unknown_policy_or_project" => (
+            "The signing key or policy isn\u{2019}t set up correctly.",
+            false,
+        ),
+        "role" | "scope" => (
+            "This account isn\u{2019}t allowed to use the signing policy.",
+            false,
+        ),
+        c if c.starts_with("claim:") || c.ends_with("_required") => (
+            "This account isn\u{2019}t allowed to use the signing policy.",
+            false,
+        ),
+        c if c.starts_with("sandbox") => {
+            ("The sandbox didn\u{2019}t start, or stopped early.", true)
+        }
+        _ => ("Something went wrong before it could be signed.", true),
+    }
+}
+/// How a request ended. `noun` is what the reader calls it, and `again` how they'd retry.
+fn ended(
+    state: &str,
+    progress: &Progress,
+    requester: &str,
+    people: &People,
+    (noun, again): (&str, &str),
+) -> Option<Outcome> {
+    let mine = people.viewer() == requester;
+    let (mut rows, mut retry) = (vec![], state != "signed");
+    let headline = match state {
+        "signed" => {
+            let approvers: Vec<_> = approvals(progress).map(|d| people.full(&d.actor)).collect();
+            rows.push((
+                "Approved by",
+                text(if approvers.is_empty() {
+                    "Brigalow\u{2019}s automatic checks. They found nothing risky.".into()
+                } else {
+                    all_of(approvers)
+                }),
+            ));
+            rows.extend(time(progress.closed_at));
+            format!("This {noun} is signed")
+        }
+        "rejected" if by_a_person(progress) => {
+            let denial = denial(progress);
+            let reason = denial.and_then(|d| d.reason.clone());
+            let who = denial.map(|d| people.short(&d.actor));
+            let by_me = who.as_deref() == Some("You");
+            let reviewer = who.as_deref().unwrap_or("your reviewer");
+            let next = if by_me {
+                format!(
+                    "Nothing. {} can see your reason here. If they fix it, they\u{2019}ll need to {again}.",
+                    people.short(requester)
+                )
+            } else if !mine {
+                format!(
+                    "Nothing. {} can fix it and {again}.",
+                    people.short(requester)
+                )
+            } else if reason.is_some() {
+                format!("Make that change, then {again}. If anything isn\u{2019}t clear, ask {reviewer}.")
+            } else {
+                format!("Ask {reviewer} what needs to change, then {again}.")
+            };
+            rows.push((
+                "Why",
+                reason.map_or_else(|| text("No reason was recorded."), Value::Quote),
+            ));
+            if let Some(d) = denial {
+                rows.push(("Rejected by", text(people.full(&d.actor))));
+            }
+            rows.extend(time(denial.map(|d| d.at).or(progress.closed_at)));
+            rows.push((NEXT, text(next)));
+            match who {
+                _ if by_me => format!("You rejected this {noun}"),
+                Some(who) => format!("{who} rejected this {noun}"),
+                None => format!("A reviewer rejected this {noun}"),
+            }
+        }
+        "expired" => {
+            rows.push(("Why", text("Nobody made a decision in time.")));
+            let asked = progress.approval.iter().flat_map(Approval::remaining);
+            if let Some(names) = people.any_of(asked) {
+                rows.push(("It was waiting for", text(names)));
+            }
+            rows.extend(time(progress.closed_at));
+            rows.push((
+                NEXT,
+                text(format!(
+                    "To ask again, {again}. Let a reviewer know it\u{2019}s waiting."
+                )),
+            ));
+            format!("This {noun} wasn\u{2019}t reviewed in time")
+        }
+        "rejected" | "failed" => {
+            retry = failure(
+                &mut rows,
+                progress.failure.as_deref(),
+                progress.closed_at,
+                again,
+            );
+            format!("This {noun} couldn\u{2019}t be signed")
+        }
+        _ => return None,
+    };
+    Some(Outcome {
+        headline,
+        intro: String::new(),
+        rows,
+        again: retry,
+    })
+}
+/// Returns whether trying again could help.
+fn failure(
+    rows: &mut Vec<(&'static str, Value)>,
+    code: Option<&str>,
+    at: Option<i64>,
+    again: &str,
+) -> bool {
+    let (why, retry) = fault(code.unwrap_or_default());
+    rows.push(("Why", text(why)));
+    rows.extend(time(at));
+    rows.push((
+        NEXT,
+        text(if retry {
+            format!("Please {again}. If it happens twice, tell your administrator.")
+        } else {
+            "Tell your administrator. Trying again won\u{2019}t help until they\u{2019}ve fixed it."
+                .into()
+        }),
+    ));
+    retry
+}
+/// For files signed through the API. `None` while there's nothing to report yet.
+pub(crate) fn request(progress: &Progress, requester: &str, people: &People) -> Option<Outcome> {
+    let words = ("file", "submit it again");
+    ended(&progress.state, progress, requester, people, words)
+}
+pub(crate) fn script(listed: &Listed, p: &Principal, now: i64, people: &People) -> Outcome {
+    let wait = |headline: &str, intro: &str| Outcome {
+        headline: headline.into(),
+        intro: intro.into(),
+        rows: vec![],
+        again: false,
+    };
+    let uploader = &listed.intake.principal.actor;
+    let words = ("script", "upload it again");
+    match (state(listed), &listed.request) {
+        ("scanning", _) => wait(
+            "Checking this script",
+            "Scanning it for malware, reading the code, then running it in a sealed sandbox. This usually takes a few minutes. You can leave this page.",
+        ),
+        ("signing" | "gating", _) => wait("Signing this script", "The signature is being created. This takes a few seconds."),
+        ("awaiting_approval", Some(Progress { approval: Some(approval), .. })) => {
+            waiting(approval, p, now, people)
+        }
+        ("blocked", _) => blocked(listed),
+        (state, Some(progress)) => {
+            let mut outcome = ended(state, progress, uploader, people, words)
+                .unwrap_or_else(|| wait("Waiting for a reviewer", ""));
+            if state == "signed" {
+                outcome.headline = "The signed copy is ready".into();
+                outcome.rows.push((NEXT, text(
+                    "Download it and use this copy, not the original. Editing it breaks the signature. It\u{2019}s trusted only on computers your IT team has set up for your organisation\u{2019}s certificate.",
+                )));
+            }
+            outcome
+        }
+        _ => {
+            let mut rows = vec![];
+            let code = listed.intake.failure.as_deref();
+            let again = failure(&mut rows, code, listed.checked_at, words.1);
+            Outcome {
+                headline: "The checks couldn\u{2019}t finish".into(),
+                intro: String::new(),
+                rows,
+                again,
+            }
+        }
+    }
+}
+fn waiting(approval: &Approval, p: &Principal, now: i64, people: &People) -> Outcome {
+    let mut rows = vec![];
+    let (headline, intro) = if approval.may_decide(p, now) {
+        (
+            "This script needs your decision",
+            "Read what the checks found and the source below, then choose Approve or Reject at the bottom of the screen.",
+        )
+    } else {
+        rows.push((
+            "Waiting for",
+            text(
+                people
+                    .any_of(approval.remaining().filter(|a| **a != p.actor))
+                    .unwrap_or_else(|| {
+                        "Nobody can approve it yet. Ask your administrator to add a reviewer."
+                            .into()
+                    }),
+            ),
+        ));
+        (
+            "Waiting for a reviewer",
+            match approval.why_not(p) {
+                Some(WhyNot::OwnRequest) => "This is your own request, so you can\u{2019}t approve it. You don\u{2019}t need to do anything. The decision will show here.",
+                Some(WhyNot::AlreadyDecided) => "You\u{2019}ve approved it. It needs another reviewer too.",
+                _ => "You aren\u{2019}t one of its reviewers, so you don\u{2019}t need to do anything.",
+            },
+        )
+    };
+    rows.push(("Decide by", Value::Time(When(approval.expires_at))));
+    Outcome {
+        headline: headline.into(),
+        intro: intro.into(),
+        rows,
+        again: false,
+    }
+}
+fn blocked(listed: &Listed) -> Outcome {
+    let stops: Vec<_> = listed
+        .intake
+        .verdict
+        .iter()
+        .flat_map(|v| &v.reasons)
+        .filter(|r| r.severity == Severity::High)
+        .collect();
+    let malware = stops.iter().any(|r| r.rule == "antivirus");
+    let (headline, next) = if malware {
+        (
+            "Blocked: this file matches known malware",
+            "Don\u{2019}t run it or upload it again. Tell your IT security team now.",
+        )
+    } else if stops.iter().all(|r| r.rule == "syntax-error") {
+        (
+            "Blocked: PowerShell can\u{2019}t read this script",
+            "Fix the lines above, then upload it again.",
+        )
+    } else {
+        (
+            "Blocked by the automatic checks",
+            "Change the lines above, then upload it again. If someone else wrote it, ask them to. If you don\u{2019}t know where it came from, don\u{2019}t run it.",
+        )
+    };
+    let mut rows = vec![
+        (
+            "Why",
+            Value::Findings(stops.iter().map(|r| (r.detail.clone(), r.line)).collect()),
+        ),
+        (
+            "Blocked by",
+            text("Brigalow\u{2019}s automatic checks. Nobody can override them."),
+        ),
+    ];
+    rows.extend(time(listed.checked_at));
+    rows.push((NEXT, text(next)));
+    Outcome {
+        headline: headline.into(),
+        intro: String::new(),
+        rows,
+        again: !malware,
+    }
+}
+/// The same story in a few words, for lists.
+pub(crate) fn note(listed: &Listed, p: &Principal, now: i64, people: &People) -> String {
+    let progress = listed.request.as_ref();
+    match state(listed) {
+        "scanning" => "Usually takes a few minutes".into(),
+        "signing" | "gating" => "Creating the signature".into(),
+        "awaiting_approval" => {
+            let Some(approval) = progress.and_then(|r| r.approval.as_ref()) else {
+                return String::new();
+            };
+            if approval.may_decide(p, now) {
+                return "Waiting for you".into();
+            }
+            people
+                .any_of(approval.remaining().filter(|a| **a != p.actor))
+                .map_or_else(
+                    || "Nobody can approve it yet".into(),
+                    |names| format!("Waiting for {names}"),
+                )
+        }
+        "blocked" => listed
+            .intake
+            .verdict
+            .iter()
+            .flat_map(|v| &v.reasons)
+            .find(|r| r.severity == Severity::High)
+            .map(|r| brief(&r.detail))
+            .unwrap_or_default(),
+        state => match progress {
+            Some(progress) => settled(state, progress, people),
+            None => fault(listed.intake.failure.as_deref().unwrap_or_default())
+                .0
+                .into(),
+        },
+    }
+}
+/// Who decided a finished request and why, in a few words.
+pub(crate) fn settled(state: &str, progress: &Progress, people: &People) -> String {
+    match state {
+        "signed" => {
+            let names: Vec<_> = approvals(progress)
+                .map(|d| people.short(&d.actor))
+                .collect();
+            match names.as_slice() {
+                [] => "Passed every check".into(),
+                [one] if one == "You" => "You approved it".into(),
+                _ => format!("Approved by {}", all_of(names)),
+            }
+        }
+        "rejected" if by_a_person(progress) => match denial(progress) {
+            Some(d) => match &d.reason {
+                Some(reason) => format!(
+                    "{}: \u{201c}{}\u{201d}",
+                    people.short(&d.actor),
+                    brief(reason)
+                ),
+                None if d.actor == people.viewer() => "You rejected it".into(),
+                None => format!("Rejected by {}", people.short(&d.actor)),
+            },
+            None => "Rejected by a reviewer".into(),
+        },
+        "expired" => "Nobody made a decision in time".into(),
+        _ => fault(progress.failure.as_deref().unwrap_or_default())
+            .0
+            .into(),
+    }
+}
+/// When a script reached the state it's in now, once that's final.
+pub(crate) fn settled_at(listed: &Listed) -> Option<When> {
+    match &listed.request {
+        Some(request) => request.closed_at,
+        None => listed
+            .checked_at
+            .filter(|_| listed.intake.state != State::Submitted),
+    }
+    .map(When)
+}
+fn brief(text: &str) -> String {
+    const LONGEST: usize = 120;
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= LONGEST {
+        return line;
+    }
+    let cut: String = line.chars().take(LONGEST).collect();
+    format!("{}\u{2026}", cut.trim_end())
+}
+
+/// One stage of a script's journey.
+pub(crate) struct Step {
+    pub label: &'static str,
+    pub mark: Mark,
+    pub note: String,
+    pub at: Option<When>,
+}
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Mark {
+    Done,
+    Now,
+    Stopped,
+    Skipped,
+    Later,
+}
+impl Mark {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Done => "done",
+            Self::Now => "now",
+            Self::Stopped => "stopped",
+            Self::Skipped => "skipped",
+            Self::Later => "later",
+        }
+    }
+    /// For people who can't see the mark.
+    pub fn spoken(self) -> &'static str {
+        match self {
+            Self::Done => "Done",
+            Self::Now => "Happening now",
+            Self::Stopped => "Stopped here",
+            Self::Skipped => "Not needed",
+            Self::Later => "Not reached",
+        }
+    }
+}
+pub(crate) fn steps(listed: &Listed, people: &People) -> [Step; 4] {
+    let step = |label, mark, note: &str, at: Option<i64>| Step {
+        label,
+        mark,
+        note: note.into(),
+        at: at.map(When),
+    };
+    let state = state(listed);
+    let to_review = listed
+        .intake
+        .verdict
+        .iter()
+        .flat_map(|v| &v.reasons)
+        .filter(|r| r.severity == Severity::Medium)
+        .count();
+    let found = match to_review {
+        0 => "Nothing risky found".to_string(),
+        1 => "1 thing to review".to_string(),
+        n => format!("{n} things to review"),
+    };
+    let checks = |mark, note: &str| step("Checked", mark, note, listed.checked_at);
+    let checks = match listed.intake.state {
+        State::Scanning => checks(Mark::Now, "Running the checks"),
+        State::Blocked => checks(Mark::Stopped, "Blocked"),
+        State::Failed if listed.intake.report.is_none() => {
+            checks(Mark::Stopped, "Couldn\u{2019}t finish")
+        }
+        _ => checks(Mark::Done, &found),
+    };
+    let progress = listed.request.as_ref();
+    let asked = progress.is_some_and(|r| r.approval.is_some());
+    let last = progress.and_then(|r| r.decisions.last()).map(|d| d.at);
+    let closed = progress.and_then(|r| r.closed_at);
+    let review = |mark, note: &str, at| step("Reviewed", mark, note, at);
+    let review = match state {
+        "awaiting_approval" => review(Mark::Now, "Waiting for a decision", None),
+        "rejected" => review(Mark::Stopped, "Rejected", last.or(closed)),
+        "expired" => review(Mark::Stopped, "Nobody decided in time", closed),
+        _ if asked => {
+            let names: Vec<_> = progress
+                .iter()
+                .flat_map(|r| approvals(r))
+                .map(|d| people.short(&d.actor))
+                .collect();
+            review(Mark::Done, &format!("Approved by {}", all_of(names)), last)
+        }
+        "scanning" => review(Mark::Later, "Only if the checks find a risk", None),
+        "blocked" => review(Mark::Later, "", None),
+        _ if checks.mark == Mark::Stopped => review(Mark::Later, "", None),
+        _ => review(Mark::Skipped, "Not needed", None),
+    };
+    let signed = |mark, note: &str, at| step("Signed", mark, note, at);
+    let signed = match state {
+        "signed" => signed(Mark::Done, "Ready to download", closed),
+        "signing" | "gating" => signed(Mark::Now, "Creating the signature", None),
+        "failed" if checks.mark == Mark::Done => signed(
+            Mark::Stopped,
+            "Couldn\u{2019}t finish",
+            closed.or(listed.checked_at),
+        ),
+        _ => signed(Mark::Later, "", None),
+    };
+    [
+        step(
+            "Uploaded",
+            Mark::Done,
+            &format!("By {}", people.mention(&listed.intake.principal.actor)),
+            Some(listed.created_at),
+        ),
+        checks,
+        review,
+        signed,
+    ]
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_are_machine_readable_and_never_escaped() {
+        assert_eq!(
+            When(1_798_000_500).to_string(),
+            "<time datetime=\"2026-12-23T04:35:00Z\">23 Dec 2026, 04:35 UTC</time>"
+        );
+        assert_eq!(When(i64::MAX).to_string(), "");
+    }
+    #[test]
+    fn long_reasons_are_cut_only_in_lists() {
+        assert_eq!(brief(" two\n lines "), "two lines");
+        let cut = brief(&"\u{e9}".repeat(200));
+        assert_eq!(cut.chars().count(), 121);
+        assert!(cut.ends_with('\u{2026}'));
+    }
+    #[test]
+    fn every_stored_failure_has_its_own_words() {
+        let vague = fault("").0;
+        for code in [
+            "scan_interrupted",
+            "antivirus_incomplete",
+            "scan_report_binding",
+            "sandbox_unavailable",
+            "sandbox_start_timeout",
+            "intake_policy_invalid",
+            "signing_unavailable",
+            "signing_or_timestamp_failed",
+            "signing_outcome_unknown",
+            "policy_changed",
+            "gate_failed",
+            "release_window_required_or_exhausted",
+            "key_binding",
+            "role",
+            "claim:repository",
+            "attestation_claims_required",
+            "credential_reissuance_required",
+        ] {
+            assert_ne!(fault(code).0, vague, "{code}");
+        }
+    }
+}

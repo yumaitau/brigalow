@@ -1,15 +1,80 @@
 use crate::*;
 use brigalow_core::{
-    approvals::{Decision, Status},
+    approvals::{Approval, Decision, Status},
     keys::{KeyRecord, KeyState},
     policy::{Policy, RequestState, SignRequest},
     rbac::Principal,
     windows::ReleaseWindow,
 };
+use serde::{Deserialize, Serialize};
+/// One person's decision. Times are Unix seconds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Decided {
+    pub actor: String,
+    pub decision: Decision,
+    /// Missing on approvals, and on denials made before Brigalow asked for one.
+    pub reason: Option<String>,
+    pub at: i64,
+}
+/// How far a request got, who decided, when and why. For showing people, never for authorising.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Progress {
+    pub state: String,
+    pub failure: Option<String>,
+    pub approval: Option<Approval>,
+    pub closed_at: Option<i64>,
+    pub decisions: Vec<Decided>,
+}
+/// `Progress` for the row `r` of `sign_requests`, or NULL when there is no such row.
+macro_rules! progress {
+    () => {
+        "CASE WHEN r.id IS NOT NULL THEN jsonb_build_object(
+             'state', r.state, 'failure', r.record->>'failure', 'approval', r.record->'approval',
+             'closed_at', floor(extract(epoch FROM r.closed_at))::bigint,
+             'decisions', coalesce((
+                 SELECT jsonb_agg(jsonb_build_object('actor', d.actor, 'decision', d.decision,
+                     'reason', d.reason, 'at', floor(extract(epoch FROM d.decided_at))::bigint)
+                     ORDER BY d.decided_at, d.actor)
+                 FROM brigalow.approval_decisions d
+                 WHERE d.org_id=r.org_id AND d.request_id=r.id), '[]'::jsonb)) END"
+    };
+}
+pub(crate) use progress;
 impl Tenant {
+    pub async fn progress(&self, id: Uuid) -> Result<Option<Progress>, Error> {
+        let mut tx = self.begin().await?;
+        let row: Option<Json<Progress>> = sqlx::query_scalar(concat!(
+            "SELECT ",
+            progress!(),
+            " FROM brigalow.sign_requests r WHERE r.org_id=$1 AND r.id=$2"
+        ))
+        .bind(self.org_id)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(row.map(|r| r.0))
+    }
+    /// Requests somebody decided, newest first.
+    pub async fn decided_requests(&self) -> Result<Vec<(SignRequest, Progress)>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<(Json<SignRequest>, Json<Progress>)> = sqlx::query_as(concat!(
+            "SELECT r.record, ",
+            progress!(),
+            " FROM brigalow.sign_requests r WHERE r.org_id=$1 AND r.closed_at IS NOT NULL
+             AND EXISTS (SELECT 1 FROM brigalow.approval_decisions d WHERE d.org_id=r.org_id AND d.request_id=r.id)
+             ORDER BY r.closed_at DESC, r.id LIMIT 50"
+        ))
+        .bind(self.org_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().map(|(r, p)| (r.0, p.0)).collect())
+    }
+    /// Soonest deadline first.
     pub async fn pending_requests(&self) -> Result<Vec<SignRequest>, Error> {
         let mut tx = self.begin().await?;
-        let rows:Vec<Json<SignRequest>>=sqlx::query_scalar("SELECT record FROM brigalow.sign_requests WHERE org_id=$1 AND state='awaiting_approval' AND (record->'approval'->>'expires_at')::bigint>floor(extract(epoch FROM clock_timestamp()))::bigint ORDER BY id LIMIT 100").bind(self.org_id).fetch_all(&mut *tx).await?;
+        let rows:Vec<Json<SignRequest>>=sqlx::query_scalar("SELECT record FROM brigalow.sign_requests WHERE org_id=$1 AND state='awaiting_approval' AND (record->'approval'->>'expires_at')::bigint>floor(extract(epoch FROM clock_timestamp()))::bigint ORDER BY (record->'approval'->>'expires_at')::bigint, id LIMIT 100").bind(self.org_id).fetch_all(&mut *tx).await?;
         tx.commit().await?;
         Ok(rows.into_iter().map(|r| r.0).collect())
     }
@@ -129,7 +194,8 @@ impl Tenant {
     ) -> Result<(), Error> {
         sqlx::query(
             "UPDATE brigalow.sign_requests SET record=$3,state=$4,dispatched=false,
-                dispatch_at=CASE WHEN $4 IN ('signing','gating') THEN clock_timestamp() END
+                dispatch_at=CASE WHEN $4 IN ('signing','gating') THEN clock_timestamp() END,
+                closed_at=CASE WHEN $4 IN ('rejected','expired','failed') THEN clock_timestamp() END
              WHERE org_id=$1 AND id=$2",
         )
         .bind(self.org_id)
@@ -153,6 +219,7 @@ impl Tenant {
         p: &Principal,
         id: Uuid,
         decision: Decision,
+        reason: Option<&str>,
         lab: bool,
     ) -> Result<SignRequest, Error> {
         if p.org_id != self.org_id {
@@ -193,12 +260,27 @@ impl Tenant {
                 Error::Conflict
             }
         })?;
+        let reason =
+            brigalow_core::approvals::reason(decision, reason).map_err(|_| Error::Invalid)?;
+        sqlx::query(
+            "INSERT INTO brigalow.approval_decisions (org_id,request_id,actor,decision,reason) VALUES ($1,$2,$3,$4,$5)",
+        )
+        .bind(self.org_id)
+        .bind(id)
+        .bind(&p.actor)
+        .bind(match decision {
+            Decision::Approve => "approve",
+            Decision::Deny => "deny",
+        })
+        .bind(&reason)
+        .execute(&mut *tx)
+        .await?;
         self.append(
             &mut tx,
             &p.actor,
             "approval.decided",
             &id.to_string(),
-            serde_json::json!({"decision":decision}),
+            serde_json::json!({"decision":decision,"reason":reason}),
         )
         .await?;
         match status {

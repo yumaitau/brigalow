@@ -1,15 +1,15 @@
 {% extends "app.html" %}
 {% block title %}Overview · Brigalow{% endblock %}
 {% block content %}
-<header class="page-header"><div class="page-heading"><h1>Overview</h1><p>{% if shell.scripts %}Check and sign scripts, and review what’s waiting.{% else %}Review signing requests and manage projects.{% endif %}</p></div>
+<header class="page-header"><div class="page-heading"><h1>Overview</h1><p>{% if shell.scripts && is_approver %}Check and sign scripts, and review what’s waiting.{% else if shell.scripts %}Upload scripts to have them checked and signed.{% else %}Review signing requests and manage projects.{% endif %}</p></div>
 {% if shell.can_upload %}<a data-slot="button"{% if shell.to_review == 0 %} data-variant="solid"{% endif %} href="/orgs/{{ shell.org }}/scripts#upload">Upload scripts</a>{% endif %}</header>
 {% if shell.to_review > 0 %}<section class="panel" data-tone="warn" aria-labelledby="todo-heading"><div class="panel-header panel-header-row"><div><h2 id="todo-heading">{% if shell.to_review == 1 %}1 request needs{% else %}{{ shell.to_review }} requests need{% endif %} your decision</h2><p>Nothing is signed until someone decides.</p></div><a data-slot="button" data-variant="solid" href="/orgs/{{ shell.org }}/requests">Review now</a></div></section>{% endif %}
 <section aria-label="Summary" class="tiles">
-<a class="tile" href="/orgs/{{ shell.org }}/requests"><span class="tile-label">{% if is_approver %}Waiting for you{% else %}Waiting for a reviewer{% endif %}</span><span class="tile-value"{% if shell.to_review > 0 %} data-tone="warn"{% endif %}>{% if is_approver %}{{ shell.to_review }}{% else %}{{ pending }}{% endif %}</span>{% if is_approver && pending > shell.to_review %}<span class="tile-label">{{ pending - shell.to_review }} waiting for someone else</span>{% endif %}</a>
+{% if is_approver || uploads.is_none() %}<a class="tile" href="/orgs/{{ shell.org }}/requests"><span class="tile-label">{% if is_approver %}Waiting for you{% else %}Waiting for a reviewer{% endif %}</span><span class="tile-value"{% if shell.to_review > 0 %} data-tone="warn"{% endif %}>{% if is_approver %}{{ shell.to_review }}{% else %}{{ pending }}{% endif %}</span>{% if is_approver && pending > shell.to_review %}<span class="tile-label">{{ pending - shell.to_review }} waiting for someone else</span>{% endif %}</a>{% else if let Some(s) = uploads %}<a class="tile" href="/orgs/{{ shell.org }}/scripts?show=review#recent"><span class="tile-label">Waiting for a reviewer</span><span class="tile-value">{{ s.review }}</span></a>{% endif %}
 {% if let Some(s) = uploads %}
-<div class="tile"><span class="tile-label">Being checked or signed</span><span class="tile-value">{{ s.busy }}</span></div>
-<div class="tile"><span class="tile-label">Signed</span><span class="tile-value">{{ s.signed }}</span></div>
-<div class="tile"><span class="tile-label">Blocked, denied or failed</span><span class="tile-value">{{ s.stopped }}</span></div>
+<a class="tile" href="/orgs/{{ shell.org }}/scripts?show=busy#recent"><span class="tile-label">In progress</span><span class="tile-value">{{ s.busy }}</span></a>
+<a class="tile" href="/orgs/{{ shell.org }}/scripts?show=signed#recent"><span class="tile-label">Signed</span><span class="tile-value">{{ s.signed }}</span></a>
+<a class="tile" href="/orgs/{{ shell.org }}/scripts?show=stopped#recent"><span class="tile-label">Not signed</span><span class="tile-value">{{ s.stopped }}</span></a>
 {% endif %}
 </section>
 {% if let Some(s) = uploads %}

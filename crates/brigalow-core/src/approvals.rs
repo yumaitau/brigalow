@@ -2,6 +2,22 @@
 use crate::rbac::{Action, Principal};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+/// Longest reason a reviewer can give, in characters.
+pub const MAX_REASON: usize = 1000;
+/// What a reviewer wrote, without characters that could disguise it. A denial must have a reason,
+/// so the person who asked knows what to change.
+pub fn reason(decision: Decision, text: Option<&str>) -> Result<Option<String>, Error> {
+    let kept: String = text
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| *c == '\n' || !(c.is_control() || crate::text::disguises(*c)))
+        .collect();
+    let kept = kept.trim();
+    if kept.chars().count() > MAX_REASON || (kept.is_empty() && decision == Decision::Deny) {
+        return Err(Error::Invalid);
+    }
+    Ok((!kept.is_empty()).then(|| kept.into()))
+}
 fn default_expiry() -> u32 {
     86400
 }
@@ -268,6 +284,26 @@ mod tests {
         );
         assert_eq!(a.status(220), Status::Expired);
         assert_eq!(a.decide(&bob, Decision::Approve, 220), Err(Error::Closed));
+    }
+    #[test]
+    fn a_denial_needs_a_readable_reason() {
+        for empty in [None, Some(""), Some(" \r\n\t"), Some("\u{200b}\u{202e}")] {
+            assert_eq!(reason(Decision::Deny, empty), Err(Error::Invalid));
+            assert_eq!(reason(Decision::Approve, empty), Ok(None));
+        }
+        assert_eq!(
+            reason(
+                Decision::Deny,
+                Some(" Name the servers.\r\nNot\u{202e} all of them.\0 ")
+            ),
+            Ok(Some("Name the servers.\nNot all of them.".into()))
+        );
+        let longest = "\u{e9}".repeat(MAX_REASON);
+        assert!(reason(Decision::Deny, Some(&longest)).is_ok());
+        assert_eq!(
+            reason(Decision::Deny, Some(&format!("{longest}x"))),
+            Err(Error::Invalid)
+        );
     }
     #[test]
     fn the_reason_shown_agrees_with_the_rule_enforced() {

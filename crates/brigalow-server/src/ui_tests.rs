@@ -1,15 +1,28 @@
 //! Renders every page with sample data. Set BRIGALOW_UI_DIR to also write the pages to a folder,
 //! so they can be opened in a browser without a database or sign-in.
 use crate::{
-    approvals::{Pending, QueueTemplate, RequestTemplate},
-    intake::{ListTemplate, PageTemplate, Reason, Row, Status, Summary},
+    approvals::{Entry, Pending, QueueTemplate, RequestTemplate, Settled},
+    intake::{filter, view, ListTemplate, PageTemplate, Row, Show, Summary},
+    outcome::{self, When},
+    people::People,
     web::{CompleteTemplate, ErrorTemplate, HomeTemplate, ProjectTemplate, Shell, SignInTemplate},
 };
 use askama::Template;
+use brigalow_core::{
+    approvals::{Approval, Decision, Rule},
+    intake::{Antivirus, Detonation, Finding, Intake, Report, Route, Severity, State, Verdict},
+    rbac::{Principal, Role},
+};
+use brigalow_store::{
+    approvals::{Decided, Progress},
+    intake::Listed,
+};
 use uuid::Uuid;
 
 const CSS: &str = include_str!("../static/app.css");
 const DIGEST: &str = "95193a6ecf24230e2cd96955f15a381c8a5b08e7a493b8480bfbec46da1bebd0";
+const NOW: i64 = 1_798_000_500;
+const REASON: &str = "This removes the profiles of service accounts too.\nSkip accounts that start with svc-, and list what it will remove before it removes anything.";
 
 /// Alex reviews. Sam writes scripts. The guides in the README follow the same two people.
 fn shell(at: &'static str) -> Shell {
@@ -26,166 +39,342 @@ fn shell(at: &'static str) -> Shell {
         csrf: "token".into(),
     }
 }
-fn developer() -> Shell {
+fn developer(at: &'static str) -> Shell {
     Shell {
         name: Some("Sam Riley".into()),
         role: "Submitter".into(),
         to_review: 0,
-        ..shell("scripts")
+        ..shell(at)
     }
 }
-fn waiting(name: &str, who: &str, policy: &str, why_not: Option<&str>) -> Pending {
-    Pending {
-        href: "/orgs/x/scripts/y".into(),
-        name: name.into(),
-        who: who.into(),
-        policy: policy.into(),
-        why_not: why_not.map(Into::into),
+fn person(actor: &str) -> Principal {
+    Principal {
+        org_id: Uuid::from_u128(1),
+        credential_owner: None,
+        actor: actor.into(),
+        roles: match actor {
+            "sam" => vec![Role::Submitter],
+            _ => vec![Role::Submitter, Role::Approver],
+        },
+        scope: None,
+        human: true,
+        claims: Default::default(),
     }
 }
-fn status(label: &'static str, tone: &'static str) -> Status {
-    Status {
-        label,
-        tone,
-        busy: tone.is_empty(),
-    }
+fn people(viewer: &str) -> People {
+    let known = [
+        ("alex", "Alex Chen", "alex.chen@example.gov.au"),
+        ("sam", "Sam Riley", "sam.riley@example.gov.au"),
+        ("jo", "Jo Nguyen", "jo.nguyen@example.gov.au"),
+        ("priya", "Priya Shah", "priya.shah@example.gov.au"),
+    ];
+    People::sample(viewer, &known)
 }
-fn rows() -> Vec<Row> {
-    [
-        ("Get-Licence-Report.ps1", "You", status("Checking", "")),
-        (
-            "Restart-PrintSpooler.ps1",
-            "Sam Riley",
-            status("Needs review", "warn"),
-        ),
-        ("Get-LargeFiles.ps1", "You", status("Signed", "ok")),
-        ("Get-Update.ps1", "Sam Riley", status("Blocked", "bad")),
-        (
-            "Get-DiskSpace.psm1",
-            "You",
-            status("Couldn\u{2019}t finish", "bad"),
-        ),
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(i, (name, who, status))| Row {
-        id: Uuid::from_u128(10 + i as u128),
-        name: name.into(),
-        when: format!("22 Dec 2026, 1{}:15 UTC", 9 - i),
-        who: who.into(),
-        status,
-    })
-    .collect()
-}
-fn script(state: Status, headline: &'static str, advice: &'static str) -> PageTemplate {
-    let reviewing = state.tone == "warn";
-    let finding = |level, tone, detail: &str, line| Reason {
-        level,
-        tone,
+fn finding(severity: Severity, rule: &str, detail: &str, line: u32) -> Finding {
+    Finding {
+        rule: rule.into(),
+        severity,
         detail: detail.into(),
-        line,
+        line: Some(line),
+    }
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Sample {
+    Checking,
+    Waiting,
+    Signed,
+    Approved,
+    Blocked,
+    Rejected,
+    /// Rejected before Brigalow asked for a reason.
+    Unexplained,
+    Expired,
+    Failed,
+    /// Passed the checks, then the policy changed.
+    Unsignable,
+}
+const EVERY: [Sample; 10] = [
+    Sample::Checking,
+    Sample::Waiting,
+    Sample::Rejected,
+    Sample::Signed,
+    Sample::Blocked,
+    Sample::Approved,
+    Sample::Failed,
+    Sample::Expired,
+    Sample::Unexplained,
+    Sample::Unsignable,
+];
+fn sample(kind: Sample) -> (Listed, String) {
+    use Sample::*;
+    let restart = [
+        "# Restarts the print spooler on this computer.",
+        "param([switch]$WhatIf)",
+        "Restart-Service -Name Spooler -WhatIf:$WhatIf",
+        "Write-Output \"Spooler restarted at $(Get-Date -Format o) on $env:COMPUTERNAME by the scheduled maintenance task\"",
+    ];
+    let profiles = [
+        "# Removes profiles nobody has used for 90 days.",
+        "param([int]$Days = 90)",
+        "Get-CimInstance Win32_UserProfile |",
+        "    Where-Object { $_.LastUseTime -lt (Get-Date).AddDays(-$Days) } |",
+        "    Remove-CimInstance",
+    ];
+    let largest = [
+        "# Lists the ten largest files in a folder.",
+        "param([string]$Path = '.')",
+        "Get-ChildItem -Path $Path -File -Recurse |",
+        "    Sort-Object Length -Descending |",
+        "    Select-Object -First 10 Name, Length",
+    ];
+    let update = [
+        "# Gets the latest maintenance steps.",
+        "Invoke-Expression (Invoke-WebRequest 'https://updates.example.com/steps.ps1').Content",
+    ];
+    let unknown = |command: &str, line| {
+        let detail = format!(
+            "Runs {command}, which isn\u{2019}t on the list of commands known to be harmless"
+        );
+        vec![finding(Severity::Medium, "unknown-command", &detail, line)]
     };
-    let (name, reasons, source) = match state.tone {
-        "ok" => (
-            "Get-LargeFiles.ps1",
-            vec![],
-            vec![
-                "# Lists the ten largest files in a folder.",
-                "param([string]$Path = '.')",
-                "Get-ChildItem -Path $Path -File -Recurse |",
-                "    Sort-Object Length -Descending |",
-                "    Select-Object -First 10 Name, Length",
-            ],
-        ),
-        "bad" => (
+    let (name, who, source, reasons): (_, _, &[&str], _) = match kind {
+        Checking => ("Get-Licence-Report.ps1", "alex", &largest, vec![]),
+        Waiting => ("Restart-PrintSpooler.ps1", "sam", &restart, unknown("Restart-Service", 3)),
+        Rejected => ("Remove-OldProfiles.ps1", "sam", &profiles, unknown("Remove-CimInstance", 5)),
+        Signed => ("Get-LargeFiles.ps1", "sam", &largest, vec![]),
+        Approved => ("Restart-IIS.ps1", "sam", &restart, unknown("Restart-Service", 3)),
+        Blocked => (
             "Get-Update.ps1",
+            "sam",
+            &update,
             vec![
                 finding(
-                    "Stops signing",
-                    "bad",
+                    Severity::High,
+                    "download-and-run",
                     "Downloads code and runs it, so the signed script would not control what executes",
-                    Some(2),
+                    2,
                 ),
-                finding("Needs review", "warn", "Runs text as code with Invoke-Expression", Some(2)),
-                finding("Needs review", "warn", "Downloads from the network", Some(2)),
-            ],
-            vec![
-                "# Gets the latest maintenance steps.",
-                "Invoke-Expression (Invoke-WebRequest 'https://updates.example.com/steps.ps1').Content",
+                finding(Severity::Medium, "dynamic-code", "Runs text as code with Invoke-Expression", 2),
+                finding(Severity::Medium, "network", "Downloads from the network", 2),
             ],
         ),
-        _ => (
-            "Restart-PrintSpooler.ps1",
-            vec![finding(
-                "Needs review",
-                "warn",
-                "Runs Restart-Service, which isn't on the list of commands known to be harmless",
-                Some(3),
-            )],
-            vec![
-                "# Restarts the print spooler on this computer.",
-                "param([switch]$WhatIf)",
-                "Restart-Service -Name Spooler -WhatIf:$WhatIf",
-                "Write-Output \"Spooler restarted at $(Get-Date -Format o) on $env:COMPUTERNAME by the scheduled maintenance task\"",
-            ],
-        ),
+        Failed => ("Get-DiskSpace.psm1", "alex", &largest, vec![]),
+        Expired => ("Set-Proxy.ps1", "sam", &restart, unknown("Set-ItemProperty", 3)),
+        Unexplained => ("Clear-Temp.ps1", "sam", &profiles, unknown("Remove-Item", 5)),
+        Unsignable => ("Get-Uptime.ps1", "sam", &largest, vec![]),
     };
-    let lines: Vec<String> = source.into_iter().map(String::from).collect();
-    PageTemplate {
-        shell: if reviewing {
-            shell("scripts")
-        } else {
-            developer()
-        },
-        id: Uuid::from_u128(11),
-        name: name.into(),
-        when: "22 Dec 2026, 21:15 UTC".into(),
-        who: if reviewing {
-            "Sam Riley (sam.riley@example.gov.au)"
-        } else {
-            "You"
+    let content = source.join("\n") + "\n";
+    let at = NOW - 3600 * EVERY.iter().position(|k| *k == kind).unwrap() as i64;
+    let severity = reasons.first().map_or(Severity::Info, |r| r.severity);
+    let route = match severity {
+        Severity::High => Route::Block,
+        Severity::Medium => Route::Review,
+        _ => Route::Sign,
+    };
+    let checked = !matches!(kind, Checking | Failed);
+    let decided = |actor: &str, decision, reason: Option<&str>| Decided {
+        actor: actor.into(),
+        decision,
+        reason: reason.map(Into::into),
+        at: at + 1500,
+    };
+    let request = checked.then(|| Progress {
+        state: match kind {
+            Waiting => "awaiting_approval",
+            Rejected | Unexplained | Unsignable => "rejected",
+            Expired => "expired",
+            _ => "signed",
         }
         .into(),
-        sha256: DIGEST.into(),
-        size: lines.iter().map(|l| l.len() + 1).sum(),
-        status: state,
-        headline,
-        advice: advice.into(),
-        can_download: state.tone == "ok",
-        can_decide: reviewing,
-        reasons,
-        checked: !state.busy,
-        engine: "ClamAV 1.4.6".into(),
-        lines,
-    }
+        failure: match kind {
+            Rejected | Unexplained => Some("approval_denied".into()),
+            Unsignable => Some("key_binding".into()),
+            _ => None,
+        },
+        approval: (route == Route::Review).then(|| {
+            let rule = Rule {
+                approvers: vec!["alex".into(), "jo".into()],
+                required: 1,
+                ttl_seconds: 86400 * 7,
+            };
+            Approval::new(rule, who.into(), at).unwrap()
+        }),
+        closed_at: (kind != Waiting).then_some(at + 1500),
+        decisions: match kind {
+            Rejected => vec![decided("alex", Decision::Deny, Some(REASON))],
+            Unexplained => vec![decided("jo", Decision::Deny, None)],
+            Approved => vec![decided("alex", Decision::Approve, None)],
+            _ => vec![],
+        },
+    });
+    let listed = Listed {
+        intake: Intake {
+            id: Uuid::from_u128(10 + kind as u128),
+            project: Uuid::from_u128(2),
+            name: name.into(),
+            sha256: DIGEST.into(),
+            size: content.len(),
+            principal: person(who),
+            state: match kind {
+                Checking => State::Scanning,
+                Blocked => State::Blocked,
+                Failed => State::Failed,
+                _ => State::Submitted,
+            },
+            report: checked.then(|| Report {
+                version: 1,
+                nonce: Uuid::nil(),
+                sha256: DIGEST.into(),
+                antivirus: Antivirus {
+                    engine: "ClamAV 1.4.6".into(),
+                    completed: true,
+                    infected: None,
+                },
+                findings: vec![],
+                detonation: Detonation {
+                    completed: true,
+                    timed_out: false,
+                    exit_code: Some(0),
+                    events: vec![],
+                    not_exercised: vec![],
+                },
+            }),
+            verdict: checked.then_some(Verdict {
+                severity,
+                route,
+                reasons,
+            }),
+            failure: (kind == Failed).then(|| "sandbox_start_timeout".into()),
+        },
+        created_at: at,
+        checked_at: (kind != Checking).then_some(at + 120),
+        request: request.filter(|_| kind != Blocked),
+    };
+    (listed, content)
 }
-fn pages() -> Vec<(&'static str, String)> {
-    let id = Uuid::from_u128(11);
-    let empty = |rows| ListTemplate {
-        shell: developer(),
+fn script(kind: Sample, viewer: &str) -> PageTemplate {
+    let (listed, content) = sample(kind);
+    let shell = if viewer == "sam" {
+        developer("scripts")
+    } else {
+        shell("scripts")
+    };
+    view(
+        shell,
+        &person(viewer),
+        NOW,
+        &listed,
+        content.as_bytes(),
+        &people(viewer),
+    )
+}
+/// What the list holds for this person: Sam sees only their own uploads.
+fn rows(viewer: &str) -> Vec<Row> {
+    EVERY[..8]
+        .iter()
+        .map(|kind| sample(*kind).0)
+        .filter(|l| viewer != "sam" || l.intake.principal.actor == "sam")
+        .map(|l| Row::new(&l, &person(viewer), NOW, &people(viewer)))
+        .collect()
+}
+fn list(viewer: &str, show: Show, rows: Vec<Row>) -> ListTemplate {
+    let busy = rows.iter().any(|r| r.status.busy);
+    let (rows, filters) = filter(rows, show);
+    ListTemplate {
+        shell: if viewer == "sam" {
+            developer("scripts")
+        } else {
+            shell("scripts")
+        },
         can_upload: true,
-        all: false,
-        projects: vec![(id, "Internal scripts".into())],
-        busy: false,
+        all: viewer != "sam",
+        projects: vec![(Uuid::from_u128(2), "Internal scripts".into())],
+        show: filters.iter().find(|f| f.current).unwrap().name,
+        filters,
+        busy,
         rows,
         errors: vec![],
         accepted: 0,
         max_files: 20,
+    }
+}
+fn overview(viewer: &str) -> HomeTemplate {
+    let all = rows(viewer);
+    let count = |show: Show| all.iter().filter(|r| show.includes(&r.status)).count();
+    HomeTemplate {
+        shell: if viewer == "sam" {
+            developer("overview")
+        } else {
+            shell("overview")
+        },
+        request_id: Uuid::nil(),
+        can_manage: viewer != "sam",
+        is_approver: viewer != "sam",
+        pending: if viewer == "sam" { 1 } else { 3 },
+        uploads: Some(Summary {
+            total: all.len(),
+            review: count(Show::Review),
+            busy: count(Show::Busy),
+            signed: count(Show::Signed),
+            stopped: count(Show::Stopped),
+            all: viewer != "sam",
+            recent: rows(viewer).into_iter().take(5).collect(),
+        }),
+    }
+}
+fn waiting(name: &str, who: &str, why_not: Option<&str>) -> Pending {
+    Pending {
+        href: "/orgs/x/scripts/y".into(),
+        name: name.into(),
+        who: who.into(),
+        closes: Some(When(NOW + 86400 * 6)),
+        why_not: why_not.map(Into::into),
+    }
+}
+fn settled(name: &str, kind: Sample) -> Settled {
+    let progress = sample(kind).0.request.unwrap();
+    let rejected = outcome::by_a_person(&progress);
+    Settled {
+        href: "/orgs/x/scripts/y".into(),
+        name: name.into(),
+        who: "Sam Riley".into(),
+        label: if rejected { "Rejected" } else { "Signed" },
+        tone: if rejected { "bad" } else { "ok" },
+        note: outcome::settled(&progress.state, &progress, &people("alex")),
+        at: progress.closed_at.map(When),
+    }
+}
+fn request(is_script: bool, rejected: bool) -> RequestTemplate<'static> {
+    let entry = |who: &str, approved: bool, reason: Option<&str>| Entry {
+        who: who.into(),
+        label: if approved { "Approved" } else { "Rejected" },
+        tone: if approved { "ok" } else { "bad" },
+        at: When(NOW - 600),
+        reason: reason.map(Into::into),
     };
-    let request = |is_script: bool| RequestTemplate {
+    let mut decisions = vec![entry("Jo Nguyen (jo.nguyen@example.gov.au)", true, None)];
+    if rejected {
+        decisions.push(entry("You", false, Some(REASON)));
+    }
+    let progress = sample(Sample::Rejected).0.request.unwrap();
+    RequestTemplate {
         shell: Shell {
             lab: !is_script,
             ..shell("requests")
         },
-        id,
+        id: Uuid::from_u128(11),
         is_script,
-        artifact: "Restart-PrintSpooler.ps1",
+        artifact: if is_script {
+            "Restart-PrintSpooler.ps1"
+        } else {
+            "agent-2.4.1-x64-installer.msi"
+        },
         requester: "Sam Riley (sam.riley@example.gov.au)".into(),
         digest: DIGEST.into(),
-        status: "Needs review",
-        tone: "warn",
-        policy_name: "scripts-review",
-        key_id: id.to_string(),
+        status: if rejected { "Rejected" } else { "Needs review" },
+        tone: if rejected { "bad" } else { "warn" },
+        policy_name: "release-windows",
+        key_id: Uuid::from_u128(11).to_string(),
         algorithm: "RSA-3072",
         trust: "Private anchor",
         claims: vec![
@@ -196,40 +385,26 @@ fn pages() -> Vec<(&'static str, String)> {
             ("sub", "289ca2c4-aec1-4898-8069-c449d6797e03"),
         ],
         metadata: vec![("file_sha256", DIGEST), ("scan_result", "medium")],
-        decisions: vec![("Jo Nguyen (jo.nguyen@example.gov.au)".into(), "Approved")],
-        approval_summary:
-            "Needs 2 of 3 named reviewers. One denial stops it. Closes 29 Dec 2026, 23:19 UTC."
-                .into(),
+        outcome: rejected
+            .then(|| outcome::request(&progress, "sam", &people("alex")))
+            .flatten(),
+        decisions,
+        approval_summary: "Needs 2 of 3 named reviewers. One rejection stops it.".into(),
+        closes: (!rejected).then_some(When(NOW + 86400 * 6)),
         gates: vec![
             ("malware".into(), "Not run yet".into()),
             ("rebuild".into(), "Not run yet".into()),
         ],
-        can_decide: true,
+        can_decide: !rejected,
         why_not: None,
-    };
+    }
+}
+fn pages() -> Vec<(&'static str, String)> {
+    let id = Uuid::from_u128(11);
     let render = |r: Result<String, askama::Error>| r.unwrap();
     vec![
-        (
-            "overview",
-            render(
-                HomeTemplate {
-                    shell: shell("overview"),
-                    request_id: id,
-                    can_manage: true,
-                    is_approver: true,
-                    pending: 3,
-                    uploads: Some(Summary {
-                        total: 5,
-                        busy: 1,
-                        signed: 1,
-                        stopped: 2,
-                        all: true,
-                        recent: rows(),
-                    }),
-                }
-                .render(),
-            ),
-        ),
+        ("overview", render(overview("alex").render())),
+        ("overview-developer", render(overview("sam").render())),
         (
             "overview-without-scripts",
             render(
@@ -240,53 +415,95 @@ fn pages() -> Vec<(&'static str, String)> {
                         to_review: 0,
                         ..shell("overview")
                     },
-                    request_id: id,
                     can_manage: false,
                     is_approver: false,
                     pending: 0,
                     uploads: None,
+                    ..overview("alex")
                 }
                 .render(),
             ),
         ),
         (
             "scripts",
-            render(ListTemplate { busy: true, ..empty(rows()) }.render()),
+            render(list("sam", Show::All, rows("sam")).render()),
         ),
-        ("scripts-empty", render(empty(vec![]).render())),
+        (
+            "scripts-all",
+            render(list("alex", Show::All, rows("alex")).render()),
+        ),
+        (
+            "scripts-stopped",
+            render(list("sam", Show::Stopped, rows("sam")).render()),
+        ),
+        (
+            "scripts-empty",
+            render(list("sam", Show::All, vec![]).render()),
+        ),
         (
             "scripts-errors",
             render(
                 ListTemplate {
                     errors: vec![
-                        ("report.exe".into(), "Only PowerShell files can be signed: .ps1, .psm1 or .psd1.".into()),
-                        ("legacy.ps1".into(), "Save the script as UTF-8 with BOM.".into()),
+                        (
+                            "report.exe".into(),
+                            "Only PowerShell files can be signed: .ps1, .psm1 or .psd1.".into(),
+                        ),
+                        (
+                            "legacy.ps1".into(),
+                            "Save the script as UTF-8 with BOM.".into(),
+                        ),
                     ],
                     accepted: 1,
-                    ..empty(rows())
+                    ..list("sam", Show::All, rows("sam"))
                 }
                 .render(),
             ),
         ),
         (
-            "script-review",
-            render(script(status("Needs review", "warn"), "Waiting for your decision", "Read the findings and the source, then choose Approve or Deny. The buttons stay at the bottom of the screen.").render()),
+            "script-checking",
+            render(script(Sample::Checking, "alex").render()),
         ),
         (
+            "script-review",
+            render(script(Sample::Waiting, "alex").render()),
+        ),
+        ("script-own", render(script(Sample::Waiting, "sam").render())),
+        (
             "script-signed",
-            render(script(status("Signed", "ok"), "Your signed copy is ready", "Download it and use this copy, not your original. Editing it breaks the signature.").render()),
+            render(script(Sample::Signed, "sam").render()),
+        ),
+        (
+            "script-approved",
+            render(script(Sample::Approved, "sam").render()),
         ),
         (
             "script-blocked",
-            render(script(status("Blocked", "bad"), "Not signed", "This script does something we don\u{2019}t sign. Ask whoever wrote it to change the items marked \u{201c}Stops signing\u{201d}.").render()),
+            render(script(Sample::Blocked, "sam").render()),
         ),
         (
-            "script-checking",
-            render(script(status("Checking", ""), "Checking this script", "Scanning it for malware, then running it in a sealed sandbox. You can leave this page.").render()),
+            "script-rejected",
+            render(script(Sample::Rejected, "sam").render()),
         ),
         (
-            "script-own",
-            render(PageTemplate { can_decide: false, shell: developer(), who: "You".into(), ..script(status("Needs review", "warn"), "Waiting for someone else to approve", "This is your own request, so you can\u{2019}t approve it. Alex Chen or Jo Nguyen can.") }.render()),
+            "script-rejected-by-you",
+            render(script(Sample::Rejected, "alex").render()),
+        ),
+        (
+            "script-rejected-before",
+            render(script(Sample::Unexplained, "sam").render()),
+        ),
+        (
+            "script-expired",
+            render(script(Sample::Expired, "sam").render()),
+        ),
+        (
+            "script-failed",
+            render(script(Sample::Failed, "alex").render()),
+        ),
+        (
+            "script-unsignable",
+            render(script(Sample::Unsignable, "sam").render()),
         ),
         (
             "approvals",
@@ -294,10 +511,15 @@ fn pages() -> Vec<(&'static str, String)> {
                 QueueTemplate {
                     shell: shell("requests"),
                     is_approver: true,
-                    mine: vec![waiting("Restart-PrintSpooler.ps1", "Sam Riley", "scripts-review", None)],
+                    mine: vec![waiting("Restart-PrintSpooler.ps1", "Sam Riley", None)],
                     others: vec![
-                        waiting("Remove-StaleProfiles.ps1", "You", "scripts-review", Some("This is your own request, so you can\u{2019}t approve it. Jo Nguyen can.")),
-                        waiting("agent-2.4.1-x64-installer.msi", "Sam Riley", "release-windows", Some("You aren\u{2019}t one of its named reviewers. Jo Nguyen or Priya Shah can.")),
+                        waiting("Remove-StaleProfiles.ps1", "You", Some("This is your own request, so you can\u{2019}t approve it. Jo Nguyen can.")),
+                        waiting("agent-2.4.1-x64-installer.msi", "Sam Riley", Some("You aren\u{2019}t one of its named reviewers. Jo Nguyen or Priya Shah can.")),
+                    ],
+                    decided: vec![
+                        settled("Remove-OldProfiles.ps1", Sample::Rejected),
+                        settled("Restart-IIS.ps1", Sample::Approved),
+                        settled("agent-2.4.0-x64-installer.msi", Sample::Unexplained),
                     ],
                 }
                 .render(),
@@ -305,10 +527,23 @@ fn pages() -> Vec<(&'static str, String)> {
         ),
         (
             "approvals-empty",
-            render(QueueTemplate { shell: Shell { to_review: 0, ..shell("requests") }, is_approver: true, mine: vec![], others: vec![] }.render()),
+            render(
+                QueueTemplate {
+                    shell: Shell {
+                        to_review: 0,
+                        ..shell("requests")
+                    },
+                    is_approver: true,
+                    mine: vec![],
+                    others: vec![],
+                    decided: vec![],
+                }
+                .render(),
+            ),
         ),
-        ("request", render(request(false).render())),
-        ("request-script", render(request(true).render())),
+        ("request", render(request(false, false).render())),
+        ("request-rejected", render(request(false, true).render())),
+        ("request-script", render(request(true, false).render())),
         (
             "project",
             render(ProjectTemplate { shell: shell(""), id, name: "Internal scripts" }.render()),
@@ -359,6 +594,119 @@ fn pages() -> Vec<(&'static str, String)> {
             ),
         ),
     ]
+}
+/// Someone whose script wasn't signed must be able to tell why, who decided, when, and what to do.
+#[test]
+fn every_ending_says_why_who_when_and_what_next() {
+    let page = |name: &str| {
+        let (_, html) = pages().into_iter().find(|(n, _)| *n == name).unwrap();
+        html
+    };
+    for (name, expected) in [
+        (
+            "script-rejected",
+            vec![
+                "Alex Chen rejected this script",
+                "This removes the profiles of service accounts too.",
+                "<dt>Rejected by</dt><dd>Alex Chen (alex.chen@example.gov.au)</dd>",
+                "upload it again",
+            ],
+        ),
+        (
+            "script-rejected-by-you",
+            vec!["You rejected this script", "Sam Riley can see your reason"],
+        ),
+        (
+            "script-rejected-before",
+            vec![
+                "Jo Nguyen rejected this script",
+                "No reason was recorded.",
+                "Ask Jo Nguyen what needs to change",
+            ],
+        ),
+        (
+            "script-blocked",
+            vec![
+                "Blocked by the automatic checks",
+                "Downloads code and runs it",
+                "href=\"#L2\"",
+                "Nobody can override them",
+            ],
+        ),
+        (
+            "script-expired",
+            vec!["Nobody made a decision in time.", "Alex Chen or Jo Nguyen"],
+        ),
+        (
+            "script-failed",
+            vec!["The sandbox didn\u{2019}t start", "If it happens twice"],
+        ),
+        (
+            "script-unsignable",
+            vec![
+                "Couldn\u{2019}t finish",
+                "set up correctly",
+                "Tell your administrator",
+            ],
+        ),
+        (
+            "script-approved",
+            vec!["<dt>Approved by</dt><dd>Alex Chen", "Download it"],
+        ),
+        (
+            "script-signed",
+            vec!["They found nothing risky", "Download it"],
+        ),
+        (
+            "request-rejected",
+            vec![
+                "You rejected this file",
+                "service accounts too",
+                "None given",
+            ],
+        ),
+    ] {
+        let html = page(name);
+        for text in expected {
+            assert!(html.contains(text), "{name}: {text}");
+        }
+        let when = "<dt>When</dt><dd><time datetime=\"2026-12-2";
+        assert!(html.contains(when), "{name}: {when}");
+        assert!(
+            name.starts_with("script-signed")
+                || name == "script-approved"
+                || html.contains("<dt>Why</dt>"),
+            "{name}"
+        );
+        assert!(html.contains("<dt>What to do next</dt>"), "{name}");
+    }
+    // Only the person who can act on it is offered another upload, and only when it would help.
+    for (name, offered) in [
+        ("script-rejected", true),
+        ("script-blocked", true),
+        ("script-expired", true),
+        ("script-failed", true),
+        ("script-rejected-by-you", false),
+        ("script-unsignable", false),
+        ("script-signed", false),
+        ("script-own", false),
+    ] {
+        assert_eq!(page(name).contains(">Upload again<"), offered, "{name}");
+    }
+    let approvals = page("approvals");
+    let (_, past) = approvals.split_once("Recently decided").unwrap();
+    assert!(past.contains("You: \u{201c}This removes") && past.contains("Rejected by Jo Nguyen"));
+    // A fault is never blamed on a reviewer.
+    assert!(!page("script-unsignable").contains("ejected"));
+    // Lists carry the reason too, and the groups add up.
+    let list = page("scripts");
+    assert!(list.contains("Alex Chen: \u{201c}This removes the profiles"));
+    let sam = rows("sam");
+    let every: usize = Show::EVERY[1..]
+        .iter()
+        .map(|(show, _, _)| sam.iter().filter(|r| show.includes(&r.status)).count())
+        .sum();
+    assert_eq!(every, sam.len());
 }
 #[test]
 fn every_page_uses_one_frame_and_no_inline_styles() {

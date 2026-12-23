@@ -2,7 +2,7 @@
 {% block head %}<meta name="htmx-config" content='{"includeIndicatorCSS":false}'><script src="/static/htmx.js" defer></script>{% endblock %}
 {% block title %}{% if !errors.is_empty() %}Error: {% endif %}Scripts · Brigalow{% endblock %}
 {% block content %}
-<header class="page-header"><div class="page-heading"><h1>Scripts</h1><p>Each script is scanned, run in a sealed sandbox, and signed if the checks find nothing risky.</p></div></header>
+<header class="page-header"><div class="page-heading"><h1>Scripts</h1><p>Harmless scripts are signed straight away. Risky ones go to a reviewer. Dangerous ones are blocked.</p></div></header>
 {% if !errors.is_empty() %}<section class="panel" data-tone="bad" tabindex="-1" autofocus aria-labelledby="errors-heading"><div class="panel-header"><h2 id="errors-heading">{% if accepted == 0 %}No scripts were uploaded{% else if accepted == 1 %}1 script is being checked. These files weren’t accepted{% else %}{{ accepted }} scripts are being checked. These files weren’t accepted{% endif %}</h2></div><table class="table"><thead><tr><th scope="col">File</th><th scope="col">What to fix</th></tr></thead><tbody>{% for (name, message) in errors %}<tr><td data-label="File">{{ name }}</td><td data-label="What to fix">{{ message }}</td></tr>{% endfor %}</tbody></table></section>{% endif %}
 {% if can_upload %}
 <section class="panel" id="upload" aria-labelledby="upload-heading">
@@ -14,8 +14,9 @@
 </form>
 </section>
 {% endif %}
-<section id="recent" class="panel" aria-labelledby="recent-heading"{% if busy %} hx-get="/orgs/{{ shell.org }}/scripts" hx-trigger="every 10s" hx-select="#recent" hx-target="#recent" hx-swap="outerMorph" hx-status:4xx="swap:none" hx-status:5xx="swap:none"{% endif %}>
-<div class="panel-header"><h2 id="recent-heading">{% if rows.len() == 100 %}Latest 100 uploads{% else if all %}All uploads{% else %}Your uploads{% endif %}</h2>{% if busy %}<p>Some scripts are still being checked. <a href="/orgs/{{ shell.org }}/scripts">Refresh</a></p>{% endif %}</div>
-{% if rows.is_empty() %}<p class="empty">No scripts yet.{% if can_upload %} Choose one above to get started.{% endif %}</p>{% else %}{% include "_uploads.html" %}{% endif %}
+<section id="recent" class="panel" aria-labelledby="recent-heading"{% if busy %} hx-get="/orgs/{{ shell.org }}/scripts?show={{ show }}" hx-trigger="every 10s" hx-select="#recent" hx-target="#recent" hx-swap="outerMorph" hx-status:4xx="swap:none" hx-status:5xx="swap:none"{% endif %}>
+<div class="panel-header"><h2 id="recent-heading">{% if rows.len() == 100 %}Latest 100 uploads{% else if all %}All uploads{% else %}Your uploads{% endif %}</h2>{% if busy %}<p>Some scripts are still being checked. <a href="/orgs/{{ shell.org }}/scripts?show={{ show }}">Refresh</a></p>{% endif %}</div>
+<nav class="filters" aria-label="Show">{% for f in filters %}<a href="/orgs/{{ shell.org }}/scripts?show={{ f.name }}#recent"{% if f.current %} aria-current="true"{% endif %}>{{ f.label }} <span>{{ f.count }}</span></a>{% endfor %}</nav>
+{% if rows.is_empty() %}<p class="empty">{% if show == "all" %}No scripts yet.{% if can_upload %} Choose one above to get started.{% endif %}{% else %}Nothing here right now.{% endif %}</p>{% else %}{% include "_uploads.html" %}{% endif %}
 </section>
 {% endblock %}

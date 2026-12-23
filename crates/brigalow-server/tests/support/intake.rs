@@ -384,6 +384,73 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     );
     assert_eq!(settle(&f, &author, id).await["status"], "signed");
 
+    // AT-SCR-06: a rejection needs a reason, and everyone who sees the script sees why, who and when.
+    let id = id_from(
+        &upload(&f, &author, &[("reject.ps1", b"RISKY again")])
+            .await
+            .1,
+    );
+    assert_eq!(settle(&f, &author, id).await["status"], "awaiting_approval");
+    let decide = format!("/v1/orgs/{org}/requests/{id}/decisions");
+    for reason in [json!(null), json!(" \r\n\u{200b}"), json!("x".repeat(1001))] {
+        let body = json!({"decision":"deny","reason":reason});
+        assert_eq!(json_as(&f, &decide, &reviewer, body).await.0, 422);
+    }
+    let reject = |reason: &str| {
+        let form = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("csrf", &reviewer.1)
+            .append_pair("decision", "deny")
+            .append_pair("reason", reason)
+            .finish();
+        let request = Request::builder()
+            .method("POST")
+            .uri(format!("/orgs/{org}/requests/{id}/decisions"))
+            .header("origin", "https://brigalow.test")
+            .header("cookie", &reviewer.0)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(form))
+            .unwrap();
+        f.router.clone().oneshot(request)
+    };
+    let refused = reject("  ").await.unwrap();
+    assert_eq!(refused.status(), 422);
+    let refused = refused.into_body().collect().await.unwrap().to_bytes();
+    assert!(String::from_utf8_lossy(&refused).contains("Your reason is missing"));
+    assert_eq!(settle(&f, &author, id).await["status"], "awaiting_approval");
+    let done = reject("Name the <b>servers</b>.\r\nNot all of them.")
+        .await
+        .unwrap();
+    assert_eq!(done.status(), 303);
+    let status = settle(&f, &author, id).await;
+    assert_eq!(status["status"], "rejected");
+    let decision = &status["decisions"][0];
+    assert_eq!(
+        decision["reason"],
+        "Name the <b>servers</b>.\nNot all of them."
+    );
+    assert!(decision["at"].as_i64().unwrap() > auth::now() - 60);
+    let page = html(&author, format!("/orgs/{org}/scripts/{id}")).await;
+    for text in [
+        "rejected this script",
+        "servers",
+        "Not all of them.",
+        "<dt>Rejected by</dt><dd>script-revie",
+        "<dt>When</dt><dd><time datetime=",
+    ] {
+        assert!(page.contains(text), "{text}");
+    }
+    assert!(!page.contains("<b>servers"));
+    let list = html(&author, format!("/orgs/{org}/scripts?show=stopped")).await;
+    assert!(list.contains("reject.ps1") && list.contains("Not all of them."));
+    assert!(!list.contains("Hello World.ps1"));
+    // The first answer stands.
+    assert_eq!(
+        json_as(&f, &decide, &reviewer, json!({"decision":"approve"}))
+            .await
+            .0,
+        409
+    );
+
     // AT-SCR-05: malware, scanner failure and replayed reports never produce a signature.
     for (name, body, expected) in [
         ("virus.ps1", "VIRUS", "blocked"),
@@ -473,7 +540,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     let overview = fetch(&f, &reviewer, &format!("/orgs/{org}")).await;
     assert_eq!(overview.0, 200);
     let overview = String::from_utf8(overview.2).unwrap();
-    assert!(overview.contains("Recent uploads") && overview.contains("risky.ps1"));
+    assert!(overview.contains("Recent uploads") && overview.contains("reject.ps1"));
     let request_page = fetch(&f, &reviewer, &format!("/orgs/{org}/requests/{signed_id}")).await;
     let request_page = String::from_utf8(request_page.2).unwrap();
     assert!(request_page.contains("Open the script and findings"));

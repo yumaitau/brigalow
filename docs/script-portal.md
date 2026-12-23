@@ -15,7 +15,7 @@ People upload a script in the browser. Brigalow scans it for malware, reviews th
 | Result | What happens |
 | --- | --- |
 | Clean or low | Signed automatically |
-| Medium | Waits for an approver who isn't the author |
+| Medium | Waits for an approver who isn't the author. They must give a reason to reject it |
 | High, or malware found | Blocked. Nobody can override it |
 | Any check fails or times out | Not signed |
 

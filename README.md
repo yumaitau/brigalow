@@ -47,14 +47,19 @@ In the wrong account? Choose **Sign out**, then **Use a different account**.
 | **Signed** | The checks found nothing risky, or a reviewer approved it | Download the signed copy |
 | **Needs review** | It changes something, or does something we can't be sure about | Nothing. A reviewer will decide |
 | **Blocked** | It does something Brigalow won't sign | Fix the lines marked "Stops signing" and upload it again |
-| **Denied** | A reviewer said no | Talk to them before you upload it again |
+| **Rejected** | A reviewer said no | Read their reason, make the change and upload it again |
+| **Not reviewed** | Nobody decided in time | Upload it again and let a reviewer know |
 | **Couldn't finish** | A check failed or ran out of time | Upload it again. Tell your administrator if it keeps happening |
 
 **5. Download the signed copy.** Use this file, not your original. Changing even one character breaks the signature, so if you need to edit the script, edit your original and upload it again.
 
 ![A signed script, with a Download signed script button](docs/images/signed.png)
 
-A blocked script tells you which line is the problem:
+**Not signed?** Open the script. The page says why, who decided, when, and what to do next. This one was rejected by a reviewer:
+
+![A rejected script. It shows the reviewer's reason in full, their name, the date and time, and what to do next](docs/images/rejected.png)
+
+This one was blocked by the automatic checks, which nobody can override. It tells you which line is the problem:
 
 ![A blocked script. The first finding says it downloads code and runs it, on line 2, and that this stops signing](docs/images/blocked.png)
 
@@ -80,15 +85,21 @@ The second list shows requests you can't approve, why, and who can.
 
 **2. Read the evidence, top to bottom.** Check who uploaded it, what the checks found, and the full source. Select a line number to jump to that line.
 
-![A script waiting for review: the uploader's name, one finding on line 3, the full source, then Approve and Deny buttons](docs/images/review.png)
+![A script waiting for review: the uploader's name, one finding on line 3, the full source, then Approve and Reject buttons](docs/images/review.png)
 
-**3. Decide.** **Approve this script** and **Deny this script** stay at the bottom of the screen while you read. Before you choose, ask yourself:
+**3. Decide.** **Approve this script** and **Reject this script** stay at the bottom of the screen while you read. Before you choose, ask yourself:
 
 - Do I understand what every line does?
 - Is this person the right one to be asking for it?
 - Would I be comfortable running it on every computer that trusts our certificate?
 
-If any answer is no, choose **Deny this script** and talk to the person. Approving lets this exact file be signed, and the audit log records that you approved it.
+If any answer is no, choose **Reject this script** and say why. A reason is required: say what's wrong and what would fix it. The person who uploaded it sees your reason, your name and the time.
+
+![The box that asks why you're rejecting a script](docs/images/reject.png)
+
+Approving lets this exact file be signed. The audit log records every decision, with its reason.
+
+**Looking for a past decision?** Open **Scripts** and choose **Signed** or **Not signed**. Each row says who decided and why.
 
 **No Approve button?** You can't approve your own script, even if you're an approver. The page tells you who can. Nobody can approve a blocked script. If nobody decides in time, the request closes and the author can upload it again.
 

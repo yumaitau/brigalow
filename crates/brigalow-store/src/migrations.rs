@@ -91,6 +91,13 @@ pub static MIGRATOR: LazyLock<Migrator> = LazyLock::new(|| {
             include_str!("../migrations/0012_people.sql").into_sql_str(),
             false,
         ),
+        Migration::new(
+            13,
+            "decisions".into(),
+            MigrationType::Simple,
+            include_str!("../migrations/0013_decisions.sql").into_sql_str(),
+            false,
+        ),
     ])
 });
 

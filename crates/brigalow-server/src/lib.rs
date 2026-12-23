@@ -5,6 +5,7 @@ pub mod gates;
 pub mod intake;
 pub mod keys;
 pub mod notifications;
+mod outcome;
 mod people;
 pub mod rate_limit;
 pub mod scanner;
@@ -106,6 +107,7 @@ pub fn application(state: AppState) -> Router {
         .route("/orgs/{org}/signed-out", get(web::signed_out))
         .route("/static/htmx.js", get(approvals::htmx))
         .route("/static/complete.js", get(approvals::complete_js))
+        .route("/static/times.js", get(approvals::times_js))
         .route("/static/favicon.svg", get(approvals::favicon))
         .route("/static/ui-sdk.css", get(approvals::ui_css))
         .route("/static/app.css", get(approvals::app_css))

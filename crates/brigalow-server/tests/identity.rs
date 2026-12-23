@@ -2196,7 +2196,7 @@ async fn at_apr_01_03_and_rel_01_02_individual_decisions_and_atomic_caps() {
         )
         .await;
         assert_eq!(page.0, 200);
-        assert!(!page.2.contains("Approve this request"));
+        assert!(!page.2.contains("Approve this file"));
         assert!(!page.2.contains("<script>fixture"));
     }
     let page = request(
@@ -2209,7 +2209,7 @@ async fn at_apr_01_03_and_rel_01_02_individual_decisions_and_atomic_caps() {
         Value::Null,
     )
     .await;
-    assert!(page.2.contains("Approve this request"));
+    assert!(page.2.contains("Approve this file"));
     assert!(page.2.contains("Verified identity claims"));
     assert!(page.2.contains("SHA-256 digest"));
     assert!(page.2.contains("Lab"));
@@ -2256,7 +2256,19 @@ async fn at_apr_01_03_and_rel_01_02_individual_decisions_and_atomic_caps() {
             .0,
         200
     );
-    let result = json_as(&f, &deny_path, &bob, json!({"decision":"deny"})).await;
+    assert_eq!(
+        json_as(&f, &deny_path, &bob, json!({"decision":"deny"}))
+            .await
+            .0,
+        422
+    );
+    let result = json_as(
+        &f,
+        &deny_path,
+        &bob,
+        json!({"decision":"deny","reason":"Wrong build"}),
+    )
+    .await;
     assert_eq!(result.0, 200);
     let denied: SignRequest = serde_json::from_str(&result.2).unwrap();
     assert_eq!(denied.state, RequestState::Rejected);
@@ -2553,9 +2565,9 @@ async fn at_apr_01_03_and_rel_01_02_individual_decisions_and_atomic_caps() {
     assert!(events.iter().any(|e| e.action == "notification.delivered"));
     assert!(events.iter().any(|e| e.action == "notification.failed"));
     assert!(events.iter().any(|e| e.action == "request.expired"));
-    assert!(events
-        .iter()
-        .any(|e| e.action == "approval.decided" && e.details["decision"] == "deny"));
+    assert!(events.iter().any(|e| e.action == "approval.decided"
+        && e.details["decision"] == "deny"
+        && e.details["reason"] == "Wrong build"));
     // The session and its issued bearer credential have different actors but one owner.
     let issuer = role_session(&f, "alice", vec![Role::OrgAdmin, Role::Approver]).await;
     let issued = json_as(
@@ -2591,7 +2603,14 @@ async fn at_apr_01_03_and_rel_01_02_individual_decisions_and_atomic_caps() {
         403
     );
     assert_eq!(
-        json_as(&f, &path, &bob, json!({"decision":"deny"})).await.0,
+        json_as(
+            &f,
+            &path,
+            &bob,
+            json!({"decision":"deny","reason":"Not this one"})
+        )
+        .await
+        .0,
         200
     );
     // Retain a real API-created pending request for the subsequent disposable restore drill.

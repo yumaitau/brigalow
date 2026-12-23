@@ -92,6 +92,7 @@
   --ember: oklch(0.5 0.14 45);
   --glow: oklch(0.34 0.08 35);
   --rim: oklch(0.75 0.12 238);
+  --shade: oklch(0.175 0.022 267 / 0.6);
 }
 
 *,
@@ -442,6 +443,7 @@ code {
 
 .panel-header + :is(.panel-body, .details, .table, .empty, .source),
 .details + .source,
+.filters + :is(.table, .empty),
 .table + .panel-body {
   border-top: 1px solid var(--ui-border);
 }
@@ -514,6 +516,135 @@ code {
 
 .decide p {
   color: var(--ui-muted-foreground);
+}
+
+/* Asks for a reason. No display here: the browser hides it until it's opened. */
+.dialog {
+  width: min(34rem, calc(100vw - 2rem));
+  padding: var(--space-5);
+  border: 1px solid var(--ui-input);
+  border-radius: var(--radius-panel);
+  background: var(--ui-background);
+  color: var(--ui-foreground);
+  box-shadow: var(--ui-shadow);
+}
+
+.dialog::backdrop {
+  background: var(--shade);
+}
+
+/* Where a script is up to */
+.steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+
+.steps li {
+  display: grid;
+  align-content: start;
+  gap: var(--space-1);
+  padding-block-start: var(--space-3);
+  border-top: 2px solid var(--ui-border);
+  color: var(--ui-muted-foreground);
+}
+
+.steps strong {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.steps [data-mark="done"] {
+  border-color: var(--ok);
+}
+
+.steps [data-mark="now"] {
+  border-color: var(--brand);
+}
+
+.steps [data-mark="stopped"] {
+  border-color: var(--bad);
+}
+
+.steps :is([data-mark="done"], [data-mark="now"], [data-mark="stopped"]) strong {
+  color: var(--ui-foreground);
+}
+
+.steps [data-mark="done"] .icon {
+  color: var(--ok);
+}
+
+.steps [data-mark="stopped"] .icon {
+  color: var(--bad);
+}
+
+time {
+  white-space: nowrap;
+}
+
+/* A few words on a status, with when it happened underneath */
+.note {
+  display: grid;
+}
+
+small {
+  color: var(--ui-muted-foreground);
+  font-size: var(--text-label);
+}
+
+/* Someone's own words, with their line breaks */
+.quote {
+  margin: 0;
+  white-space: pre-line;
+}
+
+.quote::before {
+  content: "\201c";
+}
+
+.quote::after {
+  content: "\201d";
+}
+
+.plain {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Which rows a list shows */
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  padding: 0 var(--space-5) var(--space-4);
+}
+
+.filters a {
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  color: var(--ui-foreground);
+  text-decoration: none;
+}
+
+.filters a:hover {
+  border-color: var(--ui-input);
+}
+
+.filters a[aria-current] {
+  border-color: var(--ui-foreground);
+  background: var(--ui-foreground);
+  color: var(--ui-background);
+}
+
+.filters span {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Summary */
@@ -622,6 +753,14 @@ a.tile:hover {
 
 .table[data-even] :is(th, td):first-child {
   width: 30%;
+}
+
+.table[data-notes] :is(th, td):first-child {
+  width: 24%;
+}
+
+.table[data-notes] td:nth-child(3) {
+  width: 34%;
 }
 
 /* A button in a row must not make the row taller than its neighbours. */
@@ -856,8 +995,13 @@ body:has(.gate) {
     min-height: 3em;
   }
 
-  .details {
+  .details,
+  .steps {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .filters a {
+    padding-block: var(--space-3);
   }
 
   .details dt {
@@ -895,7 +1039,9 @@ body:has(.gate) {
   .table td,
   .table :is(th, td):first-child,
   .table[data-wide] :is(th, td):first-child,
-  .table[data-even] :is(th, td):first-child {
+  .table[data-even] :is(th, td):first-child,
+  .table[data-notes] :is(th, td):first-child,
+  .table[data-notes] td:nth-child(3) {
     display: grid;
     grid-template-columns: 7rem minmax(0, 1fr);
     align-items: baseline;

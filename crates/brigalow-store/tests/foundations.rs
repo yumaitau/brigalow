@@ -119,6 +119,7 @@ async fn at_ten_01_store_isolation_and_atomic_audit() {
         "signing_keys",
         "policies",
         "sign_requests",
+        "approval_decisions",
         "audit_entries",
     ] {
         let count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
@@ -228,6 +229,86 @@ async fn at_ten_01_store_isolation_and_atomic_audit() {
         .await
         .is_err());
     // AT-AUD-01: persist and export a full chain through the real tenant store.
+    // Decisions can be added but never rewritten or removed, and a new denial needs a reason.
+    let decide = "INSERT INTO brigalow.approval_decisions (org_id,request_id,actor,decision,reason) VALUES ($1,$2,$3,'deny',$4)";
+    let request = fixture[0][3];
+    for (actor, reason, allowed) in [("sam", Some("Wrong build"), true), ("alex", None, false)] {
+        let mut tx = app.begin().await.unwrap();
+        sqlx::query("SELECT set_config('brigalow.org_id',$1,true)")
+            .bind(a.to_string())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let added = sqlx::query(decide)
+            .bind(a)
+            .bind(request)
+            .bind(actor)
+            .bind(reason)
+            .execute(&mut *tx)
+            .await;
+        assert_eq!(added.is_ok(), allowed, "{actor}");
+        if allowed {
+            tx.commit().await.unwrap();
+        }
+    }
+    for change in [
+        "UPDATE brigalow.approval_decisions SET reason='Fine'",
+        "DELETE FROM brigalow.approval_decisions",
+    ] {
+        assert!(sqlx::query(change).execute(&app).await.is_err(), "{change}");
+    }
+    // Upgrading fills in who decided earlier requests, and when, from the audit log.
+    let mut tx = admin.begin().await.unwrap();
+    for (seq, at, action, details) in [
+        (
+            9001_i64,
+            1_798_000_500_000_i64,
+            "approval.decided",
+            serde_json::json!({"decision":"deny"}),
+        ),
+        (
+            9002,
+            1_798_000_501_000,
+            "request.rejected",
+            serde_json::json!({}),
+        ),
+    ] {
+        sqlx::query("INSERT INTO brigalow.audit_entries (org_id,seq,entry) VALUES ($1,$2,$3)")
+            .bind(a)
+            .bind(seq)
+            .bind(serde_json::json!({"org_id":a,"seq":seq,"at":at,"actor":"jo","action":action,"subject":request.to_string(),"details":details}))
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+    }
+    let migration = include_str!("../migrations/0013_decisions.sql");
+    let fill = migration
+        .split_once("-- The audit log already knows")
+        .and_then(|(_, rest)| rest.split_once("\n"))
+        .and_then(|(_, rest)| rest.split_once("-- From now on"))
+        .unwrap()
+        .0;
+    let before = "ALTER TABLE brigalow.approval_decisions DROP CONSTRAINT denial_has_reason;
+         UPDATE brigalow.sign_requests SET state='rejected' WHERE state='placeholder'";
+    for statement in before.split(';').chain(fill.split(';')) {
+        if !statement.trim().is_empty() {
+            sqlx::query(sqlx::AssertSqlSafe(statement.to_string()))
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+        }
+    }
+    let filled: (String, Option<String>, i64, i64) = sqlx::query_as(
+        "SELECT d.decision, d.reason, extract(epoch FROM d.decided_at)::bigint, extract(epoch FROM r.closed_at)::bigint
+         FROM brigalow.approval_decisions d JOIN brigalow.sign_requests r ON r.org_id=d.org_id AND r.id=d.request_id
+         WHERE d.org_id=$1 AND d.actor='jo'",
+    )
+    .bind(a)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(filled, ("deny".into(), None, 1_798_000_500, 1_798_000_501));
+    tx.rollback().await.unwrap();
     let audit_org = Uuid::new_v4();
     sqlx::query("INSERT INTO brigalow.organisations VALUES ($1,'audit-export')")
         .bind(audit_org)
