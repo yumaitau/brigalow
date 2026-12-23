@@ -570,7 +570,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
         &author,
         &[
             ("ok.ps1", clean),
-            ("bad.exe", b"MZ"),
+            ("notes.txt", b"hello"),
             ("latin.ps1", b"\xe9"),
         ],
     )

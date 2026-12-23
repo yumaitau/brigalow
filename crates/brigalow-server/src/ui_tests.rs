@@ -1018,7 +1018,7 @@ fn pages() -> Vec<(&'static str, String)> {
                     errors: vec![
                         (
                             "report.exe".into(),
-                            "Only PowerShell files can be signed: .ps1, .psm1 or .psd1.".into(),
+                            "Only PowerShell files (.ps1, .psm1 or .psd1) can be signed.".into(),
                         ),
                         (
                             "legacy.ps1".into(),
