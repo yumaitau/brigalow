@@ -24,6 +24,9 @@ IDLE_SECONDS = 900
 SAMPLE_UID = 20001
 TOKEN = os.environ.pop("SANDBOX_TOKEN", "")
 HOME = "/home/sample"
+# Office files with macros. Linux has no Office to open them, so they're only scanned for malware here:
+# Brigalow reads the macros itself and a person always decides.
+MACROS = (".docm", ".dotm", ".xlsm", ".xltm", ".xlam", ".pptm", ".potm", ".ppam")
 MAX_BYTES = 20 * 1_048_576  # Brigalow enforces the same limit.
 # Files PowerShell and .NET create for themselves on every start.
 NOISE = re.compile(
@@ -142,7 +145,7 @@ def scan(request):
         raise ValueError("version")
     content = base64.b64decode(request["content"], validate=True)
     suffix = os.path.splitext(request["name"])[1].lower()
-    if suffix not in (".ps1", ".psm1", ".psd1") or not 0 < len(content) <= MAX_BYTES:
+    if suffix not in (".ps1", ".psm1", ".psd1", *MACROS) or not 0 < len(content) <= MAX_BYTES:
         raise ValueError("input")
     os.makedirs("/evidence", mode=0o700, exist_ok=True)
     path = "/evidence/sample" + suffix
@@ -150,6 +153,10 @@ def scan(request):
         f.write(content)
     report = {"version": 1, "nonce": request["nonce"], "sha256": hashlib.sha256(content).hexdigest(),
               "antivirus": antivirus(path)}
+    if suffix in MACROS:
+        report["findings"] = []
+        report["detonation"] = {"completed": False, "timed_out": False, "exit_code": None, "events": [], "not_exercised": []}
+        return report
     report["findings"], unknown = static(path)
     if report["antivirus"]["infected"] or any(f["severity"] == "high" for f in report["findings"]):
         # Already blocked. Running it would add risk and no new answer.

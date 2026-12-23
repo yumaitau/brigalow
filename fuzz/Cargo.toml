@@ -10,7 +10,7 @@ members = ["."]
 [dependencies]
 libfuzzer-sys = "0.4"
 brigalow-core = { path = "../crates/brigalow-core" }
-brigalow-crypto = { path = "../crates/brigalow-crypto" }
+brigalow-crypto = { path = "../crates/brigalow-crypto", features = ["samples"] }
 serde_json = "1.0.157"
 der = "0.7"
 cms = "0.2.3"
@@ -30,6 +30,12 @@ bench = false
 [[bin]]
 name = "audit"
 path = "fuzz_targets/audit.rs"
+test = false
+doc = false
+bench = false
+[[bin]]
+name = "office"
+path = "fuzz_targets/office.rs"
 test = false
 doc = false
 bench = false

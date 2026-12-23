@@ -3,11 +3,13 @@
 import argparse
 import base64
 import concurrent.futures
+import io
 import json
 import pathlib
 import secrets
 import subprocess
 import uuid
+import zipfile
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--context", required=True)
@@ -19,6 +21,17 @@ r=urllib.request.Request('http://127.0.0.1:8088/scan',data=sys.stdin.buffer.read
 print(urllib.request.urlopen(r,timeout=230).read().decode())"""
 # Assembled at run time: endpoint protection on developer machines quarantines the literal string.
 EICAR = "X5O!P%@AP[4\\PZX54(P^)7CC)7}$" + "EICAR-STANDARD-" + "ANTIVIRUS-TEST-FILE!$H+H*"
+
+
+def workbook(text):
+    """An Office file is a zip. Only the malware scan looks inside one here."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        z.writestr("xl/vbaProject.bin", text)
+    return out.getvalue()
+
+
 SAMPLES = {
     "clean": 'Write-Output "Hello $(1 + 1)"\n',
     "behaviour": '$c = New-Object System.Net.Sockets.TcpClient\ntry { $c.Connect("203.0.113.9", 4444) } catch {}\nSet-Content /tmp/dropped.txt x\n& /bin/uname -a\nRemove-Item /tmp/dropped.txt\n',
@@ -30,6 +43,8 @@ SAMPLES = {
     # Close to the 20 MB limit: one long embedded file, and a great many short lines.
     "payload": "$data = '" + "QUJD" * 4_700_000 + "'\nWrite-Output $data.Length\n",
     "lines": "$n = 0\nif ($n) {\n" + "Write-Output 'line of a very long script'\n" * 440_000 + "}\n",
+    "macros.xlsm": workbook("nothing harmful"),
+    "infected.docm": workbook(EICAR),
 }
 
 
@@ -41,7 +56,8 @@ def scan(name):
     token, container = secrets.token_hex(24), "brigalow-sandbox-test-" + secrets.token_hex(6)
     docker("run", "-d", "--name", container, "--network", "none", "--memory", "3g", "-e", "SANDBOX_TOKEN=" + token, "-e", "SANDBOX_RUN_SECONDS=8", tag)
     try:
-        body = {"version": 1, "nonce": str(uuid.uuid4()), "name": name + ".ps1", "content": base64.b64encode(SAMPLES[name].encode()).decode()}
+        content = SAMPLES[name] if isinstance(SAMPLES[name], bytes) else SAMPLES[name].encode()
+        body = {"version": 1, "nonce": str(uuid.uuid4()), "name": name if "." in name else name + ".ps1", "content": base64.b64encode(content).decode()}
         docker("exec", container, "python3", "-c", "import time,socket\nfor _ in range(100):\n try: socket.create_connection(('127.0.0.1',8088),1); break\n except OSError: time.sleep(.1)")
         report = json.loads(docker("exec", "-i", container, "python3", "-I", "-c", CLIENT, token, input=json.dumps(body).encode()))
         assert report["nonce"] == body["nonce"] and report["antivirus"]["completed"], name
@@ -70,6 +86,9 @@ try:
     # Reading 440,000 commands takes longer than this test lets a sample run. That's reported, not hidden.
     assert run["payload"]["completed"] and not reports["payload"]["findings"], reports["payload"]["findings"][:2]
     assert not reports["lines"]["findings"] and (run["lines"]["completed"] or run["lines"]["timed_out"]), run["lines"]
+    # Macros are never run, and the sandbox never says they were.
+    assert not reports["macros.xlsm"]["antivirus"]["infected"] and not run["macros.xlsm"]["completed"] and not run["macros.xlsm"]["events"], reports["macros.xlsm"]
+    assert reports["infected.docm"]["antivirus"]["infected"], "malware inside an Office file was missed"
     print("AT-SCR-06: sandbox evidence, timeout, isolation and malware detection verified")
 finally:
     docker("rmi", "-f", tag)
