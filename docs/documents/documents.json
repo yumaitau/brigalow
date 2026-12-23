@@ -1,0 +1,60 @@
+{
+  "common": {
+    "version": "1.0", "date": "23 December 2026", "iso": "2026-12-23", "describes": "Brigalow 0.0.1, as at 23 December 2026",
+    "history": [["1.0", "23 December 2026", "First edition"]]
+  },
+  "documents": {
+    "signing": {
+      "file": "How-Script-Signing-Works", "title": "How Script Signing Works", "kicker": "Plain-language guide", "part": "Part",
+      "subtitle": "What a signature is, how Brigalow makes one, what Windows does with it, and how to explain it to other people.",
+      "audience": "Anyone who needs to understand or explain it",
+      "about": "Read this first if signing is new to you, or if you have to explain it to someone else. You don't need a technical background for parts 1 to 3. Part 8 checks a real signed script step by step, and part 9 has words you can use in a meeting."
+    },
+    "design": {
+      "file": "Solution-Design", "title": "Solution Design", "kicker": "Design document", "part": "Section",
+      "subtitle": "How Brigalow is built, what it depends on, and why it was designed this way.",
+      "audience": "Architects, security teams and assessors",
+      "about": "This describes the script portal running in Azure. Brigalow can also run on your own servers with a hardware security module (HSM), and can sign other kinds of files. Section 6 covers those options briefly.",
+      "sign_off": ["Solution architect", "Cyber security adviser", "Azure platform owner", "System owner"]
+    },
+    "user-guide": {
+      "file": "User-Guide", "title": "User Guide", "kicker": "Guides for script authors and reviewers", "part": "Guide",
+      "subtitle": "Step by step: get a script signed, fix one that wasn't, review someone else's, and run a signed script.",
+      "audience": "Script authors, reviewers and people who run scripts",
+      "about": "Each guide stands alone, so go straight to the one you need. The pictures use made-up people and scripts. The same guides, in a shorter form, are in Brigalow under **Help**."
+    },
+    "admin-guide": {
+      "file": "Administrator-Guide", "title": "Administrator Guide", "kicker": "Guides for administrators and auditors", "part": "Guide",
+      "subtitle": "Manage people, signing policies and keys, read the audit log, connect your SIEM, and roll signing out to Windows.",
+      "audience": "Administrators, auditors and key custodians",
+      "about": "This explains how each part works and how to use it. For step-by-step checklists with sign-off, use the *Standard Operating Procedures*. To install Brigalow, use the *Azure Deployment Guide*."
+    },
+    "procedures": {
+      "file": "Standard-Operating-Procedures", "title": "Standard Operating Procedures", "kicker": "Procedures for running Brigalow", "part": "SOP",
+      "subtitle": "Numbered procedures for access, keys, monitoring, upgrades and incidents.",
+      "audience": "Administrators, key custodians and operators",
+      "about": "Each procedure says who does it, when, how to check it worked and what to keep as a record. Change the names, contacts and timing to suit your organisation before you adopt them.\n\nWhere we haven't rehearsed a procedure on Azure, it says so. Rehearse those on your test site first.",
+      "sign_off": ["System owner", "Cyber security adviser", "Operations manager"], "toc": 1
+    },
+    "azure": {
+      "file": "Azure-Deployment-Guide", "title": "Azure Deployment Guide", "kicker": "Deployment guide", "part": "Section",
+      "subtitle": "Plan, install, check and upgrade Brigalow in an Australian Azure region, for testing and for production.",
+      "audience": "Azure platform and identity teams",
+      "about": "Sections 1 to 3 help you plan. Sections 4 to 10 install a working site. Section 11 lists what to change before you use it for real work, and section 12 covers coming back to it later.\n\nWe've installed and used the test design in Azure Australia East. The production design in section 11 is our recommendation. We haven't built it, and the templates don't create all of it yet.",
+      "sign_off": ["Azure platform owner", "Identity team", "Cyber security adviser"]
+    },
+    "security": {
+      "file": "Security", "title": "Security", "kicker": "Security document", "part": "Section",
+      "subtitle": "What Brigalow protects, what could go wrong, how it's controlled, and what's left for you to manage.",
+      "audience": "Security teams, assessors and risk owners",
+      "about": "Brigalow has been tested end to end on Azure and Windows, and has had automated tests and an AI-assisted source review. Section 9 says what they covered. It isn't certified under any scheme, and no outside security company has tested it. Get an independent review of your own set-up before you use it for real work.",
+      "sign_off": ["System owner", "Cyber security adviser", "Risk owner"]
+    },
+    "demo": {
+      "file": "Demo-Playbook", "title": "Demo Playbook", "kicker": "Showing Brigalow to other people", "part": "Section",
+      "subtitle": "A 15-minute demonstration, what to say at each step, and answers to the questions people ask.",
+      "audience": "Anyone presenting Brigalow",
+      "about": "Everything in this script works on the test site today. Practise once from start to finish before you present, because the checks take a minute or two."
+    }
+  }
+}

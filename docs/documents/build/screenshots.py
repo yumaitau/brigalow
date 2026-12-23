@@ -1,0 +1,78 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["pillow"]
+# ///
+"""Photographs Brigalow's own pages, using the sample people and scripts from its tests.
+
+BRIGALOW_UI_DIR=/tmp/pages cargo test -p brigalow-server --lib
+uv run docs/documents/build/screenshots.py /tmp/pages
+"""
+import concurrent.futures
+import http.server
+import pathlib
+import subprocess
+import sys
+import tempfile
+import threading
+
+from PIL import Image
+
+REPO = pathlib.Path(__file__).resolve().parents[3]
+STATIC = REPO / "crates/brigalow-server/static"
+CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+OUT = pathlib.Path(__file__).resolve().parents[1] / "images"
+# Narrow enough that the words are still readable on a printed page.
+WIDTH = 960
+# name: (page, height to show)
+SHOTS = {
+    "overview": ("overview", 760), "overview-author": ("overview-developer", 700), "scripts": ("scripts", 800), "scripts-errors": ("scripts-errors", 560), "checking": ("script-checking", 560),
+    "signed": ("script-signed", 640), "review": ("script-review", 860), "own": ("script-own", 600), "rejected": ("script-rejected", 600), "blocked": ("script-blocked", 760), 
+    "failed": ("script-failed", 560), "approvals": ("approvals", 660), "users": ("users", 760), "user": ("user", 1080), "user-blocked": ("user-blocked", 640), "user-yourself": ("user-yourself", 560),
+    "audit-log": ("audit-log", 820), "siem": ("siem", 820), 
+}
+PAGES = pathlib.Path(sys.argv[1])
+
+
+class Server(http.server.ThreadingHTTPServer):
+    request_queue_size = 128
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        name = pathlib.PurePosixPath(path).name
+        files = {"/static/ui-sdk.css": next(STATIC.glob("vendor/ui-sdk-core-*.css"))}
+        file = files.get(path) or (STATIC / "vendor/fonts" / name if "/fonts/" in path else STATIC / name if path.startswith("/static/") else PAGES / f"{name}.html")
+        kind = {".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".woff2": "font/woff2"}.get(file.suffix, "text/html; charset=utf-8")
+        if not file.is_file():
+            return self.send_error(404)
+        self.send_response(200)
+        self.send_header("content-type", kind)
+        self.end_headers()
+        self.wfile.write(file.read_bytes())
+
+    def log_message(self, *_):
+        pass
+
+
+def shoot(item):
+    name, (page, height) = item
+    with tempfile.TemporaryDirectory() as profile:
+        raw = pathlib.Path(profile) / "shot.png"
+        subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=1.75", f"--user-data-dir={profile}/p", f"--window-size={WIDTH},{height}",
+                        "--virtual-time-budget=3000", "--blink-settings=preferredColorScheme=1", f"--screenshot={raw}", f"http://127.0.0.1:{port}/{page}"], check=True, capture_output=True)
+        image = Image.open(raw).convert("RGB")
+        # Cut the empty space under short pages: rows where everything right of the menu is one colour.
+        content = image.crop((int(image.width * 0.25), 0, image.width, image.height))
+        bottom = image.height
+        while bottom > 600 and len(content.crop((0, bottom - 12, content.width, bottom)).getcolors(64) or [0] * 9) <= 2:
+            bottom -= 12
+        image.crop((0, 0, image.width, min(image.height, bottom + 36))).quantize(128, dither=Image.Dither.NONE).save(OUT / f"{name}.png", optimize=True)
+    return name
+
+
+server = Server(("127.0.0.1", 0), Handler)
+port = server.server_port
+threading.Thread(target=server.serve_forever, daemon=True).start()
+with concurrent.futures.ThreadPoolExecutor(5) as pool:
+    print(*pool.map(shoot, SHOTS.items()))

@@ -1,0 +1,561 @@
+# Give someone access
+
+::: card
+| Procedure | |
+|---|---|
+| Purpose | Let a new person use Brigalow with the least access they need |
+| Who | Administrator |
+| When | A manager asks, with a ticket |
+| Time | 5 minutes |
+:::
+
+**Before you start.** Check the request says which role they need and who approved it. If they need **Approver** or **Administrator**, check that your security team agrees.
+
+**If you manage access with groups**
+
+1. In Microsoft Entra ID, add the person to the matching group.
+2. Ask them to open Brigalow and sign in.
+
+**If you manage access in Brigalow**
+
+1. Ask the person to open Brigalow and sign in once. They'll see **You don't have access yet**.
+2. Open **Users** and find them under **Waiting for access**.
+3. Check that the sign-in name is the right person, not just the display name. Two people can share a name.
+4. Choose **Give access** and tick the roles in the request.
+5. For a submitter, untick any type of file they shouldn't upload.
+6. Choose **Save access** and ask them to sign in again.
+
+**Check it worked.** Their page on **Users** shows the right roles, and they can open what they need.
+
+**Record.** The ticket number. Brigalow records who gave the access and when.
+
+# Change or remove a role
+
+::: card
+| Procedure | |
+|---|---|
+| Purpose | Keep people's access matched to their job |
+| Who | Administrator, plus whoever manages Entra ID groups |
+| When | Someone changes job, or a review finds access they don't need |
+| Time | 5 minutes |
+:::
+
+1. Open **Users** and choose their name.
+2. For a role with a **tick box**, tick or untick it and choose **Save access**.
+3. For a role with a **padlock**, choose the link to its group, change the members there, then come back and choose **Only sign them out**.
+4. Ask them to sign in again.
+5. Open their page once more. If a role you took out of a group now has a tick box, it was given in Brigalow as well. Untick it and save.
+
+**Check it worked.** Their page shows only the roles they should have.
+
+**Record.** The ticket number.
+
+::: note
+You can't change your own access. Ask another administrator.
+:::
+
+# Block someone who has left
+
+::: card
+| Procedure | |
+|---|---|
+| Purpose | Stop someone using Brigalow straight away |
+| Who | Administrator |
+| When | On the day someone leaves, or as soon as an account may be compromised |
+| Time | 2 minutes |
+:::
+
+1. Open **Users** and choose their name.
+2. Under **Remove or pause access**, choose the red **Block** button with their name on it.
+3. Remove them from the Brigalow groups in Entra ID.
+4. Open **Approvals**. If anything was waiting only for them, ask another approver to look, or ask the author to upload it again.
+
+**Check it worked.** Their page says they're blocked. They're signed out at once, and API tokens they made have stopped working.
+
+**If their account was compromised,** also:
+
+1. Open **Audit log**, search for their name, and set **From** to the last time you're sure it was really them.
+2. List every script they uploaded or approved. Treat each approval as suspect and follow SOP 4.
+
+**Record.** The ticket or incident number, and the list of scripts if you made one.
+
+# Deal with a script that shouldn't have been signed
+
+::: card
+| Procedure | |
+|---|---|
+| Purpose | Limit the harm from a signed script that turns out to be wrong or malicious |
+| Who | Administrator and the security team |
+| When | Straight away |
+| Time | Depends on how far it has spread |
+:::
+
+A signed script keeps working wherever it is, even if you block its author. You have to stop it on the computers.
+
+1. Open the script's page. Note its name, who uploaded it, who approved it and when.
+2. In **Audit log**, search for the script's name to see who downloaded it. Open one of those entries with **Entry** and its number, and note `signed_sha256`. That's the fingerprint of the file on people's computers. The one on the script's page belongs to the unsigned original.
+3. Tell your security team. Ask them to look for that fingerprint on computers.
+4. Choose how to stop it:
+
+   | Option | Stops | Side effects |
+   |---|---|---|
+   | Delete the file where it was shared | Honest use | Copies elsewhere still run |
+   | Add a deny rule for that file to App Control | That exact file, everywhere App Control is on | None for other scripts |
+   | Stop trusting the signing certificate (SOP 9) | Everything signed with that key | Every other script stops too |
+
+5. Work out how it got through. If a reviewer missed it, talk about what to look for. If the checks missed it, report it to the Brigalow project without including anything sensitive.
+
+**Check it worked.** The script no longer runs on a test computer that has the change.
+
+**Record.** An incident report with the script's `signed_sha256`, the people involved, the computers affected, and what was done.
+
+# Review who has access
+
+::: card
+| Procedure | |
+|---|---|
+| Purpose | Find access people no longer need |
+| Who | Administrator, with the system owner |
+| When | Every three months |
+| Time | 30 minutes |
+:::
+
+1. Open **Users**. Make a list of everyone and their roles.
+2. In Entra ID, open the key custodians' group and list its members. Custodians don't all appear on the **Users** page until they sign in.
+3. With the system owner, go through the list and ask:
+   - Do they still work here, in the same job?
+   - Have they used it in the last three months? Their page shows when they last signed in.
+   - Is anyone both an administrator and a key custodian? Split them up.
+   - Are there still at least two administrators and two approvers?
+4. Change or block people with SOPs 2 and 3.
+5. Look for API tokens nobody needs. In **Audit log**, choose **Sign-ins and access** and look for **created an API token**. They last up to 30 days. To turn one off, see the *Administrator Guide*, guide 8.
+
+**Check it worked.** The list matches what the system owner agreed to.
+
+**Record.** The dated list, who reviewed it, and what changed.
+
+# Let a new network reach the site
+
+::: card
+| Procedure | |
+|---|---|
+| Purpose | Allow a new office or VPN to open Brigalow |
+| Who | Azure operator |
+| When | A network change is approved |
+| Time | 15 minutes, and a short interruption |
+:::
+
+**Before you start.** Get the exact public range from your network team, such as `203.0.113.0/28`. Don't use a range that belongs to a mobile or home internet provider, because other people share it.
+
+1. Open a working session (*Azure Deployment Guide*, section 12). Check that no script is **Checking**, because this restarts Brigalow and interrupts them.
+2. Open `$W/app-command`. Add another `--allow <range>` and leave everything else as it is.
+3. Run it:
+
+   ```bash
+   source "$W/app-command"
+   ```
+
+4. Put the changed folder back in the secret store, and delete the copy on your computer.
+
+**Check it worked.** Someone on the new network can sign in, someone on an old one still can, and a phone on mobile data can't.
+
+**Record.** The change number and the range.
+
+# Change the signing rules
+
+::: card
+| Procedure | |
+|---|---|
+| Purpose | Change who must approve, how many, or whether timestamps are needed |
+| Who | Administrator to create policies, Azure operator to switch to them |
+| When | Your security team agrees to a change |
+| Time | 30 minutes |
+:::
+
+Policies can't be edited, so you create new ones and switch to them.
+
+**Before you start.** Open a working session and sign in to Brigalow from it, with an account that has the **Administrator** role (*Azure Deployment Guide*, section 12). Check that no script is **Checking**, because this restarts Brigalow and interrupts them.
+
+1. Choose new names. Adding the month helps, such as `scripts-auto-2027-02` and `scripts-review-2027-02`.
+2. Create both policies, even if only one is changing. Use the commands in section 9 of the *Azure Deployment Guide* with the new names and settings.
+3. In `$W/app-command`, set `--policies scripts-auto-2027-02,scripts-review-2027-02`.
+4. Run it with `source "$W/app-command"`.
+5. Delete `session.txt` and `session.json`, then store the private folder again.
+
+**Check it worked.** Upload a harmless script and a risky one. Open the risky one and check that it needs the right number of approvals.
+
+**If it goes wrong.** Put the old names back in `--policies` and run it again. The old policies still exist.
+
+**Record.** The change number, the old and new names, and who agreed.
+
+::: note
+Requests that were already waiting keep the rule they started with.
+:::
+
+# Replace the signing key and certificate
+
+::: card
+| Procedure | |
+|---|---|
+| Purpose | Move to a new key and certificate before the old certificate expires |
+| Who | Key custodian, Azure operator, certificate authority, Windows team |
+| When | Start two months before the certificate expires |
+| Time | A maintenance window, plus waiting for the certificate authority |
+:::
+
+::: warning
+**We haven't rehearsed this on Azure yet.** Do it on your test site first and correct these steps if you need to. The deployment tool works with one script key at a time, so nobody can get scripts signed between steps 4 and 9. Ask your certificate authority for a quick turnaround on the day.
+:::
+
+**Two months before**
+
+1. Check the expiry date. On any computer with a signed script:
+
+   ```powershell
+   (Get-AuthenticodeSignature .\Any-Signed-Script.ps1).SignerCertificate.NotAfter
+   ```
+
+2. Find out whether your scripts have timestamps. If they don't, every one has to be signed again before that date. Make a list now.
+
+**In the maintenance window**
+
+3. Tell people that signing is paused. In **Approvals**, approve or reject everything that's waiting. Then open a working session (*Azure Deployment Guide*, section 12).
+4. Make a new version of the key in the vault, then give it a new ID in Brigalow:
+
+   ```bash
+   az keyvault key create --subscription "$S" --vault-name "$(output vaultName)" \
+     -n script-signing --kty RSA-HSM --size 3072 --ops sign verify
+   cp "$W/state.json" "$W/state-before.json"
+   python3 - "$W/state.json" <<'PY'
+   import json, sys, uuid
+   path = sys.argv[1]
+   state = json.load(open(path))
+   state["script_key"] = str(uuid.uuid4())
+   json.dump(state, open(path, "w"))
+   PY
+   KEY=$(field state script_key)
+   ```
+
+5. Choose new policy names and put them in `--policies` in `$W/app-command`. Run it.
+6. As a key custodian, register the new key and ask for a certificate request (*Azure Deployment Guide*, section 9). Use the same name in the subject, so App Control rules that go by name keep working.
+7. Send the request to your certificate authority. When the certificate comes back, have the Windows team add it to *Trusted Publishers* **before** you go on. **Leave the old one there**, because scripts signed with it still need it.
+8. Load the certificate and activate the key. Then, as an administrator, create the two new policies on the new key.
+9. Upload a harmless script and check that it's signed with the new certificate. Tell people that signing is back.
+
+**Afterwards**
+
+10. If your old scripts have no timestamps, sign them again.
+11. Leave the old key **active** in Brigalow for as long as people need to download scripts it signed. It can't sign anything new, because it's no longer connected to the vault.
+
+**Check it worked.** A newly signed script and an old one both show `Valid` on a normal computer.
+
+**If it goes wrong.** Carry on forwards if you can. There's no simple way back, because the deployment tool always uses the newest version of the key. Going back means naming the old version in `deploy.py` by hand and restoring `state-before.json`. That's another reason to rehearse on your test site.
+
+**Record.** Both certificates' serial numbers and dates, the key IDs, and who took part.
+
+# Stop a key in an emergency
+
+::: card
+| Procedure | |
+|---|---|
+| Purpose | Stop a signing key being used, when you think someone may be misusing it |
+| Who | Key custodian. The security team decides |
+| When | Straight away |
+| Time | 10 minutes to stop signing. Longer to clean up |
+:::
+
+::: danger
+Disabling a key is permanent. You'll need a new key and certificate afterwards. If you aren't sure, the security team should decide, but don't wait long. A new certificate costs less than a bad signature.
+:::
+
+**Get ready before you ever need this**
+
+- Choose two people who can do step 1. They need the **Key Vault Crypto Officer** role on the vault. If you use temporary access, make sure they can turn it on without waiting for someone.
+- Choose two key custodians who can do step 2, and leave command-line sign-in on.
+- Practise on the test site. Step 1 can be undone there. Step 2 can't.
+
+**Stop signing**
+
+1. **Fastest: turn the key off in the vault.** This works even if someone controls Brigalow's server, because Brigalow isn't allowed to turn it back on.
+
+   ```bash
+   az keyvault key set-attributes --subscription "$S" --vault-name <vault name> \
+     -n script-signing --enabled false
+   ```
+
+   The site will probably show as unavailable within a minute or two, and won't restart while the key is off. Your SIEM still has the audit log.
+
+2. **To keep the site running, disable the key in Brigalow instead.** Do this if you trust the server and the problem is a person or a script. Sign in to a working session as a key custodian (*Azure Deployment Guide*, section 12), then:
+
+   ```bash
+   api "$B/v1/orgs/$ORG/keys/$KEY/disable" --data '{}'
+   ```
+
+   Nothing more can be signed with it, and nobody can download scripts it signed. **This can't be undone.** If you've just joined the custodians group, run `az logout` and `az login` first, or Azure may not notice for 90 minutes.
+
+3. If you did step 1 and the key turns out to be fine, turn it back on with `--enabled true`. If not, do step 2 as well once the server is safe.
+
+**Find out what was signed**
+
+4. Get every signature Brigalow asked for. In your SIEM:
+
+   ```kusto
+   let names = Brigalow_CL | where Action == "script.uploaded" | project Subject, Script = tostring(Details.name);
+   Brigalow_CL
+   | where Action in ("request.signed", "request.failed", "key.csr")
+   | join kind=leftouter names on Subject
+   | project TimeGenerated, Action, Script, Subject
+   | order by TimeGenerated desc
+   ```
+
+5. If you turned on vault logging, get every signature the vault made, and compare the number and times:
+
+   ```kusto
+   AzureDiagnostics
+   | where ResourceProvider == "MICROSOFT.KEYVAULT" and OperationName == "KeySign"
+   | summarize Signatures = count() by bin(TimeGenerated, 1h)
+   ```
+
+   A signature in the vault's list with nothing in Brigalow's at that time is the one to worry about.
+
+**Decide about computers**
+
+6. If nothing bad was signed, leave the old certificate trusted. Existing scripts keep working.
+7. If something bad was signed, or you can't tell, remove the certificate from *Trusted Publishers* and add it to *Untrusted Certificates* on every computer. **Every script signed with it stops running,** so tell people first. Ask your certificate authority to revoke it as well.
+
+**Get going again**
+
+8. Follow SOP 8 from step 3 to make a new key, then sign the scripts people need most.
+
+**Check it worked.** Uploading a script no longer gets a signature. If you removed trust, an old signed script is refused on a test computer.
+
+**Record.** An incident report with the times, who decided, both lists of signatures, and any that didn't match.
+
+# Do the daily check
+
+::: card
+| Procedure | |
+|---|---|
+| Purpose | Notice problems before your staff do |
+| Who | Administrator |
+| When | Every working day |
+| Time | 5 minutes |
+:::
+
+1. Open **Scripts** and choose **In progress**. Look for any that have been **Checking** for more than 15 minutes. Then choose **Not signed** and look for several that **Couldn't finish**.
+2. Open **Approvals**. Open anything that's been waiting a while and check **Decide by**. If it closes in the next day, remind its reviewers.
+3. Open **Sentinel** (or **Splunk**, or **SIEM**). It should say **Up to date** or **Sent**.
+4. Open **Users**. If anyone is under **Waiting for access**, check whether they should be.
+5. Open **Audit log** and choose **Sign-ins and access**. Look for access changes you didn't expect. Changes to groups are in Entra ID's audit log, not here.
+
+| If you see | Do this |
+|---|---|
+| Many scripts couldn't finish | *Administrator Guide*, "When something goes wrong" |
+| **Not getting through** | SOP 11 |
+| An access change nobody can explain | Block the person who made it (SOP 3) and tell your security team |
+| A blocked script that matched malware | Tell your security team, and check the author's computer |
+
+**Record.** Only if you found something.
+
+# Get the SIEM feed working again
+
+::: card
+| Procedure | |
+|---|---|
+| Purpose | Get audit entries flowing to your security team again |
+| Who | Administrator and Azure operator |
+| When | The SIEM page says **Not getting through** |
+| Time | 15 to 60 minutes |
+:::
+
+Nothing is lost while it's down. Brigalow remembers the last entry that arrived and carries on from there, trying again at least every five minutes.
+
+1. Open the SIEM page and read **What's wrong** and since when.
+2. Fix the cause:
+
+   | Likely cause | What to do |
+   |---|---|
+   | The token was refused | Make a new token in the SIEM, replace the token file and restart Brigalow |
+   | The address didn't answer | Check the SIEM is running, and that the network allows the connection |
+   | The certificate isn't trusted | Check whether the SIEM's certificate was replaced. Update `tls_ca_file` if you use your own authority |
+   | Microsoft Sentinel refused it | Check that Brigalow's managed identity still has the **Monitoring Metrics Publisher** role on the `brigalow-audit` data collection rule |
+   | The page has no connection at all | Someone ran the app command without `--sentinel`. Add it and run it again |
+
+3. Wait up to five minutes, then refresh the page.
+4. Choose **Send a test entry**.
+
+**Check it worked.** The page says **Up to date**. In Microsoft Sentinel, this shows no missing entries:
+
+```kusto
+Brigalow_CL
+| summarize Entries = dcount(Seq), First = min(Seq), Last = max(Seq)
+| extend Missing = Last - First + 1 - Entries
+```
+
+**Record.** How long it was down, and why.
+
+# Refresh the malware signatures
+
+::: card
+| Procedure | |
+|---|---|
+| Purpose | Give the sandbox today's list of known malware |
+| Who | Azure operator |
+| When | Every working day if you can, and at least weekly |
+| Time | 10 minutes, and a short interruption |
+:::
+
+The sandbox has no network, so it can't update itself. Its malware list is built into its image, and the only way to refresh it is to build a new one. There's no automatic refresh yet.
+
+1. Open a working session (*Azure Deployment Guide*, section 12). Check that no script is **Checking**, because step 3 interrupts them.
+2. Build a new sandbox image. Azure builds it from scratch, so it fetches today's list:
+
+   ```bash
+   az acr build --subscription "$S" -r "$R" -t brigalow-sandbox:1 --platform linux/amd64 deploy/sandbox
+   ```
+
+3. Tell Brigalow to use it:
+
+   ```bash
+   source "$W/app-command"
+   ```
+
+**Check it worked.** Upload a harmless script. Its page shows the ClamAV version and date under **What the checks found**.
+
+**If it goes wrong.** Brigalow keeps using the old image until the app command finishes, so nothing breaks. Try the build again later.
+
+**Record.** The date.
+
+# Collect the month's audit evidence
+
+::: card
+| Procedure | |
+|---|---|
+| Purpose | Keep a checked copy of the audit log somewhere Brigalow can't reach |
+| Who | Auditor or administrator |
+| When | On the first working day of each month |
+| Time | 15 minutes |
+:::
+
+1. Open **Audit log** and choose **Download as evidence**. This saves `brigalow-audit.jsonl`.
+2. Check it with the `brig` tool, which is inside the Brigalow image. This needs Docker and permission to download from your registry. If you don't have those, ask your Azure operator to do this step, or to give you a copy of `brig`.
+
+   ```bash
+   az acr login --name <registry>
+   docker run --rm -v "$PWD:/work:ro" <registry>.azurecr.io/brigalow:1 \
+     brig audit verify /work/brigalow-audit.jsonl
+   ```
+
+3. Check that nothing is missing from the end. Note the last entry's `seq` and `entry_hash`, then compare them with the copy in your SIEM:
+
+   ```kusto
+   Brigalow_CL | where Seq == <number> | project Seq, EntryHash
+   ```
+
+   If you run your own HSM instead of Azure Key Vault, use a signed checkpoint from `brigalow-audit checkpoint`.
+4. Save the file, named with the date, where only auditors can change it.
+
+**Check it worked.** The tool says how many entries it verified, and both hashes are the same.
+
+**If it goes wrong.** If verification fails or the hashes differ, **treat it as a security incident**. Keep the file, don't change anything, and compare it with last month's copy to find where they first differ.
+
+**Record.** The file, the number of entries, the last hash, and who checked it.
+
+# Upgrade Brigalow
+
+::: card
+| Procedure | |
+|---|---|
+| Purpose | Move to a newer version safely |
+| Who | Azure operator |
+| When | A new version is available. Test site first, then production |
+| Time | 45 minutes, with a few minutes' interruption |
+:::
+
+**Before you start**
+
+- Read what's changed, and look for new settings.
+- Check that the test site has run the new version for at least a few days.
+- Tell people when it will happen. Anyone partway through signing in will have to start again.
+
+**Steps**
+
+1. Note the time. You'd restore the database to this moment if you had to go back.
+2. Download the audit log as evidence (SOP 13).
+3. Get the new version: `git fetch --tags`, then check out the version you tested.
+4. Open a working session (*Azure Deployment Guide*, section 12). Check that no script is **Checking**.
+5. Build both images. The rules that read scripts are in the second one:
+
+   ```bash
+   az acr build --subscription "$S" -r "$R" -t brigalow:1 --platform linux/amd64 --target production .
+   az acr build --subscription "$S" -r "$R" -t brigalow-sandbox:1 --platform linux/amd64 deploy/sandbox
+   ```
+
+6. Update the database, then start the new version:
+
+   ```bash
+   deploy --stage migrate
+   source "$W/app-command"
+   ```
+
+**Check it worked.** `/healthz` says `ok`, a harmless script gets signed, a risky one waits for review, and the SIEM page says **Up to date**.
+
+**If it goes wrong.** If the new version doesn't start, Azure keeps the old one running, but an older version won't run on a database that's been updated once it restarts. Look at the messages in Log Analytics and fix the setting. 
+
+**There's no quick way back after the database has been updated.** You'd rebuild the old version, restore the database to the time from step 1, and point Brigalow at the restored copy by hand. We haven't rehearsed that, so try each upgrade on the test site first.
+
+**Record.** The change number, both versions, and the result of each check.
+
+# Practise restoring the database
+
+::: card
+| Procedure | |
+|---|---|
+| Purpose | Prove the backups work, and know how long a restore takes |
+| Who | Azure operator |
+| When | Every six months, and before going live |
+| Time | About 20 minutes |
+:::
+
+This makes a temporary copy and leaves the real database alone.
+
+**Before you start.** The copy costs money while it exists, so finish on the same day.
+
+1. Open a working session (*Azure Deployment Guide*, section 12).
+2. Restore the latest backup to a new server. To choose a time, add `--restore-time`, such as `2027-02-01T09:00:00Z`.
+
+   ```bash
+   PG=$(az postgres flexible-server list --subscription "$S" -g "$G" --query "[0].name" -o tsv)
+   az postgres flexible-server restore --subscription "$S" -g "$G" \
+     -n "$PG-drill" --source-server "$PG" --yes
+   ```
+
+3. Check what's inside. The database can only be reached from inside its network, so this runs a small job there. It uses Brigalow's limited login and changes nothing.
+
+   ```bash
+   deploy --stage check-restore --server "$PG-drill"
+   ```
+
+4. Wait two minutes, then read the answer in Log Analytics:
+
+   ```kusto
+   ContainerAppConsoleLogs_CL
+   | where ContainerJobName_s == "db-check"
+   | project TimeGenerated, Log_s
+   ```
+
+5. Delete the copy. **Check that the name ends in `-drill` before you press Enter.**
+
+   ```bash
+   az postgres flexible-server delete --subscription "$S" -g "$G" -n "$PG-drill"
+   ```
+
+**Check it worked.** The last entry number matches the audit log at the time you restored to.
+
+**Record.** How long the restore took, the entry number, and anything that didn't go to plan.
+
+::: good
+We did this on Azure on 23 December 2026. The copy was ready in 8 minutes, and its last audit entry was number 183, the same as the live site. A larger database will take longer.
+:::
+
+**In a real disaster.** Stop people using the site first. Restore to a new server, compare the last audit entry with your SIEM, and work out which decisions and access changes happened after that moment. The deployment tool connects Brigalow to the original server, so pointing it at a restored one means changing `db_host` in its settings. Plan for that before you need it, because we haven't automated or rehearsed that part.

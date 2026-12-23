@@ -1,0 +1,236 @@
+# The short version
+
+Brigalow holds the authority to put your organisation's name on a script. If someone could misuse that, they could run anything on your computers and it would look approved. Everything in this document follows from that.
+
+| Question | Answer |
+|---|---|
+| Can someone steal the signing key? | It's made in an HSM and marked non-exportable. Brigalow can use it but can't read it |
+| Can one person get a risky script signed alone? | No. Someone other than the author has to approve it |
+| Can an administrator override a block? | No. There's no such feature |
+| Can someone hide what they did? | The audit log can't be edited through Brigalow, and a copy goes to your SIEM |
+| What if a check fails or times out? | The script isn't signed |
+| Is it certified, or tested by an outside company? | **No.** See section 9 |
+| How far has it been tested? | End to end on a real Azure site, on Windows, and with automated tests. Section 9 lists what hasn't been |
+
+## What Brigalow can't protect you from
+
+Be clear about these with anyone relying on it.
+
+- **Two people working together.** An author and an approver who agree can get a risky script signed. The log will name them both.
+- **A reviewer who doesn't read.** Brigalow shows them what matters, but can't make them look.
+- **A clever script the checks don't recognise.** Clean means nothing bad was seen.
+- **Someone who controls the server.** They could ask the HSM to sign things until they're stopped. They couldn't take the key away.
+- **Computers that don't enforce signing.** That's a Windows setting, covered in the *Administrator Guide*.
+
+# Principles
+
+| Principle | What it means here |
+|---|---|
+| **Fail closed** | A missing, late, mismatched or incomplete check never leads to a signature. There's no fallback to a weaker key |
+| **Two people for anything risky** | The author can't approve. Key custodians can't upload or approve. Nobody can change their own access |
+| **Evidence, then decision** | The sandbox rates what it finds, before the script runs. Brigalow turns those ratings into sign, review or block, and checks the report belongs to this script |
+| **Least privilege** | Brigalow's Azure identity can read and sign with keys, fetch its images, start and delete sandboxes, and add audit entries. It can't change, copy or delete keys |
+| **Nothing sent is trusted** | Every request is checked again on the server, whatever the page showed |
+| **Leave a trail** | An action and its audit entry are saved together, or not at all |
+| **No hidden powers** | There's no key export, no approve-all, and no override |
+
+# What's worth protecting
+
+| Asset | Why it matters | Where it is |
+|---|---|---|
+| Signing key | Whoever can use it can sign as your organisation | Key Vault HSM |
+| The right to ask for a signature | Accounts, approvals and policies are ways to use the key | Entra ID and the database |
+| Audit log | You need it to work out what happened | Database, and your SIEM |
+| Uploaded scripts | They can reveal server names and how you work | Database |
+| Certificates your computers trust | Whoever adds one can run scripts on them | Group Policy or Intune |
+
+# Where trust changes
+
+![Trust boundaries](diagrams/boundaries.png)
+
+| Boundary | What crosses it | How it's controlled |
+|---|---|---|
+| **B1** Build machines to Brigalow | Scripts or fingerprints, and an identity | Short-lived identity from the build system, checked against exact rules. Or an API token tied to one project and policy |
+| **B2** Browsers to Brigalow | Pages, uploads and decisions | HTTPS, session cookies, a check that each change came from our own page, and no code from other sites |
+| **B3** Brigalow to the HSM | Fingerprints to sign | Managed identity that can read keys and sign, and nothing else. Every signature is checked before it's used |
+| **B4** Brigalow to the database | Everything it stores | Encrypted connection. A login that can't change or delete audit entries. The database also refuses a query for the wrong organisation, which guards against mistakes in our code |
+| **B5** Brigalow to timestamps, SIEM and gates | Fingerprints, audit entries, small signed messages | HTTPS or TLS with a checked certificate. No redirects. Addresses come only from the operator |
+| **B6** Operators to Brigalow | Settings, database changes | A separate database login that never reaches the website |
+| **B7** Brigalow to the sandbox | One script, and a report coming back | The sandbox is treated as hostile. See section 6 |
+
+# What could go wrong
+
+The last column names the automated test for each threat, where there is one. We run the full set before putting a new version on the test site. The public build runs part of it.
+
+| Threat | Control | What's left | Test |
+|---|---|---|---|
+| Someone steals a key from a computer | Keys never leave the HSM, and there's no export | Nothing to steal | AT-KEY-03, with a software HSM. Azure's keys are checked when Brigalow starts |
+| Someone approves their own script | The author is excluded in the core rules, not only on the page | Two people working together | AT-APR-02 |
+| An administrator gives themselves more power | Nobody can change their own access. Custodian comes only from Entra ID. Changes made in Brigalow are logged and sign the person out | Someone who controls two accounts, or who manages the groups in Entra ID. Group changes are in Entra ID's log, not Brigalow's | AT-USR-01 |
+| Someone who's been blocked keeps working | Every request checks for a block. Blocking ends sessions and API tokens | None known | AT-USR-01 |
+| Reviewers wave things through | They see the findings, the source and the author. There's no approve-all. Rejecting needs a reason | A careless reviewer | AT-SCR-03, AT-SCR-07 |
+| Someone poses as a colleague with a similar name | Sign-in names are shown beside shared names. Hidden characters are removed. Names never decide anything | A reviewer who only reads the name | AT-ID-05 |
+| A dangerous finding is hidden among hundreds of small ones | The most serious are always kept and shown first | None known | AT-SCR-08 |
+| A script behaves itself in the sandbox | Clean behaviour isn't enough. Every command must be on a list of harmless ones, or a person decides | Something new that looks harmless | AT-SCR-06 |
+| A script attacks the sandbox | No way out, no Azure identity, no rights, one use, then deleted | A flaw in Azure's container isolation | AT-SCR-06, and a probe on Azure |
+| A fake or replayed scan result | Each report is tied to one upload by a random number and the script's fingerprint. Scanning finishes before the script runs | A file that takes over the scanner itself could fake a clean report | AT-SCR-05 |
+| Someone goes around the checks and asks for a signature directly | The script key refuses anything that didn't come through the portal | None known | AT-SCR-04 |
+| A stolen session | Secure cookies, one hour at most, and pages that can't run outside code | A session used on the person's own computer | AT-WEB-01 |
+| A stolen build token | Tied to one project and policy, 30 days at most, and can be revoked | Until it's revoked, it can submit scripts, which still go through the checks | AT-SCR-09, AT-TEN-01 |
+| Someone edits the audit log | The database login can't. Entries are chained. A copy goes to the SIEM | A database owner could rewrite it all. The SIEM's copy would show that | AT-AUD-01, AT-AUD-02 |
+| Audit entries don't reach the SIEM | Brigalow keeps its place, tries again, and shows the problem | Syslog doesn't confirm arrival | AT-SIEM-01 |
+| Someone in another organisation sees your data | Every record has an owner, checked in the database as well as in the code | None known | AT-TEN-01 |
+| Too many requests | Limits per person and token, on size, and on how much runs at once | A large attack on the network itself | AT-OPS-02 |
+| Secrets end up in logs | Secrets come from files or the environment, and are hidden in messages | Secrets people put in their own scripts | AT-OPS-01 |
+| A component with a known flaw | Rust components are pinned and checked against a public list in every build | Flaws nobody has reported. The system packages in the images aren't checked automatically | Build audit |
+
+# Running untrusted scripts safely
+
+The riskiest thing Brigalow does is run a script it knows nothing about.
+
+![How a script is checked](diagrams/scan.png)
+
+| Layer | What it does |
+|---|---|
+| **Checked first** | Malware scanning and code rules finish before the script runs. If either finds something serious, it's never run |
+| **One container each** | A new one for every upload, deleted afterwards. If deleting fails, it still stops by itself |
+| **No way out** | The network blocks all outbound traffic. Azure's own DNS and metadata services need separate rules, which the template adds. We tested this with a probe script on Azure |
+| **Nothing to steal** | No Azure identity, no passwords, and no other scripts inside |
+| **No rights** | It runs as an ordinary user, can't gain more rights, and has limits on memory, files and processes |
+| **Watched from outside its reach** | The recorder runs as a different user. The script can't read its evidence or stop it |
+| **45 seconds** | Then it's stopped, and a person reviews it |
+
+The sandbox runs Linux, so a script that only does harm on Windows can look quiet there. That's why a quiet run never leads to a signature by itself.
+
+## What the rules treat as dangerous
+
+These block the script, and nobody can override them. The rules look for the common forms of each one. Other ways of doing the same thing go to a reviewer.
+
+
+- a match with known malware
+- code that PowerShell can't read
+- downloading code and running it, or decoding hidden text and running it
+- starting PowerShell with an encoded command
+- changing Microsoft Defender settings, or trying to turn off script scanning
+- tools often misused to load malware, such as `certutil`, `mshta` and `regsvr32`
+- injecting code into memory, or loading a program straight from memory
+- names of password-stealing tools
+- clearing or removing event logs
+
+# Identity and access
+
+![Signing in](diagrams/signin.png)
+
+- **Sign-in** uses OpenID Connect with PKCE through your identity provider. Brigalow never sees a password.
+- **Each answer is checked:** its signature, who issued it, who it's for, when it expires, and that this browser asked for it.
+- **People are identified by their permanent ID,** not their name or email address, which can change or be reused.
+- **Sessions** last an hour at most. The token is stored only as a hash.
+- **Changing or blocking someone** ends their sessions at the same moment.
+- **Multi-factor authentication** is up to Entra ID. Require it there.
+
+The full table of roles is in the *Administrator Guide*, guide 1.
+
+## Command-line sign-in
+
+This is off unless you turn it on. It lets someone already signed in to the Azure CLI use Brigalow with the same roles. Anyone who controls that person's unlocked computer could do the same.
+
+Key custodians need it, because keys have no page of their own. If you turn it off after set-up, plan how you'd turn it back on in an emergency.
+
+# Keys, secrets and cryptography
+
+| Item | What we use |
+|---|---|
+| Script signing key | RSA 3072-bit, made in Azure Key Vault Premium's HSM, non-exportable |
+| Fingerprints | SHA-256 |
+| Signature format | Microsoft Authenticode, in CMS (PKCS #7) |
+| Timestamps | RFC 3161, from one service whose certificate is pinned |
+| Connections | HTTPS or TLS with certificate checking always on |
+| Audit chain | SHA-256 over a standard form of each entry (RFC 8785) |
+
+Brigalow doesn't contain any home-made cryptography. It uses published Rust libraries and the HSM.
+
+| Secret | Where it's kept | Who can read it |
+|---|---|---|
+| Signing key | HSM | Nobody |
+| Database password for the website | Container Apps secret | Azure Owners and Contributors on that resource |
+| Database owner password | Your secret store. Database set-up jobs hold it while they run, then they're deleted | Operators |
+| Registry password for the sandbox image | Container Apps secret. It can only fetch that one image | Azure Owners and Contributors on that resource |
+
+::: warning
+Anyone with **Owner** or **Contributor** on the resource group can read the website's secrets and change what runs. Treat those roles like administrator access to Brigalow, and make them temporary.
+:::
+
+# What's been tested, and what hasn't
+
+## Tested
+
+| What | How |
+|---|---|
+| The controls in section 5 | 99 automated tests, against a real database, a software HSM and a test identity provider. All passed on 23 December 2026 |
+| The sandbox's network | A script on the live test site tried Azure's DNS and metadata services and the internet. Nothing got through |
+| Restoring the database | A real restore on Azure. Every audit entry was there |
+| Signatures | Checked with OpenSSL and `osslsigncode`, which are independent of Brigalow, and on Windows PowerShell 5.1 |
+| App Control and `AllSigned` | On Windows Server 2025 |
+| Audit log | Verified on the live test site. An edited copy was refused |
+| SIEM delivery | To a real Azure Log Analytics workspace. Every entry arrived |
+| Source code | An AI-assisted review on 12 November 2026. It found one problem, now fixed. The script portal, Azure signing, command-line sign-in, user pages and SIEM feeds were added after that and weren't part of it |
+| Known flaws in Rust components | Checked in every build |
+| Secrets in the source code | Scanned on every pull request and every change to the main version |
+
+## Not tested
+
+| What | Why it matters |
+|---|---|
+| **A penetration test by an outside company** | Someone who didn't build it will find things we didn't |
+| **An independent review of the script portal** | It's the newest and most exposed part |
+| Splunk, syslog and HTTPS feeds with real products | We used a stand-in |
+| Heavy use by many people at once | We've tested size and limits, not hundreds of users |
+| The production design in the *Azure Deployment Guide* | It's a recommendation, not something we've built |
+| Physical HSMs from other vendors | We tested with software that behaves like one |
+
+## Not claimed
+
+Brigalow isn't certified or assessed under FIPS 140, Common Criteria, IRAP or any other scheme. Azure services have their own certifications, which don't carry over to Brigalow.
+
+# How it helps with the Essential Eight
+
+The [Essential Eight](https://www.cyber.gov.au/business-government/asds-cyber-security-frameworks/essential-eight/essential-eight-maturity-model) is the Australian Signals Directorate's list of basic protections. This is a summary, so check the current wording before you rely on it.
+
+::: warning
+Brigalow doesn't make you compliant, and nobody has certified it. Your assessor decides.
+:::
+
+| Requirement | Level | What Brigalow does | What you still do |
+|---|---|---|---|
+| Application control limits scripts to an approved set | 1 to 3 | Signs only scripts that passed checks or a reviewer, with a certificate your rules can name | Turn on App Control or AppLocker |
+| PowerShell uses Constrained Language Mode | 3 | Signed scripts run with full access under App Control, and others are restricted | Enforce App Control |
+| PowerShell events are logged centrally | 2 and 3 | Nothing. Windows makes these | Turn them on in Group Policy or Intune |
+| Event logs are protected from change | 2 and 3 | Its own log is add-only and chained, and goes to your SIEM | Protect your other logs |
+| Office macros are checked and signed | 1 to 3 | **Nothing.** Brigalow doesn't handle macros | Use another tool, or block macros |
+
+# What you need to do
+
+Brigalow is one part of the protection. These are yours.
+
+| Do this | Why |
+|---|---|
+| Require multi-factor authentication and a managed computer | An approver's account can get scripts signed |
+| Limit who has Owner and Contributor in Azure | They can change what runs |
+| Turn on `AllSigned` and App Control | Without them, unsigned scripts still run |
+| Connect a SIEM and set up alerts | It's your independent copy of the log |
+| Choose approvers who read PowerShell | The review is only as good as the reviewer |
+| Rebuild the sandbox image often | Its list of known malware only changes when you do |
+| Tell people not to put passwords in scripts | Reviewers and auditors can read them, and Brigalow keeps them |
+| Get an independent security review | We built this, so we aren't the right people to assess it |
+
+# If you think something is wrong
+
+| What happened | First step | Procedure |
+|---|---|---|
+| Someone may be misusing a signing key | Disable the key | SOP 9 |
+| A bad script was signed | Find where it went, and stop it on computers | SOP 4 |
+| An account may be compromised | Block it | SOP 3 |
+| The audit log fails verification | Keep everything as it is, and compare with the SIEM | SOP 13 |
+| A script matched malware | Look at the author's computer | SOP 10 |
+
+To report a security problem in Brigalow itself, open the **Security** tab of the repository on GitHub and choose **Report a vulnerability**. Please don't open a public issue. We'll reply within five business days.

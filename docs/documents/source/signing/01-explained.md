@@ -1,0 +1,303 @@
+# The short version
+
+Think of a wax seal on a letter. The seal doesn't change what the letter says. It shows who sent it, and it breaks if anyone opens the letter on the way.
+
+A signature on a script does the same two jobs:
+
+- **It shows who approved the script.** For Brigalow, that's your organisation.
+- **It shows whether anything has changed since.** One extra space is enough to break it.
+
+Your Windows computers can be set to run only scripts with your organisation's seal. Anything else is refused.
+
+Brigalow is the office that holds the seal. It won't use it until a script has been checked, and nobody can take the seal home.
+
+::: say
+"We put a digital seal on every script we've checked. Our computers only run scripts with the seal. If anyone changes a script afterwards, the seal breaks and it won't run."
+:::
+
+## Three things a signature doesn't do
+
+These are the most common misunderstandings. Being clear about them early will save you trouble later.
+
+| People often think | What's true |
+|---|---|
+| "Signed means it's safe" | It means your organisation accepted this exact script. A person or a check can still miss something |
+| "Signed means it's secret" | Anyone can open a signed script and read it. Signing isn't encryption |
+| "Signing stops bad scripts" | Signing only marks the good ones. **Windows** stops the others, once you turn that on. Part 7 covers how |
+
+# What's inside a signature
+
+A signed script is the original script with a block of text added to the end. PowerShell ignores that block when it runs the script, because every line starts with `#`.
+
+![What's inside a signed script](diagrams/sign-parts.png)
+
+| Part | What it is | What it proves |
+|---|---|---|
+| **Fingerprint** | A number worked out from every character in the script, using a method called SHA-256. Two different scripts won't have the same one | Nothing has changed |
+| **Certificate** | Your organisation's name, and the name of the authority that vouches for it | Who signed it |
+| **Signature** | The fingerprint, locked with a private key that only your organisation can use | Nobody else could have made it |
+| **Timestamp** | An independent service's statement of when it was signed. This part is optional | It was signed before the certificate expired |
+
+## Private and public keys
+
+Signing uses two keys that belong together.
+
+- The **private key** makes signatures. It's the seal itself, so it has to be protected. In Brigalow it lives in a hardware security module (HSM), which is a device built so keys can be used but never copied out.
+- The **public key** checks signatures. It can't make them, so it's safe to share. It travels inside the certificate, in every signed script.
+
+That's why a computer can check a signature without being able to forge one, and without contacting Brigalow.
+
+# How Brigalow makes one
+
+## First, the script has to earn it
+
+Brigalow doesn't sign whatever it's given. Every script goes through the same checks.
+
+![A script's journey, and who does what](diagrams/journey.png)
+
+1. **Someone uploads the script.** Brigalow stores it exactly as it was sent.
+2. **The checks run.** A malware scanner reads it, a set of rules reads the code, then it runs in a sealed, throwaway computer with no network. That usually takes a few minutes.
+3. **The result decides what happens next.**
+
+| Result | What Brigalow does | Example |
+|---|---|---|
+| Harmless | Signs it straight away | A script that lists large files |
+| Risky | Waits for a reviewer, who can't be the author | A script that restarts a service |
+| Dangerous | Blocks it. Nobody can override that | A script that downloads code and runs it |
+
+Restarting a service isn't wrong. It just means a person should look first.
+
+## Then, it's signed
+
+![How a signature is made](diagrams/sign-make.png)
+
+1. Brigalow works out the script's fingerprint.
+2. It sends **only the fingerprint** to the HSM. The script itself never goes there.
+3. The HSM signs the fingerprint with the private key and sends back the signature.
+4. If timestamps are turned on, a separate service confirms the time.
+5. Brigalow adds the signature to a copy of the script, then checks the result before anyone can download it.
+
+The person's original isn't touched. They download a signed copy and use that.
+
+# What Windows does with it
+
+When someone runs a script, Windows works out the fingerprint again and compares it with the one in the signature. Then it asks whether this computer trusts the certificate.
+
+![What Windows checks before it runs a signed script](diagrams/sign-check.png)
+
+You can ask Windows for the answer yourself:
+
+```powershell
+Get-AuthenticodeSignature ".\Get-Total.ps1"
+```
+
+| Status | What it means | What to do |
+|---|---|---|
+| `Valid` | Nothing has changed, and this computer trusts the certificate | Run it |
+| `HashMismatch` | Something changed after it was signed | Download the signed copy again |
+| `NotSigned` | There's no signature. It's probably the original | Download the signed copy |
+| `UnknownError` | Usually, this computer doesn't trust the certificate yet. It can also mean the certificate has expired | Ask your IT team |
+
+## What happened when we tried it
+
+We signed scripts with Brigalow in Azure, then ran them on a Windows server set to run only signed scripts.
+
+| Script | Before the computer trusted our certificate | After |
+|---|---|---|
+| Signed | Refused (`UnknownError`) | **Ran** (`Valid`) |
+| Signed, then altered | Refused (`HashMismatch`) | Refused (`HashMismatch`) |
+| Not signed | Refused (`NotSigned`) | Refused (`NotSigned`) |
+
+## Things that break a signature by accident
+
+- Editing the script, even to fix a typing mistake in a comment
+- Copying the text into a new file
+- Tools that tidy code or change line endings. Git can do this when it's set to convert them
+
+To change a signed script, change the original and get it signed again.
+
+# Why computers trust it
+
+A certificate is only as good as whoever vouches for it. A computer checks that by following a short chain.
+
+![Why a computer trusts the signature](diagrams/sign-trust.png)
+
+Your IT team puts two public certificates on every computer, once:
+
+| Certificate | Where it goes | What it does |
+|---|---|---|
+| **Root** | Trusted Root Certification Authorities | Tells Windows that your certificate authority is genuine |
+| **Script signing** | Trusted Publishers | Tells Windows to run this publisher's scripts without asking |
+
+Both are public, so sending them out doesn't put anything at risk. The private key never leaves the HSM.
+
+::: warning
+Only your own computers trust these signatures. A script you send to another organisation shows as `UnknownError` there, unless they choose to trust your certificate. That's normal for a private certificate authority.
+:::
+
+# When certificates expire
+
+Certificates last for a set time, often a year. What happens to scripts you've already signed depends on whether they have a timestamp.
+
+![What a timestamp changes](diagrams/sign-expiry.png)
+
+Without a timestamp, every script you signed stops being valid on the day the certificate expires, and each one has to be signed again. With one, they keep working.
+
+We recommend timestamps for scripts you'll keep using. There's one thing to weigh up: the timestamp service is outside your organisation, and possibly outside Australia. It receives a fingerprint of the signature, never the script.
+
+# Making Windows insist on it
+
+Signing on its own doesn't stop anything. Windows has two settings that do, and they're strongest together.
+
+| | `AllSigned` | App Control for Business |
+|---|---|---|
+| **What it is** | A PowerShell setting | A Windows security feature |
+| **What it stops** | Running an unsigned script by mistake | Unapproved programs, and scripts doing powerful things |
+| **Can someone get around it?** | Yes, on purpose. One extra word on the command line is enough when it's set on the computer itself | Much harder. That's what it's for |
+| **How hard is it to set up?** | Easy | Needs planning and a trial period |
+
+We tested both on Windows Server 2025:
+
+| | `AllSigned` only | `AllSigned` and App Control |
+|---|---|---|
+| Signed script | Runs normally | Runs normally |
+| Unsigned script | Refused | Refused |
+| Unsigned script, with the extra word | **Runs normally** | Runs, but with its powers taken away |
+| Unsigned program | Runs | Refused |
+
+Microsoft calls `AllSigned` a way to prevent mistakes, not a security boundary. Use it for good habits, and App Control for protection. The *Administrator Guide* covers rolling them out.
+
+# A real script, checked step by step
+
+This is one of the scripts Brigalow signed in Azure. It's in the public repository, in `docs/proof/azure-australia-east`, so you can repeat this yourself.
+
+**The script** adds up some numbers:
+
+```powershell
+param([string]$Name = "team")
+$total = 1..10 | Measure-Object -Sum
+Write-Output "Hello $Name, the total is $($total.Sum)"
+```
+
+**What Brigalow decided:** nothing risky found, so it was signed automatically. That took about a minute from upload.
+
+**What was added:** a block that starts like this and runs for about 60 lines.
+
+```text
+# SIG # Begin signature block
+# MIIL2QYJKoZIhvcNAQcCoIILyjCCC8YCAQExDzANBglghkgBZQMEAgEFADB5Bgor
+# BgEEAYI3AgEEoGswaTA0BgorBgEEAYI3AgEeMCYCAwEAAAQQH8w7YFlLCE63JNLG
+```
+
+**Checking it.** This uses `osslsigncode`, an independent tool that has nothing to do with Brigalow:
+
+```bash
+openssl x509 -inform DER -in test-root.der -out /tmp/root.pem
+osslsigncode verify -CAfile /tmp/root.pem -in Get-Total.ps1
+```
+
+The parts of the answer that matter:
+
+```text
+Current message digest    : BD0B0978F31AC2F05C91407BCA5CAEE0D38E2D19...
+Calculated message digest : BD0B0978F31AC2F05C91407BCA5CAEE0D38E2D19...
+
+Subject: CN=Yuma IT Script Signing (test),O=Yuma IT
+Issuer : CN=Yuma IT Brigalow Test Root,O=Yuma IT
+
+Signature verification: ok
+```
+
+| Line | What it tells you |
+|---|---|
+| **Current** and **Calculated** match | The script hasn't changed since it was signed |
+| **Subject** | Who signed it |
+| **Issuer** | Who vouches for them |
+| **Signature verification: ok** | The signature is genuine, and leads back to that authority |
+
+**Try breaking it.** Change one letter in the script and run the check again. The two digests no longer match, and it fails.
+
+# How to explain it
+
+Choose the version that fits your listener.
+
+## In 30 seconds, to anyone
+
+::: say
+"We put a digital seal on every script we've checked. Our computers only run scripts with the seal. If anyone changes a script afterwards, the seal breaks and it won't run."
+:::
+
+## In two minutes, to a manager
+
+::: say
+"Scripts are small programs our IT people write to get work done. They're powerful, so attackers like them too. Today a computer can't tell our scripts from an attacker's.
+
+With Brigalow, each script is checked for malware, read by a set of rules and tried out in a sealed computer. Harmless ones are approved automatically. Risky ones go to a second person, who can't be the author. Dangerous ones are blocked, and nobody can wave them through.
+
+Approved scripts get a digital seal. The key that makes the seal is locked in special hardware in Australia, and can't be copied. Everything is written to a log that shows if it's been tampered with, and our security team gets a copy as it happens."
+:::
+
+## In five minutes, to a developer
+
+Cover these points in order:
+
+1. **What changes for you.** Write scripts as you do now. When one's finished, upload it and download the signed copy. Usually that takes a few minutes.
+2. **What goes straight through.** Scripts that only read, calculate or print.
+3. **What needs a reviewer.** Anything that changes something, uses the network, starts a program or calls .NET directly.
+4. **What gets blocked.** Encoded commands, download-and-run, turning off Defender, and similar. The page shows the line and how to fix it.
+5. **What breaks a signature.** Any edit at all. Keep your original, change that, and upload it again.
+6. **What not to put in a script.** Passwords. Reviewers and auditors can read what you upload.
+
+## To a security assessor
+
+- Keys are RSA 3072-bit, made in Azure Key Vault Premium's HSM and marked non-exportable. Brigalow's own identity can read and sign with them, and nothing else.
+- Scripts get standard Microsoft Authenticode signatures with SHA-256. Windows and `osslsigncode` both verify them.
+- Nobody can approve their own script. People who manage keys can't upload or approve.
+- A missing or incomplete check never leads to a signature.
+- The audit log is add-only and each entry is chained to the one before. It's also sent to your SIEM.
+- Brigalow isn't certified under any scheme. The *Security* document lists what's been tested and the risks that remain.
+
+# Questions people ask
+
+**Can an administrator get a bad script signed?**
+Not by themselves. Administrators can't override a block, and nobody can approve their own script. Two people working together could approve a risky script, and the audit log would name them both. Anyone with full control of the Azure subscription could change Brigalow itself, so limit who has that.
+
+**What if we sign something we shouldn't have?**
+The signed copy keeps working, because computers check signatures without contacting Brigalow. Tell your security team straight away. They can remove it from the places it was shared, block it with App Control or, as a last resort, stop trusting the certificate. The last option stops every script signed with it.
+
+**What if Brigalow is down?**
+Scripts that are already signed keep running. You can't sign new ones until it's back.
+
+**Could someone steal the key?**
+It can't be copied out of the HSM. Someone who took over Brigalow's server could ask the HSM to sign things until they were stopped, which is why every signature is logged.
+
+**Why not let everyone sign their own scripts on their own computer?**
+Then the key is on everyone's computer, where it can be copied. Nobody has checked the scripts, and there's no record of what was signed.
+
+**Do scripts leave Australia?**
+No. If you turn on timestamps or Azure Artifact Signing, those services receive fingerprints only.
+
+**Does this cover Office macros?**
+No. Brigalow signs PowerShell scripts through the portal. It can sign other files by their fingerprint, but it doesn't check them, and it doesn't handle macros.
+
+**Can we use a certificate from a public authority instead?**
+Brigalow signs with the certificate you give its key. For scripts that only run on your own computers, your own authority is simpler, and you control it.
+
+# Words you'll hear
+
+| Word | Meaning |
+|---|---|
+| **AllSigned** | A PowerShell setting that refuses scripts without a trusted signature |
+| **App Control for Business** | A Windows feature that controls which programs and scripts can run. It used to be called Windows Defender Application Control (WDAC) |
+| **Authenticode** | Microsoft's standard for signatures on programs and scripts |
+| **Certificate** | A file that says who a public key belongs to, and who vouches for that |
+| **Certificate authority (CA)** | Whoever issues certificates. Many organisations run their own |
+| **Fingerprint, hash, digest** | Three words for the number worked out from a file's contents |
+| **HSM** | Hardware security module. It uses keys without ever giving them out |
+| **Private key** | The half that makes signatures. Kept secret |
+| **Public key** | The half that checks signatures. Safe to share |
+| **Root certificate** | The top of the chain. A computer that trusts it trusts what it vouches for |
+| **Sandbox** | A sealed, throwaway computer where Brigalow tries a script |
+| **SHA-256** | The method used to work out the fingerprint |
+| **SIEM** | Your security team's system for watching logs, such as Microsoft Sentinel |
+| **Timestamp** | Independent proof of when something was signed |

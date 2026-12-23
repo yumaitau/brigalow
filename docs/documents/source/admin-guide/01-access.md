@@ -1,0 +1,397 @@
+# How access works
+
+## Two places roles come from
+
+![How Entra ID groups become Brigalow roles](diagrams/entra-setup.png)
+
+| Where | How it works | Good for |
+|---|---|---|
+| **Groups in Microsoft Entra ID** | People in the group get the role when they sign in. You change it in Entra ID | Organisations that already manage access with groups, reviews and joiner-leaver processes |
+| **Brigalow's Users page** | An administrator ticks the role. It takes effect at the next sign-in | Small teams, and reviewers who change often |
+
+You can use both. A person has every role they get from either place, so taking a role away means checking both.
+
+**Key custodian always comes from a group.** It controls the signing keys, so running the site never leads to the keys.
+
+**Auditor and Project administrator are given on the Users page.** The Azure installation sets up four groups, and these two roles don't have one.
+
+## What each role can do
+
+| | Submitter | Approver | Auditor | Project administrator | Administrator | Key custodian |
+|---|---|---|---|---|---|---|
+| Upload scripts | Yes | | | | | Never |
+| Read all scripts | Own only | Yes | Yes | Yes | Yes | |
+| Approve or reject | | Yes, not own | | | | Never |
+| Create projects and policies | | | | Yes | Yes | |
+| Manage people | | | | | Yes | |
+| Read the audit log | | | Yes | | Yes | |
+| Manage signing keys | | | | | | Yes |
+
+"Never" means the restriction wins even if the person has another role that would allow it.
+
+## Rules nobody can get around
+
+- Nobody can approve their own script.
+- Nobody can change their own access.
+- Nobody can override a block.
+- Key custodians can't upload or approve, whatever other roles they have.
+
+## Keep duties apart
+
+| Don't give one person | Because |
+|---|---|
+| Administrator and key custodian | They could change who approves scripts and also control the keys |
+| Azure **Owner** and key custodian, day to day | They could change the site and its keys. Use temporary access instead |
+| Only one approver in total | Their own scripts could never be approved, and holidays would stop work |
+
+Have at least two administrators and at least two approvers. An administrator can't change their own access, so a second one is the way back in.
+
+# Manage people
+
+![Giving someone access](diagrams/guide-people.png)
+
+![The Users page](images/users.png)
+
+## Let someone new in
+
+1. Send them Brigalow's address and ask them to sign in once. They'll see a page saying they don't have access yet.
+2. Open **Users**. They're under **Waiting for access**.
+3. Choose **Give access** beside their name.
+4. Tick the roles they need.
+5. If they're a submitter, untick any type of file they shouldn't upload. All are ticked to start with.
+6. Choose **Save access**, then ask them to sign in again.
+
+If you use groups, add them to the right group before they first sign in and they won't need any of this.
+
+## Change someone's roles
+
+![One person's access. Roles from groups have a padlock, and roles given here have a tick box](images/user.png)
+
+1. Open **Users** and choose their name.
+2. Look at which kind of role it is:
+   - **A tick box** means it was given in Brigalow. Tick or untick it, then choose **Save access**.
+   - **A padlock** means it comes from a group. Choose the link to the group, choose **Members**, and add or remove them there. Then come back and choose **Only sign them out**.
+3. They're signed out, and the change applies when they sign in again.
+
+::: note
+After taking away a group role, check their page once they've signed in again. If the role now has a tick box, it was given in Brigalow too. Untick it and save.
+:::
+
+## Block someone
+
+![A blocked person](images/user-blocked.png)
+
+1. Open their page.
+2. Under **Remove or pause access**, choose the red **Block** button.
+
+They're signed out straight away and can't get back in, even if a group still gives them a role. API tokens they made stop working. What they did stays in the audit log.
+
+To let them back in, choose **Unblock**. Tokens they made before stay off, so they'll need new ones.
+
+## Why you can't change your own page
+
+![An administrator's own page](images/user-yourself.png)
+
+This stops an administrator giving themselves more power, or locking themselves out by mistake. Ask another administrator.
+
+# Signing policies
+
+A policy is a rule for one kind of signing: which key to use, who may ask, who has to approve, and whether a timestamp is needed. The script portal uses two.
+
+| Policy | Used for | Approval |
+|---|---|---|
+| **Automatic** | Scripts that pass every check | None |
+| **Review** | Scripts the checks send to a person | One or more approvers |
+
+## What you can set
+
+| Setting | Choices | Our advice |
+|---|---|---|
+| `approvers` | `role:approver` for anyone with the Approver role. Or named people, by their permanent ID, who also need the Approver role | `role:approver`, so you manage reviewers on the **Users** page |
+| `required` | How many must approve, up to 32 | 1 to start. Use 2 for scripts that reach important systems |
+| `ttl_seconds` | How long a request stays open, up to 7 days | 7 days (`604800`) |
+| `timestamp` | `disabled`, `optional` or `required` | `required`, once you've set up a timestamp service |
+
+One rejection always stops a request, whatever `required` says.
+
+## Policies can't be edited
+
+This is deliberate. Each signature records the policy that allowed it, so changing a policy would change history. To change a rule, create a new policy with a new name, then tell Brigalow to use it. SOP 7 in the *Standard Operating Procedures* has the steps.
+
+# Signing keys and certificates
+
+![The life of a signing key](diagrams/key-life.png)
+
+| Stage | What it means | Who moves it on |
+|---|---|---|
+| **Generated** | The key exists in the HSM and is registered. It can't sign yet | Key custodian |
+| **Certificate issued** | Your authority's certificate has been loaded and matches the key | Key custodian |
+| **Active** | It can sign | Key custodian |
+| **Disabled** | It can never sign again, and people can't download scripts it signed | Key custodian |
+| **Retired** | Closed. Kept so old records still make sense | Key custodian |
+
+There's no page for keys. Custodians use the API, with the commands in the *Azure Deployment Guide* and the procedures.
+
+## Renewing a certificate
+
+Brigalow never puts a second certificate on a key that's in use. When a certificate is due to expire, you make a new key, get a certificate for it, and move the policies across. Start **two months** before it expires, because your certificate authority and your Windows team both need time.
+
+::: warning
+On Azure, the deployment tool works with one script key at a time. Nobody can get scripts signed between switching to the new key and loading its certificate, so plan a maintenance window. SOP 8 covers it. We haven't rehearsed that procedure on Azure yet.
+:::
+
+## If a key might be compromised
+
+The key can't be copied out of the HSM, but someone who took over the server could ask it to sign things. Follow SOP 9 straight away. In short: disable the key, find out what it signed, then decide whether to stop trusting the certificate.
+
+# The audit log
+
+![The audit log and its copies](diagrams/audit-chain.png)
+
+Every important action adds an entry: sign-ins, uploads, results, decisions, downloads, access changes, key changes and exports. Entries can't be edited or deleted through Brigalow, and its database login isn't allowed to either.
+
+![The Audit log page](images/audit-log.png)
+
+## Find something
+
+1. Open **Audit log**.
+2. Type a person's name, a script's name or a ticket number, then choose **Search**.
+3. To look at a period, set **From** and **To** before you search.
+4. Choose **Decisions**, **Sign-ins and access** or another filter to narrow it down.
+5. Choose **Entry** and its number to see everything that was stored.
+
+## Give an assessor evidence
+
+![Giving an assessor evidence](diagrams/guide-audit.png)
+
+1. Choose **Download as evidence**. This is the whole log, exactly as stored.
+2. Choose **Download for Excel** for a copy that's easy to read.
+3. Ask your security team for the last entry in the SIEM: its number and its `EntryHash`.
+4. Send all three to the assessor, with the `brig` tool. Whoever runs your server can give you that. It's inside the Brigalow image.
+
+The assessor checks the evidence file with the `brig` tool:
+
+```bash
+brig audit verify brigalow-audit.jsonl
+```
+
+## What that check proves, and what it doesn't
+
+| Question | Does it answer it? |
+|---|---|
+| Was any entry changed? | Yes |
+| Was any entry taken out of the middle, or moved? | Yes |
+| Did someone who controls the database rewrite the whole log? | **No.** You need a second copy to compare with |
+| Are entries missing from the end? | **No.** You need a second copy to compare with |
+
+There are two ways to get that second copy:
+
+| Set-up | Use |
+|---|---|
+| **Azure Key Vault** | The copy in Microsoft Sentinel or your other SIEM. Compare the last entry's number and `EntryHash` |
+| **Your own HSM (PKCS#11)** | A signed checkpoint, made with `brigalow-audit checkpoint` and kept somewhere else |
+
+Signed checkpoints aren't available with Azure Key Vault yet, so connect a SIEM if you deploy on Azure.
+
+# Connect your SIEM
+
+A SIEM is where your security team watches for trouble across every system. Brigalow sends it a copy of every audit entry.
+
+![How an entry reaches your SIEM](diagrams/guide-siem.png)
+
+Brigalow sends entries in order, starting with the first one ever made. It only moves on when your SIEM accepts an entry. If the SIEM is down, it keeps trying and catches up later. An entry can arrive twice, but is never skipped. `Seq` is unique, so use it to remove repeats.
+
+## Check it's working
+
+![The Sentinel page](images/siem.png)
+
+1. Choose **Sentinel**, **Splunk** or **SIEM** in the menu. The name depends on what's connected.
+2. Look at the status.
+3. If you're an administrator, choose **Send a test entry**.
+4. Under **Find it in**, copy the first search and run it in your SIEM. Your test entry has the action `siem.tested`. Microsoft Sentinel can take a few minutes to show it.
+
+| Status | What it means | What to do |
+|---|---|---|
+| **Up to date** | Your SIEM has confirmed every entry | Nothing |
+| **Sent** | Every entry has gone by syslog, which doesn't confirm arrival | Check at the other end now and then |
+| **Catching up** | New entries are on their way | Nothing. It clears in a few seconds |
+| **Not getting through** | Your SIEM isn't accepting entries | Read **What's wrong** and follow SOP 11 |
+
+## What you can connect
+
+| Kind | Confirms arrival? | Tested against |
+|---|---|---|
+| Microsoft Sentinel | Yes | A real Log Analytics workspace in Azure |
+| Splunk | Yes | A local stand-in, not a real Splunk |
+| HTTPS (anything that accepts JSON) | Yes | A local stand-in |
+| Syslog over TLS (QRadar, ArcSight and others) | No | A local stand-in |
+
+For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment tool can't set up the others yet, so they need changes to Brigalow's settings file. Those are in `docs/guides/siem.md` in the repository.
+
+## Alerts worth setting up
+
+| Watch for | `Action` | Why |
+|---|---|---|
+| A script matched malware, or was blocked | `script.scanned`, with `Details.route` equal to `block` | Someone may have an infected file, or be testing the limits |
+| Someone's access changed in Brigalow | starts with `access.` | New approvers and administrators matter |
+| Someone joined a Brigalow group | In Entra ID's own audit log, not Brigalow's | It gives them the same power, and Brigalow can't see it happen |
+| A key changed | starts with `key.` | This should only happen when you've planned it |
+| A policy was created | `policy.created` | It could lower the number of approvals |
+| No entries for a day | none | Brigalow or the feed may have stopped |
+
+For Microsoft Sentinel, this search finds changes to keys, policies and access:
+
+```kusto
+Brigalow_CL
+| where Action startswith "key." or Action startswith "access." or Action == "policy.created"
+| project TimeGenerated, ActorName, Action, Subject, Details
+```
+
+# Roll signing out to Windows
+
+Getting scripts signed doesn't stop unsigned ones. Windows does that, once you turn it on.
+
+![Getting your certificate onto computers](diagrams/windows-setup.png)
+
+![Turning on enforcement safely](diagrams/rollout.png)
+
+## Step 1. Send out the certificates
+
+| Certificate | Windows store |
+|---|---|
+| Your certificate authority's root | Trusted Root Certification Authorities |
+| Any issuing authority between the two | Intermediate Certification Authorities |
+| The script signing certificate | Trusted Publishers |
+
+Use the *Local Computer* stores, not a single user's.
+
+- **Group Policy:** Computer Configuration, Policies, Windows Settings, Security Settings, Public Key Policies.
+- **Intune:** a *Trusted certificate* profile for the root and issuing certificates. Trusted Publishers needs a custom profile with the setting below.
+
+```text
+OMA-URI:   ./Device/Vendor/MSFT/RootCATrustedCertificates/TrustedPublisher/<thumbprint>/EncodedCertificate
+Data type: String
+Value:     the certificate in Base64, on one line
+```
+
+Check one computer with a signed script:
+
+```powershell
+Get-AuthenticodeSignature .\Any-Signed-Script.ps1 | Format-List Status, SignerCertificate
+```
+
+It should say `Valid`.
+
+## Step 2. Sign the scripts you already use
+
+List them before you turn anything on: login scripts, scheduled tasks, monitoring agents, deployment tools and anything in shared folders. Upload each one, or replace it.
+
+Some products come with their own signed scripts. Add their certificates to Trusted Publishers if you trust them.
+
+## Step 3. Watch first
+
+Turn on App Control in audit mode. Nothing is stopped, but Windows records what would have been.
+
+- Look in Event Viewer under **Applications and Services Logs, Microsoft, Windows, AppLocker, MSI and Script**. Event 8028 is a script that wouldn't have passed. Windows Server Core doesn't have this log.
+- Programs are recorded under **CodeIntegrity, Operational**. Event 3076 is one that would have been blocked.
+
+Leave it on long enough to cover month-end and other occasional jobs.
+
+## Step 4. Pilot
+
+Choose a few computers whose owners will tell you quickly if something breaks. For them:
+
+1. Set the PowerShell execution policy to `AllSigned` with Group Policy, not on each computer. The setting is **Turn on Script Execution**, under Administrative Templates, Windows Components, Windows PowerShell. Choose **Allow only signed scripts**. Microsoft documents that this overrides anything typed on the command line.
+2. Switch App Control from audit to enforced.
+
+If you use Azure Artifact Signing instead of your own key, use App Control only. Its certificate changes about once a day, which `AllSigned` can't follow.
+
+| Setting | On its own | With the other |
+|---|---|---|
+| `AllSigned` | Stops accidents. In our test, one extra word on the command line got past it when it was set on the computer itself | Unsigned scripts are refused |
+| App Control | Takes powers away from unsigned scripts, and stops unsigned programs | The same, even if someone sidesteps `AllSigned` |
+
+## Step 5. Widen it
+
+Go group by group. Move on only when nothing that people need has been stopped. Keep a way back: know how to remove the policy from one computer quickly.
+
+# API tokens for pipelines
+
+A build pipeline can upload scripts with an API token instead of a person's sign-in. Its scripts go through the same checks, and risky ones still wait for a reviewer.
+
+## Create one
+
+1. Open a working session (*Azure Deployment Guide*, section 12), signed in as an administrator.
+2. Create the token. This one lasts 30 days, which is the longest allowed. Use the ID of your **automatic** policy, which was in the answer when you created it:
+
+   ```bash
+   api "$B/v1/orgs/$ORG/tokens" --data "{\"project\":\"$PROJECT\",\"policy\":\"<policy ID>\",\"expires_at\":$(( $(date +%s) + 2591000 ))}"
+   ```
+
+3. Copy `token` from the answer straight into your build system's secret store. Brigalow can't show it again.
+4. Keep `id` somewhere. You need it to turn the token off.
+
+## Turn one off
+
+```bash
+api "$B/v1/orgs/$ORG/tokens/<id>" --request DELETE
+```
+
+Blocking the person who made a token also turns it off.
+
+# Looking after Brigalow
+
+## A simple routine
+
+| How often | What to do | Procedure |
+|---|---|---|
+| Every working day | Check scripts in progress, approvals that are close to closing, and the SIEM page | SOP 10 |
+| Every working day | Rebuild the sandbox image, so malware signatures are fresh | SOP 12 |
+| Monthly | Download the audit log, verify it and store it | SOP 13 |
+| Every three months | Review who has each role | SOP 5 |
+| Every six months | Practise restoring the database | SOP 15 |
+| When there's a release | Upgrade the test site, then production | SOP 14 |
+| Two months before it expires | Replace the signing certificate | SOP 8 |
+
+## What's kept, and for how long
+
+| Record | Where | How long |
+|---|---|---|
+| Uploaded scripts, results and decisions | Database | Kept. There's no automatic deletion yet |
+| Audit log | Database, and your SIEM | Kept in the database. Your SIEM follows its own settings |
+| Names and sign-ins | Database | Kept, so old records still make sense |
+| Database backups | Azure | 7 days with our template. You can set up to 35 |
+
+Agree on how long to keep uploads with your records team before you start. Uploaded scripts can contain server names and other internal details.
+
+## Show people where to get help
+
+Your help desk's name, phone, email and web address can appear on every page. On Azure, add `--support-name` and the others when you deploy. Brigalow can also show your organisation's logo, with the `logo_file` setting. The Azure deployment tool can't set that yet.
+
+# When something goes wrong
+
+| What you see | Likely cause | What to do |
+|---|---|---|
+| The page won't load, or says access is denied | The person's network isn't on the allow list | Add the range (SOP 6) |
+| Microsoft says the reply address doesn't match | The app registration's address is wrong | Compare it with the *Azure Deployment Guide*, section 6 |
+| **You don't have access yet** | No role | Give them one, or add them to a group |
+| Someone in the right group has no roles | They joined after signing in, or belong to so many groups that Entra ID leaves the list out | Ask them to sign in again. If that doesn't help, give the role on the **Users** page |
+| **Couldn't finish**, once | A sandbox didn't start | Ask them to upload it again |
+| **Couldn't finish**, every time | Sandboxes can't start. The registry, network or Azure quota may have changed | Look at the sandbox resource group, whose name ends in `-sandbox` |
+| Everything needs review | That's normal for scripts that change things | Read guide 3 in the *User Guide* |
+| Signed scripts can't be downloaded | The key has been disabled | See SOP 9 |
+| **Not getting through** on the SIEM page | An expired token, a changed address or an untrusted certificate | SOP 11 |
+| The whole site is unavailable | Look at `/healthz`. It checks the database and the vault | See below |
+
+## Check the site's health
+
+```bash
+curl https://<your Brigalow address>/healthz
+```
+
+| Answer | What it means |
+|---|---|
+| `"status":"ok"` | The database and the signing key both answer |
+| `"status":"unavailable"` | One of them doesn't. If `/livez` still answers, Brigalow itself is running |
+
+Common causes are a stopped database, a key turned off in the vault, or a change to the managed identity's permissions.

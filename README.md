@@ -5,7 +5,7 @@ Open-source, self-hosted signing for software and scripts. Keys stay in an HSM, 
 - **Build systems** send a digest. Brigalow checks who is asking and whether policy allows it, then has the HSM sign it.
 - **People** upload a PowerShell script in the browser. Brigalow scans it, runs it in a sealed sandbox, and signs it if the checks find nothing risky. Anything doubtful goes to a reviewer. See [the script portal](docs/script-portal.md).
 
-![The Brigalow overview: counts of scripts waiting, signed and blocked, above a table of recent uploads](docs/images/overview.png)
+![The Brigalow overview: counts of scripts waiting, signed and blocked, above a table of recent uploads](docs/documents/images/overview.png)
 
 > **Status: implementation spans Phases 0–9; phase issues track local and hosted acceptance gates.** Implemented: OIDC/RBAC, tenant isolation, HSM/lab key custody, digest signing and CMS/timestamps, approvals, release windows, gates, provenance, native-tool integrations, optional private CA, rate limits, signed audit checkpoints and recovery drills. Phase 9 adds a local CSC mock only. See [phase issues](https://github.com/yumaitau/brigalow/issues) for the authoritative completion evidence. This remains development software. A test deployment runs in Azure Australia East; there is no production deployment or public CA integration.
 
@@ -14,6 +14,14 @@ Open-source, self-hosted signing for software and scripts. Keys stay in an HSM, 
 - **Try one signature locally.** Run the disposable lab from a checkout. It signs a fixture through the real CLI, then checks the signature, detached CMS and timestamp with OpenSSL. [First-signature guide](docs/getting-started.md)
 - **Connect a build.** Use a scoped identity, select a test policy and verify the output on the build machine. [First client request](docs/getting-started.md#sign-your-own-artifact) · [GitHub Actions](docs/integrations/github-actions.md)
 - **Evaluate a deployment.** Start with the single-instance reference, trace each trust boundary to its tests, and rehearse recovery with your own provider. [Production setup](deploy/production/README.md) · [Threat map](docs/threat-model.md#operator-threat-map) · [Operations](docs/operations.md)
+
+## Documents
+
+Branded PDF and Word copies to read, share or adapt. [See all eight](docs/documents/README.md).
+
+- [How script signing works](docs/documents/Brigalow-How-Script-Signing-Works.pdf), in plain language, with words you can use to explain it
+- [User guide](docs/documents/Brigalow-User-Guide.pdf), [administrator guide](docs/documents/Brigalow-Administrator-Guide.pdf) and [15 operating procedures](docs/documents/Brigalow-Standard-Operating-Procedures.pdf)
+- [Azure deployment guide](docs/documents/Brigalow-Azure-Deployment-Guide.pdf), [solution design](docs/documents/Brigalow-Solution-Design.pdf) and [security](docs/documents/Brigalow-Security.pdf)
 
 ## Guides
 
@@ -41,7 +49,7 @@ In the wrong account? Choose **Sign out**, then **Use a different account**.
 
 **2. Upload your script.** Choose **Scripts** in the sidebar. Drag your files onto the box, or choose them, then select **Check and sign**. You can upload up to 20 `.ps1`, `.psm1` or `.psd1` files at once, 20 MB each. If your team uses tickets, add the ticket or change number so people can search for it later.
 
-![The Scripts page, with an upload box above a list of your uploads and their status](docs/images/upload.png)
+![The Scripts page, with an upload box above a list of your uploads and their status](docs/documents/images/scripts.png)
 
 **3. Wait a minute or two.** Brigalow scans the script for malware, reads the code and runs it in a sealed sandbox. The page updates by itself, and you can leave it.
 
@@ -58,15 +66,15 @@ In the wrong account? Choose **Sign out**, then **Use a different account**.
 
 **5. Download the signed copy.** Use this file, not your original. Changing even one character breaks the signature, so if you need to edit the script, edit your original and upload it again.
 
-![A signed script, with a Download signed script button](docs/images/signed.png)
+![A signed script, with a Download signed script button](docs/documents/images/signed.png)
 
 **Not signed?** Open the script. The page says why, who decided, when, and what to do next. This one was rejected by a reviewer:
 
-![A rejected script. It shows the reviewer's reason in full, their name, the date and time, and what to do next](docs/images/rejected.png)
+![A rejected script. It shows the reviewer's reason in full, their name, the date and time, and what to do next](docs/documents/images/rejected.png)
 
 This one was blocked by the automatic checks, which nobody can override. It tells you which line is the problem:
 
-![A blocked script. The first finding says it downloads code and runs it, on line 2, and that this stops signing](docs/images/blocked.png)
+![A blocked script. The first finding says it downloads code and runs it, on line 2, and that this stops signing](docs/documents/images/blocked.png)
 
 **Signed automatically:** scripts that only read, calculate or print, like this one:
 
@@ -84,13 +92,13 @@ Anything that changes a computer, such as restarting a service or deleting a fil
 
 **1. Open Approvals.** A number in the sidebar shows how many are waiting for you. Choose **Review** beside one.
 
-![The Approvals page. One script is waiting for you, with a Review button. Two others are waiting for someone else, with the reason](docs/images/approvals.png)
+![The Approvals page. One script is waiting for you, with a Review button. Two others are waiting for someone else, with the reason](docs/documents/images/approvals.png)
 
 The second list shows requests you can't approve, why, and who can.
 
 **2. Read the evidence, top to bottom.** Check who uploaded it, what the checks found, and the full source. Select a line number to jump to that line.
 
-![A script waiting for review: the uploader's name, one finding on line 3, the full source, then Approve and Reject buttons](docs/images/review.png)
+![A script waiting for review: the uploader's name, one finding on line 3, the full source, then Approve and Reject buttons](docs/documents/images/review.png)
 
 **3. Decide.** **Approve this script** and **Reject this script** stay at the bottom of the screen while you read. Before you choose, ask yourself:
 
@@ -112,7 +120,7 @@ Approving lets this exact file be signed. The audit log records every decision, 
 
 **Let someone in.** Ask them to open Brigalow and sign in once. They'll see a page saying they don't have access yet, and a number appears beside **Users** for you. Choose **Give access**, tick their roles and select **Save access**.
 
-![The Users page. One person is waiting for access. Five others are listed with their roles and status](docs/images/users.png)
+![The Users page. One person is waiting for access. Five others are listed with their roles and status](docs/documents/images/users.png)
 
 | Role | What they can do |
 | --- | --- |
@@ -124,13 +132,13 @@ Approving lets this exact file be signed. The audit log records every decision, 
 
 **Can't untick a role?** It comes from a group in your sign-in service, such as Microsoft Entra ID. Their page lists those roles separately, with a padlock and a link to the group. Take them out of the group, then choose **Only sign them out**. Key custodians always come from a group, so nobody who manages users can give themselves the keys. You can't change your own access.
 
-![Jo Nguyen's page. One role is managed in Microsoft Entra ID, with steps to take it away. The others have tick boxes](docs/images/user.png)
+![Jo Nguyen's page. One role is managed in Microsoft Entra ID, with steps to take it away. The others have tick boxes](docs/documents/images/user.png)
 
 **Remove someone.** Open their name and choose **Block**. It takes effect straight away, even if they're signed in.
 
 **See who did what.** Open **Audit log** and search for a person, script or ticket number. **Download for Excel** gives you a readable copy. **Download as evidence** gives you the exact entries, and `brig audit verify` shows whether any were changed or taken out of the middle.
 
-![The audit log, with a search box above entries that say who did what and when](docs/images/audit-log.png)
+![The audit log, with a search box above entries that say who did what and when](docs/documents/images/audit-log.png)
 
 ### Make Windows run only signed scripts
 
