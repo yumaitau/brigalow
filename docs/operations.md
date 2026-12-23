@@ -20,6 +20,8 @@ Postgres updates one budget row per credential. The first rejection in each wind
 
 ## Signed audit checkpoints
 
+This needs `backend = "pkcs11"`. It isn't available with Azure Key Vault yet, so there, compare the last entry with your SIEM's copy.
+
 Use a dedicated HSM audit key and operator configuration, separate from policy and CA issuer keys. The operator command uses the restricted normal application DB role and appends checkpoint records; it never updates/deletes audit entries. Do not register the audit key as a signing-policy key.
 
 ```sh

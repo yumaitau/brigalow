@@ -17,7 +17,6 @@ var suffix = substring(uniqueString(subscription().id, resourceGroup().id), 0, 6
 var tags = { app: 'brigalow', purpose: 'signing-test' }
 var roles = {
   acrPull: '7f951dda-4ed3-4680-a7ca-43fe172d538d'
-  cryptoUser: '12338af0-0e69-4776-bea7-57ae8d297424'
   cryptoOfficer: '14b46e9e-c2b7-41b4-b07b-48a6ebf60603'
   containerInstances: '5d977122-f97e-4b4d-a52f-6b43003ddb4d'
 }
@@ -48,6 +47,28 @@ resource sandboxRules 'Microsoft.Network/networkSecurityGroups@2024-05-01' = {
         properties: {
           priority: 4000, direction: 'Inbound', access: 'Deny', protocol: '*'
           sourceAddressPrefix: '*', sourcePortRange: '*', destinationAddressPrefix: '*', destinationPortRange: '*'
+        }
+      }
+      // 'Deny everything' doesn't cover Azure's own DNS, metadata and licensing services. They have to be named.
+      {
+        name: 'deny-azure-dns'
+        properties: {
+          priority: 101, direction: 'Outbound', access: 'Deny', protocol: '*'
+          sourceAddressPrefix: '*', sourcePortRange: '*', destinationAddressPrefix: 'AzurePlatformDNS', destinationPortRange: '*'
+        }
+      }
+      {
+        name: 'deny-azure-metadata'
+        properties: {
+          priority: 102, direction: 'Outbound', access: 'Deny', protocol: '*'
+          sourceAddressPrefix: '*', sourcePortRange: '*', destinationAddressPrefix: 'AzurePlatformIMDS', destinationPortRange: '*'
+        }
+      }
+      {
+        name: 'deny-azure-licensing'
+        properties: {
+          priority: 103, direction: 'Outbound', access: 'Deny', protocol: '*'
+          sourceAddressPrefix: '*', sourcePortRange: '*', destinationAddressPrefix: 'AzurePlatformLKM', destinationPortRange: '*'
         }
       }
       {
@@ -137,10 +158,20 @@ resource vault 'Microsoft.KeyVault/vaults@2023-07-01' = {
     softDeleteRetentionInDays: 7
   }
 }
+// Azure's own Key Vault Crypto User role can also change keys and back them up. Signing needs neither.
+resource signRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
+  name: guid(resourceGroup().id, 'brigalow-sign')
+  properties: {
+    roleName: 'Brigalow signing (${suffix})'
+    description: 'Read and sign with Brigalow keys. Nothing else.'
+    assignableScopes: [resourceGroup().id]
+    permissions: [{ actions: [], dataActions: ['Microsoft.KeyVault/vaults/keys/read', 'Microsoft.KeyVault/vaults/keys/sign/action'] }]
+  }
+}
 resource signer 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(vault.id, identity.id, roles.cryptoUser)
+  name: guid(vault.id, identity.id, 'brigalow-sign')
   scope: vault
-  properties: { principalId: identity.properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.cryptoUser) }
+  properties: { principalId: identity.properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: signRole.id }
 }
 resource keyOperator 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   name: guid(vault.id, operatorObjectId, roles.cryptoOfficer)

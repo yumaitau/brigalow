@@ -8,7 +8,7 @@ It starts with the first entry ever made, and only moves on once your SIEM accep
 
 Administrators and auditors have a page for it in the menu, called **Sentinel**, **Splunk** or **SIEM** depending on what you've connected. It shows whether every entry has arrived and, if not, why and since when. Administrators can choose **Send a test entry** to check the whole path. The page also has searches to paste into Sentinel or Splunk.
 
-![The Sentinel page. It says every entry has been sent, and has searches to paste into Sentinel](../images/siem.png)
+![The Sentinel page. It says every entry has been sent, and has searches to paste into Sentinel](../documents/images/siem.png)
 
 ## Splunk
 

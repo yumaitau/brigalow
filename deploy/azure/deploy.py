@@ -23,7 +23,8 @@ p.add_argument("--artifact-signing", help="JSON: url, root (PEM file) and profil
 p.add_argument("--sentinel", action="store_true", help="send the audit log to a Log Analytics table that Microsoft Sentinel can use")
 for name in ("name", "email", "phone", "url"):
     p.add_argument("--support-" + name, help="shown on every page as the place to get help")
-p.add_argument("--stage", choices=["prepare", "database", "migrate", "app"], required=True)
+p.add_argument("--server", help="name of a restored database server, for the check-restore stage")
+p.add_argument("--stage", choices=["prepare", "database", "migrate", "check-restore", "app"], required=True)
 a = p.parse_args()
 here, work = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.work)
 assert work.stat().st_mode & 0o077 == 0, "--work must be private (0700)"
@@ -101,6 +102,14 @@ elif a.stage == "migrate":
     # Upgrades: apply new migrations before deploying the image that needs them.
     job("db-migrate", digest("brigalow"), ["brigalow-admin", "migrate"],
         [{"name": "BRIGALOW_DB_HOST", "value": out["databaseHost"]}, {"name": "BRIGALOW_DB_USER", "value": "brigalow_owner"}, {"name": "BRIGALOW_BACKEND", "value": "disabled"}])
+elif a.stage == "check-restore":
+    # Reads a restored copy with the website's own limited login. Changes nothing.
+    assert a.server and a.server != out["databaseHost"].split(".")[0], "--server must name the restored copy, not the live database"
+    sql = (f"BEGIN; SELECT set_config('brigalow.org_id','{state['org']}',true); "
+           "SELECT 'Audit entries: '||count(*)||', last: '||max(seq) FROM brigalow.audit_entries; SELECT 'Scripts: '||count(*) FROM brigalow.script_intakes; COMMIT;")
+    job("db-check", out["registryServer"] + "/postgres:16-alpine", ["sh", "-c", f'PGPASSWORD="$APP_PASSWORD" psql "host=$DB user=brigalow_runtime dbname=brigalow sslmode=require" -v ON_ERROR_STOP=1 -At -c "{sql}"'],
+        [{"name": "DB", "value": a.server + ".postgres.database.azure.com"}])
+    print("The counts are in Log Analytics. See SOP 15 in docs/documents.")
 elif a.stage == "database":
     assert a.organisation, "--organisation is required"
     db = [{"name": "BRIGALOW_DB_HOST", "value": out["databaseHost"]}, {"name": "BRIGALOW_DB_USER", "value": "brigalow_owner"}, {"name": "BRIGALOW_BACKEND", "value": "disabled"}]

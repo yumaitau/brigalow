@@ -66,7 +66,7 @@ az account get-access-token --subscription <subscription> --scope api://<client-
 
 ## What the app identity can do
 
-- Sign and read keys in this one vault (`Key Vault Crypto User`).
+- Read and sign with keys in this one vault, through a role made for it. Azure's own `Key Vault Crypto User` role can also change keys and back them up, so we don't use it.
 - Pull images from this one registry.
 - Create and delete container instances in the separate sandbox resource group.
 - Join containers to the sandbox subnet, and nothing else on the network.

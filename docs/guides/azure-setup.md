@@ -26,7 +26,7 @@ W=$(mktemp -d)
 echo "$W"
 ```
 
-`$W` holds passwords while you work. Keep it until step 9.
+`$W` holds passwords and the names Brigalow was set up with. Every upgrade needs it, and step 9 says how to store it.
 
 ## 2. Create the Azure resources
 
@@ -70,8 +70,8 @@ Copy your certificate authority's root certificate, in PEM format, to `$W/root.p
 deploy() { python3 deploy/azure/deploy.py --subscription "$S" --group "$G" --work "$W" --entra "$W/entra.json" "$@"; }
 deploy --stage prepare
 
-field() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$W/state.json" "$1"; }
-ORG=$(field org); PROJECT=$(field project); KEY=$(field script_key)
+field() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$W/$1.json" "$2"; }
+ORG=$(field state org); PROJECT=$(field state project); KEY=$(field state script_key)
 B="https://brigalow.$(output domain)"
 echo "$B"
 ```
@@ -114,8 +114,10 @@ Create one group for each role:
 | --- | --- |
 | `brigalow-submitters` | Upload scripts and download their own signed copies |
 | `brigalow-approvers` | Read every upload, and approve other people's |
-| `brigalow-admins` | Create projects and policies |
+| `brigalow-admins` | Manage people, projects and policies, and read every script and the audit log |
 | `brigalow-custodians` | Register signing keys. They can't upload or approve |
+
+Two more roles, **Auditor** and **Project administrator**, don't have a group. Give them on the **Users** page.
 
 ```bash
 for role in admins custodians submitters approvers; do
@@ -138,15 +140,18 @@ List every network range that may reach the site. Nobody else can connect.
 
 ```bash
 deploy --stage database --organisation "Example Department"
-deploy --stage app --allow 203.0.113.10/32
+echo 'deploy --stage app --allow 203.0.113.10/32' > "$W/app-command"   # keep this up to date
+source "$W/app-command"
 curl "$B/healthz"
 ```
+
+The `app` stage rebuilds all of Brigalow's settings from the options you give it. **If you leave one out next time, such as `--sentinel`, that feature turns off.** That's why the command goes in a file.
 
 You should see `"status":"ok"`.
 
 ## 7. Give the script key a certificate
 
-Sign in as a custodian. These two files work like a password for up to an hour.
+Sign in as a custodian. This makes two files, `session.txt` and `session.json`, that work like a password for up to an hour.
 
 ```bash
 az account get-access-token --subscription "$S" --scope "api://$APP/cli" --query accessToken -o tsv \
@@ -169,6 +174,14 @@ api "$B/v1/orgs/$ORG/keys/$KEY/csr" --data '{"subject":"CN=Example Department Sc
 ```
 
 Send `script-signing.csr` to your certificate authority. Ask for a **code signing** certificate. The name you put in the subject is what people see as the publisher.
+
+**Using the throwaway authority from step 4?** Sign the request yourself, and leave `issuing-ca.der` out of the command that follows:
+
+```bash
+printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=codeSigning\n' > "$W/leaf.ext"
+openssl x509 -req -in script-signing.csr -CA "$W/root.pem" -CAkey "$W/root.key" -days 365 \
+  -extfile "$W/leaf.ext" -outform DER -out script-signing.der
+```
 
 When it comes back, save it and any issuing certificates in DER format, and load them with the signing certificate first:
 
@@ -198,7 +211,7 @@ while IFS= read -r policy; do
 done < "$W/policies.txt"
 ```
 
-To need two approvals, set `required` to 2. Policies can't be edited: create new ones with new names, then deploy again with `--policies new-auto,new-review`.
+To need two approvals, set `required` to 2. Policies can't be edited: create new ones with new names, then add `--policies new-auto,new-review` to `$W/app-command` and run it.
 
 Without timestamps, signatures stop working when the certificate expires. [Add a timestamp service](../../deploy/azure/README.md#add-timestamps), then use `"timestamp": "required"`.
 
@@ -206,7 +219,7 @@ Without timestamps, signatures stop working when the certificate expires. [Add a
 
 1. Remove yourself from `brigalow-custodians`. Custodians can't upload or approve.
 2. Let people in. Either add them to `brigalow-submitters` and `brigalow-approvers`, or ask them to sign in once and give them a role on the **Users** page.
-3. Store the two database passwords in your password manager, then delete the private folder with `rm -r "$W"`.
+3. Store the private folder. Delete `$W/root.key` if it exists, along with `session.txt` and `session.json`. Put everything else in your organisation's secret store, then delete the copy on your computer with `rm -r "$W"`. You'll need it for every upgrade or change.
 4. Open the site, sign in and upload a script.
 
 Group changes reach a browser at the next sign-in. The Azure CLI can take about 90 minutes.
@@ -222,11 +235,46 @@ Group changes reach a browser at the next sign-in. The Azure CLI can take about 
 | A script says "The checks couldn't finish" | Look for errors in the sandbox resource group, whose name ends in `-sandbox` |
 | A command returns `Forbidden` | You're missing the role for that step, or your Azure CLI token is older than the group change |
 
+## Open a working session
+
+Do this whenever you come back to change something.
+
+1. Get the private folder from your secret store, and put it on your computer.
+2. In the top folder of the repository, run this. Change the first three values to yours:
+
+```bash
+S=<subscription ID>
+G=rg-brigalow
+W=<path to the private folder>
+
+az login
+chmod -R go-rwx "$W"
+output() { az deployment group show --subscription "$S" -g "$G" -n brigalow --query "properties.outputs.$1.value" -o tsv; }
+deploy() { python3 deploy/azure/deploy.py --subscription "$S" --group "$G" --work "$W" --entra "$W/entra.json" "$@"; }
+field() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$W/$1.json" "$2"; }
+R=$(output registryName)
+ORG=$(field state org); PROJECT=$(field state project); KEY=$(field state script_key)
+APP=$(field entra client_id)
+B="https://brigalow.$(output domain)"
+```
+
+3. To work with keys, policies or tokens, sign in to Brigalow too. Run the first block of commands in step 7, which makes `session.txt` and defines `api`. You get the roles you had when you last ran `az login`, so if you've just joined a group, run `az logout` and `az login` first.
+
+When you finish, delete `session.txt` and `session.json`. If anything else in the folder changed, put the new copy in your secret store. Then delete the folder from your computer.
+
 ## Upgrading
 
-Build the new image as in step 3, then apply database changes before starting it:
+**Installed before 23 December 2026?** Do this once, before anything else. Run the commands in step 2 that write `params.json` and create the deployment. That stops the sandbox using Azure's own DNS service, and gives Brigalow a smaller Key Vault role. Wait five minutes, then remove the old role:
+
+```bash
+az role assignment delete --subscription "$S" --role "Key Vault Crypto User" \
+  --assignee-object-id "$(output identityPrincipalId)" \
+  --scope "$(az keyvault show --subscription "$S" -n "$(output vaultName)" --query id -o tsv)"
+```
+
+For every upgrade, open a working session. Build both images as in step 3, then apply database changes before starting the new version:
 
 ```bash
 deploy --stage migrate
-deploy --stage app --allow 203.0.113.10/32
+source "$W/app-command"
 ```
