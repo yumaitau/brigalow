@@ -1,0 +1,81 @@
+# Get your first verified signature
+
+Brigalow keeps the artifact on the build machine. The client sends a SHA-256 digest to a policy-bound signing key. This guide starts with a disposable lab and finishes with a request you can use against a provisioned test project.
+
+## Run the signing lab
+
+Use a local macOS or Linux development machine with Git, current stable Rust, a native compiler toolchain, OpenSSL 3 on PATH, Python 3 and Docker with Compose. The first build downloads crates and container images. The harness generates its own private CA, service credentials and P-256 lab key.
+
+1. Open the repository root. For a new checkout, run the following commands.
+
+   ```sh
+   git clone https://github.com/yumaitau/brigalow.git
+   cd brigalow
+   ```
+
+2. Choose a **local** Docker context. The commands below use Colima as an example. Replace `colima` with the name of your local engine. It must support bind mounts from your temporary directory. For the full suite, the repository directory must also be shared with the engine.
+
+   ```sh
+   rustc --version
+   openssl version
+   python3 --version
+   docker context ls
+   local_context=colima
+   docker --context "$local_context" info --format '{{.Name}}'
+   docker --context "$local_context" compose version
+   ```
+
+3. Run the lab. A private temporary directory under your home directory works with common desktop-engine file sharing settings.
+
+   ```sh
+   lab_tmp=$(mktemp -d "$HOME/brigalow-lab.XXXXXXXX")
+   TMPDIR="$lab_tmp" scripts/e2e.sh --context "$local_context" --signing-demo
+   ```
+
+   Look for **Verified raw signature, detached CMS and timestamp against the generated lab CA.** The harness starts Postgres, a test identity provider and timestamp service on random loopback ports. It migrates the database, exercises the restricted login, provisions a test policy, invokes `brig sign` over HTTPS and verifies its outputs independently with OpenSSL. It also checks that a required timestamp failure releases no signature. On exit it removes its containers, test records, generated keys and signatures. Remove the empty parent with `rmdir "$lab_tmp"`.
+
+For HSM custody, approvals, gates, native tools, production-mode ingress and restore coverage, run the same command without `--signing-demo`, with a new temporary directory. The full suite builds additional Linux images. To try the offline verifier tests without Docker, run `cargo test --locked -p brig --test audit --test checkpoints` in the repository.
+
+## Sign your own artifact
+
+Use a separately provisioned test project for this step. The disposable demo removes its project when it finishes. Ask the project administrator for the HTTPS origin, organisation and project UUIDs, exact test policy name or UUID, and public CA certificates. The HTTPS CA authenticates the service. The signing CA authenticates the certificate that signed the artifact.
+
+1. From the checkout, build the CLI and check its version.
+
+   ```sh
+   cargo run --locked -p brig -- --version
+   ```
+
+2. Set the non-secret values below for your test project. Supply `BRIGALOW_TOKEN` through your build runner's secret injection or workload identity. Use a fresh output filename. A CMS policy needs an active RSA-3072 or P-256 key with its certificate chain.
+
+   ```sh
+   signing_origin=https://signing.example
+   org_id=YOUR_ORGANISATION_UUID
+   project_id=YOUR_PROJECT_UUID
+   policy_name=test
+   cargo run --locked -p brig -- sign \
+     --server "$signing_origin" --org "$org_id" --project "$project_id" \
+     --policy "$policy_name" --format cms --ca-file service-ca.pem \
+     --output artifact.cms artifact.bin
+   ```
+
+3. Keep the printed request ID. On success, verify the original bytes against your independently obtained signing CA. OpenSSL's `-purpose any` avoids the default S/MIME email purpose for a code-signing certificate. Use your consuming system's signing-purpose and signer-identity rules before accepting a release.
+
+   ```sh
+   openssl cms -verify -binary -inform DER -in artifact.cms \
+     -content artifact.bin -CAfile signing-ca.pem -purpose any -out /dev/null
+   ```
+
+   Expect `CMS Verification successful`. A required timestamp also produces `artifact.cms.tsr`. A provenance policy produces `artifact.cms.dsse.json`. Verify provenance with the separately pinned attestation key. [Provenance format](attestation-v1.md)
+
+## When something fails
+
+| Symptom | Next check |
+| --- | --- |
+| Compose cannot read a secret or mount a file | Check the context endpoint and desktop file-sharing settings. Use a writable private temporary directory shared with the local engine. |
+| TLS or OIDC verification fails | Check the trusted CA, hostname, system clock, configured issuer and exact organisation audience. For a login, check the registered callback URI and IdP group mapping. |
+| CLI prints a request ID, then times out | Open the request in the organisation's review UI or query `GET /v1/orgs/<org>/requests/<id>` with the authorised credential. Review approval, gate and dispatch status before another submission. |
+| CLI reports a policy/output mismatch | Preserve the ID, check the immutable policy, investigate the server response and audit trail. An upstream signature may already exist. |
+| Server returns 503 at readiness | Check the restricted DB login, migration checksums and provider session. Use the separate owner command for migrations. See [operations](operations.md). |
+
+To provision a persistent test environment, follow the [database, identity, key and policy setup](development.md). For an HSM-backed candidate, use the [single-instance operator procedure](../deploy/production/README.md).

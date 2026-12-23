@@ -24,6 +24,60 @@ Run the released `brigalow-admin` command using a separate private config file s
 4. Configure that exact organisation UUID in `identity.json`. Map the operator's IdP groups to required roles. Org administration does not grant signing/approval authority; keep requester, custodian and approver separation.
 5. Start the application with the restricted runtime login. It refuses missing, extra, failed or checksum-mismatched migrations. Do not run an older binary against a newer schema; restore through the documented recovery procedure if rollback is necessary.
 
+## Assemble a candidate configuration
+
+The following example uses private DNS names and file paths **inside** the reference container. Replace the database host, provider module, token label, IdP endpoints and sample organisation UUID with values from provisioning. The runtime needs read access to its credential files. Its DB login and HSM token must be distinct from the migration owner and optional CA operator.
+
+`config.toml`
+
+```toml
+mode = "production"
+backend = "pkcs11"
+db_host = "postgres.internal.example"
+db_port = 5432
+db_name = "brigalow"
+db_user = "brigalow_runtime"
+db_ca_file = "/run/brigalow/db-ca.pem"
+db_password_file = "/run/brigalow/db-password"
+hsm_module = "/opt/vendor/lib/pkcs11.so"
+hsm_token = "brigalow-signing"
+hsm_pin_file = "/run/brigalow/hsm-pin"
+
+[[trust_anchors]]
+name = "internal-code-signing"
+tier = "private"
+file = "/run/brigalow/code-signing-root.der"
+```
+
+`identity.json` for the first human administrators and custodians
+
+```json
+{
+  "public_url": "https://signing.internal.example",
+  "ca_file": "/run/brigalow/idp-ca.pem",
+  "authorities": [{
+    "org_id": "11111111-1111-4111-8111-111111111111",
+    "name": "staff",
+    "issuer": "https://idp.internal.example",
+    "jwks_url": "https://idp.internal.example/keys",
+    "human": {
+      "client_id": "brigalow",
+      "authorization_url": "https://idp.internal.example/authorize",
+      "token_url": "https://idp.internal.example/token",
+      "group_roles": {
+        "signing-admins": "org_admin",
+        "signing-custodians": "key_custodian"
+      }
+    }
+  }]
+}
+```
+
+1. Register the public OIDC client with S256 PKCE and the exact callback `https://signing.internal.example/auth/11111111-1111-4111-8111-111111111111/staff/callback`. Use the issuer and endpoints published by your IdP. Match the origin to the actual HTTPS port if it differs from 443.
+2. After owner bootstrap and startup, check `/livez` and `/healthz` through the trusted TLS proxy. Readiness should report `mode: production` and `signing_available: true`. Open `/auth/<org>/staff/login` to test the group mapping. Keep an org administrator and a key custodian in separate accounts.
+3. Have an administrator create the project. Have the custodian generate a **test** key, request a CSR, import the private-CA-issued code-signing chain and activate it. The administrator can then bind the key to a test policy. Record the project, key and policy UUIDs. [Lifecycle routes and input fields](../../docs/development.md#key-custody-setup-phase-2)
+4. Add a workload authority with the exact CI issuer, JWKS URL, project UUID, policy UUID and verified repository/ref/workflow/environment rules. Restart the single server to load the configuration. Exercise signing with the intended identity and independently verify the result. [GitHub OIDC setup](../../docs/integrations/github-actions.md) · [Client walkthrough](../../docs/getting-started.md#sign-your-own-artifact)
+
 ## Docker Compose
 
 Set `BRIGALOW_IMAGE` to the reviewed immutable image digest, `BRIGALOW_CONFIG_DIR` to a private directory owned/readable by UID 10001, and `BRIGALOW_TLS_DIR` to a private directory owned/readable by UID 101. Values select paths/images; never put PINs or passwords in the Compose file. Both directories must have mode 0700; all files must be regular files with mode 0600.

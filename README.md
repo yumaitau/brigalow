@@ -7,6 +7,12 @@ Open-source, self-hosted signing for software and scripts. Keys stay in an HSM, 
 
 > **Status: implementation spans Phases 0–9; phase issues track local and hosted acceptance gates.** Implemented: OIDC/RBAC, tenant isolation, HSM/lab key custody, digest signing and CMS/timestamps, approvals, release windows, gates, provenance, native-tool integrations, optional private CA, rate limits, signed audit checkpoints and recovery drills. Phase 9 adds a local CSC mock only. See [phase issues](https://github.com/yumaitau/brigalow/issues) for the authoritative completion evidence. This remains development software. A test deployment runs in Azure Australia East; there is no production deployment or public CA integration.
 
+## Get started
+
+- **Try one signature locally.** Run the disposable lab from a checkout. It signs a fixture through the real CLI, then checks the signature, detached CMS and timestamp with OpenSSL. [First-signature guide](docs/getting-started.md)
+- **Connect a build.** Use a scoped identity, select a test policy and verify the output on the build machine. [First client request](docs/getting-started.md#sign-your-own-artifact) · [GitHub Actions](docs/integrations/github-actions.md)
+- **Evaluate a deployment.** Start with the single-instance reference, trace each trust boundary to its tests, and rehearse recovery with your own provider. [Production setup](deploy/production/README.md) · [Threat map](docs/threat-model.md#operator-threat-map) · [Operations](docs/operations.md)
+
 ## Why
 
 Signing keys still end up on build agents and laptops. Commercial signing platforms fix that, but the only open-source signing server with a long history (SignServer Community Edition) dropped HSM support in 7.7.1 and is labelled non-production. Brigalow aims to be a production-intended, HSM-first option you can run yourself, including air-gapped.
@@ -86,8 +92,8 @@ Requires stable Rust (CI uses the current stable release), OpenSSL, Python 3 and
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+cargo test --locked --workspace
 # Use your explicitly selected local Docker context (e.g. orbstack on macOS).
 scripts/e2e.sh --context orbstack
 ```

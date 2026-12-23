@@ -10,3 +10,5 @@ target/
 __pycache__/
 
 dist/
+node_modules/
+.oracle-gaps-*/

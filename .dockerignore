@@ -7,3 +7,5 @@ fuzz/artifacts
 fuzz/coverage
 dist
 **/__pycache__
+**/node_modules
+oracles/.oracle-gaps-*

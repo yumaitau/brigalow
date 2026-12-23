@@ -41,6 +41,7 @@ pub enum Status {
     Expired,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Approval {
     pub rule: Rule,
     pub requester: String,
@@ -73,16 +74,20 @@ impl Approval {
         })
     }
     pub fn status(&self, now: i64) -> Status {
-        if self.decisions.values().any(|d| *d == Decision::Deny) {
+        if !self.rule.valid() {
             return Status::Denied;
         }
-        if self
-            .decisions
-            .values()
-            .filter(|d| **d == Decision::Approve)
-            .count()
-            >= usize::from(self.rule.required)
-        {
+        let mut approvals = 0usize;
+        for (actor, decision) in &self.decisions {
+            if !self.rule.approvers.contains(actor) || !self.independent_of(actor) {
+                continue;
+            }
+            match decision {
+                Decision::Deny => return Status::Denied,
+                Decision::Approve => approvals += 1,
+            }
+        }
+        if approvals >= usize::from(self.rule.required) {
             return Status::Approved;
         }
         if now >= self.expires_at {
@@ -94,7 +99,11 @@ impl Approval {
         actor != self.requester
             && self.credential_owner.as_deref() != Some(actor)
             // Legacy API requests have no verified owner. Require reissuance and resubmission.
-            && (!self.requester.starts_with("api:") || self.credential_owner.is_some())
+            && (!self.requester.starts_with("api:")
+                || self
+                    .credential_owner
+                    .as_deref()
+                    .is_some_and(|owner| !owner.is_empty()))
     }
     pub fn may_decide(&self, p: &Principal, now: i64) -> bool {
         self.status(now) == Status::Pending
@@ -155,6 +164,12 @@ mod tests {
         let owner = p("a", vec![Role::Approver]);
         let other = p("b", vec![Role::Approver]);
         assert!(!approval.may_decide(&other, 101));
+        approval.credential_owner = Some(String::new());
+        assert!(!approval.may_decide(&other, 101));
+        assert_eq!(
+            approval.decide(&other, Decision::Approve, 101),
+            Err(Error::Forbidden)
+        );
         approval.credential_owner = Some(owner.actor.clone());
         assert!(!approval.may_decide(&owner, 101));
         assert_eq!(
@@ -165,6 +180,25 @@ mod tests {
             approval.decide(&other, Decision::Approve, 101),
             Ok(Status::Pending)
         );
+    }
+    #[test]
+    fn status_ignores_ineligible_decisions_and_rejects_invalid_rules_and_unknown_fields() {
+        let mut a = approval();
+        a.requester = "a".into();
+        a.decisions.insert("a".into(), Decision::Approve);
+        a.decisions.insert("outsider".into(), Decision::Approve);
+        assert_eq!(a.status(101), Status::Pending);
+        a.decisions.insert("outsider".into(), Decision::Deny);
+        assert_eq!(a.status(101), Status::Pending);
+        a.rule.required = 0;
+        assert_eq!(a.status(101), Status::Denied);
+
+        let mut value = serde_json::to_value(approval()).unwrap();
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("unexpected".into(), serde_json::Value::Bool(true));
+        assert!(serde_json::from_value::<Approval>(value).is_err());
     }
     #[test]
     fn at_apr_01_02_03_quorum_deny_exclusions_expiry() {

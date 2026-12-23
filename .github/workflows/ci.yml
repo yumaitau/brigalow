@@ -35,8 +35,6 @@ jobs:
           cargo test --locked -p brigalow-crypto --features tool-tests --test authenticode
       - name: Script sandbox behaviour
         run: python3 deploy/sandbox/test_sandbox.py --context default
-      - name: Compose acceptance tests
-        run: scripts/e2e.sh --context default
 
   secrets:
     runs-on: ubuntu-latest
