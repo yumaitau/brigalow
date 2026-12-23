@@ -34,6 +34,15 @@ pub fn techniques(finding: &Finding) -> &'static [&'static str] {
         "macro-remote-template" => &["T1221"],
         "macro-changes-macros" => &["T1137.001"],
         "macro-security-tamper" => &["T1553.006"],
+        "program-packed" => &["T1027.002"],
+        "program-injects" => &["T1055"],
+        "program-watches-keys" => &["T1056.001"],
+        "program-claims" => &["T1036.005"],
+        "program-services" | "installer-service" => &["T1543.003"],
+        "installer-autorun" => &["T1547.001"],
+        "installer-certificate" => &["T1553.004"],
+        "installer-hijack" => &["T1546.012"],
+        "installer-runs" => &["T1218.007"],
         "system-tool-abuse" if mentions("certutil") => &["T1140", "T1105"],
         "system-tool-abuse" if mentions("bitsadmin") => &["T1197"],
         "system-tool-abuse" if mentions("mshta") => &["T1218.005"],
@@ -100,6 +109,9 @@ mod tests {
         assert!(techniques(&finding("can-change-things", "")).is_empty());
         let rules = concat!(
             include_str!("macros.rs"),
+            include_str!("programs.rs"),
+            include_str!("../../brigalow-crypto/src/program/pe.rs"),
+            include_str!("../../brigalow-crypto/src/program/msi.rs"),
             include_str!("../../brigalow-crypto/src/office/mod.rs")
         );
         for rule in [
@@ -114,6 +126,16 @@ mod tests {
             "macro-remote-template",
             "macro-changes-macros",
             "macro-security-tamper",
+            "program-packed",
+            "program-injects",
+            "program-watches-keys",
+            "program-claims",
+            "program-services",
+            "installer-service",
+            "installer-autorun",
+            "installer-certificate",
+            "installer-hijack",
+            "installer-runs",
         ] {
             assert!(
                 rules.contains(&format!("\"{rule}\"")),

@@ -1,0 +1,440 @@
+//! Windows programs (.exe), libraries (.dll) and installers (.msi): says what can be read about one, and signs it
+//! the way Windows expects. As with PowerShell, the hash is SHA-256 from RustCrypto and the signature always comes
+//! from a KeyBackend. See docs/decisions/0007-programs.md.
+//!
+//! Nobody can read a compiled program, so this only ever explains. A person decides.
+mod msi;
+mod pe;
+#[cfg(any(test, feature = "samples"))]
+pub mod sample;
+
+use crate::{
+    authenticode::{signed_data, to_sign, DigestInfo},
+    cms::sha256_algorithm,
+    Error,
+};
+use brigalow_core::intake::Finding;
+use der::{
+    asn1::{ObjectIdentifier, OctetString},
+    Any, Decode, Sequence,
+};
+use x509_cert::Certificate;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ProgramError {
+    #[error("Brigalow can\u{2019}t read this file. It may be damaged, or not what its name says.")]
+    Damaged,
+    #[error("This file isn\u{2019}t the type its name says. Rename it to match what it is, or build it again.")]
+    WrongName,
+    #[error("{0} has already signed this file. Signing it again would hide that. Ask your IT team to trust that publisher instead.")]
+    AlreadySigned(String),
+    #[error("Windows drivers need Microsoft\u{2019}s own signature, so Brigalow can\u{2019}t sign them.")]
+    Driver,
+    #[error("This is a patch or a transform, not a complete installer. Brigalow can only sign complete ones.")]
+    NotAnInstaller,
+}
+type Read<T> = Result<T, ProgramError>;
+
+/// Something a reviewer can read, such as the commands an installer runs.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Part {
+    pub name: String,
+    pub kind: String,
+    /// Its first line in the listing.
+    pub line: usize,
+    pub lines: usize,
+}
+/// Everything Brigalow can say about a program without running it.
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct Listing {
+    /// What the file says about itself. None of it is proof.
+    pub facts: Vec<(String, String)>,
+    pub text: String,
+    pub parts: Vec<Part>,
+    #[serde(skip)]
+    pub findings: Vec<Finding>,
+}
+impl Listing {
+    fn fact(&mut self, name: &str, value: impl Into<String>) {
+        let value = tidy(&value.into(), 300);
+        if !value.is_empty() {
+            self.facts.push((name.into(), value));
+        }
+    }
+    /// Adds a part, and says which line of the listing it starts on.
+    fn part(&mut self, name: impl Into<String>, kind: &str, lines: &[String]) -> usize {
+        if lines.is_empty() {
+            return 0;
+        }
+        let name = tidy(&name.into(), 100);
+        self.text += &format!("===== {name} =====\n");
+        let line = self.text.lines().count();
+        for l in lines {
+            self.text += l;
+            self.text.push('\n');
+        }
+        self.text.push('\n');
+        self.parts.push(Part {
+            name,
+            kind: kind.into(),
+            line,
+            lines: lines.len(),
+        });
+        line + 1
+    }
+}
+/// One line, without anything that would show as nothing or change how the text around it reads.
+fn tidy(text: &str, most: usize) -> String {
+    let clean = |c: char| {
+        if c.is_control() || brigalow_core::text::disguises(c) {
+            ' '
+        } else {
+            c
+        }
+    };
+    let text: String = text.chars().map(clean).take(most).collect();
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+/// Who made a signature, by the name on their certificate.
+fn signer(der: &[u8]) -> String {
+    let read = || -> Option<String> {
+        // Whatever pads the end isn't part of it.
+        let info = cms::content_info::ContentInfo::from_der(trim(der)?).ok()?;
+        let data: cms::signed_data::SignedData = info.content.decode_as().ok()?;
+        let who = data.signer_infos.0.as_slice().first()?.sid.clone();
+        let cms::signed_data::SignerIdentifier::IssuerAndSerialNumber(who) = who else {
+            return None;
+        };
+        let certificates = data.certificates?;
+        let mut all = certificates.0.iter().filter_map(|c| match c {
+            cms::cert::CertificateChoices::Certificate(c) => Some(c),
+            _ => None,
+        });
+        let is = |c: &&Certificate| c.tbs_certificate.serial_number == who.serial_number;
+        let name = all.find(is)?.tbs_certificate.subject.clone();
+        let mut names = name.0.iter().flat_map(|r| r.0.iter());
+        let common = names.find(|a| a.oid == ObjectIdentifier::new_unwrap("2.5.4.3"))?;
+        let text = String::from_utf8_lossy(common.value.value()).into_owned();
+        Some(tidy(&text, 100)).filter(|t| !t.is_empty())
+    };
+    read().unwrap_or_else(|| "Someone".into())
+}
+/// One DER value, without what follows it.
+fn trim(der: &[u8]) -> Option<&[u8]> {
+    let mut reader = der::SliceReader::new(der.get(..16.min(der.len()))?).ok()?;
+    let header = der::Header::decode(&mut reader).ok()?;
+    let length = usize::try_from(header.length).ok()?;
+    let start = usize::try_from(der::Reader::position(&reader)).ok()?;
+    der.get(..start.checked_add(length)?)
+}
+
+enum File<'a> {
+    Pe(pe::Image<'a>),
+    Msi(msi::Installer),
+}
+fn open<'a>(name: &str, file: &'a [u8]) -> Read<File<'a>> {
+    let end = name.rsplit_once('.').map_or("", |(_, end)| end);
+    let end = end.to_lowercase();
+    let is_msi = file.starts_with(&[0xd0, 0xcf, 0x11, 0xe0]);
+    match end.as_str() {
+        "msi" if is_msi => msi::Installer::open(file).map(File::Msi),
+        "exe" | "dll" if file.starts_with(b"MZ") => {
+            let image = pe::Image::open(file)?;
+            if image.library != (end == "dll") {
+                return Err(ProgramError::WrongName);
+            }
+            Ok(File::Pe(image))
+        }
+        _ if is_msi || file.starts_with(b"MZ") => Err(ProgramError::WrongName),
+        _ => Err(ProgramError::Damaged),
+    }
+}
+/// Whether Brigalow could sign this file, and if not, why.
+pub fn check(name: &str, file: &[u8]) -> Read<()> {
+    open(name, file).map(|_| ())
+}
+pub fn inspect(name: &str, file: &[u8]) -> Read<Listing> {
+    match open(name, file)? {
+        File::Pe(image) => Ok(image.inspect()),
+        File::Msi(mut installer) => installer.inspect(),
+    }
+}
+
+#[derive(Sequence)]
+struct Subject {
+    kind: ObjectIdentifier,
+    value: Any,
+}
+#[derive(Sequence)]
+struct IndirectData {
+    data: Subject,
+    digest: DigestInfo,
+}
+/// What a signature covers: the kind of file, and its hash.
+fn content(kind: &str, value: &[u8], hash: &[u8]) -> crate::Result<Any> {
+    let error = |_| Error::Certificate;
+    Any::encode_from(&IndirectData {
+        data: Subject {
+            kind: ObjectIdentifier::new(kind).map_err(|_| Error::Certificate)?,
+            value: Any::from_der(value).map_err(error)?,
+        },
+        digest: DigestInfo {
+            algorithm: sha256_algorithm(),
+            digest: OctetString::new(hash).map_err(error)?,
+        },
+    })
+    .map_err(error)
+}
+impl File<'_> {
+    fn content(&mut self) -> crate::Result<Any> {
+        match self {
+            // SpcPeImageData: no flags, and an empty name for the file.
+            Self::Pe(image) => content(
+                "1.3.6.1.4.1.311.2.1.15",
+                &[0x30, 9, 3, 1, 0, 0xa0, 4, 0xa2, 2, 0x80, 0],
+                &image.hash(),
+            ),
+            // SpcSipInfo, naming the part of Windows that checks installers.
+            Self::Msi(installer) => content(
+                "1.3.6.1.4.1.311.2.1.30",
+                &[
+                    0x30, 0x24, 2, 1, 1, 4, 0x10, 0xf1, 0x10, 0x0c, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0,
+                    0, 0, 0, 0x46, 2, 1, 0, 2, 1, 0, 2, 1, 0, 2, 1, 0, 2, 1, 0,
+                ],
+                &installer.hash().map_err(|_| Error::Algorithm)?,
+            ),
+        }
+    }
+}
+/// The only value the signing key ever sees for this file.
+pub fn digest(name: &str, file: &[u8]) -> crate::Result<[u8; 32]> {
+    to_sign(&open(name, file).map_err(|_| Error::Algorithm)?.content()?)
+}
+/// The signed file. Refuses any signature that doesn't verify for this one.
+pub fn embed(
+    name: &str,
+    file: &[u8],
+    chain: &[Vec<u8>],
+    signature: &[u8],
+    timestamp: Option<&[u8]>,
+) -> crate::Result<Vec<u8>> {
+    let mut opened = open(name, file).map_err(|_| Error::Algorithm)?;
+    let signed = signed_data(opened.content()?, chain, signature, timestamp)?;
+    match opened {
+        File::Pe(image) => image.signed(&signed),
+        File::Msi(installer) => installer.signed(&signed),
+    }
+    .map_err(|_| Error::Algorithm)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        sample::{Installer, Program},
+        *,
+    };
+    use brigalow_core::intake::Severity;
+
+    fn rules(l: &Listing) -> Vec<&str> {
+        l.findings.iter().map(|f| f.rule.as_str()).collect()
+    }
+    fn fact<'a>(l: &'a Listing, name: &str) -> &'a str {
+        l.facts
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map_or("", |(_, v)| v)
+    }
+    #[test]
+    fn says_what_a_program_says_about_itself() {
+        let l = inspect("Tool.exe", &Program::default().build()).unwrap();
+        assert_eq!(fact(&l, "What it is"), "64-bit command-line program");
+        assert_eq!(fact(&l, "Says it\u{2019}s from"), "Example Department");
+        assert_eq!(fact(&l, "Version"), "1.2.3.4");
+        assert_eq!(fact(&l, "Libraries it uses"), "kernel32.dll");
+        assert_eq!(rules(&l), [""; 0]);
+        assert!(l.text.contains("https://intranet.example.gov.au/help"));
+        let worse = Program {
+            company: "Microsoft Corporation",
+            imports: vec![(
+                "kernel32.dll",
+                vec!["WriteProcessMemory", "CreateRemoteThread", "CreateServiceW"],
+            )],
+            text: "powershell -enc SQBFAFgA",
+            administrator: true,
+            extra: 5000,
+            ..Default::default()
+        };
+        let l = inspect("Tool.exe", &worse.build()).unwrap();
+        let found = rules(&l);
+        for rule in [
+            "program-claims",
+            "program-injects",
+            "program-services",
+            "program-extra-data",
+            "program-admin",
+            "child-powershell",
+        ] {
+            assert!(found.contains(&rule), "{rule}: {found:?}");
+        }
+    }
+    #[test]
+    fn shows_everything_an_installer_would_run() {
+        let file = Installer {
+            maker: "Example Department",
+            actions: vec![
+                (
+                    "Prepare",
+                    0x0c00 | 34,
+                    "SystemFolder",
+                    "cmd.exe /c mkdir C:\\Tools",
+                ),
+                ("Welcome", 0x0c00 | 6, "WelcomeScript", ""),
+                (
+                    "Inline",
+                    38,
+                    "",
+                    "CreateObject(\"WScript.Shell\").Run \"calc.exe\"",
+                ),
+                ("SetPath", 51, "TOOLS", "C:\\Tools"),
+            ],
+            binaries: vec![(
+                "WelcomeScript",
+                "Dim shell\r\nSet shell = CreateObject(\"WScript.Shell\")\r\n",
+            )],
+            services: vec!["SampleAgent"],
+            registry: vec![(
+                2,
+                "Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                "Sample",
+                "sample.exe",
+            )],
+            files: vec![("SAMPLE~1.EXE|Sample Tool.exe", 2_097_152)],
+            cabinet: "data1.cab",
+        }
+        .build();
+        let l = inspect("Setup.msi", &file).unwrap();
+        assert_eq!(fact(&l, "Product"), "Sample Tools");
+        assert_eq!(fact(&l, "Installs"), "1 file, 2.0 MB");
+        let names: Vec<_> = l.parts.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "What it runs",
+                "Script Welcome",
+                "Script Inline",
+                "Services it installs",
+                "Windows settings it changes",
+                "Files it installs"
+            ]
+        );
+        // Every finding with a line points at what it's about.
+        let lines: Vec<_> = l.text.lines().collect();
+        let on = |rule: &str| -> Vec<&str> {
+            let found = l.findings.iter().filter(|f| f.rule == rule);
+            found
+                .filter_map(|f| Some(lines[f.line? as usize - 1]))
+                .collect()
+        };
+        assert!(
+            on("installer-runs")[0].starts_with("Prepare: Runs a program: SystemFolder cmd.exe")
+        );
+        assert!(on("installer-runs")[0].ends_with("as the computer\u{2019}s own account"));
+        assert!(
+            on("macro-runs-program")[0].contains("WScript.Shell"),
+            "{:?}\n{}",
+            l.findings,
+            l.text
+        );
+        assert!(on("installer-service")[0].starts_with("SampleAgent"));
+        assert!(on("installer-autorun")[0].contains("CurrentVersion\\Run"));
+        assert!(rules(&l).contains(&"installer-outside-files"));
+        assert!(l.text.contains("Sample Tool.exe, 2097152 bytes"));
+    }
+    #[test]
+    fn dangerous_installers_are_blocked() {
+        for (actions, registry) in [
+            (
+                vec![(
+                    "Go",
+                    34,
+                    "SystemFolder",
+                    "powershell -w hidden -enc SQBFAFgA",
+                )],
+                vec![],
+            ),
+            (vec![("Set", 51, "CMD", "certutil -decode a b")], vec![]),
+            (
+                vec![],
+                vec![(
+                    2,
+                    "Software\\Policies\\Microsoft\\Windows Defender",
+                    "DisableAntiSpyware",
+                    "#1",
+                )],
+            ),
+        ] {
+            let file = Installer {
+                maker: "Example",
+                actions,
+                registry,
+                ..Default::default()
+            };
+            let l = inspect("Setup.msi", &file.build()).unwrap();
+            assert_eq!(l.findings[0].severity, Severity::High, "{:?}", l.findings);
+            assert!(l.findings[0].line.is_some());
+        }
+    }
+    #[test]
+    fn refuses_what_it_cannot_sign_and_says_why() {
+        let (exe, msi) = (Program::default().build(), Installer::default().build());
+        let library = Program {
+            library: true,
+            ..Default::default()
+        }
+        .build();
+        assert_eq!(check("a.exe", &exe), Ok(()));
+        assert_eq!(check("a.dll", &library), Ok(()));
+        assert_eq!(check("a.MSI", &msi), Ok(()));
+        for (name, file) in [
+            ("a.dll", &exe),
+            ("a.exe", &library),
+            ("a.exe", &msi),
+            ("a.msi", &exe),
+        ] {
+            assert_eq!(check(name, file), Err(ProgramError::WrongName), "{name}");
+        }
+        assert_eq!(check("a.exe", b"#!/bin/sh\n"), Err(ProgramError::Damaged));
+        assert_eq!(check("a.exe", &exe[..0x300]), Err(ProgramError::Damaged));
+        // A driver, by the kind of program its header says it is.
+        let mut driver = exe.clone();
+        driver[0x80 + 24 + 68] = 1;
+        assert_eq!(check("a.exe", &driver), Err(ProgramError::Driver));
+    }
+    #[test]
+    fn damaged_files_never_panic() {
+        let files = [
+            ("a.exe", Program::default().build()),
+            (
+                "a.msi",
+                Installer {
+                    actions: vec![("A", 38, "", "x")],
+                    ..Default::default()
+                }
+                .build(),
+            ),
+        ];
+        for (name, file) in files {
+            for at in (0..file.len()).step_by(31) {
+                for value in [0, 0xff] {
+                    let mut bad = file.clone();
+                    bad[at] = value;
+                    let _ = inspect(name, &bad);
+                    let _ = digest(name, &bad);
+                }
+            }
+            for end in (0..file.len()).step_by(301) {
+                let _ = inspect(name, &file[..end]);
+            }
+        }
+    }
+}

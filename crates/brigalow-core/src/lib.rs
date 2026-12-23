@@ -10,6 +10,7 @@ pub mod intel;
 pub mod keys;
 pub mod macros;
 pub mod policy;
+pub mod programs;
 pub mod rbac;
 pub mod text;
 pub mod windows;

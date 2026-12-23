@@ -8,8 +8,8 @@ rust-version.workspace = true
 [lints]
 workspace = true
 [features]
-# Makes small Office files for tests.
-samples = []
+# Makes small Office files, programs and installers for tests.
+samples = ["dep:msi"]
 integration = []
 pkcs11-tests = []
 # Needs openssl and osslsigncode on PATH.
@@ -43,7 +43,10 @@ zip = {version="9.10",default-features=false,features=["deflate-flate2"]}
 # Only here to choose the all-Rust version of the compression that zip uses.
 flate2 = {version="1.1",default-features=false,features=["rust_backend"]}
 cfb = "0.17"
+# Only for making test installers.
+msi = {version="0.11.1",optional=true}
 quick-xml = "0.42"
 encoding_rs = "0.8"
 [dev-dependencies]
+msi = "0.11.1"
 tempfile.workspace = true

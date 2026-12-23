@@ -39,3 +39,9 @@ path = "fuzz_targets/office.rs"
 test = false
 doc = false
 bench = false
+[[bin]]
+name = "programs"
+path = "fuzz_targets/programs.rs"
+test = false
+doc = false
+bench = false

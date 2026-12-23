@@ -292,7 +292,7 @@ version = "0.0.1"
 dependencies = [
  "base64 0.22.1",
  "brigalow-core",
- "cfb",
+ "cfb 0.17.0",
  "cmpv2",
  "cms",
  "cryptoki",
@@ -302,6 +302,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "getrandom 0.4.3",
+ "msi",
  "p256",
  "quick-xml",
  "reqwest",
@@ -433,6 +434,17 @@ dependencies = [
  "jobserver",
  "libc",
  "shlex",
+]
+
+[[package]]
+name = "cfb"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fef29b910ef2b9dbecc60168d1568d643c633b0518af970c17e83bd5f6e2c94f"
+dependencies = [
+ "fnv",
+ "uuid",
+ "web-time",
 ]
 
 [[package]]
@@ -1624,6 +1636,18 @@ dependencies = [
  "libc",
  "wasi",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "msi"
+version = "0.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d152e3015f63c656d51617047e0516ffa055874fc11e7bdbda83b7a96cb84354"
+dependencies = [
+ "byteorder",
+ "cfb 0.16.0",
+ "encoding_rs",
+ "uuid",
 ]
 
 [[package]]

@@ -11,6 +11,7 @@ pub mod csc_mock;
 pub mod office;
 pub mod pkcs11;
 pub mod private_ca;
+pub mod program;
 pub mod software;
 pub mod timestamp;
 pub use brigalow_core::keys::{Algorithm, DigestAlgorithm, Key};

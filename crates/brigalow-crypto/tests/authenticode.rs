@@ -2,7 +2,10 @@
 #![cfg(feature = "tool-tests")]
 use brigalow_core::Purpose;
 use brigalow_crypto::{
-    authenticode, certificates, software::Software, Algorithm, DigestAlgorithm, KeyBackend,
+    artifact, authenticode, certificates,
+    program::sample::{Installer, Program},
+    software::Software,
+    Algorithm, DigestAlgorithm, Key, KeyBackend,
 };
 use std::{path::Path, process::Command};
 
@@ -18,20 +21,18 @@ fn openssl(dir: &Path, args: &[&str]) {
         String::from_utf8_lossy(&out.stderr)
     );
 }
-fn verifies(dir: &Path, bytes: &[u8]) -> bool {
-    std::fs::write(dir.join("signed.ps1"), bytes).unwrap();
+fn verifies(dir: &Path, name: &str, bytes: &[u8]) -> bool {
+    std::fs::write(dir.join(name), bytes).unwrap();
     Command::new("osslsigncode")
         .current_dir(dir)
-        .args(["verify", "-CAfile", "ca.pem", "-in", "signed.ps1"])
+        .args(["verify", "-CAfile", "ca.pem", "-in", name])
         .output()
         .expect("osslsigncode is required")
         .status
         .success()
 }
-#[test]
-fn at_scr_01_signed_scripts_verify_independently_and_tampering_fails() {
-    let temp = tempfile::tempdir().unwrap();
-    let dir = temp.path();
+/// A key, and a certificate for it from a throwaway authority.
+fn publisher(dir: &Path) -> (Software, Key, Vec<Vec<u8>>) {
     let backend = Software::new(true).unwrap();
     let key = backend
         .generate(Algorithm::Rsa3072, Purpose::Intake)
@@ -87,6 +88,13 @@ fn at_scr_01_signed_scripts_verify_independently_and_tampering_fails() {
         ],
     );
     let chain = vec![std::fs::read(dir.join("leaf.der")).unwrap()];
+    (backend, key, chain)
+}
+#[test]
+fn at_scr_01_signed_scripts_verify_independently_and_tampering_fails() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let (backend, key, chain) = publisher(dir);
     let utf16: Vec<u8> = [0xff, 0xfe]
         .into_iter()
         .chain(
@@ -114,13 +122,85 @@ fn at_scr_01_signed_scripts_verify_independently_and_tampering_fails() {
             .unwrap();
         let signed = authenticode::embed(&script, &chain, &signature, None).unwrap();
         assert!(signed.starts_with(&script), "{name}: content changed");
-        assert!(verifies(dir, &signed), "{name}: independent verification");
+        assert!(
+            verifies(dir, "signed.ps1", &signed),
+            "{name}: independent verification"
+        );
         let mut tampered = signed.clone();
         let at = script.len() - 2 - script.len() % 2;
         tampered[at] ^= 1;
-        assert!(!verifies(dir, &tampered), "{name}: tampering accepted");
+        assert!(
+            !verifies(dir, "signed.ps1", &tampered),
+            "{name}: tampering accepted"
+        );
         // A signature for one script must never be attached to another.
         let other = [script.as_slice(), &script[script.len() - 2..]].concat();
         assert!(authenticode::embed(&other, &chain, &signature, None).is_err());
+    }
+}
+#[test]
+fn at_prg_01_signed_programs_verify_independently_and_tampering_fails() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let (backend, key, chain) = publisher(dir);
+    let installer = Installer {
+        maker: "Example Department",
+        actions: vec![("Hello", 38, "", "MsgBox 1"), ("Tool", 6, "ToolScript", "")],
+        binaries: vec![("ToolScript", "x = 1"), ("Other", "y = 2")],
+        files: vec![("tool.exe", 100)],
+        ..Default::default()
+    };
+    // An odd length needs padding before the signature.
+    let odd = Program {
+        extra: 1235,
+        ..Default::default()
+    };
+    let library = Program {
+        library: true,
+        ..Default::default()
+    };
+    for (name, file) in [
+        ("Tool.exe", Program::default().build()),
+        ("Odd.exe", odd.build()),
+        ("Tool.dll", library.build()),
+        ("Setup.msi", installer.build()),
+    ] {
+        let digest = artifact::digest(name, &file).unwrap();
+        let signature = backend
+            .sign_digest(&key, DigestAlgorithm::Sha256, &digest)
+            .unwrap();
+        let signed = artifact::embed(name, &file, &chain, &signature, None).unwrap();
+        assert!(
+            verifies(dir, name, &signed),
+            "{name}: independent verification"
+        );
+        // It can't be signed twice, and it says who signed it first.
+        let again = artifact::check(name, &signed).unwrap_err();
+        assert!(
+            again.starts_with("Brigalow script test has already signed"),
+            "{again}"
+        );
+        // One changed byte in the middle of what the file holds.
+        let mut tampered = signed.clone();
+        let at = match name {
+            "Setup.msi" => signed.windows(6).position(|w| w == b"MsgBox").unwrap(),
+            _ => 0x401,
+        };
+        tampered[at] ^= 1;
+        assert!(
+            !verifies(dir, name, &tampered),
+            "{name}: tampering accepted"
+        );
+        let mut other = file.clone();
+        let at = if name == "Setup.msi" {
+            file.windows(6).position(|w| w == b"MsgBox").unwrap()
+        } else {
+            0x401
+        };
+        other[at] ^= 1;
+        assert!(
+            artifact::embed(name, &other, &chain, &signature, None).is_err(),
+            "{name}"
+        );
     }
 }

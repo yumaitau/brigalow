@@ -5,25 +5,53 @@ use uuid::Uuid;
 
 /// The database and the sandbox enforce the same limit.
 pub const MAX_SCRIPT_BYTES: usize = 20 * 1_048_576;
-/// What an administrator can let someone upload. Every Office file with macros is one type.
-pub const FILE_TYPES: [&str; 4] = ["ps1", "psm1", "psd1", MACROS];
+/// Programs and installers are bigger than anything people write by hand.
+pub const MAX_PROGRAM_BYTES: usize = 50 * 1_048_576;
+/// What an administrator can let someone upload. Every Office file with macros is one type, and so is every
+/// program or installer.
+pub const FILE_TYPES: [&str; 5] = ["ps1", "psm1", "psd1", MACROS, PROGRAMS];
 pub const MACROS: &str = "office";
-const MACRO_REVIEW: &str = "macro-review";
+pub const PROGRAMS: &str = "program";
+/// Reminders that a person has to decide. The checks didn't find them.
+const REMINDERS: [&str; 2] = ["macro-review", "program-review"];
 pub const MACRO_ENDINGS: [&str; 8] = [
     "docm", "dotm", "xlsm", "xltm", "xlam", "pptm", "potm", "ppam",
 ];
+pub const PROGRAM_ENDINGS: [&str; 3] = ["exe", "dll", "msi"];
 /// The type in a file's name: "ps1" for "Get-Thing.PS1", and "office" for "Budget.xlsm".
 pub fn file_type(name: &str) -> Option<&'static str> {
     let (_, end) = name.rsplit_once('.')?;
-    if MACRO_ENDINGS.iter().any(|t| end.eq_ignore_ascii_case(t)) {
+    let is = |t: &&str| end.eq_ignore_ascii_case(t);
+    if MACRO_ENDINGS.into_iter().any(|t| is(&t)) {
         return Some(MACROS);
     }
-    FILE_TYPES
-        .into_iter()
-        .find(|t| *t != MACROS && end.eq_ignore_ascii_case(t))
+    if PROGRAM_ENDINGS.into_iter().any(|t| is(&t)) {
+        return Some(PROGRAMS);
+    }
+    ["ps1", "psm1", "psd1"].into_iter().find(is)
 }
-pub fn is_macro(name: &str) -> bool {
-    file_type(name) == Some(MACROS)
+/// How a file is checked and what a reviewer can see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// Read, run in the sandbox, and signed by itself if it's harmless.
+    Script,
+    /// Read, but can't be run. A person reads the code.
+    Macros,
+    /// Can't be read or run. A person decides from what the file and its uploader say.
+    Program,
+}
+pub fn kind(name: &str) -> Kind {
+    match file_type(name) {
+        Some(MACROS) => Kind::Macros,
+        Some(PROGRAMS) => Kind::Program,
+        _ => Kind::Script,
+    }
+}
+pub fn most_bytes(name: &str) -> usize {
+    match kind(name) {
+        Kind::Program => MAX_PROGRAM_BYTES,
+        _ => MAX_SCRIPT_BYTES,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -136,19 +164,24 @@ impl Report {
             add("antivirus", Severity::High, format!("Matched {name}"));
         }
         let run = &self.detonation;
-        if is_macro(name) {
-            // Whatever the sandbox says, a macro never signs without a person.
-            add(
-                MACRO_REVIEW,
+        match kind(name) {
+            // Whatever the sandbox says, these never sign without a person.
+            Kind::Macros => add(
+                REMINDERS[0],
                 Severity::Medium,
                 "Every macro needs a reviewer, because Brigalow can\u{2019}t safely run one to see what it does".into(),
-            );
-        } else if run.timed_out || !run.completed {
-            add(
+            ),
+            Kind::Program => add(
+                REMINDERS[1],
+                Severity::Medium,
+                "Every program and installer needs a reviewer, because nobody can read what it does".into(),
+            ),
+            Kind::Script if run.timed_out || !run.completed => add(
                 "detonation-incomplete",
                 Severity::Medium,
                 "The sandbox run did not finish, so behaviour is only partly known".into(),
-            );
+            ),
+            Kind::Script => {}
         }
         if !run.not_exercised.is_empty() {
             add(
@@ -172,15 +205,18 @@ impl Report {
         Ok(Verdict::from_reasons(reasons))
     }
 }
+fn reminds(finding: &Finding) -> bool {
+    REMINDERS.contains(&finding.rule.as_str())
+}
 impl Verdict {
     /// The most serious reason decides.
     fn from_reasons(mut reasons: Vec<Finding>) -> Self {
-        // What was found comes before the reminder that every macro needs a reviewer.
-        reasons.sort_by_key(|r| (std::cmp::Reverse(r.severity), r.rule == MACRO_REVIEW));
+        // What was found comes before the reminder that a person has to decide.
+        reasons.sort_by_key(|r| (std::cmp::Reverse(r.severity), reminds(r)));
         let severity = reasons.first().map_or(Severity::Info, |r| r.severity);
         if severity == Severity::High {
             // Nobody reviews a blocked file.
-            reasons.retain(|r| r.rule != MACRO_REVIEW);
+            reasons.retain(|r| !reminds(r));
         }
         Self {
             severity,
@@ -192,9 +228,9 @@ impl Verdict {
             reasons,
         }
     }
-    /// What to show a reader. That a macro needs a reviewer isn't something the checks found.
+    /// What to show a reader. That a person has to decide isn't something the checks found.
     pub fn found(&self) -> impl Iterator<Item = &Finding> {
-        self.reasons.iter().filter(|r| r.rule != MACRO_REVIEW)
+        self.reasons.iter().filter(|r| !reminds(r))
     }
     /// Adds findings from outside the sandbox. They can only make the result stricter.
     pub fn with(mut self, more: Vec<Finding>) -> Self {
@@ -236,6 +272,9 @@ pub struct Intake {
     /// Ticket or change number the uploader gave, for matching with a service desk.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reference: Option<String>,
+    /// Where the uploader says a program came from. Reviewers can't read one, so this matters most.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
     /// Missing on scripts checked before there were threat lists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compared: Option<crate::intel::Compared>,
@@ -304,6 +343,18 @@ mod tests {
         );
     }
     #[test]
+    fn a_program_always_goes_to_a_person() {
+        for name in ["Setup.msi", "Tool.EXE", "Helper.dll"] {
+            let v = report().verdict(Uuid::from_u128(1), name, "aa").unwrap();
+            assert_eq!((v.route, v.reasons.len()), (Route::Review, 1));
+            assert_eq!(v.found().count(), 0);
+        }
+        let mut r = report();
+        r.antivirus.infected = Some("Eicar".into());
+        let v = r.verdict(Uuid::from_u128(1), "Setup.msi", "aa").unwrap();
+        assert_eq!((v.route, v.reasons.len()), (Route::Block, 1));
+    }
+    #[test]
     fn only_complete_clean_evidence_signs_without_review() {
         assert_eq!(route(&report()), Route::Sign);
         let mut r = report();
@@ -354,11 +405,12 @@ mod tests {
     #[test]
     fn names_cannot_carry_paths_or_markup() {
         assert!(valid_name("Get-Report.ps1"));
-        assert!(valid_name("Budget (2027).xlsm") && is_macro("a.DocM"));
+        assert!(valid_name("Budget (2027).xlsm") && kind("a.DocM") == Kind::Macros);
+        assert!(valid_name("Setup 2.1.MSI") && kind("tool.exe") == Kind::Program);
         // Without macros, or in the old formats, there's nothing Brigalow can sign.
         assert!(!valid_name("a.docx") && !valid_name("a.doc") && !valid_name("a.office"));
         for bad in [
-            "a.exe",
+            "a.exec",
             ".ps1",
             "../x.ps1",
             "a/b.ps1",

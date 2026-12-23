@@ -425,13 +425,17 @@ pub fn review(source: &str) -> Vec<Finding> {
                 );
             }
         }
-        // Shell on its own is a command. x.Shell is something else's property.
+        // Shell on its own is a command. x.Shell is something else's property, and Dim shell only names one.
         let shell = line.tokens.iter().enumerate().any(|(i, t)| {
+            let before = |n: usize| i.checked_sub(n).and_then(|at| line.tokens.get(at));
+            let (last, next) = (before(1), line.tokens.get(i + 1));
+            let word = |t: Option<&Token>, words: &[&str]| matches!(t, Some(Token::Word(w)) if words.contains(&w.as_str()));
+            let part_of_another = last == Some(&Token::Mark('.')) && !word(before(2), &["vba", "interaction"]);
+            let named = word(last, &["dim", "static", "private", "public"]);
             matches!(t, Token::Word(w) if w == "shell")
-                && !matches!(line.tokens.get(i + 1), Some(Token::Mark('=' | '.')))
-                && (i == 0
-                    || line.tokens[i - 1] != Token::Mark('.')
-                    || matches!(line.tokens.get(i.wrapping_sub(2)), Some(Token::Word(w)) if ["vba", "interaction"].contains(&w.as_str())))
+                && !matches!(next, Some(Token::Mark('=' | '.')))
+                && !part_of_another
+                && !named
         });
         if shell {
             run.get_or_insert(at);
@@ -619,6 +623,10 @@ mod tests {
             assert!(!blocks(source), "{source}");
         }
         assert_eq!(found("x = thing.Shell"), []);
+        // Naming something "shell" starts nothing, but a command after it on the same line does.
+        assert_eq!(found("Dim shell As Object"), []);
+        assert!(!found("Dim a: Shell p").is_empty());
+        assert!(!found("Dim shell: Shell p").is_empty());
         assert_eq!(found("shell = 1"), []);
     }
     #[test]

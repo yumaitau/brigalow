@@ -8,7 +8,7 @@ import tempfile
 import uuid
 
 root = pathlib.Path(__file__).resolve().parents[1]
-for target in ["requests", "certificates", "audit", "office"]:
+for target in ["requests", "certificates", "audit", "office", "programs"]:
     (root / "fuzz/corpus" / target).mkdir(parents=True, exist_ok=True)
 def seed(target, name, data):
     (root / "fuzz/corpus" / target / name).write_bytes(data)
@@ -26,5 +26,5 @@ nightly_cargo = subprocess.check_output(["rustup", "which", "--toolchain", "nigh
 nightly_rustc = subprocess.check_output(["rustup", "which", "--toolchain", "nightly", "rustc"], text=True).strip()
 fuzz_env.update(CARGO=nightly_cargo, RUSTC=nightly_rustc, RUSTUP_TOOLCHAIN="nightly",
                 PATH=str(pathlib.Path(nightly_cargo).parent) + os.pathsep + fuzz_env["PATH"])
-for target in ["requests", "certificates", "audit", "office"]:
+for target in ["requests", "certificates", "audit", "office", "programs"]:
     subprocess.run(["rustup", "run", "nightly", "cargo", "fuzz", "run", target, "--", f"-max_total_time={seconds}", "-max_len=65536", "-timeout=5", "-rss_limit_mb=2048"], cwd=root, env=fuzz_env, check=True)
