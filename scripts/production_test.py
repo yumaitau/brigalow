@@ -34,6 +34,10 @@ def bootstrap(env, root, restricted=False):
         command("org-create", "--org", org, "--name", "Bootstrap acceptance fixture")
         command("org-create", "--org", org, "--name", "Bootstrap acceptance fixture")
         command("org-create", "--org", org, "--name", "conflicting name", success=False)
+        project = ("project-create", "--org", org, "--project", str(uuid.uuid4()), "--name")
+        command(*project, "Scripts")
+        command(*project, "Scripts")
+        command(*project, "conflicting name", success=False)
     print("AT-OPS-04: operator CLI restricted-role refusal" if restricted else "AT-OPS-04: fresh database migration and idempotent organisation bootstrap")
 
 

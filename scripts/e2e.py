@@ -46,7 +46,8 @@ with tempfile.TemporaryDirectory(prefix="brigalow-test-") as directory:
             "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign")
     openssl("req", "-new", "-newkey", "rsa:3072", "-nodes", "-keyout", server_key,
             "-out", csr, "-subj", "/CN=localhost")
-    extensions.write_text("basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1,DNS:localhost,DNS:postgres,DNS:idp,DNS:tsa\n")
+    # Python 3.13+ verifies strictly and requires an authority key identifier.
+    extensions.write_text("subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1,DNS:localhost,DNS:postgres,DNS:idp,DNS:tsa\n")
     openssl("x509", "-req", "-in", csr, "-CA", ca_cert, "-CAkey", ca_key, "-CAcreateserial",
             "-out", server_cert, "-days", "1", "-extfile", str(extensions))
     tsa_key, tsa_csr, tsa_cert = [str(Path(directory)/name) for name in ("tsa.key","tsa.csr","tsa.pem")]

@@ -29,6 +29,12 @@ jobs:
         run: python3 scripts/test_release.py
       - name: Test
         run: cargo test --locked --workspace
+      - name: Independent script signature verification
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends osslsigncode
+          cargo test --locked -p brigalow-crypto --features tool-tests --test authenticode
+      - name: Script sandbox behaviour
+        run: python3 deploy/sandbox/test_sandbox.py --context default
       - name: Compose acceptance tests
         run: scripts/e2e.sh --context default
 
