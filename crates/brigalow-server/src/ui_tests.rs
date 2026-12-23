@@ -179,7 +179,7 @@ fn audit() -> LogTemplate {
         (
             "alex",
             "approval.decided",
-            serde_json::json!({"decision":"deny","reason":REASON}),
+            serde_json::json!({"decision":"deny","reason":"Name the servers it should run on. It restarts the service everywhere."}),
         ),
         (
             "priya",
@@ -573,7 +573,7 @@ fn waiting(name: &str, who: &str, why_not: Option<&str>) -> Pending {
         href: "/orgs/x/scripts/y".into(),
         name: name.into(),
         who: who.into(),
-        closes: Some(When(NOW + 86400 * 6)),
+        closes: Some(When(NOW + 86400 * 7 - 3600)),
         why_not: why_not.map(Into::into),
     }
 }
@@ -636,7 +636,7 @@ fn request(is_script: bool, rejected: bool) -> RequestTemplate<'static> {
             .flatten(),
         decisions,
         approval_summary: "Needs 2 of 3 named reviewers. One rejection stops it.".into(),
-        closes: (!rejected).then_some(When(NOW + 86400 * 6)),
+        closes: (!rejected).then_some(When(NOW + 86400 * 7 - 3600)),
         gates: vec![
             ("malware".into(), "Not run yet".into()),
             ("rebuild".into(), "Not run yet".into()),
@@ -1162,7 +1162,7 @@ fn users_page_explains_its_limits() {
         "Rejected a request",
         "Ticket CHG0031337",
         "Added Submitter. Removed Auditor. Can upload only Modules (.psm1), Module manifests (.psd1).",
-        "Reason: \u{201c}This removes",
+        "Reason: \u{201c}Name the servers",
         "Changed access for Sam Riley",
         "Signed in but has no access yet",
     ] {

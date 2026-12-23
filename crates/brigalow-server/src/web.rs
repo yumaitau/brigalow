@@ -485,6 +485,9 @@ pub async fn object(
     }
     if matches!(kind, RouteKind::Request) {
         if let Some((request, due)) = tenant.request_status(id).await? {
+            if !crate::approvals::may_list(&principal, &request) {
+                return Err(WebError(StatusCode::NOT_FOUND));
+            }
             // Also recover queued work for a still-valid API credential after an authority change.
             if due {
                 crate::signing::wake_due_job(&state, org, id);

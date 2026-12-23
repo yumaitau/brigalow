@@ -389,6 +389,70 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     );
     assert_eq!(settle(&f, &author, id).await["status"], "signed");
 
+    // Someone else's request is private too, on its own page and through the API.
+    for path in [
+        format!("/orgs/{org}/requests/{id}"),
+        format!("/v1/orgs/{org}/requests/{id}"),
+    ] {
+        assert_eq!(fetch(&f, &other, &path).await.0, 404, "{path}");
+        assert_eq!(fetch(&f, &author, &path).await.0, 200, "{path}");
+        assert_eq!(fetch(&f, &reviewer, &path).await.0, 200, "{path}");
+    }
+
+    // AT-SCR-09: a pipeline's risky script waits for a person, and its token can then fetch it.
+    let bearer = |token: &str, method: &str, path: String, body: &'static [u8]| {
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::from(body))
+            .unwrap();
+        f.router.clone().oneshot(request)
+    };
+    let mut tokens = vec![];
+    for policy in [ids[0], ids[1], f.objects[0][2]] {
+        let issued = json_as(
+            &f,
+            &format!("/v1/orgs/{org}/tokens"),
+            &admin,
+            json!({"project":project,"policy":policy,"expires_at":auth::now() + 600}),
+        )
+        .await;
+        assert_eq!(issued.0, 201, "{}", issued.2);
+        let issued: Value = serde_json::from_str(&issued.2).unwrap();
+        tokens.push(issued["token"].as_str().unwrap().to_string());
+    }
+    for (token, script, expected) in [
+        (
+            &tokens[0],
+            &b"RISKY from a pipeline"[..],
+            "awaiting_approval",
+        ),
+        (&tokens[1], b"harmless from a pipeline", "signed"),
+        // Another policy's token can't borrow the portal's key.
+        (&tokens[2], b"wrong token", "rejected"),
+    ] {
+        let upload = format!("/v1/orgs/{org}/projects/{project}/scripts?name=Pipeline.ps1");
+        let sent = bearer(token, "POST", upload, script).await.unwrap();
+        assert!(sent.status().is_success());
+        let sent = sent.into_body().collect().await.unwrap().to_bytes();
+        let sent: Value = serde_json::from_slice(&sent).unwrap();
+        let id: Uuid = sent["id"].as_str().unwrap().parse().unwrap();
+        assert_eq!(settle(&f, &reviewer, id).await["status"], expected);
+        let signed = || format!("/v1/orgs/{org}/scripts/{id}/signed");
+        if expected == "awaiting_approval" {
+            let early = bearer(token, "GET", signed(), b"").await.unwrap();
+            assert_eq!(early.status(), 409);
+            let decide = format!("/v1/orgs/{org}/requests/{id}/decisions");
+            let done = json_as(&f, &decide, &reviewer, json!({"decision":"approve"})).await;
+            assert!(done.0.is_success(), "{}", done.2);
+            assert_eq!(settle(&f, &reviewer, id).await["status"], "signed");
+        }
+        let fetched = bearer(token, "GET", signed(), b"").await.unwrap();
+        let wanted = if expected == "rejected" { 409 } else { 200 };
+        assert_eq!(fetched.status(), wanted);
+    }
+
     // AT-SCR-07: a rejection needs a reason, and everyone who sees the script sees why, who and when.
     let id = id_from(
         &upload(&f, &author, &[("reject.ps1", b"RISKY again")])

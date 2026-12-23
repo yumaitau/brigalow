@@ -240,6 +240,9 @@ pub async fn page(
     if !session.principal.allows(Action::Read) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
+    if !may_list(&session.principal, &request) {
+        return Err(WebError(StatusCode::NOT_FOUND));
+    }
     let can_decide = request.state == RequestState::AwaitingApproval
         && request
             .approval
@@ -422,7 +425,7 @@ fn is_script(request: &SignRequest) -> bool {
         .is_some_and(|p| p.purpose == brigalow_core::Purpose::Intake)
 }
 /// Scripts are private to whoever uploaded them, reviewers, administrators and auditors.
-fn may_list(p: &Principal, r: &SignRequest) -> bool {
+pub(crate) fn may_list(p: &Principal, r: &SignRequest) -> bool {
     p.permits_scope(r.project, Some(r.submission.policy))
         && (!is_script(r) || r.requester == p.actor || crate::intake::sees_all(p))
 }

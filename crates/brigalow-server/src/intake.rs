@@ -286,6 +286,21 @@ async fn submit(
         .filter(|p| usable(p, record.project, verdict.route))
         .ok_or("intake_policy_invalid")?;
     let keys = state.keys.as_ref().ok_or("signing_unavailable")?;
+    // A pipeline's credential names one of the portal's two policies. The checks choose which one
+    // applies, never the caller. A credential for any other policy stays refused.
+    let mut principal = record.principal.clone();
+    if let Some(scope) = principal.scope.as_mut() {
+        for portal in [&binding.auto_policy, &binding.review_policy] {
+            let allowed = tenant
+                .policy_named(record.project, portal)
+                .await
+                .map_err(|_| "store_unavailable")?;
+            if allowed.is_some_and(|p| p.id == scope.policy && p.project == scope.project) {
+                scope.policy = policy.id;
+                break;
+            }
+        }
+    }
     let submission = Submission {
         request_id: record.id,
         policy: policy.id,
@@ -301,7 +316,7 @@ async fn submit(
     };
     let request = tenant
         .prepare_sign(
-            &record.principal,
+            &principal,
             record.project,
             submission,
             state.mode == crate::config::Mode::Lab || keys.backend.is_lab(),
