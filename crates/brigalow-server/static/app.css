@@ -943,6 +943,11 @@ a.tile:hover {
   width: 65%;
 }
 
+/* Where a finding is. Names such as ThisWorkbook stay in one piece. */
+.table[data-wide] td:nth-child(2) {
+  overflow-wrap: break-word;
+}
+
 .table[data-even] :is(th, td):first-child {
   width: 30%;
 }

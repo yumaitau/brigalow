@@ -1507,6 +1507,24 @@ fn guides_name_only_buttons_links_and_messages_that_exist() {
         );
     }
     assert!(fixes.contains("This file matches known malware"));
+    // So do the ones for macros.
+    let rules = include_str!("../../brigalow-core/src/macros.rs").replace("\\u{2019}", "\u{2019}");
+    let fixes = guide("macros");
+    for message in [
+        "Starts PowerShell with a hidden command",
+        "Downloads something, saves it and starts a program",
+        "which is often misused to load malware",
+        "Changes Office\u{2019}s own macro security settings",
+        "Uses Windows functions for putting code into memory",
+        "Refers to password-stealing tools",
+    ] {
+        assert!(
+            rules.contains(message) && fixes.contains(message),
+            "{message}"
+        );
+    }
+    assert!(fixes.contains("This file matches known malware, or is on a threat list"));
+    assert!(fixes.contains("Mentions an address which is on a threat list"));
 }
 #[test]
 fn macros_are_shown_for_what_they_are() {
