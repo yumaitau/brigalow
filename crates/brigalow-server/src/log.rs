@@ -100,7 +100,7 @@ fn access_change(d: &Value) -> Vec<String> {
     if d["file_types"] != d["was"]["file_types"] {
         let types = strings(&d["file_types"]);
         changes.push(if types.is_empty() {
-            "Can upload every type of script.".into()
+            "Can upload every type of file.".into()
         } else {
             let types: Vec<_> = types.into_iter().map(crate::users::type_name).collect();
             format!("Can upload only {}.", types.join(", "))
@@ -115,21 +115,21 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
     let said = |v: &str| (v.to_string(), String::new());
     match entry.action.as_str() {
         "script.uploaded" => (
-            "uploaded a script".into(),
+            "uploaded a file".into(),
             d["reference"]
                 .as_str()
                 .map(|r| format!("Ticket {r}"))
                 .unwrap_or_default(),
         ),
         "script.scanned" => match d["route"].as_str() {
-            Some("block") => said("blocked a script after checking it"),
-            Some("review") => said("checked a script and sent it to a reviewer"),
-            Some("sign") => said("checked a script and found nothing risky"),
-            _ => said("couldn\u{2019}t finish checking a script"),
+            Some("block") => said("blocked a file after checking it"),
+            Some("review") => said("checked a file and sent it to a reviewer"),
+            Some("sign") => said("checked a file and found nothing risky"),
+            _ => said("couldn\u{2019}t finish checking a file"),
         },
-        "script.failed" => said("couldn\u{2019}t finish checking a script"),
-        "script.downloaded" => said("downloaded a signed script"),
-        "script.read" => said("downloaded an original script to read"),
+        "script.failed" => said("couldn\u{2019}t finish checking a file"),
+        "script.downloaded" => said("downloaded a signed file"),
+        "script.read" => said("downloaded a file\u{2019}s code to read"),
         "request.submitted" => said("asked for a file to be signed"),
         "request.authorised" => said("met the signing policy"),
         "request.awaiting_approval" => said("needs a reviewer\u{2019}s decision"),
@@ -185,7 +185,7 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
         "audit.exported" => said("downloaded the audit log"),
         "siem.tested" => said("sent a test entry to your SIEM"),
         "email.sent" => said("sent an email"),
-        "threat.found_later" => said("found a signed script on a threat list"),
+        "threat.found_later" => said("found a signed file on a threat list"),
         other => said(&other.replace(['.', '_'], " ")),
     }
 }

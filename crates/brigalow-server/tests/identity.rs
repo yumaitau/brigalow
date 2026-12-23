@@ -3482,6 +3482,8 @@ mod alerts;
 mod csc;
 #[path = "support/intake.rs"]
 mod intake;
+#[path = "support/macros.rs"]
+mod macros;
 #[path = "support/managed.rs"]
 mod managed;
 #[path = "support/operate.rs"]

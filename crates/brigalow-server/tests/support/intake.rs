@@ -261,6 +261,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
             project,
             auto_policy: "scripts-auto".into(),
             review_policy: "scripts-review".into(),
+            macros: true,
         }],
         scanner,
     )
@@ -556,7 +557,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     assert!(
         page.contains("ok.ps1")
             && page.contains("Only PowerShell files")
-            && page.contains("1 script is being checked")
+            && page.contains("1 file is being checked")
             && page.contains("UTF-8 with BOM")
     );
     // Forged requests and wrong roles are refused.
@@ -638,7 +639,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     let (status, _, page) = upload(&f, &limited, &[("a.ps1", clean), ("b.psm1", clean)]).await;
     assert_eq!(status, 422);
     assert!(
-        page.contains("allowed to upload .ps1 files") && page.contains("1 script is being checked")
+        page.contains("allowed to upload .ps1 files") && page.contains("1 file is being checked")
     );
     tenant
         .set_access("someone-else", "script-author", &Default::default())
@@ -656,6 +657,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     ] {
         assert!(entries.iter().any(|e| e.action == action), "{action}");
     }
+    macros::office_files_need_a_person(&mut f, &service, &author, &reviewer).await;
     alerts::a_feed_changes_what_can_be_signed(&mut f, service, &author, &reviewer, &admin).await;
 
     // Disabling the key stops further downloads.
@@ -674,7 +676,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     assert!(overview.contains("Recent uploads") && overview.contains("Known.ps1"));
     let request_page = fetch(&f, &reviewer, &format!("/orgs/{org}/requests/{signed_id}")).await;
     let request_page = String::from_utf8(request_page.2).unwrap();
-    assert!(request_page.contains("Open the script and findings"));
+    assert!(request_page.contains("Open the file and findings"));
     assert!(!request_page.contains("value=\"approve\""));
 
     // Signing out ends the session and lands on a page, not an empty response.

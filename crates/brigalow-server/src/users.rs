@@ -14,7 +14,7 @@ use axum::{
     Form,
 };
 use brigalow_core::{
-    intake::FILE_TYPES,
+    intake::{FILE_TYPES, MACROS},
     rbac::{Action, Role},
 };
 use brigalow_store::{
@@ -158,18 +158,34 @@ pub(crate) fn type_name(kind: &str) -> &'static str {
     match kind {
         "ps1" => "Scripts (.ps1)",
         "psm1" => "Modules (.psm1)",
+        MACROS => "Office files with macros (.docm, .xlsm, .pptm and others)",
         _ => "Module manifests (.psd1)",
     }
 }
-/// ".psm1" or ".psm1 and .psd1", for sentences.
+/// ".psm1" or ".psm1, .psd1 and Office macro", to go before "files" in a sentence.
 pub(crate) fn endings(types: &[String]) -> String {
-    let types: Vec<_> = types.iter().map(|t| format!(".{t}")).collect();
-    types.join(" and ")
+    let mut types: Vec<_> = types
+        .iter()
+        .map(|t| match t.as_str() {
+            MACROS => "Office macro".to_string(),
+            t => format!(".{t}"),
+        })
+        .collect();
+    let last = types.pop().unwrap_or_default();
+    match types.is_empty() {
+        true => last,
+        false => format!("{} and {last}", types.join(", ")),
+    }
+}
+/// The types an administrator can choose from. There's no choice to make about macros while they're off.
+fn file_types(macros: bool) -> impl Iterator<Item = &'static str> {
+    let shown = move |t: &&str| macros || *t != MACROS;
+    FILE_TYPES.into_iter().filter(shown)
 }
 pub(crate) fn role_detail(role: Role) -> &'static str {
     match role {
-        Role::Submitter => "Uploads scripts and downloads the signed copies.",
-        Role::Approver => "Reads risky scripts and approves or rejects them. Never their own.",
+        Role::Submitter => "Uploads files and downloads the signed copies.",
+        Role::Approver => "Reads anything the checks can\u{2019}t clear, and approves or rejects it. Never their own.",
         Role::Auditor => "Reads everything, including the audit log. Changes nothing.",
         Role::ProjectAdmin => "Creates projects and signing policies.",
         Role::OrgAdmin => "Manages users and projects, and reads the audit log.",
@@ -326,7 +342,8 @@ pub async fn page(
     let shell = Shell::load(&state, org, &session, "users").await?;
     let is_self = user.actor == session.principal.actor;
     let provider = Provider::of(&state, org, &user.actor);
-    let mut page = view(shell, &user, is_self, changed_by, &provider);
+    let macros = crate::intake::takes_macros(&state, org);
+    let mut page = view(shell, &user, is_self, changed_by, &provider, macros);
     page.done = done(&query.done, &user.name);
     page.named_reviewers = crate::intake::names_reviewers(&state, org).await?;
     html(page.render())
@@ -337,6 +354,7 @@ pub(crate) fn view(
     is_self: bool,
     changed_by: Option<String>,
     provider: &Provider,
+    macros: bool,
 ) -> UserTemplate {
     let allowed = |kind: &str| {
         user.access
@@ -371,8 +389,7 @@ pub(crate) fn view(
                 on: user.access.roles.contains(&role),
             })
             .collect(),
-        file_types: FILE_TYPES
-            .into_iter()
+        file_types: file_types(macros)
             .map(|kind| Choice {
                 value: kind,
                 label: type_name(kind),
@@ -437,7 +454,10 @@ pub async fn change(
                     .into_iter()
                     .filter(|r| !user.group_roles.contains(r))
                     .collect(),
-                file_types: (types.len() < FILE_TYPES.len()).then_some(types),
+                // Everything on offer means no limit, so a type added later is allowed too.
+                file_types: file_types(crate::intake::takes_macros(&state, org))
+                    .any(|t| types.iter().all(|chosen| chosen != t))
+                    .then_some(types),
                 ..access
             };
             tenant.set_access(by, &user.actor, &access).await?;

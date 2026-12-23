@@ -588,7 +588,7 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
     // Not the author, though they're an approver. Not the blocked one, nor the one with no address.
     assert_eq!(sent.len(), 2, "{sent:?}");
     let alex = to("alex@example.test")[0];
-    assert_eq!(alex.1, "2 scripts need your review");
+    assert_eq!(alex.1, "2 files need your review");
     assert!(alex.2.contains("One.ps1") && alex.2.contains("Two.ps1") && alex.2.contains("Sam"));
     assert!(alex.2.contains(&format!(
         "https://brigalow.test/orgs/{org}/requests/{first}"

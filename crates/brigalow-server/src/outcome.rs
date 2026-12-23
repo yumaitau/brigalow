@@ -1,9 +1,12 @@
 //! Explains where a script or request is up to: what happened, why, who decided, when, and what
 //! to do next. Display only. Nothing here decides anything.
-use crate::people::{starting, People};
+use crate::{
+    intake::Reading,
+    people::{starting, People},
+};
 use brigalow_core::{
     approvals::{Approval, Decision, WhyNot},
-    intake::{Severity, State},
+    intake::{is_macro, Severity, State},
     rbac::Principal,
 };
 use brigalow_store::{
@@ -38,7 +41,7 @@ pub(crate) enum Value {
     /// Someone's own words.
     Quote(String),
     /// What the checks found, with the line each one is on.
-    Findings(Vec<(String, Option<(u32, String)>)>),
+    Findings(Vec<(String, Option<(String, String)>)>),
     Time(When),
 }
 pub(crate) struct Outcome {
@@ -82,6 +85,13 @@ fn all_of(names: Vec<String>) -> String {
         None => String::new(),
     }
 }
+/// What to call an upload. An Office file is more than its macros, so it's never a script.
+pub(crate) fn noun(name: &str) -> &'static str {
+    match is_macro(name) {
+        true => "file",
+        false => "script",
+    }
+}
 /// Stored failure codes in plain words, and whether trying again could help.
 fn fault(code: &str) -> (&'static str, bool) {
     match code {
@@ -96,6 +106,7 @@ fn fault(code: &str) -> (&'static str, bool) {
         | "signing_request_failed"
         | "signing_or_timestamp_failed" => ("The signing service didn\u{2019}t respond.", true),
         "signing_outcome_unknown" | "gate_interrupted" => ("Signing was interrupted.", true),
+        "macros_unreadable" => ("The macros couldn\u{2019}t be read.", true),
         "threat_check_failed" => ("The threat list check didn\u{2019}t finish.", true),
         "policy_changed" => ("The signing policy changed while this was waiting.", true),
         "gate_failed" => ("A required automatic check failed.", false),
@@ -245,7 +256,7 @@ pub(crate) fn script(
     listed: &Listed,
     p: &Principal,
     now: i64,
-    page: usize,
+    (page, reading): (usize, &Reading),
     people: &People,
 ) -> Outcome {
     let wait = |headline: &str, intro: &str| Outcome {
@@ -255,25 +266,39 @@ pub(crate) fn script(
         again: false,
     };
     let uploader = &listed.intake.principal.actor;
-    let words = ("script", "upload it again");
+    let macros = is_macro(&listed.intake.name);
+    let words = (noun(&listed.intake.name), "upload it again");
     match (state(listed), &listed.request) {
         ("scanning", _) => wait(
-            "Checking this script",
-            "Scanning it for malware, reading the code, then running it in a sealed sandbox. This usually takes a few minutes. You can leave this page.",
+            &format!("Checking this {}", words.0),
+            if macros {
+                "Scanning it for malware and reading its macros. This usually takes a few minutes. If it isn\u{2019}t blocked, it then goes to a reviewer, which can take longer. You can leave this page."
+            } else {
+                "Scanning it for malware, reading the code, then running it in a sealed sandbox. This usually takes a few minutes. You can leave this page."
+            },
         ),
-        ("signing" | "gating", _) => wait("Signing this script", "The signature is being created. This takes a few seconds."),
-        ("awaiting_approval", Some(Progress { approval: Some(approval), .. })) => {
-            waiting(approval, p, now, people)
-        }
-        ("blocked", _) => blocked(listed, page),
+        ("signing" | "gating", _) => wait(
+            &format!("Signing this {}", words.0),
+            "The signature is being created. This takes a few seconds.",
+        ),
+        (
+            "awaiting_approval",
+            Some(Progress {
+                approval: Some(approval),
+                ..
+            }),
+        ) => waiting(approval, p, now, people, macros),
+        ("blocked", _) => blocked(listed, page, reading),
         (state, Some(progress)) => {
             let mut outcome = ended(state, progress, uploader, people, words)
                 .unwrap_or_else(|| wait("Waiting for a reviewer", ""));
             if state == "signed" {
                 outcome.headline = "The signed copy is ready".into();
-                outcome.rows.push((NEXT, text(
-                    "Download it and use this copy, not the original. Editing it breaks the signature. It\u{2019}s trusted only on computers your IT team has set up for your organisation\u{2019}s certificate.",
-                )));
+                outcome.rows.push((NEXT, text(if macros {
+                    "Download it and use this copy, not the original. Editing the macros breaks the signature. It\u{2019}s trusted only on computers your IT team has set up for your organisation\u{2019}s certificate."
+                } else {
+                    "Download it and use this copy, not the original. Editing it breaks the signature. It\u{2019}s trusted only on computers your IT team has set up for your organisation\u{2019}s certificate."
+                })));
             }
             outcome
         }
@@ -290,9 +315,14 @@ pub(crate) fn script(
         }
     }
 }
-fn waiting(approval: &Approval, p: &Principal, now: i64, people: &People) -> Outcome {
+fn waiting(approval: &Approval, p: &Principal, now: i64, people: &People, macros: bool) -> Outcome {
     let mut rows = vec![];
-    let (headline, intro) = if approval.may_decide(p, now) {
+    let (headline, intro) = if approval.may_decide(p, now) && macros {
+        (
+            "These macros need your decision",
+            "Read what the checks found and all of the code below, then choose Approve or Reject at the bottom of the screen.",
+        )
+    } else if approval.may_decide(p, now) {
         (
             "This script needs your decision",
             "Read what the checks found and the source below, then choose Approve or Reject at the bottom of the screen.",
@@ -329,7 +359,7 @@ fn waiting(approval: &Approval, p: &Principal, now: i64, people: &People) -> Out
         again: false,
     }
 }
-fn blocked(listed: &Listed, page: usize) -> Outcome {
+fn blocked(listed: &Listed, page: usize, reading: &Reading) -> Outcome {
     let stops: Vec<_> = listed
         .intake
         .verdict
@@ -338,10 +368,16 @@ fn blocked(listed: &Listed, page: usize) -> Outcome {
         .filter(|r| r.severity == Severity::High)
         .collect();
     let malware = stops.iter().any(|r| r.rule == "antivirus");
+    let macros = is_macro(&listed.intake.name);
     let (headline, next) = if malware {
         (
             "Blocked: this file matches known malware",
-            "Don\u{2019}t run it or upload it again. Tell your IT security team now.",
+            // Opening an Office file is what runs its macros.
+            if macros {
+                "Don\u{2019}t open it or upload it again. Tell your IT security team now."
+            } else {
+                "Don\u{2019}t run it or upload it again. Tell your IT security team now."
+            },
         )
     } else if stops.iter().all(|r| r.rule == "syntax-error") {
         (
@@ -351,7 +387,11 @@ fn blocked(listed: &Listed, page: usize) -> Outcome {
     } else {
         (
             "Blocked by the automatic checks",
-            "Change the lines above, then upload it again. If someone else wrote it, ask them to. If you don\u{2019}t know where it came from, don\u{2019}t run it.",
+            if macros {
+                "If you didn\u{2019}t write these macros, don\u{2019}t open the file. Ask the person who did, or tell your IT security team. If you wrote them, change the code named above, then upload it again."
+            } else {
+                "Change the lines above, then upload it again. If someone else wrote it, ask them to. If you don\u{2019}t know where it came from, don\u{2019}t run it."
+            },
         )
     };
     let mut rows = vec![
@@ -361,7 +401,9 @@ fn blocked(listed: &Listed, page: usize) -> Outcome {
                 stops
                     .iter()
                     .map(|r| {
-                        let line = r.line.map(|l| (l, crate::intake::line_link(l, page)));
+                        let line = r
+                            .line
+                            .map(|l| (reading.place(l), crate::intake::line_link(l, page)));
                         (r.detail.clone(), line)
                     })
                     .collect(),
@@ -512,14 +554,16 @@ pub(crate) fn steps(listed: &Listed, people: &People) -> [Step; 4] {
         at: at.map(When),
     };
     let state = state(listed);
+    let macros = is_macro(&listed.intake.name);
     let to_review = listed
         .intake
         .verdict
         .iter()
-        .flat_map(|v| &v.reasons)
+        .flat_map(|v| v.found())
         .filter(|r| r.severity == Severity::Medium)
         .count();
     let found = match to_review {
+        0 if macros => "Nothing stood out".to_string(),
         0 => "Nothing risky found".to_string(),
         1 => "1 thing to review".to_string(),
         n => format!("{n} things to review"),
@@ -550,6 +594,7 @@ pub(crate) fn steps(listed: &Listed, people: &People) -> [Step; 4] {
                 .collect();
             review(Mark::Done, &format!("Approved by {}", all_of(names)), last)
         }
+        "scanning" if macros => review(Mark::Later, "A person reads every macro", None),
         "scanning" => review(Mark::Later, "Only if the checks find a risk", None),
         "blocked" => review(Mark::Later, "", None),
         _ if checks.mark == Mark::Stopped => review(Mark::Later, "", None),
@@ -602,6 +647,7 @@ mod tests {
         let vague = fault("").0;
         for code in [
             "scan_interrupted",
+            "macros_unreadable",
             "antivirus_incomplete",
             "scan_report_binding",
             "sandbox_unavailable",

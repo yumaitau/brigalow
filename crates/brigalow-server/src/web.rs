@@ -96,6 +96,8 @@ pub(crate) struct Shell {
     pub role: String,
     pub lab: bool,
     pub scripts: bool,
+    /// Whether Office files with macros can be uploaded.
+    pub macros: bool,
     pub can_upload: bool,
     /// Requests this person can decide right now.
     pub to_review: usize,
@@ -162,6 +164,7 @@ impl Shell {
             role: role_label(&session.principal.roles),
             lab: state.mode == crate::config::Mode::Lab,
             scripts,
+            macros: crate::intake::takes_macros(state, org),
             can_upload: scripts && session.principal.allows(Action::Submit),
             to_review: if session.principal.allows(Action::Approve) {
                 crate::approvals::waiting(state, &session.principal)
@@ -242,11 +245,11 @@ fn error_page(status: StatusCode, path: &str) -> Option<Response> {
         ),
         StatusCode::CONFLICT if path.ends_with("/download") => (
             "There\u{2019}s no signed copy to download",
-            "The script isn\u{2019}t signed, a threat list has named it since, or its signing key has been turned off. Its page says which.",
+            "The file isn\u{2019}t signed, a threat list has named it since, or its signing key has been turned off. Its page says which.",
         ),
         StatusCode::PAYLOAD_TOO_LARGE => (
             "That upload is too big",
-            "Each script can be up to 20 MB, and one upload up to 100 MB. Upload fewer or smaller files.",
+            "Each file can be up to 20 MB, and one upload up to 100 MB. Upload fewer or smaller files.",
         ),
         StatusCode::TOO_MANY_REQUESTS => ("Too many requests", "Wait a minute, then try again."),
         s if s.is_client_error() => (

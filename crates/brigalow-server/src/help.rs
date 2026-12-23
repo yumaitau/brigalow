@@ -20,7 +20,13 @@ pub(crate) struct Topic {
     /// What someone must be able to do for this guide to be theirs. `Read` means everyone.
     needs: Action,
 }
-pub(crate) const TOPICS: [Topic; 11] = [
+impl Topic {
+    /// Nobody needs a guide to something that's turned off.
+    fn shown(&self, shell: &Shell) -> bool {
+        self.slug != "macros" || shell.macros
+    }
+}
+pub(crate) const TOPICS: [Topic; 12] = [
     Topic {
         slug: "start",
         title: "How Brigalow works",
@@ -44,6 +50,13 @@ pub(crate) const TOPICS: [Topic; 11] = [
         title: "Review a script",
         summary: "What to read, what to ask yourself, and how to approve or reject it.",
         needs: Action::Approve,
+    },
+    Topic {
+        slug: "macros",
+        title: "Sign Office macros",
+        summary:
+            "Upload a Word, Excel or PowerPoint file, review its macros and use the signed copy.",
+        needs: Action::Read,
     },
     Topic {
         slug: "people",
@@ -105,7 +118,8 @@ pub(crate) struct TopicTemplate {
     pub roles: Vec<(&'static str, &'static str)>,
 }
 pub(crate) fn index(shell: Shell, p: &Principal) -> IndexTemplate {
-    let (yours, others) = TOPICS.iter().partition(|t| p.allows(t.needs));
+    let topics = TOPICS.iter().filter(|t| t.shown(&shell));
+    let (yours, others) = topics.partition(|t| p.allows(t.needs));
     IndexTemplate {
         shell,
         yours,
@@ -120,9 +134,11 @@ pub(crate) fn topic(
 ) -> Option<TopicTemplate> {
     let at = TOPICS.iter().position(|t| t.slug == slug)?;
     Some(TopicTemplate {
-        shell,
         topic: &TOPICS[at],
-        next: TOPICS[at + 1..].iter().find(|t| p.allows(t.needs)),
+        next: TOPICS[at + 1..]
+            .iter()
+            .find(|t| t.shown(&shell) && p.allows(t.needs)),
+        shell,
         provider,
         roles: EVERY
             .into_iter()

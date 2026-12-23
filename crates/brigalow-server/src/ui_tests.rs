@@ -3,7 +3,9 @@
 use crate::{
     approvals::{Entry, Pending, QueueTemplate, RequestTemplate, Settled},
     help,
-    intake::{filter, view, ListTemplate, ListedSince, PageTemplate, Row, Show, Summary},
+    intake::{
+        choices, filter, view, ListTemplate, ListedSince, PageTemplate, Reading, Row, Show, Summary,
+    },
     log::{self, Group, LogTemplate},
     mail::{EmailTemplate, Item, MailTemplate, Section, Sender},
     outcome::{self, When},
@@ -25,6 +27,7 @@ use brigalow_core::{
     intel::{Compared, Kind, ListUsed, Match, Mentioned},
     rbac::{Principal, Role},
 };
+use brigalow_crypto::office;
 use brigalow_store::{
     access::{Access, User},
     approvals::{Decided, Progress},
@@ -49,6 +52,7 @@ fn shell(at: &'static str) -> Shell {
         role: "Submitter, Approver".into(),
         lab: false,
         scripts: true,
+        macros: true,
         can_upload: true,
         to_review: 1,
         can_manage_users: false,
@@ -626,7 +630,7 @@ fn script(kind: Sample, viewer: &str) -> PageTemplate {
         &person(viewer),
         NOW,
         &listed,
-        content.as_bytes(),
+        &Reading::of(&listed.intake.name, content.as_bytes()),
         1,
         &people(viewer),
     );
@@ -641,9 +645,70 @@ fn script(kind: Sample, viewer: &str) -> PageTemplate {
         tactics: vec![],
     });
     if let Some(verdict) = &listed.intake.verdict {
-        page.explain(&verdict.reasons, &known);
+        page.explain(verdict, &known);
     }
     page
+}
+/// The same upload as `kind`, but a workbook with macros. Everything it shows comes from a real file.
+fn macros(kind: Sample, viewer: &str) -> PageTemplate {
+    const OPEN: &str = "Private Sub Workbook_Open()\r\n    Application.StatusBar = \"Run SendMonthlyReport when the figures are ready.\"\r\nEnd Sub\r\n";
+    const REPORT: &str = "Option Explicit\r\n\r\n' Saves this month's figures as a PDF, then drafts an email to the finance team.\r\nPublic Sub SendMonthlyReport()\r\n    Dim folder As String, path As String\r\n    folder = Environ$(\"USERPROFILE\") & \"\\Documents\\Reports\"\r\n    If Dir(folder, vbDirectory) = \"\" Then MkDir folder\r\n    path = folder & \"\\Budget \" & Format(Date, \"yyyy-mm\") & \".pdf\"\r\n    Worksheets(\"Summary\").ExportAsFixedFormat xlTypePDF, path\r\n    DraftEmail path\r\nEnd Sub\r\n\r\nPrivate Sub DraftEmail(ByVal path As String)\r\n    Dim outlook As Object, message As Object\r\n    Set outlook = CreateObject(\"Outlook.Application\")\r\n    Set message = outlook.CreateItem(0)\r\n    message.To = \"finance@example.gov.au\"\r\n    message.Subject = \"Budget \" & Format(Date, \"mmmm yyyy\")\r\n    message.Attachments.Add path\r\n    message.Display\r\nEnd Sub\r\n";
+    const UPDATE: &str = "Private Sub Workbook_Open()\r\n    Shell \"powershell -w hidden -enc SQBFAFgA\"\r\nEnd Sub\r\n";
+    let file = if kind == Sample::Blocked {
+        office::sample::Sample::new("xlsm", UPDATE)
+    } else {
+        office::sample::Sample::new("xlsm", OPEN)
+            .with("Sheet1", office::Kind::Document, "")
+            .with("Reports", office::Kind::Module, REPORT)
+            .with(
+                "ChooseMonth",
+                office::Kind::Form,
+                "Private Sub OK_Click()\r\n    Me.Hide\r\nEnd Sub\r\n",
+            )
+    };
+    let file = file.build();
+    let (mut listed, _) = sample(kind);
+    listed.intake.name = if kind == Sample::Blocked {
+        "Stationery-Order.xlsm"
+    } else {
+        "Monthly-Budget.xlsm"
+    }
+    .into();
+    listed.intake.size = file.len();
+    let reading = Reading::of(&listed.intake.name, &file);
+    if let Some(report) = listed.intake.report.as_mut() {
+        report.detonation.completed = false;
+        let more = brigalow_core::macros::review(&reading.text);
+        let verdict = report.verdict(Uuid::nil(), &listed.intake.name, DIGEST);
+        listed.intake.verdict = Some(verdict.unwrap().with(more));
+        let (all, _) =
+            brigalow_core::intel::observables(&brigalow_core::macros::spoken(&reading.text));
+        listed.intake.compared = Some(Compared {
+            mentions: all.len(),
+            shown: all
+                .into_iter()
+                .map(|o| Mentioned {
+                    value: o.value,
+                    line: o.line,
+                })
+                .collect(),
+            ..compared(false)
+        });
+    }
+    let shell = if viewer == "sam" {
+        developer("scripts")
+    } else {
+        shell("scripts")
+    };
+    view(
+        shell,
+        &person(viewer),
+        NOW,
+        &listed,
+        &reading,
+        1,
+        &people(viewer),
+    )
 }
 fn compared(found: bool) -> Compared {
     let mentions = |value: &str| Mentioned {
@@ -704,6 +769,8 @@ fn list(viewer: &str, show: Show, rows: Vec<Row>) -> ListTemplate {
         show: filters.iter().find(|f| f.current).unwrap().name,
         filters,
         search: String::new(),
+        macros: false,
+        accept: choices(false, None).1,
         only: None,
         busy,
         rows,
@@ -960,7 +1027,7 @@ fn pages() -> Vec<(&'static str, String)> {
             render({
                 let (listed, _) = sample(Sample::Waiting);
                 let long = format!("$x = '{}'\n", "A".repeat(9000)) + &"Get-Date\n".repeat(12_345);
-                view(shell("scripts"), &person("alex"), NOW, &listed, long.as_bytes(), 1, &people("alex")).render()
+                view(shell("scripts"), &person("alex"), NOW, &listed, &Reading::of(&listed.intake.name, long.as_bytes()), 1, &people("alex")).render()
             }),
         ),
         (
@@ -991,6 +1058,7 @@ fn pages() -> Vec<(&'static str, String)> {
                     false,
                     Some("you".into()),
                     &provider(),
+                    true,
                 )
                 .render(),
             ),
@@ -999,7 +1067,7 @@ fn pages() -> Vec<(&'static str, String)> {
             "user-blocked",
             render({
                 let user = user("Lee Park", &[Role::Submitter], &[], true);
-                let mut page = users::view(administrator("users"), &user, false, Some("you".into()), &provider());
+                let mut page = users::view(administrator("users"), &user, false, Some("you".into()), &provider(), false);
                 page.done = users::done("block", "Lee Park");
                 page
             }
@@ -1020,9 +1088,42 @@ fn pages() -> Vec<(&'static str, String)> {
             ),
         ),
         (
+            "macro-checking",
+            render(macros(Sample::Checking, "alex").render()),
+        ),
+        (
+            "macro-review",
+            render(macros(Sample::Waiting, "alex").render()),
+        ),
+        ("macro-own", render(macros(Sample::Waiting, "sam").render())),
+        (
+            "macro-signed",
+            render(macros(Sample::Approved, "sam").render()),
+        ),
+        (
+            "macro-blocked",
+            render(macros(Sample::Blocked, "sam").render()),
+        ),
+        (
+            "macro-rejected",
+            render(macros(Sample::Rejected, "sam").render()),
+        ),
+        (
+            "scripts-with-macros",
+            render(
+                ListTemplate {
+                    macros: true,
+                    accept: choices(true, None).1,
+                    ..list("sam", Show::All, rows("sam"))
+                }
+                .render(),
+            ),
+        ),
+        (
             "scripts-limited",
             render(
                 ListTemplate {
+                    accept: choices(true, Some(&["psm1".into(), "psd1".into()])).1,
                     only: Some(vec!["psm1".into(), "psd1".into()]),
                     ..list("sam", Show::All, rows("sam"))
                 }
@@ -1038,6 +1139,7 @@ fn pages() -> Vec<(&'static str, String)> {
                     true,
                     None,
                     &provider(),
+                    true,
                 )
                 .render(),
             ),
@@ -1073,7 +1175,7 @@ fn pages() -> Vec<(&'static str, String)> {
         ),
         ("script-listed", {
             let (listed, content) = sample(Sample::Signed);
-            let mut page = view(shell("scripts"), &person("alex"), NOW, &listed, content.as_bytes(), 1, &people("alex"));
+            let mut page = view(shell("scripts"), &person("alex"), NOW, &listed, &Reading::of(&listed.intake.name, content.as_bytes()), 1, &people("alex"));
             page.can_download = false;
             page.listed_since = Some(ListedSince {
                 why: "Mentions updates.example.net, which is on the Example CERT threat list as \u{201c}Loader C2\u{201d}.".into(),
@@ -1274,7 +1376,7 @@ fn every_script_says_whether_anything_known_to_be_bad_was_found() {
     let compared = intake.compared.as_mut().unwrap();
     compared.lists[0].updated = None;
     compared.mentions = 3;
-    let some = indicators(&intake).unwrap();
+    let some = indicators(&intake, &Reading::default()).unwrap();
     assert_eq!((some.label, some.tone), ("Partly checked", ""));
     assert_eq!(
         some.addresses,
@@ -1285,7 +1387,7 @@ fn every_script_says_whether_anything_known_to_be_bad_was_found() {
     let report = intake.report.as_mut().unwrap();
     report.antivirus.infected = Some("Win.Test.EICAR".into());
     report.detonation.completed = false;
-    let bad = indicators(&intake).unwrap();
+    let bad = indicators(&intake, &Reading::default()).unwrap();
     assert_eq!(
         (bad.label, bad.malware.as_str()),
         ("Found", "Matched Win.Test.EICAR")
@@ -1298,11 +1400,11 @@ fn every_script_says_whether_anything_known_to_be_bad_was_found() {
         kind: EventKind::Network,
         detail: "203.0.113.9 port 443".into(),
     }];
-    let tried = indicators(&intake).unwrap();
+    let tried = indicators(&intake, &Reading::default()).unwrap();
     assert_eq!(tried.sandbox, "Tried to reach 203.0.113.9 port 443");
     // Scripts from before this existed say so.
     intake.compared = None;
-    assert!(indicators(&intake)
+    assert!(indicators(&intake, &Reading::default())
         .unwrap()
         .addresses
         .contains("Not looked for"));
@@ -1407,6 +1509,87 @@ fn guides_name_only_buttons_links_and_messages_that_exist() {
     assert!(fixes.contains("This file matches known malware"));
 }
 #[test]
+fn macros_are_shown_for_what_they_are() {
+    let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+    let review = page("macro-review");
+    for text in [
+        "These macros need your decision",
+        "Macros in this file",
+        "No code in Sheet1.",
+        "OLE Automation",
+        // Numbered as they are in Office's editor.
+        ">ThisWorkbook, line 1</a>",
+        "Can run by itself, without anyone choosing it: Workbook_Open",
+        "Uses Outlook, so it may send email",
+        "1 compared. None are on a threat list",
+        "<code>example.gov.au</code>, Reports, line 17",
+        "Brigalow can\u{2019}t run macros",
+        "Approve these macros",
+        "Download the code",
+        "Text in ChooseMonth",
+        "/help/macros#review",
+    ] {
+        assert!(review.contains(text), "{text}");
+    }
+    assert!(!review.contains("Every macro needs a reviewer"));
+    // Every link to a module lands on its heading, and its numbers start again there.
+    let modules = review.split("id=\"macros-heading\"").nth(1).unwrap();
+    let modules = modules.split("</table>").next().unwrap();
+    let mut links = 0;
+    for link in modules.split("href=\"#L").skip(1) {
+        let line = link.split('"').next().unwrap();
+        let name = link.split('>').nth(1).unwrap().split('<').next().unwrap();
+        let heading = format!("<h3 class=\"source-name\" id=\"L{line}\">{name}");
+        let section = review.split(&heading).nth(1).unwrap();
+        assert!(section.contains("start=\"1\""), "{name}");
+        links += 1;
+    }
+    assert_eq!(links, 3);
+    for name in [
+        "macro-checking",
+        "macro-review",
+        "macro-own",
+        "macro-signed",
+        "macro-blocked",
+        "macro-rejected",
+    ] {
+        let html = page(name);
+        let text = html.split("<main").nth(1).unwrap().to_lowercase();
+        for wrong in [
+            "this script",
+            "signed script",
+            "the script",
+            "whole script",
+            "sandbox run",
+            "approve this",
+        ] {
+            assert!(!text.contains(wrong), "{name}: {wrong}");
+        }
+    }
+    let blocked = page("macro-blocked");
+    assert!(blocked.contains("Starts PowerShell with a hidden command"));
+    // Nothing about macros where they're turned off.
+    assert!(!page("scripts").contains(".xlsm") && page("scripts-with-macros").contains(".xlsm"));
+    let off = Shell {
+        macros: false,
+        ..developer("help")
+    };
+    let index = help::index(off, &person("sam")).render().unwrap();
+    assert!(!index.contains("Office macros"));
+}
+#[test]
+fn every_guide_has_something_in_it() {
+    for topic in help::TOPICS.iter() {
+        let page = help::topic(shell("help"), &person("alex"), topic.slug, ENTRA).unwrap();
+        let html = page.render().unwrap();
+        assert!(
+            html.matches("class=\"panel\"").count() > 1,
+            "{}",
+            topic.slug
+        );
+    }
+}
+#[test]
 fn help_puts_your_own_guides_first() {
     let sam = help::index(developer("help"), &person("sam"));
     let slugs = |topics: &[&help::Topic]| topics.iter().map(|t| t.slug).collect::<Vec<_>>();
@@ -1416,6 +1599,7 @@ fn help_puts_your_own_guides_first() {
             "start",
             "sign-script",
             "not-signed",
+            "macros",
             "email",
             "run-signed",
             "statuses"
@@ -1437,6 +1621,7 @@ fn help_puts_your_own_guides_first() {
         false,
         None,
         &other,
+        false,
     );
     let html = page.render().unwrap();
     assert!(

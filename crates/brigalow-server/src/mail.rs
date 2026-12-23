@@ -710,14 +710,14 @@ impl Mailer {
 const KINDS: [(&str, &str, &str); 11] = [
     (
         "threat",
-        "Signed scripts now on a threat list",
-        "Open the script",
+        "Signed files now on a threat list",
+        "See the details",
     ),
     ("closing", "Closing soon", "Read and decide"),
     ("review", "Needs your review", "Read and decide"),
     ("remind", "Still waiting for you", "Read and decide"),
     ("nobody", "Nobody can approve this", "Open the request"),
-    ("outcome", "Your script", "Open the script"),
+    ("outcome", "Your upload", "See the details"),
     ("certificate", "Signing certificate", "Open Brigalow"),
     ("siem", "Audit log", "Open the page"),
     ("feed", "Threat lists", "Open the page"),
@@ -734,7 +734,7 @@ fn subject(sections: &[Section]) -> String {
     };
     let review = |s: &Section| s.button == "Read and decide";
     if sections.iter().all(review) && total > 1 {
-        return format!("{total} scripts need your review");
+        return format!("{total} files need your review");
     }
     if total > 1 {
         return format!("{} updates from Brigalow", total);
@@ -744,11 +744,11 @@ fn subject(sections: &[Section]) -> String {
             format!("{} needs your review", item.title)
         }
         "Closing soon" => format!("{} closes soon and needs your review", item.title),
-        "Your script" => item.lines.first().map_or_else(
+        "Your upload" => item.lines.first().map_or_else(
             || item.title.clone(),
             |(_, result)| format!("{}: {}", item.title, result.to_lowercase()),
         ),
-        "Signed scripts now on a threat list" => {
+        "Signed files now on a threat list" => {
             format!("{} is now on a threat list", item.title)
         }
         "Waiting for access" => format!("{} is waiting for access to Brigalow", item.title),
@@ -1043,9 +1043,9 @@ mod tests {
         assert_eq!(subject(&[review(&["A.ps1"])]), "A.ps1 needs your review");
         assert_eq!(
             subject(&[review(&["A.ps1", "B.ps1"])]),
-            "2 scripts need your review"
+            "2 files need your review"
         );
-        let mine = section("Your script", "Open the script", &["C.ps1"]);
+        let mine = section("Your upload", "See the details", &["C.ps1"]);
         assert_eq!(subject(&[mine]), "C.ps1: rejected");
         let mixed = [
             review(&["A.ps1"]),

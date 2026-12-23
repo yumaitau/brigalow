@@ -27,7 +27,7 @@
 <section class="panel" aria-labelledby="approval-heading">
 <div class="panel-header"><h2 id="approval-heading">Approval</h2><p>{{ approval_summary }}{% if let Some(at) = closes %} Decide by {{ at }}.{% endif %}</p>{% if let Some(why) = &why_not %}<p>{{ why }}</p>{% endif %}</div>
 {% if !decisions.is_empty() %}<table class="table" data-even><thead><tr><th scope="col">Reviewer</th><th scope="col">Decision</th><th scope="col">When</th><th scope="col">Reason</th></tr></thead><tbody>{% for d in decisions %}<tr><td data-label="Reviewer">{{ d.who }}</td><td data-label="Decision"><span class="badge" data-tone="{{ d.tone }}">{{ d.label }}</span></td><td data-label="When">{{ d.at }}</td><td data-label="Reason">{% if let Some(reason) = &d.reason %}<span class="quote">{{ reason }}</span>{% else %}None given{% endif %}</td></tr>{% endfor %}</tbody></table>{% endif %}
-{% if is_script && shell.scripts %}<p class="panel-body"><a data-slot="button"{% if can_decide %} data-variant="solid"{% endif %} href="/orgs/{{ shell.org }}/scripts/{{ id }}">{% if can_decide %}Read the script and decide{% else %}Open the script and findings{% endif %}</a></p>{% endif %}
+{% if is_script && shell.scripts %}<p class="panel-body"><a data-slot="button"{% if can_decide %} data-variant="solid"{% endif %} href="/orgs/{{ shell.org }}/scripts/{{ id }}">{% if can_decide %}Read the script and decide{% else %}Open the file and findings{% endif %}</a></p>{% endif %}
 </section>
-{% if can_decide && !(is_script && shell.scripts) %}{% let noun = "file" %}{% let part = None::<&String> %}{% let asker = &requester %}{% include "_decide.html" %}{% endif %}
+{% if can_decide && !(is_script && shell.scripts) %}{% let what = "this file" %}{% let part = None::<&String> %}{% let asker = &requester %}{% include "_decide.html" %}{% endif %}
 {% endblock %}

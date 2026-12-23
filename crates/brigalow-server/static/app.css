@@ -442,7 +442,7 @@ code {
 }
 
 .panel-header + :is(.panel-body, .details, .table, .empty, .source),
-.details + .source,
+.details + :is(.source, .table),
 .filters + :is(.table, .empty),
 .table + .panel-body {
   border-top: 1px solid var(--ui-border);
@@ -776,6 +776,11 @@ b {
   padding-inline-start: 2.5rem;
 }
 
+/* The heading introduces the list, as it does for steps. */
+.panel-header + .bullets {
+  border-top: 0;
+}
+
 .how + .table {
   border-top: 1px solid var(--ui-border);
 }
@@ -1046,6 +1051,7 @@ a.tile:hover {
 }
 
 .source {
+  margin: 0;
   /* Full length on purpose: a scrolling box would let a reviewer miss the end of the script. */
   padding: var(--space-3) var(--space-5) var(--space-3) 4rem;
   background: var(--canvas);
@@ -1063,8 +1069,31 @@ a.tile:hover {
   padding-inline-start: var(--space-2);
 }
 
-.source li:target {
+.source li:target,
+.source-name:target {
   background: var(--warn-bg);
+}
+
+/* Each module in an Office file, numbered from 1 as it is in Office's own editor. */
+.source-name {
+  margin: 0;
+  padding: var(--space-3) var(--space-5);
+  border-block: 1px solid var(--ui-border);
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
+}
+
+.panel-header + .source-name {
+  border-top: 1px solid var(--ui-border);
+}
+
+.source-name span {
+  color: var(--ui-muted-foreground);
+  font-weight: var(--weight-regular);
+}
+
+.source li[data-plain] {
+  list-style: none;
 }
 
 /* Sign-in and errors: one panel under the night sky, dark in both modes. */

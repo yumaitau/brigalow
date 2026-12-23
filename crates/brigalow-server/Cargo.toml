@@ -52,6 +52,7 @@ integration = []
 tool-tests = ["integration"]
 
 [dev-dependencies]
+brigalow-crypto = { path = "../brigalow-crypto", features = ["samples"] }
 cms = "0.2.3"
 der = "0.7"
 tower = { version = "0.5", features = ["util"] }
