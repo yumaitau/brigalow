@@ -5,7 +5,7 @@ use crate::{
 use askama::Template;
 use axum::{
     extract::{Path, Query, Request, State},
-    http::{header, HeaderMap, StatusCode},
+    http::{header, HeaderMap, Method, StatusCode},
     middleware::Next,
     response::{Html, IntoResponse, Redirect, Response},
     Form, Json,
@@ -80,8 +80,8 @@ pub const TENANT_MUTATIONS: [(&str, &str); 3] = [
 pub(crate) struct ErrorTemplate {
     pub heading: &'static str,
     pub advice: &'static str,
-    /// Where to go next, and what the button says.
-    pub next: Option<(String, &'static str)>,
+    /// Where to go next, and what each button says. The first is the main one.
+    pub actions: Vec<(String, &'static str)>,
 }
 /// The frame around every signed-in page.
 pub(crate) struct Shell {
@@ -152,8 +152,14 @@ fn error_page(status: StatusCode, path: &str) -> Option<Response> {
         }
         let view = ErrorTemplate {
             heading: "Sign-in didn\u{2019}t finish",
-            advice: "Start again. If it keeps happening, tell your administrator. Your account may not have access yet.",
-            next: Some((format!("/auth/{org}/{provider}/login"), "Sign in again")),
+            advice: "Try again, or use a different account. If it still doesn\u{2019}t work, ask your administrator whether your account has access.",
+            actions: vec![
+                (format!("/auth/{org}/{provider}/login"), "Sign in again"),
+                (
+                    format!("/auth/{org}/{provider}/login?choose=true"),
+                    "Use a different account",
+                ),
+            ],
         };
         return Some((status, Html(view.render().ok()?)).into_response());
     }
@@ -193,12 +199,47 @@ fn error_page(status: StatusCode, path: &str) -> Option<Response> {
     let view = ErrorTemplate {
         heading,
         advice,
-        next: org.parse::<Uuid>().ok().map(|org| match status {
-            StatusCode::UNAUTHORIZED => (format!("/orgs/{org}/sign-in"), "Sign in"),
-            _ => (format!("/orgs/{org}"), "Back to Brigalow"),
-        }),
+        actions: org
+            .parse::<Uuid>()
+            .ok()
+            .map(|org| match status {
+                StatusCode::UNAUTHORIZED => (format!("/orgs/{org}/sign-in"), "Sign in"),
+                _ => (format!("/orgs/{org}"), "Back to Brigalow"),
+            })
+            .into_iter()
+            .collect(),
     };
     Some((status, Html(view.render().ok()?)).into_response())
+}
+/// Where sign-in may return someone: a page of this organisation, never another site.
+fn return_path(org: Uuid, path: &str) -> Option<String> {
+    let home = format!("/orgs/{org}");
+    let rest = path.strip_prefix(&home)?;
+    // Return to the script's page instead of starting a download.
+    let rest = rest.strip_suffix("/download").unwrap_or(rest);
+    let safe = rest.len() <= 200
+        && (rest.is_empty() || rest.starts_with('/'))
+        && !rest.contains("//")
+        && rest
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/-_".contains(&b))
+        && !matches!(rest, "/sign-in" | "/signed-out" | "/logout");
+    safe.then(|| format!("{home}{rest}"))
+}
+/// Someone opening a page in a browser. Crawlers, link previews, prefetches and background
+/// requests don't count, so they can't start sign-ins and use up the pending ones.
+fn opening_page(headers: &HeaderMap) -> bool {
+    let is = |name: &str, value: &str| headers.get(name).is_some_and(|v| v == value);
+    is("sec-fetch-mode", "navigate")
+        && is("sec-fetch-dest", "document")
+        && !headers.contains_key("sec-purpose")
+}
+/// Takes a signed-out person straight to sign-in, then back to the page they asked for.
+fn resume(status: StatusCode, path: &str) -> Option<Response> {
+    let org = path.strip_prefix("/orgs/")?.split('/').next()?;
+    let next = return_path(org.parse().ok()?, path)?;
+    (status == StatusCode::UNAUTHORIZED)
+        .then(|| Redirect::to(&format!("/orgs/{org}/sign-in?next={next}")).into_response())
 }
 pub async fn security(request: Request, next: Next) -> Response {
     let page = request
@@ -207,21 +248,28 @@ pub async fn security(request: Request, next: Next) -> Response {
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.contains("text/html"))
         .then(|| request.uri().path().to_owned());
+    // A browser that already holds a session cookie gets a page with a button instead. Otherwise a
+    // session the server keeps refusing would send it round in circles.
+    let arriving = request.method() == Method::GET
+        && opening_page(request.headers())
+        && cookie(request.headers(), "__Host-brigalow").is_none();
     let font = request.uri().path().starts_with("/static/fonts/");
     let mut response = next.run(request).await;
     let html = response
         .headers()
         .get(header::CONTENT_TYPE)
         .is_some_and(|v| v.as_bytes().starts_with(b"text/html"));
-    if let Some(replacement) = page
-        .filter(|_| !html)
-        .and_then(|path| error_page(response.status(), &path))
-    {
+    if let Some(replacement) = page.filter(|_| !html).and_then(|path| {
+        arriving
+            .then(|| resume(response.status(), &path))
+            .flatten()
+            .or_else(|| error_page(response.status(), &path))
+    }) {
         response = replacement;
     }
     let response_ok = response.status().is_success();
     let h = response.headers_mut();
-    h.insert("content-security-policy","default-src 'none'; connect-src 'self'; font-src 'self'; style-src 'self'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'".parse().unwrap());
+    h.insert("content-security-policy","default-src 'none'; connect-src 'self'; font-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'".parse().unwrap());
     h.insert("x-content-type-options", "nosniff".parse().unwrap());
     // Not "no-referrer": browsers then send "Origin: null" with our own forms, and check_origin
     // refuses them. Other sites still learn nothing.
@@ -524,19 +572,37 @@ pub async fn revoke_token(
 pub(crate) struct SignInTemplate {
     pub options: Vec<(String, String)>,
 }
-/// One button per sign-in service for this organisation, in configured order.
-fn sign_in_page(identity: &Identity, org: Option<Uuid>) -> Result<Html<String>> {
+#[derive(Default, Deserialize)]
+pub struct LoginQuery {
+    next: Option<String>,
+    #[serde(default)]
+    choose: bool,
+}
+/// One link per sign-in service for this organisation, in configured order.
+fn sign_in_options(identity: &Identity, org: Uuid, query: &LoginQuery) -> Vec<(String, String)> {
     let providers: Vec<_> = identity
         .config
         .authorities
         .iter()
-        .filter(|a| Some(a.org_id) == org && a.human.is_some())
+        .filter(|a| a.org_id == org && a.human.is_some())
         .collect();
-    let options = providers
+    let mut carry = Vec::new();
+    if let Some(next) = query.next.as_deref().and_then(|n| return_path(org, n)) {
+        carry.push(format!("next={next}"));
+    }
+    if query.choose {
+        carry.push("choose=true".into());
+    }
+    let carry = if carry.is_empty() {
+        String::new()
+    } else {
+        format!("?{}", carry.join("&"))
+    };
+    providers
         .iter()
         .map(|a| {
             (
-                format!("/auth/{}/{}/login", a.org_id, a.name),
+                format!("/auth/{org}/{}/login{carry}", a.name),
                 if providers.len() == 1 {
                     "Sign in".into()
                 } else {
@@ -544,19 +610,23 @@ fn sign_in_page(identity: &Identity, org: Option<Uuid>) -> Result<Html<String>> 
                 },
             )
         })
-        .collect();
-    SignInTemplate { options }
+        .collect()
+}
+fn sign_in_page(options: Vec<(String, String)>) -> Result<Response> {
+    let page = SignInTemplate { options }
         .render()
-        .map(Html)
-        .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))
+        .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
+    Ok(Html(page).into_response())
 }
 /// The address people can remember. It never lists organisations: with more than one, visitors
 /// need the link for theirs.
 pub async fn root(State(state): State<AppState>, headers: HeaderMap) -> Result<Response> {
     let identity = identity(&state)?;
-    let current = cookie(&headers, "__Host-brigalow")
+    let current = cookie(&headers, "__Host-brigalow");
+    let org = current
+        .as_deref()
         .and_then(|v| v.split_once('.').and_then(|(org, _)| org.parse().ok()));
-    if let Some(org) = current {
+    if let Some(org) = org {
         if session(&state, &headers, org).await.is_ok() {
             return Ok(Redirect::to(&format!("/orgs/{org}")).into_response());
         }
@@ -568,26 +638,64 @@ pub async fn root(State(state): State<AppState>, headers: HeaderMap) -> Result<R
         .filter(|a| a.human.is_some())
         .map(|a| a.org_id);
     let first = orgs.next();
-    let only = first.filter(|org| orgs.all(|other| other == *org));
-    Ok(sign_in_page(identity, only)?.into_response())
-}
-pub async fn sign_in(State(state): State<AppState>, Path(org): Path<Uuid>) -> Result<Html<String>> {
-    let identity = identity(&state)?;
-    if !identity
-        .config
-        .authorities
-        .iter()
-        .any(|a| a.org_id == org && a.human.is_some())
-    {
-        return Err(WebError(StatusCode::NOT_FOUND));
+    let Some(only) = first.filter(|org| orgs.all(|other| other == *org)) else {
+        return sign_in_page(vec![]);
+    };
+    let options = sign_in_options(identity, only, &LoginQuery::default());
+    match options.as_slice() {
+        [(login, _)] if current.is_none() && opening_page(&headers) => {
+            Ok(Redirect::to(login).into_response())
+        }
+        _ => sign_in_page(options),
     }
-    sign_in_page(identity, Some(org))
+}
+/// With one sign-in service there is nothing to choose, so browsers go straight to it.
+pub async fn sign_in(
+    State(state): State<AppState>,
+    Path(org): Path<Uuid>,
+    Query(query): Query<LoginQuery>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let options = sign_in_options(identity(&state)?, org, &query);
+    match options.as_slice() {
+        [] => Err(WebError(StatusCode::NOT_FOUND)),
+        [(login, _)] if opening_page(&headers) => Ok(Redirect::to(login).into_response()),
+        _ => sign_in_page(options),
+    }
+}
+/// Signing out ends here, where nothing signs anyone back in until they ask.
+pub async fn signed_out(
+    State(state): State<AppState>,
+    Path(org): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    if session(&state, &headers, org).await.is_ok() {
+        return Ok(Redirect::to(&format!("/orgs/{org}")).into_response());
+    }
+    let page = ErrorTemplate {
+        heading: "You\u{2019}re signed out",
+        advice: "On a shared computer, sign out of your work account too.",
+        actions: vec![
+            (format!("/orgs/{org}/sign-in"), "Sign in"),
+            (
+                format!("/orgs/{org}/sign-in?choose=true"),
+                "Use a different account",
+            ),
+        ],
+    }
+    .render()
+    .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
+    Ok(Html(page).into_response())
 }
 pub async fn login(
     State(state): State<AppState>,
     Path((org, provider)): Path<(Uuid, String)>,
+    Query(query): Query<LoginQuery>,
 ) -> Result<Response> {
-    let login = identity(&state)?.login(org, &provider).await?;
+    let next = query.next.as_deref().and_then(|n| return_path(org, n));
+    let login = identity(&state)?
+        .login(org, &provider, next, query.choose)
+        .await?;
     let mut response = Redirect::to(&login.url).into_response();
     response.headers_mut().insert(
         header::SET_COOKIE,
@@ -695,13 +803,25 @@ pub async fn complete(
     Form(query): Form<Callback>,
 ) -> Result<Response> {
     check_origin(&state, &headers)?;
-    let browser =
-        cookie(&headers, "__Host-brigalow-login").ok_or(WebError(StatusCode::UNAUTHORIZED))?;
-    let person = identity(&state)?
-        .complete(org, &provider, &query.state, &query.code, &browser)
-        .await?;
+    let home = format!("/orgs/{org}");
+    let attempt = match cookie(&headers, "__Host-brigalow-login") {
+        Some(browser) => {
+            identity(&state)?
+                .complete(org, &provider, &query.state, &query.code, &browser)
+                .await
+        }
+        None => Err(auth::AuthError),
+    };
+    let (person, next) = match attempt {
+        Ok(done) => done,
+        // The form was sent twice, and the first one already signed them in.
+        Err(_) if session(&state, &headers, org).await.is_ok() => {
+            return Ok(Redirect::to(&home).into_response())
+        }
+        Err(refused) => return Err(refused.into()),
+    };
     let (cookie, _) = start_session(&state, org, &person).await?;
-    let mut response = Redirect::to(&format!("/orgs/{org}")).into_response();
+    let mut response = Redirect::to(&next.unwrap_or(home)).into_response();
     response.headers_mut().append(header::SET_COOKIE, cookie);
     response.headers_mut().append(
         header::SET_COOKIE,
@@ -769,8 +889,7 @@ pub async fn logout(
         .tenant(org)
         .revoke_credential(credential.id, &credential.principal.actor)
         .await?;
-    // Land on the signed-out page. An empty answer would leave the old page on screen.
-    let mut response = Redirect::to(&format!("/orgs/{org}")).into_response();
+    let mut response = Redirect::to(&format!("/orgs/{org}/signed-out")).into_response();
     response.headers_mut().insert(
         header::SET_COOKIE,
         "__Host-brigalow=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0"
@@ -838,4 +957,51 @@ pub async fn project_page(
         .render()
         .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?,
     ))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sign_in_only_returns_to_this_organisations_pages() {
+        let org = Uuid::from_u128(7);
+        let home = format!("/orgs/{org}");
+        for (path, expected) in [
+            ("", Some("")),
+            ("/requests", Some("/requests")),
+            ("/scripts/0a-1b", Some("/scripts/0a-1b")),
+            ("/scripts/0a-1b/download", Some("/scripts/0a-1b")),
+            ("/sign-in", None),
+            ("/signed-out", None),
+            ("/logout", None),
+            ("evil", None),
+            ("//evil.example", None),
+            ("/../../auth", None),
+            ("/%2e%2e", None),
+            ("/a?next=b", None),
+            ("/a#b", None),
+            ("/a\\b", None),
+            ("/a\r\nset-cookie: x", None),
+        ] {
+            assert_eq!(
+                return_path(org, &format!("{home}{path}")),
+                expected.map(|rest| format!("{home}{rest}")),
+                "{path}"
+            );
+        }
+        let other = format!("/orgs/{}", Uuid::from_u128(8));
+        for path in [
+            "",
+            "/",
+            "//evil.example",
+            "https://evil.example",
+            other.as_str(),
+        ] {
+            assert_eq!(return_path(org, path), None, "{path}");
+        }
+        assert_eq!(
+            return_path(org, &format!("{home}/{}", "a".repeat(300))),
+            None
+        );
+    }
 }

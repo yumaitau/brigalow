@@ -103,7 +103,10 @@ pub fn application(state: AppState) -> Router {
     router
         .route("/", get(web::root))
         .route("/orgs/{org}/sign-in", get(web::sign_in))
+        .route("/orgs/{org}/signed-out", get(web::signed_out))
         .route("/static/htmx.js", get(approvals::htmx))
+        .route("/static/complete.js", get(approvals::complete_js))
+        .route("/static/favicon.svg", get(approvals::favicon))
         .route("/static/ui-sdk.css", get(approvals::ui_css))
         .route("/static/app.css", get(approvals::app_css))
         .route("/static/fonts/{name}", get(approvals::font))

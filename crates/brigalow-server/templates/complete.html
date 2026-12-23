@@ -1,8 +1,9 @@
 {% extends "base.html" %}
-{% block title %}Complete sign-in · Brigalow{% endblock %}
+{% block head %}<script src="/static/complete.js" defer></script>{% endblock %}
+{% block title %}Signing you in · Brigalow{% endblock %}
 {% block content %}
 <section class="panel">
-<div class="panel-header"><h1>Complete sign-in</h1><p>Continue on this site to finish your secure sign-in.</p></div>
-<form class="panel-body actions" method="post" action="/auth/{{ org }}/{{ provider }}/complete"><input type="hidden" name="state" value="{{ state }}"><input type="hidden" name="code" value="{{ code }}"><button data-slot="button" data-variant="solid" type="submit">Continue</button></form>
+<div class="panel-header"><h1>Signing you in</h1><p>This only takes a moment.</p></div>
+<form class="panel-body form" method="post" action="/auth/{{ org }}/{{ provider }}/complete"><input type="hidden" name="state" value="{{ state }}"><input type="hidden" name="code" value="{{ code }}"><p>If nothing happens, choose Continue.</p><p class="actions"><button data-slot="button" data-variant="solid" type="submit">Continue</button></p></form>
 </section>
 {% endblock %}

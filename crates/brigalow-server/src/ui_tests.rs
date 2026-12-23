@@ -331,7 +331,29 @@ fn pages() -> Vec<(&'static str, String)> {
                 ErrorTemplate {
                     heading: "Page not found",
                     advice: "It may not exist, or your account may not be allowed to see it.",
-                    next: Some(("/orgs/x".into(), "Back to Brigalow")),
+                    actions: vec![("/orgs/x".into(), "Back to Brigalow")],
+                }
+                .render(),
+            ),
+        ),
+        (
+            "sign-in-signed-out",
+            render(
+                ErrorTemplate {
+                    heading: "You\u{2019}re signed out",
+                    advice: "On a shared computer, sign out of your work account too.",
+                    actions: vec![("/a".into(), "Sign in"), ("/b".into(), "Use a different account")],
+                }
+                .render(),
+            ),
+        ),
+        (
+            "sign-in-failed",
+            render(
+                ErrorTemplate {
+                    heading: "Sign-in didn\u{2019}t finish",
+                    advice: "Try again, or use a different account. If it still doesn\u{2019}t work, ask your administrator whether your account has access.",
+                    actions: vec![("/a".into(), "Sign in again"), ("/b".into(), "Use a different account")],
                 }
                 .render(),
             ),

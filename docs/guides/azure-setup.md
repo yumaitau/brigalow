@@ -219,7 +219,7 @@ Group changes reach a browser at the next sign-in. The Azure CLI can take about 
 | --- | --- |
 | The page doesn't load, or says access is denied | Your address isn't in `--allow`. Run the `app` stage again with every range you need |
 | Microsoft says the reply address doesn't match | Compare the app registration's redirect address with `$B/auth/$ORG/entra/callback` |
-| "Sign-in didn't finish" | The person isn't in any of the four groups |
+| "Sign-in didn't finish" | The person isn't in any of the four groups, or their browser used the wrong account. They can choose **Use a different account** |
 | A script says "The checks couldn't finish" | Look for errors in the sandbox resource group, whose name ends in `-sandbox` |
 | A command returns `Forbidden` | You're missing the role for that step, or your Azure CLI token is older than the group change |
 

@@ -49,6 +49,7 @@ async fn at_id_05_names_are_display_only_and_sign_in_is_reachable() {
         })
     };
     let shared = serve(vec![authority(org), authority(other)]);
+    let several_providers = f.router.clone();
     f.router = serve(vec![authority(org)]);
     let page = |router: &Router, path: String, cookie: Option<String>| {
         let router = router.clone();
@@ -189,6 +190,115 @@ async fn at_id_05_names_are_display_only_and_sign_in_is_reachable() {
             .0,
         404
     );
+    // Browsers skip the pages that would only have one button, and come back to where they were.
+    let open = |router: &Router, path: String, cookie: Option<String>, mode: &'static str| {
+        let router = router.clone();
+        async move {
+            let mut request = Request::builder()
+                .uri(path)
+                .header("accept", "text/html")
+                .header("sec-fetch-mode", mode)
+                .header("sec-fetch-dest", "document");
+            if let Some(cookie) = cookie {
+                request = request.header("cookie", cookie);
+            }
+            let response = router
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let location = response
+                .headers()
+                .get("location")
+                .map(|v| v.to_str().unwrap().to_owned());
+            (response.status().as_u16(), location)
+        }
+    };
+    let wanted = format!("/orgs/{org}/requests/{unknown}");
+    let to_login = format!("/auth/{org}/entra/login");
+    assert_eq!(
+        open(&f.router, "/".into(), None, "navigate").await,
+        (303, Some(to_login.clone()))
+    );
+    let asked = open(&f.router, wanted.clone(), None, "navigate").await;
+    let sign_in_first = format!("/orgs/{org}/sign-in?next={wanted}");
+    assert_eq!(asked, (303, Some(sign_in_first.clone())));
+    assert_eq!(
+        open(&f.router, sign_in_first.clone(), None, "navigate").await,
+        (303, Some(format!("{to_login}?next={wanted}")))
+    );
+    // Background requests don't start a sign-in. Neither does a cookie the server refuses, which
+    // would otherwise go round in circles.
+    assert_eq!(open(&f.router, wanted.clone(), None, "cors").await.0, 401);
+    let refused = Some(format!("__Host-brigalow={org}.{}", auth::random_secret()));
+    assert_eq!(
+        open(&f.router, wanted.clone(), refused.clone(), "navigate").await,
+        (401, None)
+    );
+    assert_eq!(
+        open(&f.router, "/".into(), refused, "navigate").await,
+        (200, None)
+    );
+    // With several sign-in services people still choose, and the page to return to is kept.
+    let choices = page(&several_providers, sign_in_first, None).await.2;
+    assert!(choices.contains(&format!("/auth/{org}/valid/login?next={wanted}")));
+
+    // The whole way round: the provider never sees the page, and another site is ignored.
+    f.router = several_providers;
+    let evil = "https://evil.example/".to_owned();
+    for (query, expected) in [
+        (format!("?next={wanted}&choose=true"), wanted.clone()),
+        (format!("?next={evil}"), format!("/orgs/{org}")),
+        (
+            format!("?next=/orgs/{other}/scripts"),
+            format!("/orgs/{org}"),
+        ),
+    ] {
+        let path = format!("/auth/{org}/valid/login{query}");
+        let (status, headers, _) = page(&f.router, path, None).await;
+        assert_eq!(status, 303);
+        let provider = headers["location"].to_str().unwrap();
+        assert!(!provider.contains("next") && !provider.contains("evil"));
+        assert_eq!(
+            provider.contains("prompt=select_account"),
+            query.contains("choose")
+        );
+        let binding = headers["set-cookie"].to_str().unwrap();
+        let binding = binding.split(';').next().unwrap().to_owned();
+        let response = f.http.get(provider).send().await.unwrap();
+        let back = url::Url::parse(response.headers()["location"].to_str().unwrap()).unwrap();
+        let sent: BTreeMap<_, _> = back.query_pairs().into_owned().collect();
+        let (state, code) = (&sent["state"], &sent["code"]);
+        let (status, headers) = complete(&f, org, "valid", &binding, state, code).await;
+        assert_eq!(status, 303);
+        assert_eq!(headers["location"], expected);
+        // Sending the form twice is harmless once signed in, and refused otherwise.
+        let session = headers
+            .get_all("set-cookie")
+            .iter()
+            .map(|h| h.to_str().unwrap().split(';').next().unwrap())
+            .find(|v| v.starts_with("__Host-brigalow="))
+            .unwrap()
+            .to_owned();
+        let (status, headers) = complete(&f, org, "valid", &session, state, code).await;
+        assert_eq!(status, 303);
+        assert_eq!(headers["location"], format!("/orgs/{org}"));
+        assert!(!headers.contains_key("set-cookie"));
+        assert_eq!(
+            complete(&f, org, "valid", &binding, state, code).await.0,
+            401
+        );
+        // The signed-out page never signs anyone in by itself, and only shows when it is true.
+        let signed_out = format!("/orgs/{org}/signed-out");
+        assert_eq!(
+            open(&f.router, signed_out.clone(), Some(session), "navigate").await,
+            (303, Some(format!("/orgs/{org}")))
+        );
+        assert_eq!(
+            open(&f.router, signed_out, None, "navigate").await,
+            (200, None)
+        );
+    }
+
     // With several organisations the front page names none of them.
     let front = page(&shared, "/".into(), None).await.2;
     assert!(!front.contains(&org.to_string()) && !front.contains(&other.to_string()));

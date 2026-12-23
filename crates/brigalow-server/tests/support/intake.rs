@@ -496,7 +496,10 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
         .await
         .unwrap();
     assert_eq!(response.status(), 303);
-    assert_eq!(response.headers()["location"], format!("/orgs/{org}"));
+    assert_eq!(
+        response.headers()["location"],
+        format!("/orgs/{org}/signed-out")
+    );
     assert!(response.headers()["set-cookie"]
         .to_str()
         .unwrap()

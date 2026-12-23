@@ -3,6 +3,6 @@
 {% block content %}
 <section class="panel">
 <div class="panel-header"><h1>{{ heading }}</h1><p>{{ advice }}</p></div>
-{% if let Some((href, label)) = next %}<p class="panel-body"><a data-slot="button" href="{{ href }}">{{ label }}</a></p>{% endif %}
+{% if !actions.is_empty() %}<p class="panel-body actions">{% for (href, label) in actions %}<a data-slot="button"{% if loop.first %} data-variant="solid"{% endif %} href="{{ href }}">{{ label }}</a>{% endfor %}</p>{% endif %}
 </section>
 {% endblock %}

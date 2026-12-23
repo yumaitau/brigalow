@@ -54,6 +54,8 @@ pub(super) struct Pending {
     nonce: String,
     pkce: String,
     expires: Instant,
+    /// The page to return to. It stays here, so the identity provider never sees or sets it.
+    next: Option<String>,
 }
 pub struct Login {
     pub url: String,
@@ -68,13 +70,21 @@ impl Identity {
             a.name
         )
     }
-    pub async fn login(&self, org: Uuid, provider: &str) -> Result<Login, AuthError> {
+    /// `next` must already be checked as one of this organisation's pages. `choose` makes the
+    /// identity provider ask which account to use.
+    pub async fn login(
+        &self,
+        org: Uuid,
+        provider: &str,
+        next: Option<String>,
+        choose: bool,
+    ) -> Result<Login, AuthError> {
         let a = self.authority(org, provider)?;
         let h = a.human.as_ref().ok_or(AuthError)?;
         let pkce = random_secret();
         let nonce = random_secret();
         let state = random_secret();
-        let url = authorize_url(
+        let mut url = authorize_url(
             &h.authorization_url,
             &h.client_id,
             &self.redirect(a),
@@ -83,6 +93,10 @@ impl Identity {
             &nonce,
             &h.scope,
         )?;
+        if choose && !url.query_pairs().any(|(k, _)| k == "prompt") {
+            url.query_pairs_mut()
+                .append_pair("prompt", "select_account");
+        }
         let browser = random_secret();
         let mut pending = self.pending.lock().await;
         pending.retain(|_, p| p.expires > Instant::now());
@@ -98,6 +112,7 @@ impl Identity {
                 nonce,
                 pkce,
                 expires: Instant::now() + Duration::from_secs(300),
+                next,
             },
         );
         Ok(Login {
@@ -112,7 +127,7 @@ impl Identity {
         state: &str,
         code: &str,
         browser: &str,
-    ) -> Result<SignedIn, AuthError> {
+    ) -> Result<(SignedIn, Option<String>), AuthError> {
         use subtle::ConstantTimeEq;
         if state.len() > 256 || code.len() > 4096 || browser.len() > 256 {
             return Err(AuthError);
@@ -148,7 +163,7 @@ impl Identity {
         let token = response["id_token"].as_str().ok_or(AuthError)?;
         let claims = self.verified(a, token, &h.client_id).await?;
         validate_id_claims(&claims, &h.client_id, &p.nonce, now())?;
-        Self::person(a, h, &claims)
+        Ok((Self::person(a, h, &claims)?, p.next))
     }
     /// Signs a person in with an access token that an approved tool, such as the Azure CLI,
     /// obtained for Brigalow. It grants exactly what browser sign-in would.

@@ -26,9 +26,13 @@ The pictures use sample data. Sam writes scripts and Alex reviews them.
 
 ### Get a script signed
 
-**1. Sign in.** Open your Brigalow address and choose **Sign in**. Use your normal work account, then choose **Continue** when you come back.
+**1. Sign in.** Open your Brigalow address and sign in with your normal work account. If you're already signed in to it, you go straight to your overview.
 
-![The sign-in page, with one Sign in button](docs/images/sign-in.png)
+Links to a script or an approval work the same way: you sign in if you need to, then land on that page.
+
+In the wrong account? Choose **Sign out**, then **Use a different account**.
+
+![The signed-out page, with buttons to sign in or use a different account](docs/images/signed-out.png)
 
 **2. Upload your script.** Choose **Scripts** in the sidebar. Drag your files onto the box, or choose them, then select **Check and sign**. You can upload up to 20 `.ps1`, `.psm1` or `.psd1` files at once.
 

@@ -486,6 +486,18 @@ pub async fn htmx() -> impl IntoResponse {
         include_str!("../static/vendor/htmx-4.0.1.min.js"),
     )
 }
+pub async fn complete_js() -> impl IntoResponse {
+    (
+        [("content-type", "text/javascript; charset=utf-8")],
+        include_str!("../static/complete.js"),
+    )
+}
+pub async fn favicon() -> impl IntoResponse {
+    (
+        [("content-type", "image/svg+xml")],
+        include_str!("../static/favicon.svg"),
+    )
+}
 pub async fn ui_css() -> impl IntoResponse {
     (
         [("content-type", "text/css; charset=utf-8")],
