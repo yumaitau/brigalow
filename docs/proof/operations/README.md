@@ -33,6 +33,8 @@ Checked the same day, after every password moved into a Key Vault that's closed 
 | Listed who has a role on the new site | Two identities, Brigalow and the set-up jobs, and no people. Brigalow has no role on the database owner's password |
 | Ran a set-up job that asked Azure for its own identity's token | Refused. The same job got one when we deliberately allowed it |
 | Rejected the private connection of a test vault, with a job inside the network reading from it | It could read before. Within a minute it was refused. After we approved the connection again, it could read once more |
+| Did the same to a whole Brigalow site, following SOP 9 | It showed as unavailable straight away and couldn't sign. It was back 28 seconds after we reconnected it, with no restart |
+| Gave a threat feed a made-up password in Key Vault | The feed loaded, and the vault's log shows Brigalow reading that password from inside its own network. MITRE's feed doesn't need one, so this shows where the password came from, not that a feed accepted it |
 | Moved the live test site to the new design and replaced every password | About 8 minutes. A harmless script was then signed and a dangerous one blocked |
 | Sent the audit log through a data collection endpoint and rule | All 253 entries were in the table, with no gaps or repeats, including the 11 made after the move |
 

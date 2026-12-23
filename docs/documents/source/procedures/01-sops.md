@@ -286,7 +286,7 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
      --vault-name "$V" -n "${C##*/}"
    ```
 
-   In our test, the vault refused everything within a minute. The site will probably show as unavailable soon after, and won't restart while it's cut off. Your SIEM still has the audit log.
+   We rehearsed this on Azure on 23 December 2026. The site couldn't sign from that moment and showed as unavailable, and the vault refused everything within a minute. Your SIEM still has the audit log.
 
 2. **To keep the site running, disable the key in Brigalow instead.** Do this if you trust the server and the problem is a person or a script. Sign in to a working session as a key custodian (*Azure Deployment Guide*, section 12), then:
 
@@ -296,7 +296,7 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
 
    Nothing more can be signed with it, and nobody can download scripts it signed. **This can't be undone.** If you've just joined the custodians group, run `az logout` and `az login` first, or Azure may not notice for 90 minutes.
 
-3. If you did step 1 and the key turns out to be fine, run the last command again with `approve` instead of `reject`. If not, reconnect it once the server is safe, then do step 2 straight away.
+3. If you did step 1 and the key turns out to be fine, run the last command again with `approve` instead of `reject`. If Azure says the connection is `Updating`, wait a minute and try again. In our rehearsal, the site was back in half a minute. If the key isn't fine, reconnect once the server is safe, then do step 2 straight away.
 
 **Find out what was signed**
 
