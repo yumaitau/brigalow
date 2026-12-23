@@ -2,6 +2,7 @@
 //! needs them and link to it. They never decide anything: that needs a sign-in and the script's page.
 use crate::{outcome::When, portal::Support, web::WebError, AppState};
 use askama::Template;
+use base64::{engine::general_purpose::STANDARD, Engine};
 use brigalow_core::{
     policy::{RequestState, SignRequest},
     rbac::{Action, Principal, Role},
@@ -14,6 +15,10 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 const HOUR: i64 = 3600;
+/// Travels inside each message, so it shows without anyone's mail system fetching a picture. It's
+/// `templates/_logo.html` on the header's own colour, for mail programs that change colours at night.
+const LOGO: &[u8] = include_bytes!("../static/mail-logo.png");
+pub(crate) const LOGO_ID: &str = "brigalow-logo";
 /// Certificates are worth a reminder this many days before they expire.
 const CERTIFICATE_DAYS: [i64; 5] = [1, 7, 14, 30, 60];
 
@@ -256,6 +261,7 @@ pub(crate) struct MailTemplate {
     pub sections: Vec<Section>,
     pub site: String,
     pub support: Option<Arc<Support>>,
+    pub logo: &'static str,
 }
 fn principal(org: Uuid, user: &User) -> Principal {
     Principal {
@@ -623,6 +629,7 @@ impl Mailer {
                 sections,
                 site: self.site.clone(),
                 support: state.portal.support.clone(),
+                logo: LOGO_ID,
             }
             .render()
             .map_err(|_| brigalow_store::Error::Invalid)?;
@@ -674,6 +681,14 @@ impl Mailer {
                     "subject": subject,
                     "body": {"contentType": "HTML", "content": page},
                     "toRecipients": [{"emailAddress": {"address": to}}],
+                    "attachments": [{
+                        "@odata.type": "#microsoft.graph.fileAttachment",
+                        "name": "brigalow.png",
+                        "contentType": "image/png",
+                        "contentId": LOGO_ID,
+                        "isInline": true,
+                        "contentBytes": STANDARD.encode(LOGO),
+                    }],
                 },
                 "saveToSentItems": false,
             }))

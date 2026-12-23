@@ -133,6 +133,14 @@ impl Outside {
                 let m = &value["message"];
                 assert_eq!(m["toRecipients"].as_array().unwrap().len(), 1);
                 let text = |v: &Value| v.as_str().unwrap().to_string();
+                // The logo goes with the message, and nothing else does. Never the script.
+                let files = m["attachments"].as_array().unwrap();
+                assert_eq!(files.len(), 1);
+                assert_eq!(files[0]["isInline"], true);
+                assert_eq!(files[0]["contentType"], "image/png");
+                let name = format!("cid:{}", text(&files[0]["contentId"]));
+                assert!(text(&m["body"]["content"]).contains(&name));
+                assert!(text(&files[0]["contentBytes"]).starts_with("iVBORw0KGgo"));
                 (
                     text(&m["toRecipients"][0]["emailAddress"]["address"]),
                     text(&m["subject"]),

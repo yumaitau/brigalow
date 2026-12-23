@@ -35,7 +35,7 @@ Colours come from the Brigalow banner: a midnight sky, outback orange and cyan r
 
 ## Logo
 
-A shield with a leaf inside, amber on the left half and deeper orange on the right, then the word Brigalow in white. It's one inline SVG, `templates/_logo.html`, and the shield alone is the browser tab icon. The word is drawn as shapes, so the page still uses one font family. The logo always sits on the night sky.
+A shield with a leaf inside, amber on the left half and deeper orange on the right, then the word Brigalow in white. It's one inline SVG, `templates/_logo.html`, and the shield alone is the browser tab icon. The word is drawn as shapes, so the page still uses one font family. The logo always sits on the night sky. Emails carry it as a picture, `static/mail-logo.png`, with the night sky behind it.
 
 ## Parts
 

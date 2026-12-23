@@ -233,6 +233,7 @@ fn message() -> MailTemplate {
         }],
         site: "https://brigalow.example.gov.au".into(),
         support: shell("x").support,
+        logo: crate::mail::LOGO_ID,
     }
 }
 fn siem(connections: Vec<Connection>) -> SiemTemplate {
@@ -1232,8 +1233,12 @@ fn emails_say_what_to_do_and_nothing_can_decide_from_one() {
     ] {
         assert!(html.contains(text), "{text}");
     }
-    // Mail systems open links and load pictures on their own.
-    for text in ["<script", "<img", "<form", "decision", "http://"] {
+    // Mail systems open links and load pictures on their own. The logo is the only picture, and it's
+    // inside the message.
+    assert_eq!(html.matches("<img").count(), 1);
+    assert_eq!(html.matches("src=").count(), 1);
+    assert!(html.contains("src=\"cid:brigalow-logo\"") && html.contains("alt=\"Brigalow\""));
+    for text in ["<script", "<form", "decision", "http://", "url("] {
         assert!(!html.contains(text), "{text}");
     }
 }
