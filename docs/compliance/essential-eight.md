@@ -1,5 +1,7 @@
 # Brigalow and the Essential Eight
 
+> **ASD has moved to [ASD Essentials](asd-essentials.md).** Use this page only if a contract, regulator or policy still asks you for the Essential Eight.
+
 How Brigalow can help with the [Essential Eight maturity model](https://www.cyber.gov.au/business-government/asds-cyber-security-frameworks/essential-eight/essential-eight-maturity-model) (November 2023). The requirements below are summarised, so check the current wording before you rely on them.
 
 **Brigalow doesn't make you compliant, and nobody has certified it.** Your assessor decides. Most of these also need settings on your computers, which Brigalow doesn't manage.

@@ -255,7 +255,8 @@ Brigalow's optional private CA supports self-hosted trust. Brigalow cannot act a
 | [docs/confluence](docs/confluence) | The same documents as pages to import into Confluence, with pictures |
 | [docs/guides/email.md](docs/guides/email.md) | Email from Microsoft 365: reviews, reminders and warnings |
 | [docs/guides/threat-lists.md](docs/guides/threat-lists.md) | TAXII 2.1 threat feeds, for files, domains, addresses and links |
-| [docs/compliance/essential-eight.md](docs/compliance/essential-eight.md) | What helps with the Essential Eight, and what doesn't |
+| [docs/compliance/asd-essentials.md](docs/compliance/asd-essentials.md) | What helps with ASD Essentials, which replaced the Essential Eight, and what doesn't |
+| [docs/compliance/essential-eight.md](docs/compliance/essential-eight.md) | The same for the Essential Eight, if you still report on it |
 | [docs/script-portal.md](docs/script-portal.md) | PowerShell upload, checks, review, setup and limits |
 | [docs/research/macrosine.md](docs/research/macrosine.md) | How Brigalow compares with Macrosine, and what to build next |
 | [deploy/azure/](deploy/azure/README.md) | Azure deployment in Australian regions, with optional Artifact Signing overseas |

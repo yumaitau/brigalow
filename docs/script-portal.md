@@ -82,7 +82,7 @@ curl --fail -H "Authorization: Bearer $BRIGALOW_TOKEN" "https://brigalow.example
 ## Limits
 
 - A clean result means nothing bad was seen, not that a script is safe.
-- Uploads are stored in the database so reviewers and auditors can see what was signed. There is no automatic deletion yet. Don't upload scripts containing passwords; the checks flag common ones.
+- Uploads are stored in the database so reviewers and auditors can see what was signed. There is no automatic deletion yet. Don't upload scripts containing passwords. The checks catch only one common way of writing them.
 - Office macros aren't supported.
 - Very long scripts are shown 5,000 lines at a time. Reviewers can download the original to read it in an editor.
 - Scripts with non-English characters must be saved as UTF-8 with BOM.

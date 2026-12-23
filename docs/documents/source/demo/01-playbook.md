@@ -162,7 +162,10 @@ Signing doesn't stop unsigned scripts. Windows does, with `AllSigned` and App Co
 Scripts that are already signed keep working, because computers check signatures by themselves. You can't sign new ones until it's back.
 
 **Can it sign Office macros?**
-Not through the portal. If that matters to you, tell us, because it affects which Essential Eight requirements it helps with.
+Not yet. If that matters to you, tell us, because it affects how much of ASD Essentials it helps with.
+
+**Does it help with ASD Essentials or the Essential Eight?**
+Yes, with parts of both, mainly making sure only checked and authorised scripts run. It doesn't make you compliant by itself. Section 10 of the *Security* document says what it covers and what you still have to do.
 
 **How does it compare with other products?**
 Ask any product the same questions. Where are the keys? Can an administrator override a block? Can I check the audit log without trusting the vendor? Can I read the source code? For Brigalow, the answers are: in an HSM in Australia, no, yes, and yes.

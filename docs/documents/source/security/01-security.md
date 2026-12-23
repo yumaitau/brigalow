@@ -211,13 +211,28 @@ Someone with **Owner** on the resource group can give themselves access to the v
 
 Brigalow isn't certified or assessed under FIPS 140, Common Criteria, IRAP or any other scheme. Azure services have their own certifications, which don't carry over to Brigalow.
 
-# How it helps with the Essential Eight
+# How it helps with ASD Essentials
 
-The [Essential Eight](https://www.cyber.gov.au/business-government/asds-cyber-security-frameworks/essential-eight/essential-eight-maturity-model) is the Australian Signals Directorate's list of basic protections. This is a summary, so check the current wording before you rely on it.
+In October 2026 the Australian Signals Directorate (ASD) evolved the Essential Eight into [ASD Essentials](https://www.cyber.gov.au/publication/essentials-for-enterprise-it). It rates each action as not effective, partially effective or fully effective in each group of systems, and asks for proof that controls keep working. This is a summary, so check ASD's wording before you rely on it.
 
 ::: warning
 Brigalow doesn't make you compliant, and nobody has certified it. Your assessor decides.
 :::
+
+| Principle | What Brigalow does | What you still do |
+|---|---|---|
+| **Trustworthy software** (PRO-07). Only verified and authorised software runs | Checks each script, records who authorised it, and signs it so Windows can tell | Turn on App Control or `AllSigned`. Keep a register of exceptions with end dates |
+| **Trustworthy software** (PRO-07). Administrative tools are limited to an approved set and known places | Gives you an approved set of administrative scripts | Limit where they run, and who can run them |
+| **Cyber supply chain security** (PRO-16). Software is checked before use | Scans each script, compares it with threat lists and runs it in a sandbox | Everything that isn't a PowerShell script |
+| **Centralised event logging** (DET-01). Logs are protected, and sent to a central store | Its own log is add-only and chained, and goes to your SIEM | Protect that store, and collect your other logs |
+| **Secure administration** (PRO-05). Administrative changes are recorded | Records changes made in Brigalow to people's access, projects, policies and keys | Record changes to your Entra ID groups, and what scripts change on your computers |
+| **Identity, credential and access management** (PRO-13). Passwords left in code are found | Spots one common way of writing a password in a script, and sends it to a reviewer | Use a proper secret scanner on your scripts and everything else |
+
+**What it doesn't cover.** Microsoft Office macros, watching what runs on computers (DET-04), computer settings (PRO-04), and the rest of ASD Essentials.
+
+## If you still report on the Essential Eight
+
+[ASD's transition guide](https://www.cyber.gov.au/publication/transitioning-from-the-essential-eight) says to keep meeting any obligation that asks for the Essential Eight. Old maturity levels don't turn into new ratings, but you can use evidence again if it's current.
 
 | Requirement | Level | What Brigalow does | What you still do |
 |---|---|---|---|
@@ -226,6 +241,15 @@ Brigalow doesn't make you compliant, and nobody has certified it. Your assessor 
 | PowerShell events are logged centrally | 2 and 3 | Nothing. Windows makes these | Turn them on in Group Policy or Intune |
 | Event logs are protected from change | 2 and 3 | Its own log is add-only and chained, and goes to your SIEM | Protect your other logs |
 | Office macros are checked and signed | 1 to 3 | **Nothing.** Brigalow doesn't handle macros | Use another tool, or block macros |
+
+## Evidence for an assessor
+
+| Evidence | Where it comes from |
+|---|---|
+| What was signed, blocked or rejected, who decided and why | The audit log, downloaded for Excel |
+| Proof that nobody changed those records | The audit log downloaded as evidence and verified (SOP 13) |
+| Regular reviews and tests | Your records from SOPs 5, 10, 13 and 15 |
+| Unapproved scripts not running | Your own test on a computer. Brigalow can't show this |
 
 # What you need to do
 
