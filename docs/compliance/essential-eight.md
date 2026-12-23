@@ -13,7 +13,10 @@ How Brigalow can help with the [Essential Eight maturity model](https://www.cybe
 | PowerShell module, script block and transcription events are logged centrally | 2 and 3 | Nothing. Windows makes these | Turn them on in Group Policy or Intune |
 | Event logs are protected from being changed or deleted | 2 and 3 | Its own log is add-only, each entry is chained to the last, and it can be [sent to your SIEM](../guides/siem.md) | Protect the logs from everything else |
 | Only trusted people decide what can run | Supports several | Someone other than the author must approve risky scripts and give a reason to reject them. Nobody can override a block | Review who has each role on the **Users** page |
-| Microsoft Office macros are checked and signed | 1 to 3 | Not enough yet. Signing macros is new, off by default and not tested in desktop Office | Use another tool, or block macros |
+| Office macros are checked for malicious code before they're signed | 3 | Scans each file, and a person reads every macro. This is off by default | Choose reviewers who read VBA |
+| Only Office macros from a trusted publisher run (or from a sandbox or Trusted Location), and only with a V3 signature | 3 | Makes only V3 signatures. **Not yet tested in desktop Office** | [Test it](../decisions/0006-office-macros.md#still-to-prove) with your version, then set Office's macro policies |
+| Office macros can't call Windows directly (Win32 API) | 2 and 3 | Points these out to the reviewer | Block them on your computers |
+| Office macros are off for people who don't need them, blocked in files from the internet and scanned by antivirus, and people can't change the settings | 1 to 3 | Nothing. These are settings on your computers | Set them in Group Policy or Intune |
 
 ## Evidence for an assessor
 

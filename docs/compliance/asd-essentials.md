@@ -22,15 +22,16 @@ Scripts mostly come under **Trustworthy software (PRO-07)**, which replaces appl
 | Principle | Action, in short | What Brigalow does | What you still do |
 | --- | --- | --- | --- |
 | **Trustworthy software** (PRO-07) | Only supported, verified and authorised software runs. Exceptions are few, approved, time-limited and reviewed | Checks each PowerShell script, records who authorised it, and signs it so Windows can tell. Nobody can override a block | Turn on App Control or `AllSigned`. Without them, unsigned scripts still run. Keep your own register of exceptions, because Brigalow doesn't give a signed script an end date |
+| **Trustworthy software** (PRO-07) | Office macros are part of this. ASD's transition guide says trusted publisher arrangements can be evidence | A person reads every macro, then it's signed with Microsoft's V3 signature. This is off by default and **not yet tested in desktop Office**, so don't count on it until you've tested it | Set Office to run only macros from trusted publishers, and turn macros off for people who don't need them |
 | **Trustworthy software** (PRO-07) | Administrative tools are limited to an approved set, and run only from known places | Gives you an approved set of administrative scripts | Limit where they run, and who can run them |
-| **Cyber supply chain security** (PRO-16) | Software is checked for integrity and authenticity before use | Scans each script, compares it with threat lists and runs it in a sandbox. It checks signed scripts again when a list changes | Everything that isn't a PowerShell script |
+| **Cyber supply chain security** (PRO-16) | Software is checked for integrity and authenticity before use | Scans each script, compares it with threat lists and runs it in a sandbox. It checks signed scripts again when a list changes | Everything that isn't a PowerShell script or an Office macro |
 | **Centralised event logging** (DET-01) | Logs can't be changed or deleted, and important ones go to a central store | Its own log is add-only and chained, and can be [sent to your SIEM](../guides/siem.md) over an encrypted connection | Protect the central store, and collect logs from your other systems |
 | **Secure administration** (PRO-05) | Administrative changes are recorded, with who, when and what | Records changes made in Brigalow to people's access, projects, policies and keys | Record changes to your Entra ID groups, and what scripts change on your computers. Brigalow doesn't see either |
 | **Identity, credential and access management** (PRO-13) | Passwords left in code and files are found | Spots one common way of writing a password in a script, and sends that script to a reviewer | Use a proper secret scanner on your scripts and everything else |
 
 ## Where it doesn't help
 
-- **Microsoft Office macros.** Brigalow can check and sign them, but it's new, off by default, and not yet tested in desktop Office. Don't rely on it for an assessment yet. ASD maps macro controls to PRO-07 and to Secure configuration management (PRO-04).
+- **Office's macro settings** (PRO-04). Turning macros off, blocking the ones from the internet and stopping people changing the settings all happen on your computers.
 - **Watching what runs** (DET-04). Turn on PowerShell logging and use your endpoint protection.
 - **Setting up computers** (PRO-04). Brigalow signs scripts, but your team manages the settings that trust them. [Our test](../proof/app-control/README.md) shows the rules we used.
 - **Everything else in ASD Essentials,** including patching, backups, sign-in, governance and incident response.
