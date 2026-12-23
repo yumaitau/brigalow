@@ -3,12 +3,14 @@
 use crate::{
     approvals::{Entry, Pending, QueueTemplate, RequestTemplate, Settled},
     help,
-    intake::{filter, view, ListTemplate, PageTemplate, Row, Show, Summary},
+    intake::{filter, view, ListTemplate, ListedSince, PageTemplate, Row, Show, Summary},
     log::{self, Group, LogTemplate},
+    mail::{EmailTemplate, Item, MailTemplate, Section, Sender},
     outcome::{self, When},
     people::People,
     portal::Support,
     siem::{Connection, SiemTemplate},
+    threats::{FeedView, LateView, ThreatsTemplate},
     users::{self, ListTemplate as UsersTemplate, Provider},
     web::{CompleteTemplate, ErrorTemplate, HomeTemplate, ProjectTemplate, Shell, SignInTemplate},
 };
@@ -48,6 +50,8 @@ fn shell(at: &'static str) -> Shell {
         to_admit: 0,
         can_audit: false,
         failing_feeds: vec![],
+        threat_problems: 0,
+        email_failing: false,
         siem: "SIEM",
         support: Some(std::sync::Arc::new(Support {
             name: "IT Service Desk".into(),
@@ -123,6 +127,100 @@ fn guides() -> Vec<(&'static str, String)> {
             (t.slug, page.render().unwrap())
         })
         .collect()
+}
+fn threat_lists(trouble: bool) -> ThreatsTemplate {
+    let feed = |name: &str, host: &str, failing: bool| FeedView {
+        name: name.into(),
+        host: host.into(),
+        every: "Every hour".into(),
+        blocks: true,
+        checked: Some(When(NOW - 900)),
+        failing: failing.then(|| {
+            (
+                When(NOW - 90_000),
+                "It didn\u{2019}t accept Brigalow\u{2019}s username or password.".into(),
+            )
+        }),
+        indicators: "48,213".into(),
+        unused: Some("1,902".into()),
+    };
+    ThreatsTemplate {
+        shell: Shell {
+            threat_problems: if trouble { 2 } else { 0 },
+            ..administrator("threats")
+        },
+        feeds: if trouble {
+            vec![
+                feed("Example CERT", "taxii.cert.example", false),
+                feed("Industry sharing group", "feeds.example.org", true),
+            ]
+        } else {
+            vec![feed("Example CERT", "taxii.cert.example", false)]
+        },
+        late: if trouble {
+            vec![LateView {
+                id: Uuid::from_u128(12),
+                script: "Get-LargeFiles.ps1".into(),
+                found: "updates.example.net".into(),
+                feed: "Example CERT".into(),
+                at: When(NOW - 1200),
+            }]
+        } else {
+            vec![]
+        },
+    }
+}
+fn email(problem: Option<&str>) -> EmailTemplate {
+    EmailTemplate {
+        shell: Shell {
+            email_failing: problem.is_some(),
+            ..administrator("email")
+        },
+        sender: Some(Sender {
+            from: "brigalow@example.gov.au".into(),
+            sent: Some(When(NOW - 1800)),
+            failing: problem.map(|p| (When(NOW - 1200), p.into())),
+            waiting: if problem.is_some() { 3 } else { 0 },
+            after: vec![24],
+            before: vec![24],
+            unreachable: vec!["Lee Park".into()],
+        }),
+        tested: false,
+    }
+}
+fn message() -> MailTemplate {
+    let item = |title: &str, lines: &[(&'static str, &str)]| Item {
+        title: title.into(),
+        link: "https://brigalow.example.gov.au/orgs/x/scripts/y".into(),
+        lines: lines.iter().map(|(a, b)| (*a, (*b).into())).collect(),
+    };
+    MailTemplate {
+        subject: "2 scripts need your review".into(),
+        name: "Alex Chen".into(),
+        org_name: "Department of Examples".into(),
+        sections: vec![Section {
+            heading: "Needs your review",
+            button: "Read and decide",
+            items: vec![
+                item(
+                    "Restart-PrintSpooler.ps1",
+                    &[
+                        ("Asked for by", "Sam Riley"),
+                        ("Decide by", "30 Dec 2026, 14:35 AEDT"),
+                    ],
+                ),
+                item(
+                    "Remove-StaleProfiles.ps1",
+                    &[
+                        ("Asked for by", "Jo Nguyen"),
+                        ("Decide by", "30 Dec 2026, 13:10 AEDT"),
+                    ],
+                ),
+            ],
+        }],
+        site: "https://brigalow.example.gov.au".into(),
+        support: shell("x").support,
+    }
 }
 fn siem(connections: Vec<Connection>) -> SiemTemplate {
     let failing = connections.iter().filter(|c| c.failing.is_some());
@@ -874,6 +972,45 @@ fn pages() -> Vec<(&'static str, String)> {
                 .render(),
             ),
         ),
+        ("threats", render(threat_lists(true).render())),
+        ("threats-quiet", render(threat_lists(false).render())),
+        (
+            "threats-none",
+            render(
+                ThreatsTemplate {
+                    shell: administrator("threats"),
+                    feeds: vec![],
+                    late: vec![],
+                }
+                .render(),
+            ),
+        ),
+        ("email", render(email(None).render())),
+        (
+            "email-failing",
+            render(email(Some("Brigalow isn\u{2019}t allowed to send from this mailbox.")).render()),
+        ),
+        (
+            "email-none",
+            render(
+                EmailTemplate {
+                    shell: administrator("email"),
+                    sender: None,
+                    tested: false,
+                }
+                .render(),
+            ),
+        ),
+        ("script-listed", {
+            let (listed, content) = sample(Sample::Signed);
+            let mut page = view(shell("scripts"), &person("alex"), NOW, &listed, content.as_bytes(), 1, &people("alex"));
+            page.can_download = false;
+            page.listed_since = Some(ListedSince {
+                why: "Mentions updates.example.net, which is on the Example CERT threat list as \u{201c}Loader C2\u{201d}.".into(),
+                at: When(NOW - 1200),
+            });
+            render(page.render())
+        }),
         (
             "help",
             render(help::index(developer("help"), &person("sam")).render()),
@@ -1011,6 +1148,57 @@ fn siem_page_says_what_is_wrong_and_how_to_look() {
     assert!(none.contains("Not connected yet") && !none.contains("Send a test entry"));
     assert!(!page("audit-log").contains("Not getting through"));
 }
+#[test]
+fn emails_say_what_to_do_and_nothing_can_decide_from_one() {
+    let html = message().render().unwrap();
+    if let Ok(dir) = std::env::var("BRIGALOW_UI_DIR") {
+        std::fs::write(format!("{dir}/mail-review.html"), &html).unwrap();
+    }
+    for text in [
+        "Hello Alex Chen",
+        "Restart-PrintSpooler.ps1",
+        "Asked for by",
+        "Read and decide",
+        "never asks for your password",
+    ] {
+        assert!(html.contains(text), "{text}");
+    }
+    // Mail systems open links and load pictures on their own.
+    for text in ["<script", "<img", "<form", "decision", "http://"] {
+        assert!(!html.contains(text), "{text}");
+    }
+}
+#[test]
+fn threat_lists_and_email_pages_say_what_is_wrong() {
+    let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+    let lists = page("threats");
+    for text in [
+        "Signed scripts now on a threat list",
+        "Get-LargeFiles.ps1",
+        "It didn\u{2019}t accept Brigalow",
+        "48,213",
+        ", 2 need attention",
+    ] {
+        assert!(lists.contains(text), "{text}");
+    }
+    let quiet = page("threats-quiet");
+    assert!(quiet.contains("Up to date") && !quiet.contains("now on a threat list"));
+    assert!(page("threats-none").contains("No lists yet"));
+    let listed = page("script-listed");
+    assert!(listed.contains("This signed script is now on a threat list"));
+    assert!(!listed.contains("Download signed script") && !listed.contains("Download it and use"));
+    let failing = page("email-failing");
+    for text in [
+        "Not getting through",
+        "send from this mailbox",
+        "Lee Park",
+        "again after 24 hours",
+    ] {
+        assert!(failing.contains(text), "{text}");
+    }
+    assert!(page("email").contains(">Working<"));
+    assert!(page("email-none").contains("Not set up yet"));
+}
 /// Guides are only useful while they match the screen.
 #[test]
 fn guides_name_only_buttons_links_and_messages_that_exist() {
@@ -1038,6 +1226,8 @@ fn guides_name_only_buttons_links_and_messages_that_exist() {
                     "/users",
                     "/audit",
                     "/siem",
+                    "/threats",
+                    "/email",
                     "/help",
                     "/logout",
                 ]
@@ -1085,11 +1275,15 @@ fn help_puts_your_own_guides_first() {
             "start",
             "sign-script",
             "not-signed",
+            "email",
             "run-signed",
             "statuses"
         ]
     );
-    assert_eq!(slugs(&sam.others), ["review", "people", "audit", "siem"]);
+    assert_eq!(
+        slugs(&sam.others),
+        ["review", "people", "audit", "siem", "threats"]
+    );
     assert!(help::topic(developer("help"), &person("sam"), "nope", ENTRA).is_none());
     // Someone who signs in another way isn't told to go to Microsoft.
     let other = Provider::new(

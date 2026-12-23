@@ -90,12 +90,16 @@ async fn run() -> Result<(), &'static str> {
     let gates = brigalow_server::gates::Gates::new(&config.gates)?;
     let notifications = brigalow_server::notifications::Notifications::new(&config.notifications)?;
     let portal_config = config.clone();
+    let site = identity.as_ref().map(|i| i.config.public_url.clone());
     let portal = tokio::task::spawn_blocking(move || {
-        brigalow_server::portal::Portal::new(
+        let mut portal = brigalow_server::portal::Portal::new(
             portal_config.support.clone(),
             portal_config.logo_file.as_deref(),
             &portal_config.siem,
-        )
+        )?;
+        portal.threats = brigalow_server::threats::build(&portal_config.threat_feeds)?;
+        portal.mail = brigalow_server::mail::build(&portal_config.email, site.as_deref())?;
+        Ok::<_, &'static str>(portal)
     })
     .await
     .map_err(|_| "site settings startup failed")??;
@@ -134,12 +138,23 @@ async fn run() -> Result<(), &'static str> {
         intake,
         portal,
     };
-    let feeds: Vec<_> = app
+    let mut background: Vec<_> = app
         .portal
         .feeds
         .iter()
         .map(|feed| tokio::spawn(brigalow_server::feeds::run(store.clone(), feed.clone())))
         .collect();
+    let watched: std::collections::BTreeSet<_> = app.portal.threats.iter().map(|f| f.org).collect();
+    background.extend(watched.into_iter().map(|org| {
+        let feeds = brigalow_server::threats::of(&app.portal.threats, org);
+        tokio::spawn(brigalow_server::threats::run(store.clone(), org, feeds))
+    }));
+    background.extend(
+        app.portal
+            .mail
+            .iter()
+            .map(|mailer| tokio::spawn(brigalow_server::mail::run(app.clone(), mailer.clone()))),
+    );
     let maintenance_task = identity.as_ref().map(|identity| {
         let mut orgs: Vec<_> = identity
             .config
@@ -187,9 +202,9 @@ async fn run() -> Result<(), &'static str> {
         task.abort();
         let _ = task.await;
     }
-    for feed in feeds {
-        feed.abort();
-        let _ = feed.await;
+    for task in background {
+        task.abort();
+        let _ = task.await;
     }
     workers.drain().await;
     store.close().await;

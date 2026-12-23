@@ -27,3 +27,18 @@ db_user = "brigalow_runtime"
 # kind = "splunk"
 # url = "https://splunk.example:8088/services/collector/event"
 # token_file = "/path/to/token"
+
+# Email reviewers, authors and administrators. Azure only. See docs/guides/email.md.
+# [[email]]
+# org = "00000000-0000-0000-0000-000000000000"
+# from = "brigalow@example.gov.au"
+# client_id = "00000000-0000-0000-0000-000000000000"
+# time_zone = "Australia/Sydney"
+
+# Compare scripts with a TAXII 2.1 threat feed. See docs/guides/threat-lists.md.
+# [[threat_feeds]]
+# org = "00000000-0000-0000-0000-000000000000"
+# name = "Example CERT"
+# url = "https://taxii.example/api/collections/<id>/"
+# username = "agency"
+# secret_file = "/path/to/password"

@@ -1,0 +1,374 @@
+//! Threat feeds, what they list, and which scripts mention any of it.
+use crate::*;
+use brigalow_core::intel::{parents, within, Kind, Match, Observable};
+use std::collections::BTreeMap;
+
+/// One indicator, already in the form scripts are compared in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Indicator {
+    pub id: String,
+    pub kind: Kind,
+    pub value: String,
+    pub name: String,
+    pub valid_from: Option<i64>,
+    pub valid_until: Option<i64>,
+}
+/// How a feed is going. Times are Unix seconds.
+#[derive(Debug, Clone, Default)]
+pub struct ThreatFeed {
+    /// Where to carry on from, exactly as the server gave it.
+    pub added_after: Option<String>,
+    pub checked_at: Option<i64>,
+    /// The last try, whether or not it worked.
+    pub tried_at: Option<i64>,
+    pub failing_since: Option<i64>,
+    pub problem: Option<String>,
+    pub unused: i64,
+    pub indicators: i64,
+}
+/// A signed script that a feed listed afterwards.
+#[derive(Debug, Clone)]
+pub struct LateMatch {
+    pub intake: Uuid,
+    pub script: String,
+    pub found_at: i64,
+    pub found: Match,
+}
+/// Only indicators that apply today.
+macro_rules! current {
+    () => {
+        "(i.valid_from IS NULL OR i.valid_from<=clock_timestamp()) AND (i.valid_until IS NULL OR i.valid_until>clock_timestamp())"
+    };
+}
+
+impl Tenant {
+    /// Remembers what a script mentions. Doing it twice changes nothing.
+    pub async fn save_observables(&self, intake: Uuid, all: &[Observable]) -> Result<(), Error> {
+        let kinds: Vec<_> = all.iter().map(|o| o.kind.as_str().to_string()).collect();
+        let values: Vec<_> = all.iter().map(|o| o.value.clone()).collect();
+        let lines: Vec<_> = all
+            .iter()
+            .map(|o| o.line.and_then(|l| i32::try_from(l).ok()))
+            .collect();
+        let mut tx = self.begin().await?;
+        sqlx::query(
+            "INSERT INTO brigalow.script_observables (org_id,intake_id,kind,value,line)
+             SELECT $1,$2,k,v,l FROM unnest($3::text[],$4::text[],$5::integer[]) AS t(k,v,l) ON CONFLICT DO NOTHING",
+        )
+        .bind(self.org_id)
+        .bind(intake)
+        .bind(&kinds)
+        .bind(&values)
+        .bind(&lines)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    /// What the named feeds list, out of what a script mentions. Exact matches come first.
+    pub async fn listed(&self, feeds: &[String], all: &[Observable]) -> Result<Vec<Match>, Error> {
+        // The first line that mentions each thing we look up, and what the script really says.
+        let mut wanted: BTreeMap<(Kind, String), (&Observable, bool)> = BTreeMap::new();
+        for o in all {
+            wanted.insert((o.kind, o.value.clone()), (o, true));
+        }
+        for o in all.iter().filter(|o| o.kind == Kind::Domain) {
+            for parent in parents(&o.value) {
+                wanted
+                    .entry((Kind::Domain, parent.to_string()))
+                    .or_insert((o, false));
+            }
+        }
+        let kinds: Vec<_> = wanted.keys().map(|(k, _)| k.as_str().to_string()).collect();
+        let values: Vec<_> = wanted.keys().map(|(_, v)| v.clone()).collect();
+        let mut tx = self.begin().await?;
+        type Row = (String, String, String, String, String);
+        let rows: Vec<Row> = sqlx::query_as(concat!(
+"SELECT i.feed, i.id, i.name, i.kind, i.value FROM brigalow.indicators i
+             JOIN (SELECT DISTINCT k, v FROM unnest($3::text[],$4::text[]) AS t(k,v)) t ON i.kind=t.k AND i.value=t.v
+             WHERE i.org_id=$1 AND i.feed=ANY($2) AND ",
+current!(),
+" ORDER BY i.feed, i.kind, i.value, i.id LIMIT 500"
+))
+        .bind(self.org_id)
+        .bind(feeds)
+        .bind(&kinds)
+        .bind(&values)
+        .fetch_all(&mut *tx)
+        .await?;
+        let ranges: Vec<Row> = if all.iter().any(|o| o.kind == Kind::Ip) {
+            sqlx::query_as(concat!(
+                "SELECT i.feed, i.id, i.name, i.kind, i.value FROM brigalow.indicators i
+                 WHERE i.org_id=$1 AND i.feed=ANY($2) AND i.kind='range' AND ",
+                current!(),
+                " ORDER BY i.feed, i.value LIMIT 100000"
+            ))
+            .bind(self.org_id)
+            .bind(feeds)
+            .fetch_all(&mut *tx)
+            .await?
+        } else {
+            vec![]
+        };
+        tx.commit().await?;
+        let mut out: Vec<(bool, Match)> = vec![];
+        for (feed, indicator, name, kind, listed) in rows {
+            let Some(kind) = Kind::parse(&kind) else {
+                continue;
+            };
+            if let Some((o, exact)) = wanted.get(&(kind, listed.clone())) {
+                out.push((
+                    !exact,
+                    Match {
+                        feed,
+                        indicator,
+                        name,
+                        kind,
+                        listed,
+                        found: o.value.clone(),
+                        line: o.line,
+                    },
+                ));
+            }
+        }
+        for (feed, indicator, name, _, listed) in ranges {
+            for o in all.iter().filter(|o| o.kind == Kind::Ip) {
+                if out.len() < 500 && within(&listed, &o.value) {
+                    out.push((
+                        false,
+                        Match {
+                            feed: feed.clone(),
+                            indicator: indicator.clone(),
+                            name: name.clone(),
+                            kind: Kind::Range,
+                            listed: listed.clone(),
+                            found: o.value.clone(),
+                            line: o.line,
+                        },
+                    ));
+                }
+            }
+        }
+        out.sort_by_key(|(under, _)| *under);
+        Ok(out.into_iter().map(|(_, m)| m).collect())
+    }
+    /// Stores one page from a feed. Each object replaces what it said before, so a changed or
+    /// withdrawn indicator stops matching.
+    pub async fn save_indicators(
+        &self,
+        feed: &str,
+        seen: &[String],
+        keep: &[Indicator],
+    ) -> Result<(), Error> {
+        let mut tx = self.begin().await?;
+        sqlx::query("DELETE FROM brigalow.indicators WHERE org_id=$1 AND feed=$2 AND id=ANY($3)")
+            .bind(self.org_id)
+            .bind(feed)
+            .bind(seen)
+            .execute(&mut *tx)
+            .await?;
+        let text = |f: fn(&Indicator) -> String| keep.iter().map(f).collect::<Vec<_>>();
+        sqlx::query(
+            "INSERT INTO brigalow.indicators (org_id,feed,id,kind,value,name,valid_from,valid_until)
+             SELECT $1,$2,id,kind,value,name,to_timestamp(f::double precision),to_timestamp(u::double precision)
+             FROM unnest($3::text[],$4::text[],$5::text[],$6::text[],$7::bigint[],$8::bigint[]) AS t(id,kind,value,name,f,u)
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(self.org_id)
+        .bind(feed)
+        .bind(text(|i| i.id.clone()))
+        .bind(text(|i| i.kind.as_str().into()))
+        .bind(text(|i| i.value.clone()))
+        .bind(text(|i| i.name.clone()))
+        .bind(keep.iter().map(|i| i.valid_from).collect::<Vec<_>>())
+        .bind(keep.iter().map(|i| i.valid_until).collect::<Vec<_>>())
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    pub async fn threat_feed(&self, name: &str) -> Result<ThreatFeed, Error> {
+        let mut tx = self.begin().await?;
+        type Row = (
+            Option<String>,
+            Option<i64>,
+            Option<i64>,
+            Option<i64>,
+            Option<String>,
+            i64,
+        );
+        let row: Option<Row> = sqlx::query_as(
+            "SELECT added_after, floor(extract(epoch FROM checked_at))::bigint, floor(extract(epoch FROM tried_at))::bigint,
+                    floor(extract(epoch FROM failing_since))::bigint, problem, unused
+             FROM brigalow.threat_feeds WHERE org_id=$1 AND name=$2",
+        )
+        .bind(self.org_id)
+        .bind(name)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let indicators: i64 = sqlx::query_scalar(
+            "SELECT count(DISTINCT id) FROM brigalow.indicators WHERE org_id=$1 AND feed=$2",
+        )
+        .bind(self.org_id)
+        .bind(name)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let (added_after, checked_at, tried_at, failing_since, problem, unused) =
+            row.unwrap_or_default();
+        Ok(ThreatFeed {
+            added_after,
+            checked_at,
+            tried_at,
+            failing_since,
+            problem,
+            unused,
+            indicators,
+        })
+    }
+    /// `Ok` moves the feed on. `Err` keeps its place and says what's wrong.
+    pub async fn threat_feed_checked(
+        &self,
+        name: &str,
+        result: Result<(Option<&str>, i64), &str>,
+    ) -> Result<(), Error> {
+        let mut tx = self.begin().await?;
+        match result {
+            Ok((added_after, unused)) => sqlx::query(
+                "INSERT INTO brigalow.threat_feeds AS f (org_id,name,added_after,checked_at,tried_at,unused)
+                 VALUES ($1,$2,$3,clock_timestamp(),clock_timestamp(),$4)
+                 ON CONFLICT (org_id,name) DO UPDATE SET added_after=coalesce(excluded.added_after,f.added_after),
+                     checked_at=excluded.checked_at, tried_at=excluded.tried_at, unused=f.unused+excluded.unused, failing_since=NULL, problem=NULL",
+            )
+            .bind(self.org_id)
+            .bind(name)
+            .bind(added_after)
+            .bind(unused),
+            Err(problem) => sqlx::query(
+                "INSERT INTO brigalow.threat_feeds AS f (org_id,name,tried_at,failing_since,problem) VALUES ($1,$2,clock_timestamp(),clock_timestamp(),$3)
+                 ON CONFLICT (org_id,name) DO UPDATE SET failing_since=coalesce(f.failing_since,excluded.failing_since),
+                     tried_at=excluded.tried_at, problem=excluded.problem",
+            )
+            .bind(self.org_id)
+            .bind(name)
+            .bind(problem),
+        }
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    /// Scripts from before there were threat feeds, so nothing is known about what they mention.
+    pub async fn unread_scripts(&self) -> Result<Vec<Uuid>, Error> {
+        let mut tx = self.begin().await?;
+        let ids = sqlx::query_scalar(
+            "SELECT s.id FROM brigalow.script_intakes s WHERE s.org_id=$1 AND s.state='submitted'
+             AND NOT EXISTS (SELECT 1 FROM brigalow.script_observables o WHERE o.org_id=s.org_id AND o.intake_id=s.id)
+             ORDER BY s.created_at DESC LIMIT 20",
+        )
+        .bind(self.org_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(ids)
+    }
+    /// Finds signed scripts that a feed has listed since, and records each one once. A script whose
+    /// reviewer already saw a threat finding isn't news.
+    pub async fn find_late_matches(&self, feeds: &[String]) -> Result<Vec<LateMatch>, Error> {
+        let mut tx = self.begin().await?;
+        self.lock_audit(&mut tx).await?;
+        type Row = (
+            Uuid,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            Option<i32>,
+            i64,
+        );
+        let rows: Vec<Row> = sqlx::query_as(concat!(
+"SELECT DISTINCT ON (o.intake_id) o.intake_id, s.record->>'name', i.feed, i.id, i.name, i.kind, i.value, o.value, o.line,
+                    floor(extract(epoch FROM clock_timestamp()))::bigint
+             FROM brigalow.indicators i
+             JOIN brigalow.script_observables o ON o.org_id=i.org_id
+                  AND ((o.kind=i.kind AND o.value=i.value) OR (i.kind='range' AND o.kind='ip' AND o.value::inet<<=i.value::inet))
+             JOIN brigalow.sign_requests r ON r.org_id=o.org_id AND r.id=o.intake_id AND r.state='signed'
+             JOIN brigalow.script_intakes s ON s.org_id=o.org_id AND s.id=o.intake_id
+             WHERE i.org_id=$1 AND i.feed=ANY($2) AND ",
+current!(),
+"
+               AND NOT coalesce(s.record->'verdict'->'reasons', '[]'::jsonb) @> '[{\"rule\":\"threat-list\"}]'::jsonb
+               AND NOT EXISTS (SELECT 1 FROM brigalow.late_matches l WHERE l.org_id=o.org_id AND l.intake_id=o.intake_id)
+             ORDER BY o.intake_id, i.feed, i.id LIMIT 100"
+))
+        .bind(self.org_id)
+        .bind(feeds)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut out = vec![];
+        for (intake, script, feed, indicator, name, kind, listed, found, line, found_at) in rows {
+            let Some(kind) = Kind::parse(&kind) else {
+                continue;
+            };
+            let found = Match {
+                feed,
+                indicator,
+                name,
+                kind,
+                listed,
+                found,
+                line: line.and_then(|l| u32::try_from(l).ok()),
+            };
+            sqlx::query(
+                "INSERT INTO brigalow.late_matches (org_id,intake_id,match) VALUES ($1,$2,$3)",
+            )
+            .bind(self.org_id)
+            .bind(intake)
+            .bind(Json(&found))
+            .execute(&mut *tx)
+            .await?;
+            self.append(
+                &mut tx,
+                "system",
+                "threat.found_later",
+                &intake.to_string(),
+                serde_json::json!({"feed":found.feed,"indicator":found.indicator,"listed":found.listed,"found":found.found}),
+            )
+            .await?;
+            out.push(LateMatch {
+                intake,
+                script,
+                found_at,
+                found,
+            });
+        }
+        tx.commit().await?;
+        Ok(out)
+    }
+    /// The newest first. With `intake`, only that script's.
+    pub async fn late_matches(&self, intake: Option<Uuid>) -> Result<Vec<LateMatch>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<(Uuid, String, i64, Json<Match>)> = sqlx::query_as(
+            "SELECT l.intake_id, s.record->>'name', floor(extract(epoch FROM l.found_at))::bigint, l.match
+             FROM brigalow.late_matches l JOIN brigalow.script_intakes s ON s.org_id=l.org_id AND s.id=l.intake_id
+             WHERE l.org_id=$1 AND ($2::uuid IS NULL OR l.intake_id=$2) ORDER BY l.found_at DESC, l.intake_id LIMIT 100",
+        )
+        .bind(self.org_id)
+        .bind(intake)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows
+            .into_iter()
+            .map(|(intake, script, found_at, found)| LateMatch {
+                intake,
+                script,
+                found_at,
+                found: found.0,
+            })
+            .collect())
+    }
+}

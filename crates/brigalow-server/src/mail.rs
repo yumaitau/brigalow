@@ -1,0 +1,898 @@
+//! Email through Microsoft Graph, signed in as Brigalow's managed identity. Messages tell people what
+//! needs them and link to it. They never decide anything: that needs a sign-in and the script's page.
+use crate::{outcome::When, portal::Support, web::WebError, AppState};
+use askama::Template;
+use brigalow_core::{
+    policy::{RequestState, SignRequest},
+    rbac::{Action, Principal, Role},
+};
+use brigalow_store::{access::User, mail::Mail, Tenant};
+use serde::Deserialize;
+use serde_json::json;
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
+use uuid::Uuid;
+
+const HOUR: i64 = 3600;
+/// Certificates are worth a reminder this many days before they expire.
+const CERTIFICATE_DAYS: [i64; 5] = [1, 7, 14, 30, 60];
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub org: Uuid,
+    /// The mailbox to send from.
+    pub from: String,
+    /// The managed identity that's allowed to send from it.
+    pub client_id: Uuid,
+    #[serde(default = "graph")]
+    pub graph_url: String,
+    pub tls_ca_file: Option<PathBuf>,
+    /// Remind reviewers this long after a request arrives, and this long before it closes.
+    #[serde(default = "a_day")]
+    pub remind_after_hours: Vec<u32>,
+    #[serde(default = "a_day")]
+    pub remind_before_hours: Vec<u32>,
+    /// Such as "Australia/Sydney". Email can't work out the reader's own.
+    #[serde(default = "utc")]
+    pub time_zone: String,
+}
+fn utc() -> String {
+    "UTC".into()
+}
+fn graph() -> String {
+    "https://graph.microsoft.com".into()
+}
+fn a_day() -> Vec<u32> {
+    vec![24]
+}
+pub struct Mailer {
+    pub org: Uuid,
+    pub from: String,
+    pub after: Vec<u32>,
+    pub before: Vec<u32>,
+    send: url::Url,
+    client: reqwest::Client,
+    identity: Arc<brigalow_crypto::azure::ManagedIdentity>,
+    /// Brigalow's own address, for links.
+    site: String,
+    zone: String,
+}
+/// One plain address: no display name, no list, nothing that could add a header.
+pub(crate) fn address(value: &str) -> bool {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "!#$%&'*+-/=?^_`{|}~.@".contains(c);
+    value.len() <= 254
+        && value.chars().all(plain)
+        && value.split_once('@').is_some_and(|(name, domain)| {
+            !name.is_empty() && domain.contains('.') && !domain.contains('@')
+        })
+}
+pub fn build(configs: &[Config], site: Option<&str>) -> Result<Vec<Arc<Mailer>>, &'static str> {
+    let mut seen = std::collections::BTreeSet::new();
+    configs
+        .iter()
+        .map(|c| {
+            if !seen.insert(c.org) {
+                return Err("only one email sender for each organisation");
+            }
+            let site = site.ok_or("email needs sign-in to be set up, so links have an address")?;
+            let resource = c.graph_url.trim_end_matches('/');
+            let identity = crate::config::managed_identity(c.client_id, resource)
+                .map_err(|_| "email needs a managed identity")?;
+            Ok(Arc::new(Mailer::new(c, site, identity)?))
+        })
+        .collect()
+}
+impl Mailer {
+    pub fn new(
+        c: &Config,
+        site: &str,
+        identity: brigalow_crypto::azure::ManagedIdentity,
+    ) -> Result<Self, &'static str> {
+        if !address(&c.from) {
+            return Err("invalid email sender address");
+        }
+        let zone = |c: char| c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '-' | '+');
+        if c.time_zone.is_empty() || c.time_zone.len() > 64 || !c.time_zone.chars().all(zone) {
+            return Err("invalid email time zone");
+        }
+        let hours = || c.remind_after_hours.iter().chain(&c.remind_before_hours);
+        if hours().count() > 10 || hours().any(|h| !(1..=168).contains(h)) {
+            return Err("invalid email reminder times");
+        }
+        let mut send = url::Url::parse(&c.graph_url).map_err(|_| "invalid Graph address")?;
+        if send.scheme() != "https" || send.host_str().is_none() || send.path() != "/" {
+            return Err("invalid Graph address");
+        }
+        send.path_segments_mut()
+            .map_err(|()| "invalid Graph address")?
+            .pop_if_empty()
+            .extend(["v1.0", "users", &c.from, "sendMail"]);
+        let mut client = reqwest::Client::builder()
+            .https_only(true)
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(20));
+        if let Some(path) = &c.tls_ca_file {
+            let bytes = std::fs::read(path).map_err(|_| "cannot read Graph TLS CA")?;
+            client = client.add_root_certificate(
+                reqwest::Certificate::from_pem(&bytes).map_err(|_| "invalid Graph TLS CA")?,
+            );
+        }
+        Ok(Self {
+            org: c.org,
+            from: c.from.clone(),
+            after: c.remind_after_hours.clone(),
+            before: c.remind_before_hours.clone(),
+            send,
+            client: client.build().map_err(|_| "cannot build email client")?,
+            identity: Arc::new(identity),
+            site: site.trim_end_matches('/').into(),
+            zone: c.time_zone.clone(),
+        })
+    }
+}
+/// One thing in a message.
+pub(crate) struct Item {
+    pub title: String,
+    pub link: String,
+    pub lines: Vec<(&'static str, String)>,
+}
+pub(crate) struct Section {
+    pub heading: &'static str,
+    pub button: &'static str,
+    pub items: Vec<Item>,
+}
+#[derive(Template)]
+#[template(path = "mail.html")]
+pub(crate) struct MailTemplate {
+    pub subject: String,
+    pub name: String,
+    pub org_name: String,
+    pub sections: Vec<Section>,
+    pub site: String,
+    pub support: Option<Arc<Support>>,
+}
+fn principal(org: Uuid, user: &User) -> Principal {
+    Principal {
+        org_id: org,
+        actor: user.actor.clone(),
+        credential_owner: None,
+        roles: if user.access.blocked {
+            vec![]
+        } else {
+            user.roles()
+        },
+        scope: None,
+        human: true,
+        claims: BTreeMap::new(),
+    }
+}
+/// The largest reminder time that has passed, so a server that was off sends one reminder, not five.
+fn due_after(hours: &[u32], waited: i64) -> Option<u32> {
+    hours
+        .iter()
+        .copied()
+        .filter(|h| waited >= i64::from(*h) * HOUR)
+        .max()
+}
+/// The smallest "before it closes" time that has been reached, if there was ever longer than that.
+fn due_before(hours: &[u32], left: i64, allowed: i64) -> Option<u32> {
+    hours
+        .iter()
+        .copied()
+        .filter(|h| {
+            let h = i64::from(*h) * HOUR;
+            left <= h && allowed > h + HOUR
+        })
+        .min()
+}
+/// When a certificate stops working, as Unix seconds.
+fn expires(der: &[u8]) -> Option<i64> {
+    use der::Decode;
+    let certificate = x509_cert::Certificate::from_der(der).ok()?;
+    let end = certificate.tbs_certificate.validity.not_after;
+    i64::try_from(end.to_unix_duration().as_secs()).ok()
+}
+impl Mailer {
+    /// Works out who needs telling about what. Safe to repeat: each reason is only ever queued once.
+    pub async fn plan(
+        &self,
+        state: &AppState,
+        tenant: &Tenant,
+    ) -> Result<(), brigalow_store::Error> {
+        let now = crate::auth::now();
+        let users = tenant.users().await?;
+        let people: Vec<_> = users
+            .iter()
+            .map(|u| (u, principal(self.org, u)))
+            .filter(|(u, _)| !u.access.blocked)
+            .collect();
+        let admins: Vec<_> = people
+            .iter()
+            .filter(|(_, p)| p.allows(Action::ManageIdentity))
+            .map(|(u, _)| u.actor.as_str())
+            .collect();
+        let none = json!({});
+        for request in tenant.pending_requests().await? {
+            let Some(approval) = &request.approval else {
+                continue;
+            };
+            let id = request.submission.request_id;
+            let allowed = i64::from(approval.rule.ttl_seconds);
+            let left = approval.expires_at - now;
+            let waited = allowed - left;
+            let mut anyone = false;
+            for (user, person) in &people {
+                if !approval.may_decide(person, now) {
+                    continue;
+                }
+                anyone = true;
+                let to = &user.actor;
+                let mut queue = vec![(format!("review:{id}:{to}"), "review")];
+                if let Some(h) = due_after(&self.after, waited) {
+                    queue.push((format!("remind:{id}:{h}:{to}"), "remind"));
+                }
+                if let Some(h) = due_before(&self.before, left, allowed) {
+                    queue.push((format!("closing:{id}:{h}:{to}"), "closing"));
+                }
+                for (reason, kind) in queue {
+                    tenant
+                        .queue_mail(&reason, to, kind, &id.to_string(), &none)
+                        .await?;
+                }
+            }
+            if !anyone {
+                for to in &admins {
+                    tenant
+                        .queue_mail(
+                            &format!("nobody:{id}:{to}"),
+                            to,
+                            "nobody",
+                            &id.to_string(),
+                            &none,
+                        )
+                        .await?;
+                }
+            }
+        }
+        for request in tenant.just_closed().await? {
+            let id = request.submission.request_id;
+            if users.iter().any(|u| u.actor == request.requester) {
+                tenant
+                    .queue_mail(
+                        &format!("outcome:{id}"),
+                        &request.requester,
+                        "outcome",
+                        &id.to_string(),
+                        &none,
+                    )
+                    .await?;
+            }
+        }
+        let mut alerts: Vec<(String, &str, String, serde_json::Value)> = vec![];
+        for key in tenant.active_keys().await? {
+            // A certificate its own service replaces doesn't need anyone to do anything.
+            let end = key.chain.first().and_then(|c| expires(c));
+            if let (Some(end), true) = (end, key.profile_ekus.is_empty()) {
+                let days = (end - now).div_euclid(24 * HOUR);
+                if let Some(mark) = CERTIFICATE_DAYS.into_iter().find(|d| days <= *d) {
+                    alerts.push((
+                        format!("certificate:{}:{end}:{mark}", key.key.id),
+                        "certificate",
+                        key.key.id.to_string(),
+                        json!({ "ends": end }),
+                    ));
+                }
+            }
+        }
+        for feed in state.portal.feeds.iter().filter(|f| f.org == self.org) {
+            if let Some(since) = tenant.feed(&feed.name).await?.failing_since {
+                if since + HOUR < now {
+                    let details = json!({ "since": since });
+                    alerts.push((
+                        format!("siem:{}:{since}", feed.name),
+                        "siem",
+                        feed.name.clone(),
+                        details,
+                    ));
+                }
+            }
+        }
+        let threats = crate::threats::of(&state.portal.threats, self.org);
+        for feed in &threats {
+            if let Some(since) = tenant.threat_feed(&feed.name).await?.failing_since {
+                if since + 24 * HOUR < now {
+                    let details = json!({ "since": since });
+                    alerts.push((
+                        format!("feed:{}:{since}", feed.name),
+                        "feed",
+                        feed.name.clone(),
+                        details,
+                    ));
+                }
+            }
+        }
+        for late in crate::threats::late(&threats, tenant, None).await? {
+            alerts.push((
+                format!("threat:{}", late.intake),
+                "threat",
+                late.intake.to_string(),
+                json!({"script":late.script,"feed":late.found.feed,"found":late.found.found}),
+            ));
+        }
+        for user in &users {
+            if !user.access.blocked && user.roles().is_empty() && user.seen_at + 24 * HOUR > now {
+                alerts.push((
+                    format!("access:{}", user.actor),
+                    "access",
+                    user.actor.clone(),
+                    json!({ "name": user.name, "login": user.login }),
+                ));
+            }
+        }
+        for (reason, kind, subject, details) in alerts {
+            for to in &admins {
+                let reason = format!("{reason}:{to}");
+                tenant
+                    .queue_mail(&reason, to, kind, &subject, &details)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+    async fn time(&self, tenant: &Tenant, at: i64) -> String {
+        let local = tenant.local_time(&self.zone, at).await;
+        local.unwrap_or_else(|_| plain(at))
+    }
+    fn page(&self, path: &str) -> String {
+        let page = format!("{}/orgs/{}/{path}", self.site, self.org);
+        page.trim_end_matches('/').into()
+    }
+    /// What to say about one queued message, or `None` if it isn't needed any more.
+    async fn item(
+        &self,
+        state: &AppState,
+        tenant: &Tenant,
+        mail: &Mail,
+        person: &Principal,
+        names: &BTreeMap<String, String>,
+    ) -> Result<Option<Item>, brigalow_store::Error> {
+        let name = |actor: &str| {
+            names
+                .get(actor)
+                .cloned()
+                .unwrap_or_else(|| crate::people::short_id(actor))
+        };
+        let text = |key: &str| mail.details[key].as_str().unwrap_or_default().to_string();
+        // Whichever time this message is about.
+        let moment = ["since", "ends"]
+            .iter()
+            .find_map(|k| mail.details[*k].as_i64());
+        let moment = match moment {
+            Some(at) => self.time(tenant, at).await,
+            None => String::new(),
+        };
+        let item = |title: String, path: &str, lines| {
+            Some(Item {
+                title,
+                link: self.page(path),
+                lines,
+            })
+        };
+        Ok(match mail.kind.as_str() {
+            "review" | "remind" | "closing" | "nobody" | "outcome" => {
+                let Ok(id) = mail.subject.parse::<Uuid>() else {
+                    return Ok(None);
+                };
+                let Some(request) = tenant.sign_request(id).await? else {
+                    return Ok(None);
+                };
+                let link = crate::intake::page_for(state, person, id).await;
+                let mut item = Item {
+                    title: request.submission.artifact_name.clone(),
+                    link: format!("{}{link}", self.site),
+                    lines: vec![],
+                };
+                let now = crate::auth::now();
+                if mail.kind == "outcome" {
+                    let Some(lines) = result(&request, tenant, &name).await? else {
+                        return Ok(None);
+                    };
+                    item.lines = lines;
+                } else {
+                    let wanted = request.state == RequestState::AwaitingApproval
+                        && request.approval.as_ref().is_some_and(|a| {
+                            a.expires_at > now
+                                && (mail.kind == "nobody" || a.may_decide(person, now))
+                        });
+                    if !wanted {
+                        return Ok(None);
+                    }
+                    item.lines.push(("Asked for by", name(&request.requester)));
+                    if let Some(approval) = &request.approval {
+                        let by = self.time(tenant, approval.expires_at).await;
+                        item.lines.push(("Decide by", by));
+                    }
+                }
+                Some(item)
+            }
+            "certificate" => item(
+                "The signing certificate is about to expire".into(),
+                "",
+                vec![("Expires", moment),
+                     ("What to do", "Start replacing it now. SOP 8 in the Standard Operating Procedures has the steps.".into())],
+            ),
+            "siem" => item(
+                format!("{} isn\u{2019}t getting audit entries", mail.subject),
+                "siem",
+                vec![("Since", moment), ("Good to know", "Nothing is lost. Brigalow keeps trying.".into())],
+            ),
+            "feed" => item(
+                format!("The {} threat list can\u{2019}t be updated", mail.subject),
+                "threats",
+                vec![("Since", moment), ("Good to know", "Scripts are still checked against the last copy.".into())],
+            ),
+            "threat" => item(
+                text("script"),
+                &format!("scripts/{}", mail.subject),
+                vec![("Now on", format!("the {} threat list", text("feed"))),
+                     ("Because it mentions", text("found")),
+                     ("What to do", "Tell your security team. Copies already on computers still run.".into())],
+            ),
+            "access" => item(
+                text("name"),
+                "users",
+                vec![("Sign-in name", text("login"))],
+            ),
+            "test" => item("It works".into(), "email", vec![("Asked for by", "You".into())]),
+            _ => None,
+        })
+    }
+    /// Sends what's due, one message for each person. Stops at the first failure, so a mailbox that
+    /// isn't working is tried once, not once for every person.
+    pub async fn deliver(
+        &self,
+        state: &AppState,
+        tenant: &Tenant,
+        settle: i64,
+    ) -> Result<(), brigalow_store::Error> {
+        for _ in 0..50 {
+            let due = tenant.due_mail(settle).await?;
+            let Some(first) = due.first() else {
+                return Ok(());
+            };
+            let actor = first.actor.clone();
+            let ids: Vec<_> = due.iter().map(|m| m.id).collect();
+            let users = tenant.users().await?;
+            let names: BTreeMap<_, _> = users
+                .iter()
+                .map(|u| (u.actor.clone(), u.name.clone()))
+                .collect();
+            let Some(user) = users.iter().find(|u| u.actor == actor && !u.access.blocked) else {
+                tenant.mail_done(&ids, "no longer has access").await?;
+                continue;
+            };
+            let Some(to) = user.login.as_deref().filter(|l| address(l)) else {
+                tenant.mail_done(&ids, "no email address").await?;
+                continue;
+            };
+            let person = principal(self.org, user);
+            let mut sections: Vec<Section> = vec![];
+            let (mut used, mut stale) = (vec![], vec![]);
+            for (kind, heading, button) in KINDS {
+                let mut items: Vec<Item> = vec![];
+                for mail in due.iter().filter(|m| m.kind == kind) {
+                    match self.item(state, tenant, mail, &person, &names).await? {
+                        // Two reminders about one script say the same thing.
+                        Some(item) => {
+                            used.push(mail.id);
+                            let said = sections.iter().flat_map(|s| &s.items).chain(&items);
+                            if !said
+                                .into_iter()
+                                .any(|i| i.link == item.link && i.title == item.title)
+                            {
+                                items.push(item);
+                            }
+                        }
+                        None => stale.push(mail.id),
+                    }
+                }
+                if !items.is_empty() {
+                    sections.push(Section {
+                        heading,
+                        button,
+                        items,
+                    });
+                }
+            }
+            tenant.mail_done(&stale, "not needed any more").await?;
+            if sections.is_empty() {
+                tenant.mail_done(&used, "not needed any more").await?;
+                continue;
+            }
+            let subject = subject(&sections);
+            let page = MailTemplate {
+                subject: subject.clone(),
+                name: user.name.clone(),
+                org_name: tenant.organisation_name().await?.unwrap_or_default(),
+                sections,
+                site: self.site.clone(),
+                support: state.portal.support.clone(),
+            }
+            .render()
+            .map_err(|_| brigalow_store::Error::Invalid)?;
+            match self.post(to, &subject, &page).await {
+                Ok(()) => {
+                    tenant.mail_done(&used, "sent").await?;
+                    tenant.mail_result(None).await?;
+                    let kinds: std::collections::BTreeSet<_> = due
+                        .iter()
+                        .filter(|m| used.contains(&m.id))
+                        .map(|m| m.kind.as_str())
+                        .collect();
+                    tenant
+                        .record("system", "email.sent", &actor, json!({ "about": kinds }))
+                        .await?;
+                }
+                Err(problem) => {
+                    tracing::warn!(problem, "email failed; will retry");
+                    // Old news isn't worth sending when the mailbox comes back.
+                    if first.tries >= 40 {
+                        tenant.mail_done(&used, "gave up").await?;
+                    }
+                    let wait = (60_i64 << first.tries.clamp(0, 6)).min(HOUR);
+                    tenant.mail_later(&used, wait).await?;
+                    tenant.mail_result(Some(problem)).await?;
+                    return Ok(());
+                }
+            }
+        }
+        Ok(())
+    }
+    async fn post(&self, to: &str, subject: &str, page: &str) -> Result<(), &'static str> {
+        let identity = self.identity.clone();
+        let token = tokio::task::spawn_blocking(move || identity.token())
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .ok_or("Azure didn\u{2019}t give Brigalow a sign-in token.")?;
+        let status = self
+            .client
+            .post(self.send.clone())
+            .bearer_auth(token.as_str())
+            .json(&json!({
+                "message": {
+                    "subject": subject,
+                    "body": {"contentType": "HTML", "content": page},
+                    "toRecipients": [{"emailAddress": {"address": to}}],
+                },
+                "saveToSentItems": false,
+            }))
+            .send()
+            .await
+            .map_err(|_| "Brigalow couldn\u{2019}t reach Microsoft Graph.")?
+            .status();
+        match status.as_u16() {
+            200..=299 => Ok(()),
+            401 | 403 => Err("Brigalow isn\u{2019}t allowed to send from this mailbox."),
+            404 => Err("Microsoft 365 has no mailbox at that address."),
+            429 | 503 | 504 => Err("Microsoft Graph is busy. Brigalow will try again."),
+            400 => Err("Microsoft Graph refused the message."),
+            _ => Err("Microsoft Graph answered with an error."),
+        }
+    }
+}
+/// Every kind of message, in the order they appear, with its heading and button.
+const KINDS: [(&str, &str, &str); 11] = [
+    (
+        "threat",
+        "Signed scripts now on a threat list",
+        "Open the script",
+    ),
+    ("closing", "Closing soon", "Read and decide"),
+    ("review", "Needs your review", "Read and decide"),
+    ("remind", "Still waiting for you", "Read and decide"),
+    ("nobody", "Nobody can approve this", "Open the request"),
+    ("outcome", "Your script", "Open the script"),
+    ("certificate", "Signing certificate", "Open Brigalow"),
+    ("siem", "Audit log", "Open the page"),
+    ("feed", "Threat lists", "Open the page"),
+    ("access", "Waiting for access", "Open Users"),
+    ("test", "Test message", "Open Brigalow"),
+];
+fn subject(sections: &[Section]) -> String {
+    let total: usize = sections.iter().map(|s| s.items.len()).sum();
+    let Some((first, item)) = sections
+        .first()
+        .and_then(|s| s.items.first().map(|i| (s, i)))
+    else {
+        return "Brigalow".into();
+    };
+    let review = |s: &Section| s.button == "Read and decide";
+    if sections.iter().all(review) && total > 1 {
+        return format!("{total} scripts need your review");
+    }
+    if total > 1 {
+        return format!("{} updates from Brigalow", total);
+    }
+    match first.heading {
+        "Needs your review" | "Still waiting for you" => {
+            format!("{} needs your review", item.title)
+        }
+        "Closing soon" => format!("{} closes soon and needs your review", item.title),
+        "Your script" => item.lines.first().map_or_else(
+            || item.title.clone(),
+            |(_, result)| format!("{}: {}", item.title, result.to_lowercase()),
+        ),
+        "Signed scripts now on a threat list" => {
+            format!("{} is now on a threat list", item.title)
+        }
+        "Waiting for access" => format!("{} is waiting for access to Brigalow", item.title),
+        "Nobody can approve this" => format!("Nobody can approve {}", item.title),
+        "Test message" => "Test message from Brigalow".into(),
+        _ => item.title.clone(),
+    }
+}
+/// A time people can read in an email, where nothing can convert it for them.
+fn plain(at: i64) -> String {
+    let text = When(at).to_string();
+    let start = text.find('>').map_or(0, |i| i + 1);
+    text[start..]
+        .split('<')
+        .next()
+        .unwrap_or_default()
+        .to_string()
+}
+async fn result(
+    request: &SignRequest,
+    tenant: &Tenant,
+    name: &impl Fn(&str) -> String,
+) -> Result<Option<Vec<(&'static str, String)>>, brigalow_store::Error> {
+    use brigalow_core::approvals::Decision;
+    let Some(progress) = tenant.progress(request.submission.request_id).await? else {
+        return Ok(None);
+    };
+    let by = |decision| {
+        progress
+            .decisions
+            .iter()
+            .filter(move |d| d.decision == decision)
+            .map(|d| name(&d.actor))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    Ok(Some(match request.state {
+        RequestState::Signed => vec![
+            ("Result", "Signed".into()),
+            ("Approved by", by(Decision::Approve)),
+            (
+                "What to do next",
+                "Download the signed copy and use that one.".into(),
+            ),
+        ],
+        RequestState::Rejected if crate::outcome::by_a_person(&progress) => {
+            let reason = progress.decisions.iter().find_map(|d| d.reason.clone());
+            vec![
+                ("Result", "Rejected".into()),
+                ("Rejected by", by(Decision::Deny)),
+                (
+                    "Why",
+                    reason.unwrap_or_else(|| "No reason was recorded".into()),
+                ),
+                (
+                    "What to do next",
+                    "Make that change, then upload it again.".into(),
+                ),
+            ]
+        }
+        RequestState::Expired => vec![
+            ("Result", "Not reviewed in time".into()),
+            (
+                "What to do next",
+                "Upload it again, and let a reviewer know.".into(),
+            ),
+        ],
+        RequestState::Rejected | RequestState::Failed => vec![
+            ("Result", "Couldn\u{2019}t be signed".into()),
+            ("What to do next", "Open it to see why.".into()),
+        ],
+        _ => return Ok(None),
+    }))
+}
+/// Runs until the server stops.
+pub async fn run(state: AppState, mailer: Arc<Mailer>) {
+    let tenant = state.store.tenant(mailer.org);
+    loop {
+        let done = async {
+            mailer.plan(&state, &tenant).await?;
+            mailer.deliver(&state, &tenant, 45).await?;
+            tenant.forget_old_mail().await
+        };
+        if done.await.is_err() {
+            tracing::warn!("email upkeep failed; will retry");
+        }
+        tokio::time::sleep(Duration::from_secs(20)).await;
+    }
+}
+pub(crate) fn of(state: &AppState, org: Uuid) -> Option<Arc<Mailer>> {
+    state.portal.mail.iter().find(|m| m.org == org).cloned()
+}
+
+pub(crate) struct Sender {
+    pub from: String,
+    pub sent: Option<When>,
+    pub failing: Option<(When, String)>,
+    pub waiting: i64,
+    pub after: Vec<u32>,
+    pub before: Vec<u32>,
+    /// People with a role but no address to write to.
+    pub unreachable: Vec<String>,
+}
+#[derive(Template)]
+#[template(path = "email.html")]
+pub(crate) struct EmailTemplate {
+    pub shell: crate::web::Shell,
+    pub sender: Option<Sender>,
+    pub tested: bool,
+}
+#[derive(Default, Deserialize)]
+pub struct EmailQuery {
+    #[serde(default)]
+    tested: bool,
+}
+use crate::web;
+use axum::{
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode},
+    response::{Html, IntoResponse, Redirect, Response},
+    Form,
+};
+pub async fn page(
+    State(state): State<AppState>,
+    Path(org): Path<Uuid>,
+    Query(query): Query<EmailQuery>,
+    headers: HeaderMap,
+) -> web::Result<Html<String>> {
+    let session = web::session(&state, &headers, org).await?;
+    if !session.principal.allows(Action::Audit) {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    let tenant = state.store.tenant(org);
+    let sender = match of(&state, org) {
+        None => None,
+        Some(mailer) => {
+            let status = tenant.mail_status().await?;
+            Some(Sender {
+                from: mailer.from.clone(),
+                sent: status.sent_at.map(When),
+                failing: status.failing_since.map(When).zip(status.problem),
+                waiting: status.waiting,
+                after: mailer.after.clone(),
+                before: mailer.before.clone(),
+                unreachable: tenant
+                    .users()
+                    .await?
+                    .into_iter()
+                    .filter(|u| {
+                        !u.access.blocked
+                            && u.roles().iter().any(|r| *r != Role::Auditor)
+                            && !u.login.as_deref().is_some_and(address)
+                    })
+                    .map(|u| u.name)
+                    .collect(),
+            })
+        }
+    };
+    EmailTemplate {
+        shell: web::Shell::load(&state, org, &session, "email").await?,
+        sender,
+        tested: query.tested,
+    }
+    .render()
+    .map(Html)
+    .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))
+}
+#[derive(Deserialize)]
+pub struct TestForm {
+    csrf: String,
+}
+/// Sends one message, only ever to the person who asked.
+pub async fn test(
+    State(state): State<AppState>,
+    Path(org): Path<Uuid>,
+    headers: HeaderMap,
+    Form(form): Form<TestForm>,
+) -> web::Result<Response> {
+    web::check_origin(&state, &headers)?;
+    let session = web::session(&state, &headers, org).await?;
+    web::csrf(&session, Some(&form.csrf))?;
+    if !session.principal.allows(Action::ManageIdentity) {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    of(&state, org).ok_or(WebError(StatusCode::NOT_FOUND))?;
+    let actor = &session.principal.actor;
+    // At most one a minute.
+    let minute = crate::auth::now() / 60;
+    state
+        .store
+        .tenant(org)
+        .queue_mail(
+            &format!("test:{actor}:{minute}"),
+            actor,
+            "test",
+            actor,
+            &json!({}),
+        )
+        .await?;
+    Ok(Redirect::to(&format!("/orgs/{org}/email?tested=true")).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_one_plain_address_is_accepted() {
+        for good in ["sam.riley@example.gov.au", "a+b@x.io"] {
+            assert!(address(good), "{good}");
+        }
+        for bad in [
+            "sam",
+            "a@b",
+            "a@b.c,d@e.f",
+            "a@b.c\r\nBcc: x@y.z",
+            "Sam <a@b.c>",
+            "a b@c.d",
+            "@b.c",
+            "a@@b.c",
+            "",
+        ] {
+            assert!(!address(bad), "{bad}");
+        }
+    }
+    #[test]
+    fn a_reminder_is_sent_once_however_late_we_are() {
+        assert_eq!(due_after(&[24, 72], 23 * HOUR), None);
+        assert_eq!(due_after(&[24, 72], 30 * HOUR), Some(24));
+        assert_eq!(due_after(&[24, 72], 200 * HOUR), Some(72));
+        let week = 7 * 24 * HOUR;
+        assert_eq!(due_before(&[24, 4], 30 * HOUR, week), None);
+        assert_eq!(due_before(&[24, 4], 20 * HOUR, week), Some(24));
+        assert_eq!(due_before(&[24, 4], 3 * HOUR, week), Some(4));
+        // A request that only ever had a day isn't "closing soon" the moment it arrives.
+        assert_eq!(due_before(&[24], 24 * HOUR, 24 * HOUR), None);
+    }
+    #[test]
+    fn times_in_email_need_no_script() {
+        assert_eq!(plain(0), "1 Jan 1970, 00:00 UTC");
+    }
+    fn section(heading: &'static str, button: &'static str, titles: &[&str]) -> Section {
+        Section {
+            heading,
+            button,
+            items: titles
+                .iter()
+                .map(|t| Item {
+                    title: (*t).into(),
+                    link: "https://x".into(),
+                    lines: vec![("Result", "Rejected".into())],
+                })
+                .collect(),
+        }
+    }
+    #[test]
+    fn the_subject_says_what_it_is() {
+        let review = |t: &[&str]| section("Needs your review", "Read and decide", t);
+        assert_eq!(subject(&[review(&["A.ps1"])]), "A.ps1 needs your review");
+        assert_eq!(
+            subject(&[review(&["A.ps1", "B.ps1"])]),
+            "2 scripts need your review"
+        );
+        let mine = section("Your script", "Open the script", &["C.ps1"]);
+        assert_eq!(subject(&[mine]), "C.ps1: rejected");
+        let mixed = [
+            review(&["A.ps1"]),
+            section("Audit log", "Open the page", &["x"]),
+        ];
+        assert_eq!(subject(&mixed), "2 updates from Brigalow");
+    }
+}

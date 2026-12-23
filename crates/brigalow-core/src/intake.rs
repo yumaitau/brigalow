@@ -148,9 +148,15 @@ impl Report {
             };
             add(rule, Severity::Medium, format!("{text}: {}", event.detail));
         }
+        Ok(Verdict::from_reasons(reasons))
+    }
+}
+impl Verdict {
+    /// The most serious reason decides.
+    fn from_reasons(mut reasons: Vec<Finding>) -> Self {
         reasons.sort_by_key(|r| std::cmp::Reverse(r.severity));
         let severity = reasons.first().map_or(Severity::Info, |r| r.severity);
-        Ok(Verdict {
+        Self {
             severity,
             route: match severity {
                 Severity::Info | Severity::Low => Route::Sign,
@@ -158,7 +164,12 @@ impl Report {
                 Severity::High => Route::Block,
             },
             reasons,
-        })
+        }
+    }
+    /// Adds findings from outside the sandbox. They can only make the result stricter.
+    pub fn with(mut self, more: Vec<Finding>) -> Self {
+        self.reasons.extend(more);
+        Self::from_reasons(self.reasons)
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

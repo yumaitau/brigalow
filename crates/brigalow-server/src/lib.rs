@@ -7,6 +7,7 @@ mod help;
 pub mod intake;
 pub mod keys;
 mod log;
+pub mod mail;
 pub mod notifications;
 mod outcome;
 mod people;
@@ -15,6 +16,7 @@ pub mod rate_limit;
 pub mod scanner;
 mod siem;
 pub mod signing;
+pub mod threats;
 #[cfg(test)]
 mod ui_tests;
 mod users;
@@ -127,6 +129,9 @@ pub fn application(state: AppState) -> Router {
         .route("/orgs/{org}/help/{topic}", get(help::topic_page))
         .route("/orgs/{org}/siem", get(siem::page))
         .route("/orgs/{org}/siem/test", post(siem::test))
+        .route("/orgs/{org}/threats", get(threats::page))
+        .route("/orgs/{org}/email", get(mail::page))
+        .route("/orgs/{org}/email/test", post(mail::test))
         .route("/orgs/{org}/users", get(users::list))
         .route(
             "/orgs/{org}/users/{key}",

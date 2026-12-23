@@ -241,13 +241,21 @@ async fn process(
         record.name.clone(),
         content.clone(),
     );
-    let outcome = tokio::task::spawn_blocking(move || scanner.scan(nonce, &name, &bytes))
+    let mut outcome = tokio::task::spawn_blocking(move || scanner.scan(nonce, &name, &bytes))
         .await
         .unwrap_or(Err("sandbox_failed"))
         .and_then(|report| {
             let verdict = report.verdict(nonce, &record.sha256)?;
             Ok((report, verdict))
         });
+    if let Ok((report, verdict)) = outcome {
+        let feeds = crate::threats::of(&state.portal.threats, record.principal.org_id);
+        // Not being able to check a list isn't the same as not being on it.
+        outcome = crate::threats::check(&feeds, &tenant, record.id, content.clone(), &report)
+            .await
+            .map(|found| (report, verdict.with(found)))
+            .map_err(|_| "threat_check_failed");
+    }
     let done = tenant.finish_scan(record.id, outcome).await?;
     let Some(verdict) = done.verdict.filter(|v| v.route != Route::Block) else {
         return Ok(());
@@ -351,6 +359,14 @@ async fn signed(state: &AppState, p: &Principal, id: Uuid) -> Result<(String, Ve
         .key(key.key.id)
         .await?
         .is_none_or(|k| k.state != KeyState::Active)
+    {
+        return Err(WebError(StatusCode::CONFLICT));
+    }
+    // Nor once a threat list names it.
+    let feeds = crate::threats::of(&state.portal.threats, p.org_id);
+    if !crate::threats::late(&feeds, &tenant, Some(id))
+        .await?
+        .is_empty()
     {
         return Err(WebError(StatusCode::CONFLICT));
     }
@@ -738,6 +754,8 @@ pub(crate) struct PageTemplate {
     pub status: Status,
     pub outcome: Outcome,
     pub steps: [Step; 4],
+    /// A threat list has named this script since it was signed.
+    pub listed_since: Option<ListedSince>,
     pub can_download: bool,
     pub can_decide: bool,
     /// The uploader can fix this by uploading again.
@@ -782,10 +800,27 @@ async fn page(
     let people = people_in(&state, p, std::slice::from_ref(&listed)).await?;
     let shell = web::Shell::load(&state, org, &session, "scripts").await?;
     let now = crate::auth::now();
-    view(shell, p, now, &listed, &content, query.page, &people)
-        .render()
+    let mut page = view(shell, p, now, &listed, &content, query.page, &people);
+    let feeds = crate::threats::of(&state.portal.threats, org);
+    let late = crate::threats::late(&feeds, &state.store.tenant(org), Some(id)).await?;
+    if let Some(l) = late.into_iter().next() {
+        page.listed_since = Some(ListedSince {
+            why: format!(
+                "{}.",
+                l.found.finding(brigalow_core::intel::OnMatch::Block).detail
+            ),
+            at: When(l.found_at),
+        });
+        page.can_download = false;
+        page.steps[3].note = "Downloads stopped".into();
+    }
+    page.render()
         .map(Html)
         .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))
+}
+pub(crate) struct ListedSince {
+    pub why: String,
+    pub at: When,
 }
 pub(crate) fn view(
     shell: web::Shell,
@@ -840,6 +875,7 @@ pub(crate) fn view(
         status: status(listed),
         outcome,
         steps: outcome::steps(listed, people),
+        listed_since: None,
         can_download: shown == "signed",
         can_decide: shown == "awaiting_approval"
             && listed

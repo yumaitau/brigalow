@@ -285,6 +285,8 @@ pub struct Config {
     pub support: Option<crate::portal::Support>,
     pub logo_file: Option<PathBuf>,
     pub siem: Vec<crate::feeds::Config>,
+    pub threat_feeds: Vec<crate::threats::Config>,
+    pub email: Vec<crate::mail::Config>,
     hsm_pin: Option<Secret>,
 }
 impl fmt::Debug for Config {
@@ -330,6 +332,8 @@ struct FileConfig {
     support: Option<crate::portal::Support>,
     logo_file: Option<PathBuf>,
     siem: Option<Vec<crate::feeds::Config>>,
+    threat_feeds: Option<Vec<crate::threats::Config>>,
+    email: Option<Vec<crate::mail::Config>>,
 }
 
 pub(crate) fn secret_file(path: &Path) -> Result<String, ConfigError> {
@@ -502,6 +506,8 @@ impl Config {
             support: file.support,
             logo_file: file.logo_file,
             siem: file.siem.unwrap_or_default(),
+            threat_feeds: file.threat_feeds.unwrap_or_default(),
+            email: file.email.unwrap_or_default(),
             mode,
             bind,
             db_host: env("BRIGALOW_DB_HOST")?

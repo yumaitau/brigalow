@@ -40,7 +40,7 @@ async fn sandbox(headers: HeaderMap, Json(input): Json<Value>) -> (StatusCode, J
         })),
     )
 }
-async fn upload(
+pub(crate) async fn upload(
     f: &Fixture,
     who: &(String, String),
     files: &[(&str, &[u8])],
@@ -89,7 +89,7 @@ async fn upload_as(
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
     (status, headers, String::from_utf8(bytes.to_vec()).unwrap())
 }
-async fn fetch(
+pub(crate) async fn fetch(
     f: &Fixture,
     who: &(String, String),
     path: &str,
@@ -110,7 +110,7 @@ async fn fetch(
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
     (status, headers, bytes.to_vec())
 }
-async fn settle(f: &Fixture, who: &(String, String), id: Uuid) -> Value {
+pub(crate) async fn settle(f: &Fixture, who: &(String, String), id: Uuid) -> Value {
     for _ in 0..200 {
         let (status, _, body) =
             fetch(f, who, &format!("/v1/orgs/{}/scripts/{id}", f.orgs[0])).await;
@@ -126,7 +126,7 @@ async fn settle(f: &Fixture, who: &(String, String), id: Uuid) -> Value {
     }
     panic!("script did not settle");
 }
-fn id_from(headers: &HeaderMap) -> Uuid {
+pub(crate) fn id_from(headers: &HeaderMap) -> Uuid {
     headers["location"]
         .to_str()
         .unwrap()
@@ -255,19 +255,18 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     })
     .await
     .unwrap();
+    let service = Service::new(
+        vec![Binding {
+            org,
+            project,
+            auto_policy: "scripts-auto".into(),
+            review_policy: "scripts-review".into(),
+        }],
+        scanner,
+    )
+    .unwrap();
     f.router = application(AppState {
-        intake: Some(
-            Service::new(
-                vec![Binding {
-                    org,
-                    project,
-                    auto_policy: "scripts-auto".into(),
-                    review_policy: "scripts-review".into(),
-                }],
-                scanner,
-            )
-            .unwrap(),
-        ),
+        intake: Some(service.clone()),
         portal: Default::default(),
         workers: Default::default(),
         rate_limit: Default::default(),
@@ -657,6 +656,8 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     ] {
         assert!(entries.iter().any(|e| e.action == action), "{action}");
     }
+    alerts::a_feed_changes_what_can_be_signed(&mut f, service, &author, &reviewer, &admin).await;
+
     // Disabling the key stops further downloads.
     assert_eq!(
         json_as(&f, &format!("{key_path}/disable"), &custodian, json!({}))
@@ -670,7 +671,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     let overview = fetch(&f, &reviewer, &format!("/orgs/{org}")).await;
     assert_eq!(overview.0, 200);
     let overview = String::from_utf8(overview.2).unwrap();
-    assert!(overview.contains("Recent uploads") && overview.contains("Big Script.ps1"));
+    assert!(overview.contains("Recent uploads") && overview.contains("Known.ps1"));
     let request_page = fetch(&f, &reviewer, &format!("/orgs/{org}/requests/{signed_id}")).await;
     let request_page = String::from_utf8(request_page.2).unwrap();
     assert!(request_page.contains("Open the script and findings"));

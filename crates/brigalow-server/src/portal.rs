@@ -52,6 +52,8 @@ pub struct Portal {
     pub support: Option<Arc<Support>>,
     pub logo: Option<Arc<Logo>>,
     pub feeds: Vec<Arc<crate::feeds::Feed>>,
+    pub threats: Vec<Arc<crate::threats::Feed>>,
+    pub mail: Vec<Arc<crate::mail::Mailer>>,
 }
 impl Portal {
     pub fn new(
@@ -85,6 +87,8 @@ impl Portal {
             support: support.map(Arc::new),
             logo,
             feeds: crate::feeds::build(feeds)?,
+            threats: vec![],
+            mail: vec![],
         })
     }
 }

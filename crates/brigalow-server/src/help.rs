@@ -20,7 +20,7 @@ pub(crate) struct Topic {
     /// What someone must be able to do for this guide to be theirs. `Read` means everyone.
     needs: Action,
 }
-pub(crate) const TOPICS: [Topic; 9] = [
+pub(crate) const TOPICS: [Topic; 11] = [
     Topic {
         slug: "start",
         title: "How Brigalow works",
@@ -62,6 +62,18 @@ pub(crate) const TOPICS: [Topic; 9] = [
         title: "Check your SIEM is getting everything",
         summary: "See whether Sentinel, Splunk or another system has every entry, and test it.",
         needs: Action::Audit,
+    },
+    Topic {
+        slug: "threats",
+        title: "Understand threat lists",
+        summary: "What Brigalow compares scripts with, and what to do about a match.",
+        needs: Action::Audit,
+    },
+    Topic {
+        slug: "email",
+        title: "Emails from Brigalow",
+        summary: "What it sends, when, and what to do if one doesn\u{2019}t arrive.",
+        needs: Action::Read,
     },
     Topic {
         slug: "run-signed",

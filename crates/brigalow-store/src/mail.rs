@@ -1,0 +1,199 @@
+//! Email waiting to go. It's queued in the database, so a restart loses nothing and repeats nothing.
+use crate::*;
+use brigalow_core::{keys::KeyRecord, policy::SignRequest};
+
+#[derive(Debug, Clone)]
+pub struct Mail {
+    pub id: Uuid,
+    pub actor: String,
+    pub kind: String,
+    /// What it's about, such as a request's ID.
+    pub subject: String,
+    pub details: serde_json::Value,
+    pub tries: i32,
+}
+#[derive(Debug, Clone, Default)]
+pub struct MailStatus {
+    pub sent_at: Option<i64>,
+    pub failing_since: Option<i64>,
+    pub problem: Option<String>,
+    pub waiting: i64,
+}
+impl Tenant {
+    /// Queues a message, unless one with the same `reason` was ever queued. Returns whether it's new.
+    pub async fn queue_mail(
+        &self,
+        reason: &str,
+        actor: &str,
+        kind: &str,
+        subject: &str,
+        details: &serde_json::Value,
+    ) -> Result<bool, Error> {
+        let mut tx = self.begin().await?;
+        let done = sqlx::query(
+            "INSERT INTO brigalow.outbox (org_id,id,reason,actor,kind,subject,details)
+             VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (org_id,reason) DO NOTHING",
+        )
+        .bind(self.org_id)
+        .bind(Uuid::new_v4())
+        .bind(reason)
+        .bind(actor)
+        .bind(kind)
+        .bind(subject)
+        .bind(details)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(done.rows_affected() == 1)
+    }
+    /// Everything due for whoever has waited longest, so several things go in one message. New items
+    /// wait `settle` seconds, in case more are on the way.
+    pub async fn due_mail(&self, settle: i64) -> Result<Vec<Mail>, Error> {
+        let mut tx = self.begin().await?;
+        type Row = (Uuid, String, String, String, serde_json::Value, i32);
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT id, actor, kind, subject, details, tries FROM brigalow.outbox
+             WHERE org_id=$1 AND done_at IS NULL AND next_try<=clock_timestamp() AND actor=(
+                 SELECT actor FROM brigalow.outbox WHERE org_id=$1 AND done_at IS NULL AND next_try<=clock_timestamp()
+                 AND created_at<=clock_timestamp()-make_interval(secs=>$2) ORDER BY next_try, created_at LIMIT 1)
+             ORDER BY created_at, id LIMIT 50",
+        )
+        .bind(self.org_id)
+        .bind(settle as f64)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, actor, kind, subject, details, tries)| Mail {
+                id,
+                actor,
+                kind,
+                subject,
+                details,
+                tries,
+            })
+            .collect())
+    }
+    /// `outcome` is "sent", or why it wasn't needed any more.
+    pub async fn mail_done(&self, ids: &[Uuid], outcome: &str) -> Result<(), Error> {
+        let mut tx = self.begin().await?;
+        sqlx::query("UPDATE brigalow.outbox SET done_at=clock_timestamp(), outcome=$3, tries=tries+1 WHERE org_id=$1 AND id=ANY($2) AND done_at IS NULL")
+            .bind(self.org_id)
+            .bind(ids)
+            .bind(outcome)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    pub async fn mail_later(&self, ids: &[Uuid], seconds: i64) -> Result<(), Error> {
+        let mut tx = self.begin().await?;
+        sqlx::query("UPDATE brigalow.outbox SET next_try=clock_timestamp()+make_interval(secs=>$3), tries=tries+1 WHERE org_id=$1 AND id=ANY($2) AND done_at IS NULL")
+            .bind(self.org_id)
+            .bind(ids)
+            .bind(seconds as f64)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    pub async fn mail_result(&self, problem: Option<&str>) -> Result<(), Error> {
+        let mut tx = self.begin().await?;
+        match problem {
+            None => sqlx::query(
+                "INSERT INTO brigalow.mail_status (org_id,sent_at) VALUES ($1,clock_timestamp())
+                 ON CONFLICT (org_id) DO UPDATE SET sent_at=excluded.sent_at, failing_since=NULL, problem=NULL",
+            )
+            .bind(self.org_id),
+            Some(problem) => sqlx::query(
+                "INSERT INTO brigalow.mail_status AS m (org_id,failing_since,problem) VALUES ($1,clock_timestamp(),$2)
+                 ON CONFLICT (org_id) DO UPDATE SET failing_since=coalesce(m.failing_since,excluded.failing_since), problem=excluded.problem",
+            )
+            .bind(self.org_id)
+            .bind(problem),
+        }
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    pub async fn mail_status(&self) -> Result<MailStatus, Error> {
+        let mut tx = self.begin().await?;
+        type Row = (Option<i64>, Option<i64>, Option<String>);
+        let row: Option<Row> = sqlx::query_as(
+            "SELECT floor(extract(epoch FROM sent_at))::bigint, floor(extract(epoch FROM failing_since))::bigint, problem
+             FROM brigalow.mail_status WHERE org_id=$1",
+        )
+        .bind(self.org_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let waiting = sqlx::query_scalar(
+            "SELECT count(*) FROM brigalow.outbox WHERE org_id=$1 AND done_at IS NULL",
+        )
+        .bind(self.org_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let (sent_at, failing_since, problem) = row.unwrap_or_default();
+        Ok(MailStatus {
+            sent_at,
+            failing_since,
+            problem,
+            waiting,
+        })
+    }
+    /// A time the way people here write it, such as "30 Dec 2026, 14:35 AEDT". The database knows every
+    /// time zone and its daylight saving. Fails if it doesn't know this one.
+    pub async fn local_time(&self, zone: &str, at: i64) -> Result<String, Error> {
+        let mut tx = self.begin().await?;
+        sqlx::query("SELECT set_config('timezone', $1, true)")
+            .bind(zone)
+            .execute(&mut *tx)
+            .await?;
+        let text = sqlx::query_scalar(
+            "SELECT to_char(to_timestamp($1::double precision), 'FMDD Mon YYYY, HH24:MI TZ')",
+        )
+        .bind(at as f64)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(text)
+    }
+    /// Finished messages are only kept long enough to stop repeats.
+    pub async fn forget_old_mail(&self) -> Result<(), Error> {
+        let mut tx = self.begin().await?;
+        sqlx::query("DELETE FROM brigalow.outbox WHERE org_id=$1 AND done_at<clock_timestamp()-interval '400 days'")
+            .bind(self.org_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    /// Requests that needed a person and closed in the last day.
+    pub async fn just_closed(&self) -> Result<Vec<SignRequest>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<Json<SignRequest>> = sqlx::query_scalar(
+            "SELECT record FROM brigalow.sign_requests WHERE org_id=$1 AND closed_at>clock_timestamp()-interval '1 day'
+             AND jsonb_typeof(record->'approval')='object' AND state IN ('signed','rejected','expired','failed')
+             ORDER BY closed_at, id LIMIT 500",
+        )
+        .bind(self.org_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().map(|r| r.0).collect())
+    }
+    /// Keys in use, for watching when their certificates expire.
+    pub async fn active_keys(&self) -> Result<Vec<KeyRecord>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<Json<KeyRecord>> = sqlx::query_scalar(
+            "SELECT record FROM brigalow.signing_keys WHERE org_id=$1 AND record->>'state'='active' ORDER BY id LIMIT 500",
+        )
+        .bind(self.org_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().map(|r| r.0).collect())
+    }
+}

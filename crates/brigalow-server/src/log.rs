@@ -184,6 +184,8 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
         "notification.failed" => said("couldn\u{2019}t tell your systems about a request"),
         "audit.exported" => said("downloaded the audit log"),
         "siem.tested" => said("sent a test entry to your SIEM"),
+        "email.sent" => said("sent an email"),
+        "threat.found_later" => said("found a signed script on a threat list"),
         other => said(&other.replace(['.', '_'], " ")),
     }
 }

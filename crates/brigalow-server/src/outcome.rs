@@ -96,6 +96,7 @@ fn fault(code: &str) -> (&'static str, bool) {
         | "signing_request_failed"
         | "signing_or_timestamp_failed" => ("The signing service didn\u{2019}t respond.", true),
         "signing_outcome_unknown" | "gate_interrupted" => ("Signing was interrupted.", true),
+        "threat_check_failed" => ("The threat list check didn\u{2019}t finish.", true),
         "policy_changed" => ("The signing policy changed while this was waiting.", true),
         "gate_failed" => ("A required automatic check failed.", false),
         "release_window_required_or_exhausted" => ("No release window was open.", false),

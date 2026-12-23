@@ -14,7 +14,7 @@ workspace = true
 clap = { version = "4", features = ["derive"] }
 der = { version = "0.7", features = ["pem"] }
 x509-cert = "0.2.5"
-time = {version="0.3",features=["formatting"]}
+time = { version = "0.3", features = ["formatting", "parsing"] }
 brigalow-crypto = { path = "../brigalow-crypto" }
 brigalow-core = { path = "../brigalow-core" }
 brigalow-store = { path = "../brigalow-store" }
@@ -32,6 +32,9 @@ libc = "0.2"
 
 uuid.workspace = true
 sha2 = "0.10"
+# Only for comparing files with threat lists that still use them. Never for anything Brigalow signs.
+sha1 = "0.10"
+md-5 = "0.10"
 hmac = "0.12"
 base64 = "0.22"
 rand = "0.8"

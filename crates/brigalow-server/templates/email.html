@@ -1,0 +1,22 @@
+{% extends "app.html" %}
+{% block title %}Email · Brigalow{% endblock %}
+{% block content %}
+<header class="page-header"><div class="page-heading"><h1>Email</h1><p>Brigalow emails people when something needs them. <a href="/orgs/{{ shell.org }}/help/email">What it sends, and when</a></p></div>
+{% if sender.is_some() && shell.can_manage_users %}<form method="post" action="/orgs/{{ shell.org }}/email/test"><input type="hidden" name="csrf" value="{{ shell.csrf }}"><button data-slot="button" data-variant="solid" type="submit">Send me a test email</button></form>{% endif %}</header>
+{% if tested %}<section class="panel" data-tone="ok"><div class="panel-header" role="status"><h2>Test email on its way</h2><p>It should arrive within two minutes. If it doesn’t, refresh this page to see why.</p></div></section>{% endif %}
+{% if let Some(s) = &sender %}
+<section class="panel" aria-labelledby="sending-heading"{% if s.failing.is_some() %} data-tone="bad"{% endif %}>
+<div class="panel-header"><h2 id="sending-heading">Sending</h2><p class="state">{% if s.failing.is_some() %}<span class="badge" data-tone="bad">Not getting through</span>{% else if s.sent.is_some() %}<span class="badge" data-tone="ok">Working</span>{% else %}<span class="badge">Nothing sent yet</span>{% endif %}</p></div>
+<dl class="details">{% if let Some((since, problem)) = &s.failing %}<dt>What’s wrong</dt><dd>{{ problem }}</dd><dt>Since</dt><dd>{{ since }}</dd><dt>What to do</dt><dd>Ask the person who runs your server to check it. Brigalow keeps trying, and leaves out anything that’s been dealt with by then.</dd>{% endif %}
+<dt>Sent from</dt><dd>{{ s.from }}</dd><dt>Last sent</dt><dd>{% if let Some(at) = s.sent %}{{ at }}{% else %}Nothing yet{% endif %}</dd><dt>Waiting to go</dt><dd>{{ s.waiting }}</dd></dl>
+</section>
+{% if !s.unreachable.is_empty() %}<section class="panel" data-tone="warn" aria-labelledby="unreachable-heading"><div class="panel-header"><h2 id="unreachable-heading">Brigalow can’t email everyone</h2><p>Their sign-in name isn’t an email address, so tell them another way: {{ s.unreachable.join(", ") }}.</p></div></section>{% endif %}
+<section class="panel" aria-labelledby="what-heading"><div class="panel-header"><h2 id="what-heading">What it sends</h2><p>Several things for one person go in one email.</p></div>
+<table class="table" data-even><thead><tr><th scope="col">Who</th><th scope="col">When</th></tr></thead><tbody>
+<tr><td data-label="Who">Reviewers</td><td data-label="When">A script needs their decision{% for h in s.after %}, again after {{ h }} hours{% endfor %}{% for h in s.before %}, and {{ h }} hours before it closes{% endfor %}</td></tr>
+<tr><td data-label="Who">Script authors</td><td data-label="When">A reviewer approves or rejects their script, or nobody decides in time</td></tr>
+<tr><td data-label="Who">Administrators</td><td data-label="When">Someone is waiting for access, nobody can approve a script, a signed script turns up on a threat list, the audit log or a threat list stops updating, or the signing certificate expires in 60, 30, 14, 7 or 1 days</td></tr>
+</tbody></table></section>
+{% else %}<section class="panel" aria-labelledby="none-heading"><div class="panel-header"><h2 id="none-heading">Not set up yet</h2><p>Brigalow can send email from a Microsoft 365 mailbox, without a password.</p></div>
+<ol class="how"><li>Choose a mailbox for it to send from, such as a shared one called Brigalow.</li><li>Ask your Microsoft 365 administrator to let Brigalow’s managed identity send from that mailbox, and no other.</li><li>Give the address to the person who runs your server, with the guide called “Send email from Brigalow” from its documentation.</li></ol></section>{% endif %}
+{% endblock %}

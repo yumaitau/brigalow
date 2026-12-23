@@ -105,6 +105,9 @@ pub(crate) struct Shell {
     pub can_audit: bool,
     /// SIEMs that aren't accepting entries, for people who can see the audit log.
     pub failing_feeds: Vec<String>,
+    /// Threat lists that can't be updated, plus signed scripts they've named since.
+    pub threat_problems: usize,
+    pub email_failing: bool,
     /// What the menu calls the SIEM page.
     pub siem: &'static str,
     pub support: Option<Arc<Support>>,
@@ -131,6 +134,21 @@ impl Shell {
             if tenant.feed(&feed.name).await?.failing_since.is_some() {
                 failing_feeds.push(feed.name.clone());
             }
+        }
+        let mut threat_problems = 0;
+        if can_audit {
+            let threats = crate::threats::of(&state.portal.threats, org);
+            for feed in &threats {
+                if tenant
+                    .threat_feed(&feed.name)
+                    .await?
+                    .failing_since
+                    .is_some()
+                {
+                    threat_problems += 1;
+                }
+            }
+            threat_problems += crate::threats::late(&threats, &tenant, None).await?.len();
         }
         Ok(Self {
             at,
@@ -160,6 +178,10 @@ impl Shell {
             },
             can_audit,
             failing_feeds,
+            threat_problems,
+            email_failing: can_audit
+                && crate::mail::of(state, org).is_some()
+                && tenant.mail_status().await?.failing_since.is_some(),
             siem: crate::siem::label(state, org),
             support: state.portal.support.clone(),
             logo: state.portal.logo.is_some(),
@@ -220,7 +242,7 @@ fn error_page(status: StatusCode, path: &str) -> Option<Response> {
         ),
         StatusCode::CONFLICT if path.ends_with("/download") => (
             "There\u{2019}s no signed copy to download",
-            "The script isn\u{2019}t signed, or its signing key has been turned off. Ask your administrator.",
+            "The script isn\u{2019}t signed, a threat list has named it since, or its signing key has been turned off. Its page says which.",
         ),
         StatusCode::PAYLOAD_TOO_LARGE => (
             "That upload is too big",

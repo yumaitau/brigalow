@@ -5,6 +5,7 @@ pub mod approvals;
 pub mod audit;
 pub mod gates;
 pub mod intake;
+pub mod intel;
 pub mod keys;
 pub mod policy;
 pub mod rbac;
