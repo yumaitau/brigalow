@@ -77,7 +77,7 @@ impl Policy {
                 .claims
                 .iter()
                 .all(|(k, v)| !k.is_empty() && k.len() <= 100 && !v.is_empty() && v.len() <= 1024)
-            && (self.purpose == Purpose::Test
+            && (matches!(self.purpose, Purpose::Test | Purpose::Intake)
                 || ["repository", "ref", "environment"]
                     .iter()
                     .all(|key| self.claims.contains_key(*key))

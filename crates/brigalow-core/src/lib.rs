@@ -4,6 +4,7 @@
 pub mod approvals;
 pub mod audit;
 pub mod gates;
+pub mod intake;
 pub mod keys;
 pub mod policy;
 pub mod rbac;
@@ -17,6 +18,8 @@ pub enum Purpose {
     Test,
     Release,
     Attestation,
+    /// Signs only scripts that passed intake scanning. Direct digest requests are refused.
+    Intake,
 }
 
 /// Returns true when a key with `key` purpose may be bound to a policy with
@@ -47,5 +50,9 @@ mod tests {
         assert!(!purpose_compatible(Purpose::Release, Purpose::Test));
         assert!(!purpose_compatible(Purpose::Test, Purpose::Release));
         assert!(purpose_compatible(Purpose::Release, Purpose::Release));
+        for other in [Purpose::Test, Purpose::Release, Purpose::Attestation] {
+            assert!(!purpose_compatible(Purpose::Intake, other));
+            assert!(!purpose_compatible(other, Purpose::Intake));
+        }
     }
 }

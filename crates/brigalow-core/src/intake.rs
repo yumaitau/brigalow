@@ -1,0 +1,289 @@
+//! Scanned-script intake. The scanner reports evidence; only these rules decide what happens.
+use crate::rbac::Principal;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+pub const MAX_SCRIPT_BYTES: usize = 1_048_576;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Severity {
+    Info,
+    Low,
+    Medium,
+    High,
+}
+impl Severity {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Info => "Clean",
+            Self::Low => "Low",
+            Self::Medium => "Medium",
+            Self::High => "High",
+        }
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Finding {
+    pub rule: String,
+    pub severity: Severity,
+    pub detail: String,
+    #[serde(default)]
+    pub line: Option<u32>,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EventKind {
+    Process,
+    Network,
+    FileWrite,
+    FileDelete,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Event {
+    pub kind: EventKind,
+    pub detail: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Antivirus {
+    pub engine: String,
+    /// False when the engine errored or had no signatures. Never treated as clean.
+    pub completed: bool,
+    pub infected: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Detonation {
+    pub completed: bool,
+    pub timed_out: bool,
+    pub exit_code: Option<i32>,
+    pub events: Vec<Event>,
+    /// Commands the sandbox does not have, so their behaviour was never observed.
+    pub not_exercised: Vec<String>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Report {
+    pub version: u32,
+    pub nonce: Uuid,
+    pub sha256: String,
+    pub antivirus: Antivirus,
+    pub findings: Vec<Finding>,
+    pub detonation: Detonation,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Route {
+    Sign,
+    Review,
+    Block,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Verdict {
+    pub severity: Severity,
+    pub route: Route,
+    pub reasons: Vec<Finding>,
+}
+impl Report {
+    /// Binds evidence to one upload, bounds it, and fails closed on anything incomplete.
+    pub fn verdict(&self, nonce: Uuid, sha256: &str) -> Result<Verdict, &'static str> {
+        if self.version != 1 || self.nonce != nonce || self.sha256 != sha256 {
+            return Err("scan_report_binding");
+        }
+        if self.findings.len() > 200
+            || self.detonation.events.len() > 500
+            || self.detonation.not_exercised.len() > 200
+        {
+            return Err("scan_report_size");
+        }
+        let mut reasons = self.findings.clone();
+        let mut add = |rule: &str, severity, detail: String| {
+            reasons.push(Finding {
+                rule: rule.into(),
+                severity,
+                detail,
+                line: None,
+            })
+        };
+        if !self.antivirus.completed {
+            return Err("antivirus_incomplete");
+        }
+        if let Some(name) = &self.antivirus.infected {
+            add("antivirus", Severity::High, format!("Matched {name}"));
+        }
+        let run = &self.detonation;
+        if run.timed_out || !run.completed {
+            add(
+                "detonation-incomplete",
+                Severity::Medium,
+                "The sandbox run did not finish, so behaviour is only partly known".into(),
+            );
+        }
+        if !run.not_exercised.is_empty() {
+            add(
+                "not-exercised",
+                Severity::Medium,
+                format!(
+                    "These commands couldn\u{2019}t be tested in the sandbox: {}",
+                    run.not_exercised.join(", ")
+                ),
+            );
+        }
+        for event in &run.events {
+            let (rule, text) = match event.kind {
+                EventKind::Process => ("started-process", "Started a process"),
+                EventKind::Network => ("network-attempt", "Tried to reach the network"),
+                EventKind::FileWrite => ("wrote-file", "Wrote a file"),
+                EventKind::FileDelete => ("deleted-file", "Deleted a file"),
+            };
+            add(rule, Severity::Medium, format!("{text}: {}", event.detail));
+        }
+        reasons.sort_by_key(|r| std::cmp::Reverse(r.severity));
+        let severity = reasons.first().map_or(Severity::Info, |r| r.severity);
+        Ok(Verdict {
+            severity,
+            route: match severity {
+                Severity::Info | Severity::Low => Route::Sign,
+                Severity::Medium => Route::Review,
+                Severity::High => Route::Block,
+            },
+            reasons,
+        })
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Scanning,
+    /// Passed the verdict rules; the signing request with the same ID is authoritative from here.
+    Submitted,
+    Blocked,
+    Failed,
+}
+impl State {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Scanning => "scanning",
+            Self::Submitted => "submitted",
+            Self::Blocked => "blocked",
+            Self::Failed => "failed",
+        }
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Intake {
+    pub id: Uuid,
+    pub project: Uuid,
+    pub name: String,
+    pub sha256: String,
+    pub size: usize,
+    pub principal: Principal,
+    pub state: State,
+    pub report: Option<Report>,
+    pub verdict: Option<Verdict>,
+    pub failure: Option<String>,
+}
+pub fn valid_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    (5..=200).contains(&name.len())
+        && [".ps1", ".psm1", ".psd1"]
+            .iter()
+            .any(|ext| lower.ends_with(ext))
+        && !name.starts_with('.')
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '.' | '-' | '_' | '(' | ')'))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn report() -> Report {
+        Report {
+            version: 1,
+            nonce: Uuid::from_u128(1),
+            sha256: "aa".into(),
+            antivirus: Antivirus {
+                engine: "test".into(),
+                completed: true,
+                infected: None,
+            },
+            findings: vec![],
+            detonation: Detonation {
+                completed: true,
+                timed_out: false,
+                exit_code: Some(0),
+                events: vec![],
+                not_exercised: vec![],
+            },
+        }
+    }
+    fn route(r: &Report) -> Route {
+        r.verdict(Uuid::from_u128(1), "aa").unwrap().route
+    }
+    #[test]
+    fn only_complete_clean_evidence_signs_without_review() {
+        assert_eq!(route(&report()), Route::Sign);
+        let mut r = report();
+        r.detonation.timed_out = true;
+        assert_eq!(route(&r), Route::Review);
+        let mut r = report();
+        r.detonation.completed = false;
+        assert_eq!(route(&r), Route::Review);
+        let mut r = report();
+        r.detonation.not_exercised = vec!["Get-WmiObject".into()];
+        assert_eq!(route(&r), Route::Review);
+        for kind in [
+            EventKind::Process,
+            EventKind::Network,
+            EventKind::FileWrite,
+            EventKind::FileDelete,
+        ] {
+            let mut r = report();
+            r.detonation.events = vec![Event {
+                kind,
+                detail: "x".into(),
+            }];
+            assert_eq!(route(&r), Route::Review);
+        }
+    }
+    #[test]
+    fn malware_and_high_findings_block() {
+        let mut r = report();
+        r.antivirus.infected = Some("Eicar".into());
+        assert_eq!(route(&r), Route::Block);
+        let mut r = report();
+        r.findings = vec![Finding {
+            rule: "amsi-bypass".into(),
+            severity: Severity::High,
+            detail: String::new(),
+            line: Some(1),
+        }];
+        assert_eq!(route(&r), Route::Block);
+    }
+    #[test]
+    fn unbound_or_incomplete_reports_fail_closed() {
+        assert!(report().verdict(Uuid::from_u128(2), "aa").is_err());
+        assert!(report().verdict(Uuid::from_u128(1), "bb").is_err());
+        let mut r = report();
+        r.antivirus.completed = false;
+        assert!(r.verdict(Uuid::from_u128(1), "aa").is_err());
+    }
+    #[test]
+    fn names_cannot_carry_paths_or_markup() {
+        assert!(valid_name("Get-Report.ps1"));
+        for bad in [
+            "a.exe",
+            ".ps1",
+            "../x.ps1",
+            "a/b.ps1",
+            "a\"b.ps1",
+            "<b>.ps1",
+            "a\r\n.ps1",
+        ] {
+            assert!(!valid_name(bad), "{bad}");
+        }
+    }
+}

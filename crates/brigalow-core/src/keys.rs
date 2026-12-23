@@ -42,6 +42,10 @@ pub struct KeyRecord {
     pub anchor: Option<String>,
     pub public_key: Vec<u8>,
     pub chain: Vec<Vec<u8>>,
+    /// Durable certificate identity, only for services that replace the certificate themselves.
+    /// `public_key` and `chain` then describe the latest check, and each signature carries its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub profile_ekus: Vec<String>,
     pub revision: i64,
 }
 impl KeyRecord {
@@ -60,6 +64,9 @@ impl KeyRecord {
         {
             return false;
         }
+        if self.key.purpose == Purpose::Intake && self.trust == TrustTier::Untrusted {
+            return false;
+        }
         self.state = KeyState::Active;
         true
     }
@@ -70,6 +77,7 @@ pub fn binding_allowed(key: &KeyRecord, purpose: Purpose, lab: bool) -> bool {
     key.state == KeyState::Active
         && crate::purpose_compatible(key.key.purpose, purpose)
         && (purpose == Purpose::Test
+            || (purpose == Purpose::Intake && lab && key.trust == TrustTier::Lab)
             || (!lab && matches!(key.trust, TrustTier::Private | TrustTier::ExternalCa)))
 }
 
@@ -92,6 +100,7 @@ mod tests {
             anchor: None,
             public_key: vec![],
             chain: vec![],
+            profile_ekus: vec![],
             revision: 0,
         };
         assert!(!binding_allowed(&key, Purpose::Release, false));
