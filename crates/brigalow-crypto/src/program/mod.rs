@@ -206,9 +206,15 @@ impl File<'_> {
         }
     }
 }
+/// Windows opens a copy of an installer under a made-up name, and shows that to the administrator unless the
+/// signature says what the file is called. Programs keep their own name, so they don't need it.
+fn described(name: &str, file: &File) -> Option<String> {
+    matches!(file, File::Msi(_)).then(|| tidy(name, 200))
+}
 /// The only value the signing key ever sees for this file.
 pub fn digest(name: &str, file: &[u8]) -> crate::Result<[u8; 32]> {
-    to_sign(&open(name, file).map_err(|_| Error::Algorithm)?.content()?)
+    let mut opened = open(name, file).map_err(|_| Error::Algorithm)?;
+    to_sign(&opened.content()?, described(name, &opened).as_deref())
 }
 /// The signed file. Refuses any signature that doesn't verify for this one.
 pub fn embed(
@@ -219,7 +225,14 @@ pub fn embed(
     timestamp: Option<&[u8]>,
 ) -> crate::Result<Vec<u8>> {
     let mut opened = open(name, file).map_err(|_| Error::Algorithm)?;
-    let signed = signed_data(opened.content()?, chain, signature, timestamp)?;
+    let shown = described(name, &opened);
+    let signed = signed_data(
+        opened.content()?,
+        shown.as_deref(),
+        chain,
+        signature,
+        timestamp,
+    )?;
     match opened {
         File::Pe(image) => image.signed(&signed),
         File::Msi(installer) => installer.signed(&signed),

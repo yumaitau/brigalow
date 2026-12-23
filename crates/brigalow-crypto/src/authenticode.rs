@@ -132,7 +132,20 @@ fn content(script: &[u8]) -> Result<IndirectData> {
         },
     })
 }
-fn attributes(content: &Any) -> Result<Attributes> {
+/// SpcSpOpusInfo: the name Windows shows when it asks an administrator to allow the file, if there is one.
+fn described(name: Option<&str>) -> der::Result<Any> {
+    let Some(name) = name else {
+        return Any::new(der::Tag::Sequence, []);
+    };
+    let tag = |constructed| der::Tag::ContextSpecific {
+        constructed,
+        number: der::TagNumber::N0,
+    };
+    let units: Vec<u8> = name.encode_utf16().flat_map(u16::to_be_bytes).collect();
+    let text = Any::new(tag(false), units)?.to_der()?;
+    Any::new(der::Tag::Sequence, Any::new(tag(true), text)?.to_der()?)
+}
+fn attributes(content: &Any, name: Option<&str>) -> Result<Attributes> {
     let any = |v: std::result::Result<Any, der::Error>| v.map_err(|_| Error::Certificate);
     SetOfVec::try_from(vec![
         attribute(
@@ -145,11 +158,7 @@ fn attributes(content: &Any) -> Result<Attributes> {
                 kind: oid("1.3.6.1.4.1.311.2.1.21"),
             }))?,
         )?,
-        // SpcSpOpusInfo with every optional field absent.
-        attribute(
-            "1.3.6.1.4.1.311.2.1.12",
-            any(Any::new(der::Tag::Sequence, []))?,
-        )?,
+        attribute("1.3.6.1.4.1.311.2.1.12", any(described(name))?)?,
         attribute(
             "1.2.840.113549.1.9.4",
             // PKCS#7 hashes the content value without its outer tag and length.
@@ -162,18 +171,22 @@ fn attributes(content: &Any) -> Result<Attributes> {
     .map_err(|_| Error::Certificate)
 }
 /// SHA-256 of the DER signed attributes: the only value the signing key ever sees.
-pub(crate) fn to_sign(content: &Any) -> Result<[u8; 32]> {
-    let attributes = attributes(content)?
+pub(crate) fn to_sign(content: &Any, name: Option<&str>) -> Result<[u8; 32]> {
+    let attributes = attributes(content, name)?
         .to_der()
         .map_err(|_| Error::Certificate)?;
     Ok(Sha256::digest(attributes).into())
 }
 pub fn digest(script: &[u8]) -> Result<[u8; 32]> {
-    to_sign(&Any::encode_from(&content(script)?).map_err(|_| Error::Certificate)?)
+    to_sign(
+        &Any::encode_from(&content(script)?).map_err(|_| Error::Certificate)?,
+        None,
+    )
 }
 /// A complete signature over `content`, refusing any that doesn't verify.
 pub(crate) fn signed_data(
     content: Any,
+    name: Option<&str>,
     chain: &[Vec<u8>],
     signature: &[u8],
     timestamp: Option<&[u8]>,
@@ -187,7 +200,7 @@ pub(crate) fn signed_data(
         .map_err(error)?;
     rsa::PublicKey::from_public_key_der(&public)
         .map_err(|_| Error::Algorithm)?
-        .pkcs1v15_verify_prehash::<rsa::sha2::Sha256>(&to_sign(&content)?, signature)
+        .pkcs1v15_verify_prehash::<rsa::sha2::Sha256>(&to_sign(&content, name)?, signature)
         .map_err(|_| Error::Backend)?;
     let signer = SignerInfo {
         version: CmsVersion::V1,
@@ -196,7 +209,7 @@ pub(crate) fn signed_data(
             serial_number: leaf.tbs_certificate.serial_number,
         }),
         digest_alg: sha256_algorithm(),
-        signed_attrs: Some(attributes(&content)?),
+        signed_attrs: Some(attributes(&content, name)?),
         signature_algorithm: AlgorithmIdentifierOwned {
             oid: oid("1.2.840.113549.1.1.1"),
             parameters: Some(Any::null()),
@@ -253,7 +266,7 @@ pub fn embed(
     timestamp: Option<&[u8]>,
 ) -> Result<Vec<u8>> {
     let content = Any::encode_from(&content(script)?).map_err(|_| Error::Certificate)?;
-    let der = signed_data(content, chain, signature, timestamp)?;
+    let der = signed_data(content, None, chain, signature, timestamp)?;
     let encoded = STANDARD.encode(der);
     let mut block = format!("\r\n{MARKER}\r\n");
     for line in encoded.as_bytes().chunks(64) {

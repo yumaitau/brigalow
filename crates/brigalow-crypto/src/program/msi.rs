@@ -551,16 +551,12 @@ impl Installer {
         }
 
         let files = self.table("File", &["FileName", "FileSize", "Version"])?;
-        let total: i64 = files.iter().map(|r| i64::from(r[1].number().max(0))).sum();
+        let total: usize = files.iter().map(|r| r[1].number().max(0) as usize).sum();
         if !files.is_empty() {
             let word = if files.len() == 1 { "file" } else { "files" };
             out.fact(
                 "Installs",
-                format!(
-                    "{} {word}, {:.1} MB",
-                    files.len(),
-                    total as f64 / 1_048_576.0
-                ),
+                format!("{} {word}, {}", files.len(), super::pe::size(total)),
             );
         }
         let mut lines: Vec<String> = files

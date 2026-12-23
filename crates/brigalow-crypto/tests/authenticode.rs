@@ -21,15 +21,16 @@ fn openssl(dir: &Path, args: &[&str]) {
         String::from_utf8_lossy(&out.stderr)
     );
 }
-fn verifies(dir: &Path, name: &str, bytes: &[u8]) -> bool {
+fn verify(dir: &Path, name: &str, bytes: &[u8]) -> std::process::Output {
     std::fs::write(dir.join(name), bytes).unwrap();
     Command::new("osslsigncode")
         .current_dir(dir)
         .args(["verify", "-CAfile", "ca.pem", "-in", name])
         .output()
         .expect("osslsigncode is required")
-        .status
-        .success()
+}
+fn verifies(dir: &Path, name: &str, bytes: &[u8]) -> bool {
+    verify(dir, name, bytes).status.success()
 }
 /// A key, and a certificate for it from a throwaway authority.
 fn publisher(dir: &Path) -> (Software, Key, Vec<Vec<u8>>) {
@@ -173,6 +174,13 @@ fn at_prg_01_signed_programs_verify_independently_and_tampering_fails() {
         assert!(
             verifies(dir, name, &signed),
             "{name}: independent verification"
+        );
+        // Windows shows an administrator the name in an installer's signature, not the file's own.
+        let said = String::from_utf8_lossy(&verify(dir, name, &signed).stdout).into_owned();
+        assert_eq!(
+            said.contains("Text description: Setup.msi"),
+            name == "Setup.msi",
+            "{said}"
         );
         // It can't be signed twice, and it says who signed it first.
         let again = artifact::check(name, &signed).unwrap_err();
