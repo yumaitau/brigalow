@@ -1,0 +1,64 @@
+# Azure deployment (Australia)
+
+A small single-instance deployment for testing Brigalow, including the script portal. `main.bicep` accepts only `australiaeast` or `australiasoutheast`; every regional resource uses that one location. The private DNS zone is a global Azure object and holds only an internal database address.
+
+| Part | Service |
+| --- | --- |
+| Signing keys | Key Vault Premium, non-exportable `RSA-HSM` 3072-bit keys, reached with a managed identity |
+| App | Container Apps, exactly one replica |
+| Database | PostgreSQL flexible server, private network only |
+| Script sandbox | One Container Instance per upload, in a subnet with all outbound traffic denied and no managed identity |
+| Images | Container Registry |
+
+## Choosing a signer
+
+| | Key Vault HSM key (default) | Azure Artifact Signing (optional) |
+| --- | --- | --- |
+| Where it signs | Australia | Overseas. No Australian region offers it; Japan East is the closest |
+| What leaves Australia | Nothing, unless you add a timestamp service | The digest being signed, never the script or file |
+| Certificate | From your own CA. You renew it | From Microsoft, replaced about once a day |
+| Works with PowerShell `AllSigned` | Yes | [Not practically](../../docs/script-portal.md#artifact-signing-and-allsigned) |
+| Trusted by | Computers where you install your CA | Private profile: computers where you install its root. Public profile: Windows, once Microsoft has validated your organisation |
+
+### Add Artifact Signing
+
+1. Create the account and give yourself the `Artifact Signing Identity Verifier` role on it:
+
+   ```bash
+   az provider register --subscription <subscription> -n Microsoft.CodeSigning
+   az artifact-signing create --subscription <subscription> -g <group> -n <account> -l japaneast --sku Basic
+   ```
+
+2. In the Azure portal, open the account and complete **Identity validations**. Microsoft doesn't allow this step from the command line.
+3. Create one certificate profile per purpose. Scripts and ordinary files can't share one. A Basic account allows one profile of each type.
+4. Give the app's managed identity the `Artifact Signing Certificate Profile Signer` role on each profile.
+5. Run the `app` stage with `--artifact-signing` and `--tsa`, then register each profile as a key and create policies with `"timestamp": "required"`.
+
+### Add timestamps
+
+`--tsa` takes a folder with three files: `url`, `signer.pem` and `root.pem`. Each `.pem` holds one certificate and nothing else, or the new version won't start and the old one keeps running. The service must use HTTPS and always sign with the same certificate. Sectigo's works. Microsoft's rotates between several certificates, so Brigalow refuses it.
+
+## Signing in
+
+People sign in with Microsoft Entra ID in a browser. You can also let them use an Azure CLI they're already signed in to, which helps when a passkey won't work in the browser at hand:
+
+1. In the app registration, set the access token version to 2, add a delegated scope called `cli`, and authorise the Azure CLI (`04b07795-8ddb-461a-bbee-02f9e1bf7b46`) for it.
+2. Add `"cli_scope": "cli"` to the file you pass as `--entra`, then run the `app` stage.
+3. Exchange a token for a session:
+
+```bash
+az account get-access-token --subscription <subscription> --scope api://<client-id>/cli --query accessToken -o tsv \
+  | sed 's/^/header = "Authorization: Bearer /; s/$/"/' \
+  | curl --fail --silent --config - --request POST --cookie-jar session.txt https://<brigalow>/auth/<org>/entra/cli
+```
+
+`session.txt` works like a password for up to an hour. Keep it private and delete it when you finish. Groups still decide what each person can do. The Azure CLI reuses its token until it expires, so a group change can take about 90 minutes to reach new sign-ins.
+
+## What the app identity can do
+
+- Sign and read keys in this one vault (`Key Vault Crypto User`).
+- Pull images from this one registry.
+- Create and delete container instances in the separate sandbox resource group.
+- Join containers to the sandbox subnet, and nothing else on the network.
+
+It cannot create, import, export or delete keys. An operator does that with `Key Vault Crypto Officer`.

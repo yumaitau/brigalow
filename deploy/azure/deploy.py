@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""Second deployment stage: sandbox group, HSM keys, database setup, private CA root and app.
+
+Run after main.bicep and the two image builds. Secrets stay in --work (mode 0700) and Container
+Apps secrets; nothing secret is printed or passed on a command line.
+"""
+import argparse
+import json
+import os
+import pathlib
+import subprocess
+import time
+import uuid
+
+p = argparse.ArgumentParser()
+for name in ("subscription", "group", "work", "entra"):
+    p.add_argument("--" + name, required=True)
+p.add_argument("--allow", action="append", default=[], help="CIDR allowed to reach the portal; repeatable")
+p.add_argument("--policies", default="scripts-auto,scripts-review", help="automatic and review policy names")
+p.add_argument("--tsa", help="folder with url, signer.pem and root.pem for an HTTPS RFC 3161 service")
+p.add_argument("--artifact-signing", help="JSON: url, root (PEM file) and profiles [{id, purpose, account, profile}]")
+p.add_argument("--stage", choices=["prepare", "database", "app"], required=True)
+a = p.parse_args()
+here, work = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.work)
+assert work.stat().st_mode & 0o077 == 0, "--work must be private (0700)"
+os.umask(0o077)
+
+
+def az(*args, parse=True, quiet=False):
+    r = subprocess.run(["az", *args, "--subscription", a.subscription, "--only-show-errors", "-o", "json"], capture_output=True, text=True)
+    if r.returncode:
+        if quiet:
+            return None
+        raise SystemExit(f"az {' '.join(args[:3])} failed: {r.stderr.strip()[:600]}")
+    return json.loads(r.stdout) if parse and r.stdout.strip() else None
+
+
+out = {k: v["value"] for k, v in az("deployment", "group", "show", "-g", a.group, "-n", "brigalow", "--query", "properties.outputs").items()}
+location = az("group", "show", "-n", a.group)["location"]
+assert location in ("australiaeast", "australiasoutheast"), "Australian regions only"
+sandbox_group = a.group + "-sandbox"
+state_file = work / "state.json"
+state = json.loads(state_file.read_text()) if state_file.exists() else {k: str(uuid.uuid4()) for k in ("org", "project", "script_key", "file_key")}
+state_file.write_text(json.dumps(state))
+secret = lambda name: (work / name).read_text().strip()
+
+
+def digest(repository):
+    return out["registryServer"] + "/" + repository + "@" + az("acr", "repository", "show", "-n", out["registryName"], "--image", repository + ":1", "--query", "digest")
+
+
+def deploy(template, values, name):
+    path = work / (name + ".params.json")
+    path.write_text(json.dumps({"$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#", "contentVersion": "1.0.0.0",
+                                "parameters": {k: {"value": v} for k, v in values.items()}}))
+    try:
+        return az("deployment", "group", "create", "-g", a.group, "-n", name, "-f", str(here / template), "-p", "@" + str(path), "--query", "properties.outputs")
+    finally:
+        path.unlink()
+
+
+def job(name, image, command, settings=()):
+    deploy("job.bicep", {"jobName": name, "location": location, "image": image, "registryServer": out["registryServer"], "command": command,
+                         "settings": list(settings), "ownerPassword": secret("owner_password"), "appPassword": secret("app_password")}, name)
+    # The CLI's own job start sends an empty body, which the service rejects (415).
+    base = f"https://management.azure.com/subscriptions/{a.subscription}/resourceGroups/{a.group}/providers/Microsoft.App/jobs/{name}"
+    try:
+        run = az("rest", "--method", "post", "--url", base + "/start?api-version=2024-03-01", "--body", "{}")["name"]
+        for _ in range(60):
+            status = az("rest", "--method", "get", "--url", f"{base}/executions/{run}?api-version=2024-03-01")["properties"]["status"]
+            if status not in ("Running", "Processing", "Unknown"):
+                break
+            time.sleep(4)
+        print(name, status, flush=True)
+        if status != "Succeeded":
+            raise SystemExit(f"{name}: {status}; see the environment's Log Analytics workspace")
+    finally:
+        az("containerapp", "job", "delete", "-g", a.group, "-n", name, "--yes", parse=False, quiet=True)
+
+
+if a.stage == "prepare":
+    az("group", "create", "-n", sandbox_group, "-l", location, "--tags", "app=brigalow", "purpose=signing-test")
+    az("role", "assignment", "create", "--assignee-object-id", out["identityPrincipalId"], "--assignee-principal-type", "ServicePrincipal",
+       "--role", out["containerInstancesRole"], "--scope", f"/subscriptions/{a.subscription}/resourceGroups/{sandbox_group}")
+    for name in ("script-signing", "file-signing"):
+        if not az("keyvault", "key", "show", "--vault-name", out["vaultName"], "-n", name, quiet=True):
+            az("keyvault", "key", "create", "--vault-name", out["vaultName"], "-n", name, "--kty", "RSA-HSM", "--size", "3072", "--ops", "sign", "verify")
+    if not (work / "sandbox_registry").exists():
+        token = az("acr", "token", "create", "-r", out["registryName"], "-n", "sandbox-pull", "--repository", "brigalow-sandbox", "content/read")
+        (work / "sandbox_registry").write_text(token["credentials"]["passwords"][0]["value"])
+    if not (work / "root.pem").exists():
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:3072", "-nodes", "-keyout", str(work / "root.key"), "-out", str(work / "root.pem"), "-days", "730",
+                        "-subj", "/O=Yuma IT/CN=Yuma IT Brigalow Test Root", "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0", "-addext", "keyUsage=critical,keyCertSign,cRLSign"],
+                       check=True, capture_output=True)
+    print("prepared")
+elif a.stage == "database":
+    db = [{"name": "BRIGALOW_DB_HOST", "value": out["databaseHost"]}, {"name": "BRIGALOW_DB_USER", "value": "brigalow_owner"}, {"name": "BRIGALOW_BACKEND", "value": "disabled"}]
+    psql = lambda sql: ["sh", "-c", f'psql "host=$BRIGALOW_DB_HOST user=$BRIGALOW_DB_USER dbname=brigalow sslmode=require" -v ON_ERROR_STOP=1 -v app="$APP_PASSWORD" <<\'SQL\'\n{sql}\nSQL']
+    image, postgres = digest("brigalow"), out["registryServer"] + "/postgres:16-alpine"
+    # Azure's PostgreSQL 16 administrator already bypasses row security. Confirm it; never assume.
+    job("db-owner", postgres, psql("SELECT 1/(rolbypassrls AND rolcreaterole)::int FROM pg_roles WHERE rolname=current_user;"), db)
+    job("db-migrate", image, ["sh", "-ec", "brigalow-admin migrate; brigalow-admin org-create --org $ORG --name 'Yuma IT'; "
+                              "brigalow-admin project-create --org $ORG --project $PROJECT --name 'Internal scripts'"],
+        db + [{"name": "ORG", "value": state["org"]}, {"name": "PROJECT", "value": state["project"]}])
+    job("db-runtime", postgres, psql("SELECT 'CREATE ROLE brigalow_runtime LOGIN NOCREATEDB NOCREATEROLE' WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='brigalow_runtime')\\gexec\n"
+                                     "ALTER ROLE brigalow_runtime PASSWORD :'app';\nGRANT brigalow_app TO brigalow_runtime;"), db)
+else:
+    entra = json.loads(pathlib.Path(a.entra).read_text())
+    tenant = az("account", "show")["tenantId"]
+    version = lambda key: az("keyvault", "key", "show", "--vault-name", out["vaultName"], "-n", key, "--query", "key.kid").rsplit("/", 1)[1]
+    q = json.dumps
+    auto, review = a.policies.split(",")
+    certificates = [{"name": "root", "value": secret("root.pem") + "\n"}]
+    extra = ""
+    if a.artifact_signing:
+        signing = json.loads(pathlib.Path(a.artifact_signing).read_text())
+        certificates.append({"name": "signing-root", "value": pathlib.Path(signing["root"]).read_text()})
+        extra += f"""
+[[trust_anchors]]
+name = "Azure Artifact Signing"
+tier = "private"
+file = "/run/brigalow/signing-root.pem"
+
+[artifact_signing]
+url = {q(signing["url"])}
+client_id = {q(out["identityClientId"])}
+""" + "".join(f"""
+[[artifact_signing.bindings]]
+id = {q(b["id"])}
+org = {q(state["org"])}
+project = {q(state["project"])}
+purpose = {q(b["purpose"])}
+account = {q(b["account"])}
+profile = {q(b["profile"])}
+""" for b in signing["profiles"])
+    if a.tsa:
+        tsa = pathlib.Path(a.tsa)
+        certificates += [{"name": f"tsa-{n}", "value": (tsa / f"{n}.pem").read_text()} for n in ("signer", "root")]
+        extra += f"""
+[tsa]
+url = {q((tsa / "url").read_text().strip())}
+signer_file = "/run/brigalow/tsa-signer.pem"
+anchors = ["/run/brigalow/tsa-root.pem"]
+"""
+    config = f"""mode = "production"
+bind = "0.0.0.0:8080"
+db_host = {q(out["databaseHost"])}
+db_user = "brigalow_runtime"
+backend = "azure_key_vault"
+backend_id = "yumait-au-key-vault"
+
+[[trust_anchors]]
+name = "Yuma IT Brigalow Test Root"
+tier = "private"
+file = "/run/brigalow/root.pem"
+
+[key_vault]
+url = {q(out["vaultUrl"])}
+client_id = {q(out["identityClientId"])}
+""" + "".join(f"""
+[[key_vault.bindings]]
+id = {q(state[key])}
+org = {q(state["org"])}
+project = {q(state["project"])}
+purpose = {q(purpose)}
+key_name = {q(vault_key)}
+key_version = {q(version(vault_key))}
+""" for key, purpose, vault_key in (("script_key", "intake", "script-signing"), ("file_key", "test", "file-signing"))) + f"""
+[intake.scanner]
+kind = "azure_container_instances"
+client_id = {q(out["identityClientId"])}
+subscription = {q(a.subscription)}
+resource_group = {q(sandbox_group)}
+location = {q(location)}
+subnet_id = {q(out["sandboxSubnetId"])}
+image = {q(digest("brigalow-sandbox"))}
+registry_server = {q(out["registryServer"])}
+registry_username = "sandbox-pull"
+
+[[intake.bindings]]
+org = {q(state["org"])}
+project = {q(state["project"])}
+auto_policy = {q(auto)}
+review_policy = {q(review)}
+""" + extra
+    url = f"https://brigalow.{out['domain']}"
+    login = f"https://login.microsoftonline.com/{tenant}"
+    # Optional: people already signed in to the Azure CLI can use it instead of a browser.
+    cli = {"cli": {"scope": entra["cli_scope"], "clients": ["04b07795-8ddb-461a-bbee-02f9e1bf7b46"]}} if entra.get("cli_scope") else {}
+    identity = {"public_url": url, "authorities": [{
+        "org_id": state["org"], "name": "entra", "issuer": login + "/v2.0", "jwks_url": login + "/discovery/v2.0/keys",
+        "human": {"client_id": entra["client_id"], "scope": "openid profile", "subject_claim": "oid", **cli, "authorization_url": login + "/oauth2/v2.0/authorize", "token_url": login + "/oauth2/v2.0/token",
+                  "group_roles": {entra["admins"]: "org_admin", entra["custodians"]: "key_custodian", entra["submitters"]: "submitter", entra["approvers"]: "approver"}}}]}
+    deploy("app.bicep", {"location": location, "image": digest("brigalow"), "registryServer": out["registryServer"], "allowedAddresses": a.allow, "config": config,
+                         "identityConfig": json.dumps(identity), "certificates": certificates, "databasePassword": secret("app_password"),
+                         "sandboxRegistryPassword": secret("sandbox_registry")}, "brigalow-app")
+    print(url, "sign in at", f"{url}/auth/{state['org']}/entra/login")
