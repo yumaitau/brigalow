@@ -22,4 +22,20 @@ The count came from this query:
 Brigalow_CL | summarize Rows=count(), Entries=dcount(Seq), First=min(Seq), Last=max(Seq)
 ```
 
+## Passwords and the vault
+
+Checked the same day, after every password moved into a Key Vault that's closed to the internet.
+
+| What we did | What happened |
+| --- | --- |
+| Installed Brigalow from nothing in an empty resource group, using only the scripts in `deploy/azure` | Ready in about 17 minutes, and healthy. No password was typed, shown or saved |
+| Tried to read the vault from the internet, signed in as the Azure Owner | Refused, and the vault's log recorded it |
+| Listed who has a role on the new site | Two identities, Brigalow and the set-up jobs, and no people. Brigalow has no role on the database owner's password |
+| Ran a set-up job that asked Azure for its own identity's token | Refused. The same job got one when we deliberately allowed it |
+| Rejected the private connection of a test vault, with a job inside the network reading from it | It could read before. Within a minute it was refused. After we approved the connection again, it could read once more |
+| Moved the live test site to the new design and replaced every password | About 8 minutes. A harmless script was then signed and a dangerous one blocked |
+| Sent the audit log through a data collection endpoint and rule | All 253 entries were in the table, with no gaps or repeats, including the 11 made after the move |
+
+## Other SIEMs
+
 Splunk, HTTPS and syslog were tested against a local stand-in, not a real product. That test includes an outage in the middle. See AT-SIEM-01 in the [acceptance tests](../../acceptance-tests.md).

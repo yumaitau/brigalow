@@ -99,6 +99,7 @@ Most keys have one certificate that a custodian imports. Azure Artifact Signing 
 ## Configuration and secrets
 
 - Config file plus environment variables. No secrets in the config file: HSM PINs and DB passwords come from env or a file path with `0600` permissions.
+- On Azure, every secret is in one Key Vault that only Brigalow's network can reach. Container Apps resolves the database and registry passwords from it; Brigalow reads threat feed passwords from it itself, on each refresh. Database set-up jobs have their own identity, so the running service can't read the owner password. Audit export to Sentinel uses the managed identity through a data collection endpoint and rule.
 - Modes: `lab` (software keys allowed, banner shown everywhere, refuses `release` purpose) and `production` (software backend refuses to load).
 
 ## Deliberate non-features

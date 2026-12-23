@@ -46,10 +46,10 @@ Connect a feed with real indicators as well. With only ATT&CK connected, pages s
 ## Set it up in Azure
 
 1. Ask the feed's owner for the address of one collection, which ends in `/collections/<id>/`, and a username and password or a token.
-2. In a [working session](azure-setup.md#open-a-working-session), save the password in the private folder:
+2. In a [working session](azure-setup.md#open-a-working-session), put the password or token in Key Vault. The command asks you to type it, so it isn't saved in your command history:
 
    ```bash
-   printf '%s' '<password or token>' > "$W/feed-password"
+   deploy --stage feed-password --feed "Example CERT"
    ```
 
 3. Create `$W/threat-feeds.json`. Add more entries to the list for more feeds:
@@ -60,14 +60,16 @@ Connect a feed with real indicators as well. With only ATT&CK connected, pages s
        "name": "Example CERT",
        "url": "https://taxii.example/api/collections/91a7b528-80eb-42ed-a74d-c6fbd5a26116/",
        "username": "agency",
-       "password_file": "feed-password"
+       "password": "key-vault"
      }
    ]
    ```
 
-   For a token, leave out `username`.
+   Write `key-vault` exactly as shown. It says where the password is, and the file must never hold the password itself. The name has to match step 2. For a token, leave out `username`. For an open feed, leave out both.
 4. Add `--threat-feeds "$W/threat-feeds.json"` to `$W/app-command`, then run it.
 5. In Brigalow, open **Threat lists**. A feed says **Up to date** once it has loaded. A large one can take a few minutes the first time.
+
+**To change the password later,** run step 2 again. Brigalow reads it from Key Vault each time it updates the list, so there's nothing to restart.
 
 ## Settings
 
@@ -80,7 +82,7 @@ name = "Example CERT"
 kind = "indicators"                                  # or "techniques", for MITRE ATT&CK
 url = "https://taxii.example/api/collections/<id>/"
 username = "agency"                                  # leave out to use the secret as a token
-secret_file = "/run/brigalow/feed-password"          # mode 0600; or secret_env = "NAME"
+secret_file = "/run/brigalow/feed-password"          # mode 0600
 tls_ca_file = "/run/brigalow/feed-ca.pem"            # only if your own CA issued its certificate
 every_minutes = 60                                   # 5 to 10080
 on_match = "block"                                   # or "review"; a listed file is always blocked
@@ -88,7 +90,14 @@ min_confidence = 0                                   # skip entries the feed is 
 ignore = ["github.com"]                              # domains and addresses that never count
 ```
 
-The Azure tool accepts the same names in the JSON file, with `password_file` instead of `secret_file`.
+To keep the password in Azure Key Vault instead, replace `secret_file` with these. The managed identity needs the **Key Vault Secrets User** role on that one secret:
+
+```toml
+secret_url = "https://<vault>.vault.azure.net/secrets/<name>"
+client_id = "<client ID of Brigalow's managed identity>"
+```
+
+The Azure tool accepts the same names in the JSON file, with `password` instead of `secret_file`.
 
 ## If a feed is wrong
 

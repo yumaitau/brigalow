@@ -183,6 +183,7 @@ Signing keys still end up on build agents and laptops. Commercial signing platfo
 ## Capabilities
 
 - Keep private keys in an HSM, through PKCS#11 or Azure Key Vault Premium. Software keys are lab-only. No export.
+- On Azure, keep every password in a Key Vault that's closed to the internet. Everything else signs in with a managed identity. [How it's protected](deploy/azure/README.md#where-the-secrets-are).
 - Optionally sign with Azure Artifact Signing, where Microsoft holds the key and renews the certificate. See [the proof](docs/proof/azure-artifact-signing/README.md) and [when not to use it](docs/script-portal.md#artifact-signing-and-allsigned).
 - Accept digests only; artifacts stay on the build machine. The script portal is the one opt-in exception.
 - Check, sandbox and sign PowerShell scripts uploaded in the browser or by API. The portal's key can't sign anything that skipped the checks.

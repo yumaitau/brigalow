@@ -36,7 +36,14 @@ sourcetype="brigalow:audit" event.Action="approval.decided" event.Details.decisi
 
 ## Microsoft Sentinel
 
-If Brigalow runs in Azure from our templates, add `--sentinel` when you run the `app` stage. It creates a table called `Brigalow_CL` in Brigalow's Log Analytics workspace and lets only Brigalow's own identity write to it. There's no password to store.
+If Brigalow runs in Azure from our templates, add `--sentinel` when you run the `app` stage. There's no password or key: Brigalow signs in as its own managed identity.
+
+Entries go through two Azure resources, which the template makes for you:
+
+1. **A data collection endpoint** (`brigalow-dce`), the address Brigalow sends to, over HTTPS.
+2. **A data collection rule** (`brigalow-audit-log`), which checks who's sending and puts entries in a table called `Brigalow_CL`. Only Brigalow's identity is given permission to use it.
+
+The endpoint has a public address, but it refuses anyone without that permission. To take it off the internet as well, add it to an Azure Monitor Private Link Scope and set its public network access to **Disabled**. That affects how everything on the same network reaches Azure Monitor, so plan it with your network team.
 
 Then turn on Microsoft Sentinel for that workspace. To find rejections:
 
@@ -51,7 +58,7 @@ To use a workspace you already have, deploy [`sentinel.bicep`](../../deploy/azur
 ```toml
 [siem.to]
 kind = "sentinel"
-endpoint = "https://<rule>.australiaeast-1.ingest.monitor.azure.com"
+endpoint = "https://<data collection endpoint>.australiaeast-1.ingest.monitor.azure.com"
 rule_id = "dcr-<id>"
 stream = "Custom-Brigalow"
 client_id = "<client ID of Brigalow's managed identity>"

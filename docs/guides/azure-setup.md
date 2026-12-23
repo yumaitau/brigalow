@@ -26,30 +26,20 @@ W=$(mktemp -d)
 echo "$W"
 ```
 
-`$W` holds passwords and the names Brigalow was set up with. Every upgrade needs it, and step 9 says how to store it.
+`$W` holds the IDs and settings Brigalow was set up with, and no passwords. Every upgrade needs it, and step 9 says how to keep it.
 
 ## 2. Create the Azure resources
 
 ```bash
-openssl rand -hex 24 > "$W/owner_password"
-openssl rand -hex 24 > "$W/app_password"
+deploy() { python3 deploy/azure/deploy.py --subscription "$S" --group "$G" --work "$W" --entra "$W/entra.json" "$@"; }
+
 az group create --subscription "$S" -n "$G" -l australiaeast
-
-python3 - "$W" "$(az ad signed-in-user show --query id -o tsv)" <<'PY'
-import json, pathlib, sys
-w = pathlib.Path(sys.argv[1])
-values = {"operatorObjectId": sys.argv[2], "databasePassword": (w / "owner_password").read_text().strip()}
-(w / "params.json").write_text(json.dumps({
-    "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
-    "contentVersion": "1.0.0.0", "parameters": {k: {"value": v} for k, v in values.items()}}))
-PY
-
-az deployment group create --subscription "$S" -g "$G" -n brigalow \
-  -f deploy/azure/main.bicep -p "@$W/params.json" --query properties.provisioningState
-rm "$W/params.json"
+deploy --stage azure
 ```
 
-This takes 10 to 15 minutes. It should end with `"Succeeded"`.
+This takes 5 to 15 minutes, and should end with `created`.
+
+You won't be asked for a password or shown one. The tool makes each password itself and puts it straight into Key Vault, which only Brigalow's own network can reach.
 
 ## 3. Build the images
 
@@ -67,7 +57,6 @@ az acr import  --subscription "$S" -n "$R" --source docker.io/library/postgres:1
 Copy your certificate authority's root certificate, in PEM format, to `$W/root.pem`. If you skip this, the next command creates a throwaway test authority instead.
 
 ```bash
-deploy() { python3 deploy/azure/deploy.py --subscription "$S" --group "$G" --work "$W" --entra "$W/entra.json" "$@"; }
 deploy --stage prepare
 
 field() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$W/$1.json" "$2"; }
@@ -219,7 +208,7 @@ Without timestamps, signatures stop working when the certificate expires. [Add a
 
 1. Remove yourself from `brigalow-custodians`. Custodians can't upload or approve.
 2. Let people in. Either add them to `brigalow-submitters` and `brigalow-approvers`, or ask them to sign in once and give them a role on the **Users** page.
-3. Store the private folder. Delete `$W/root.key` if it exists, along with `session.txt` and `session.json`. Put everything else in your organisation's secret store, then delete the copy on your computer with `rm -r "$W"`. You'll need it for every upgrade or change.
+3. Store the private folder. Delete `$W/root.key` if it exists, along with `session.txt` and `session.json`. Nothing left in it is secret, but the next upgrade uses whatever it says, so keep it where only your Azure operators can change it. Then delete the copy on your computer with `rm -r "$W"`.
 4. Open the site, sign in and upload a script.
 
 Group changes reach a browser at the next sign-in. The Azure CLI can take about 90 minutes.
@@ -239,7 +228,7 @@ Group changes reach a browser at the next sign-in. The Azure CLI can take about 
 
 Do this whenever you come back to change something.
 
-1. Get the private folder from your secret store, and put it on your computer.
+1. Copy the private folder to your computer from wherever your team keeps it.
 2. In the top folder of the repository, run this. Change the first three values to yours:
 
 ```bash
@@ -260,21 +249,41 @@ B="https://brigalow.$(output domain)"
 
 3. To work with keys, policies or tokens, sign in to Brigalow too. Run the first block of commands in step 7, which makes `session.txt` and defines `api`. You get the roles you had when you last ran `az login`, so if you've just joined a group, run `az logout` and `az login` first.
 
-When you finish, delete `session.txt` and `session.json`. If anything else in the folder changed, put the new copy in your secret store. Then delete the folder from your computer.
+When you finish, delete `session.txt` and `session.json`. If anything else in the folder changed, store the new copy. Then delete the folder from your computer.
 
 ## Upgrading
 
-**Installed before 23 December 2026?** Do this once, before anything else. Run the commands in step 2 that write `params.json` and create the deployment. That stops the sandbox using Azure's own DNS service, and gives Brigalow a smaller Key Vault role. Wait five minutes, then remove the old role:
-
-```bash
-az role assignment delete --subscription "$S" --role "Key Vault Crypto User" \
-  --assignee-object-id "$(output identityPrincipalId)" \
-  --scope "$(az keyvault show --subscription "$S" -n "$(output vaultName)" --query id -o tsv)"
-```
-
-For every upgrade, open a working session. Build both images as in step 3, then apply database changes before starting the new version:
+Open a working session, and check that no script is **Checking**. Build both images as in step 3, then apply database changes before starting the new version:
 
 ```bash
 deploy --stage migrate
 source "$W/app-command"
 ```
+
+### If your private folder has a file called `owner_password`
+
+You installed an earlier version, which kept passwords in that folder. Do this once instead. It moves every password into Key Vault, replaces them all, and closes the vault to the internet. The site is unavailable for about 10 minutes, so tell people first.
+
+1. Build both images as in step 3, then run:
+
+   ```bash
+   deploy --stage azure
+   deploy --stage passwords
+   deploy --stage migrate
+   source "$W/app-command"
+   ```
+
+2. Check that you can sign in and that a harmless script gets signed. If you use Microsoft Sentinel, choose **Send a test entry** too, and check that it arrives.
+3. Delete the old passwords, which no longer work, and the permissions nobody needs now:
+
+   ```bash
+   rm -f "$W/owner_password" "$W/app_password" "$W/sandbox_registry"
+   V=$(az keyvault show --subscription "$S" -n "$(output vaultName)" --query id -o tsv)
+   for role in "Key Vault Crypto User" "Key Vault Crypto Officer"; do
+     az role assignment delete --subscription "$S" --role "$role" --scope "$V"
+   done
+   # Only if you use Sentinel:
+   az resource delete --subscription "$S" -g "$G" --resource-type Microsoft.Insights/dataCollectionRules -n brigalow-audit
+   ```
+
+   "No matched assignments" means that role was already gone, which is fine.

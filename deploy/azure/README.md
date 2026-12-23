@@ -5,6 +5,7 @@ A small single-instance deployment for testing Brigalow, including the script po
 | Part | Service |
 | --- | --- |
 | Signing keys | Key Vault Premium, non-exportable `RSA-HSM` 3072-bit keys, reached with a managed identity |
+| Passwords | The same vault, which only Brigalow's own network can reach |
 | App | Container Apps, exactly one replica |
 | Database | PostgreSQL flexible server, private network only |
 | Script sandbox | One Container Instance per upload, in a subnet with all outbound traffic denied and no managed identity |
@@ -42,7 +43,7 @@ To set it up, follow the [step-by-step guide](../../docs/guides/azure-setup.md).
 
 ### Send the audit log to Microsoft Sentinel
 
-Add `--sentinel` to the `app` stage. It creates a `Brigalow_CL` table in the same Log Analytics workspace, in Australia, that only Brigalow's identity can write to. See [the SIEM guide](../../docs/guides/siem.md).
+Add `--sentinel` to the `app` stage. Brigalow signs in as its managed identity and sends entries to a data collection endpoint. A data collection rule then puts them in a `Brigalow_CL` table in the same Log Analytics workspace, in Australia. No other identity is given permission to use that rule. See [the SIEM guide](../../docs/guides/siem.md).
 
 ### Send email
 
@@ -50,7 +51,7 @@ Add `--email-from <mailbox>` to the `app` stage, with `--time-zone` if you aren'
 
 ### Check scripts against threat feeds
 
-Add `--threat-feeds <file>` to the `app` stage. Passwords become Container Apps secrets. See [the threat list guide](../../docs/guides/threat-lists.md).
+Add `--threat-feeds <file>` to the `app` stage. A feed's password goes into Key Vault with the `feed-password` stage. See [the threat list guide](../../docs/guides/threat-lists.md).
 
 ### Show people where to get help
 
@@ -72,13 +73,47 @@ az account get-access-token --subscription <subscription> --scope api://<client-
 
 `session.txt` works like a password for up to an hour. Keep it private and delete it when you finish. The same roles apply as in the browser. The Azure CLI reuses its token until it expires, so a group change can take about 90 minutes to reach new sign-ins.
 
-## What the app identity can do
+## Where the secrets are
+
+All of them are in Key Vault. `deploy.py` makes the passwords in memory and pipes them to Azure, so none is shown, saved on your computer or put in a command.
+
+| Secret | In the vault as | Who may read it |
+| --- | --- | --- |
+| Signing keys | `script-signing`, `file-signing` | Nobody. Brigalow can only ask the vault to sign |
+| Website's database password | `db-app-password` | Brigalow, and database set-up jobs |
+| Database owner's password | `db-owner-password` | Database set-up jobs only. Brigalow can't read it |
+| Password that fetches the sandbox image | `sandbox-registry-password` | Brigalow |
+| Each threat feed's password | `threat-feed-<name>` | Brigalow |
+
+Everything else signs in with a managed identity and has no password: the vault, the audit log, email, the image registry and Azure itself.
+
+How the vault is protected:
+
+- **It's closed to the internet.** Brigalow reaches it through a private endpoint. Azure Resource Manager can still add keys and secrets, for people with a role that allows it, but can't read secrets back.
+- **Nobody is given a role that opens it,** including the person who runs the templates.
+- **Nothing in it can be deleted for good** for 90 days, by anyone.
+- **Every use is logged** in the Log Analytics workspace: who, what, when and from which address.
+
+An Azure **Owner** can still give themselves access, and anyone who can change the container app can change what it runs. Keep those roles few and temporary, and alert on changes to them.
+
+| To change | Run |
+| --- | --- |
+| The website's database password and the sandbox image password | `--stage passwords`, then the `app` stage straight afterwards |
+| The database owner's password | `--stage azure`. It also puts the template's other settings back |
+| A threat feed's password | `--stage feed-password --feed "<name>"`. No restart needed |
+
+## What each identity can do
+
+**Brigalow's own identity** can:
 
 - Read and sign with keys in this one vault, through a role made for it. Azure's own `Key Vault Crypto User` role can also change keys and back them up, so we don't use it.
+- Read its own passwords, one by one. It has no access to the vault's other secrets.
 - Pull images from this one registry.
 - Create and delete container instances in the separate sandbox resource group.
 - Join containers to the sandbox subnet, and nothing else on the network.
 - Add entries to the audit table, if you use `--sentinel`.
 - Send email from one mailbox, if an Exchange administrator allows it.
 
-It cannot create, import, export or delete keys. An operator does that with `Key Vault Crypto Officer`.
+It can't create, import, export or delete keys.
+
+**The set-up identity** is used by database jobs, which are deleted as soon as they finish. It can fetch images and read the two database passwords. Azure uses it to start the job, and code inside the job can't use it.
