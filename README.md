@@ -15,6 +15,113 @@ Open-source, self-hosted signing for software and scripts. Keys stay in an HSM, 
 - **Connect a build.** Use a scoped identity, select a test policy and verify the output on the build machine. [First client request](docs/getting-started.md#sign-your-own-artifact) · [GitHub Actions](docs/integrations/github-actions.md)
 - **Evaluate a deployment.** Start with the single-instance reference, trace each trust boundary to its tests, and rehearse recovery with your own provider. [Production setup](deploy/production/README.md) · [Threat map](docs/threat-model.md#operator-threat-map) · [Operations](docs/operations.md)
 
+## Guides
+
+- [Get a script signed](#get-a-script-signed), for anyone who writes PowerShell
+- [Review a script](#review-a-script), for approvers
+- [Make Windows run only signed scripts](#make-windows-run-only-signed-scripts), for the people who manage your PCs
+- [Set up Brigalow in Azure](docs/guides/azure-setup.md), for administrators
+
+The pictures use sample data. Sam writes scripts and Alex reviews them.
+
+### Get a script signed
+
+**1. Sign in.** Open your Brigalow address and choose **Sign in**. Use your normal work account, then choose **Continue** when you come back.
+
+![The sign-in page, with one Sign in button](docs/images/sign-in.png)
+
+**2. Upload your script.** Choose **Scripts** in the sidebar. Drag your files onto the box, or choose them, then select **Check and sign**. You can upload up to 20 `.ps1`, `.psm1` or `.psd1` files at once.
+
+![The Scripts page, with an upload box above a list of your uploads and their status](docs/images/upload.png)
+
+**3. Wait a minute or two.** Brigalow scans the script for malware, reads the code and runs it in a sealed sandbox. The page updates by itself, and you can leave it.
+
+**4. See what happened.**
+
+| Status | What it means | What to do |
+| --- | --- | --- |
+| **Signed** | The checks found nothing risky, or a reviewer approved it | Download the signed copy |
+| **Needs review** | It changes something, or does something we can't be sure about | Nothing. A reviewer will decide |
+| **Blocked** | It does something Brigalow won't sign | Fix the lines marked "Stops signing" and upload it again |
+| **Denied** | A reviewer said no | Talk to them before you upload it again |
+| **Couldn't finish** | A check failed or ran out of time | Upload it again. Tell your administrator if it keeps happening |
+
+**5. Download the signed copy.** Use this file, not your original. Changing even one character breaks the signature, so if you need to edit the script, edit your original and upload it again.
+
+![A signed script, with a Download signed script button](docs/images/signed.png)
+
+A blocked script tells you which line is the problem:
+
+![A blocked script. The first finding says it downloads code and runs it, on line 2, and that this stops signing](docs/images/blocked.png)
+
+**Signed automatically:** scripts that only read, calculate or print, like this one:
+
+```powershell
+# Lists the ten largest files in a folder.
+param([string]$Path = '.')
+Get-ChildItem -Path $Path -File -Recurse |
+    Sort-Object Length -Descending |
+    Select-Object -First 10 Name, Length
+```
+
+Anything that changes a computer, such as restarting a service or deleting a file, goes to a reviewer.
+
+### Review a script
+
+**1. Open Approvals.** You'll see every request waiting for a decision. Choose one, then **Read the script and decide**.
+
+![The Approvals page, listing two files with who requested them and under which policy](docs/images/approvals.png)
+
+**2. Read the evidence, top to bottom.** Check who uploaded it, what the checks found, and the full source. Select a line number to jump to that line.
+
+![A script waiting for review: the uploader's name, one finding on line 3, the full source, then Approve and Deny buttons](docs/images/review.png)
+
+**3. Decide.** Ask yourself:
+
+- Do I understand what every line does?
+- Is this person the right one to be asking for it?
+- Would I be comfortable running it on every computer that trusts our certificate?
+
+If any answer is no, choose **Deny this script** and talk to the person. Approving lets this exact file be signed, and the audit log records that you approved it.
+
+You can't approve your own script, and nobody can approve a blocked one. If nobody decides in time, the request closes and the author can upload it again.
+
+### Make Windows run only signed scripts
+
+Try this on a test computer first. It stops every unsigned script, including ones your team relies on today.
+
+**1. Get two certificates from your Brigalow administrator:** your organisation's root certificate and the script signing certificate.
+
+**2. Trust them.** In PowerShell as administrator:
+
+```powershell
+Import-Certificate root.cer      -CertStoreLocation Cert:\LocalMachine\Root
+Import-Certificate publisher.cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher
+```
+
+**3. Require signatures.**
+
+```powershell
+Set-ExecutionPolicy AllSigned -Scope LocalMachine
+```
+
+**4. Check it works.** Run a script you downloaded from Brigalow. Then change one character and run it again: Windows should refuse.
+
+```powershell
+Get-AuthenticodeSignature .\Get-LargeFiles.ps1   # Status should be Valid
+.\Get-LargeFiles.ps1
+```
+
+**5. Roll it out.** Use Group Policy or Intune to do the same on every computer. In Group Policy, the certificates go under **Public Key Policies**, and the setting is **Turn on Script Execution**, set to **Allow only signed scripts**.
+
+`AllSigned` stops mistakes, not attackers: in our tests, one extra option on the command line got past it. Add App Control for Business to close that gap. [See what we tested and how](docs/proof/app-control/README.md).
+
+To undo it on a test computer, run `Set-ExecutionPolicy RemoteSigned -Scope LocalMachine` and delete the two certificates in `certlm.msc`.
+
+### Set up Brigalow in Azure
+
+[The Azure guide](docs/guides/azure-setup.md) goes from an empty subscription to a working portal: creating the resources, connecting Microsoft Entra ID, getting a certificate for the signing key, and choosing who approves what.
+
 ## Why
 
 Signing keys still end up on build agents and laptops. Commercial signing platforms fix that, but the only open-source signing server with a long history (SignServer Community Edition) dropped HSM support in 7.7.1 and is labelled non-production. Brigalow aims to be a production-intended, HSM-first option you can run yourself, including air-gapped.

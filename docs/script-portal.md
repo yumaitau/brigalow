@@ -1,5 +1,7 @@
 # PowerShell script portal
 
+New here? Start with the [step-by-step guides](../README.md#guides).
+
 People upload a script in the browser. Brigalow scans it for malware, reviews the code, runs it in a sealed sandbox and signs it if it's safe. It is off unless you configure it.
 
 ## What happens to a script

@@ -47,11 +47,7 @@ fn rows() -> Vec<Row> {
             "Sam Riley",
             status("Needs review", "warn"),
         ),
-        (
-            "Export-ServiceAccountPasswordAgeAcrossAllBusinessUnits.ps1",
-            "You",
-            status("Signed", "ok"),
-        ),
+        ("Get-LargeFiles.ps1", "You", status("Signed", "ok")),
         ("Get-Update.ps1", "Sam Riley", status("Blocked", "bad")),
         (
             "Get-DiskSpace.psm1",
@@ -72,10 +68,66 @@ fn rows() -> Vec<Row> {
 }
 fn script(state: Status, headline: &'static str, advice: &'static str) -> PageTemplate {
     let reviewing = state.tone == "warn";
+    let finding = |level, tone, detail: &str, line| Reason {
+        level,
+        tone,
+        detail: detail.into(),
+        line,
+    };
+    let (name, reasons, source) = match state.tone {
+        "ok" => (
+            "Get-LargeFiles.ps1",
+            vec![],
+            vec![
+                "# Lists the ten largest files in a folder.",
+                "param([string]$Path = '.')",
+                "Get-ChildItem -Path $Path -File -Recurse |",
+                "    Sort-Object Length -Descending |",
+                "    Select-Object -First 10 Name, Length",
+            ],
+        ),
+        "bad" => (
+            "Get-Update.ps1",
+            vec![
+                finding(
+                    "Stops signing",
+                    "bad",
+                    "Downloads code and runs it, so the signed script would not control what executes",
+                    Some(2),
+                ),
+                finding("Needs review", "warn", "Runs text as code with Invoke-Expression", Some(2)),
+                finding("Needs review", "warn", "Downloads from the network", Some(2)),
+            ],
+            vec![
+                "# Gets the latest maintenance steps.",
+                "Invoke-Expression (Invoke-WebRequest 'https://updates.example.com/steps.ps1').Content",
+            ],
+        ),
+        _ => (
+            "Restart-PrintSpooler.ps1",
+            vec![finding(
+                "Needs review",
+                "warn",
+                "Runs Restart-Service, which isn't on the list of commands known to be harmless",
+                Some(3),
+            )],
+            vec![
+                "# Restarts the print spooler on this computer.",
+                "param([switch]$WhatIf)",
+                "Restart-Service -Name Spooler -WhatIf:$WhatIf",
+                "Write-Output \"Spooler restarted at $(Get-Date -Format o) on $env:COMPUTERNAME by the scheduled maintenance task\"",
+            ],
+        ),
+    };
+    let lines: Vec<String> = source.into_iter().map(String::from).collect();
     PageTemplate {
-        shell: if reviewing { shell("scripts") } else { developer() },
+        shell: if reviewing {
+            shell("scripts")
+        } else {
+            developer()
+        },
         id: Uuid::from_u128(11),
-        name: "Restart-PrintSpooler.ps1".into(),
+        name: name.into(),
         when: "22 Dec 2026, 21:15 UTC".into(),
         who: if reviewing {
             "Sam Riley (sam.riley@example.gov.au)"
@@ -84,41 +136,17 @@ fn script(state: Status, headline: &'static str, advice: &'static str) -> PageTe
         }
         .into(),
         sha256: DIGEST.into(),
-        size: 412,
+        size: lines.iter().map(|l| l.len() + 1).sum(),
         status: state,
         headline,
         advice,
         can_download: state.tone == "ok",
-        can_decide: state.tone == "warn",
+        can_decide: reviewing,
         cannot_decide: false,
-        reasons: if state.tone == "ok" {
-            vec![]
-        } else {
-            vec![
-                Reason {
-                    level: "Needs review",
-                    tone: "warn",
-                    detail: "Runs Restart-Service, which isn't on the list of commands known to be harmless".into(),
-                    line: Some(3),
-                },
-                Reason {
-                    level: "Note",
-                    tone: "",
-                    detail: "The sandbox run did not finish, so behaviour is only partly known".into(),
-                    line: None,
-                },
-            ]
-        },
+        reasons,
         checked: !state.busy,
         engine: "ClamAV 1.4.6".into(),
-        lines: [
-            "# Restarts the print spooler on this computer.",
-            "param([switch]$WhatIf)",
-            "Restart-Service -Name Spooler -WhatIf:$WhatIf",
-            "Write-Output \"Spooler restarted at $(Get-Date -Format o) on $env:COMPUTERNAME by the scheduled maintenance task\"",
-        ]
-        .map(String::from)
-        .into(),
+        lines,
     }
 }
 fn pages() -> Vec<(&'static str, String)> {

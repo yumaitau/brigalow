@@ -28,6 +28,7 @@ Verification uses independent tools where possible (OpenSSL), so we aren't only 
 - **AT-ID-02 Workload OIDC.** With a local JWKS server, a correctly signed CI token matching a submitter rule is accepted. Rejected: unknown issuer, bad signature, `alg: none`, wrong audience, expired, claim mismatch on repo, ref or environment.
 - **AT-ID-03 Replay.** Reusing a request ID returns 409. A token past expiry is rejected even if previously accepted.
 - **AT-ID-04 Command-line sign-in.** Off unless configured. A token from an approved client gives the same actor as that person's browser sign-in, and a normal CSRF-protected session of at most one hour. Rejected: bad signature, wrong issuer or audience, unapproved client, missing scope (including ID and app-only tokens), no matching group, missing stable ID, expired, future-dated. Startup fails if the routes could give one person two identities.
+- **AT-ID-05 Names and sign-in address.** Two people with one name stay two actors, and both show their login. Hostile names are cleaned and escaped, a changed name replaces the old one, and names don't cross organisations. The site root offers sign-in or takes a signed-in person to their organisation, and names no organisation when there are several. Run: `crates/brigalow-server/tests/support/people.rs`.
 
 ## Keys and certificates
 

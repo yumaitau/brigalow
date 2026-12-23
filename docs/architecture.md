@@ -82,6 +82,8 @@ Most keys have one certificate that a custodian imports. Azure Artifact Signing 
 ## Identity and tenancy
 
 - Humans: OIDC authorisation code + PKCE with any standards-compliant IdP. Group claims can map to roles.
+- Names: at each sign-in Brigalow stores the name and login the identity provider sent, in `brigalow.people`, and shows them beside uploads, requests and decisions. They are display only. Roles, approval exclusions and audit entries use the actor, which is the issuer and subject. The name stays after someone leaves, so old records remain readable; an operator can delete the row.
+- The site root offers sign-in when one organisation is configured. With several, it names none of them.
 - Humans on the command line (off by default): an access token that an approved client, such as the Azure CLI, obtained for Brigalow is exchanged for an ordinary session with the same roles. Both routes must identify people by the same stable claim.
 - Workloads: OIDC ID tokens from CI (GitHub Actions first). Trust is configured per org as `{issuer, audience}` plus claim rules per submitter.
 - API tokens: for systems without OIDC. Hashed at rest, scoped to one project and one policy, mandatory expiry.

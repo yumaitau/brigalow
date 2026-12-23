@@ -10,6 +10,8 @@ A small single-instance deployment for testing Brigalow, including the script po
 | Script sandbox | One Container Instance per upload, in a subnet with all outbound traffic denied and no managed identity |
 | Images | Container Registry |
 
+To set it up, follow the [step-by-step guide](../../docs/guides/azure-setup.md).
+
 ## Choosing a signer
 
 | | Key Vault HSM key (default) | Azure Artifact Signing (optional) |
@@ -40,7 +42,7 @@ A small single-instance deployment for testing Brigalow, including the script po
 
 ## Signing in
 
-People sign in with Microsoft Entra ID in a browser. You can also let them use an Azure CLI they're already signed in to, which helps when a passkey won't work in the browser at hand:
+People open the site's address and choose **Sign in**, which uses Microsoft Entra ID. Brigalow remembers the name and login Entra sends, to show who uploaded or approved what. You can also let them use an Azure CLI they're already signed in to, which helps when a passkey won't work in the browser at hand:
 
 1. In the app registration, set the access token version to 2, add a delegated scope called `cli`, and authorise the Azure CLI (`04b07795-8ddb-461a-bbee-02f9e1bf7b46`) for it.
 2. Add `"cli_scope": "cli"` to the file you pass as `--entra`, then run the `app` stage.

@@ -16,6 +16,7 @@ p = argparse.ArgumentParser()
 for name in ("subscription", "group", "work", "entra"):
     p.add_argument("--" + name, required=True)
 p.add_argument("--allow", action="append", default=[], help="CIDR allowed to reach the portal; repeatable")
+p.add_argument("--organisation", help="name shown on every page; needed once, for the database stage")
 p.add_argument("--policies", default="scripts-auto,scripts-review", help="automatic and review policy names")
 p.add_argument("--tsa", help="folder with url, signer.pem and root.pem for an HTTPS RFC 3161 service")
 p.add_argument("--artifact-signing", help="JSON: url, root (PEM file) and profiles [{id, purpose, account, profile}]")
@@ -98,14 +99,15 @@ elif a.stage == "migrate":
     job("db-migrate", digest("brigalow"), ["brigalow-admin", "migrate"],
         [{"name": "BRIGALOW_DB_HOST", "value": out["databaseHost"]}, {"name": "BRIGALOW_DB_USER", "value": "brigalow_owner"}, {"name": "BRIGALOW_BACKEND", "value": "disabled"}])
 elif a.stage == "database":
+    assert a.organisation, "--organisation is required"
     db = [{"name": "BRIGALOW_DB_HOST", "value": out["databaseHost"]}, {"name": "BRIGALOW_DB_USER", "value": "brigalow_owner"}, {"name": "BRIGALOW_BACKEND", "value": "disabled"}]
     psql = lambda sql: ["sh", "-c", f'psql "host=$BRIGALOW_DB_HOST user=$BRIGALOW_DB_USER dbname=brigalow sslmode=require" -v ON_ERROR_STOP=1 -v app="$APP_PASSWORD" <<\'SQL\'\n{sql}\nSQL']
     image, postgres = digest("brigalow"), out["registryServer"] + "/postgres:16-alpine"
     # Azure's PostgreSQL 16 administrator already bypasses row security. Confirm it; never assume.
     job("db-owner", postgres, psql("SELECT 1/(rolbypassrls AND rolcreaterole)::int FROM pg_roles WHERE rolname=current_user;"), db)
-    job("db-migrate", image, ["sh", "-ec", "brigalow-admin migrate; brigalow-admin org-create --org $ORG --name 'Yuma IT'; "
+    job("db-migrate", image, ["sh", "-ec", "brigalow-admin migrate; brigalow-admin org-create --org $ORG --name \"$ORG_NAME\"; "
                               "brigalow-admin project-create --org $ORG --project $PROJECT --name 'Internal scripts'"],
-        db + [{"name": "ORG", "value": state["org"]}, {"name": "PROJECT", "value": state["project"]}])
+        db + [{"name": "ORG", "value": state["org"]}, {"name": "ORG_NAME", "value": a.organisation}, {"name": "PROJECT", "value": state["project"]}])
     job("db-runtime", postgres, psql("SELECT 'CREATE ROLE brigalow_runtime LOGIN NOCREATEDB NOCREATEROLE' WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='brigalow_runtime')\\gexec\n"
                                      "ALTER ROLE brigalow_runtime PASSWORD :'app';\nGRANT brigalow_app TO brigalow_runtime;"), db)
 else:
