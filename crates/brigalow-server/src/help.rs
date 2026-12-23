@@ -23,10 +23,14 @@ pub(crate) struct Topic {
 impl Topic {
     /// Nobody needs a guide to something that's turned off.
     fn shown(&self, shell: &Shell) -> bool {
-        self.slug != "macros" || shell.macros
+        match self.slug {
+            "macros" => shell.takes.macros,
+            "programs" => shell.takes.programs,
+            _ => true,
+        }
     }
 }
-pub(crate) const TOPICS: [Topic; 12] = [
+pub(crate) const TOPICS: [Topic; 13] = [
     Topic {
         slug: "start",
         title: "How Brigalow works",
@@ -56,6 +60,12 @@ pub(crate) const TOPICS: [Topic; 12] = [
         title: "Sign Office macros",
         summary:
             "Upload a Word, Excel or PowerPoint file, review its macros and use the signed copy.",
+        needs: Action::Read,
+    },
+    Topic {
+        slug: "programs",
+        title: "Sign programs and installers",
+        summary: "Upload an .exe, .dll or .msi file, review it and use the signed copy.",
         needs: Action::Read,
     },
     Topic {

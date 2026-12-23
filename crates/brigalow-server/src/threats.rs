@@ -586,10 +586,14 @@ pub(crate) async fn explain(
 }
 /// What a file is and mentions. Slow for a very large script, so never call it on an async thread.
 fn read_file(name: &str, content: &[u8]) -> (Vec<Observable>, bool) {
-    let mut text = brigalow_crypto::artifact::source(name, content).unwrap_or_default();
-    if brigalow_core::intake::is_macro(name) {
-        text = brigalow_core::macros::spoken(&text);
-    }
+    use brigalow_core::intake::Kind as File;
+    let text = brigalow_crypto::artifact::source(name, content).unwrap_or_default();
+    // Elsewhere, names such as setup.exe look like websites.
+    let text = match brigalow_core::intake::kind(name) {
+        File::Script => text,
+        File::Macros => brigalow_core::macros::spoken(&text),
+        File::Program => brigalow_core::programs::links(&text),
+    };
     let (mut all, too_many) = intel::observables(&text);
     let file = [
         (Kind::Sha256, format!("{:x}", sha2::Sha256::digest(content))),
@@ -796,6 +800,8 @@ pub(crate) fn indicators(intake: &Intake, reading: &Reading) -> Option<Indicator
         seen.dedup();
         seen.join(", ")
     };
+    use brigalow_core::intake::Kind as File;
+    let kind = brigalow_core::intake::kind(&intake.name);
     let run = &report.detonation;
     let mut tried: Vec<_> = run
         .events
@@ -824,8 +830,11 @@ pub(crate) fn indicators(intake: &Intake, reading: &Reading) -> Option<Indicator
             (n, _) if any_lists => format!("{n} compared. None are on a threat list"),
             (n, _) => format!("{n} found, but not compared with a threat list"),
         },
-        sandbox: if brigalow_core::intake::is_macro(&intake.name) {
+        sandbox: if kind == File::Macros {
             "Not run. Brigalow can\u{2019}t run macros, so reading them is the main check".into()
+        } else if kind == File::Program {
+            "Not run. Brigalow can\u{2019}t run Windows programs, so try it on a spare computer"
+                .into()
         } else if !tried.is_empty() {
             let more = tried.len().saturating_sub(10);
             tried.truncate(10);

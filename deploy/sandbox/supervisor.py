@@ -24,10 +24,12 @@ IDLE_SECONDS = 900
 SAMPLE_UID = 20001
 TOKEN = os.environ.pop("SANDBOX_TOKEN", "")
 HOME = "/home/sample"
-# Office files with macros. Linux has no Office to open them, so they're only scanned for malware here:
-# Brigalow reads the macros itself and a person always decides.
+# Office files with macros, and Windows programs. Linux can't open or run them, so they're only scanned for
+# malware here: Brigalow reads what it can itself, and a person always decides.
 MACROS = (".docm", ".dotm", ".xlsm", ".xltm", ".xlam", ".pptm", ".potm", ".ppam")
-MAX_BYTES = 20 * 1_048_576  # Brigalow enforces the same limit.
+PROGRAMS = (".exe", ".dll", ".msi")
+MAX_BYTES = 20 * 1_048_576  # Brigalow enforces the same limits.
+MAX_PROGRAM_BYTES = 50 * 1_048_576
 # Files PowerShell and .NET create for themselves on every start.
 NOISE = re.compile(
     r"^(/dev/|/proc/|/home/sample/\.(cache|local|config|dotnet)(/|$)|/tmp/(\.dotnet|clr-debug-pipe|dotnet-diagnostic|CoreFxPipe|"
@@ -145,7 +147,8 @@ def scan(request):
         raise ValueError("version")
     content = base64.b64decode(request["content"], validate=True)
     suffix = os.path.splitext(request["name"])[1].lower()
-    if suffix not in (".ps1", ".psm1", ".psd1", *MACROS) or not 0 < len(content) <= MAX_BYTES:
+    most = MAX_PROGRAM_BYTES if suffix in PROGRAMS else MAX_BYTES
+    if suffix not in (".ps1", ".psm1", ".psd1", *MACROS, *PROGRAMS) or not 0 < len(content) <= most:
         raise ValueError("input")
     os.makedirs("/evidence", mode=0o700, exist_ok=True)
     path = "/evidence/sample" + suffix
@@ -153,7 +156,7 @@ def scan(request):
         f.write(content)
     report = {"version": 1, "nonce": request["nonce"], "sha256": hashlib.sha256(content).hexdigest(),
               "antivirus": antivirus(path)}
-    if suffix in MACROS:
+    if suffix in MACROS + PROGRAMS:
         report["findings"] = []
         report["detonation"] = {"completed": False, "timed_out": False, "exit_code": None, "events": [], "not_exercised": []}
         return report
@@ -189,7 +192,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path != "/scan" or not hmac.compare_digest(given.encode(), f"Bearer {TOKEN}".encode()):
             return self.reply(404, {})
         size = int(self.headers.get("content-length", "0"))
-        if not 0 < size <= MAX_BYTES * 4 // 3 + 4096:
+        if not 0 < size <= MAX_PROGRAM_BYTES * 4 // 3 + 4096:
             return self.reply(413, {})
         reusable = os.environ.get("SANDBOX_REUSABLE") == "1"
         if not Handler.used.acquire(blocking=reusable):

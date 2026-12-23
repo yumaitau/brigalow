@@ -55,16 +55,47 @@ impl Tenant {
             &intake.principal.actor,
             "script.uploaded",
             &intake.id.to_string(),
-            serde_json::json!({"name":intake.name,"sha256":intake.sha256,"size":intake.size,"reference":intake.reference}),
+            serde_json::json!({"name":intake.name,"sha256":intake.sha256,"size":intake.size,"reference":intake.reference,"origin":intake.origin}),
         )
         .await?;
         tx.commit().await?;
         Ok(())
     }
     pub async fn intake(&self, id: Uuid) -> Result<Option<(Listed, Vec<u8>)>, Error> {
+        self.one(id, true).await
+    }
+    /// An upload without its contents, which can be 50 MB.
+    pub async fn intake_only(&self, id: Uuid) -> Result<Option<Listed>, Error> {
+        Ok(self.one(id, false).await?.map(|(listed, _)| listed))
+    }
+    /// Keeps what was read in a program, so that showing it doesn't mean reading the file again.
+    pub async fn save_reading(&self, id: Uuid, reading: &serde_json::Value) -> Result<(), Error> {
+        let mut tx = self.begin().await?;
+        sqlx::query("INSERT INTO brigalow.script_readings (org_id,intake_id,reading) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING")
+            .bind(self.org_id)
+            .bind(id)
+            .bind(reading)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    pub async fn reading(&self, id: Uuid) -> Result<Option<serde_json::Value>, Error> {
+        let mut tx = self.begin().await?;
+        let row = sqlx::query_scalar(
+            "SELECT reading FROM brigalow.script_readings WHERE org_id=$1 AND intake_id=$2",
+        )
+        .bind(self.org_id)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(row)
+    }
+    async fn one(&self, id: Uuid, whole: bool) -> Result<Option<(Listed, Vec<u8>)>, Error> {
         let mut tx = self.begin().await?;
         let row: Option<Stored> = sqlx::query_as(concat!(
-            "SELECT i.record, i.content, floor(extract(epoch FROM i.created_at))::bigint,
+            "SELECT i.record, CASE WHEN $3 THEN i.content ELSE ''::bytea END, floor(extract(epoch FROM i.created_at))::bigint,
                     floor(extract(epoch FROM i.checked_at))::bigint, ",
             progress!(),
             " FROM brigalow.script_intakes i LEFT JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
@@ -72,6 +103,7 @@ impl Tenant {
         ))
         .bind(self.org_id)
         .bind(id)
+        .bind(whole)
         .fetch_optional(&mut *tx)
         .await?;
         tx.commit().await?;

@@ -3490,3 +3490,5 @@ mod managed;
 mod operate;
 #[path = "support/people.rs"]
 mod people;
+#[path = "support/programs.rs"]
+mod programs;

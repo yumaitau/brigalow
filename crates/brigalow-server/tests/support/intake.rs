@@ -47,6 +47,15 @@ pub(crate) async fn upload(
 ) -> (StatusCode, HeaderMap, String) {
     upload_as(f, who, &who.1, "https://brigalow.test", files).await
 }
+/// An upload that says where its files came from.
+pub(crate) async fn upload_from(
+    f: &Fixture,
+    who: &(String, String),
+    from: &str,
+    files: &[(&str, &[u8])],
+) -> (StatusCode, HeaderMap, String) {
+    send(f, who, &who.1, "https://brigalow.test", Some(from), files).await
+}
 async fn upload_as(
     f: &Fixture,
     who: &(String, String),
@@ -54,11 +63,23 @@ async fn upload_as(
     origin: &str,
     files: &[(&str, &[u8])],
 ) -> (StatusCode, HeaderMap, String) {
+    send(f, who, csrf, origin, None, files).await
+}
+async fn send(
+    f: &Fixture,
+    who: &(String, String),
+    csrf: &str,
+    origin: &str,
+    from: Option<&str>,
+    files: &[(&str, &[u8])],
+) -> (StatusCode, HeaderMap, String) {
     let mut body = vec![];
-    for (name, value) in [
+    let from = from.map(|v| ("origin", v.to_string()));
+    let fields = [
         ("csrf", csrf.to_string()),
         ("project", f.objects[0][0].to_string()),
-    ] {
+    ];
+    for (name, value) in fields.into_iter().chain(from) {
         body.extend(
             format!("--B\r\ncontent-disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n")
                 .bytes(),
@@ -262,6 +283,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
             auto_policy: "scripts-auto".into(),
             review_policy: "scripts-review".into(),
             macros: true,
+            programs: true,
         }],
         scanner,
     )
@@ -658,6 +680,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
         assert!(entries.iter().any(|e| e.action == action), "{action}");
     }
     macros::office_files_need_a_person(&mut f, &service, &author, &reviewer).await;
+    programs::programs_need_a_person(&mut f, &service, &author, &reviewer).await;
     alerts::a_feed_changes_what_can_be_signed(&mut f, service, &author, &reviewer, &admin).await;
 
     // Disabling the key stops further downloads.

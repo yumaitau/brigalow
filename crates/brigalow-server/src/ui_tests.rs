@@ -4,7 +4,8 @@ use crate::{
     approvals::{Entry, Pending, QueueTemplate, RequestTemplate, Settled},
     help,
     intake::{
-        choices, filter, view, ListTemplate, ListedSince, PageTemplate, Reading, Row, Show, Summary,
+        choices, filter, view, ListTemplate, ListedSince, PageTemplate, Reading, Row, Show,
+        Summary, Takes,
     },
     log::{self, Group, LogTemplate},
     mail::{EmailTemplate, Item, MailTemplate, Section, Sender},
@@ -38,6 +39,14 @@ use uuid::Uuid;
 
 const CSS: &str = include_str!("../static/app.css");
 const ENTRA: &str = "Microsoft Entra ID";
+const MACROS: Takes = Takes {
+    macros: true,
+    programs: false,
+};
+const EVERYTHING: Takes = Takes {
+    macros: true,
+    programs: true,
+};
 const DIGEST: &str = "95193a6ecf24230e2cd96955f15a381c8a5b08e7a493b8480bfbec46da1bebd0";
 const NOW: i64 = 1_798_000_500;
 const REASON: &str = "This removes the profiles of service accounts too.\nSkip accounts that start with svc-, and list what it will remove before it removes anything.";
@@ -52,7 +61,7 @@ fn shell(at: &'static str) -> Shell {
         role: "Submitter, Approver".into(),
         lab: false,
         scripts: true,
-        macros: true,
+        takes: EVERYTHING,
         can_upload: true,
         to_review: 1,
         can_manage_users: false,
@@ -610,6 +619,7 @@ fn sample(kind: Sample) -> (Listed, String) {
             }),
             failure: (kind == Failed).then(|| "sandbox_start_timeout".into()),
             reference: (kind == Waiting).then(|| "CHG0031337".into()),
+            origin: None,
             compared: checked.then(|| compared(kind == Blocked)),
         },
         created_at: at,
@@ -710,6 +720,86 @@ fn macros(kind: Sample, viewer: &str) -> PageTemplate {
         &people(viewer),
     )
 }
+/// The same upload as `kind`, but a program or installer.
+fn program(name: &str, kind: Sample, viewer: &str) -> PageTemplate {
+    use brigalow_crypto::program::{
+        self,
+        sample::{Installer, Program},
+    };
+    let file = if name.ends_with(".exe") {
+        Program {
+            text: "https://labels.example.gov.au/api",
+            administrator: true,
+            ..Default::default()
+        }
+        .build()
+    } else if kind == Sample::Blocked {
+        Installer {
+            maker: "Unknown",
+            actions: vec![(
+                "SetUpPrinter",
+                0x0c00 | 34,
+                "SystemFolder",
+                "powershell.exe -w hidden -enc SQBFAFgA",
+            )],
+            files: vec![("helper.exe", 90_112)],
+            ..Default::default()
+        }
+        .build()
+    } else {
+        Installer {
+            maker: "Department of Examples",
+            actions: vec![
+                (
+                    "RegisterAgent",
+                    0x0c00 | 34,
+                    "INSTALLFOLDER",
+                    "ExampleAgent.exe --register",
+                ),
+                ("CheckSpace", 6, "SpaceScript", ""),
+            ],
+            binaries: vec![("SpaceScript", "Set files = CreateObject(\"Scripting.FileSystemObject\")\r\nIf files.GetDrive(\"C\").FreeSpace < 500000000 Then\r\n    MsgBox \"This needs 500 MB of space.\"\r\nEnd If\r\n")],
+            services: vec!["ExampleAgent"],
+            registry: vec![(2, "Software\\Department of Examples\\Tools", "InstallPath", "[INSTALLFOLDER]")],
+            files: vec![
+                ("ExampleAgent.exe", 1_204_224),
+                ("ExampleTools.exe", 2_867_200),
+                ("Read me.txt", 2_104),
+            ],
+            cabinet: "#tools.cab",
+        }
+        .build()
+    };
+    let (mut listed, _) = sample(kind);
+    listed.intake.name = name.into();
+    listed.intake.size = file.len();
+    listed.intake.origin = Some("Built by the Tools team from version 2.1 in our own source control: https://builds.example.gov.au/tools/482".into());
+    let mut listing = program::inspect(name, &file).unwrap();
+    let found = std::mem::take(&mut listing.findings);
+    if let Some(report) = listed.intake.report.as_mut() {
+        report.detonation.completed = false;
+        let verdict = report.verdict(Uuid::nil(), name, DIGEST);
+        listed.intake.verdict = Some(verdict.unwrap().with(found));
+        listed.intake.compared = Some(compared(false));
+    } else {
+        listing = Default::default();
+    }
+    let shell = if viewer == "sam" {
+        developer("scripts")
+    } else {
+        shell("scripts")
+    };
+    let reading = Reading::program(listing);
+    view(
+        shell,
+        &person(viewer),
+        NOW,
+        &listed,
+        &reading,
+        1,
+        &people(viewer),
+    )
+}
 fn compared(found: bool) -> Compared {
     let mentions = |value: &str| Mentioned {
         value: value.into(),
@@ -769,8 +859,8 @@ fn list(viewer: &str, show: Show, rows: Vec<Row>) -> ListTemplate {
         show: filters.iter().find(|f| f.current).unwrap().name,
         filters,
         search: String::new(),
-        macros: false,
-        accept: choices(false, None).1,
+        takes: Takes::default(),
+        accept: choices(Takes::default(), None).1,
         only: None,
         busy,
         rows,
@@ -1058,7 +1148,7 @@ fn pages() -> Vec<(&'static str, String)> {
                     false,
                     Some("you".into()),
                     &provider(),
-                    true,
+                    EVERYTHING,
                 )
                 .render(),
             ),
@@ -1067,7 +1157,7 @@ fn pages() -> Vec<(&'static str, String)> {
             "user-blocked",
             render({
                 let user = user("Lee Park", &[Role::Submitter], &[], true);
-                let mut page = users::view(administrator("users"), &user, false, Some("you".into()), &provider(), false);
+                let mut page = users::view(administrator("users"), &user, false, Some("you".into()), &provider(), Takes::default());
                 page.done = users::done("block", "Lee Park");
                 page
             }
@@ -1097,6 +1187,30 @@ fn pages() -> Vec<(&'static str, String)> {
         ),
         ("macro-own", render(macros(Sample::Waiting, "sam").render())),
         (
+            "installer-review",
+            render(program("Example-Tools-Setup.msi", Sample::Waiting, "alex").render()),
+        ),
+        (
+            "installer-own",
+            render(program("Example-Tools-Setup.msi", Sample::Waiting, "sam").render()),
+        ),
+        (
+            "installer-checking",
+            render(program("Example-Tools-Setup.msi", Sample::Checking, "sam").render()),
+        ),
+        (
+            "installer-signed",
+            render(program("Example-Tools-Setup.msi", Sample::Approved, "sam").render()),
+        ),
+        (
+            "installer-blocked",
+            render(program("Printer-Helper.msi", Sample::Blocked, "sam").render()),
+        ),
+        (
+            "program-review",
+            render(program("Asset-Label-Printer.exe", Sample::Waiting, "alex").render()),
+        ),
+        (
             "macro-signed",
             render(macros(Sample::Approved, "sam").render()),
         ),
@@ -1109,11 +1223,22 @@ fn pages() -> Vec<(&'static str, String)> {
             render(macros(Sample::Rejected, "sam").render()),
         ),
         (
+            "scripts-with-everything",
+            render(
+                ListTemplate {
+                    takes: EVERYTHING,
+                    accept: choices(EVERYTHING, None).1,
+                    ..list("sam", Show::All, rows("sam"))
+                }
+                .render(),
+            ),
+        ),
+        (
             "scripts-with-macros",
             render(
                 ListTemplate {
-                    macros: true,
-                    accept: choices(true, None).1,
+                    takes: MACROS,
+                    accept: choices(MACROS, None).1,
                     ..list("sam", Show::All, rows("sam"))
                 }
                 .render(),
@@ -1123,7 +1248,7 @@ fn pages() -> Vec<(&'static str, String)> {
             "scripts-limited",
             render(
                 ListTemplate {
-                    accept: choices(true, Some(&["psm1".into(), "psd1".into()])).1,
+                    accept: choices(EVERYTHING, Some(&["psm1".into(), "psd1".into()])).1,
                     only: Some(vec!["psm1".into(), "psd1".into()]),
                     ..list("sam", Show::All, rows("sam"))
                 }
@@ -1139,7 +1264,7 @@ fn pages() -> Vec<(&'static str, String)> {
                     true,
                     None,
                     &provider(),
-                    true,
+                    EVERYTHING,
                 )
                 .render(),
             ),
@@ -1525,6 +1650,21 @@ fn guides_name_only_buttons_links_and_messages_that_exist() {
     }
     assert!(fixes.contains("This file matches known malware, or is on a threat list"));
     assert!(fixes.contains("Mentions an address which is on a threat list"));
+    let rules = include_str!("../../brigalow-core/src/programs.rs");
+    let fixes = guide("programs");
+    for message in [
+        "Starts PowerShell with a hidden command",
+        "Downloads code and runs it",
+        "which is often misused to load malware",
+        "Changes Microsoft Defender settings",
+        "Makes Windows start a different program in place of another",
+        "Refers to password-stealing tools",
+    ] {
+        assert!(
+            rules.contains(message) && fixes.contains(message),
+            "{message}"
+        );
+    }
 }
 #[test]
 fn macros_are_shown_for_what_they_are() {
@@ -1589,11 +1729,73 @@ fn macros_are_shown_for_what_they_are() {
     // Nothing about macros where they're turned off.
     assert!(!page("scripts").contains(".xlsm") && page("scripts-with-macros").contains(".xlsm"));
     let off = Shell {
-        macros: false,
+        takes: Takes::default(),
         ..developer("help")
     };
     let index = help::index(off, &person("sam")).render().unwrap();
-    assert!(!index.contains("Office macros"));
+    assert!(!index.contains("Office macros") && !index.contains("programs and installers"));
+}
+#[test]
+fn programs_are_shown_for_what_they_are() {
+    let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+    let review = page("installer-review");
+    for text in [
+        "This installer needs your decision",
+        "Check where it came from",
+        "About this installer",
+        "Built by the Tools team",
+        "<dt>Product</dt><dd>Sample Tools</dd>",
+        "Installs a Windows service, which runs in the background: ExampleAgent",
+        "as the computer\u{2019}s own account",
+        ">What it runs, line 1</a>",
+        "Script CheckSpace",
+        "FreeSpace &#60; 500000000",
+        ">download it to test</a>",
+        "Approve this installer",
+        "Brigalow can\u{2019}t run Windows programs",
+        "/help/programs#review",
+    ] {
+        assert!(review.contains(text), "{text}");
+    }
+    // A program with nothing to list has no empty box where its code would be.
+    let program = page("program-review");
+    assert!(program.contains("This program needs your decision"));
+    assert!(program.contains("Asks for administrator rights"));
+    assert!(program.contains("https://labels.example.gov.au/api"));
+    let blocked = page("installer-blocked");
+    assert!(blocked.contains("Starts PowerShell with a hidden command"));
+    assert!(blocked.contains(">What it runs, line 1</a>"));
+    for name in [
+        "installer-review",
+        "installer-own",
+        "installer-checking",
+        "installer-signed",
+        "installer-blocked",
+        "program-review",
+    ] {
+        let html = page(name);
+        let text = html.split("<main").nth(1).unwrap().to_lowercase();
+        for wrong in [
+            "this script",
+            "signed script",
+            "the script",
+            "whole script",
+            "sandbox run",
+            "macros",
+            "of code",
+        ] {
+            assert!(!text.contains(wrong), "{name}: {wrong}");
+        }
+    }
+    let upload = page("scripts-with-everything");
+    assert!(upload.contains(".msi") && upload.contains("Where did it come from?"));
+    for other in ["scripts", "scripts-with-macros"] {
+        let html = page(other);
+        assert!(
+            !html.contains(".msi") && !html.contains("Where did it come from?"),
+            "{other}"
+        );
+    }
 }
 #[test]
 fn every_guide_has_something_in_it() {
@@ -1618,6 +1820,7 @@ fn help_puts_your_own_guides_first() {
             "sign-script",
             "not-signed",
             "macros",
+            "programs",
             "email",
             "run-signed",
             "statuses"
@@ -1639,7 +1842,7 @@ fn help_puts_your_own_guides_first() {
         false,
         None,
         &other,
-        false,
+        Takes::default(),
     );
     let html = page.render().unwrap();
     assert!(

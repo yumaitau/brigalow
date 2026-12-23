@@ -96,8 +96,8 @@ pub(crate) struct Shell {
     pub role: String,
     pub lab: bool,
     pub scripts: bool,
-    /// Whether Office files with macros can be uploaded.
-    pub macros: bool,
+    /// What can be uploaded, besides scripts.
+    pub takes: crate::intake::Takes,
     pub can_upload: bool,
     /// Requests this person can decide right now.
     pub to_review: usize,
@@ -164,7 +164,7 @@ impl Shell {
             role: role_label(&session.principal.roles),
             lab: state.mode == crate::config::Mode::Lab,
             scripts,
-            macros: crate::intake::takes_macros(state, org),
+            takes: crate::intake::takes(state, org),
             can_upload: scripts && session.principal.allows(Action::Submit),
             to_review: if session.principal.allows(Action::Approve) {
                 crate::approvals::waiting(state, &session.principal)

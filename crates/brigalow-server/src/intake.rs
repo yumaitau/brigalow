@@ -17,13 +17,13 @@ use axum::{
     Json, Router,
 };
 use brigalow_core::{
-    intake::{self, Intake, Route, Verdict, MAX_SCRIPT_BYTES},
+    intake::{self, Intake, Kind, Route, Verdict, MAX_PROGRAM_BYTES},
     keys::{DigestAlgorithm, KeyState},
     policy::{Format, Policy, RequestState, Submission},
     rbac::{Action, Principal, Role, Scope},
     Purpose,
 };
-use brigalow_crypto::{artifact, office};
+use brigalow_crypto::{artifact, office, program};
 use brigalow_store::intake::{display_state, Listed};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -53,7 +53,27 @@ pub struct Binding {
     /// Whether Office files with macros can be uploaded here. They always use the review policy.
     #[serde(default)]
     pub macros: bool,
+    /// Whether programs and installers can be uploaded here. They always use the review policy too.
+    #[serde(default)]
+    pub programs: bool,
 }
+/// What can be uploaded, besides scripts.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Takes {
+    pub macros: bool,
+    pub programs: bool,
+}
+impl Takes {
+    pub(crate) fn kind(self, kind: Kind) -> bool {
+        match kind {
+            Kind::Script => true,
+            Kind::Macros => self.macros,
+            Kind::Program => self.programs,
+        }
+    }
+}
+/// How many files are checked at once.
+const SLOTS: u32 = 3;
 #[derive(Clone)]
 pub struct Service {
     pub bindings: Arc<Vec<Binding>>,
@@ -78,7 +98,7 @@ impl Service {
         Ok(Self {
             bindings: Arc::new(bindings),
             scanner: Arc::new(scanner),
-            slots: Arc::new(Semaphore::new(3)),
+            slots: Arc::new(Semaphore::new(SLOTS as usize)),
             uploads: Arc::new(Semaphore::new(2)),
         })
     }
@@ -97,10 +117,14 @@ pub fn enabled(state: &AppState, org: Uuid) -> bool {
         .as_ref()
         .is_some_and(|s| s.bindings.iter().any(|b| b.org == org))
 }
-/// Whether any project here takes Office files with macros.
-pub(crate) fn takes_macros(state: &AppState, org: Uuid) -> bool {
-    let mut bindings = state.intake.iter().flat_map(|s| s.bindings.iter());
-    bindings.any(|b| b.org == org && b.macros)
+/// What any project here takes, besides scripts.
+pub(crate) fn takes(state: &AppState, org: Uuid) -> Takes {
+    let bindings = state.intake.iter().flat_map(|s| s.bindings.iter());
+    let mine = bindings.filter(|b| b.org == org);
+    mine.fold(Takes::default(), |t, b| Takes {
+        macros: t.macros || b.macros,
+        programs: t.programs || b.programs,
+    })
 }
 /// Whether risky scripts go to particular people instead of anyone with the Approver role.
 pub(crate) async fn names_reviewers(state: &AppState, org: Uuid) -> Result<bool> {
@@ -128,7 +152,7 @@ pub fn routes() -> Router<AppState> {
         .route("/orgs/{org}/scripts/{id}/original", get(original_page))
         .route(
             UPLOAD,
-            post(upload_api).layer(DefaultBodyLimit::max(MAX_SCRIPT_BYTES)),
+            post(upload_api).layer(DefaultBodyLimit::max(MAX_PROGRAM_BYTES)),
         )
         .route(STATUS, get(status_api))
         .route(SIGNED, get(download_api))
@@ -143,11 +167,11 @@ pub(crate) fn sees_all(p: &Principal) -> bool {
             )
         })
 }
-async fn visible(state: &AppState, p: &Principal, id: Uuid) -> Result<(Listed, Vec<u8>)> {
-    let (listed, content) = state
+async fn visible(state: &AppState, p: &Principal, id: Uuid) -> Result<Listed> {
+    let listed = state
         .store
         .tenant(p.org_id)
-        .intake(id)
+        .intake_only(id)
         .await?
         .ok_or(WebError(StatusCode::NOT_FOUND))?;
     if !p.permits_scope(listed.intake.project, None)
@@ -155,7 +179,12 @@ async fn visible(state: &AppState, p: &Principal, id: Uuid) -> Result<(Listed, V
     {
         return Err(WebError(StatusCode::NOT_FOUND));
     }
-    Ok((listed, content))
+    Ok(listed)
+}
+/// The file itself. Check that this person can see it first.
+async fn content(state: &AppState, p: &Principal, id: Uuid) -> Result<Vec<u8>> {
+    let found = state.store.tenant(p.org_id).intake(id).await?;
+    Ok(found.ok_or(WebError(StatusCode::NOT_FOUND))?.1)
 }
 /// The page where this person can read a request: the script's own page if it has one.
 pub(crate) async fn page_for(state: &AppState, p: &Principal, id: Uuid) -> String {
@@ -164,11 +193,15 @@ pub(crate) async fn page_for(state: &AppState, p: &Principal, id: Uuid) -> Strin
     format!("/orgs/{}/{page}/{id}", p.org_id)
 }
 /// Why a file with this name can't be uploaded, and what to do about it.
-fn refusal(name: &str, macros: bool) -> Option<String> {
+fn refusal(name: &str, takes: Takes) -> Option<String> {
     let end = name.rsplit_once('.').map_or("", |(_, end)| end);
     let end = end.to_lowercase();
-    if intake::is_macro(name) && !macros {
-        return Some("Signing Office macros isn\u{2019}t turned on for this project. Ask your administrator if you need it.".into());
+    if !takes.kind(intake::kind(name)) {
+        let what = match intake::kind(name) {
+            Kind::Program => "programs and installers",
+            _ => "Office macros",
+        };
+        return Some(format!("Signing {what} isn\u{2019}t turned on for this project. Ask your administrator if you need it."));
     }
     if intake::valid_name(name) {
         return None;
@@ -176,14 +209,34 @@ fn refusal(name: &str, macros: bool) -> Option<String> {
     if intake::file_type(name).is_some() {
         return Some("Rename the file using only letters, numbers, spaces, dots, dashes, underscores and brackets ( ).".into());
     }
-    if !macros {
-        return Some("Only PowerShell files ending in .ps1, .psm1 or .psd1 can be signed.".into());
+    match end.as_str() {
+        "sys" if takes.programs => return Some("Windows drivers need Microsoft\u{2019}s own signature, so Brigalow can\u{2019}t sign them.".into()),
+        "zip" | "7z" | "cab" | "iso" if takes.programs => return Some(format!("Brigalow can\u{2019}t sign a .{end} file. Take out the programs and installers inside it, and upload those.")),
+        "msix" | "appx" | "msixbundle" | "msp" | "ocx" | "cat" if takes.programs => return Some(format!("Brigalow can\u{2019}t sign .{end} files yet. It can sign .exe, .dll and .msi files.")),
+        _ => {}
+    }
+    let only = || {
+        let mut all = vec!["PowerShell files (.ps1, .psm1 or .psd1)"];
+        if takes.macros {
+            all.push("Office files with macros (such as .docm, .xlsm or .pptm)");
+        }
+        if takes.programs {
+            all.push("programs and installers (.exe, .dll or .msi)");
+        }
+        let last = all.pop().unwrap_or_default();
+        match all.is_empty() {
+            true => format!("Only {last} can be signed."),
+            false => format!("Only {} and {last} can be signed.", all.join(", ")),
+        }
+    };
+    if !takes.macros {
+        return Some(only());
     }
     let newer = match end.as_str() {
         "docx" | "dotx" | "xlsx" | "xltx" | "pptx" | "potx" => {
             return Some(format!(
-                "Files ending in .{end} can\u{2019}t have macros, so there\u{2019}s nothing to sign."
-            ))
+            "Files ending in .{end} can\u{2019}t have macros, so there\u{2019}s nothing to sign."
+        ))
         }
         "doc" => "docm",
         "dot" => "dotm",
@@ -193,30 +246,53 @@ fn refusal(name: &str, macros: bool) -> Option<String> {
         "ppt" | "pps" | "ppsm" => "pptm",
         "pot" => "potm",
         "ppa" => "ppam",
-        _ => {
-            return Some("Only PowerShell files (.ps1, .psm1 or .psd1) and Office files with macros (such as .docm, .xlsm or .pptm) can be signed.".into())
-        }
+        _ => return Some(only()),
     };
     Some(format!("Brigalow can\u{2019}t sign macros in .{end} files. In Office, use Save As to save it as .{newer}, then upload that."))
+}
+/// What the uploader says about a file.
+#[derive(Clone, Default)]
+struct Said {
+    reference: Option<String>,
+    origin: Option<String>,
+}
+impl Said {
+    fn new(reference: Option<&str>, origin: Option<&str>) -> Self {
+        Self {
+            reference: reference.and_then(|r| crate::people::clean(r, 100)),
+            origin: origin.and_then(|o| crate::people::clean(o, 500)),
+        }
+    }
 }
 async fn accept(
     state: &AppState,
     p: &Principal,
     project: Uuid,
     name: &str,
-    reference: Option<String>,
+    said: Said,
     content: Vec<u8>,
 ) -> std::result::Result<Uuid, String> {
-    let macros = state
+    let binding = state
         .intake
         .as_ref()
-        .and_then(|s| s.binding(p.org_id, project))
-        .is_some_and(|b| b.macros);
-    if let Some(reason) = refusal(name, macros) {
+        .and_then(|s| s.binding(p.org_id, project));
+    let takes = binding.map_or(Takes::default(), |b| Takes {
+        macros: b.macros,
+        programs: b.programs,
+    });
+    if let Some(reason) = refusal(name, takes) {
         return Err(reason);
     }
-    if content.is_empty() || content.len() > MAX_SCRIPT_BYTES {
-        return Err("Files must have something in them and be 20 MB or smaller.".into());
+    let most = intake::most_bytes(name);
+    if content.is_empty() || content.len() > most {
+        return Err(format!(
+            "Files like this must have something in them and be {} MB or smaller.",
+            most / 1_048_576
+        ));
+    }
+    let program = intake::kind(name) == Kind::Program;
+    if program && said.origin.is_none() {
+        return Err("Say where this came from, then upload it again. Reviewers can\u{2019}t read a program, so they need to know.".into());
     }
     let access = state
         .store
@@ -250,7 +326,9 @@ async fn accept(
         report: None,
         verdict: None,
         failure: None,
-        reference,
+        reference: said.reference,
+        // Only a program needs it, and only its page shows it.
+        origin: said.origin.filter(|_| program),
         compared: None,
     };
     state
@@ -282,10 +360,12 @@ async fn process(
     use brigalow_store::Error;
     let service = state.intake.as_ref().ok_or(Error::Invalid)?.clone();
     let tenant = state.store.tenant(record.principal.org_id);
+    // A program can be 50 MB, and checking one holds a few copies, so it gets every slot to itself.
+    let alone = intake::kind(&record.name) == Kind::Program;
     let _slot = service
         .slots
         .clone()
-        .acquire_owned()
+        .acquire_many_owned(if alone { SLOTS } else { 1 })
         .await
         .map_err(|_| Error::Invalid)?;
     let (_, content) = tenant.intake(record.id).await?.ok_or(Error::NotFound)?;
@@ -297,14 +377,22 @@ async fn process(
     );
     let outcome = tokio::task::spawn_blocking(move || {
         let report = scanner.scan(nonce, &name, &bytes)?;
-        Ok((report, macro_findings(&name, &bytes)?))
+        Ok((report, looked(&name, &bytes)?))
     })
     .await
     .unwrap_or(Err("sandbox_failed"))
-    .and_then(|(report, more)| {
+    .and_then(|(report, (more, reading))| {
         let verdict = report.verdict(nonce, &record.name, &record.sha256)?;
-        Ok((report, verdict.with(more)))
+        Ok((report, verdict.with(more), reading))
     });
+    let outcome = match outcome {
+        Err(reason) => Err(reason),
+        Ok((report, verdict, None)) => Ok((report, verdict)),
+        Ok((report, verdict, Some(reading))) => {
+            tenant.save_reading(record.id, &reading).await?;
+            Ok((report, verdict))
+        }
+    };
     let outcome = match outcome {
         Err(reason) => Err(reason),
         Ok((report, verdict)) => {
@@ -326,18 +414,26 @@ async fn process(
     }
     Ok(())
 }
-/// What stands out in an Office file and its macros. Nothing for a script: the sandbox reads those.
-fn macro_findings(
-    name: &str,
-    content: &[u8],
-) -> std::result::Result<Vec<intake::Finding>, &'static str> {
-    if !intake::is_macro(name) {
-        return Ok(vec![]);
+/// What stands out in an Office file or a program, and what to show of a program later. Nothing for a script:
+/// the sandbox reads those.
+type Looked = (Vec<intake::Finding>, Option<serde_json::Value>);
+fn looked(name: &str, content: &[u8]) -> std::result::Result<Looked, &'static str> {
+    match intake::kind(name) {
+        Kind::Script => Ok((vec![], None)),
+        Kind::Macros => {
+            let listing = office::inspect(name, content).map_err(|_| "macros_unreadable")?;
+            let mut found = brigalow_core::macros::review(&listing.text);
+            found.extend(listing.findings);
+            Ok((found, None))
+        }
+        Kind::Program => {
+            let unreadable = "program_unreadable";
+            let mut listing = program::inspect(name, content).map_err(|_| unreadable)?;
+            let found = std::mem::take(&mut listing.findings);
+            let kept = serde_json::to_value(listing).map_err(|_| unreadable)?;
+            Ok((found, Some(kept)))
+        }
     }
-    let listing = office::inspect(name, content).map_err(|_| "macros_unreadable")?;
-    let mut found = brigalow_core::macros::review(&listing.text);
-    found.extend(listing.findings);
-    Ok(found)
 }
 fn usable(policy: &Policy, project: Uuid, route: Route) -> bool {
     policy.purpose == Purpose::Intake
@@ -355,10 +451,10 @@ async fn submit(
     let binding = service
         .binding(org, record.project)
         .ok_or("intake_not_configured")?;
-    // The verdict already sends every macro to a person. This makes sure of it.
-    let route = match intake::is_macro(&record.name) {
-        true => Route::Review,
-        false => verdict.route,
+    // The verdict already sends every macro and program to a person. This makes sure of it.
+    let route = match intake::kind(&record.name) {
+        Kind::Script => verdict.route,
+        Kind::Macros | Kind::Program => Route::Review,
     };
     let name = match route {
         Route::Sign => &binding.auto_policy,
@@ -422,7 +518,7 @@ async fn submit(
 }
 /// Rebuilds the signed file from stored bytes and the recorded signature, verifying both.
 async fn signed(state: &AppState, p: &Principal, id: Uuid) -> Result<(String, Vec<u8>)> {
-    let (listed, content) = visible(state, p, id).await?;
+    let listed = visible(state, p, id).await?;
     let tenant = state.store.tenant(p.org_id);
     let request = tenant
         .sign_request(id)
@@ -451,6 +547,7 @@ async fn signed(state: &AppState, p: &Principal, id: Uuid) -> Result<(String, Ve
     let output = request
         .output
         .ok_or(WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
+    let content = content(state, p, id).await?;
     let name = listed.intake.name.clone();
     let bytes = tokio::task::spawn_blocking(move || {
         let timestamp = request.timestamp.as_deref();
@@ -654,8 +751,8 @@ pub(crate) struct ListTemplate {
     pub filters: Vec<Filter>,
     pub show: &'static str,
     pub search: String,
-    /// Whether Office files with macros can be uploaded.
-    pub macros: bool,
+    /// What this person can upload, besides scripts.
+    pub takes: Takes,
     /// What the file chooser offers.
     pub accept: String,
     /// File types this person may upload, if an administrator has limited them.
@@ -666,19 +763,25 @@ pub(crate) struct ListTemplate {
     pub busy: bool,
     pub max_files: usize,
 }
-/// Whether to offer Office files, and every file ending to offer.
-pub(crate) fn choices(on: bool, only: Option<&[String]>) -> (bool, String) {
+/// What to offer someone, and every file ending that means.
+pub(crate) fn choices(on: Takes, only: Option<&[String]>) -> (Takes, String) {
     let allowed = |kind: &str| only.is_none_or(|types| types.iter().any(|t| t == kind));
-    let macros = on && allowed(intake::MACROS);
+    let takes = Takes {
+        macros: on.macros && allowed(intake::MACROS),
+        programs: on.programs && allowed(intake::PROGRAMS),
+    };
     let mut endings: Vec<&str> = intake::FILE_TYPES
         .into_iter()
-        .filter(|t| *t != intake::MACROS && allowed(t))
+        .filter(|t| ![intake::MACROS, intake::PROGRAMS].contains(t) && allowed(t))
         .collect();
-    if macros {
+    if takes.macros {
         endings.extend(intake::MACRO_ENDINGS);
     }
+    if takes.programs {
+        endings.extend(intake::PROGRAM_ENDINGS);
+    }
     let endings: Vec<_> = endings.into_iter().map(|e| format!(".{e}")).collect();
-    (macros, endings.join(","))
+    (takes, endings.join(","))
 }
 async fn render_list(
     state: &AppState,
@@ -715,7 +818,7 @@ async fn render_list(
     let busy = rows.iter().any(|r| r.status.busy);
     let (rows, filters) = filter(rows, show);
     let only = tenant.access(&p.actor).await?.file_types;
-    let (macros, accept) = choices(takes_macros(state, org), only.as_deref());
+    let (takes, accept) = choices(takes(state, org), only.as_deref());
     Ok(Html(
         ListTemplate {
             shell: web::Shell::load(state, org, session, "scripts").await?,
@@ -725,7 +828,7 @@ async fn render_list(
             show: filters.iter().find(|f| f.current).map_or("all", |f| f.name),
             filters,
             search: search.into(),
-            macros,
+            takes,
             accept,
             only,
             busy,
@@ -768,7 +871,7 @@ async fn upload_form(
         .await
         .map_err(|_| WebError(StatusCode::SERVICE_UNAVAILABLE))?;
     let (mut csrf, mut project, mut files, mut too_many) = (None, None, vec![], false);
-    let mut reference = None;
+    let (mut reference, mut origin) = (None, None);
     while let Some(field) = form.next_field().await.map_err(bad)? {
         match field.name() {
             Some("csrf") => csrf = Some(field.text().await.map_err(bad)?),
@@ -776,8 +879,9 @@ async fn upload_form(
                 project = field.text().await.map_err(bad)?.parse::<Uuid>().ok();
             }
             Some("reference") => {
-                reference = crate::people::clean(&field.text().await.map_err(bad)?, 100);
+                reference = Some(field.text().await.map_err(bad)?);
             }
+            Some("origin") => origin = Some(field.text().await.map_err(bad)?),
             Some("file") => {
                 // The token precedes the files, so nothing is buffered for a forged request.
                 web::csrf(&session, csrf.as_deref())?;
@@ -809,6 +913,7 @@ async fn upload_form(
     } else if files.is_empty() {
         errors.push(("No file chosen".into(), "Choose at least one file.".into()));
     }
+    let said = Said::new(reference.as_deref(), origin.as_deref());
     let (count, mut last, mut accepted) = (files.len(), None, 0);
     for (name, content) in files {
         match accept(
@@ -816,7 +921,7 @@ async fn upload_form(
             &session.principal,
             project,
             &name,
-            reference.clone(),
+            said.clone(),
             content,
         )
         .await
@@ -864,11 +969,16 @@ pub(crate) struct PageTemplate {
     /// A threat list has named this script since it was signed.
     pub listed_since: Option<ListedSince>,
     pub indicators: Option<crate::threats::Indicators>,
-    /// "script", or "file" for an Office file with macros.
+    pub kind: Kind,
+    /// "script", "installer" and so on, or "file" for an Office file with macros.
     pub noun: &'static str,
     /// What someone deciding on it is asked about.
     pub what: &'static str,
-    /// The macros in an Office file. Empty for a script.
+    /// Where the uploader says a program came from.
+    pub origin: Option<String>,
+    /// What a program says about itself.
+    pub facts: Vec<(String, String)>,
+    /// The macros in an Office file, or what can be read in a program. Empty for a script.
     pub modules: Vec<ModuleRow>,
     /// Parts of an Office file with no code, in a few words.
     pub empty: Option<String>,
@@ -894,7 +1004,7 @@ pub(crate) struct PageTemplate {
 }
 pub(crate) struct ModuleRow {
     pub name: String,
-    pub kind: &'static str,
+    pub kind: String,
     pub lines: usize,
     /// Where to read it. `None` if there's nothing to read.
     pub href: Option<String>,
@@ -934,11 +1044,23 @@ enum Spot {
         module: usize,
     },
 }
+/// One part of an upload with a name of its own, such as a macro module or an installer's settings.
+pub(crate) struct Block {
+    pub name: String,
+    /// What it is, such as "Module" or "Registry".
+    pub kind: String,
+    /// The line its heading is on.
+    pub line: usize,
+    pub lines: usize,
+    /// For a form with text of its own, the line that introduces it.
+    pub form: Option<usize>,
+}
 /// What there is to read in an upload.
 #[derive(Default)]
 pub(crate) struct Reading {
     pub text: String,
-    pub modules: Vec<office::Module>,
+    pub modules: Vec<Block>,
+    pub facts: Vec<(String, String)>,
     libraries: Vec<String>,
     /// One for each line. Empty for a script, where every line is code.
     spots: Vec<Spot>,
@@ -946,11 +1068,19 @@ pub(crate) struct Reading {
 impl Reading {
     /// Slow for a large Office file, so never call it on an async thread.
     pub(crate) fn of(name: &str, content: &[u8]) -> Self {
-        if !intake::is_macro(name) {
-            return Self {
-                text: artifact::source(name, content).unwrap_or_default(),
-                ..Default::default()
-            };
+        match intake::kind(name) {
+            Kind::Script => {
+                return Self {
+                    text: artifact::source(name, content).unwrap_or_default(),
+                    ..Default::default()
+                }
+            }
+            Kind::Program => {
+                return program::inspect(name, content)
+                    .map(Self::program)
+                    .unwrap_or_default()
+            }
+            Kind::Macros => {}
         }
         let Ok(listing) = office::inspect(name, content) else {
             return Self::default();
@@ -978,10 +1108,39 @@ impl Reading {
                 spots[form..end].fill(Spot::Form { module: at });
             }
         }
+        let block = |m: &office::Module| Block {
+            name: m.name.clone(),
+            kind: m.label(name).into(),
+            line: m.line,
+            lines: m.lines,
+            form: m.form,
+        };
         Self {
             text: listing.text,
-            modules: listing.modules,
+            modules: listing.modules.iter().map(block).collect(),
+            facts: vec![],
             libraries: listing.libraries,
+            spots,
+        }
+    }
+    pub(crate) fn program(listing: program::Listing) -> Self {
+        let mut spots = vec![Spot::Between; listing.text.lines().count()];
+        for (module, p) in listing.parts.iter().enumerate() {
+            let lines = spots.iter_mut().skip(p.line).take(p.lines).zip(1..);
+            lines.for_each(|(s, number)| *s = Spot::Code { module, number });
+        }
+        let block = |p: program::Part| Block {
+            name: p.name,
+            kind: p.kind,
+            line: p.line,
+            lines: p.lines,
+            form: None,
+        };
+        Self {
+            text: listing.text,
+            modules: listing.parts.into_iter().map(block).collect(),
+            facts: listing.facts,
+            libraries: vec![],
             spots,
         }
     }
@@ -1002,7 +1161,7 @@ impl Reading {
         }
     }
     /// The lines on one page, split where one module ends and the next begins.
-    fn sections(&self, file: &str, skipped: usize) -> Vec<Section> {
+    fn sections(&self, skipped: usize) -> Vec<Section> {
         let lines = self.text.lines().enumerate().skip(skipped).take(PAGE_LINES);
         let mut out: Vec<Section> = vec![];
         let mut last = None;
@@ -1030,7 +1189,7 @@ impl Reading {
                     (section.name, section.about) = if form {
                         (Some(format!("Text in {}", m.name)), String::new())
                     } else {
-                        (Some(m.name.clone()), m.label(file).to_string())
+                        (Some(m.name.clone()), m.kind.clone())
                     };
                     if !starts {
                         section.about += " (continued)";
@@ -1087,14 +1246,24 @@ async fn page(
     if !p.allows(Action::Read) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
-    let (listed, content) = visible(&state, p, id).await?;
+    let listed = visible(&state, p, id).await?;
     let people = people_in(&state, p, std::slice::from_ref(&listed)).await?;
     let shell = web::Shell::load(&state, org, &session, "scripts").await?;
     let now = crate::auth::now();
-    let reading = Reading::load(&listed.intake.name, content).await;
+    let tenant = state.store.tenant(org);
+    let name = &listed.intake.name;
+    // A program was read when it was checked, so its page never needs the file.
+    let reading = match intake::kind(name) {
+        Kind::Program => tenant
+            .reading(id)
+            .await?
+            .and_then(|r| serde_json::from_value(r).ok())
+            .map(Reading::program)
+            .unwrap_or_default(),
+        _ => Reading::load(name, content(&state, p, id).await?).await,
+    };
     let mut page = view(shell, p, now, &listed, &reading, query.page, &people);
     let feeds = crate::threats::of(&state.portal.threats, org);
-    let tenant = state.store.tenant(org);
     if let Some(verdict) = &listed.intake.verdict {
         let known = crate::threats::explain(&feeds, &tenant, &verdict.reasons).await?;
         page.explain(verdict, &known);
@@ -1158,7 +1327,8 @@ pub(crate) fn view(
     let page = page.clamp(1, last_page);
     let skipped = (page - 1) * PAGE_LINES;
     let shown_lines = || source.lines().skip(skipped).take(PAGE_LINES);
-    let macros = !reading.modules.is_empty();
+    let kind = intake::kind(&listed.intake.name);
+    let noun = outcome::noun(&listed.intake.name);
     let reasons = listed
         .intake
         .verdict
@@ -1205,17 +1375,23 @@ pub(crate) fn view(
         steps: outcome::steps(listed, people),
         listed_since: None,
         indicators: crate::threats::indicators(&listed.intake, reading),
-        noun: outcome::noun(&listed.intake.name),
-        what: match macros {
-            true => "these macros",
-            false => "this script",
+        kind,
+        noun,
+        what: match noun {
+            "file" => "these macros",
+            "installer" => "this installer",
+            "library" => "this library",
+            "program" => "this program",
+            _ => "this script",
         },
+        origin: listed.intake.origin.clone(),
+        facts: reading.facts.clone(),
         modules: reading
             .modules
             .iter()
             .map(|m| ModuleRow {
                 name: m.name.clone(),
-                kind: m.label(&listed.intake.name),
+                kind: m.kind.clone(),
                 lines: m.lines,
                 href: (m.lines > 0)
                     .then_some(m.line)
@@ -1243,8 +1419,8 @@ pub(crate) fn view(
             .unwrap_or_default(),
         reference: listed.intake.reference.clone(),
         total,
-        sections: reading.sections(&listed.intake.name, skipped),
-        part: if last_page > 1 && macros {
+        sections: reading.sections(skipped),
+        part: if last_page > 1 && kind != Kind::Script {
             Some(format!("part {page} of {last_page}"))
         } else if last_page > 1 {
             let end = (page * PAGE_LINES).min(total);
@@ -1257,7 +1433,7 @@ pub(crate) fn view(
         pages: (1..=last_page)
             .filter(|_| last_page > 1)
             .map(|number| SourcePage {
-                label: match macros {
+                label: match kind != Kind::Script {
                     true => format!("Part {number}"),
                     false => format!(
                         "Lines {}\u{2013}{}",
@@ -1269,6 +1445,22 @@ pub(crate) fn view(
                 current: number == page,
             })
             .collect(),
+    }
+}
+/// "840 KB (859,210 bytes)" or "1.9 MB (1,987,584 bytes)", because checking a download needs the exact number.
+pub(crate) fn readable(size: usize) -> String {
+    let digits = size.to_string();
+    let mut exact = String::new();
+    for (i, d) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            exact.push(',');
+        }
+        exact.push(d);
+    }
+    match size {
+        ..1024 => format!("{size} bytes"),
+        1024..1_048_576 => format!("{} KB ({exact} bytes)", size.div_ceil(1024)),
+        _ => format!("{:.1} MB ({exact} bytes)", size as f64 / 1_048_576.0),
     }
 }
 /// A link to one line of the source, on whichever page it's on.
@@ -1312,7 +1504,7 @@ async fn original_page(
     service(&state)?;
     let session = web::session(&state, &headers, org).await?;
     let p = &session.principal;
-    let (listed, content) = visible(&state, p, id).await?;
+    let listed = visible(&state, p, id).await?;
     let report = listed
         .intake
         .report
@@ -1332,11 +1524,16 @@ async fn original_page(
         )
         .await?;
     let name = &listed.intake.name;
-    if intake::is_macro(name) {
-        let code = Reading::load(name, content).await.text;
-        return Ok(attachment((format!("{name}.vba.txt"), code.into_bytes())));
-    }
-    Ok(attachment((format!("{name}.txt"), content)))
+    let content = content(&state, p, id).await?;
+    Ok(attachment(match intake::kind(name) {
+        Kind::Script => (format!("{name}.txt"), content),
+        Kind::Macros => {
+            let code = Reading::load(name, content).await.text;
+            (format!("{name}.vba.txt"), code.into_bytes())
+        }
+        // Windows doesn't know what to do with this ending, so it can't be started by accident.
+        Kind::Program => (format!("{name}.unsigned"), content),
+    }))
 }
 async fn download_page(
     State(state): State<AppState>,
@@ -1353,6 +1550,8 @@ struct UploadQuery {
     name: String,
     /// Ticket or change number, if there is one.
     reference: Option<String>,
+    /// Where a program came from.
+    origin: Option<String>,
 }
 async fn upload_api(
     State(state): State<AppState>,
@@ -1380,10 +1579,7 @@ async fn upload_api(
             &p,
             project,
             &query.name,
-            query
-                .reference
-                .as_deref()
-                .and_then(|r| crate::people::clean(r, 100)),
+            Said::new(query.reference.as_deref(), query.origin.as_deref()),
             body.into(),
         )
         .await
@@ -1420,9 +1616,9 @@ async fn api_principal(
     let project = state
         .store
         .tenant(org)
-        .intake(id)
+        .intake_only(id)
         .await?
-        .map(|(l, _)| l.intake.project);
+        .map(|l| l.intake.project);
     let binding = project.and_then(|p| state.intake.as_ref()?.binding(org, p));
     let scope = scope(state, org, binding).await?;
     let p = web::authenticate(state, headers, org, scope.as_ref(), false).await?;
@@ -1438,12 +1634,13 @@ async fn status_api(
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>> {
     let p = api_principal(&state, &headers, org, id).await?;
-    let (listed, _) = visible(&state, &p, id).await?;
+    let listed = visible(&state, &p, id).await?;
     Ok(Json(serde_json::json!({
         "id": id,
         "name": listed.intake.name,
         "sha256": listed.intake.sha256,
         "reference": listed.intake.reference,
+        "origin": listed.intake.origin,
         "status": display_state(&listed),
         "verdict": listed.intake.verdict,
         "report": listed.intake.report,
@@ -1465,7 +1662,8 @@ mod tests {
     use super::*;
     #[test]
     fn a_refused_name_says_what_to_do() {
-        let of = |name: &str, macros| refusal(name, macros).unwrap_or_default();
+        let takes = |macros, programs| Takes { macros, programs };
+        let of = |name: &str, macros| refusal(name, takes(macros, false)).unwrap_or_default();
         assert_eq!(of("Get-Report.ps1", false), "");
         assert_eq!(of("Budget 2027.XLSM", true), "");
         assert!(of("Budget.xlsm", false).contains("turned on for this project"));
@@ -1474,24 +1672,31 @@ mod tests {
         assert!(of("Budget.xlsx", true).contains("can\u{2019}t have macros"));
         assert!(of("Budget#1.xlsm", true).starts_with("Rename"));
         assert!(
-            of("setup.exe", true).contains(".docm") && !of("setup.exe", false).contains(".docm")
+            of("setup.zip", true).contains(".docm") && !of("setup.zip", false).contains(".docm")
         );
+        assert!(of("setup.exe", true).contains("programs and installers isn\u{2019}t turned on"));
+        let of = |name: &str| refusal(name, takes(false, true)).unwrap_or_default();
+        assert_eq!(of("Setup 2.1.MSI"), "");
+        assert!(of("usb.sys").contains("Microsoft\u{2019}s own signature"));
+        assert!(of("tools.zip").contains("inside it"));
+        assert!(of("notes.txt").contains(".exe") && !of("notes.txt").contains(".docm"));
     }
     #[test]
     fn the_file_chooser_offers_only_what_is_allowed() {
         let only = |types: &[&str]| types.iter().map(|t| t.to_string()).collect::<Vec<_>>();
-        assert_eq!(choices(false, None), (false, ".ps1,.psm1,.psd1".into()));
-        assert!(choices(true, None).1.contains(".psd1,.docm,"));
-        assert_eq!(
-            choices(true, Some(&only(&["psm1"]))),
-            (false, ".psm1".into())
-        );
-        assert!(choices(true, Some(&only(&["office"])))
+        let none = Takes::default();
+        let all = Takes {
+            macros: true,
+            programs: true,
+        };
+        assert!(choices(none, None) == (none, ".ps1,.psm1,.psd1".into()));
+        let every = choices(all, None).1;
+        assert!(every.contains(".psd1,.docm,") && every.ends_with(".exe,.dll,.msi"));
+        assert!(choices(all, Some(&only(&["psm1"]))) == (none, ".psm1".into()));
+        assert!(choices(all, Some(&only(&["office"])))
             .1
             .starts_with(".docm"));
-        assert_eq!(
-            choices(false, Some(&only(&["ps1", "office"]))),
-            (false, ".ps1".into())
-        );
+        let some = choices(none, Some(&only(&["ps1", "office", "program"])));
+        assert!(some == (none, ".ps1".into()));
     }
 }

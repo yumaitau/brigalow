@@ -45,6 +45,9 @@ SAMPLES = {
     "lines": "$n = 0\nif ($n) {\n" + "Write-Output 'line of a very long script'\n" * 440_000 + "}\n",
     "macros.xlsm": workbook("nothing harmful"),
     "infected.docm": workbook(EICAR),
+    # Close to the 50 MB limit for programs. Random data takes the longest to scan.
+    "big.exe": b"MZ" + secrets.token_bytes(49 * 1_048_576),
+    "infected.msi": EICAR,
 }
 
 
@@ -89,6 +92,9 @@ try:
     # Macros are never run, and the sandbox never says they were.
     assert not reports["macros.xlsm"]["antivirus"]["infected"] and not run["macros.xlsm"]["completed"] and not run["macros.xlsm"]["events"], reports["macros.xlsm"]
     assert reports["infected.docm"]["antivirus"]["infected"], "malware inside an Office file was missed"
+    # Nor are programs.
+    assert not reports["big.exe"]["antivirus"]["infected"] and not run["big.exe"]["completed"] and not run["big.exe"]["events"], reports["big.exe"]
+    assert reports["infected.msi"]["antivirus"]["infected"] and not run["infected.msi"]["completed"]
     print("AT-SCR-06: sandbox evidence, timeout, isolation and malware detection verified")
 finally:
     docker("rmi", "-f", tag)

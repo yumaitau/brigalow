@@ -6,7 +6,7 @@ use crate::{
 };
 use brigalow_core::{
     approvals::{Approval, Decision, WhyNot},
-    intake::{is_macro, Severity, State},
+    intake::{kind, Kind, Severity, State},
     rbac::Principal,
 };
 use brigalow_store::{
@@ -87,9 +87,13 @@ fn all_of(names: Vec<String>) -> String {
 }
 /// What to call an upload. An Office file is more than its macros, so it's never a script.
 pub(crate) fn noun(name: &str) -> &'static str {
-    match is_macro(name) {
-        true => "file",
-        false => "script",
+    let ends = |end: &str| name.to_lowercase().ends_with(end);
+    match kind(name) {
+        Kind::Script => "script",
+        Kind::Macros => "file",
+        Kind::Program if ends(".msi") => "installer",
+        Kind::Program if ends(".dll") => "library",
+        Kind::Program => "program",
     }
 }
 /// Stored failure codes in plain words, and whether trying again could help.
@@ -107,6 +111,7 @@ fn fault(code: &str) -> (&'static str, bool) {
         | "signing_or_timestamp_failed" => ("The signing service didn\u{2019}t respond.", true),
         "signing_outcome_unknown" | "gate_interrupted" => ("Signing was interrupted.", true),
         "macros_unreadable" => ("The macros couldn\u{2019}t be read.", true),
+        "program_unreadable" => ("The file couldn\u{2019}t be read.", true),
         "threat_check_failed" => ("The threat list check didn\u{2019}t finish.", true),
         "policy_changed" => ("The signing policy changed while this was waiting.", true),
         "gate_failed" => ("A required automatic check failed.", false),
@@ -266,15 +271,15 @@ pub(crate) fn script(
         again: false,
     };
     let uploader = &listed.intake.principal.actor;
-    let macros = is_macro(&listed.intake.name);
+    let kind = kind(&listed.intake.name);
     let words = (noun(&listed.intake.name), "upload it again");
     match (state(listed), &listed.request) {
         ("scanning", _) => wait(
             &format!("Checking this {}", words.0),
-            if macros {
-                "Scanning it for malware and reading its macros. This usually takes a few minutes. If it isn\u{2019}t blocked, it then goes to a reviewer, which can take longer. You can leave this page."
-            } else {
-                "Scanning it for malware, reading the code, then running it in a sealed sandbox. This usually takes a few minutes. You can leave this page."
+            match kind {
+                Kind::Macros => "Scanning it for malware and reading its macros. This usually takes a few minutes. If it isn\u{2019}t blocked, it then goes to a reviewer, which can take longer. You can leave this page.",
+                Kind::Program => "Scanning it for malware and reading what it says about itself. This usually takes a few minutes. If it isn\u{2019}t blocked, it then goes to a reviewer, which can take longer. You can leave this page.",
+                Kind::Script => "Scanning it for malware, reading the code, then running it in a sealed sandbox. This usually takes a few minutes. You can leave this page.",
             },
         ),
         ("signing" | "gating", _) => wait(
@@ -287,18 +292,19 @@ pub(crate) fn script(
                 approval: Some(approval),
                 ..
             }),
-        ) => waiting(approval, p, now, people, macros),
+        ) => waiting(approval, p, now, people, (kind, words.0)),
         ("blocked", _) => blocked(listed, page, reading),
         (state, Some(progress)) => {
             let mut outcome = ended(state, progress, uploader, people, words)
                 .unwrap_or_else(|| wait("Waiting for a reviewer", ""));
             if state == "signed" {
                 outcome.headline = "The signed copy is ready".into();
-                outcome.rows.push((NEXT, text(if macros {
-                    "Download it and use this copy, not the original. Editing the macros breaks the signature. It\u{2019}s trusted only on computers your IT team has set up for your organisation\u{2019}s certificate."
-                } else {
-                    "Download it and use this copy, not the original. Editing it breaks the signature. It\u{2019}s trusted only on computers your IT team has set up for your organisation\u{2019}s certificate."
-                })));
+                let changing = match kind {
+                    Kind::Macros => "Editing the macros",
+                    Kind::Program => "Changing it",
+                    Kind::Script => "Editing it",
+                };
+                outcome.rows.push((NEXT, Value::Text(format!("Download it and use this copy, not the original. {changing} breaks the signature. It\u{2019}s trusted only on computers your IT team has set up for your organisation\u{2019}s certificate."))));
             }
             outcome
         }
@@ -315,18 +321,26 @@ pub(crate) fn script(
         }
     }
 }
-fn waiting(approval: &Approval, p: &Principal, now: i64, people: &People, macros: bool) -> Outcome {
+fn waiting(
+    approval: &Approval,
+    p: &Principal,
+    now: i64,
+    people: &People,
+    (kind, noun): (Kind, &str),
+) -> Outcome {
     let mut rows = vec![];
-    let (headline, intro) = if approval.may_decide(p, now) && macros {
-        (
-            "These macros need your decision",
-            "Read what the checks found and all of the code below, then choose Approve or Reject at the bottom of the screen.",
-        )
-    } else if approval.may_decide(p, now) {
-        (
-            "This script needs your decision",
-            "Read what the checks found and the source below, then choose Approve or Reject at the bottom of the screen.",
-        )
+    let (headline, intro) = if approval.may_decide(p, now) {
+        let headline = match kind {
+            Kind::Macros => "These macros need your decision".into(),
+            _ => format!("This {noun} needs your decision"),
+        };
+        let read = match kind {
+            Kind::Macros => "Read what the checks found and all of the code below",
+            Kind::Program => "Check where it came from, and read everything below",
+            Kind::Script => "Read what the checks found and the source below",
+        };
+        let then = "then choose Approve or Reject at the bottom of the screen";
+        (headline, format!("{read}, {then}."))
     } else {
         rows.push((
             "Waiting for",
@@ -343,18 +357,19 @@ fn waiting(approval: &Approval, p: &Principal, now: i64, people: &People, macros
             ),
         ));
         (
-            "Waiting for a reviewer",
+            "Waiting for a reviewer".into(),
             match approval.why_not(p) {
                 Some(WhyNot::OwnRequest) => "This is your own request, so you can\u{2019}t approve it. You don\u{2019}t need to do anything. The decision will show here.",
                 Some(WhyNot::AlreadyDecided) => "You\u{2019}ve approved it. It needs another reviewer too.",
                 _ => "You aren\u{2019}t one of its reviewers, so you don\u{2019}t need to do anything.",
-            },
+            }
+            .into(),
         )
     };
     rows.push(("Decide by", Value::Time(When(approval.expires_at))));
     Outcome {
-        headline: headline.into(),
-        intro: intro.into(),
+        headline,
+        intro,
         rows,
         again: false,
     }
@@ -368,12 +383,12 @@ fn blocked(listed: &Listed, page: usize, reading: &Reading) -> Outcome {
         .filter(|r| r.severity == Severity::High)
         .collect();
     let malware = stops.iter().any(|r| r.rule == "antivirus");
-    let macros = is_macro(&listed.intake.name);
+    let kind = kind(&listed.intake.name);
     let (headline, next) = if malware {
         (
             "Blocked: this file matches known malware",
             // Opening an Office file is what runs its macros.
-            if macros {
+            if kind == Kind::Macros {
                 "Don\u{2019}t open it or upload it again. Tell your IT security team now."
             } else {
                 "Don\u{2019}t run it or upload it again. Tell your IT security team now."
@@ -387,10 +402,10 @@ fn blocked(listed: &Listed, page: usize, reading: &Reading) -> Outcome {
     } else {
         (
             "Blocked by the automatic checks",
-            if macros {
-                "If you didn\u{2019}t write these macros, don\u{2019}t open the file. Ask the person who did, or tell your IT security team. If you wrote them, change the code named above, then upload it again."
-            } else {
-                "Change the lines above, then upload it again. If someone else wrote it, ask them to. If you don\u{2019}t know where it came from, don\u{2019}t run it."
+            match kind {
+                Kind::Macros => "If you didn\u{2019}t write these macros, don\u{2019}t open the file. Ask the person who did, or tell your IT security team. If you wrote them, change the code named above, then upload it again.",
+                Kind::Program => "If you didn\u{2019}t build this, don\u{2019}t run it. Ask the people who made it, or tell your IT security team. If you built it, take out what\u{2019}s named above, then upload it again.",
+                Kind::Script => "Change the lines above, then upload it again. If someone else wrote it, ask them to. If you don\u{2019}t know where it came from, don\u{2019}t run it.",
             },
         )
     };
@@ -554,7 +569,7 @@ pub(crate) fn steps(listed: &Listed, people: &People) -> [Step; 4] {
         at: at.map(When),
     };
     let state = state(listed);
-    let macros = is_macro(&listed.intake.name);
+    let kind = kind(&listed.intake.name);
     let to_review = listed
         .intake
         .verdict
@@ -563,7 +578,7 @@ pub(crate) fn steps(listed: &Listed, people: &People) -> [Step; 4] {
         .filter(|r| r.severity == Severity::Medium)
         .count();
     let found = match to_review {
-        0 if macros => "Nothing stood out".to_string(),
+        0 if kind != Kind::Script => "Nothing stood out".to_string(),
         0 => "Nothing risky found".to_string(),
         1 => "1 thing to review".to_string(),
         n => format!("{n} things to review"),
@@ -594,7 +609,12 @@ pub(crate) fn steps(listed: &Listed, people: &People) -> [Step; 4] {
                 .collect();
             review(Mark::Done, &format!("Approved by {}", all_of(names)), last)
         }
-        "scanning" if macros => review(Mark::Later, "A person reads every macro", None),
+        "scanning" if kind == Kind::Macros => {
+            review(Mark::Later, "A person reads every macro", None)
+        }
+        "scanning" if kind == Kind::Program => {
+            review(Mark::Later, "A person decides on every one", None)
+        }
         "scanning" => review(Mark::Later, "Only if the checks find a risk", None),
         "blocked" => review(Mark::Later, "", None),
         _ if checks.mark == Mark::Stopped => review(Mark::Later, "", None),
@@ -648,6 +668,7 @@ mod tests {
         for code in [
             "scan_interrupted",
             "macros_unreadable",
+            "program_unreadable",
             "antivirus_incomplete",
             "scan_report_binding",
             "sandbox_unavailable",

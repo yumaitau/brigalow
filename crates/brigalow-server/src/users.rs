@@ -1,5 +1,6 @@
 //! Who can use Brigalow, for administrators. Roles from the identity provider's groups are shown but
 //! can only be changed there. Nobody can change their own access.
+use crate::intake::Takes;
 use crate::{
     auth,
     outcome::When,
@@ -14,7 +15,7 @@ use axum::{
     Form,
 };
 use brigalow_core::{
-    intake::{FILE_TYPES, MACROS},
+    intake::{FILE_TYPES, MACROS, PROGRAMS},
     rbac::{Action, Role},
 };
 use brigalow_store::{
@@ -159,6 +160,7 @@ pub(crate) fn type_name(kind: &str) -> &'static str {
         "ps1" => "Scripts (.ps1)",
         "psm1" => "Modules (.psm1)",
         MACROS => "Office files with macros (.docm, .xlsm, .pptm and others)",
+        PROGRAMS => "Programs and installers (.exe, .dll and .msi)",
         _ => "Module manifests (.psd1)",
     }
 }
@@ -168,6 +170,7 @@ pub(crate) fn endings(types: &[String]) -> String {
         .iter()
         .map(|t| match t.as_str() {
             MACROS => "Office macro".to_string(),
+            PROGRAMS => "program".to_string(),
             t => format!(".{t}"),
         })
         .collect();
@@ -177,9 +180,13 @@ pub(crate) fn endings(types: &[String]) -> String {
         false => format!("{} and {last}", types.join(", ")),
     }
 }
-/// The types an administrator can choose from. There's no choice to make about macros while they're off.
-fn file_types(macros: bool) -> impl Iterator<Item = &'static str> {
-    let shown = move |t: &&str| macros || *t != MACROS;
+/// The types an administrator can choose from. There's no choice to make about ones that are turned off.
+fn file_types(takes: Takes) -> impl Iterator<Item = &'static str> {
+    let shown = move |t: &&str| match *t {
+        MACROS => takes.macros,
+        PROGRAMS => takes.programs,
+        _ => true,
+    };
     FILE_TYPES.into_iter().filter(shown)
 }
 pub(crate) fn role_detail(role: Role) -> &'static str {
@@ -342,8 +349,8 @@ pub async fn page(
     let shell = Shell::load(&state, org, &session, "users").await?;
     let is_self = user.actor == session.principal.actor;
     let provider = Provider::of(&state, org, &user.actor);
-    let macros = crate::intake::takes_macros(&state, org);
-    let mut page = view(shell, &user, is_self, changed_by, &provider, macros);
+    let takes = crate::intake::takes(&state, org);
+    let mut page = view(shell, &user, is_self, changed_by, &provider, takes);
     page.done = done(&query.done, &user.name);
     page.named_reviewers = crate::intake::names_reviewers(&state, org).await?;
     html(page.render())
@@ -354,7 +361,7 @@ pub(crate) fn view(
     is_self: bool,
     changed_by: Option<String>,
     provider: &Provider,
-    macros: bool,
+    takes: Takes,
 ) -> UserTemplate {
     let allowed = |kind: &str| {
         user.access
@@ -389,7 +396,7 @@ pub(crate) fn view(
                 on: user.access.roles.contains(&role),
             })
             .collect(),
-        file_types: file_types(macros)
+        file_types: file_types(takes)
             .map(|kind| Choice {
                 value: kind,
                 label: type_name(kind),
@@ -455,7 +462,7 @@ pub async fn change(
                     .filter(|r| !user.group_roles.contains(r))
                     .collect(),
                 // Everything on offer means no limit, so a type added later is allowed too.
-                file_types: file_types(crate::intake::takes_macros(&state, org))
+                file_types: file_types(crate::intake::takes(&state, org))
                     .any(|t| types.iter().all(|chosen| chosen != t))
                     .then_some(types),
                 ..access
