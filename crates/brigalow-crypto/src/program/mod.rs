@@ -248,7 +248,10 @@ mod tests {
     fn says_what_a_program_says_about_itself() {
         let l = inspect("Tool.exe", &Program::default().build()).unwrap();
         assert_eq!(fact(&l, "What it is"), "64-bit command-line program");
-        assert_eq!(fact(&l, "Says it\u{2019}s from"), "Example Department");
+        assert_eq!(
+            fact(&l, "The file says it\u{2019}s from"),
+            "Example Department"
+        );
         assert_eq!(fact(&l, "Version"), "1.2.3.4");
         assert_eq!(fact(&l, "Libraries it uses"), "kernel32.dll");
         assert_eq!(rules(&l), [""; 0]);
@@ -338,7 +341,7 @@ mod tests {
         assert!(
             on("installer-runs")[0].starts_with("Prepare: Runs a program: SystemFolder cmd.exe")
         );
-        assert!(on("installer-runs")[0].ends_with("as the computer\u{2019}s own account"));
+        assert!(on("installer-runs")[0].ends_with("with full control of the computer"));
         assert!(
             on("macro-runs-program")[0].contains("WScript.Shell"),
             "{:?}\n{}",
@@ -348,7 +351,7 @@ mod tests {
         assert!(on("installer-service")[0].starts_with("SampleAgent"));
         assert!(on("installer-autorun")[0].contains("CurrentVersion\\Run"));
         assert!(rules(&l).contains(&"installer-outside-files"));
-        assert!(l.text.contains("Sample Tool.exe, 2097152 bytes"));
+        assert!(l.text.contains("Sample Tool.exe, 2.0 MB"));
     }
     #[test]
     fn dangerous_installers_are_blocked() {

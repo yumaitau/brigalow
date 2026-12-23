@@ -833,8 +833,7 @@ pub(crate) fn indicators(intake: &Intake, reading: &Reading) -> Option<Indicator
         sandbox: if kind == File::Macros {
             "Not run. Brigalow can\u{2019}t run macros, so reading them is the main check".into()
         } else if kind == File::Program {
-            "Not run. Brigalow can\u{2019}t run Windows programs, so try it on a spare computer"
-                .into()
+            "Not run. Brigalow can\u{2019}t run Windows programs".into()
         } else if !tried.is_empty() {
             let more = tried.len().saturating_sub(10);
             tried.truncate(10);

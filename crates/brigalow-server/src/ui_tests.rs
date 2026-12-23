@@ -773,14 +773,31 @@ fn program(name: &str, kind: Sample, viewer: &str) -> PageTemplate {
     let (mut listed, _) = sample(kind);
     listed.intake.name = name.into();
     listed.intake.size = file.len();
-    listed.intake.origin = Some("Built by the Tools team from version 2.1 in our own source control: https://builds.example.gov.au/tools/482".into());
+    listed.intake.origin = Some(if kind == Sample::Blocked {
+        "Downloaded from the printer supplier\u{2019}s website: https://printers.example/downloads"
+            .into()
+    } else {
+        "Built by the Tools team from version 2.1 in our own source control: https://builds.example.gov.au/tools/482".into()
+    });
     let mut listing = program::inspect(name, &file).unwrap();
     let found = std::mem::take(&mut listing.findings);
     if let Some(report) = listed.intake.report.as_mut() {
         report.detonation.completed = false;
         let verdict = report.verdict(Uuid::nil(), name, DIGEST);
         listed.intake.verdict = Some(verdict.unwrap().with(found));
-        listed.intake.compared = Some(compared(false));
+        let (all, _) =
+            brigalow_core::intel::observables(&brigalow_core::programs::links(&listing.text));
+        listed.intake.compared = Some(Compared {
+            mentions: all.len(),
+            shown: all
+                .into_iter()
+                .map(|o| Mentioned {
+                    value: o.value,
+                    line: o.line,
+                })
+                .collect(),
+            ..compared(false)
+        });
     } else {
         listing = Default::default();
     }
@@ -1746,7 +1763,8 @@ fn programs_are_shown_for_what_they_are() {
         "Built by the Tools team",
         "<dt>Product</dt><dd>Sample Tools</dd>",
         "Installs a Windows service, which runs in the background: ExampleAgent",
-        "as the computer\u{2019}s own account",
+        "with full control of the computer",
+        "Signing the installer doesn\u{2019}t sign the files inside it",
         ">What it runs, line 1</a>",
         "Script CheckSpace",
         "FreeSpace &#60; 500000000",

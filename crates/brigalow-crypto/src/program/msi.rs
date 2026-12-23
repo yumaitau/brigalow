@@ -377,7 +377,7 @@ impl Installer {
             row.map(|r| tidy(r[1].text(), 200)).unwrap_or_default()
         };
         out.fact("What it is", "Windows installer");
-        out.fact("Says it\u{2019}s from", property("Manufacturer"));
+        out.fact("The file says it\u{2019}s from", property("Manufacturer"));
         out.fact("Product", property("ProductName"));
         out.fact("Version", property("ProductVersion"));
         out.fact(
@@ -416,13 +416,18 @@ impl Installer {
             let short = tidy(to, 2000);
             let system = kind & 0x0c00 == 0x0c00;
             let who = if system {
-                ", as the computer\u{2019}s own account"
+                " with full control of the computer"
             } else {
                 ""
             };
+            let who_ = if system {
+                format!(",{who}")
+            } else {
+                String::new()
+            };
             let (line, note) = match kind & 0x3f {
-                1 | 17 => (format!("Runs code from the library {from}: {short}{who}"), Some("Runs code from a library inside the installer")),
-                2 | 18 | 34 | 50 => (format!("Runs a program: {from} {short}{who}"), Some("Runs a program")),
+                1 | 17 => (format!("Runs code from the library {from}: {short}{who_}"), Some("Runs code from a library inside the installer")),
+                2 | 18 | 34 | 50 => (format!("Runs a program: {from} {short}{who_}"), Some("Runs a program")),
                 k @ (5 | 6 | 21 | 22 | 37 | 38 | 53 | 54) => {
                     let text = match k {
                         5 | 6 => self.named(&format!("Binary.{}", row[2].text()))?.map(|d| code(&d)),
@@ -431,17 +436,17 @@ impl Installer {
                     };
                     let basic = k & 3 == 2;
                     let line = match &text {
-                        Some(_) => format!("Runs a script, shown below: {name}{who}"),
-                        None => format!("Runs a script that isn\u{2019}t shown here: {from} {short}{who}"),
+                        Some(_) => format!("Runs a script, shown below: {name}{who_}"),
+                        None => format!("Runs a script that isn\u{2019}t shown here: {from} {short}{who_}"),
                     };
                     scripts.extend(text.map(|t| (name.clone(), basic, t)));
                     (line, Some("Runs a script"))
                 }
-                7 | 23 | 39 => (format!("Runs another installer: {from} {short}{who}"), Some("Runs another installer")),
+                7 | 23 | 39 => (format!("Runs another installer: {from} {short}{who_}"), Some("Runs another installer")),
                 19 => (format!("Stops with the message: {short}"), None),
                 35 => (format!("Sets a folder: {from} = {short}"), None),
                 51 => (format!("Sets a value: {from} = {short}"), None),
-                k => (format!("Does something Brigalow doesn\u{2019}t recognise (type {k}): {from} {short}{who}"), Some("Runs something Brigalow doesn\u{2019}t recognise")),
+                k => (format!("Does something Brigalow doesn\u{2019}t recognise (type {k}): {from} {short}{who_}"), Some("Runs something Brigalow doesn\u{2019}t recognise")),
             };
             lines.push(format!("{name}: {line}"));
             notes.push((note.map(|n| format!("{n}{who}: {name}")), short));
@@ -486,11 +491,11 @@ impl Installer {
             .iter()
             .map(|r| {
                 let account = match r[2].text() {
-                    "" => "the computer\u{2019}s own account".into(),
-                    name => tidy(name, 100),
+                    "" | "LocalSystem" => "with full control of the computer".into(),
+                    name => format!("as {}", tidy(name, 100)),
                 };
                 let line = format!(
-                    "{} ({}), running as {account} {}",
+                    "{} ({}), running {account} {}",
                     tidy(r[0].text(), 100),
                     tidy(r[1].text(), 200),
                     tidy(r[3].text(), 500)
@@ -566,9 +571,9 @@ impl Installer {
                     v => format!(", version {}", tidy(v, 60)),
                 };
                 format!(
-                    "{}, {} bytes{version}",
+                    "{}, {}{version}",
                     tidy(long(r[0].text()), 260),
-                    r[1].number().max(0)
+                    super::pe::size(r[1].number().max(0) as usize)
                 )
             })
             .collect();

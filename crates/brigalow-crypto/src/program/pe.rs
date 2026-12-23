@@ -283,7 +283,7 @@ impl<'a> Image<'a> {
                 .filter(|v| !v.is_empty())
         };
         for (label, name) in [
-            ("Says it\u{2019}s from", "CompanyName"),
+            ("The file says it\u{2019}s from", "CompanyName"),
             ("Product", "ProductName"),
             ("Description", "FileDescription"),
             ("Version", "FileVersion"),
@@ -409,7 +409,7 @@ impl<'a> Image<'a> {
 fn padding(length: usize) -> usize {
     (8 - length % 8) % 8
 }
-fn size(bytes: usize) -> String {
+pub(super) fn size(bytes: usize) -> String {
     match bytes {
         ..1_048_576 => format!("{} KB", bytes.div_ceil(1024)),
         _ => format!("{:.1} MB", bytes as f64 / 1_048_576.0),

@@ -988,6 +988,8 @@ pub(crate) struct PageTemplate {
     pub can_decide: bool,
     /// The uploader can fix this by uploading again.
     pub can_retry: bool,
+    /// Known malware is never handed out.
+    pub can_fetch: bool,
     /// This person has already decided on it.
     pub decided: bool,
     pub reasons: Vec<Reason>,
@@ -1360,6 +1362,11 @@ pub(crate) fn view(
     let outcome = outcome::script(listed, p, now, (page, reading), people);
     PageTemplate {
         can_retry: outcome.again && shell.can_upload && listed.intake.principal.actor == p.actor,
+        can_fetch: listed
+            .intake
+            .report
+            .as_ref()
+            .is_some_and(|r| r.antivirus.infected.is_none()),
         decided: listed
             .request
             .as_ref()

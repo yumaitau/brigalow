@@ -404,7 +404,7 @@ fn blocked(listed: &Listed, page: usize, reading: &Reading) -> Outcome {
             "Blocked by the automatic checks",
             match kind {
                 Kind::Macros => "If you didn\u{2019}t write these macros, don\u{2019}t open the file. Ask the person who did, or tell your IT security team. If you wrote them, change the code named above, then upload it again.",
-                Kind::Program => "If you didn\u{2019}t build this, don\u{2019}t run it. Ask the people who made it, or tell your IT security team. If you built it, take out what\u{2019}s named above, then upload it again.",
+                Kind::Program => "Don\u{2019}t run it. If a supplier made it, tell your IT security team, then send the supplier the reason above and ask for a new version. If your team built it, take out what\u{2019}s named above and upload the new version.",
                 Kind::Script => "Change the lines above, then upload it again. If someone else wrote it, ask them to. If you don\u{2019}t know where it came from, don\u{2019}t run it.",
             },
         )
@@ -577,11 +577,14 @@ pub(crate) fn steps(listed: &Listed, people: &People) -> [Step; 4] {
         .flat_map(|v| v.found())
         .filter(|r| r.severity == Severity::Medium)
         .count();
+    let notes = listed.intake.verdict.iter().flat_map(|v| v.found()).count();
+    let things = |n: usize| if n == 1 { "thing" } else { "things" };
     let found = match to_review {
-        0 if kind != Kind::Script => "Nothing stood out".to_string(),
-        0 => "Nothing risky found".to_string(),
-        1 => "1 thing to review".to_string(),
-        n => format!("{n} things to review"),
+        0 if kind == Kind::Script => "Nothing risky found".to_string(),
+        0 if notes == 0 => "Nothing stood out".to_string(),
+        0 => format!("{notes} {} to note", things(notes)),
+        n if state == "awaiting_approval" => format!("{n} {} to review", things(n)),
+        n => format!("{n} {} found", things(n)),
     };
     let checks = |mark, note: &str| step("Checked", mark, note, listed.checked_at);
     let checks = match listed.intake.state {
