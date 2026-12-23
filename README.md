@@ -175,7 +175,9 @@ Signing keys still end up on build agents and laptops. Commercial signing platfo
 - Authenticate humans with OIDC and CI jobs with OIDC workload tokens, matched against rules (repo, branch, workflow, environment). People can also sign in with the Azure CLI if you turn that on.
 - Enforce signing policies with a test or release purpose, async k-of-n approvals where one deny rejects, release windows with signature caps, and fail-closed pre-sign gates.
 - Produce raw signatures and detached CMS with RFC 3161 timestamps; a PKCS#11 module so existing tools (osslsigncode, jsign, cosign, GPG) work unchanged.
-- Record every step in a hash-chained audit log you can verify offline.
+- Tell people why a script wasn't signed, who decided, when, and what to do next.
+- Manage users in the browser: roles, file types, blocking people and signing them out.
+- Record every step in a hash-chained audit log you can read, search, download and verify offline. Send it to Splunk, Microsoft Sentinel, or anything that accepts syslog or HTTPS.
 
 ## Proof: signing in Azure
 
@@ -213,6 +215,10 @@ The same portal also signed a script with a real Azure Artifact Signing profile 
 ### Enforcing it with App Control
 
 On Windows Server 2025, `AllSigned` alone could be sidestepped with `-ExecutionPolicy Bypass`. With App Control for Business added, scripts signed by Brigalow ran normally, sidestepped ones ran restricted, and an unsigned program didn't run. Results and policy steps are in [docs/proof/app-control](docs/proof/app-control/README.md).
+
+### Running it day to day
+
+Every audit entry reached a real Azure log table that Microsoft Sentinel can read, with no gaps or repeats. A copy of the log with one word changed was refused. [See what we checked](docs/proof/operations/README.md).
 
 ### What this doesn't show
 

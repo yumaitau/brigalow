@@ -75,6 +75,8 @@ Syslog sends no receipts. If your SIEM accepts a message and then loses it, Brig
 
 `kind = "https"` posts a JSON list of entries to `url` with `Authorization: Bearer <token>`. Any 2xx answer means accepted. Service desk tools such as ServiceNow and Jira can receive this through an integration platform: match on `Action`, and on `Details.reference` for the ticket number someone typed when uploading.
 
+We [tested this with real Azure logs](../proof/operations/README.md). Splunk, HTTPS and syslog have been tested against a local stand-in, so check your own connection when you set it up.
+
 ## What's in an entry
 
 | Field | Meaning |
