@@ -105,6 +105,8 @@ pub(crate) struct Shell {
     pub can_audit: bool,
     /// SIEMs that aren't accepting entries, for people who can see the audit log.
     pub failing_feeds: Vec<String>,
+    /// What the menu calls the SIEM page.
+    pub siem: &'static str,
     pub support: Option<Arc<Support>>,
     pub logo: bool,
     pub csrf: String,
@@ -158,6 +160,7 @@ impl Shell {
             },
             can_audit,
             failing_feeds,
+            siem: crate::siem::label(state, org),
             support: state.portal.support.clone(),
             logo: state.portal.logo.is_some(),
             csrf: session.csrf.clone().unwrap_or_default(),

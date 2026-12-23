@@ -245,10 +245,22 @@ async fn at_usr_01_administrators_decide_who_gets_in() {
         "Unblocked kim Example",
         "Signed in but has no access yet",
         "Tried to sign in, but is blocked",
-        "Not connected.",
     ] {
         assert!(page.contains(text), "{text}");
     }
+    // The SIEM page is for the same people. Only administrators can send a test entry.
+    let siem = format!("/orgs/{org}/siem");
+    let page = get(&f, &admin, &siem).await;
+    assert!(page.0 == 200 && page.1.contains("Not connected yet"));
+    let test = format!("{siem}/test");
+    let forged = (admin.0.clone(), "wrong".to_owned());
+    assert_eq!(change(&f, &forged, &test, &[]).await, 403);
+    assert_eq!(change(&f, &admin, &test, &[]).await, 303);
+    let (_, reader) = sign_in(&f, "kim", &[]).await;
+    assert_eq!(get(&f, &reader, &siem).await.0, 200);
+    assert_eq!(change(&f, &reader, &test, &[]).await, 403);
+    let page = get(&f, &admin, &audit).await.1;
+    assert!(page.contains("Sent a test entry to your SIEM"));
     let found = get(&f, &admin, &format!("{audit}?q=KIM&show=access"))
         .await
         .1;

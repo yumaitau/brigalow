@@ -40,16 +40,6 @@ pub(crate) struct Group {
     pub label: &'static str,
     pub current: bool,
 }
-/// A SIEM, and whether it's keeping up.
-pub(crate) struct Siem {
-    pub name: String,
-    pub kind: &'static str,
-    pub behind: i64,
-    pub sent: Option<When>,
-    pub failing: Option<(When, String)>,
-    /// It tells us when it has an entry. Syslog doesn't.
-    pub confirms: bool,
-}
 #[derive(Template)]
 #[template(path = "log.html")]
 pub(crate) struct LogTemplate {
@@ -60,7 +50,6 @@ pub(crate) struct LogTemplate {
     pub lines: Vec<Line>,
     pub older: Option<u64>,
     pub first_page: bool,
-    pub siems: Vec<Siem>,
     pub from: String,
     pub to: String,
     /// The search and dates, to keep in links.
@@ -194,6 +183,7 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
         "notification.delivered" => said("told your systems about a request"),
         "notification.failed" => said("couldn\u{2019}t tell your systems about a request"),
         "audit.exported" => said("downloaded the audit log"),
+        "siem.tested" => said("sent a test entry to your SIEM"),
         other => said(&other.replace(['.', '_'], " ")),
     }
 }
@@ -336,19 +326,6 @@ pub async fn page(
     let more = entries.len() as i64 > PAGE;
     entries.truncate(PAGE as usize);
     let (people, files) = names(&state, org, &session.principal.actor, &entries).await?;
-    let newest = tenant.last_entry().await?;
-    let mut siems = vec![];
-    for feed in state.portal.feeds.iter().filter(|f| f.org == org) {
-        let progress = tenant.feed(&feed.name).await?;
-        siems.push(Siem {
-            name: feed.name.clone(),
-            kind: feed.kind,
-            behind: newest - progress.seq,
-            sent: progress.sent_at.map(When),
-            confirms: feed.confirms(),
-            failing: progress.failing_since.map(When).zip(progress.problem),
-        });
-    }
     LogTemplate {
         shell: Shell::load(&state, org, &session, "log").await?,
         search: text.into(),
@@ -367,7 +344,6 @@ pub async fn page(
             .iter()
             .map(|e| line(e, org, &people, &files))
             .collect(),
-        siems,
         from: search.from.map(|_| query.period.from).unwrap_or_default(),
         to: search.to.map(|_| query.period.to).unwrap_or_default(),
         carry,

@@ -6,9 +6,9 @@ It starts with the first entry ever made, and only moves on once your SIEM accep
 
 ## See whether it's working
 
-Open **Audit log**. **Your SIEM** at the top shows each connection, whether it's up to date, and if not, why and since when.
+Administrators and auditors have a page for it in the menu, called **Sentinel**, **Splunk** or **SIEM** depending on what you've connected. It shows whether every entry has arrived and, if not, why and since when. Administrators can choose **Send a test entry** to check the whole path. The page also has searches to paste into Sentinel or Splunk.
 
-![The audit log page. One SIEM is up to date. Another isn't getting through, because it refused Brigalow's credentials](../images/audit-log.png)
+![The Sentinel page. It says every entry has been sent, and has searches to paste into Sentinel](../images/siem.png)
 
 ## Splunk
 

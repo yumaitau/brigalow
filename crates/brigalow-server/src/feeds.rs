@@ -79,6 +79,8 @@ pub struct Feed {
     pub name: String,
     /// What it is, for people.
     pub kind: &'static str,
+    /// Where it goes: a host, or a table.
+    pub destination: String,
     route: Route,
 }
 fn https(value: &str) -> Result<url::Url, &'static str> {
@@ -93,6 +95,12 @@ fn https(value: &str) -> Result<url::Url, &'static str> {
                 && u.fragment().is_none()
         })
         .ok_or("SIEM address must be HTTPS without credentials, query or fragment")
+}
+fn host(url: &str) -> String {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(Into::into))
+        .unwrap_or_default()
 }
 fn client(ca: Option<&PathBuf>) -> Result<reqwest::Client, &'static str> {
     let mut builder = reqwest::Client::builder()
@@ -219,6 +227,13 @@ pub fn build(configs: &[Config]) -> Result<Vec<Arc<Feed>>, &'static str> {
                 org: config.org,
                 name: config.name.clone(),
                 kind,
+                destination: match &config.to {
+                    To::Splunk { url, .. } | To::Https { url, .. } => host(url),
+                    To::Sentinel { stream, .. } => {
+                        format!("{}_CL", stream.trim_start_matches("Custom-"))
+                    }
+                    To::Syslog { host, port, .. } => format!("{host}, port {port}"),
+                },
                 route,
             }))
         })

@@ -813,6 +813,22 @@ summary {
   cursor: pointer;
 }
 
+.details[data-stack] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.details[data-stack] dd {
+  padding-block-start: 0;
+}
+
+[data-stack] .raw {
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  background: var(--canvas);
+}
+
 .raw {
   margin: var(--space-2) 0 0;
   white-space: pre-wrap;
@@ -1114,8 +1130,7 @@ body:has(.gate) {
   }
 
   .nav {
-    grid-auto-columns: minmax(0, 1fr);
-    grid-auto-flow: column;
+    grid-template-columns: repeat(auto-fit, minmax(5.5rem, 1fr));
     padding: 0 var(--space-2) var(--space-2);
   }
 

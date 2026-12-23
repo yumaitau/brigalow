@@ -4,10 +4,11 @@ use crate::{
     approvals::{Entry, Pending, QueueTemplate, RequestTemplate, Settled},
     help,
     intake::{filter, view, ListTemplate, PageTemplate, Row, Show, Summary},
-    log::{self, Group, LogTemplate, Siem},
+    log::{self, Group, LogTemplate},
     outcome::{self, When},
     people::People,
     portal::Support,
+    siem::{Connection, SiemTemplate},
     users::{self, ListTemplate as UsersTemplate, Provider},
     web::{CompleteTemplate, ErrorTemplate, HomeTemplate, ProjectTemplate, Shell, SignInTemplate},
 };
@@ -47,6 +48,7 @@ fn shell(at: &'static str) -> Shell {
         to_admit: 0,
         can_audit: false,
         failing_feeds: vec![],
+        siem: "SIEM",
         support: Some(std::sync::Arc::new(Support {
             name: "IT Service Desk".into(),
             email: None,
@@ -122,6 +124,46 @@ fn guides() -> Vec<(&'static str, String)> {
         })
         .collect()
 }
+fn siem(connections: Vec<Connection>) -> SiemTemplate {
+    let failing = connections.iter().filter(|c| c.failing.is_some());
+    SiemTemplate {
+        shell: Shell {
+            failing_feeds: failing.map(|c| c.name.clone()).collect(),
+            siem: if connections.len() == 1 {
+                "Sentinel"
+            } else {
+                "SIEM"
+            },
+            ..administrator("siem")
+        },
+        title: if connections.len() == 1 {
+            "Sentinel"
+        } else {
+            "SIEM"
+        },
+        connections,
+        tested: false,
+    }
+}
+fn connection(
+    name: &str,
+    kind: &'static str,
+    destination: &str,
+    behind: i64,
+    failing: Option<&str>,
+) -> Connection {
+    Connection {
+        name: name.into(),
+        kind,
+        destination: destination.into(),
+        sent: 812 - behind,
+        total: 812,
+        // Nothing has been sent since it stopped getting through.
+        last: Some(When(NOW - if failing.is_some() { 1260 } else { 5 })),
+        failing: failing.map(|p| (When(NOW - 1200), p.into())),
+        confirms: kind != "Syslog",
+    }
+}
 fn audit() -> LogTemplate {
     let entries = [
         (
@@ -177,20 +219,8 @@ fn audit() -> LogTemplate {
             log::line(&entry, Uuid::from_u128(1), &people("priya"), &files)
         })
         .collect();
-    let siem = |name: &str, kind, behind, confirms, failing: Option<&str>| Siem {
-        name: name.into(),
-        kind,
-        behind,
-        // Nothing has been sent since it stopped getting through.
-        sent: Some(When(NOW - if failing.is_some() { 1260 } else { 5 })),
-        confirms,
-        failing: failing.map(|p| (When(NOW - 1200), p.into())),
-    };
     LogTemplate {
-        shell: Shell {
-            failing_feeds: vec!["Backup".into()],
-            ..administrator("log")
-        },
+        shell: administrator("log"),
         from: String::new(),
         to: String::new(),
         carry: "q=".into(),
@@ -227,17 +257,6 @@ fn audit() -> LogTemplate {
         lines,
         older: Some(763),
         first_page: true,
-        siems: vec![
-            siem("Security operations", "Microsoft Sentinel", 0, true, None),
-            siem("Data centre", "Syslog", 0, false, None),
-            siem(
-                "Backup",
-                "Splunk",
-                37,
-                true,
-                Some("It refused Brigalow\u{2019}s credentials."),
-            ),
-        ],
     }
 }
 fn person(actor: &str) -> Principal {
@@ -870,6 +889,26 @@ fn pages() -> Vec<(&'static str, String)> {
             }),
         ),
         ("audit-log", render(audit().render())),
+        (
+            "siem",
+            render(
+                siem(vec![connection("Microsoft Sentinel", "Microsoft Sentinel", "Brigalow_CL", 0, None)])
+                    .render(),
+            ),
+        ),
+        (
+            "siem-several",
+            render(
+                siem(vec![
+                    connection("Security operations", "Microsoft Sentinel", "Brigalow_CL", 0, None),
+                    connection("Data centre", "Syslog", "siem.example.gov.au, port 6514", 2, None),
+                    connection("Archive", "Syslog", "logs.example.gov.au, port 6514", 0, None),
+                    connection("Backup", "Splunk", "splunk.example.gov.au", 37, Some("It refused Brigalow\u{2019}s credentials.")),
+                ])
+                .render(),
+            ),
+        ),
+        ("siem-none", render(siem(vec![]).render())),
         ("request", render(request(false, false).render())),
         ("request-rejected", render(request(false, true).render())),
         ("request-script", render(request(true, false).render())),
@@ -943,6 +982,35 @@ fn long_scripts_are_split_and_say_so() {
     assert_eq!(crate::intake::line_link(5001, 1), "?page=2#L5001");
     assert_eq!(crate::intake::line_link(5000, 1), "#L5000");
 }
+/// The SIEM has a page of its own, named after the product when there's only one.
+#[test]
+fn siem_page_says_what_is_wrong_and_how_to_look() {
+    let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+    let one = page("siem");
+    for text in [
+        "<h1>Sentinel</h1>",
+        "</svg>Sentinel</a>",
+        "812 of 812",
+        "Send a test entry",
+        "summarize Entries = dcount(Seq)",
+    ] {
+        assert!(one.contains(text), "{text}");
+    }
+    let several = page("siem-several");
+    for text in [
+        "<h1>SIEM</h1>",
+        "775 of 812, 37 waiting",
+        "It refused Brigalow",
+        "Nothing is lost",
+        "Syslog doesn\u{2019}t confirm",
+        ", 1 not getting entries",
+    ] {
+        assert!(several.contains(text), "{text}");
+    }
+    let none = page("siem-none");
+    assert!(none.contains("Not connected yet") && !none.contains("Send a test entry"));
+    assert!(!page("audit-log").contains("Not getting through"));
+}
 /// Guides are only useful while they match the screen.
 #[test]
 fn guides_name_only_buttons_links_and_messages_that_exist() {
@@ -969,6 +1037,7 @@ fn guides_name_only_buttons_links_and_messages_that_exist() {
                     "/requests",
                     "/users",
                     "/audit",
+                    "/siem",
                     "/help",
                     "/logout",
                 ]
@@ -1020,7 +1089,7 @@ fn help_puts_your_own_guides_first() {
             "statuses"
         ]
     );
-    assert_eq!(slugs(&sam.others), ["review", "people", "audit"]);
+    assert_eq!(slugs(&sam.others), ["review", "people", "audit", "siem"]);
     assert!(help::topic(developer("help"), &person("sam"), "nope", ENTRA).is_none());
     // Someone who signs in another way isn't told to go to Microsoft.
     let other = Provider::new(
@@ -1094,11 +1163,8 @@ fn users_page_explains_its_limits() {
         "Ticket CHG0031337",
         "Added Submitter. Removed Auditor. Can upload only Modules (.psm1), Module manifests (.psd1).",
         "Reason: \u{201c}This removes",
-        "Syslog doesn\u{2019}t confirm delivery.",
-        "Nothing is lost.",
         "Changed access for Sam Riley",
         "Signed in but has no access yet",
-        "37 waiting to be sent",
     ] {
         assert!(audit.contains(text), "{text}");
     }

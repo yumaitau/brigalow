@@ -13,6 +13,7 @@ mod people;
 pub mod portal;
 pub mod rate_limit;
 pub mod scanner;
+mod siem;
 pub mod signing;
 #[cfg(test)]
 mod ui_tests;
@@ -124,6 +125,8 @@ pub fn application(state: AppState) -> Router {
         .route("/orgs/{org}/audit/export", get(log::export))
         .route("/orgs/{org}/help", get(help::index_page))
         .route("/orgs/{org}/help/{topic}", get(help::topic_page))
+        .route("/orgs/{org}/siem", get(siem::page))
+        .route("/orgs/{org}/siem/test", post(siem::test))
         .route("/orgs/{org}/users", get(users::list))
         .route(
             "/orgs/{org}/users/{key}",
