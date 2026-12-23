@@ -94,7 +94,7 @@ pub(crate) async fn programs_need_a_person(
     let tenant = f.store.tenant(org);
     assert!(tenant.sign_request(blocked).await.unwrap().is_none());
     let html = page(author, format!("/orgs/{org}/scripts/{blocked}")).await;
-    assert!(html.contains("What it runs, line 1") && html.contains("don\u{2019}t run it"));
+    assert!(html.contains("What it runs, line 1") && html.contains("Don\u{2019}t run it"));
     let files: [(&str, &[u8]); 4] = [
         ("Renamed.dll", &exe),
         ("Damaged.exe", &exe[..200]),
