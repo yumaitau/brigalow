@@ -70,6 +70,8 @@ def setup_step(heading, name):
     # The guide counts steps. This document has its own section numbers.
     if name != "azure-setup":
         return text
+    if heading == "Upgrading":  # a whole section here, so its own headings move up a level
+        text = re.sub(r"^### ", "## ", text, flags=re.M)
     return re.sub(r"\bstep (\d)\b", lambda m: f"section {SECTIONS[m[1]]}", text)
 
 

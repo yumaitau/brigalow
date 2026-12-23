@@ -155,7 +155,7 @@ A signed script keeps working wherever it is, even if you block its author. You 
    source "$W/app-command"
    ```
 
-4. Put the changed folder back in the secret store, and delete the copy on your computer.
+4. Store the changed folder where your team keeps it, and delete the copy on your computer.
 
 **Check it worked.** Someone on the new network can sign in, someone on an old one still can, and a phone on mobile data can't.
 
@@ -220,20 +220,20 @@ Requests that were already waiting keep the rule they started with.
 **In the maintenance window**
 
 3. Tell people that signing is paused. In **Approvals**, approve or reject everything that's waiting. Then open a working session (*Azure Deployment Guide*, section 12).
-4. Make a new version of the key in the vault, then give it a new ID in Brigalow:
+4. Make a new key in the vault, with its own name and a new ID in Brigalow. Put the month in the name:
 
    ```bash
-   az keyvault key create --subscription "$S" --vault-name "$(output vaultName)" \
-     -n script-signing --kty RSA-HSM --size 3072 --ops sign verify
    cp "$W/state.json" "$W/state-before.json"
    python3 - "$W/state.json" <<'PY'
    import json, sys, uuid
    path = sys.argv[1]
    state = json.load(open(path))
    state["script_key"] = str(uuid.uuid4())
+   state["script_key_name"] = "script-signing-2027-02"
    json.dump(state, open(path, "w"))
    PY
    KEY=$(field state script_key)
+   deploy --stage prepare
    ```
 
 5. Choose new policy names and put them in `--policies` in `$W/app-command`. Run it.
@@ -249,7 +249,7 @@ Requests that were already waiting keep the rule they started with.
 
 **Check it worked.** A newly signed script and an old one both show `Valid` on a normal computer.
 
-**If it goes wrong.** Carry on forwards if you can. There's no simple way back, because the deployment tool always uses the newest version of the key. Going back means naming the old version in `deploy.py` by hand and restoring `state-before.json`. That's another reason to rehearse on your test site.
+**If it goes wrong.** Copy `state-before.json` over `state.json`, put the old names back in `--policies`, and run the app command. Brigalow goes back to the old key, which is still in the vault. We haven't rehearsed that either.
 
 **Record.** Both certificates' serial numbers and dates, the key IDs, and who took part.
 
@@ -270,20 +270,23 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
 
 **Get ready before you ever need this**
 
-- Choose two people who can do step 1. They need the **Key Vault Crypto Officer** role on the vault. If you use temporary access, make sure they can turn it on without waiting for someone.
+- Choose two people who can do step 1. They need the **Key Vault Contributor** role on the vault, which can't sign or read passwords. If you use temporary access, make sure they can turn it on without waiting for someone.
 - Choose two key custodians who can do step 2, and leave command-line sign-in on.
 - Practise on the test site. Step 1 can be undone there. Step 2 can't.
 
 **Stop signing**
 
-1. **Fastest: turn the key off in the vault.** This works even if someone controls Brigalow's server, because Brigalow isn't allowed to turn it back on.
+1. **Fastest: cut Brigalow off from the vault.** This works even if someone controls Brigalow's server or has stolen its identity. The vault accepts connections only from Brigalow's network, and Brigalow isn't allowed to reconnect itself.
 
    ```bash
-   az keyvault key set-attributes --subscription "$S" --vault-name <vault name> \
-     -n script-signing --enabled false
+   V=<vault name>
+   C=$(az keyvault show --subscription "$S" -n "$V" \
+     --query "properties.privateEndpointConnections[0].id" -o tsv)
+   az keyvault private-endpoint-connection reject --subscription "$S" -g "$G" \
+     --vault-name "$V" -n "${C##*/}"
    ```
 
-   The site will probably show as unavailable within a minute or two, and won't restart while the key is off. Your SIEM still has the audit log.
+   In our test, the vault refused everything within a minute. The site will probably show as unavailable soon after, and won't restart while it's cut off. Your SIEM still has the audit log.
 
 2. **To keep the site running, disable the key in Brigalow instead.** Do this if you trust the server and the problem is a person or a script. Sign in to a working session as a key custodian (*Azure Deployment Guide*, section 12), then:
 
@@ -293,7 +296,7 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
 
    Nothing more can be signed with it, and nobody can download scripts it signed. **This can't be undone.** If you've just joined the custodians group, run `az logout` and `az login` first, or Azure may not notice for 90 minutes.
 
-3. If you did step 1 and the key turns out to be fine, turn it back on with `--enabled true`. If not, do step 2 as well once the server is safe.
+3. If you did step 1 and the key turns out to be fine, run the last command again with `approve` instead of `reject`. If not, reconnect it once the server is safe, then do step 2 straight away.
 
 **Find out what was signed**
 
@@ -308,12 +311,12 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
    | order by TimeGenerated desc
    ```
 
-5. If you turned on vault logging, get every signature the vault made, and compare the number and times:
+5. Get every signature the vault made, and compare the number and times:
 
    ```kusto
-   AzureDiagnostics
-   | where ResourceProvider == "MICROSOFT.KEYVAULT" and OperationName == "KeySign"
-   | summarize Signatures = count() by bin(TimeGenerated, 1h)
+   AZKVAuditLogs
+   | where OperationName == "KeySign"
+   | summarize Signatures = count() by bin(TimeGenerated, 1h), CallerIpAddress
    ```
 
    A signature in the vault's list with nothing in Brigalow's at that time is the one to worry about.
@@ -381,7 +384,7 @@ Nothing is lost while it's down. Brigalow remembers the last entry that arrived 
    | The token was refused | Make a new token in the SIEM, replace the token file and restart Brigalow |
    | The address didn't answer | Check the SIEM is running, and that the network allows the connection |
    | The certificate isn't trusted | Check whether the SIEM's certificate was replaced. Update `tls_ca_file` if you use your own authority |
-   | Microsoft Sentinel refused it | Check that Brigalow's managed identity still has the **Monitoring Metrics Publisher** role on the `brigalow-audit` data collection rule |
+   | Microsoft Sentinel refused it | Check that Brigalow's managed identity still has the **Monitoring Metrics Publisher** role on the `brigalow-audit-log` data collection rule, and that the `brigalow-dce` data collection endpoint still exists |
    | The page has no connection at all | Someone ran the app command without `--sentinel`. Add it and run it again |
 
 3. Wait up to five minutes, then refresh the page.
@@ -540,10 +543,12 @@ This makes a temporary copy and leaves the real database alone. The copy costs m
 4. Wait two minutes, then read the answer in Log Analytics:
 
    ```kusto
-   ContainerAppConsoleLogs_CL
-   | where ContainerJobName_s == "db-check"
-   | project TimeGenerated, Log_s
+   ContainerAppConsoleLogs
+   | where JobName == "db-check"
+   | project TimeGenerated, Log
    ```
+
+   If the job fails, check whether you've replaced the passwords (SOP 18) since the time you restored to. The copy still has the old one.
 
 5. Delete the copy. **Check that the name ends in `-drill` before you press Enter.**
 
@@ -582,7 +587,8 @@ Nothing is lost while either is down. Emails that still matter are sent when it'
    | Brigalow isn't allowed to send from this mailbox | Ask an Exchange administrator to run `Test-ServicePrincipalAuthorization` for Brigalow and the mailbox. A new permission can take two hours |
    | Microsoft 365 has no mailbox at that address | Check whether it was renamed or deleted |
    | Azure didn't give Brigalow a sign-in token | Open a working session (*Azure Deployment Guide*, section 12) and run the app command again |
-   | It didn't accept Brigalow's username or password | Get a new password from the feed's owner. Put it in the private folder and run the app command again |
+   | It didn't accept Brigalow's username or password | Get a new password from the feed's owner. In a working session, run `deploy --stage feed-password --feed "<feed name>"` and type it in |
+   | The feed's password isn't in Key Vault, or Key Vault doesn't let Brigalow read it | Run the same command. It stores the password and gives Brigalow permission again |
    | There's no collection at that address | Ask the feed's owner whether it moved |
    | Brigalow couldn't connect | Check that your firewall allows the address on the page |
 
@@ -629,3 +635,54 @@ Do this only when your security team agrees that the address is safe.
 **Check it worked.** The signed script can be downloaded again, or the blocked one passes when it's uploaded again.
 
 **Record.** The script, the list and what it matched, what you decided and who agreed. Review the `ignore` list every three months with SOP 5.
+
+# Replace the passwords
+
+::: card
+| Procedure | |
+|---|---|
+| Purpose | Replace the passwords Brigalow uses, all of which are in Key Vault |
+| Who | Azure operator |
+| When | Every year, and straight away if you think one has been seen |
+| Time | 30 minutes. The site can't be used for about five of them |
+:::
+
+Nobody has to choose, type or see these passwords. The tool makes new ones and puts them straight into Key Vault. The signing key isn't a password, so use SOP 8 for that.
+
+**Before you start.** Tell people when it will happen. Open a working session (*Azure Deployment Guide*, section 12). Check that no script is **Checking**, because this restarts Brigalow and interrupts them.
+
+1. Replace the database owner's password. This also puts the template's other settings back, so repeat any changes you made in section 11 of the *Azure Deployment Guide*:
+
+   ```bash
+   deploy --stage azure
+   ```
+
+2. Replace the website's database password and the one that fetches the sandbox image. **Run both lines together,** because the site can't work properly between them:
+
+   ```bash
+   deploy --stage passwords
+   source "$W/app-command"
+   ```
+
+3. For each threat feed with a password, get a new one from its owner. Then run this and type it in:
+
+   ```bash
+   deploy --stage feed-password --feed "<feed name>"
+   ```
+
+**Check it worked.** `/healthz` says `ok`, a harmless script gets signed, and **Threat lists** says **Up to date** after the next update.
+
+**If it goes wrong.** Run the step again. Each one makes a new password and sets it in both places.
+
+**Record.** The date, which passwords you replaced, and why.
+
+::: note
+Old versions stay in the vault's history, but they no longer open anything. The vault's log shows every time a password is read. Addresses that start with `10.60.` are Brigalow's own network, and anything else needs explaining:
+
+```kusto
+AZKVAuditLogs
+| where OperationName == "SecretGet"
+| project TimeGenerated, RequestUri, CallerIpAddress,
+    ClientId = tostring(Identity.claim.appid), ResultSignature
+```
+:::

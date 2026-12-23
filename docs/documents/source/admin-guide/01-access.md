@@ -438,6 +438,7 @@ Blocking the person who made a token also turns it off.
 | Monthly | Download the audit log, verify it and store it | SOP 13 |
 | Every three months | Review who has each role | SOP 5 |
 | Every six months | Practise restoring the database | SOP 15 |
+| Every year | Replace the passwords in Key Vault | SOP 18 |
 | When there's a release | Upgrade the test site, then production | SOP 14 |
 | Two months before it expires | Replace the signing certificate | SOP 8 |
 

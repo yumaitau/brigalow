@@ -8,12 +8,14 @@ Brigalow checks PowerShell scripts and signs the ones that pass. On Azure it run
 |---|---|---|
 | **Container Apps** | Runs Brigalow's website and API | One copy, 0.5 CPU, 1 GB of memory |
 | **Container Instances** | Runs each script in a throwaway sandbox | 2 CPU, 4 GB, for a few minutes per upload |
-| **Key Vault Premium** | Holds the signing keys in an HSM | RSA 3072-bit keys that can't be exported |
+| **Key Vault Premium** | Holds the signing keys in an HSM, and every password | RSA 3072-bit keys that can't be exported |
+| **Private endpoint** | The only way in to Key Vault | One |
 | **Azure Database for PostgreSQL** | Keeps scripts, decisions and the audit log | Version 16, Burstable B1ms, 32 GB |
 | **Container Registry** | Holds the Brigalow and sandbox images | Basic |
-| **Log Analytics** | App logs, and the audit table for Microsoft Sentinel | 30 days, up to 1 GB a day |
-| **Virtual Network** | Keeps the database and sandboxes private | Three subnets |
-| **Managed identity** | How Brigalow signs in to Azure, with no password | One |
+| **Log Analytics** | App logs, every use of the vault, and the audit table for Microsoft Sentinel | 30 days, up to 1 GB a day |
+| **Data collection endpoint and rule** | The way in to the audit table, if you use Sentinel | One of each |
+| **Virtual Network** | Keeps the database, vault and sandboxes private | Four subnets |
+| **Managed identity** | How Brigalow signs in to Azure, with no password | Two: one for the website, one for database set-up jobs |
 
 ## What you'll have at the end
 
@@ -25,7 +27,7 @@ Brigalow checks PowerShell scripts and signs the ones that pass. On Azure it run
 
 ## How long it takes
 
-Allow about an hour, plus however long your certificate authority takes to issue one certificate. Creating the Azure resources takes 10 to 15 minutes of that.
+Allow about an hour, plus however long your certificate authority takes to issue one certificate. Creating the Azure resources takes 5 to 15 minutes of that.
 
 # Plan it first
 
@@ -79,6 +81,7 @@ Use the [Azure pricing calculator](https://azure.microsoft.com/pricing/calculato
 | Container Instances | Seconds used by each scan |
 | Container Registry | A daily rate for the size you choose |
 | Log Analytics and Sentinel | Each GB collected, and keeping it past the included period |
+| Private endpoint | Each hour it exists, plus a little for the data through it |
 
 # How it's secured on Azure
 
@@ -95,7 +98,9 @@ Use the [Azure pricing calculator](https://azure.microsoft.com/pricing/calculato
 | Sandbox | Anywhere, including the internet and Azure's own DNS and metadata services | any | **No** |
 | Brigalow | Database | 5432, encrypted | Yes |
 | Internet | Database | any | **No.** It has no public address |
-| Brigalow | Key Vault, Entra ID, Azure, data collection rule | 443 | Yes |
+| Brigalow | Key Vault, through its private endpoint | 443 | Yes |
+| Internet | Key Vault | any | **No** |
+| Brigalow | Entra ID, Azure, data collection endpoint | 443 | Yes |
 | Brigalow | Microsoft Graph and your threat feeds, if you use them | 443 | Yes |
 | Brigalow | Anywhere else | any | Yes. The template doesn't limit it. A firewall can (section 11) |
 
@@ -106,14 +111,32 @@ Use the [Azure pricing calculator](https://azure.microsoft.com/pricing/calculato
 | Who | Role | On what |
 |---|---|---|
 | Brigalow | A custom role that can only read keys and sign | This vault only |
+| Brigalow | Key Vault Secrets User | Each of its own passwords, one by one |
 | Brigalow | AcrPull | This registry only |
 | Brigalow | Azure Container Instances Contributor | The sandbox resource group only |
 | Brigalow | A custom role that can only join containers to a subnet | The sandbox subnet only |
 | Brigalow | Monitoring Metrics Publisher, if you add Sentinel | The data collection rule only |
 | Brigalow | Application Mail.Send, if you add email. It's given in Exchange, not Azure | One mailbox only |
-| Key operator (a person) | Key Vault Crypto Officer | This vault only |
+| Database set-up jobs | Key Vault Secrets User | The two database passwords only |
+| Database set-up jobs | AcrPull | This registry only |
+| People | None | Nobody is given a role that opens the vault |
 
-Brigalow can use the signing key, but it can't change, copy or delete keys. Azure's ready-made **Key Vault Crypto User** role allows more than that, so the template makes a smaller one. The key operator can create keys and turn them off, but can't export them either.
+Brigalow can use the signing key, but it can't change, copy or delete keys. Azure's ready-made **Key Vault Crypto User** role allows more than that, so the template makes a smaller one.
+
+The template puts keys and passwords in through Azure Resource Manager, which can add them but can't read passwords back. That's why nobody needs access to what's inside.
+
+## Where the passwords are
+
+Every password is in Key Vault. The deployment tool makes them, so you never see, type or store one. The only exception is a threat feed's password, which its owner gives you and the tool asks you to type.
+
+| Password | Who can read it |
+|---|---|
+| Website's database login | Brigalow, and database set-up jobs |
+| Database owner | Database set-up jobs only. The website can't |
+| Fetching the sandbox image | Brigalow |
+| Each threat feed | Brigalow |
+
+Everything else signs in as a managed identity and has no password: the vault, the audit log, email and the image registry. To replace the passwords, follow SOP 18.
 
 # Before you start
 
@@ -174,7 +197,8 @@ Azure does the building, so you don't need Docker. The first image takes six to 
 **Check it worked.** The key type should say `RSA-HSM`:
 
 ```bash
-az keyvault key show --subscription "$S" --vault-name "$(output vaultName)" -n script-signing --query key.kty -o tsv
+az resource show --subscription "$S" -g "$G" --namespace Microsoft.KeyVault --parent "vaults/$(output vaultName)" \
+  --resource-type keys -n script-signing --query properties.kty -o tsv
 ```
 
 ## Connect Microsoft Entra ID
@@ -284,7 +308,9 @@ Without timestamps, every signature stops working when the certificate expires.
 
 ![How audit entries reach Microsoft Sentinel](diagrams/azure-logging.png)
 
-1. Add `--sentinel` to `$W/app-command` and run it. This creates a table called `Brigalow_CL` that only Brigalow can write to.
+Brigalow signs in as its managed identity and sends each entry to a **data collection endpoint**. A **data collection rule** checks who's sending, then puts it in the table. There's no password or key.
+
+1. Add `--sentinel` to `$W/app-command` and run it. This creates the endpoint, the rule and a table called `Brigalow_CL`, and gives only Brigalow permission to use the rule.
 2. In the Azure portal, turn on Microsoft Sentinel for the workspace.
 3. In Brigalow, open **Sentinel** and choose **Send a test entry**.
 4. In the workspace, choose **Logs** and run:
@@ -323,26 +349,11 @@ We've installed and tested the design in section 1. We haven't built the one in 
 
 Run these after the install. They work with the templates as they are.
 
-**Stop deleted keys from being lost for good.** You can't turn this off again, and that's the point:
-
-```bash
-az keyvault update --subscription "$S" -g "$G" -n "$(output vaultName)" --enable-purge-protection true
-```
-
 **Keep database backups for longer:**
 
 ```bash
 PG=$(az postgres flexible-server list --subscription "$S" -g "$G" --query "[0].name" -o tsv)
 az postgres flexible-server update --subscription "$S" -g "$G" -n "$PG" --backup-retention 35
-```
-
-**Record every use of the vault,** so you can compare Azure's list of signatures with Brigalow's:
-
-```bash
-az monitor diagnostic-settings create --subscription "$S" --name audit \
-  --resource "$(az keyvault show --subscription "$S" -n "$(output vaultName)" --query id -o tsv)" \
-  --workspace "$(az monitor log-analytics workspace show --subscription "$S" -g "$G" -n brigalow-logs --query id -o tsv)" \
-  --logs '[{"category":"AuditEvent","enabled":true}]'
 ```
 
 **Remove the daily limit on logs, and keep them for a year.** With the limit on, Azure stops collecting for the rest of the day once it's reached:
@@ -354,7 +365,7 @@ az monitor log-analytics workspace update --subscription "$S" -g "$G" -n brigalo
 **Allow only Australian regions,** with the built-in *Allowed locations* Azure Policy on the subscription.
 
 ::: note
-Running the `main.bicep` template again puts its own settings back, including the backup and log settings above. You don't need to run it for an ordinary upgrade.
+Running `deploy --stage azure` again puts the template's own settings back, including the backup and log settings above. You don't need to run it for an ordinary upgrade.
 :::
 
 ## Changes that need work on the templates
@@ -362,7 +373,8 @@ Running the `main.bicep` template again puts its own settings back, including th
 | Change | Why | What's involved |
 |---|---|---|
 | Internal address only | The site can't be reached from the internet at all | Set `internal: true` in `main.bicep` before the first install. It can't be changed later. You'll also need private DNS |
-| Private endpoints for the vault and registry | They stop accepting connections from outside | Add the endpoints and DNS zones, then turn off public access. The registry needs the Premium size |
+| Private endpoint for the registry | It stops accepting connections from outside | Move it to the Premium size, add the endpoint and DNS zones, then turn off public access |
+| Private link for Azure Monitor | The data collection endpoint stops accepting connections from outside. It already refuses anyone but Brigalow | Add the endpoint and workspace to an Azure Monitor Private Link Scope. This affects how everything on the network reaches Azure Monitor |
 | Hub network and firewall | Everything goes through your usual controls | Peer the networks, and route outbound traffic through the firewall |
 | Zone-redundant database | It survives the loss of one data centre | A General Purpose database, in a region with availability zones |
 | Your security team's workspace | They already watch it | Deploy `sentinel.bicep` to that workspace |
@@ -389,11 +401,11 @@ Computers never contact Brigalow to run a signed script, so an outage stops new 
 | Real certificate loaded, and the test one not trusted anywhere in production | | |
 | At least two administrators and two approvers | | |
 | Conditional Access on, and tested | | |
-| Purge protection on | | |
+| Nobody has a role that opens the vault, and alerts are set for changes to its roles and network | | |
 | Backups set, and a restore practised (SOP 15) | | |
 | Audit log reaching the SIEM (section 10.3), with alerts (*Administrator Guide*, guide 6) | | |
 | Emergency key procedure read by everyone who'd do it (SOP 9) | | |
-| Private folder in the secret store, and copies deleted | | |
+| Private folder kept where only Azure operators can change it, and other copies deleted | | |
 | How long to keep uploads agreed with the records team | | |
 
 # Finish, and come back later
@@ -423,10 +435,10 @@ Always upgrade the test site first.
 If the new version doesn't start, Azure keeps the old one running. Fix the setting it's complaining about and run the command again. The messages are in Log Analytics:
 
 ```kusto
-ContainerAppConsoleLogs_CL
-| where ContainerAppName_s == "brigalow"
+ContainerAppConsoleLogs
+| where ContainerAppName == "brigalow"
 | top 50 by TimeGenerated desc
-| project TimeGenerated, Log_s
+| project TimeGenerated, Log
 ```
 
 Don't run an older version against a database that's been migrated. It will refuse to start. Going back after a migration means rebuilding the old version, restoring the database to a time before it, and pointing Brigalow at the restored copy by hand. We haven't rehearsed that, so always try an upgrade on the test site first.
@@ -447,7 +459,7 @@ This deletes the scripts, decisions and audit log. Download the audit log as evi
 
 3. In Entra ID, delete the **Brigalow** app registration and the four groups.
 
-The vault can be recovered for a while after deletion: 7 days with our template. With purge protection on, nobody can delete it sooner.
+The vault can be recovered for 90 days after you delete it, and nobody can remove it for good before then. To install Brigalow again in that time, use a different resource group name, because the vault's name comes from it.
 
 # When something goes wrong
 
@@ -458,7 +470,8 @@ More problems that come up during an install:
 | What you see | What to do |
 |---|---|
 | `AuthorizationFailed` in section 5 | You need **Owner**, because the template assigns roles |
-| The `prepare` stage can't create a key | Azure can take a few minutes to apply a new role. Wait five minutes and run it again |
+| `Waiting for Azure to let` a job read its passwords | Nothing. A new permission can take a few minutes, and the tool tries again by itself |
+| `VaultAlreadyExists`, or a message about a deleted vault | You've installed in this resource group before. Use a different resource group name, or recover the old vault |
 | `--work must be private (0700)` | Run `chmod 700 "$W"` |
 | Loading the certificate returns 422 | The certificate isn't for this key, isn't for code signing, or doesn't lead to `root.pem`. Load the signing certificate first in the list |
 | Every script says **Couldn't finish** | Look in the sandbox resource group. The usual causes are a quota for Container Instances or a policy that blocks them |

@@ -235,12 +235,12 @@ Build systems can send a file's fingerprint instead of the file, using the `brig
 | Connects to | Why | How it signs in | What's sent | If it's down |
 |---|---|---|---|---|
 | Microsoft Entra ID | Sign-in | OpenID Connect with PKCE | Nothing about scripts | Nobody new can sign in |
-| Azure Key Vault | Signing | Managed identity | A fingerprint | Nothing can be signed, and the site may be unavailable |
+| Azure Key Vault | Signing, and its own passwords | Managed identity, over a private connection | A fingerprint | Nothing can be signed, and the site may be unavailable |
 | Azure Container Instances | Sandboxes | Managed identity | The script, inside your network | Scripts can't be checked |
-| Azure Monitor (Logs Ingestion) | Sentinel | Managed identity | Audit entries | Brigalow keeps its place and catches up |
+| Azure Monitor, through a data collection endpoint and rule | Sentinel | Managed identity | Audit entries | Brigalow keeps its place and catches up |
 | Splunk, HTTPS, syslog | Other SIEMs | A token, or TLS | Audit entries | The same |
 | Microsoft Graph (optional) | Email | Managed identity | Names, script names, reasons and links | Emails wait, and are sent later if they still matter |
-| TAXII 2.1 feeds (optional) | Threat lists | A password or token | Nothing about scripts | The last copy is used, and each script says so |
+| TAXII 2.1 feeds (optional) | Threat lists | A password or token, kept in Key Vault | Nothing about scripts | The last copy is used, and each script says so |
 | Timestamp service | Proof of when | None | A fingerprint of the signature | Scripts that need one can't be signed |
 | Azure Artifact Signing (optional) | Another way to sign | Managed identity | A fingerprint | Requests that use it fail |
 | Your own checks, called gates (optional) | Extra rules before signing | A shared secret | IDs, the requester's verified details and the fingerprint | The request is refused |
@@ -316,9 +316,9 @@ Each email has a unique reason, such as "this reviewer, this script, 24-hour rem
 The *Azure Deployment Guide* has the network, permissions and sizes in detail. The main points:
 
 - Everything is in one Australian region.
-- The database and sandboxes have no public address.
+- The database and sandboxes have no public address, and Key Vault refuses everyone outside Brigalow's network.
 - The website accepts connections only from networks you list.
-- Brigalow signs in to Azure with a managed identity, so there's no password to leak.
+- Brigalow signs in to Azure with a managed identity, so there's no password to leak. The few passwords it can't avoid, such as the database's, are in Key Vault.
 - One copy runs at a time.
 
 ![A production design to aim for](diagrams/azure-production.png)
@@ -348,7 +348,7 @@ The second picture is what we recommend for production. We haven't built it, and
 |---|---|---|
 | Scripts, decisions, audit log, names | Database in your region | No |
 | Backups | The same region | No |
-| Signing key | Key Vault in your region | No |
+| Signing key and passwords | Key Vault in your region | No |
 | Audit entries for Sentinel | Log Analytics in your region | No |
 | Audit entries for another SIEM | Wherever it's hosted. They include names, script names and reviewers' reasons | That depends on your SIEM |
 | Sign-in | Microsoft Entra ID | That depends on your Microsoft tenant, not Brigalow |

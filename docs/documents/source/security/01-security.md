@@ -85,7 +85,9 @@ The last column names the automated test for each threat, where there is one. We
 | A threat feed is wrong, hostile or down | A feed can only make results stricter, never get a script signed. Its text is limited and cleaned | A wrong entry blocks good scripts until an operator ignores it | AT-INTEL-01 |
 | A script is found to be harmful after it's signed | Signed scripts are compared again when a list changes. A match stops downloads and tells administrators | Copies already on computers still run | AT-INTEL-01 |
 | Too many requests | Limits per person and token, on size, and on how much runs at once | A large attack on the network itself | AT-OPS-02 |
-| Secrets end up in logs | Secrets come from files or the environment, and are hidden in messages | Secrets people put in their own scripts | AT-OPS-01 |
+| Secrets end up in logs | Secrets come from Key Vault, files or the environment, and are hidden in messages | Secrets people put in their own scripts | AT-OPS-01 |
+| Someone steals a password from the vault | Closed to the internet. Nobody has a role that opens it, and each identity can read only its own | An Azure Owner can give themselves access. The vault's log would show it | Checked on Azure |
+| Brigalow's Azure identity is stolen | It's useless against the vault from outside Brigalow's network. SOP 9 cuts it off completely | Someone who controls the server itself can use it until then | Checked on Azure |
 | A component with a known flaw | Rust components are pinned and checked against a public list in every build | Flaws nobody has reported. The system packages in the images aren't checked automatically | Build audit |
 
 # Running untrusted scripts safely
@@ -157,12 +159,22 @@ Brigalow doesn't contain any home-made cryptography. It uses published Rust libr
 | Secret | Where it's kept | Who can read it |
 |---|---|---|
 | Signing key | HSM | Nobody |
-| Database password for the website | Container Apps secret | Azure Owners and Contributors on that resource |
-| Database owner password | Your secret store. Database set-up jobs hold it while they run, then they're deleted | Operators |
-| Registry password for the sandbox image | Container Apps secret. It can only fetch that one image | Azure Owners and Contributors on that resource |
+| Database password for the website | Key Vault | Brigalow, and database set-up jobs |
+| Database owner's password | Key Vault | Database set-up jobs only. The website can't |
+| Password for fetching the sandbox image. It can fetch that one image and nothing else | Key Vault | Brigalow |
+| Threat feed passwords | Key Vault. Brigalow reads one each time it updates that list, and keeps no copy | Brigalow |
+
+The vault protects all of them the same way:
+
+- **It's closed to the internet.** Only Brigalow's own network can reach it.
+- **Nobody is given a role that opens it.** The tool makes each password in memory and passes it straight to Azure, so no person or file ever has it.
+- **Each identity can read only the passwords it needs.** Set-up jobs use a separate identity, which code inside the job can't use.
+- **Every use is logged,** and nothing can be deleted for good until its recovery period ends.
+
+Everything else on Azure signs in as a managed identity, with no password at all. That includes the audit log's connection to Microsoft Sentinel. The log workspace refuses shared keys.
 
 ::: warning
-Anyone with **Owner** or **Contributor** on the resource group can read the website's secrets and change what runs. Treat those roles like administrator access to Brigalow, and make them temporary.
+Someone with **Owner** on the resource group can give themselves access to the vault. Someone with **Contributor** can read the passwords the website is using, and change what it runs. Treat both roles like administrator access to Brigalow, and make them temporary.
 :::
 
 # What's been tested, and what hasn't
@@ -171,7 +183,7 @@ Anyone with **Owner** or **Contributor** on the resource group can read the webs
 
 | What | How |
 |---|---|
-| The controls in section 5 | 127 automated tests, against a real database, a software HSM and a test identity provider. All passed on 23 December 2026 |
+| The controls in section 5 | 128 automated tests, against a real database, a software HSM and a test identity provider. All passed on 23 December 2026 |
 | The sandbox's network | A script on the live test site tried Azure's DNS and metadata services and the internet. Nothing got through |
 | Restoring the database | A real restore on Azure. Every audit entry was there |
 | Signatures | Checked with OpenSSL and `osslsigncode`, which are independent of Brigalow, and on Windows PowerShell 5.1 |
