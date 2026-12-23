@@ -13,7 +13,12 @@ pub(crate) struct Outside {
 impl Outside {
     pub(crate) fn start() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        for (name, content) in [("status", "202"), ("feed", "200"), ("objects.json", "[]")] {
+        for (name, content) in [
+            ("status", "202"),
+            ("feed", "200"),
+            ("entra", "0"),
+            ("objects.json", "[]"),
+        ] {
             std::fs::write(dir.path().join(name), content).unwrap();
         }
         let secret = dir.path().join("secret");
@@ -85,10 +90,20 @@ impl Outside {
         threats::Feed::new(&config, Some(threats::Secret::Vault(secret))).unwrap()
     }
     fn mailer(&self, org: Uuid) -> Arc<mail::Mailer> {
+        self.mailer_in(org, None)
+    }
+    /// Sends from Brigalow's own tenant, or from another one that approved its app.
+    fn mailer_in(&self, org: Uuid, tenant: Option<(Uuid, Uuid)>) -> Arc<mail::Mailer> {
         let config = mail::Config {
             org,
-            from: "brigalow@example.test".into(),
+            from: match tenant {
+                Some(_) => "brigalow@elsewhere.test".into(),
+                None => "brigalow@example.test".into(),
+            },
             client_id: Uuid::from_u128(7),
+            tenant_id: tenant.map(|t| t.0),
+            app_id: tenant.map(|t| t.1),
+            login_url: self.https.clone(),
             graph_url: self.https.clone(),
             tls_ca_file: Self::ca(),
             remind_after_hours: vec![24],
@@ -99,7 +114,10 @@ impl Outside {
             &self.identity,
             "test-header".into(),
             config.client_id,
-            &self.https,
+            match tenant {
+                Some(_) => "api://AzureADTokenExchange",
+                None => &self.https,
+            },
         )
         .unwrap();
         Arc::new(mail::Mailer::new(&config, "https://brigalow.test/", identity).unwrap())
@@ -393,17 +411,8 @@ pub(crate) async fn a_feed_changes_what_can_be_signed(
     assert_eq!(fetch(f, author, &download).await.0, 200);
     f.router = old;
 }
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn at_mail_01_people_hear_once_about_what_needs_them() {
-    let f = fixture().await;
-    let org = f.orgs[0];
-    let tenant = f.store.tenant(org);
-    let outside = Outside::start();
-    let mailer = {
-        let outside = &outside;
-        tokio::task::block_in_place(|| outside.mailer(org))
-    };
-    let state = AppState {
+fn sending(f: &Fixture, mailer: &Arc<mail::Mailer>) -> AppState {
+    AppState {
         intake: None,
         portal: Portal {
             mail: vec![mailer.clone()],
@@ -418,7 +427,82 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
         store: f.store.clone(),
         mode: Mode::Lab,
         identity: Some(f.identity.clone()),
+    }
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn at_mail_02_email_can_come_from_another_tenant() {
+    let f = fixture().await;
+    let org = f.orgs[0];
+    let tenant = f.store.tenant(org);
+    let outside = Outside::start();
+    let there = Some((Uuid::from_u128(8), Uuid::from_u128(9)));
+    let mailer = {
+        let outside = &outside;
+        tokio::task::block_in_place(|| outside.mailer_in(org, there))
     };
+    let state = sending(&f, &mailer);
+    let ask = |who: &'static str, reason: &'static str| {
+        let tenant = &tenant;
+        async move {
+            let login = format!("{who}@example.test");
+            tenant
+                .remember_person(who, who, Some(&login), &[Role::OrgAdmin])
+                .await
+                .unwrap();
+            tenant
+                .queue_mail(reason, who, "test", who, &json!({}))
+                .await
+                .unwrap();
+        }
+    };
+    let again = || async {
+        sqlx::query("UPDATE brigalow.outbox SET next_try=clock_timestamp() WHERE org_id=$1")
+            .bind(org)
+            .execute(&f.admin)
+            .await
+            .unwrap();
+        mailer.deliver(&state, &tenant, 0).await.unwrap();
+        tenant.mail_status().await.unwrap()
+    };
+    ask("priya", "one").await;
+
+    // Until that organisation approves the app, nothing is lost and the page says why.
+    for (code, says) in [
+        ("7000229", "hasn\u{2019}t approved"),
+        ("700016", "hasn\u{2019}t approved"),
+        ("700213", "didn\u{2019}t let Brigalow sign in"),
+    ] {
+        outside.say("entra", code);
+        let status = again().await;
+        assert!(status.problem.unwrap().contains(says), "{code}");
+        assert_eq!(status.waiting, 1);
+    }
+    assert!(outside.sent().is_empty());
+
+    // Then it's sent with a token from that tenant. The next message reuses the token.
+    outside.say("entra", "0");
+    std::fs::remove_file(outside.dir.path().join("sign-ins")).unwrap();
+    assert!(again().await.problem.is_none());
+    ask("sam", "two").await;
+    assert!(again().await.problem.is_none());
+    let sent: Vec<_> = outside.sent().into_iter().map(|m| m.0).collect();
+    assert_eq!(sent, ["priya@example.test", "sam@example.test"]);
+    let sign_ins = std::fs::read_to_string(outside.dir.path().join("sign-ins")).unwrap();
+    assert_eq!(sign_ins, "x");
+    f.store.close().await;
+    f.admin.close().await;
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn at_mail_01_people_hear_once_about_what_needs_them() {
+    let f = fixture().await;
+    let org = f.orgs[0];
+    let tenant = f.store.tenant(org);
+    let outside = Outside::start();
+    let mailer = {
+        let outside = &outside;
+        tokio::task::block_in_place(|| outside.mailer(org))
+    };
+    let state = sending(&f, &mailer);
     for (who, name, login, roles) in [
         ("priya", "Priya", "priya@example.test", vec![Role::OrgAdmin]),
         (

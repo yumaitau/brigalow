@@ -1,7 +1,7 @@
-"""Loopback-only stand-in for Microsoft Graph, Key Vault, a TAXII 2.1 feed and Azure's identity endpoint.
+"""Loopback-only stand-in for Microsoft Graph and sign-in, Key Vault, a TAXII 2.1 feed and Azure's identity endpoint.
 
 Prints the HTTPS port, then the identity port. `status` holds the answer Graph gives, and `feed`
-the one the feed gives. `objects.json` is a list of [date added, object] pairs."""
+the one the feed gives. `entra` holds the error code sign-in to another tenant gives, or 0. `objects.json` is a list of [date added, object] pairs."""
 import base64
 import http.server
 import json
@@ -32,16 +32,33 @@ class Quiet(http.server.BaseHTTPRequestHandler):
 
 class Https(Quiet):
     def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path.endswith("/token"):
+            return self.sign_in(dict(urllib.parse.parse_qsl(body.decode())))
+        body = json.loads(body)
         status = int((root / "status").read_text())
-        if self.headers.get("Authorization") != "Bearer graph-token":
-            status = 401
-        if self.path != "/v1.0/users/brigalow@example.test/sendMail":
+        # Each mailbox only accepts a token from its own tenant.
+        tokens = {"/v1.0/users/brigalow@example.test/sendMail": "graph-token", "/v1.0/users/brigalow@elsewhere.test/sendMail": "elsewhere-token"}
+        if self.path not in tokens:
             status = 404
+        elif self.headers.get("Authorization") != "Bearer " + tokens[self.path]:
+            status = 401
         if status == 202:
             with (root / "mail.jsonl").open("a") as out:
                 out.write(json.dumps(body) + "\n")
         self.answer(status)
+
+    def sign_in(self, form):
+        with (root / "sign-ins").open("a") as out:
+            out.write("x")
+        code = int((root / "entra").read_text())
+        good = {
+            "grant_type": "client_credentials", "client_id": "00000000-0000-0000-0000-000000000009", "client_assertion": "exchange-token",
+            "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer", "scope": f"https://127.0.0.1:{self.server.server_address[1]}/.default"}
+        if self.path != "/00000000-0000-0000-0000-000000000008/oauth2/v2.0/token" or form != good:
+            code = 900144
+        body = {"error": "invalid_client", "error_codes": [code]} if code else {"access_token": "elsewhere-token", "expires_in": 3599, "token_type": "Bearer"}
+        self.answer(400 if code else 200, json.dumps(body).encode(), Content_Type="application/json")
 
     def do_GET(self):
         path, _, query = self.path.partition("?")
@@ -76,8 +93,9 @@ class Https(Quiet):
 class Identity(Quiet):
     def do_GET(self):
         query = dict(urllib.parse.parse_qsl(self.path.partition("?")[2]))
-        good = self.headers.get("X-IDENTITY-HEADER") == "test-header" and query["resource"].startswith("https://127.0.0.1:")
-        body = {"access_token": "graph-token", "expires_on": "4102444800"} if good else {}
+        exchange = query["resource"] == "api://AzureADTokenExchange"
+        good = self.headers.get("X-IDENTITY-HEADER") == "test-header" and (exchange or query["resource"].startswith("https://127.0.0.1:"))
+        body = {"access_token": "exchange-token" if exchange else "graph-token", "expires_on": "4102444800"} if good else {}
         self.answer(200 if good else 400, json.dumps(body).encode(), Content_Type="application/json")
 
 

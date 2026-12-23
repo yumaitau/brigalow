@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::json;
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 const HOUR: i64 = 3600;
 /// Certificates are worth a reminder this many days before they expire.
@@ -24,6 +25,12 @@ pub struct Config {
     pub from: String,
     /// The managed identity that's allowed to send from it.
     pub client_id: Uuid,
+    /// Only when the mailbox is in another Microsoft 365 organisation: its tenant, and the app that
+    /// organisation approved. The app trusts the managed identity, so there's still no password.
+    pub tenant_id: Option<Uuid>,
+    pub app_id: Option<Uuid>,
+    #[serde(default = "login")]
+    pub login_url: String,
     #[serde(default = "graph")]
     pub graph_url: String,
     pub tls_ca_file: Option<PathBuf>,
@@ -42,6 +49,11 @@ fn utc() -> String {
 fn graph() -> String {
     "https://graph.microsoft.com".into()
 }
+fn login() -> String {
+    "https://login.microsoftonline.com".into()
+}
+/// What a managed identity's token is for when it stands in for an app's password.
+const EXCHANGE: &str = "api://AzureADTokenExchange";
 fn a_day() -> Vec<u32> {
     vec![24]
 }
@@ -53,9 +65,77 @@ pub struct Mailer {
     send: url::Url,
     client: reqwest::Client,
     identity: Arc<brigalow_crypto::azure::ManagedIdentity>,
+    elsewhere: Option<Elsewhere>,
     /// Brigalow's own address, for links.
     site: String,
     zone: String,
+}
+/// Signs in to the tenant the mailbox is in, when that isn't Brigalow's own.
+struct Elsewhere {
+    token_url: url::Url,
+    app_id: Uuid,
+    scope: String,
+    /// The token, and when to get a new one.
+    cached: tokio::sync::Mutex<Option<(Zeroizing<String>, i64)>>,
+}
+impl Elsewhere {
+    async fn token(
+        &self,
+        client: &reqwest::Client,
+        own: &str,
+    ) -> Result<Zeroizing<String>, &'static str> {
+        #[derive(Deserialize)]
+        struct Answer {
+            access_token: String,
+            expires_in: i64,
+        }
+        #[derive(Default, Deserialize)]
+        struct Refusal {
+            #[serde(default)]
+            error_codes: Vec<u32>,
+        }
+        let now = crate::auth::now();
+        let mut cached = self.cached.lock().await;
+        if let Some((token, _)) = cached.as_ref().filter(|(_, until)| *until > now) {
+            return Ok(token.clone());
+        }
+        let response = client
+            .post(self.token_url.clone())
+            .form(&[
+                ("grant_type", "client_credentials"),
+                ("client_id", &self.app_id.to_string()),
+                ("scope", &self.scope),
+                (
+                    "client_assertion_type",
+                    "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+                ),
+                ("client_assertion", own),
+            ])
+            .send()
+            .await
+            .map_err(|_| "Brigalow couldn\u{2019}t reach Microsoft\u{2019}s sign-in service.")?;
+        if !response.status().is_success() {
+            let refusal: Refusal = response.json().await.unwrap_or_default();
+            // Entra's two ways of saying the app isn't in that tenant.
+            return Err(
+                if refusal
+                    .error_codes
+                    .iter()
+                    .any(|c| matches!(c, 700_016 | 7_000_229))
+                {
+                    "The organisation that owns the mailbox hasn\u{2019}t approved Brigalow\u{2019}s email app."
+                } else {
+                    "The organisation that owns the mailbox didn\u{2019}t let Brigalow sign in."
+                },
+            );
+        }
+        let answer: Answer = response.json().await.map_err(|_| {
+            "Microsoft\u{2019}s sign-in service gave an answer Brigalow can\u{2019}t use."
+        })?;
+        let token = Zeroizing::new(answer.access_token);
+        *cached = Some((token.clone(), now + answer.expires_in - 300));
+        Ok(token)
+    }
 }
 /// One plain address: no display name, no list, nothing that could add a header.
 pub(crate) fn address(value: &str) -> bool {
@@ -75,7 +155,10 @@ pub fn build(configs: &[Config], site: Option<&str>) -> Result<Vec<Arc<Mailer>>,
                 return Err("only one email sender for each organisation");
             }
             let site = site.ok_or("email needs sign-in to be set up, so links have an address")?;
-            let resource = c.graph_url.trim_end_matches('/');
+            let resource = match c.app_id {
+                Some(_) => EXCHANGE,
+                None => c.graph_url.trim_end_matches('/'),
+            };
             let identity = crate::config::managed_identity(c.client_id, resource)
                 .map_err(|_| "email needs a managed identity")?;
             Ok(Arc::new(Mailer::new(c, site, identity)?))
@@ -107,6 +190,27 @@ impl Mailer {
             .map_err(|()| "invalid Graph address")?
             .pop_if_empty()
             .extend(["v1.0", "users", &c.from, "sendMail"]);
+        let elsewhere = match (c.tenant_id, c.app_id) {
+            (None, None) => None,
+            (Some(tenant), Some(app_id)) => {
+                let mut token_url =
+                    url::Url::parse(&c.login_url).map_err(|_| "invalid sign-in address")?;
+                if token_url.scheme() != "https"
+                    || token_url.host_str().is_none()
+                    || token_url.path() != "/"
+                {
+                    return Err("invalid sign-in address");
+                }
+                token_url.set_path(&format!("/{tenant}/oauth2/v2.0/token"));
+                Some(Elsewhere {
+                    token_url,
+                    app_id,
+                    scope: format!("{}/.default", c.graph_url.trim_end_matches('/')),
+                    cached: Default::default(),
+                })
+            }
+            _ => return Err("a mailbox in another tenant needs both tenant_id and app_id"),
+        };
         let mut client = reqwest::Client::builder()
             .https_only(true)
             .no_proxy()
@@ -126,6 +230,7 @@ impl Mailer {
             send,
             client: client.build().map_err(|_| "cannot build email client")?,
             identity: Arc::new(identity),
+            elsewhere,
             site: site.trim_end_matches('/').into(),
             zone: c.time_zone.clone(),
         })
@@ -556,6 +661,10 @@ impl Mailer {
             .ok()
             .and_then(Result::ok)
             .ok_or("Azure didn\u{2019}t give Brigalow a sign-in token.")?;
+        let token = match &self.elsewhere {
+            Some(tenant) => tenant.token(&self.client, &token).await?,
+            None => token,
+        };
         let status = self
             .client
             .post(self.send.clone())
@@ -848,6 +957,40 @@ mod tests {
         ] {
             assert!(!address(bad), "{bad}");
         }
+    }
+    #[test]
+    fn a_mailbox_in_another_tenant_needs_all_its_details() {
+        let build = |change: fn(&mut Config)| {
+            let mut config: Config = serde_json::from_value(json!({
+                "org": Uuid::nil(), "from": "brigalow@example.gov.au", "client_id": Uuid::nil()
+            }))
+            .unwrap();
+            change(&mut config);
+            let identity = brigalow_crypto::azure::ManagedIdentity::new(
+                "http://127.0.0.1:1/token",
+                "h".into(),
+                Uuid::nil(),
+                EXCHANGE,
+            )
+            .unwrap();
+            Mailer::new(&config, "https://brigalow.test", identity)
+                .map(|m| m.elsewhere.map(|e| e.token_url.to_string()))
+        };
+        assert_eq!(build(|_| ()), Ok(None));
+        assert!(build(|c| c.tenant_id = Some(Uuid::nil())).is_err());
+        assert!(build(|c| c.app_id = Some(Uuid::nil())).is_err());
+        let both = |c: &mut Config| {
+            (c.tenant_id, c.app_id) = (Some(Uuid::from_u128(1)), Some(Uuid::nil()));
+        };
+        assert_eq!(
+            build(both).unwrap().unwrap(),
+            "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000001/oauth2/v2.0/token"
+        );
+        assert!(build(|c| {
+            (c.tenant_id, c.app_id) = (Some(Uuid::nil()), Some(Uuid::nil()));
+            c.login_url = "http://login.example".into();
+        })
+        .is_err());
     }
     #[test]
     fn a_reminder_is_sent_once_however_late_we_are() {

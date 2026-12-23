@@ -28,6 +28,8 @@ p.add_argument("--sentinel", action="store_true", help="send the audit log to a 
 for name in ("name", "email", "phone", "url"):
     p.add_argument("--support-" + name, help="shown on every page as the place to get help")
 p.add_argument("--email-from", help="mailbox Brigalow's managed identity may send from; see docs/guides/email.md")
+p.add_argument("--email-tenant", help="tenant ID the mailbox is in, if it isn't this one; needs --email-app too")
+p.add_argument("--email-app", help="client ID of the app that tenant approved; see docs/guides/email.md")
 p.add_argument("--time-zone", default="Australia/Sydney", help="time zone for the times in emails")
 p.add_argument("--threat-feeds", help="JSON list of TAXII 2.1 collections; see docs/guides/threat-lists.md")
 p.add_argument("--server", help="name of a restored database server, for the check-restore stage")
@@ -244,6 +246,8 @@ rule_id = {q(siem["ruleId"]["value"])}
 stream = "Custom-Brigalow"
 client_id = {q(out["identityClientId"])}
 """
+    if bool(a.email_tenant) != bool(a.email_app) or a.email_app and not a.email_from:
+        raise SystemExit("A mailbox in another tenant needs --email-from, --email-tenant and --email-app")
     if a.email_from:
         extra += f"""
 [[email]]
@@ -251,7 +255,7 @@ org = {q(state["org"])}
 from = {q(a.email_from)}
 client_id = {q(out["identityClientId"])}
 time_zone = {q(a.time_zone)}
-"""
+""" + (f"tenant_id = {q(a.email_tenant)}\napp_id = {q(a.email_app)}\n" if a.email_app else "")
     used = set()
     for feed in json.loads(pathlib.Path(a.threat_feeds).read_text()) if a.threat_feeds else []:
         if password := feed.pop("password", None):

@@ -47,7 +47,7 @@ Add `--sentinel` to the `app` stage. Brigalow signs in as its managed identity a
 
 ### Send email
 
-Add `--email-from <mailbox>` to the `app` stage, with `--time-zone` if you aren't on Sydney time. Brigalow sends as its managed identity, so there's no password. An Exchange administrator has to allow it first. See [the email guide](../../docs/guides/email.md).
+Add `--email-from <mailbox>` to the `app` stage, with `--time-zone` if you aren't on Sydney time. Brigalow sends as its managed identity, so there's no password. An Exchange administrator has to allow it first. If the mailbox is in another tenant, add `--email-tenant` and `--email-app` too. See [the email guide](../../docs/guides/email.md).
 
 ### Check scripts against threat feeds
 
