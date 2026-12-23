@@ -35,6 +35,17 @@ It uses Office's newest macro signature, V3. Office needs an update from about M
 
 Update the sandbox image before you turn this on. An older one refuses Office files, so they'd all end as "Couldn't finish".
 
+## Programs and installers
+
+Set `programs = true` for a project to accept `.exe`, `.dll` and `.msi` files too, up to 50 MB each. They go through the same page, malware scan, threat lists, approvals and audit log, with these differences:
+
+- **Every one needs a reviewer,** because nobody can read a finished program and Brigalow can't run one.
+- **The uploader has to say where it came from.** Reviewers check that first.
+- **For an installer, the reviewer sees what it would do:** every command and script it runs, the services and files it installs, and the Windows settings it changes.
+- **Some files can't be signed:** ones that already have a signature, drivers, archives such as `.zip`, and packages such as `.msix`. The page says what to do about each.
+
+Sign a program before you put it in an installer, then sign the installer. [How it works](decisions/0007-programs.md). Update the sandbox image first, as for Office files.
+
 ## Make Windows require signed scripts
 
 Install your root certificate in *Trusted Root Certification Authorities* and the signing certificate in *Trusted Publishers*, using Group Policy or Intune. Then set the execution policy to `AllSigned`:
@@ -75,6 +86,7 @@ project = "<project UUID>"
 auto_policy = "scripts-auto"
 review_policy = "scripts-review"
 macros = false                     # true also accepts Office files with macros
+programs = false                   # true also accepts .exe, .dll and .msi files
 ```
 
 On Azure, use `kind = "azure_container_instances"`, which creates and deletes one container per upload. See [the Azure deployment](../deploy/azure/README.md).
@@ -91,6 +103,8 @@ curl --fail --data-binary @Get-Report.ps1 -H "Authorization: Bearer $BRIGALOW_TO
 curl --fail -H "Authorization: Bearer $BRIGALOW_TOKEN" "https://brigalow.example/v1/orgs/$ORG/scripts/$ID"
 curl --fail -H "Authorization: Bearer $BRIGALOW_TOKEN" "https://brigalow.example/v1/orgs/$ORG/scripts/$ID/signed" -o Get-Report.ps1
 ```
+
+For a program or installer, add where it came from: `&origin=https://builds.example/482`, with any spaces and symbols URL-encoded.
 
 ## Limits
 

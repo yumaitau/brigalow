@@ -39,7 +39,7 @@ Brigalow never claims a signature is publicly trusted. It reports the trust tier
 11. Digest signing API and `brig` CLI that hashes locally. Outputs: raw signature, detached CMS/PKCS#7, and RFC 3161 timestamp tokens from a configured TSA.
 12. Append-only, hash-chained audit log with signed checkpoints and an offline verifier.
 13. Server-rendered admin web UI. No Node.js toolchain.
-14. Opt-in PowerShell script portal: upload, scan, sandbox, approve, sign, download ([decision 0004](../decisions/0004-script-intake.md)).
+14. Opt-in portal: upload, scan, approve, sign, download. PowerShell scripts run in a sandbox first ([decision 0004](../decisions/0004-script-intake.md)). [Office macros](../decisions/0006-office-macros.md) and [programs and installers](../decisions/0007-programs.md) are separate options.
 15. User management in the browser: roles, file types, blocking and signing people out.
 16. Audit log in the browser, with search and download, and delivery to a SIEM.
 
@@ -56,7 +56,7 @@ Brigalow never claims a signature is publicly trusted. It reports the trust tier
 - Being a public CA, or issuing anything presented as publicly trusted.
 - Certificate lifecycle management for TLS (that's a CLM product's job; see BlakCert).
 - A UI over Azure Key Vault (that's Keyring). Brigalow only signs with vault keys an operator registers.
-- Uploading whole artifacts by default. The script portal is the one opt-in exception. Deep signing of nested packages is a later, opt-in feature.
+- Uploading whole artifacts by default. The portal is the one opt-in exception. Deep signing of nested packages is a later, opt-in feature.
 - Inventing cryptography. Brigalow uses vetted libraries and HSM mechanisms only.
 - FIPS or Common Criteria claims. Brigalow can run against a validated HSM; Brigalow itself is not validated.
 
