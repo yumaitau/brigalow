@@ -9,6 +9,7 @@
 | Can people do only their own job? | Yes | Section 3 |
 | Can someone change the audit log without it showing? | Not in our tests | Section 8 |
 | Does it work on Windows 11 and in PowerShell 7? | Yes, but PowerShell 7 needs its own setting, and 7.7.1 has a fault | Section 7 |
+| Do signed files survive being downloaded and saved? | Downloaded, yes. **Saving a signed script in some editors can break it** | Section 7 |
 | Does it run in Azure, in Australia, with the key in an HSM? | Yes | Section 9 |
 | Do the automated tests pass? | Yes, all 164 | Section 10 |
 | Has an outside company tested its security? | **No** | Section 12 |

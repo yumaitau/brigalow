@@ -73,6 +73,8 @@ Choose a few computers whose owners will tell you quickly if something breaks. F
 
 **Why Group Policy matters.** Anyone can add `-ExecutionPolicy Bypass` to a command. In our tests, that got an unsigned script past `AllSigned` when the setting was made on the computer itself. When Group Policy made it, Windows refused the script.
 
+**Why not `RemoteSigned`?** It lets unsigned scripts run unless Windows thinks they came from somewhere else, and it mostly goes by the download mark. Anyone can clear that. In our test, an unsigned script then ran.
+
 If you use Azure Artifact Signing instead of your own key, use App Control only. Its certificate changes about once a day, which `AllSigned` can’t follow.
 
 This is what happened in our test:
@@ -124,7 +126,9 @@ Without App Control, Windows still runs a signed program after someone has alter
 
 ### Clear the download mark on each program, installer and Office file
 
-Windows marks anything that’s downloaded, and the mark goes with the file to a shared folder. Until it’s cleared, Windows 11 stops the program with **Windows protected your PC**, even though it’s signed. Windows Server asks before it runs, and Office opens files in Protected View. Scripts weren’t affected in our test.
+Windows marks anything that’s downloaded, and the mark goes with the file to a shared folder. Until it’s cleared, Windows 11 can stop the program with **Windows protected your PC**, even though it’s signed. Windows Server asks before it runs, and Office opens files in Protected View. Signed scripts run with the mark on.
+
+If you try this yourself, use another computer or a file from a zip. Once you choose **Keep anyway** in Microsoft Edge, Windows lets that copy open without asking.
 
 1.  Right-click the signed copy and choose **Properties**.
 2.  Tick **Unblock** and choose **OK**.
@@ -138,6 +142,22 @@ For many files at once, use PowerShell:
 ``` powershell
 Get-ChildItem .\Signed -File | Unblock-File
 ```
+
+### Stop Edge questioning scripts from Brigalow
+
+Microsoft Edge asks people whether to keep every script they download, signed or not. If you’d rather it didn’t for Brigalow, turn on **Disable download file type extension-based warnings for specified file types on domains**, under Administrative Templates, Microsoft Edge. List only Brigalow’s address:
+
+```text
+[{"file_extension": "ps1", "domains": ["https://brigalow.example.com"]},
+ {"file_extension": "psm1", "domains": ["https://brigalow.example.com"]},
+ {"file_extension": "psd1", "domains": ["https://brigalow.example.com"]}]
+```
+
+This worked in our test. It doesn’t change the warning for programs and installers, which comes from Microsoft Defender SmartScreen.
+
+### Close an old gap in how Windows checks programs
+
+Windows still says `Valid` when someone adds data inside a program’s signature. That can’t change the program’s own code, but it isn’t the file you signed. Microsoft has a [setting that closes the gap](https://learn.microsoft.com/en-us/security-updates/securityadvisories/2014/2915720), called `EnableCertPaddingCheck`. Everything Brigalow signed still passed with it on. It can make other makers’ programs look unsigned, so try it on a few computers first. `docs/proof/downloads-and-changes` in the repository has the commands.
 
 ### What an administrator sees
 

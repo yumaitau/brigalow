@@ -8,6 +8,7 @@ Brigalow is one part of the protection. These are yours.
 | Limit who has Owner and Contributor in Azure | They can change what runs |
 | Set `AllSigned` by Group Policy, not on each computer | Without it, unsigned scripts still run. Set on the computer itself, a few extra words on the command line get past it |
 | Turn on App Control | It’s what stops unsigned and altered programs and installers. It also restricts scripts that get past `AllSigned` |
+| Consider Windows’ `EnableCertPaddingCheck` setting | Without it, Windows accepts a signed program that has had data added inside its signature. The *Administrator Guide* explains it, in guide 9 |
 | If you sign macros, set Office to run only those from trusted publishers | App Control and `AllSigned` don’t control macros |
 | Connect a SIEM and set up alerts | It’s your independent copy of the log |
 | Choose good threat lists, and look at matches the same day | A list is only as good as whoever runs it |

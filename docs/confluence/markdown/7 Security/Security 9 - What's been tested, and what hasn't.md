@@ -12,6 +12,7 @@
 | Program and installer signatures | `osslsigncode` accepts them and works out the same fingerprints, including for the real 7-Zip installer and programs. A test in every build repeats this with sample files. Signed ones also ran on Windows |
 | Reading programs and installers | Every build feeds deliberately damaged ones to the code that reads them |
 | App Control and `AllSigned` | On Windows Server 2025. The next section has the results |
+| Changing signed files | We changed signed scripts in more than ten ways on Windows 11. None with different code ran. We also changed a program and an installer in five ways. Windows noticed all but one, data added inside the program’s signature, and a Windows setting catches that |
 | Audit log | Verified on the live test site. An edited copy was refused |
 | SIEM delivery | To Microsoft Sentinel. All 431 entries arrived with the same fingerprints |
 | Email | A real review email, sent from a Microsoft 365 mailbox in another tenant without a password. The reviewer received it |

@@ -22,7 +22,7 @@
 |----|----|----|
 | `Valid` | The signature is good | Run it |
 | `HashMismatch` | Something changed after it was signed | Download it from Brigalow again. To change it, edit your original and upload that |
-| `NotSigned` | This is the original, not the signed copy | Download the signed copy |
+| `NotSigned` | This is the original, or something changed the signed copy’s line endings | Download the signed copy again |
 | `UnknownError` | Usually, this computer doesn’t trust your organisation’s certificate yet | Ask your IT team to set it up |
 
 ## 6.2 Run the script
@@ -48,11 +48,21 @@ If Windows asks whether to trust the publisher, check that the name is your orga
 ## 6.3 What breaks a signature
 
 - Editing the script, even one space
-- Copying the text into a new file
-- Tools that change line endings or tidy up code, including some source control settings
+- Adding anything below the signature, even a blank line
+- Saving it in Notepad or Visual Studio Code, if the script has Mac or Linux line endings. This happens even if you change nothing
+- Copying the text into a new file, in some cases
+- Tools that change line endings or tidy up code, including Git with its usual settings on Windows
 
-If you keep signed scripts in Git, add this line to a file called `.gitattributes` in the repository, so Git leaves them alone:
+Changing the file’s name is fine.
+
+![The same signed script, untouched and after saving it in two editors](images/downloads-and-changes-saved-in-editors.png)
+
+*Figure 2. The same signed script, untouched and after saving it in two editors*
+
+If you keep signed scripts in Git, add these lines to a file called `.gitattributes` in the repository, so Git leaves them alone:
 
 ```text
 *.ps1 -text
+*.psm1 -text
+*.psd1 -text
 ```

@@ -14,6 +14,7 @@ Anyone with the **Submitter** role.
 - **Take out any passwords.** Reviewers, auditors and administrators can read what you upload.
 - **Check the file type.** This guide is for `.ps1`, `.psm1` and `.psd1`. For Word, Excel and PowerPoint files, use guide 7. For programs and installers, use guide 9.
 - **Check how it’s saved.** If it has letters outside plain English, such as é, save it as *UTF-8 with BOM*. Guide 4 shows how.
+- **Use Windows line endings.** In Visual Studio Code, if it says **LF** at the bottom right, choose it, then **CRLF**, and save. If you don’t, opening and saving the signed copy later can break its signature.
 
 ## 2.3 Upload your script
 
@@ -62,12 +63,13 @@ The four steps across the page show where it’s up to: **Uploaded**, **Checked*
 *Figure 5. A signed script, ready to download*
 
 1.  When the status is **Signed**, choose **Download signed script**.
-2.  Share and run only the downloaded copy.
-3.  Keep your original somewhere separate. You’ll need it to make changes.
+2.  If Microsoft Edge says it “could harm your device”, check the name, then choose **Keep**. Edge says this about every script, signed or not.
+3.  Share and run only the downloaded copy.
+4.  Keep your original somewhere separate. You’ll need it to make changes.
 
 > **Warning:** If the page says **Download it before**, Brigalow deletes its copy after that date. Yours keeps working.
 >
-> Never edit the signed copy. Even one extra space breaks the signature. Change your original and upload it again.
+> Never edit the signed copy, or save it from an editor. Even one extra space breaks the signature. Change your original and upload it again.
 
 If you’ve lost your original, open the script’s page and choose **Download the original**. It’s saved with `.txt` on the end so it can’t run by accident. Take that off the name before you use it.
 

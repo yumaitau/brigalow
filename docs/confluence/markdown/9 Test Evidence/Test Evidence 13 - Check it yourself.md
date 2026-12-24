@@ -6,6 +6,7 @@ Everything here is in the repository, in `docs/proof`. Each folder has a `README
 |----|----|
 | `windows-lab` | The five computers, with 26 pictures |
 | `windows-11` | Windows 11 and PowerShell 7 |
+| `downloads-and-changes` | Downloading, saving and changing signed files |
 | `office-macros` | Every macro test in Office 2024, with pictures |
 | `microsoft-365-apps` | Macros in Microsoft 365 Apps on Windows 11 |
 | `app-control` | How we built the App Control policy |

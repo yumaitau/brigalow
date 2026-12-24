@@ -21,8 +21,32 @@ The same day, we used the signed files on a Windows 11 Enterprise 25H2 computer,
 
 PowerShell 7.7.1 refused signed scripts for ordinary users, but not for administrators. This looks like a fault in that version, so use 7.6.
 
-**Windows 11 stops downloaded programs, even signed ones.** SmartScreen doesn’t know a private certificate. Once we cleared the download mark, the same file ran.
+**Windows 11 can stop downloaded programs, even signed ones.** SmartScreen doesn’t know a private certificate. Once we cleared the download mark, the same file ran.
 
 ![Windows 11 stops a signed program that still has its download mark](images/windows-11-downloaded-program.png)
 
 *Figure 3. Windows 11 stops a signed program that still has its download mark*
+
+## 7.1 Downloading, saving and changing signed files
+
+We used the same version of Windows 11, with only signed scripts allowed to run.
+
+**No script with different code ran.** We added code above and below the signature, moved the signature to another script, and changed and deleted parts of it. Windows refused every one, in Windows PowerShell and PowerShell 7.6.
+
+**Saving can break a signature, even with nothing changed.** It depends on the script’s line endings.
+
+| What we did | Windows line endings | Mac or Linux line endings |
+|----|----|----|
+| Saved it in Notepad or Visual Studio Code | Still valid | **Broken** |
+| Saved it in PowerShell ISE | Still valid | Still valid |
+| Put it in Git and took it out again on Windows | Still valid | **Broken** |
+| The same, taken out with the settings a Mac or Linux uses | **Broken** | **Broken** |
+| In Git, with the settings in the *User Guide* | Still valid | Still valid |
+
+![The same signed script, untouched and after saving it in two editors](images/downloads-and-changes-saved-in-editors.png)
+
+*Figure 4. The same signed script, untouched and after saving it in two editors*
+
+**Downloading in Microsoft Edge works, but Edge asks first.** It asks once about a script and twice about a program or installer, even a signed one. After that, the files opened normally and kept their signatures. A program from a downloaded zip was stopped until its mark was cleared.
+
+**We changed a signed program and installer in five ways.** Windows noticed four. The other was data added inside the program’s signature. That can’t change its code, and Windows has a setting that catches it.

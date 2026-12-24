@@ -93,7 +93,7 @@ If a reviewer rejected it, their reason is on the file’s page.
 
 *Figure 4. A signed installer, ready to download*
 
-1.  On the file’s page, choose the orange download button, such as **Download signed installer**.
+1.  On the file’s page, choose the orange download button, such as **Download signed installer**. If Microsoft Edge holds it back, see *If Edge holds the file back* below.
 2.  **Clear the download mark before you share it.** Right-click your copy and choose **Properties**. Tick **Unblock**, then choose **OK**.
 3.  To check the signature, open **Properties** again and choose **Digital Signatures**. Your organisation’s name should be there.
 4.  Share and use only that copy.
@@ -102,7 +102,7 @@ If a reviewer rejected it, their reason is on the file’s page.
 
 The first picture shows **Unblock**, near the bottom. The second shows the signature.
 
-Windows marks every file you download, and the mark goes with it to a shared folder. If you leave it, Windows 11 stops the program, and Windows Server asks everyone whether they really want to run it. In PowerShell, `Unblock-File` clears it too.
+Windows marks every file you download, and the mark goes with it to a shared folder. If you leave it, Windows 11 may stop the program, and Windows Server asks everyone whether they really want to run it. In PowerShell, `Unblock-File` clears it too.
 
 When an administrator runs the signed installer, Windows shows your organisation’s name and the name of the file.
 
@@ -110,11 +110,23 @@ When an administrator runs the signed installer, Windows shows your organisation
 
 *Figure 5. Windows names the publisher and the installer*
 
-## 9.8 If Windows stops it or asks a question
+## 9.8 If Edge holds the file back
+
+Edge may say the file “isn’t commonly downloaded”. It says this about programs few people use, even signed ones.
+
+1.  Point at the message, choose the three dots, then **Keep**.
+2.  Check that **Publisher** is your organisation. If it isn’t, choose **Cancel** and ask your IT team.
+3.  Choose the arrow beside **Delete**, then **Keep anyway**.
+
+![Edge names the publisher before you keep the file](images/downloads-and-changes-edge-program-keep-anyway.png)
+
+*Figure 6. Edge names the publisher before you keep the file*
+
+## 9.9 If Windows stops it or asks a question
 
 | Windows says | What it usually means | What to do |
 |----|----|----|
-| Windows protected your PC | The file still has its download mark. Windows 11 shows this even when it’s signed | Clear the mark on the shared copy, and don’t tell people to choose **Run anyway** |
+| Windows protected your PC | The file still has its download mark. Windows 11 can show this even when it’s signed, such as for a program from a downloaded zip | Clear the mark on the shared copy, and don’t tell people to choose **Run anyway** |
 | Do you want to run this file? | The file still has its download mark, or Windows doesn’t know the shared folder is on your own network | Clear the mark on the shared copy. If Windows still asks, tell your IT team |
 | The publisher is unknown | It’s the original, or this computer doesn’t trust your organisation’s certificate yet | Check that you’re using the signed copy, then ask your IT team |
 | Your organization used App Control for Business to block this app | It isn’t signed, or it changed after it was signed | Download the signed copy again. If that’s blocked too, ask your IT team |
@@ -124,8 +136,8 @@ The pictures and messages are from Windows Server 2025. On Windows 11, a file th
 
 ![Windows 11 stops a signed program that still has its download mark](images/windows-11-downloaded-program.png)
 
-*Figure 6. Windows 11 stops a signed program that still has its download mark*
+*Figure 7. Windows 11 stops a signed program that still has its download mark*
 
-## 9.9 When there’s a new version
+## 9.10 When there’s a new version
 
 Upload the new version. A reviewer looks at it from the start, even if they approved the last one.

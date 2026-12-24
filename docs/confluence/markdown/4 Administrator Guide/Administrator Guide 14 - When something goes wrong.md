@@ -16,6 +16,7 @@
 | An unsigned or altered program still runs | App Control isn’t enforced on that computer | See guide 9 |
 | Unsigned scripts still run in PowerShell 7 | It ignores the Windows PowerShell setting | See *PowerShell 7 needs its own setting* in guide 9 |
 | PowerShell 7.7 says “AuthorizationManager check failed” | A fault in that version. It refuses signed scripts too | Use PowerShell 7.6 |
+| A signed script is refused, and its status is `NotSigned` or `HashMismatch` | It was saved from an editor or went through Git, which changed its line endings | Download the signed copy again. See *What breaks a signature* in the *User Guide*, guide 6 |
 | Windows 11 says **Windows protected your PC** about a signed program | It still has its download mark | Clear it. See *Share signed files* in guide 9 |
 | A signed copy can’t be downloaded, and its page says it was deleted | It was older than your **Retention** period | Ask for the original and upload it again |
 | A program won’t run, or an installer fails with error 1625 | App Control doesn’t trust it. It may be the original and not the signed copy, or changed since it was signed | Download the signed copy again. If that fails too, check that your policy trusts the certificate |

@@ -6,6 +6,8 @@
 | A small installer said it installs “0.0 MB” | It now shows KB |
 | Windows asks everyone before a downloaded program runs, even a signed one | Our guides and Brigalow’s help now say to clear the download mark before sharing |
 | A form that shows when a workbook opens gives an error as Excel leaves Protected View | Excel does the same with the unsigned original, so signing isn’t the cause. Clearing the download mark avoids it |
+| Notepad, Visual Studio Code and Git can break a signed script by changing its line endings | Our guides now say how to save scripts before uploading them, and how to set up Git |
+| Edge holds back signed files until someone chooses to keep them, and our guides didn’t say so | They do now, with pictures |
 | Windows warned about every program on the file server, and didn’t show who signed it | Our guides now say to tell Windows the server is on your own network |
 | Excel and PowerPoint ran unsigned add-ins that were already installed, with the macro settings we recommended | The *Administrator Guide* now adds the policy that stops them, and SOP 19 tests it |
 | PowerShell 7 ignores the usual setting, and 7.7.1 has a fault | Our guides and Brigalow’s help now say what to do |

@@ -78,7 +78,7 @@
 **Each time someone shares a signed program or installer**
 
 11. Use the signed copy from its page in Brigalow, not the original. Check your organisation’s name under **Digital Signatures**.
-12. Unblock it, as in step 7. Otherwise Windows 11 stops it with **Windows protected your PC**, even though it’s signed.
+12. Unblock it, as in step 7. Otherwise Windows 11 can stop it with **Windows protected your PC**, even though it’s signed.
 13. Put it in a shared folder that only a few people can change, on a server Windows treats as part of your network (*Administrator Guide*, guide 9).
 
 **Check it worked.** The **Scripts** page asks **Where did it come from?**, and a pilot computer runs a signed program and blocks an unsigned one.
