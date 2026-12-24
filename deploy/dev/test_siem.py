@@ -6,6 +6,7 @@ import socketserver
 import ssl
 import sys
 import threading
+import time
 
 root = pathlib.Path(sys.argv[3])
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -35,6 +36,8 @@ class Https(http.server.BaseHTTPRequestHandler):
 
 class Syslog(socketserver.StreamRequestHandler):
     def handle(self):
+        # A busy receiver may not start reading until the sender has finished. Nothing may be lost then.
+        time.sleep(0.5)
         with (root / "syslog.jsonl").open("a") as out:
             while length := b"".join(iter(lambda: self.rfile.read(1).strip(), b"")):
                 out.write(json.dumps(self.rfile.read(int(length)).decode()) + "\n")

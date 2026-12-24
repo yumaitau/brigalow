@@ -7,7 +7,7 @@ use brigalow_store::{Store, Tenant};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{path::PathBuf, sync::Arc, time::Duration};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -287,6 +287,26 @@ fn syslog_line(entry: &Entry, event: &Value) -> Vec<u8> {
     );
     format!("{} {message}", message.len()).into_bytes()
 }
+/// Waits for the other end to finish reading and close. Closing first would leave its last TLS messages unread
+/// here, and then the operating system resets the connection, which throws away entries it hadn't read yet.
+async fn received(stream: &mut (impl tokio::io::AsyncRead + Unpin)) -> std::io::Result<()> {
+    let finished = async {
+        let mut ignored = [0; 1024];
+        loop {
+            match stream.read(&mut ignored).await {
+                Ok(0) => return Ok(()),
+                Ok(_) => {}
+                // It closed without saying goodbye first, which is common.
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(()),
+                Err(e) => return Err(e),
+            }
+        }
+    };
+    // Some receivers keep connections open. Everything has been read here by then, so closing is safe.
+    tokio::time::timeout(Duration::from_secs(5), finished)
+        .await
+        .unwrap_or(Ok(()))
+}
 impl Feed {
     /// Whether the other end says when it has an entry.
     pub fn confirms(&self) -> bool {
@@ -350,7 +370,8 @@ impl Feed {
                         stream.write_all(&syslog_line(entry, event)).await?;
                     }
                     stream.flush().await?;
-                    stream.shutdown().await
+                    stream.shutdown().await?;
+                    received(&mut stream).await
                 };
                 tokio::time::timeout(Duration::from_secs(20), work)
                     .await
