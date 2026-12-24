@@ -288,6 +288,20 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
         scanner,
     )
     .unwrap();
+    let mut trusted = f.identity.config.clone();
+    for authority in &mut trusted.authorities {
+        if authority.org_id == org && authority.name == "valid" {
+            authority.workloads.push(WorkloadRule {
+                project,
+                policy: ids[0],
+                claims: BTreeMap::from([
+                    ("repository".into(), "acme/scripts".into()),
+                    ("ref".into(), "refs/heads/main".into()),
+                ]),
+            });
+        }
+    }
+    let identity = Identity::new(trusted, Mode::Lab).unwrap();
     f.router = application(AppState {
         intake: Some(service.clone()),
         portal: Default::default(),
@@ -299,7 +313,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
         keys: Some(f.keys.clone()),
         store: f.store.clone(),
         mode: Mode::Lab,
-        identity: Some(f.identity.clone()),
+        identity: Some(identity),
     });
 
     // AT-SCR-04: the same key refuses a digest that skipped scanning.
@@ -540,6 +554,83 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
         let signed = signed.into_body().collect().await.unwrap().to_bytes();
         assert!(signed.starts_with(script));
     }
+
+    // AT-SCR-11: a build system's own short-lived identity works instead of an API token.
+    let claims = |repository: &str, branch: &str, pipeline: &str| {
+        json!({"aud":format!("brigalow:{org}"),"repository":repository,
+            "ref":format!("refs/heads/{branch}"),"sub":pipeline})
+    };
+    let address = |name: &str| format!("/v1/orgs/{org}/projects/{project}/scripts?name={name}");
+    let ours = claims(
+        "acme/scripts",
+        "main",
+        "repo:acme/scripts:ref:refs/heads/main",
+    );
+    for (name, script, expected, signed) in [
+        (
+            "Identity.ps1",
+            &b"harmless with an identity"[..],
+            "signed",
+            200,
+        ),
+        (
+            "Risky.ps1",
+            b"RISKY with an identity",
+            "awaiting_approval",
+            409,
+        ),
+    ] {
+        let expires = auth::now() + 5;
+        let mut brief = ours.clone();
+        brief["exp"] = json!(expires);
+        let brief = mint(&f, brief, false, "RS256").await;
+        let sent = bearer(&brief, "POST", address(name), script).await;
+        let sent = sent.unwrap();
+        assert_eq!(sent.status(), 202, "{name}");
+        let sent = sent.into_body().collect().await.unwrap().to_bytes();
+        let sent: Value = serde_json::from_slice(&sent).unwrap();
+        let id: Uuid = sent["id"].as_str().unwrap().parse().unwrap();
+        assert_eq!(settle(&f, &reviewer, id).await["status"], expected);
+        // The first one runs out, which doesn't stop the signing. A new one carries on from there.
+        while auth::now() <= expires {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        let status = || format!("/v1/orgs/{org}/scripts/{id}");
+        let copy = || format!("/v1/orgs/{org}/scripts/{id}/signed");
+        let late = bearer(&brief, "GET", status(), b"").await.unwrap();
+        assert_eq!(late.status(), 401);
+        let fresh = mint(&f, ours.clone(), false, "RS256").await;
+        let found = bearer(&fresh, "GET", status(), b"").await.unwrap();
+        let found = found.into_body().collect().await.unwrap().to_bytes();
+        let found: Value = serde_json::from_slice(&found).unwrap();
+        assert_eq!(found["status"], expected);
+        let found = bearer(&fresh, "GET", copy(), b"").await.unwrap();
+        assert_eq!(found.status(), signed, "{name}");
+        if signed == 200 {
+            let found = found.into_body().collect().await.unwrap().to_bytes();
+            assert!(found.starts_with(script));
+        }
+        // Another trusted pipeline can't see it.
+        let other = claims(
+            "acme/scripts",
+            "main",
+            "repo:acme/scripts:environment:other",
+        );
+        let other = mint(&f, other, false, "RS256").await;
+        for path in [status(), copy()] {
+            let hidden = bearer(&other, "GET", path, b"").await.unwrap();
+            assert_eq!(hidden.status(), 404);
+        }
+    }
+    // Any other repository or branch is refused, even though its identity is real.
+    for (repository, branch) in [("acme/scripts", "feature"), ("someone/scripts", "main")] {
+        let stranger = claims(repository, branch, "repo:acme/scripts:ref:refs/heads/main");
+        let stranger = mint(&f, stranger, false, "RS256").await;
+        let sent = bearer(&stranger, "POST", address("Stranger.ps1"), b"harmless").await;
+        assert_eq!(sent.unwrap().status(), 401, "{repository} {branch}");
+    }
+    let everything = html(&reviewer, format!("/orgs/{org}/scripts")).await;
+    assert!(everything.contains("Identity.ps1") && !everything.contains("Stranger.ps1"));
 
     // AT-SCR-07: a rejection needs a reason, and everyone who sees the script sees why, who and when.
     let id = id_from(
