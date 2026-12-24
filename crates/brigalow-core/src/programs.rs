@@ -43,62 +43,131 @@ pub fn impersonates(who: &str) -> Option<Finding> {
 }
 /// Web addresses in the text of a file, each once. A few that only name a file format are left out.
 pub fn addresses(texts: &[String]) -> Vec<String> {
-    let formats = [
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    for text in texts {
+        if out.len() >= 500 {
+            break;
+        }
+        extract_addresses(text, &mut out);
+    }
+    out.into_iter().collect()
+}
+fn extract_addresses(text: &str, out: &mut BTreeSet<String>) {
+    if out.len() >= 500 || !text.contains("://") {
+        return;
+    }
+    const FORMATS: [&str; 4] = [
         "schemas.microsoft.com",
         "schemas.openxmlformats.org",
         "www.w3.org",
         "ns.adobe.com",
     ];
-    let mut out: BTreeSet<String> = BTreeSet::new();
     let end = |c: char| c.is_whitespace() || c.is_control() || "\"'<>()[]{}|\\^`,;".contains(c);
-    'texts: for text in texts {
-        let lower = text.to_ascii_lowercase();
-        for start in ["http://", "https://", "ftp://"] {
-            for (at, _) in lower.match_indices(start) {
-                if out.len() >= 500 {
-                    break 'texts;
-                }
-                let rest = &text[at + start.len()..];
-                let bracketed = rest.strip_prefix('[').and_then(|s| {
-                    let close = s.find(']')?;
-                    s[..close].parse::<Ipv6Addr>().ok()?;
-                    Some(close + 1)
-                });
-                let found: String = if let Some(close) = bracketed {
-                    let tail = rest[close + 1..].chars().take_while(|c| !end(*c));
-                    text[at..at + start.len() + close + 1]
-                        .chars()
-                        .chain(tail)
-                        .take(500)
-                        .collect()
-                } else {
-                    text[at..]
-                        .chars()
-                        .take_while(|c| !end(*c))
-                        .take(500)
-                        .collect()
-                };
-                let after = &found[start.len()..];
-                let authority = after.split(['/', '?', '#']).next().unwrap_or_default();
-                let authority = authority.rsplit('@').next().unwrap_or_default();
-                let real = if let Some(rest) = authority.strip_prefix('[') {
-                    rest.split_once(']')
-                        .is_some_and(|(ip, _)| ip.parse::<Ipv6Addr>().is_ok())
-                } else {
-                    let host = authority
-                        .split_once(':')
-                        .map_or(authority, |(h, _)| h)
-                        .trim_end_matches('.')
-                        .to_ascii_lowercase();
-                    host.contains('.') && !formats.contains(&host.as_str())
-                };
-                if real {
-                    out.insert(found);
-                }
+    let lower = text.to_ascii_lowercase();
+    for start in ["http://", "https://", "ftp://"] {
+        for (at, _) in lower.match_indices(start) {
+            if out.len() >= 500 {
+                return;
+            }
+            let rest = &text[at + start.len()..];
+            let bracketed = rest.strip_prefix('[').and_then(|s| {
+                let close = s.find(']')?;
+                s[..close].parse::<Ipv6Addr>().ok()?;
+                Some(close + 1)
+            });
+            let found: String = if let Some(close) = bracketed {
+                let tail = rest[close + 1..].chars().take_while(|c| !end(*c));
+                text[at..at + start.len() + close + 1]
+                    .chars()
+                    .chain(tail)
+                    .take(500)
+                    .collect()
+            } else {
+                text[at..]
+                    .chars()
+                    .take_while(|c| !end(*c))
+                    .take(500)
+                    .collect()
+            };
+            let after = &found[start.len()..];
+            let authority = after.split(['/', '?', '#']).next().unwrap_or_default();
+            let authority = authority.rsplit('@').next().unwrap_or_default();
+            let real = if let Some(rest) = authority.strip_prefix('[') {
+                rest.split_once(']')
+                    .is_some_and(|(ip, _)| ip.parse::<Ipv6Addr>().is_ok())
+            } else {
+                let host = authority
+                    .split_once(':')
+                    .map_or(authority, |(h, _)| h)
+                    .trim_end_matches('.')
+                    .to_ascii_lowercase();
+                host.contains('.') && !FORMATS.contains(&host.as_str())
+            };
+            if real {
+                out.insert(found);
             }
         }
     }
-    out.into_iter().collect()
+}
+/// Streams printable text runs from a binary without allocating a vector of every run in memory.
+#[derive(Default)]
+pub struct Scanner {
+    addresses: BTreeSet<String>,
+    hidden: usize,
+    thieves: usize,
+}
+impl Scanner {
+    pub fn feed(&mut self, text: &str) {
+        if self.addresses.len() < 500 && text.contains("://") {
+            extract_addresses(text, &mut self.addresses);
+        }
+        let check = !text.is_ascii()
+            || contains_ascii_ci(text.as_bytes(), b"powershell")
+            || contains_ascii_ci(text.as_bytes(), b"pwsh")
+            || THIEVES
+                .iter()
+                .any(|t| contains_ascii_ci(text.as_bytes(), t.as_bytes()));
+        if !check {
+            return;
+        }
+        let lower = text.to_lowercase();
+        if hidden_command(&lower) {
+            self.hidden = self.hidden.saturating_add(1);
+        }
+        if THIEVES.iter().any(|t| lower.contains(t)) {
+            self.thieves = self.thieves.saturating_add(1);
+        }
+    }
+    pub fn finish(self) -> (Vec<String>, Vec<Finding>) {
+        let mut findings = vec![];
+        let mut push = |rule: &str, detail: &str, times: usize| {
+            if times == 0 {
+                return;
+            }
+            let detail = if times > 1 {
+                format!("{detail} ({times} times)")
+            } else {
+                detail.to_owned()
+            };
+            findings.push(finding(rule, Medium, detail));
+        };
+        push(
+            "child-powershell",
+            "Mentions starting PowerShell with a hidden command",
+            self.hidden,
+        );
+        push(
+            "program-names-thieves",
+            "Mentions password-stealing tools",
+            self.thieves,
+        );
+        (self.addresses.into_iter().collect(), findings)
+    }
+}
+fn contains_ascii_ci(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|w| w.eq_ignore_ascii_case(needle))
 }
 /// Only the web addresses in a listing, each still on its own line.
 pub fn links(listing: &str) -> String {
@@ -121,25 +190,11 @@ const THIEVES: [&str; 3] = ["mimikatz", "sekurlsa", "lsadump"];
 
 /// Text found inside a compiled program. It may only be a message, so none of it blocks.
 pub fn texts(texts: &[String]) -> Vec<Finding> {
-    let mut out = vec![];
+    let mut scanner = Scanner::default();
     for text in texts {
-        let text = text.to_lowercase();
-        if hidden_command(&text) {
-            out.push(finding(
-                "child-powershell",
-                Medium,
-                "Mentions starting PowerShell with a hidden command",
-            ));
-        }
-        if THIEVES.iter().any(|t| text.contains(t)) {
-            out.push(finding(
-                "program-names-thieves",
-                Medium,
-                "Mentions password-stealing tools",
-            ));
-        }
+        scanner.feed(text);
     }
-    once(out)
+    scanner.finish().1
 }
 /// A command an installer runs, or a value that could become one.
 pub fn command(text: &str) -> Vec<Finding> {

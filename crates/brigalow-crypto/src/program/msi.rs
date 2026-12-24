@@ -8,9 +8,10 @@ use brigalow_core::{
 use cfb::CompoundFile;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::{Cursor, Read as _, Write as _},
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -19,12 +20,18 @@ const SIGNATURE: &str = "\u{5}DigitalSignature";
 const SIGNATURE_EX: &str = "\u{5}MsiDigitalSignatureEx";
 const MAX_STREAM: u64 = 64 * 1_048_576;
 const MAX_ROWS: usize = 100_000;
+const MAX_STRINGS: usize = 250_000;
+const MAX_DEPTH: usize = 32;
+const MAX_ENTRIES: usize = 100_000;
+const MAX_SCRIPT_TOTAL: usize = 20 * 1_048_576;
 /// What one part of the listing shows. The rest is counted.
 const MAX_LINES: usize = 5000;
 
 pub(super) struct Installer {
     file: CompoundFile<Cursor<Vec<u8>>>,
-    strings: Vec<String>,
+    file_len: u64,
+    read_left: u64,
+    strings: Vec<Arc<str>>,
     /// Text is numbered in two bytes, or in three if there's a lot of it.
     wide: bool,
     /// Each table's columns in order: a name, and what kind of value it holds.
@@ -34,7 +41,7 @@ pub(super) struct Installer {
 enum Cell {
     Empty,
     Number(i32),
-    Text(String),
+    Text(Arc<str>),
 }
 impl Cell {
     fn text(&self) -> &str {
@@ -86,7 +93,7 @@ fn encoding(page: u16) -> &'static encoding_rs::Encoding {
     }
 }
 /// Every piece of text in the installer, in order. The first is always empty.
-fn strings(pool: &[u8], data: &[u8]) -> Read<(Vec<String>, bool)> {
+fn strings(pool: &[u8], data: &[u8]) -> Read<(Vec<Arc<str>>, bool)> {
     let pairs = pool.as_chunks::<4>().0;
     let pair = |i: usize| {
         let p = pairs.get(i)?;
@@ -95,8 +102,11 @@ fn strings(pool: &[u8], data: &[u8]) -> Read<(Vec<String>, bool)> {
     };
     let (page, flags) = pair(0).ok_or(DAMAGED)?;
     let read = encoding(u16::try_from(page).unwrap_or(0));
-    let (mut out, mut i, mut at) = (vec![String::new()], 1, 0usize);
+    let (mut out, mut i, mut at) = (vec![Arc::<str>::from("")], 1, 0usize);
     while let Some((mut length, uses)) = pair(i) {
+        if out.len() >= MAX_STRINGS {
+            return Err(DAMAGED);
+        }
         if length == 0 && uses != 0 {
             // Longer than 64 KB, so its length takes another pair.
             let (low, high) = pair(i + 1).ok_or(DAMAGED)?;
@@ -105,7 +115,7 @@ fn strings(pool: &[u8], data: &[u8]) -> Read<(Vec<String>, bool)> {
         }
         let end = at.checked_add(length).ok_or(DAMAGED)?;
         let text = data.get(at..end).ok_or(DAMAGED)?;
-        out.push(read.decode_without_bom_handling(text).0.into_owned());
+        out.push(Arc::from(read.decode_without_bom_handling(text).0.as_ref()));
         at = end;
         i += 1;
     }
@@ -123,6 +133,7 @@ fn width(kind: u16, wide: bool) -> usize {
 }
 impl Installer {
     pub fn open(file: &[u8]) -> Read<Self> {
+        let file_len = file.len() as u64;
         let mut file = CompoundFile::open(Cursor::new(file.to_vec())).map_err(|_| DAMAGED)?;
         let class = file.root_entry().clsid().to_string();
         match class.as_str() {
@@ -132,14 +143,17 @@ impl Installer {
             }
             _ => return Err(DAMAGED),
         }
+        let mut sig_budget = file_len.max(1_048_576);
         for name in [SIGNATURE, SIGNATURE_EX] {
             if file.exists(root(name)) {
-                let der = stream(&mut file, &root(SIGNATURE)).unwrap_or_default();
+                let der = stream(&mut file, &root(SIGNATURE), &mut sig_budget).unwrap_or_default();
                 return Err(ProgramError::AlreadySigned(signer(&der)));
             }
         }
         let mut out = Self {
             file,
+            file_len,
+            read_left: file_len.saturating_mul(2).max(1_048_576),
             strings: vec![],
             wide: false,
             tables: HashMap::new(),
@@ -170,7 +184,9 @@ impl Installer {
             .read_root_storage()
             .find(|e| e.is_stream() && plain(e.name()) == name)
             .map(|e| e.path().to_path_buf());
-        found.map(|path| stream(&mut self.file, &path)).transpose()
+        found
+            .map(|path| stream(&mut self.file, &path, &mut self.read_left))
+            .transpose()
     }
     /// The wanted columns of every row. A table that isn't there has none.
     fn table(&mut self, name: &str, wanted: &[&str]) -> Read<Vec<Vec<Cell>>> {
@@ -212,9 +228,10 @@ impl Installer {
     }
     /// Everything in one folder, in the order Windows hashes it.
     fn sorted(&self, folder: &Path) -> Read<Vec<cfb::Entry>> {
+        let at_root = folder == Path::new("/");
         let entries = self.file.read_storage(folder).map_err(|_| DAMAGED)?;
         let mut all: Vec<(Vec<u8>, cfb::Entry)> = entries
-            .filter(|e| ![SIGNATURE, SIGNATURE_EX].contains(&e.name()))
+            .filter(|e| !(at_root && [SIGNATURE, SIGNATURE_EX].contains(&e.name())))
             .map(|e| (bytes(&format!("{}\0", e.name())), e))
             .collect();
         all.sort_by(|(a, _), (b, _)| {
@@ -223,19 +240,36 @@ impl Installer {
         });
         Ok(all.into_iter().map(|(_, e)| e).collect())
     }
-    fn contents(&mut self, folder: &Path, hash: &mut Sha256) -> Read<()> {
+    fn contents(
+        &mut self,
+        folder: &Path,
+        hash: &mut Sha256,
+        depth: usize,
+        entries_left: &mut usize,
+        bytes_left: &mut u64,
+    ) -> Read<()> {
+        if depth > MAX_DEPTH {
+            return Err(DAMAGED);
+        }
         for entry in self.sorted(folder)? {
+            *entries_left = entries_left.checked_sub(1).ok_or(DAMAGED)?;
             if entry.is_stream() {
+                if entry.len() > *bytes_left {
+                    return Err(DAMAGED);
+                }
                 let mut from = self.file.open_stream(entry.path()).map_err(|_| DAMAGED)?;
                 let mut block = vec![0; 65536];
                 loop {
                     match from.read(&mut block).map_err(|_| DAMAGED)? {
                         0 => break,
-                        n => hash.update(&block[..n]),
+                        n => {
+                            *bytes_left = bytes_left.checked_sub(n as u64).ok_or(DAMAGED)?;
+                            hash.update(&block[..n]);
+                        }
                     }
                 }
             } else {
-                self.contents(entry.path(), hash)?;
+                self.contents(entry.path(), hash, depth + 1, entries_left, bytes_left)?;
             }
         }
         let class = self
@@ -248,7 +282,16 @@ impl Installer {
         Ok(())
     }
     /// Names, sizes and times. Without these, someone could swap two files' names and keep the signature.
-    fn details(&self, folder: &cfb::Entry, hash: &mut Sha256) -> Read<()> {
+    fn details(
+        &self,
+        folder: &cfb::Entry,
+        hash: &mut Sha256,
+        depth: usize,
+        entries_left: &mut usize,
+    ) -> Read<()> {
+        if depth > MAX_DEPTH {
+            return Err(DAMAGED);
+        }
         let one = |e: &cfb::Entry, hash: &mut Sha256| -> Read<()> {
             if !e.is_root() {
                 hash.update(bytes(e.name()));
@@ -267,24 +310,34 @@ impl Installer {
         };
         one(folder, hash)?;
         for entry in self.sorted(folder.path())? {
+            *entries_left = entries_left.checked_sub(1).ok_or(DAMAGED)?;
             if entry.is_stream() {
                 one(&entry, hash)?;
             } else {
-                self.details(&entry, hash)?;
+                self.details(&entry, hash, depth + 1, entries_left)?;
             }
         }
         Ok(())
     }
     fn details_hash(&self) -> Read<[u8; 32]> {
         let mut hash = Sha256::new();
-        self.details(&self.file.root_entry(), &mut hash)?;
+        let mut entries_left = MAX_ENTRIES;
+        self.details(&self.file.root_entry(), &mut hash, 0, &mut entries_left)?;
         Ok(hash.finalize().into())
     }
     /// Windows' hash of an installer, including its names, sizes and times.
     pub fn hash(&mut self) -> Read<[u8; 32]> {
         let mut hash = Sha256::new();
         hash.update(self.details_hash()?);
-        self.contents(Path::new("/"), &mut hash)?;
+        let mut entries_left = MAX_ENTRIES;
+        let mut bytes_left = self.file_len.saturating_add(65_536);
+        self.contents(
+            Path::new("/"),
+            &mut hash,
+            0,
+            &mut entries_left,
+            &mut bytes_left,
+        )?;
         Ok(hash.finalize().into())
     }
     pub fn signed(mut self, signature: &[u8]) -> Read<Vec<u8>> {
@@ -311,18 +364,38 @@ fn bytes(text: &str) -> Vec<u8> {
 fn ticks(at: SystemTime) -> u64 {
     let start = UNIX_EPOCH - Duration::from_secs(11_644_473_600);
     let since = at.duration_since(start).unwrap_or_default();
-    since.as_secs() * 10_000_000 + u64::from(since.subsec_nanos()) / 100
+    since
+        .as_secs()
+        .saturating_mul(10_000_000)
+        .saturating_add(u64::from(since.subsec_nanos()) / 100)
 }
-fn stream(file: &mut CompoundFile<Cursor<Vec<u8>>>, path: &Path) -> Read<Vec<u8>> {
+fn stream(file: &mut CompoundFile<Cursor<Vec<u8>>>, path: &Path, left: &mut u64) -> Read<Vec<u8>> {
     let from = file.open_stream(path).map_err(|_| DAMAGED)?;
-    if from.len() > MAX_STREAM {
+    let limit = MAX_STREAM.min(*left);
+    if from.len() > limit {
         return Err(DAMAGED);
     }
     let mut out = vec![];
-    from.take(MAX_STREAM)
+    from.take(limit.saturating_add(1))
         .read_to_end(&mut out)
         .map_err(|_| DAMAGED)?;
+    if out.len() as u64 > limit {
+        return Err(DAMAGED);
+    }
+    *left -= out.len() as u64;
     Ok(out)
+}
+/// Replaces control and disguise characters without cutting the text short, for security scanning.
+fn unscathed(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_control() || brigalow_core::text::disguises(c) {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect()
 }
 /// Code kept as a file in the installer. Older tools save it in the computer's own language.
 fn code(data: &[u8]) -> String {
@@ -372,10 +445,13 @@ impl Installer {
             });
         };
         let properties = self.table("Property", &["Property", "Value"])?;
-        let property = |name: &str| {
-            let row = properties.iter().find(|r| r[0].text() == name);
-            row.map(|r| tidy(r[1].text(), 200)).unwrap_or_default()
+        let raw_property = |name: &str| -> Option<&str> {
+            properties
+                .iter()
+                .find(|r| r[0].text() == name)
+                .map(|r| r[1].text())
         };
+        let property = |name: &str| raw_property(name).map(|v| tidy(v, 200)).unwrap_or_default();
         out.fact("What it is", "Windows installer");
         out.fact("The file says it\u{2019}s from", property("Manufacturer"));
         out.fact("Product", property("ProductName"));
@@ -410,10 +486,13 @@ impl Installer {
         let mut actions = self.table("CustomAction", &["Action", "Type", "Source", "Target"])?;
         actions.sort_by_key(|r| order.get(r[0].text()).copied().unwrap_or(i32::MAX));
         let (mut lines, mut notes, mut scripts) = (vec![], vec![], vec![]);
+        let mut binary_cache: HashMap<String, Option<Arc<str>>> = HashMap::new();
+        let mut seen_scripts: HashMap<(bool, [u8; 32]), String> = HashMap::new();
+        let mut script_bytes = 0usize;
         for row in &actions {
             let (name, kind) = (tidy(row[0].text(), 100), row[1].number());
-            let (from, to) = (tidy(row[2].text(), 200), row[3].text());
-            let short = tidy(to, 2000);
+            let (raw_from, to) = (row[2].text(), row[3].text());
+            let (from, short) = (tidy(raw_from, 200), tidy(to, 2000));
             let system = kind & 0x0c00 == 0x0c00;
             let who = if system {
                 " with full control of the computer"
@@ -429,17 +508,44 @@ impl Installer {
                 1 | 17 => (format!("Runs code from the library {from}: {short}{who_}"), Some("Runs code from a library inside the installer")),
                 2 | 18 | 34 | 50 => (format!("Runs a program: {from} {short}{who_}"), Some("Runs a program")),
                 k @ (5 | 6 | 21 | 22 | 37 | 38 | 53 | 54) => {
-                    let text = match k {
-                        5 | 6 => self.named(&format!("Binary.{}", row[2].text()))?.map(|d| code(&d)),
-                        37 | 38 => Some(to.to_owned()),
+                    let text: Option<Arc<str>> = match k {
+                        5 | 6 => {
+                            if let Some(cached) = binary_cache.get(raw_from) {
+                                cached.clone()
+                            } else {
+                                let loaded = self
+                                    .named(&format!("Binary.{raw_from}"))?
+                                    .map(|d| Arc::<str>::from(code(&d)));
+                                binary_cache.insert(raw_from.to_owned(), loaded.clone());
+                                loaded
+                            }
+                        }
+                        37 | 38 => Some(match &row[3] {
+                            Cell::Text(t) => Arc::clone(t),
+                            _ => Arc::from(""),
+                        }),
+                        53 | 54 => raw_property(raw_from).map(Arc::<str>::from),
                         _ => None,
                     };
                     let basic = k & 3 == 2;
-                    let line = match &text {
-                        Some(_) => format!("Runs a script, shown below: {name}{who_}"),
+                    let line = match text {
+                        Some(text) => {
+                            let digest: [u8; 32] = Sha256::digest(text.as_bytes()).into();
+                            if let Some(first) = seen_scripts.get(&(basic, digest)) {
+                                format!("Runs the same script shown below ({first}): {name}{who_}")
+                            } else {
+                                script_bytes =
+                                    script_bytes.checked_add(text.len()).ok_or(DAMAGED)?;
+                                if script_bytes > MAX_SCRIPT_TOTAL {
+                                    return Err(DAMAGED);
+                                }
+                                seen_scripts.insert((basic, digest), name.clone());
+                                scripts.push((name.clone(), basic, text));
+                                format!("Runs a script, shown below: {name}{who_}")
+                            }
+                        }
                         None => format!("Runs a script that isn\u{2019}t shown here: {from} {short}{who_}"),
                     };
-                    scripts.extend(text.map(|t| (name.clone(), basic, t)));
                     (line, Some("Runs a script"))
                 }
                 7 | 23 | 39 => (format!("Runs another installer: {from} {short}{who_}"), Some("Runs another installer")),
@@ -449,15 +555,39 @@ impl Installer {
                 k => (format!("Does something Brigalow doesn\u{2019}t recognise (type {k}): {from} {short}{who_}"), Some("Runs something Brigalow doesn\u{2019}t recognise")),
             };
             lines.push(format!("{name}: {line}"));
-            notes.push((note.map(|n| format!("{n}{who}: {name}")), short));
+            notes.push(note.map(|n| format!("{n}{who}: {name}")));
         }
-        let start = out.part("What it runs", "", &lines);
-        for (i, (note, command)) in notes.into_iter().enumerate() {
+        let action_count = lines.len();
+        let start = out.part("What it runs", "", &shown(lines));
+        let mut scanned_commands: HashSet<(*const u8, usize, *const u8, usize)> = HashSet::new();
+        for (i, (note, row)) in notes.into_iter().zip(&actions).enumerate() {
+            let line = if i < MAX_LINES.min(action_count) {
+                start + i
+            } else {
+                0
+            };
             if let Some(note) = note {
-                add("installer-runs", Medium, note, start + i);
+                add("installer-runs", Medium, note, line);
             }
-            for f in programs::command(&command) {
-                add(&f.rule, f.severity, f.detail, start + i);
+            let (raw_from, raw_to) = (row[2].text(), row[3].text());
+            let key = (
+                raw_from.as_ptr(),
+                raw_from.len(),
+                raw_to.as_ptr(),
+                raw_to.len(),
+            );
+            if !scanned_commands.insert(key) {
+                continue;
+            }
+            let combined = if raw_from.is_empty() {
+                unscathed(raw_to)
+            } else if raw_to.is_empty() {
+                unscathed(raw_from)
+            } else {
+                format!("{} {}", unscathed(raw_from), unscathed(raw_to))
+            };
+            for f in programs::command(&combined) {
+                add(&f.rule, f.severity, f.detail, line);
             }
         }
         for (name, basic, text) in scripts {
@@ -551,7 +681,10 @@ impl Installer {
         }
 
         let files = self.table("File", &["FileName", "FileSize", "Version"])?;
-        let total: usize = files.iter().map(|r| r[1].number().max(0) as usize).sum();
+        let total: usize = files
+            .iter()
+            .map(|r| r[1].number().max(0) as usize)
+            .fold(0usize, usize::saturating_add);
         if !files.is_empty() {
             let word = if files.len() == 1 { "file" } else { "files" };
             out.fact(
@@ -583,8 +716,13 @@ impl Installer {
                 add("installer-outside-files", Medium, format!("Installs files from {}, a separate file that Brigalow hasn\u{2019}t checked and the signature doesn\u{2019}t cover", tidy(cabinet, 100)), 0);
             }
         }
+        let mut scanned_props: HashSet<(*const u8, usize)> = HashSet::new();
         for row in &properties {
-            for f in programs::command(&tidy(row[1].text(), 4000))
+            let val = row[1].text();
+            if !scanned_props.insert((val.as_ptr(), val.len())) {
+                continue;
+            }
+            for f in programs::command(&unscathed(val))
                 .into_iter()
                 .filter(|f| f.severity == High)
             {
@@ -596,7 +734,12 @@ impl Installer {
                 );
             }
         }
-        let texts: Vec<String> = self.strings.iter().map(|s| tidy(s, 4000)).collect();
+        let texts: Vec<String> = self
+            .strings
+            .iter()
+            .filter(|s| s.contains("://"))
+            .map(|s| tidy(s, 4000))
+            .collect();
         out.part(
             "Web addresses in the file",
             "",

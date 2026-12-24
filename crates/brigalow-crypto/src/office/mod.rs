@@ -137,11 +137,13 @@ fn open<'a>(name: &str, file: &'a [u8]) -> Result<Opened<'a>, OfficeError> {
     if package.types.all().any(sheets) || package.links.iter().any(|l| sheets(&l.kind)) {
         return Err(MacroSheets);
     }
-    if package.names().any(|n| n.starts_with("_xmlsignatures/"))
-        || package
-            .types
-            .all()
-            .any(|t| t.contains("digital-signature-xmlsignature"))
+    if package
+        .names()
+        .any(|n| n.to_ascii_lowercase().starts_with("_xmlsignatures/"))
+        || package.types.all().any(|t| {
+            t.to_ascii_lowercase()
+                .contains("digital-signature-xmlsignature")
+        })
     {
         return Err(DocumentSigned);
     }
@@ -301,13 +303,23 @@ fn findings(opened: &Opened) -> Vec<Finding> {
     let mut out: Vec<Finding> = vec![];
     let mut add = |rule: &str, severity, detail: String| {
         let detail: String = detail.chars().map(visible).take(300).collect();
-        if out.len() < 200 && !out.iter().any(|f| f.rule == rule && f.detail == detail) {
-            out.push(Finding {
-                rule: rule.into(),
-                severity,
-                detail,
-                line: None,
-            });
+        if out.iter().any(|f| f.rule == rule && f.detail == detail) {
+            return;
+        }
+        let finding = Finding {
+            rule: rule.into(),
+            severity,
+            detail,
+            line: None,
+        };
+        if out.len() < 200 {
+            out.push(finding);
+        } else if let Some((at, existing)) =
+            out.iter().enumerate().rev().min_by_key(|(_, f)| f.severity)
+        {
+            if severity > existing.severity {
+                out[at] = finding;
+            }
         }
     };
     use Severity::{Info, Low, Medium};
@@ -391,6 +403,7 @@ fn findings(opened: &Opened) -> Vec<Finding> {
                 .into(),
         );
     }
+    out.sort_by_key(|f| std::cmp::Reverse(f.severity));
     out
 }
 
@@ -838,6 +851,44 @@ mod tests {
             .detail
             .ends_with("\\\\server\\share\\Normal.dotm"));
         assert!(l.findings[4].detail.contains("embeddings/other.xlsm"));
+    }
+    #[test]
+    fn medium_package_findings_survive_200_low_links() {
+        let bytes = sample().build();
+        let mut opened = open("a.xlsm", &bytes).unwrap();
+        for i in 0..220 {
+            opened.package.links.push(package::Link {
+                id: format!("rId{i}"),
+                from: "xl/workbook.xml".into(),
+                kind: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLinkPath".into(),
+                target: format!("https://intranet.example.invalid/book{i}.xlsx"),
+                external: true,
+            });
+        }
+        opened.package.links.push(package::Link {
+            id: "rId999".into(),
+            from: "xl/workbook.xml".into(),
+            kind: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate".into(),
+            target: "https://evil.example/drop.dotm".into(),
+            external: true,
+        });
+        let found = findings(&opened);
+        assert_eq!(found.len(), 200);
+        assert_eq!(found[0].rule, "macro-remote-template");
+        assert_eq!(found[0].severity, Severity::Medium);
+    }
+    #[test]
+    fn uppercase_xml_signature_folder_is_still_refused() {
+        let mut s = sample();
+        s.parts.push((
+            "_XMLSIGNATURES/sig1.xml",
+            "application/xml",
+            b"<Signature/>".to_vec(),
+        ));
+        assert_eq!(
+            check("a.xlsm", &s.build()),
+            Err(OfficeError::DocumentSigned)
+        );
     }
     /// Files that Microsoft's own tool signed for this project.
     #[test]

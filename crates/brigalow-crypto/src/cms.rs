@@ -75,6 +75,10 @@ pub fn detached_certified(
     digest: &[u8],
 ) -> Result<(Detached, Vec<Vec<u8>>)> {
     use sha2::Digest;
+    // RFC 8419 mandates SHA-512 for Ed25519 CMS; this API currently accepts SHA-256 only.
+    if key.algorithm == Algorithm::Ed25519 {
+        return Err(Error::Algorithm);
+    }
     let attrs = signed_attributes(digest)?;
     let message = attrs.to_der().map_err(|_| Error::Certificate)?;
     let Certified { signature, chain } =

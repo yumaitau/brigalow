@@ -129,8 +129,9 @@ pub fn verify(
     {
         return Err(Error::Certificate);
     }
+    let digest_oid = signer.digest_alg.oid.to_string();
     let (content_digest, rsa): (_, &dyn rustls_pki_types::SignatureVerificationAlgorithm) =
-        match signer.digest_alg.oid.to_string().as_str() {
+        match digest_oid.as_str() {
             "2.16.840.1.101.3.4.2.1" => (
                 Sha256::digest(content.as_bytes()).to_vec(),
                 webpki::ring::RSA_PKCS1_2048_8192_SHA256,
@@ -145,7 +146,6 @@ pub fn verify(
             ),
             _ => return Err(Error::Algorithm),
         };
-    let sha256 = signer.digest_alg.oid == sha256_algorithm().oid;
     let attrs = signer.signed_attrs.as_ref().ok_or(Error::Certificate)?;
     for (name, expected) in [
         (
@@ -207,13 +207,18 @@ pub fn verify(
         None,
     )
     .map_err(|_| Error::Certificate)?;
-    let algorithm: &dyn rustls_pki_types::SignatureVerificationAlgorithm =
-        match signer.signature_algorithm.oid.to_string().as_str() {
-            "1.2.840.113549.1.1.1" => rsa,
-            "1.2.840.113549.1.1.11" if sha256 => rsa,
-            "1.2.840.10045.4.3.2" if sha256 => webpki::ring::ECDSA_P256_SHA256,
-            _ => return Err(Error::Algorithm),
-        };
+    let algorithm: &dyn rustls_pki_types::SignatureVerificationAlgorithm = match (
+        signer.signature_algorithm.oid.to_string().as_str(),
+        digest_oid.as_str(),
+    ) {
+        ("1.2.840.113549.1.1.1", _) => rsa,
+        ("1.2.840.113549.1.1.11", "2.16.840.1.101.3.4.2.1")
+        | ("1.2.840.113549.1.1.12", "2.16.840.1.101.3.4.2.2")
+        | ("1.2.840.113549.1.1.13", "2.16.840.1.101.3.4.2.3") => rsa,
+        ("1.2.840.10045.4.3.2", "2.16.840.1.101.3.4.2.1") => webpki::ring::ECDSA_P256_SHA256,
+        ("1.2.840.10045.4.3.3", "2.16.840.1.101.3.4.2.2") => webpki::ring::ECDSA_P384_SHA384,
+        _ => return Err(Error::Algorithm),
+    };
     end.verify_signature(
         algorithm,
         &attrs.to_der().map_err(error)?,

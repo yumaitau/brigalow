@@ -7,7 +7,7 @@ use super::{
 use cfb::{CompoundFile, Version};
 use encoding_rs::Encoding;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io::{Cursor, Read, Write},
     path::{Path, PathBuf},
     time::SystemTime,
@@ -16,6 +16,7 @@ use std::{
 /// Unpacked source, across every module.
 const MAX_SOURCE: usize = 10 * 1_048_576;
 const MAX_MODULES: usize = 2000;
+const MAX_REFERENCES: usize = 4096;
 /// Tells Office there's no compiled copy, so it has to start from the source.
 const NOT_COMPILED: [u8; 7] = [0xcc, 0x61, 0xff, 0xff, 0, 0, 0];
 /// Office leaves these out of the signature.
@@ -209,7 +210,12 @@ impl Dir {
             simple(&mut r, &mut out, 0x3c, true)?;
         }
         let (mut libraries, mut projects) = (vec![], vec![]);
+        let mut refs = 0usize;
         while r.peek() != Some(0x0f) {
+            refs += 1;
+            if refs > MAX_REFERENCES {
+                return Err(OfficeError::TooBig);
+            }
             reference(&mut r, &mut out, page, &mut libraries, &mut projects)?;
         }
         let count = simple(&mut r, &mut out, 0x0f, false)?;
@@ -602,9 +608,12 @@ impl Project {
         let settings = Settings::read(&settings_text, dir.page)?;
 
         let mut covers = dir.before.clone();
-        let (mut modules, mut code) = (vec![], BTreeMap::new());
+        let (mut modules, mut code, mut names) = (vec![], BTreeMap::new(), BTreeSet::new());
         let mut room = MAX_SOURCE;
         for entry in &dir.modules {
+            if !names.insert(entry.name.to_lowercase()) {
+                return Err(DAMAGED);
+            }
             let raw = stream(&mut file, &Path::new("/VBA").join(&entry.stream), &mut left)?;
             let source = raw
                 .get(entry.offset..)

@@ -209,7 +209,10 @@ impl KeyVault {
                 || binding.project.is_nil()
                 || !segment(&binding.key_name)
                 || !segment(&binding.key_version)
-                || !names.insert((binding.key_name.clone(), binding.key_version.clone()))
+                || !names.insert((
+                    binding.key_name.to_ascii_lowercase(),
+                    binding.key_version.to_ascii_lowercase(),
+                ))
                 || vault.records.contains_key(&binding.id)
             {
                 return Err(Error::Backend);

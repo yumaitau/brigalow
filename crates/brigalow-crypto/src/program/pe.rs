@@ -209,13 +209,15 @@ impl<'a> Image<'a> {
             let mut list = self.at(if names > 0 { names } else { first });
             let step = if self.wide { 8 } else { 4 };
             while let Some(d) = list {
-                let Ok(at) = u32_at(d, 0) else { break };
-                let by_number = u32_at(d, step - 4).is_ok_and(|top| top & 0x8000_0000 != 0);
+                let (Ok(at), Ok(top)) = (u32_at(d, 0), u32_at(d, step - 4)) else {
+                    break;
+                };
+                let by_number = top & 0x8000_0000 != 0;
                 seen += 1;
-                if at == 0 || seen > MAX_ITEMS {
+                if (at == 0 && (!self.wide || top == 0)) || seen > MAX_ITEMS {
                     break;
                 }
-                if !by_number {
+                if !by_number && (!self.wide || top == 0) {
                     entry.extend(self.at(at).and_then(|d| text_at(d, 2, 200)));
                 }
                 list = d.get(step..);
@@ -311,7 +313,7 @@ impl<'a> Image<'a> {
         }
         // Packed code is squeezed or scrambled, so it looks random.
         let packed = |s: &&Section| {
-            s.name.starts_with("UPX")
+            s.name.to_ascii_uppercase().starts_with("UPX")
                 || s.runs && s.size > 4096 && entropy(&self.file[s.start..s.start + s.size]) > 7.2
         };
         if self.sections.iter().any(|s| packed(&s)) {
@@ -397,9 +399,10 @@ impl<'a> Image<'a> {
         if !self.hardened && !self.library {
             add("program-old-build", Info, "Was built without some of Windows\u{2019} usual protections. That\u{2019}s common in older programs".into());
         }
-        let texts = printable(self.file);
-        let addresses = programs::addresses(&texts);
-        out.findings.extend(programs::texts(&texts));
+        let mut scanner = programs::Scanner::default();
+        for_each_printable(self.file, |run| scanner.feed(run));
+        let (addresses, text_findings) = scanner.finish();
+        out.findings.extend(text_findings);
         let libraries: Vec<String> = imports.keys().map(|n| tidy(n, 100)).collect();
         out.fact("Libraries it uses", libraries.join(", "));
         out.part("Web addresses in the file", "", &addresses);
@@ -427,24 +430,28 @@ fn entropy(data: &[u8]) -> f64 {
         .map(|p| -p * p.log2())
         .sum()
 }
-/// Runs of ordinary characters, in either of the ways Windows programs store text.
-fn printable(data: &[u8]) -> Vec<String> {
+/// Runs of ordinary characters, in either of the ways Windows programs store text, streamed without
+/// materialising every run in memory.
+fn for_each_printable(data: &[u8], mut f: impl FnMut(&str)) {
     let ok = |b: u8| (b' '..=b'~').contains(&b);
-    let mut out: Vec<String> = data
-        .split(|b| !ok(*b))
-        .filter(|run| run.len() >= 6)
-        .map(|run| String::from_utf8_lossy(run).into_owned())
-        .collect();
+    for run in data.split(|b| !ok(*b)) {
+        if run.len() >= 6 {
+            if let Ok(text) = std::str::from_utf8(run) {
+                f(text);
+            }
+        }
+    }
+    let mut wide = String::new();
     for from in 0..2 {
         let pairs = data.get(from..).unwrap_or_default().as_chunks::<2>().0;
-        out.extend(
-            pairs
-                .split(|p| p[1] != 0 || !ok(p[0]))
-                .filter(|run| run.len() >= 6)
-                .map(|run| run.iter().map(|p| p[0] as char).collect()),
-        );
+        for run in pairs.split(|p| p[1] != 0 || !ok(p[0])) {
+            if run.len() >= 6 {
+                wide.clear();
+                wide.extend(run.iter().map(|p| p[0] as char));
+                f(&wide);
+            }
+        }
     }
-    out
 }
 /// Version details are boxes inside boxes: a size, a value's size, a name, then a value or more boxes.
 fn strings(d: &[u8], depth: usize, out: &mut BTreeMap<String, String>) {
