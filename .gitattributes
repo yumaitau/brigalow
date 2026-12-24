@@ -1,3 +1,5 @@
 # Signed evidence: changing a single byte, including line endings, breaks the signatures.
 docs/proof/** -text
 *.woff2 binary
+
+*.ps1 text=auto eol=crlf
