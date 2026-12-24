@@ -139,6 +139,8 @@ curl --fail -H "Authorization: Bearer $BRIGALOW_TOKEN" "https://brigalow.example
 curl --fail -H "Authorization: Bearer $BRIGALOW_TOKEN" "https://brigalow.example/v1/orgs/$ORG/scripts/$ID/signed" -o Get-Report.ps1
 ```
 
+That uses an API token. A GitHub Actions pipeline can [sign in without one](guides/pipelines.md).
+
 The answer to an upload also has a list of `warnings`, usually empty. `unix-line-endings` means that saving the signed copy in an editor could break its signature. If your pipeline gets its scripts from Git on Linux, add `*.ps1 text=auto eol=crlf` to `.gitattributes` in the repository with your originals, and the same for `*.psm1` and `*.psd1`. Don't leave out `=auto`, because plain `text` damages UTF-16 scripts.
 
 For a program or installer, add where it came from: `&origin=https://builds.example/482`, with any spaces and symbols URL-encoded.

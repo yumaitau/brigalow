@@ -1,6 +1,30 @@
-# A real pipeline on the test site
+# Real pipelines on the test site
 
-On 24 December 2026 (Australian time), a GitHub Actions pipeline sent two scripts to our test site in Azure Australia East, waited, and downloaded the signed copies. It used the commands in the *User Guide*, and an API token that lasted an hour.
+On 24 December 2026 (Australian time), GitHub Actions pipelines sent scripts to our test site in Azure Australia East, waited, and downloaded the signed copies. We tested both ways for a pipeline to sign in.
+
+## With no password
+
+This pipeline asked GitHub to prove which one it was, and Brigalow trusted that. It used the example in [the pipeline guide](../../guides/pipelines.md), changing only the names.
+
+We ran three at once. All three had real identities from GitHub, but we'd told Brigalow to trust only one exact repository, branch and workflow file:
+
+| Pipeline | What happened |
+| --- | --- |
+| The one we trusted | Accepted. The script was signed, and downloaded about a minute after the upload |
+| The same one, from another branch | Refused, with a 401 |
+| A different workflow file, on the trusted branch | Refused, with a 401 |
+
+- **No password was stored anywhere.** Each identity lasted five minutes, and the pipeline asked for a new one for every request.
+- The signature is valid, and Brigalow changed nothing else in the script.
+- The site shows it was uploaded by **yumaitau/brigalow on GitHub**. The audit log has its full identity, with the branch.
+- GitHub used its newer kind of identity, which has permanent numbers for the owner and the repository.
+- We also gave the deployment tool a rule without the workflow file. It refused, and changed nothing.
+
+The audit log doesn't record the two refusals. It records what trusted people and pipelines do.
+
+## With an API token, and two kinds of line endings
+
+This pipeline used the token commands in the *User Guide*. The token lasted an hour.
 
 | | As Git gives it to Linux | With our `.gitattributes` lines |
 | --- | --- | --- |
@@ -16,24 +40,25 @@ On 24 December 2026 (Australian time), a GitHub Actions pipeline sent two script
 - Our first try had an empty token, by mistake. Brigalow answered 401 and the pipeline stopped.
 - We turned the token off afterwards. The audit log shows who made it, everything the pipeline did with it, and who turned it off.
 
-## How the pipeline reached the site
+## How the pipelines reached the site
 
-The test site only accepts connections from one address, so GitHub's own computers can't reach it. We ran GitHub's runner on our network instead, in a temporary Linux container that took one job. An organisation that keeps Brigalow private would need a runner on its own network too.
+The test site only accepts connections from one address, so GitHub's own computers can't reach it. We ran GitHub's runner on our network instead, in temporary Linux containers that took one job each. An organisation that keeps Brigalow private would need a runner on its own network too.
 
-**Don't leave a runner like this connected to a public repository.** Other people may be able to run their code on it. Ours was there for a few minutes, and only while the test ran.
+**Don't leave a runner like this connected to a public repository.** Other people may be able to run their code on it. Ours were there for a few minutes, and only while the tests ran.
 
 ## What we didn't test
 
 - **Build systems other than GitHub Actions.**
-- **A script that needs a reviewer.** The automated tests cover that.
-- **Signing in with a short-lived identity from the build system, instead of a token.** The automated tests cover the sign-in itself, but not sending a script with it.
+- **A script that needs a reviewer.** The automated tests cover that, for both ways of signing in.
 
 ## Files
 
 | File | What it is |
 | --- | --- |
-| [live-pipeline-test.yml](live-pipeline-test.yml) | The pipeline |
+| [no-password.yml](no-password.yml) | The pipeline that signed in with no password |
+| [live-pipeline-test.yml](live-pipeline-test.yml) | The one that used a token |
 | [results.json](results.json) | What happened |
+| [Pipeline-Identity-Test.ps1](Pipeline-Identity-Test.ps1) | The signed copy from the pipeline with no password |
 | [Pipeline-Test-Linux-Endings.ps1](Pipeline-Test-Linux-Endings.ps1) | The signed copy of the script that got the warning |
 | [Pipeline-Test-Windows-Endings.ps1](Pipeline-Test-Windows-Endings.ps1) | The signed copy of the other one |
 

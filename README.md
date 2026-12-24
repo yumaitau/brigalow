@@ -44,7 +44,7 @@ Branded PDF and Word copies to read, share or adapt. [See them all](docs/documen
 - [Get programs and installers signed](#get-programs-and-installers-signed), for anyone who builds or receives them, and the people who review them
 - [Make Windows run only signed scripts](#make-windows-run-only-signed-scripts), and only signed programs, for the people who manage your PCs
 - [Manage people and check the audit log](#manage-people-and-check-the-audit-log), for administrators and auditors
-- [Send the audit log to your SIEM](docs/guides/siem.md), [send email](docs/guides/email.md) and [check files against threat lists](docs/guides/threat-lists.md), for the people who run it
+- [Send the audit log to your SIEM](docs/guides/siem.md), [send email](docs/guides/email.md) [check files against threat lists](docs/guides/threat-lists.md) and [let build pipelines sign in without a password](docs/guides/pipelines.md), for the people who run it
 
 The same guides are inside Brigalow. Choose **Help** at the top of any page to see the ones for your role.
 
@@ -272,10 +272,10 @@ We did the things people do with signed files on Windows 11, and [this is what h
 | Scripts and a normal file signed with a Key Vault HSM key, and checked with OpenSSL, `osslsigncode` and Windows. A digest sent straight to the script key was refused | [Signing in Australia East](docs/proof/azure-australia-east/README.md) |
 | A script signed by Azure Artifact Signing, where Microsoft holds the key. It doesn't suit computers that rely on `AllSigned`, because the certificate changes every day | [Artifact Signing](docs/proof/azure-artifact-signing/README.md) |
 | What App Control adds to `AllSigned`, and how to build the policy | [App Control](docs/proof/app-control/README.md) |
-| A GitHub Actions pipeline sending scripts to the test site, getting the line endings warning, and downloading signed copies | [A real pipeline](docs/proof/pipeline/README.md) |
+| GitHub Actions pipelines sending scripts to the test site and downloading signed copies, with a token and with no password. Another branch and another workflow were refused | [Real pipelines](docs/proof/pipeline/README.md) |
 | The audit log reaching Microsoft Sentinel with no gaps, a changed copy being refused, restoring the database, the closed password vault, and email | [Running it day to day](docs/proof/operations/README.md) |
 
-There are also 167 automated tests. GitHub runs them on every change, against a real database and local stand-ins for the HSM and sign-in service. The [acceptance tests](docs/acceptance-tests.md) say what each one proves.
+There are also 168 automated tests. GitHub runs them on every change, against a real database and local stand-ins for the HSM and sign-in service. The [acceptance tests](docs/acceptance-tests.md) say what each one proves.
 
 ### What this doesn't show
 

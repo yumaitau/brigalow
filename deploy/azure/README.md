@@ -68,6 +68,10 @@ Add `--email-from <mailbox>` to the `app` stage, with `--time-zone` if you aren'
 
 Add `--threat-feeds <file>` to the `app` stage. A feed's password goes into Key Vault with the `feed-password` stage. See [the threat list guide](../../docs/guides/threat-lists.md).
 
+### Let build pipelines sign in without a password
+
+Add `--pipelines <file>` to the `app` stage. The file says exactly which repository, branch and workflow to trust, and `deploy.py` refuses a GitHub rule that leaves any of those out. See [the pipeline guide](../../docs/guides/pipelines.md).
+
 ### Show people where to get help
 
 Add `--support-name "IT Service Desk"` to the `app` stage, with any of `--support-email`, `--support-phone` and `--support-url`. It appears on every page.

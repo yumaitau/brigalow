@@ -1,5 +1,7 @@
 # GitHub Actions OIDC wrapper
 
+This is for signing a file by its fingerprint. To send PowerShell scripts to the portal, where they're checked first, see [the pipeline guide](../guides/pipelines.md).
+
 The composite action under `actions/sign` builds the Rust `brig` CLI and obtains a short-lived workload token with audience `brigalow:<org>`. It uses Python's standard library and Rust stable; no Node.js action runtime. Callers grant `id-token: write` and configure Brigalow's issuer/repository/ref/workflow/environment rules before signing.
 
 For a workflow in this repository, after a SHA-pinned checkout:
