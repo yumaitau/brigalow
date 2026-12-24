@@ -62,7 +62,7 @@ def macro_parts():
 
 def sign_check():
     d = Diagram("sign-check", "What Windows checks before it runs a signed script", 760, 430)
-    rows = (("q1", "Is there a signature?", "NotSigned", "This is the original, or the signature was deleted"),
+    rows = (("q1", "Is there a signature?", "NotSigned", "The original, or a copy someone changed or saved"),
             ("q2", "Does the fingerprint still match?", "HashMismatch", "Something changed after it was signed"),
             ("q3", "Is the certificate trusted here?", "UnknownError", "This computer hasn't been set up for your certificate"),
             ("q4", "Is the certificate still in date?", "UnknownError", "It has expired, and there's no timestamp"))

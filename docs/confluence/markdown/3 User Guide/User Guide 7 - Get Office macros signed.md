@@ -107,7 +107,7 @@ To see who signed it, press **Alt+F11**, then choose **Tools** and **Digital Sig
 
 If a signed file doesn’t work, tell your IT team, and say which version of Office you have.
 
-> **Danger:** If Office says macros are blocked or disabled, don’t change the setting yourself. Check that you’re using the signed copy, then ask your IT team.
+> **Danger:** If Office says macros are blocked or disabled, don’t change the setting yourself. Download the signed copy again and try that. If it still won’t run, ask your IT team.
 
 **Excel add-ins (`.xlam`) are different.** Excel blocks any add-in marked as coming from the internet, even a signed one. Ask your IT team how they give these out.
 

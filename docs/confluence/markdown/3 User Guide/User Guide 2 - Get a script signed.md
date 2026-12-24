@@ -14,7 +14,7 @@ Anyone with the **Submitter** role.
 - **Take out any passwords.** Reviewers, auditors and administrators can read what you upload.
 - **Check the file type.** This guide is for `.ps1`, `.psm1` and `.psd1`. For Word, Excel and PowerPoint files, use guide 7. For programs and installers, use guide 9.
 - **Check how it’s saved.** If it has letters outside plain English, such as é, save it as *UTF-8 with BOM*. Guide 4 shows how.
-- **Use Windows line endings.** In Visual Studio Code, if it says **LF** at the bottom right, choose it, then **CRLF**, and save. If you don’t, opening and saving the signed copy later can break its signature.
+- **Use Windows line endings.** In Visual Studio Code, if it says **LF** at the bottom right, choose it, then **CRLF**. Save it either way. If you don’t, opening and saving the signed copy later can break its signature.
 
 ## 2.3 Upload your script
 
@@ -56,11 +56,28 @@ The checks usually take a few minutes. The page updates by itself, so you can cl
 
 The four steps across the page show where it’s up to: **Uploaded**, **Checked**, **Reviewed** and **Signed**. A harmless script skips the review.
 
-## 2.5 Use the signed copy
+## 2.5 If it says saving the signed copy could stop it running
+
+Your script has Mac or Linux line endings, the hidden marks at the end of each line. It can still be signed, and the signed copy works. But if someone opens the signed copy in Notepad or Visual Studio Code and saves it, Windows can refuse to run it, even if they changed nothing.
+
+![A script with Mac or Linux line endings](images/line-endings.png)
+
+*Figure 5. A script with Mac or Linux line endings*
+
+You can leave it as it is, if nobody will save the signed copy. To fix it:
+
+1.  Open your original in Visual Studio Code.
+2.  If it says **LF** at the bottom right, choose it, then **CRLF**.
+3.  Save it, even if it already said **CRLF**. That fixes any lines that were different.
+4.  Upload it again, and use the new signed copy.
+
+If you upload several scripts at once, the **Scripts** page names the ones this applies to.
+
+## 2.6 Use the signed copy
 
 ![A signed script, ready to download](images/signed.png)
 
-*Figure 5. A signed script, ready to download*
+*Figure 6. A signed script, ready to download*
 
 1.  When the status is **Signed**, choose **Download signed script**.
 2.  If Microsoft Edge says it “could harm your device”, check the name, then choose **Keep**. Edge says this about every script, signed or not.
@@ -73,6 +90,6 @@ The four steps across the page show where it’s up to: **Uploaded**, **Checked*
 
 If you’ve lost your original, open the script’s page and choose **Download the original**. It’s saved with `.txt` on the end so it can’t run by accident. Take that off the name before you use it.
 
-## 2.6 What’s recorded
+## 2.7 What’s recorded
 
 The audit log keeps your name, the script’s name, the ticket number, the result and each download. Brigalow also keeps the script itself, so reviewers and auditors can see exactly what was signed.

@@ -85,7 +85,7 @@ Anyone with the **Submitter** role.
 - **Take out any passwords.** Reviewers, auditors and administrators can read what you upload.
 - **Check the file type.** This guide is for `.ps1`, `.psm1` and `.psd1`. For Word, Excel and PowerPoint files, use guide 7. For programs and installers, use guide 9.
 - **Check how it's saved.** If it has letters outside plain English, such as é, save it as *UTF-8 with BOM*. Guide 4 shows how.
-- **Use Windows line endings.** In Visual Studio Code, if it says **LF** at the bottom right, choose it, then **CRLF**, and save. If you don't, opening and saving the signed copy later can break its signature.
+- **Use Windows line endings.** In Visual Studio Code, if it says **LF** at the bottom right, choose it, then **CRLF**. Save it either way. If you don't, opening and saving the signed copy later can break its signature.
 
 ## Upload your script
 
@@ -117,6 +117,21 @@ The checks usually take a few minutes. The page updates by itself, so you can cl
 ![A script while it's being checked](images/checking.png)
 
 The four steps across the page show where it's up to: **Uploaded**, **Checked**, **Reviewed** and **Signed**. A harmless script skips the review.
+
+## If it says saving the signed copy could stop it running
+
+Your script has Mac or Linux line endings, the hidden marks at the end of each line. It can still be signed, and the signed copy works. But if someone opens the signed copy in Notepad or Visual Studio Code and saves it, Windows can refuse to run it, even if they changed nothing.
+
+![A script with Mac or Linux line endings](images/line-endings.png)
+
+You can leave it as it is, if nobody will save the signed copy. To fix it:
+
+1. Open your original in Visual Studio Code.
+2. If it says **LF** at the bottom right, choose it, then **CRLF**.
+3. Save it, even if it already said **CRLF**. That fixes any lines that were different.
+4. Upload it again, and use the new signed copy.
+
+If you upload several scripts at once, the **Scripts** page names the ones this applies to.
 
 ## Use the signed copy
 
@@ -382,7 +397,7 @@ You can't change a decision after it's made.
 |---|---|---|
 | `Valid` | The signature is good | Run it |
 | `HashMismatch` | Something changed after it was signed | Download it from Brigalow again. To change it, edit your original and upload that |
-| `NotSigned` | This is the original, or something changed the signed copy's line endings | Download the signed copy again |
+| `NotSigned` | This is the original, or a signed copy that was changed or saved again | Download the signed copy, and don't save it from an editor |
 | `UnknownError` | Usually, this computer doesn't trust your organisation's certificate yet | Ask your IT team to set it up |
 
 ## Run the script
@@ -404,7 +419,7 @@ A signature doesn't give you any extra rights. If the script needs an administra
 If Windows asks whether to trust the publisher, check that the name is your organisation's before you agree. If you aren't sure, ask your IT team.
 
 ::: danger
-If Windows says "running scripts is disabled on this system" or "is not digitally signed", don't change the setting yourself. Check that you're using the signed copy, then ask your IT team.
+If Windows says "running scripts is disabled on this system" or "is not digitally signed", don't change the setting yourself. Download the signed copy again and try that. If it still won't run, ask your IT team.
 :::
 
 ## What breaks a signature
@@ -413,13 +428,14 @@ If Windows says "running scripts is disabled on this system" or "is not digitall
 - Adding anything below the signature, even a blank line
 - Saving it in Notepad or Visual Studio Code, if the script has Mac or Linux line endings. This happens even if you change nothing
 - Copying the text into a new file, in some cases
-- Tools that change line endings or tidy up code, including Git with its usual settings on Windows
+- Tools that change line endings or tidy up code
+- Git, unless you set it up as shown below
 
 Changing the file's name is fine.
 
 ![The same signed script, untouched and after saving it in two editors](../proof/downloads-and-changes/saved-in-editors.png)
 
-If you keep signed scripts in Git, add these lines to a file called `.gitattributes` in the repository, so Git leaves them alone:
+Git can change the line endings in any script, whichever kind it has. Before you add signed scripts, put these lines in a file called `.gitattributes` in the repository:
 
 ```text
 *.ps1 -text
@@ -522,7 +538,7 @@ To see who signed it, press **Alt+F11**, then choose **Tools** and **Digital Sig
 If a signed file doesn't work, tell your IT team, and say which version of Office you have.
 
 ::: danger
-If Office says macros are blocked or disabled, don't change the setting yourself. Check that you're using the signed copy, then ask your IT team.
+If Office says macros are blocked or disabled, don't change the setting yourself. Download the signed copy again and try that. If it still won't run, ask your IT team.
 :::
 
 **Excel add-ins (`.xlam`) are different.** Excel blocks any add-in marked as coming from the internet, even a signed one. Ask your IT team how they give these out.

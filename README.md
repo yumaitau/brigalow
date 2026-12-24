@@ -261,7 +261,7 @@ Signed files worked on Windows 11 too. Three things are different, and [the test
 We did the things people do with signed files on Windows 11, and [this is what happened](docs/proof/downloads-and-changes/README.md):
 
 - **No script whose code had changed would run.** We tried adding, moving and removing parts of it.
-- **Saving a signed script in Notepad or Visual Studio Code can break it, even with nothing changed.** That happens to scripts with Mac or Linux line endings. Save yours with Windows line endings (CRLF) before you upload it.
+- **Saving a signed script in Notepad or Visual Studio Code can break it, even with nothing changed.** That happens to scripts with Mac or Linux line endings. Brigalow tells you when you upload one. Save it with Windows line endings (CRLF), then upload it again.
 - **Git can break signed files too.** Add `*.ps1 -text`, `*.psm1 -text` and `*.psd1 -text` to `.gitattributes`.
 - **Edge asks before it keeps a script, program or installer,** even a signed one. Choose **Keep**.
 
@@ -274,7 +274,7 @@ We did the things people do with signed files on Windows 11, and [this is what h
 | What App Control adds to `AllSigned`, and how to build the policy | [App Control](docs/proof/app-control/README.md) |
 | The audit log reaching Microsoft Sentinel with no gaps, a changed copy being refused, restoring the database, the closed password vault, and email | [Running it day to day](docs/proof/operations/README.md) |
 
-There are also 164 automated tests. GitHub runs them on every change, against a real database and local stand-ins for the HSM and sign-in service. The [acceptance tests](docs/acceptance-tests.md) say what each one proves.
+There are also 165 automated tests. GitHub runs them on every change, against a real database and local stand-ins for the HSM and sign-in service. The [acceptance tests](docs/acceptance-tests.md) say what each one proves.
 
 ### What this doesn't show
 

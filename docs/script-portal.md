@@ -58,7 +58,7 @@ Windows marks anything you download, and the mark goes with the file to a shared
 
 Right-click your signed copy, choose **Properties**, tick **Unblock** and choose **OK**. In PowerShell, use `Unblock-File`. Signed scripts run with the mark on.
 
-Don't save a signed script from an editor. Notepad, Visual Studio Code and Git can change its line endings, which breaks the signature. [What breaks one, and how to avoid it](proof/downloads-and-changes/README.md)
+Don't save a signed script from an editor. Notepad, Visual Studio Code and Git can change its line endings, which breaks the signature. Brigalow points out a script this could happen to, on its page and after you upload several. [What breaks one, and how to avoid it](proof/downloads-and-changes/README.md)
 
 If the file is on a file server, Windows also has to treat that server as part of your own network. Otherwise it warns about every program there and doesn't show who signed it. Use the Group Policy setting **Intranet Sites: Include all network paths (UNCs)**.
 

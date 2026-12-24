@@ -22,7 +22,7 @@
 |----|----|----|
 | `Valid` | The signature is good | Run it |
 | `HashMismatch` | Something changed after it was signed | Download it from Brigalow again. To change it, edit your original and upload that |
-| `NotSigned` | This is the original, or something changed the signed copy’s line endings | Download the signed copy again |
+| `NotSigned` | This is the original, or a signed copy that was changed or saved again | Download the signed copy, and don’t save it from an editor |
 | `UnknownError` | Usually, this computer doesn’t trust your organisation’s certificate yet | Ask your IT team to set it up |
 
 ## 6.2 Run the script
@@ -43,7 +43,7 @@ A signature doesn’t give you any extra rights. If the script needs an administ
 
 If Windows asks whether to trust the publisher, check that the name is your organisation’s before you agree. If you aren’t sure, ask your IT team.
 
-> **Danger:** If Windows says “running scripts is disabled on this system” or “is not digitally signed”, don’t change the setting yourself. Check that you’re using the signed copy, then ask your IT team.
+> **Danger:** If Windows says “running scripts is disabled on this system” or “is not digitally signed”, don’t change the setting yourself. Download the signed copy again and try that. If it still won’t run, ask your IT team.
 
 ## 6.3 What breaks a signature
 
@@ -51,7 +51,8 @@ If Windows asks whether to trust the publisher, check that the name is your orga
 - Adding anything below the signature, even a blank line
 - Saving it in Notepad or Visual Studio Code, if the script has Mac or Linux line endings. This happens even if you change nothing
 - Copying the text into a new file, in some cases
-- Tools that change line endings or tidy up code, including Git with its usual settings on Windows
+- Tools that change line endings or tidy up code
+- Git, unless you set it up as shown below
 
 Changing the file’s name is fine.
 
@@ -59,7 +60,7 @@ Changing the file’s name is fine.
 
 *Figure 2. The same signed script, untouched and after saving it in two editors*
 
-If you keep signed scripts in Git, add these lines to a file called `.gitattributes` in the repository, so Git leaves them alone:
+Git can change the line endings in any script, whichever kind it has. Before you add signed scripts, put these lines in a file called `.gitattributes` in the repository:
 
 ```text
 *.ps1 -text

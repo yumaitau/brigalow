@@ -16,7 +16,7 @@ Get-AuthenticodeSignature ".\Get-Total.ps1"
 |----|----|----|
 | `Valid` | Nothing has changed, and this computer trusts the certificate | Run it |
 | `HashMismatch` | Something changed after it was signed | Download the signed copy again |
-| `NotSigned` | Windows can’t find a signature. It’s probably the original, or something changed the signed copy’s line endings | Download the signed copy again |
+| `NotSigned` | Windows can’t find a signature. It’s probably the original, or a signed copy that was changed or saved again | Download the signed copy, and don’t save it from an editor |
 | `UnknownError` | Usually, this computer doesn’t trust the certificate yet. It can also mean the certificate has expired | Ask your IT team |
 
 ## 4.1 What happened when we tried it
@@ -64,8 +64,9 @@ Windows marks every file that someone downloads, signed or not, and the mark goe
 - Editing the script, even to fix a typing mistake in a comment
 - Saving it in Notepad or Visual Studio Code, even with nothing changed, if it has Mac or Linux line endings
 - Copying the text into a new file, in some cases
-- Tools that tidy code or change line endings. On Windows, Git’s usual settings do this
+- Tools that tidy code or change line endings
+- Git, unless it’s been set up to leave signed scripts alone
 
-Saving the script with Windows line endings before you upload it avoids most of these. The *User Guide* shows how, in guide 2.
+Brigalow tells people when they upload a script with Mac or Linux line endings. The *User Guide* shows how to fix one, in guide 2, and how to set up Git, in guide 6.
 
 To change a signed file, change the original and get it signed again. In an Office file, only a change to the macros or forms breaks the signature.

@@ -25,7 +25,9 @@ Git was set up the way Git for Windows normally is (`core.autocrlf=true`).
 
 **To avoid it:**
 
-1. Save the script with Windows line endings before you upload it. In Visual Studio Code, choose **LF** at the bottom right, then **CRLF**, and save.
+Brigalow now points out a script with Mac or Linux line endings when you upload it, and on its page.
+
+1. Save the script with Windows line endings before you upload it. In Visual Studio Code, if it says **LF** at the bottom right, choose it, then **CRLF**. Save it either way, because that also fixes any stray lines.
 2. Don't save the signed copy from an editor.
 3. If you keep signed files in Git, put these lines in `.gitattributes`:
 

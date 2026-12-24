@@ -11,7 +11,7 @@
 | Does it work on Windows 11 and in PowerShell 7? | Yes, but PowerShell 7 needs its own setting, and 7.7.1 has a fault | Section 7 |
 | Do signed files survive being downloaded and saved? | Downloaded, yes. **Saving a signed script in some editors can break it** | Section 7 |
 | Does it run in Azure, in Australia, with the key in an HSM? | Yes | Section 9 |
-| Do the automated tests pass? | Yes, all 164 | Section 10 |
+| Do the automated tests pass? | Yes, all 165 | Section 10 |
 | Has an outside company tested its security? | **No** | Section 12 |
 
 ::: note
@@ -263,7 +263,7 @@ These were done on 23 December 2026, in Azure Australia East.
 
 # What the automated tests cover
 
-All 164 passed on 24 December 2026, on GitHub, which now runs them for every change. They run against a real database, a software HSM and a test sign-in service. The list is in `docs/acceptance-tests.md` in the repository.
+All 165 passed on 24 December 2026, on GitHub, which now runs them for every change. They run against a real database, a software HSM and a test sign-in service. The list is in `docs/acceptance-tests.md` in the repository.
 
 | Area | Examples |
 |---|---|
@@ -283,7 +283,7 @@ All 164 passed on 24 December 2026, on GitHub, which now runs them for every cha
 | A small installer said it installs "0.0 MB" | It now shows KB |
 | Windows asks everyone before a downloaded program runs, even a signed one | Our guides and Brigalow's help now say to clear the download mark before sharing |
 | A form that shows when a workbook opens gives an error as Excel leaves Protected View | Excel does the same with the unsigned original, so signing isn't the cause. Clearing the download mark avoids it |
-| Notepad, Visual Studio Code and Git can break a signed script by changing its line endings | Our guides now say how to save scripts before uploading them, and how to set up Git |
+| Notepad, Visual Studio Code and Git can break a signed script by changing its line endings | Brigalow now warns people when they upload a script this could happen to, and says how to fix it. Our guides also cover Git |
 | Edge holds back signed files until someone chooses to keep them, and our guides didn't say so | They do now, with pictures |
 | Windows warned about every program on the file server, and didn't show who signed it | Our guides now say to tell Windows the server is on your own network |
 | Excel and PowerPoint ran unsigned add-ins that were already installed, with the macro settings we recommended | The *Administrator Guide* now adds the policy that stops them, and SOP 19 tests it |

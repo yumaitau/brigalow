@@ -221,7 +221,7 @@ Someone with **Owner** on the resource group can give themselves access to the v
 
 | What | How |
 |---|---|
-| The controls in section 5 | 164 automated tests, against a real database, a software HSM and a test identity provider. All passed on 24 December 2026 |
+| The controls in section 5 | 165 automated tests, against a real database, a software HSM and a test identity provider. All passed on 24 December 2026 |
 | The whole flow, with people | On 24 December 2026, five people with their own accounts used the live Azure test site from five Windows Server 2025 computers in one domain. They uploaded, reviewed, rejected, signed, shared and ran files. Each could do only their own job, and someone who was blocked couldn't get back in |
 | The sandbox's network | A script on the live test site tried Azure's DNS and metadata services and the internet. Nothing got through |
 | Restoring the database | A real restore on Azure. Every audit entry was there |

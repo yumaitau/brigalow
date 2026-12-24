@@ -23,4 +23,4 @@ Brigalow has been tested end to end on Azure and Windows, and has had automated 
 | [Security 11 - What you need to do](Security%2011%20-%20What%20you%20need%20to%20do.md) |
 | [Security 12 - If you think something is wrong](Security%2012%20-%20If%20you%20think%20something%20is%20wrong.md) |
 
-Version 1.10, 24 December 2026. Describes Brigalow 0.0.1, as at 24 December 2026.
+Version 1.11, 24 December 2026. Describes Brigalow 0.0.1, as at 24 December 2026.
