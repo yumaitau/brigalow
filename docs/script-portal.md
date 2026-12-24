@@ -54,9 +54,11 @@ For a file bigger than 50 MB, a build system can send a fingerprint and sign thr
 
 ## Before you share a signed file
 
-Windows marks anything you download, and the mark goes with the file to a shared folder. Until it's cleared, Windows 11 stops a program with **Windows protected your PC**, even if it's signed. Windows Server asks before it runs, and Office opens files in Protected View. A form that shows when a workbook opens can also give an error.
+Windows marks anything you download, and the mark goes with the file to a shared folder. Until it's cleared, Windows 11 may stop a program with **Windows protected your PC**, even if it's signed. It doesn't if someone already chose **Keep anyway** in Edge. Windows Server asks before it runs, and Office opens files in Protected View. A form that shows when a workbook opens can also give an error.
 
-Right-click your signed copy, choose **Properties**, tick **Unblock** and choose **OK**. In PowerShell, use `Unblock-File`. Scripts weren't affected in [our test](proof/windows-lab/README.md#what-to-know-before-you-share-signed-files).
+Right-click your signed copy, choose **Properties**, tick **Unblock** and choose **OK**. In PowerShell, use `Unblock-File`. Signed scripts run with the mark on.
+
+Don't save a signed script from an editor. Notepad, Visual Studio Code and Git can change its line endings, which breaks the signature. [What breaks one, and how to avoid it](proof/downloads-and-changes/README.md)
 
 If the file is on a file server, Windows also has to treat that server as part of your own network. Otherwise it warns about every program there and doesn't show who signed it. Use the Group Policy setting **Intranet Sites: Include all network paths (UNCs)**.
 

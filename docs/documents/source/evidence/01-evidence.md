@@ -9,6 +9,7 @@
 | Can people do only their own job? | Yes | Section 3 |
 | Can someone change the audit log without it showing? | Not in our tests | Section 8 |
 | Does it work on Windows 11 and in PowerShell 7? | Yes, but PowerShell 7 needs its own setting, and 7.7.1 has a fault | Section 7 |
+| Do signed files survive being downloaded and saved? | Downloaded, yes. **Saving a signed script in some editors can break it** | Section 7 |
 | Does it run in Azure, in Australia, with the key in an HSM? | Yes | Section 9 |
 | Do the automated tests pass? | Yes, all 164 | Section 10 |
 | Has an outside company tested its security? | **No** | Section 12 |
@@ -207,9 +208,31 @@ The same day, we used the signed files on a Windows 11 Enterprise 25H2 computer,
 
 PowerShell 7.7.1 refused signed scripts for ordinary users, but not for administrators. This looks like a fault in that version, so use 7.6.
 
-**Windows 11 stops downloaded programs, even signed ones.** SmartScreen doesn't know a private certificate. Once we cleared the download mark, the same file ran.
+**Windows 11 can stop downloaded programs, even signed ones.** SmartScreen doesn't know a private certificate. Once we cleared the download mark, the same file ran.
 
 ![Windows 11 stops a signed program that still has its download mark](../proof/windows-11/downloaded-program.png){.part}
+
+## Downloading, saving and changing signed files
+
+We used the same version of Windows 11, with only signed scripts allowed to run.
+
+**No script with different code ran.** We added code above and below the signature, moved the signature to another script, and changed and deleted parts of it. Windows refused every one, in Windows PowerShell and PowerShell 7.6.
+
+**Saving can break a signature, even with nothing changed.** It depends on the script's line endings.
+
+| What we did | Windows line endings | Mac or Linux line endings |
+|---|---|---|
+| Saved it in Notepad or Visual Studio Code | Still valid | **Broken** |
+| Saved it in PowerShell ISE | Still valid | Still valid |
+| Put it in Git and took it out again on Windows | Still valid | **Broken** |
+| The same, taken out with the settings a Mac or Linux uses | **Broken** | **Broken** |
+| In Git, with the settings in the *User Guide* | Still valid | Still valid |
+
+![The same signed script, untouched and after saving it in two editors](../proof/downloads-and-changes/saved-in-editors.png)
+
+**Downloading in Microsoft Edge works, but Edge asks first.** It asks once about a script and twice about a program or installer, even a signed one. After that, the files opened normally and kept their signatures. A program from a downloaded zip was stopped until its mark was cleared.
+
+**We changed a signed program and installer in five ways.** Windows noticed four. The other was data added inside the program's signature. That can't change its code, and Windows has a setting that catches it.
 
 # What the audit log showed
 
@@ -260,6 +283,8 @@ All 164 passed on 24 December 2026, on GitHub, which now runs them for every cha
 | A small installer said it installs "0.0 MB" | It now shows KB |
 | Windows asks everyone before a downloaded program runs, even a signed one | Our guides and Brigalow's help now say to clear the download mark before sharing |
 | A form that shows when a workbook opens gives an error as Excel leaves Protected View | Excel does the same with the unsigned original, so signing isn't the cause. Clearing the download mark avoids it |
+| Notepad, Visual Studio Code and Git can break a signed script by changing its line endings | Our guides now say how to save scripts before uploading them, and how to set up Git |
+| Edge holds back signed files until someone chooses to keep them, and our guides didn't say so | They do now, with pictures |
 | Windows warned about every program on the file server, and didn't show who signed it | Our guides now say to tell Windows the server is on your own network |
 | Excel and PowerPoint ran unsigned add-ins that were already installed, with the macro settings we recommended | The *Administrator Guide* now adds the policy that stops them, and SOP 19 tests it |
 | PowerShell 7 ignores the usual setting, and 7.7.1 has a fault | Our guides and Brigalow's help now say what to do |
@@ -278,6 +303,7 @@ While updating these documents, we also found that a file waiting more than 30 m
 | App Control sent out by Group Policy or Intune | Test it on a few computers in audit mode first |
 | App Control with your own rules | Ours was Microsoft's example. A real policy needs its own design |
 | Programs and installers from other makers, on Windows | We wrote ours for the test. `osslsigncode` also checked signatures we put on the real 7-Zip ones |
+| Browsers other than Edge | Try yours. The warnings will differ |
 | Heavy use | One person made ten uploads. Try your own busiest day |
 
 # Check it yourself
@@ -288,6 +314,7 @@ Everything here is in the repository, in `docs/proof`. Each folder has a `README
 |---|---|
 | `windows-lab` | The five computers, with 26 pictures |
 | `windows-11` | Windows 11 and PowerShell 7 |
+| `downloads-and-changes` | Downloading, saving and changing signed files |
 | `office-macros` | Every macro test in Office 2024, with pictures |
 | `microsoft-365-apps` | Macros in Microsoft 365 Apps on Windows 11 |
 | `app-control` | How we built the App Control policy |

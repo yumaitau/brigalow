@@ -41,6 +41,8 @@ It refused every script for an ordinary user, including signed ones, with "Autho
 
 **Clearing the download mark matters more on Windows 11.** With the mark on, Windows Defender SmartScreen stopped our signed program. It judges programs by how many people use them and by public certificates, and a private one is neither. Without the mark, the same file ran straight away.
 
+We had added that mark ourselves. Later we [downloaded the file in Edge](../downloads-and-changes/README.md#using-a-downloaded-file). Once someone chooses **Keep anyway** there, Windows doesn't stop the file again.
+
 ![Windows 11 stops a downloaded program that our own certificate signed](downloaded-program.png)
 
 ## Trust PowerShell 7's own files

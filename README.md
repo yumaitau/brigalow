@@ -161,7 +161,7 @@ For an installer, the page also lists every command and script it runs, and the 
 
 #### Clear the download mark
 
-Windows marks anything you download, and the mark goes with the file when you copy it to a shared folder. Until it's cleared, Windows 11 stops a program even if it's signed, and Office opens files in Protected View. So before you share a signed program, installer or Office file, right-click it, choose **Properties**, tick **Unblock** and choose **OK**.
+Windows marks anything you download, and the mark goes with the file when you copy it to a shared folder. Until it's cleared, Windows 11 may stop a program even if it's signed, and Office opens files in Protected View. So before you share a signed program, installer or Office file, right-click it, choose **Properties**, tick **Unblock** and choose **OK**.
 
 ### Manage people and check the audit log
 
@@ -254,7 +254,16 @@ Signed files worked on Windows 11 too. Three things are different, and [the test
 
 - **PowerShell 7 ignores the Windows PowerShell setting.** It ran unsigned scripts until we set its own.
 - **PowerShell 7.7.1 refuses signed scripts** for ordinary users, which looks like a fault in that version. Use 7.6.
-- **Windows 11 stops a downloaded program even if it's signed,** until you [clear the download mark](#clear-the-download-mark).
+- **Windows 11 can stop a downloaded program even if it's signed,** until you [clear the download mark](#clear-the-download-mark).
+
+### Downloading, saving and changing signed files
+
+We did the things people do with signed files on Windows 11, and [this is what happened](docs/proof/downloads-and-changes/README.md):
+
+- **No script whose code had changed would run.** We tried adding, moving and removing parts of it.
+- **Saving a signed script in Notepad or Visual Studio Code can break it, even with nothing changed.** That happens to scripts with Mac or Linux line endings. Save yours with Windows line endings (CRLF) before you upload it.
+- **Git can break signed files too.** Add `*.ps1 -text`, `*.psm1 -text` and `*.psd1 -text` to `.gitattributes`.
+- **Edge asks before it keeps a script, program or installer,** even a signed one. Choose **Keep**.
 
 ### In Azure
 

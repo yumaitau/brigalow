@@ -1,0 +1,176 @@
+{
+  "tested": "2026-12-24 (Australian time)",
+  "windows": "Windows 11 Enterprise 25H2, build 26200.10251",
+  "person": "an ordinary user",
+  "policy": "AllSigned for Windows PowerShell and PowerShell 7, with the values Group Policy writes, unless it says otherwise",
+  "tools": {
+    "Edge": "159.0.4402.78",
+    "Notepad": "11.2605.34.0",
+    "Visual Studio Code": "1.151.1",
+    "Git for Windows": "2.56.1",
+    "Windows PowerShell": "5.1.26100.10248",
+    "PowerShell 7": "7.6.11"
+  },
+  "names": "crlf = Windows line endings, lf = Mac and Linux ones, lf-long = more lines of code than signature. utf8-bom and utf16 have Windows line endings",
+  "saved with no changes": {
+    "Notepad": {
+      "crlf": {"unchanged": true, "status": "Valid", "result": "ran"},
+      "lf": {"unchanged": false, "status": "NotSigned", "result": "refused"},
+      "lf-long": {"unchanged": false, "status": "NotSigned", "result": "refused"},
+      "utf8-bom": {"unchanged": true, "status": "Valid", "result": "ran"},
+      "utf16": {"unchanged": true, "status": "Valid", "result": "ran"},
+      "Get-LargeFiles (signed by the test site)": {"unchanged": false, "status": "NotSigned", "result": "refused"},
+      "Restart-PrintService (signed by the test site)": {"unchanged": false, "status": "NotSigned", "result": "refused"}
+    },
+    "PowerShell ISE": {
+      "crlf": {"unchanged": true, "status": "Valid", "result": "ran"},
+      "lf": {"unchanged": true, "status": "Valid", "result": "ran"},
+      "lf-long": {"unchanged": true, "status": "Valid", "result": "ran"},
+      "utf8-bom": {"unchanged": true, "status": "Valid", "result": "ran"},
+      "utf16": {"unchanged": true, "status": "Valid", "result": "ran"},
+      "Get-LargeFiles (signed by the test site)": {"unchanged": true, "status": "Valid", "result": "ran"}
+    },
+    "Visual Studio Code": {
+      "crlf": {"unchanged": true, "status": "Valid", "result": "ran"},
+      "lf": {"unchanged": false, "status": "HashMismatch", "result": "refused"},
+      "lf-long": {"unchanged": false, "status": "NotSigned", "result": "refused"},
+      "utf8-bom": {"unchanged": true, "status": "Valid", "result": "ran"},
+      "utf16": {"unchanged": true, "status": "Valid", "result": "ran"},
+      "Get-LargeFiles (signed by the test site)": {"unchanged": false, "status": "HashMismatch", "result": "refused"},
+      "Restart-PrintService (signed by the test site)": {"unchanged": false, "status": "HashMismatch", "result": "refused"}
+    }
+  },
+  "git": {
+    "Windows to Windows, usual settings": {
+      "crlf.ps1": "Valid",
+      "lf.ps1": "HashMismatch",
+      "ToolsCrlf.psm1": "Valid",
+      "ToolsLf.psd1": "HashMismatch",
+      "ToolsLf.psm1": "HashMismatch",
+      "utf16.ps1": "Valid",
+      "utf8-bom.ps1": "Valid"
+    },
+    "Mac or Linux to Windows, usual settings": {
+      "crlf.ps1": "Valid",
+      "lf.ps1": "Valid",
+      "ToolsCrlf.psm1": "Valid",
+      "ToolsLf.psd1": "Valid",
+      "ToolsLf.psm1": "Valid",
+      "utf16.ps1": "Valid",
+      "utf8-bom.ps1": "Valid"
+    },
+    "Windows to Mac or Linux, usual settings": {
+      "crlf.ps1": "NotSigned",
+      "lf.ps1": "NotSigned",
+      "ToolsCrlf.psm1": "NotSigned",
+      "ToolsLf.psd1": "NotSigned",
+      "ToolsLf.psm1": "NotSigned",
+      "utf16.ps1": "Valid",
+      "utf8-bom.ps1": "NotSigned"
+    },
+    "Windows to Windows, our current advice": {
+      "crlf.ps1": "Valid",
+      "lf.ps1": "Valid",
+      "ToolsCrlf.psm1": "Valid",
+      "ToolsLf.psd1": "HashMismatch",
+      "ToolsLf.psm1": "HashMismatch",
+      "utf16.ps1": "Valid",
+      "utf8-bom.ps1": "Valid"
+    },
+    "Windows to Windows, scripts and modules": {
+      "crlf.ps1": "Valid",
+      "lf.ps1": "Valid",
+      "ToolsCrlf.psm1": "Valid",
+      "ToolsLf.psd1": "Valid",
+      "ToolsLf.psm1": "Valid",
+      "utf16.ps1": "Valid",
+      "utf8-bom.ps1": "Valid"
+    },
+    "Mac or Linux to Windows, scripts and modules": {
+      "crlf.ps1": "Valid",
+      "lf.ps1": "Valid",
+      "ToolsCrlf.psm1": "Valid",
+      "ToolsLf.psd1": "Valid",
+      "ToolsLf.psm1": "Valid",
+      "utf16.ps1": "Valid",
+      "utf8-bom.ps1": "Valid"
+    }
+  },
+  "changes": [
+    {"change": "untouched: crlf", "status": "Valid", "windows_powershell": "ran", "powershell_7.6": "ran"},
+    {"change": "untouched: lf", "status": "Valid", "windows_powershell": "ran", "powershell_7.6": "ran"},
+    {"change": "untouched: lf-long", "status": "Valid", "windows_powershell": "ran", "powershell_7.6": "ran"},
+    {"change": "untouched: utf8-bom", "status": "Valid", "windows_powershell": "ran", "powershell_7.6": "ran"},
+    {"change": "untouched: utf16", "status": "Valid", "windows_powershell": "ran", "powershell_7.6": "ran"},
+    {"change": "untouched: crlf-no-last-line-end", "status": "Valid", "windows_powershell": "ran", "powershell_7.6": "ran"},
+    {"change": "untouched: lf-no-last-line-end", "status": "Valid", "windows_powershell": "ran", "powershell_7.6": "ran"},
+    {"change": "untouched: module, Windows line ends", "status": "Valid", "windows_powershell": "ran", "powershell_7.6": "ran"},
+    {"change": "untouched: module, Linux line ends", "status": "Valid", "windows_powershell": "ran", "powershell_7.6": "ran"},
+    {"change": "renamed", "status": "Valid", "windows_powershell": "ran", "powershell_7.6": "ran"},
+    {"change": "one space added at the end of a line", "status": "HashMismatch", "windows_powershell": "refused", "powershell_7.6": "refused"},
+    {"change": "one word changed in a comment", "status": "HashMismatch", "windows_powershell": "refused", "powershell_7.6": "refused"},
+    {"change": "a line of code added above the signature", "status": "HashMismatch", "windows_powershell": "refused", "powershell_7.6": "refused"},
+    {"change": "a line of code added below the signature", "status": "NotSigned", "windows_powershell": "refused", "powershell_7.6": "refused"},
+    {"change": "a blank line added below the signature", "status": "NotSigned", "windows_powershell": "refused", "powershell_7.6": "refused"},
+    {"change": "the signature deleted", "status": "NotSigned", "windows_powershell": "refused", "powershell_7.6": "refused"},
+    {"change": "the signature moved on to another script", "status": "HashMismatch", "windows_powershell": "refused", "powershell_7.6": "refused"},
+    {"change": "one character changed inside the signature", "status": "UnknownError", "windows_powershell": "refused", "powershell_7.6": "refused"},
+    {"change": "all line ends changed to Linux: crlf", "status": "NotSigned", "windows_powershell": "refused", "powershell_7.6": "refused"},
+    {"change": "all line ends changed to Windows: lf", "status": "HashMismatch", "windows_powershell": "refused", "powershell_7.6": "refused"},
+    {"change": "only the signature changed to Linux line ends: lf", "status": "NotSigned", "windows_powershell": "refused", "powershell_7.6": "refused"},
+    {"change": "byte order mark removed: utf8-bom", "status": "HashMismatch", "windows_powershell": "refused", "powershell_7.6": "ran"},
+    {"change": "saved again as UTF-8 with a mark: utf16", "status": "Valid", "windows_powershell": "ran", "powershell_7.6": "ran"},
+    {"change": "saved again as UTF-8 with a mark: crlf", "status": "HashMismatch", "windows_powershell": "refused", "powershell_7.6": "refused"},
+    {"change": "Get-Content | Set-Content in Windows PowerShell: crlf (no change to the file)", "status": "Valid", "windows_powershell": "ran", "powershell_7.6": "ran"},
+    {"change": "Get-Content | Set-Content in PowerShell 7: crlf (no change to the file)", "status": "Valid", "windows_powershell": "ran", "powershell_7.6": "ran"},
+    {"change": "Get-Content | Set-Content in Windows PowerShell: lf", "status": "HashMismatch", "windows_powershell": "refused", "powershell_7.6": "refused"},
+    {"change": "Get-Content | Set-Content in PowerShell 7: lf", "status": "HashMismatch", "windows_powershell": "refused", "powershell_7.6": "refused"},
+    {"change": "Get-Content | Set-Content in Windows PowerShell: utf8-bom", "status": "HashMismatch", "windows_powershell": "ran", "powershell_7.6": "refused"},
+    {"change": "Get-Content | Set-Content in PowerShell 7: utf8-bom", "status": "HashMismatch", "windows_powershell": "refused", "powershell_7.6": "ran"}
+  ],
+  "programs and installers changed": {
+    "usual settings": {
+      "program, one letter": "HashMismatch",
+      "program, data at the end": "NotSigned",
+      "program, data inside the signature": "Valid",
+      "installer, one letter": "HashMismatch",
+      "installer, data at the end": "HashMismatch"
+    },
+    "EnableCertPaddingCheck on": {
+      "program, one letter": "HashMismatch",
+      "program, data at the end": "NotSigned",
+      "program, data inside the signature": "NotSigned",
+      "installer, one letter": "HashMismatch",
+      "installer, data at the end": "HashMismatch",
+      "everything the test site signed, unchanged": "Valid"
+    }
+  },
+  "downloaded in Edge": {
+    "script": "asks: could harm your device",
+    "program": "asks twice: isn't commonly downloaded",
+    "installer": "asks twice: isn't commonly downloaded",
+    "zip": "saved without asking",
+    "script, with ExemptFileTypeDownloadWarnings": "saved without asking",
+    "program, with SmartScreenAllowListDomains, on a computer that isn't managed": "still asks",
+    "mark": "ZoneId=3 on every file. Programs and installers also get a SmartScreen note"
+  },
+  "marked scripts": {
+    "signed, AllSigned": "ran",
+    "signed, RemoteSigned": "ran",
+    "unsigned, AllSigned": "refused",
+    "unsigned, RemoteSigned": "refused",
+    "unsigned with the mark cleared, AllSigned": "refused",
+    "unsigned with the mark cleared, RemoteSigned": "ran"
+  },
+  "marked programs, opened from File Explorer": {
+    "program kept in Edge": "opened",
+    "installer kept in Edge": "asked for an administrator, naming the publisher",
+    "program from a downloaded zip": "stopped by SmartScreen",
+    "program with the mark but without Edge's note": "stopped by SmartScreen",
+    "program or installer with the mark cleared": "opened"
+  },
+  "taken out of a downloaded zip": {
+    "File Explorer": "marked, signature valid",
+    "Expand-Archive in 5.1 and 7.6": "not marked, signature valid"
+  }
+}

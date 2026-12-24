@@ -85,6 +85,7 @@ Anyone with the **Submitter** role.
 - **Take out any passwords.** Reviewers, auditors and administrators can read what you upload.
 - **Check the file type.** This guide is for `.ps1`, `.psm1` and `.psd1`. For Word, Excel and PowerPoint files, use guide 7. For programs and installers, use guide 9.
 - **Check how it's saved.** If it has letters outside plain English, such as é, save it as *UTF-8 with BOM*. Guide 4 shows how.
+- **Use Windows line endings.** In Visual Studio Code, if it says **LF** at the bottom right, choose it, then **CRLF**, and save. If you don't, opening and saving the signed copy later can break its signature.
 
 ## Upload your script
 
@@ -122,13 +123,14 @@ The four steps across the page show where it's up to: **Uploaded**, **Checked**,
 ![A signed script, ready to download](images/signed.png)
 
 1. When the status is **Signed**, choose **Download signed script**.
-2. Share and run only the downloaded copy.
-3. Keep your original somewhere separate. You'll need it to make changes.
+2. If Microsoft Edge says it "could harm your device", check the name, then choose **Keep**. Edge says this about every script, signed or not.
+3. Share and run only the downloaded copy.
+4. Keep your original somewhere separate. You'll need it to make changes.
 
 ::: warning
 If the page says **Download it before**, Brigalow deletes its copy after that date. Yours keeps working.
 
-Never edit the signed copy. Even one extra space breaks the signature. Change your original and upload it again.
+Never edit the signed copy, or save it from an editor. Even one extra space breaks the signature. Change your original and upload it again.
 :::
 
 If you've lost your original, open the script's page and choose **Download the original**. It's saved with `.txt` on the end so it can't run by accident. Take that off the name before you use it.
@@ -380,7 +382,7 @@ You can't change a decision after it's made.
 |---|---|---|
 | `Valid` | The signature is good | Run it |
 | `HashMismatch` | Something changed after it was signed | Download it from Brigalow again. To change it, edit your original and upload that |
-| `NotSigned` | This is the original, not the signed copy | Download the signed copy |
+| `NotSigned` | This is the original, or something changed the signed copy's line endings | Download the signed copy again |
 | `UnknownError` | Usually, this computer doesn't trust your organisation's certificate yet | Ask your IT team to set it up |
 
 ## Run the script
@@ -408,13 +410,21 @@ If Windows says "running scripts is disabled on this system" or "is not digitall
 ## What breaks a signature
 
 - Editing the script, even one space
-- Copying the text into a new file
-- Tools that change line endings or tidy up code, including some source control settings
+- Adding anything below the signature, even a blank line
+- Saving it in Notepad or Visual Studio Code, if the script has Mac or Linux line endings. This happens even if you change nothing
+- Copying the text into a new file, in some cases
+- Tools that change line endings or tidy up code, including Git with its usual settings on Windows
 
-If you keep signed scripts in Git, add this line to a file called `.gitattributes` in the repository, so Git leaves them alone:
+Changing the file's name is fine.
+
+![The same signed script, untouched and after saving it in two editors](../proof/downloads-and-changes/saved-in-editors.png)
+
+If you keep signed scripts in Git, add these lines to a file called `.gitattributes` in the repository, so Git leaves them alone:
 
 ```text
 *.ps1 -text
+*.psm1 -text
+*.psd1 -text
 ```
 
 # Get Office macros signed
@@ -664,7 +674,7 @@ If a reviewer rejected it, their reason is on the file's page.
 
 ![A signed installer, ready to download](images/program-signed.png)
 
-1. On the file's page, choose the orange download button, such as **Download signed installer**.
+1. On the file's page, choose the orange download button, such as **Download signed installer**. If Microsoft Edge holds it back, see *If Edge holds the file back* below.
 2. **Clear the download mark before you share it.** Right-click your copy and choose **Properties**. Tick **Unblock**, then choose **OK**.
 3. To check the signature, open **Properties** again and choose **Digital Signatures**. Your organisation's name should be there.
 4. Share and use only that copy.
@@ -673,17 +683,27 @@ If a reviewer rejected it, their reason is on the file's page.
 
 The first picture shows **Unblock**, near the bottom. The second shows the signature.
 
-Windows marks every file you download, and the mark goes with it to a shared folder. If you leave it, Windows 11 stops the program, and Windows Server asks everyone whether they really want to run it. In PowerShell, `Unblock-File` clears it too.
+Windows marks every file you download, and the mark goes with it to a shared folder. If you leave it, Windows 11 may stop the program, and Windows Server asks everyone whether they really want to run it. In PowerShell, `Unblock-File` clears it too.
 
 When an administrator runs the signed installer, Windows shows your organisation's name and the name of the file.
 
 ![Windows names the publisher and the installer](../proof/windows-lab/installer-prompt.png)
 
+## If Edge holds the file back
+
+Edge may say the file "isn't commonly downloaded". It says this about programs few people use, even signed ones.
+
+1. Point at the message, choose the three dots, then **Keep**.
+2. Check that **Publisher** is your organisation. If it isn't, choose **Cancel** and ask your IT team.
+3. Choose the arrow beside **Delete**, then **Keep anyway**.
+
+![Edge names the publisher before you keep the file](../proof/downloads-and-changes/edge-program-keep-anyway.png){.part width=6cm}
+
 ## If Windows stops it or asks a question
 
 | Windows says | What it usually means | What to do |
 |---|---|---|
-| Windows protected your PC | The file still has its download mark. Windows 11 shows this even when it's signed | Clear the mark on the shared copy, and don't tell people to choose **Run anyway** |
+| Windows protected your PC | The file still has its download mark. Windows 11 can show this even when it's signed, such as for a program from a downloaded zip | Clear the mark on the shared copy, and don't tell people to choose **Run anyway** |
 | Do you want to run this file? | The file still has its download mark, or Windows doesn't know the shared folder is on your own network | Clear the mark on the shared copy. If Windows still asks, tell your IT team |
 | The publisher is unknown | It's the original, or this computer doesn't trust your organisation's certificate yet | Check that you're using the signed copy, then ask your IT team |
 | Your organization used App Control for Business to block this app | It isn't signed, or it changed after it was signed | Download the signed copy again. If that's blocked too, ask your IT team |

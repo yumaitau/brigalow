@@ -229,6 +229,7 @@ Someone with **Owner** on the resource group can give themselves access to the v
 | Program and installer signatures | `osslsigncode` accepts them and works out the same fingerprints, including for the real 7-Zip installer and programs. A test in every build repeats this with sample files. Signed ones also ran on Windows |
 | Reading programs and installers | Every build feeds deliberately damaged ones to the code that reads them |
 | App Control and `AllSigned` | On Windows Server 2025. The next section has the results |
+| Changing signed files | We changed signed scripts in more than ten ways on Windows 11. None with different code ran. We also changed a program and an installer in five ways. Windows noticed all but one, data added inside the program's signature, and a Windows setting catches that |
 | Audit log | Verified on the live test site. An edited copy was refused |
 | SIEM delivery | To Microsoft Sentinel. All 431 entries arrived with the same fingerprints |
 | Email | A real review email, sent from a Microsoft 365 mailbox in another tenant without a password. The reviewer received it |
@@ -333,6 +334,7 @@ Brigalow is one part of the protection. These are yours.
 | Limit who has Owner and Contributor in Azure | They can change what runs |
 | Set `AllSigned` by Group Policy, not on each computer | Without it, unsigned scripts still run. Set on the computer itself, a few extra words on the command line get past it |
 | Turn on App Control | It's what stops unsigned and altered programs and installers. It also restricts scripts that get past `AllSigned` |
+| Consider Windows' `EnableCertPaddingCheck` setting | Without it, Windows accepts a signed program that has had data added inside its signature. The *Administrator Guide* explains it, in guide 9 |
 | If you sign macros, set Office to run only those from trusted publishers | App Control and `AllSigned` don't control macros |
 | Connect a SIEM and set up alerts | It's your independent copy of the log |
 | Choose good threat lists, and look at matches the same day | A list is only as good as whoever runs it |

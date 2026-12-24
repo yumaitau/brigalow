@@ -175,6 +175,7 @@ These need real Windows, Office or Azure, so no automated test covers them. Repe
 | Signed macros in Excel, Word and PowerPoint 2024, for all eight file types | 24 December 2026 | [Office macros](proof/office-macros/README.md) |
 | Macros in Microsoft 365 Apps on Windows 11: Excel files, and Excel and PowerPoint add-ins. The rest needs a licence | 24 December 2026 | [Microsoft 365 Apps](proof/microsoft-365-apps/README.md) |
 | Windows 11, with Windows PowerShell and PowerShell 7 | 24 December 2026 | [Windows 11](proof/windows-11/README.md) |
+| Downloading signed files in Edge, saving them in editors, putting them in Git and changing them | 24 December 2026 | [Downloads and changes](proof/downloads-and-changes/README.md) |
 | App Control with signed and unsigned scripts and programs | 24 December 2026 | [App Control](proof/app-control/README.md), then the Windows test above |
 | Azure Artifact Signing | 23 December 2026 | [Artifact Signing](proof/azure-artifact-signing/README.md) |
 | Installing on Azure from nothing, Sentinel, restoring the database, the password vault and email | 23 December 2026 | [Operations](proof/operations/README.md) |

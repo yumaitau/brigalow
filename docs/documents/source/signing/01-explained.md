@@ -128,7 +128,7 @@ Get-AuthenticodeSignature ".\Get-Total.ps1"
 |---|---|---|
 | `Valid` | Nothing has changed, and this computer trusts the certificate | Run it |
 | `HashMismatch` | Something changed after it was signed | Download the signed copy again |
-| `NotSigned` | There's no signature. It's probably the original | Download the signed copy |
+| `NotSigned` | Windows can't find a signature. It's probably the original, or something changed the signed copy's line endings | Download the signed copy again |
 | `UnknownError` | Usually, this computer doesn't trust the certificate yet. It can also mean the certificate has expired | Ask your IT team |
 
 ## What happened when we tried it
@@ -165,13 +165,16 @@ To see who signed a program or installer, right-click it, choose **Properties**,
 
 ## The download mark
 
-Windows marks every file that someone downloads, signed or not, and the mark goes with the file to a shared folder. Until someone clears it, Windows asks before it runs a program, and Office opens files in Protected View. So clear it before you share a signed program, installer or Office file. The *User Guide* shows how, in guide 9.
+Windows marks every file that someone downloads, signed or not, and the mark goes with the file to a shared folder. Until someone clears it, Windows can stop a program or ask before it runs, and Office opens files in Protected View. Signed scripts run with the mark on. So clear it before you share a signed program, installer or Office file. The *User Guide* shows how, in guide 9.
 
 ## Things that break a signature by accident
 
 - Editing the script, even to fix a typing mistake in a comment
-- Copying the text into a new file
-- Tools that tidy code or change line endings. Git can do this when it's set to convert them
+- Saving it in Notepad or Visual Studio Code, even with nothing changed, if it has Mac or Linux line endings
+- Copying the text into a new file, in some cases
+- Tools that tidy code or change line endings. On Windows, Git's usual settings do this
+
+Saving the script with Windows line endings before you upload it avoids most of these. The *User Guide* shows how, in guide 2.
 
 To change a signed file, change the original and get it signed again. In an Office file, only a change to the macros or forms breaks the signature.
 
