@@ -1,0 +1,36 @@
+# Administrator Guide 14 - When something goes wrong
+
+| What you see | Likely cause | What to do |
+|----|----|----|
+| The page won’t load, or says access is denied | The person’s network isn’t on the allow list | Add the range (SOP 6) |
+| Microsoft says the reply address doesn’t match | The app registration’s address is wrong | Compare it with the *Azure Deployment Guide*, section 6 |
+| **You don’t have access yet** | No role | Give them one, or add them to a group |
+| Someone in the right group has no roles | They joined after signing in, or belong to so many groups that Entra ID leaves the list out | Ask them to sign in again. If that doesn’t help, give the role on the **Users** page |
+| **Couldn’t finish**, once | A sandbox didn’t start | Ask them to upload it again |
+| **Couldn’t finish**, every time | Sandboxes can’t start. The registry, network or Azure quota may have changed | Look at the sandbox resource group, whose name ends in `-sandbox` |
+| Everything needs review | That’s normal for scripts that change things, and for all Office files, programs and installers | Read guide 3 in the *User Guide* |
+| Uploads stay on **Checking** longer than usual | A program or installer is being checked, and each one is checked alone | Wait. The others start when it’s finished |
+| Every Office file or program **couldn’t finish**, but scripts are fine | The sandbox image is too old to know about them | Rebuild it with SOP 12 |
+| Brigalow says signing Office macros or programs **isn’t turned on**, but it was | Someone ran the deployment command without `--macros` or `--programs` | Put the option back in `app-command` and run it (SOP 19 or 20) |
+| Office says a signed file’s macros are blocked | It’s the original and not the signed copy, the certificate isn’t in *Trusted Publishers*, or Office is too old | See guide 10, then repeat the test in SOP 19 |
+| An unsigned or altered program still runs | App Control isn’t enforced on that computer | See guide 9 |
+| A program won’t run, or an installer fails with error 1625 | App Control doesn’t trust it. It may be the original and not the signed copy, or changed since it was signed | Download the signed copy again. If that fails too, check that your policy trusts the certificate |
+| Windows asks before running a signed program, or doesn’t say who signed it | The file still has its download mark, or Windows doesn’t treat the file server as part of your network | See *Share signed files* in guide 9 |
+| One signed file can’t be downloaded | A threat list has named it. Its page says which | SOP 17 |
+| No signed files can be downloaded | The key has been disabled | See SOP 9 |
+| **Not getting through** on the SIEM page | An expired token, a changed address or an untrusted certificate | SOP 11 |
+| **Not getting through** on the Email page, or **Can’t update** on Threat lists | A changed permission, password or address | SOP 16 |
+| The whole site is unavailable | Look at `/healthz`. It checks the database and the vault | See below |
+
+## 14.1 Check the site’s health
+
+``` bash
+curl https://<your Brigalow address>/healthz
+```
+
+| Answer | What it means |
+|----|----|
+| `"status":"ok"` | The database and the signing key both answer |
+| `"status":"unavailable"` | One of them doesn’t. If `/livez` still answers, Brigalow itself is running |
+
+Common causes are a stopped database, a key turned off in the vault, or a change to the managed identity’s permissions.

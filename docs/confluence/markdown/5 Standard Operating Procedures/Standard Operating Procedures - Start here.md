@@ -1,0 +1,36 @@
+# Standard Operating Procedures - Start here
+
+Numbered procedures for access, keys, monitoring, upgrades, Office macros, programs and incidents.
+
+**For:** Administrators, key custodians and operators
+
+Each procedure says who does it, when, how to check it worked and what to keep as a record. Change the names, contacts and timing to suit your organisation before you adopt them.
+
+Where we haven’t rehearsed a procedure on Azure, it says so. Rehearse those on your test site first.
+
+## Pages in this set
+
+| Page |
+|----|
+| [SOP 1 - Give someone access](SOP%201%20-%20Give%20someone%20access.md) |
+| [SOP 2 - Change or remove a role](SOP%202%20-%20Change%20or%20remove%20a%20role.md) |
+| [SOP 3 - Block someone who has left](SOP%203%20-%20Block%20someone%20who%20has%20left.md) |
+| [SOP 4 - Deal with a file that shouldn’t have been signed](SOP%204%20-%20Deal%20with%20a%20file%20that%20shouldn%27t%20have%20been%20signed.md) |
+| [SOP 5 - Review who has access](SOP%205%20-%20Review%20who%20has%20access.md) |
+| [SOP 6 - Let a new network reach the site](SOP%206%20-%20Let%20a%20new%20network%20reach%20the%20site.md) |
+| [SOP 7 - Change the signing rules](SOP%207%20-%20Change%20the%20signing%20rules.md) |
+| [SOP 8 - Replace the signing key and certificate](SOP%208%20-%20Replace%20the%20signing%20key%20and%20certificate.md) |
+| [SOP 9 - Stop a key in an emergency](SOP%209%20-%20Stop%20a%20key%20in%20an%20emergency.md) |
+| [SOP 10 - Do the daily check](SOP%2010%20-%20Do%20the%20daily%20check.md) |
+| [SOP 11 - Get the SIEM feed working again](SOP%2011%20-%20Get%20the%20SIEM%20feed%20working%20again.md) |
+| [SOP 12 - Refresh the malware signatures](SOP%2012%20-%20Refresh%20the%20malware%20signatures.md) |
+| [SOP 13 - Collect the month’s audit evidence](SOP%2013%20-%20Collect%20the%20month%27s%20audit%20evidence.md) |
+| [SOP 14 - Upgrade Brigalow](SOP%2014%20-%20Upgrade%20Brigalow.md) |
+| [SOP 15 - Practise restoring the database](SOP%2015%20-%20Practise%20restoring%20the%20database.md) |
+| [SOP 16 - Get email or a threat list working again](SOP%2016%20-%20Get%20email%20or%20a%20threat%20list%20working%20again.md) |
+| [SOP 17 - Deal with a threat list match](SOP%2017%20-%20Deal%20with%20a%20threat%20list%20match.md) |
+| [SOP 18 - Replace the passwords](SOP%2018%20-%20Replace%20the%20passwords.md) |
+| [SOP 19 - Turn on Office macros](SOP%2019%20-%20Turn%20on%20Office%20macros.md) |
+| [SOP 20 - Turn on programs and installers](SOP%2020%20-%20Turn%20on%20programs%20and%20installers.md) |
+
+Version 1.7, 24 December 2026. Describes Brigalow 0.0.1, as at 24 December 2026.

@@ -1,0 +1,28 @@
+# SOP 2 - Change or remove a role
+
+| Procedure |                                                               |
+|-----------|---------------------------------------------------------------|
+| Purpose   | Keep people’s access matched to their job                     |
+| Who       | Administrator, plus whoever manages Entra ID groups           |
+| When      | Someone changes job, or a review finds access they don’t need |
+| Time      | 5 minutes                                                     |
+
+1.  Open **Users** and choose their name.
+
+2.  For a role with a **tick box**, tick or untick it and choose **Save access**. The types of file they can upload are on the same page.
+
+3.  For a role with a **padlock**, choose the link to its group, change the members there, then come back and choose **Only sign them out**.
+
+    ![A role from a group has a padlock. A role given in Brigalow has a tick box](images/user.png)
+
+    *Figure 1. A role from a group has a padlock. A role given in Brigalow has a tick box*
+
+4.  Ask them to sign in again.
+
+5.  Open their page once more. If a role you took out of a group now has a tick box, it was given in Brigalow as well. Untick it and save.
+
+**Check it worked.** Their page shows only the roles they should have.
+
+**Record.** The ticket number.
+
+> **Note:** You can’t change your own access. Ask another administrator.

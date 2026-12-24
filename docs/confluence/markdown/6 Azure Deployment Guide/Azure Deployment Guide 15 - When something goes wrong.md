@@ -1,0 +1,25 @@
+# Azure Deployment Guide 15 - When something goes wrong
+
+| What you see | What to do |
+|----|----|
+| The page doesn’t load, or says access is denied | Your address isn’t in `--allow`. Run the `app` stage again with every range you need |
+| Microsoft says the reply address doesn’t match | Compare the app registration’s redirect address with `$B/auth/$ORG/entra/callback` |
+| “You don’t have access yet” | Give them a role on the **Users** page, or add them to a group |
+| “Sign-in didn’t finish” | They took more than five minutes, or their browser used the wrong account. They can choose **Use a different account** |
+| A file says “The checks couldn’t finish” | Look for errors in the sandbox resource group, whose name ends in `-sandbox` |
+| Every Office file or program says that, but scripts are fine | The sandbox image is old. Build it again as in section 5.3, then run the `app` stage |
+| Brigalow says signing Office macros, or programs and installers, isn’t turned on | `--macros` or `--programs` was missing the last time the `app` stage ran. Add it to `$W/app-command` and run that again |
+| A command returns `Forbidden` | You’re missing the role for that step, or your Azure CLI token is older than the group change |
+
+More problems that come up during an install:
+
+| What you see | What to do |
+|----|----|
+| `AuthorizationFailed` in section 5 | You need **Owner**, because the template assigns roles |
+| `Waiting for Azure to let` a job read its passwords | Nothing. A new permission can take a few minutes, and the tool tries again by itself |
+| `VaultAlreadyExists`, or a message about a deleted vault | You’ve installed in this resource group before. Use a different resource group name, or recover the old vault |
+| `--work must be private (0700)` | Run `chmod 700 "$W"` |
+| Loading the certificate returns 422 | The certificate isn’t for this key, isn’t for code signing, or doesn’t lead to `root.pem`. Load the signing certificate first in the list |
+| Every script says **Couldn’t finish** | Look in the sandbox resource group. The usual causes are a quota for Container Instances or a policy that blocks them |
+| Every script waits for review | The checks are being careful. Try one that only prints text |
+| Every Office file, program and installer waits for review | Nothing. A person always decides on those |

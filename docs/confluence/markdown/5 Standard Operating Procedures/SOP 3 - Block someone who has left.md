@@ -1,0 +1,26 @@
+# SOP 3 - Block someone who has left
+
+| Procedure |  |
+|----|----|
+| Purpose | Stop someone using Brigalow straight away |
+| Who | Administrator |
+| When | On the day someone leaves, or as soon as an account may be compromised |
+| Time | 2 minutes |
+
+1.  Open **Users** and choose their name.
+2.  Under **Remove or pause access**, choose the red **Block** button with their name on it.
+3.  Remove them from the Brigalow groups in Entra ID.
+4.  Open **Approvals**. If anything was waiting only for them, ask another approver to look, or ask the author to upload it again.
+
+**Check it worked.** Their page says they’re blocked. They’re signed out at once, and API tokens they made have stopped working.
+
+![A blocked person’s page](images/user-blocked.png)
+
+*Figure 1. A blocked person’s page*
+
+**If their account was compromised,** also:
+
+1.  Open **Audit log**, search for their name, and set **From** to the last time you’re sure it was really them.
+2.  List every file they uploaded or approved. Treat each approval as suspect and follow SOP 4.
+
+**Record.** The ticket or incident number, and the list of files if you made one.

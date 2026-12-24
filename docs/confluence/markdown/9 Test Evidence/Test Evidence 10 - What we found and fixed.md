@@ -1,0 +1,15 @@
+# Test Evidence 10 - What we found and fixed
+
+| What we found on Windows | What we did |
+|----|----|
+| Windows called our installer `2976fd.msi` when it asked an administrator to allow it | Brigalow now puts the file’s name in an installer’s signature |
+| A small installer said it installs “0.0 MB” | It now shows KB |
+| Windows asks everyone before a downloaded program runs, even a signed one | Our guides and Brigalow’s help now say to clear the download mark before sharing |
+| A form that shows when a workbook opens gives an error as Excel leaves Protected View | Excel does the same with the unsigned original, so signing isn’t the cause. Clearing the download mark avoids it |
+| Windows warned about every program on the file server, and didn’t show who signed it | Our guides now say to tell Windows the server is on your own network |
+
+While updating these documents, we also found that a file waiting more than 30 minutes behind others was given up on. Brigalow now lets it wait.
+
+![Tick Unblock to clear the download mark](images/windows-lab-clear-download-mark.png)
+
+*Figure 1. Tick Unblock to clear the download mark*

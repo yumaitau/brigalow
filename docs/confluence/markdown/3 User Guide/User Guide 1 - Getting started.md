@@ -1,0 +1,76 @@
+# User Guide 1 - Getting started
+
+## 1.1 What Brigalow is for
+
+Your computers can be set to run only what your organisation has signed. Brigalow is where you get a PowerShell script checked and signed.
+
+You can get these signed here too, if your organisation has turned them on:
+
+- **Macros** in Word, Excel and PowerPoint files. See guides 7 and 8.
+- **Programs and installers,** which end in `.exe`, `.dll` or `.msi`. See guides 9 and 10.
+
+A signature shows two things: your organisation accepted this file, and nobody has changed it since. On an Office file, it covers only the macros and forms. It isn’t a promise that the file can do no harm.
+
+## 1.2 Who does what
+
+Your role is shown under your name, at the top right. You can have more than one.
+
+| Role | What you can do |
+|----|----|
+| **Submitter** | Upload files and download the signed copies |
+| **Approver** | Check risky scripts, and all Office macros, programs and installers. Approve or reject them, but never your own |
+| **Auditor** | Read every upload and the audit log. Auditors can’t change anything |
+| **Project administrator** | Create projects and signing policies |
+| **Administrator** | Manage people and projects, and read the audit log |
+| **Key custodian** | Manage signing keys. Custodians can’t upload or approve |
+
+## 1.3 Sign in
+
+1.  Open your organisation’s Brigalow address in a browser.
+2.  Sign in with your work account, the way you do for email. If it uses multi-factor authentication, have your phone or passkey ready.
+3.  You’ll see the **Overview** page.
+
+![The Overview page for a script author](images/overview-author.png)
+
+*Figure 1. The Overview page for a script author*
+
+| You see | What it means | What to do |
+|----|----|----|
+| **You don’t have access yet** | You signed in, but nobody has given you a role | Ask your administrator. They’ll see your name under **Waiting for access** |
+| **Sign-in didn’t finish** | It took more than five minutes, or the browser used the wrong account | Choose **Use a different account** and try again |
+| The page won’t load | Your network may not be allowed to reach it | Connect to your work network or VPN, or ask your IT team |
+
+You stay signed in for up to an hour. If you’re on a shared computer, sign out of Brigalow and of your work account when you finish.
+
+## 1.4 Find your way around
+
+| Menu item | What’s there | Who sees it |
+|----|----|----|
+| **Overview** | What needs your attention, and recent uploads | Everyone |
+| **Scripts** | Upload files of any kind, search for them and download signed copies | Everyone |
+| **Approvals** | Files waiting for a decision. An orange number means some are waiting for you | Everyone |
+| **Users** | Who can use Brigalow | Administrators |
+| **Audit log** | Everything that has happened | Administrators and auditors |
+| **Sentinel**, **Splunk** or **SIEM** | Whether your security team’s system is getting a copy of the audit log | Administrators and auditors |
+| **Threat lists** | Lists of harmful files and addresses that uploads are compared with | Administrators and auditors |
+| **Email** | Whether Brigalow’s emails are getting through | Administrators and auditors |
+| **Help** | Short versions of these guides | Everyone |
+
+## 1.5 Emails you may get
+
+If your organisation has turned on email, Brigalow writes to you when something needs you.
+
+| If you | You get an email when |
+|----|----|
+| Review files | A file needs your decision, then a reminder if it’s still waiting and another before it closes |
+| Upload files | A reviewer approves or rejects your file, or nobody decided in time |
+
+Scripts that are signed automatically don’t send an email, because they only take a few minutes.
+
+![An email to a reviewer](images/message.png)
+
+*Figure 2. An email to a reviewer*
+
+**You can’t approve from the email itself.** Choose **Read and decide**, sign in, read what’s there, then decide on its page.
+
+**To check an email is real,** make sure its links go to the address you normally use for Brigalow. It never asks for your password or attaches a file. If you aren’t sure, open Brigalow yourself. Anything waiting for you is there too.

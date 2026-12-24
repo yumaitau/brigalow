@@ -1,0 +1,20 @@
+# Security 7 - Identity and access
+
+![Signing in](images/signin.png)
+
+*Figure 1. Signing in*
+
+- **Sign-in** uses OpenID Connect with PKCE through your identity provider. Brigalow never sees a password.
+- **Each answer is checked:** its signature, who issued it, who it’s for, when it expires, and that this browser asked for it.
+- **People are identified by their permanent ID,** not their name or email address, which can change or be reused.
+- **Sessions** last an hour at most. The token is stored only as a hash.
+- **Changing or blocking someone** ends their sessions at the same moment.
+- **Multi-factor authentication** is up to Entra ID. Require it there.
+
+The full table of roles is in the *Administrator Guide*, guide 1.
+
+## 7.1 Command-line sign-in
+
+This is off unless you turn it on. It lets someone already signed in to the Azure CLI use Brigalow with the same roles. Anyone who controls that person’s unlocked computer could do the same.
+
+Key custodians need it, because keys have no page of their own. If you turn it off after set-up, plan how you’d turn it back on in an emergency.

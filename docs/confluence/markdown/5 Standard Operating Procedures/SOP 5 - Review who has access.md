@@ -1,0 +1,32 @@
+# SOP 5 - Review who has access
+
+| Procedure |                                      |
+|-----------|--------------------------------------|
+| Purpose   | Find access people no longer need    |
+| Who       | Administrator, with the system owner |
+| When      | Every three months                   |
+| Time      | 30 minutes                           |
+
+1.  Open **Users**. Make a list of everyone and their roles.
+
+    ![Everyone with a role, and where it came from](images/users.png)
+
+    *Figure 1. Everyone with a role, and where it came from*
+
+2.  In Entra ID, open the key custodians’ group and list its members. Custodians don’t all appear on the **Users** page until they sign in.
+
+3.  With the system owner, go through the list and ask:
+
+    - Do they still work here, in the same job?
+    - Have they used it in the last three months? Their page shows when they last signed in.
+    - Does each submitter still need every type of file they can upload? Look hardest at programs and installers.
+    - Is anyone both an administrator and a key custodian? Split them up.
+    - Are there still at least two administrators and two approvers?
+
+4.  Change or block people with SOPs 2 and 3.
+
+5.  Look for API tokens nobody needs. In **Audit log**, choose **Sign-ins and access** and look for **created an API token**. They last up to 30 days. To turn one off, see the *Administrator Guide*, guide 12.
+
+**Check it worked.** The list matches what the system owner agreed to.
+
+**Record.** The dated list, who reviewed it, and what changed.

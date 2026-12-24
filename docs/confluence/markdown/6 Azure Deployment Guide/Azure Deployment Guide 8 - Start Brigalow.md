@@ -1,0 +1,34 @@
+# Azure Deployment Guide 8 - Start Brigalow
+
+List every network range that may reach the site. Nobody else can connect.
+
+``` bash
+deploy --stage database --organisation "Example Department"
+echo 'deploy --stage app --allow 203.0.113.10/32' > "$W/app-command"   # keep this up to date
+source "$W/app-command"
+curl "$B/healthz"
+```
+
+The `app` stage rebuilds all of Brigalow’s settings from the options you give it. **If you leave one out next time, such as `--sentinel`, `--macros` or `--programs`, that feature turns off.** That’s why the command goes in a file.
+
+You should see `"status":"ok"`.
+
+The site takes PowerShell scripts. To take Office files with macros too, add `--macros` to the command. To take programs and installers, add `--programs`. Both can wait until everything else works.
+
+## 8.1 Options for the app stage
+
+| Option | What it does |
+|----|----|
+| `--allow <range>` | Lets a network reach the site. Repeat it for each one. With none, the site isn’t public at all |
+| `--policies <auto>,<review>` | The names of the two signing policies. The default is `scripts-auto,scripts-review` |
+| `--tsa <folder>` | Turns on timestamps |
+| `--sentinel` | Sends the audit log to Log Analytics |
+| `--email-from <mailbox>` | Sends email from that mailbox. Add `--time-zone` if you aren’t on Sydney time |
+| `--email-tenant <ID>`, `--email-app <ID>` | Needed only if the mailbox is in another tenant |
+| `--threat-feeds <file>` | Compares uploads with threat lists |
+| `--macros` | Accepts Word, Excel and PowerPoint files with macros (section 10.7) |
+| `--programs` | Accepts programs and installers: `.exe`, `.dll` and `.msi` files (section 10.8) |
+| `--support-name`, `--support-email`, `--support-phone`, `--support-url` | Shows people where to get help, on every page |
+| `--artifact-signing <file>` | Adds Azure Artifact Signing |
+
+> **Danger:** Every run of the `app` stage starts from nothing. An option you leave out is turned off. Leave out `--macros` or `--programs`, for example, and people can’t upload those files any more. Keep the full command in the `app-command` file, change it there, and always run it from there.

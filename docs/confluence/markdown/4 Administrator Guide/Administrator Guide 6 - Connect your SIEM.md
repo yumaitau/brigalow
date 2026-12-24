@@ -1,0 +1,60 @@
+# Administrator Guide 6 - Connect your SIEM
+
+A SIEM is where your security team watches for trouble across every system. Brigalow sends it a copy of every audit entry.
+
+![How an entry reaches your SIEM](images/guide-siem.png)
+
+*Figure 1. How an entry reaches your SIEM*
+
+Brigalow sends entries in order, starting with the first one ever made. It only moves on when your SIEM accepts an entry. If the SIEM is down, it keeps trying and catches up later. An entry can arrive twice, but is never skipped. `Seq` is unique, so use it to remove repeats.
+
+## 6.1 Check it’s working
+
+![The Sentinel page](images/siem.png)
+
+*Figure 2. The Sentinel page*
+
+1.  Choose **Sentinel**, **Splunk** or **SIEM** in the menu. The name depends on what’s connected.
+2.  Look at the status.
+3.  If you’re an administrator, choose **Send a test entry**.
+4.  Under **Find it in**, copy the first search and run it in your SIEM. Your test entry has the action `siem.tested`. Microsoft Sentinel can take a few minutes to show it.
+
+| Status | What it means | What to do |
+|----|----|----|
+| **Up to date** | Your SIEM has confirmed every entry | Nothing |
+| **Sent** | Every entry has gone by syslog, which doesn’t confirm arrival | Check at the other end now and then |
+| **Catching up** | New entries are on their way | Nothing. It clears in a few seconds |
+| **Not getting through** | Your SIEM isn’t accepting entries | Read **What’s wrong** and follow SOP 11 |
+
+## 6.2 What you can connect
+
+| Kind | Confirms arrival? | Tested against |
+|----|----|----|
+| Microsoft Sentinel | Yes | A real Log Analytics workspace in Azure |
+| Splunk | Yes | A local stand-in, not a real Splunk |
+| HTTPS (anything that accepts JSON) | Yes | A local stand-in |
+| Syslog over TLS (QRadar, ArcSight and others) | No | A local stand-in |
+
+For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment tool can’t set up the others yet, so they need changes to Brigalow’s settings file. Those are in `docs/guides/siem.md` in the repository.
+
+## 6.3 Alerts worth setting up
+
+| Watch for | `Action` | Why |
+|----|----|----|
+| A file matched malware, or was blocked | `script.scanned`, with `Details.route` equal to `block` | Someone may have an infected file, or be testing the limits |
+| Someone uploaded a program or installer | `script.uploaded`, where `Details.origin` isn’t empty | Someone wants new software trusted. `Details.origin` is where they say it came from |
+| Someone’s access changed in Brigalow | starts with `access.` | New approvers and administrators matter |
+| Someone joined a Brigalow group | In Entra ID’s own audit log, not Brigalow’s | It gives them the same power, and Brigalow can’t see it happen |
+| A key changed | starts with `key.` | This should only happen when you’ve planned it |
+| A policy was created | `policy.created` | It could lower the number of approvals |
+| A signed file turned up on a threat list | `threat.found_later` | It may already be on computers |
+| A file used a particular technique | `script.scanned`, with the ATT&CK number in `Details.techniques` | For example, `T1685` is turning off security tools |
+| No entries for a day | none | Brigalow or the feed may have stopped |
+
+For Microsoft Sentinel, this search finds changes to keys, policies and access:
+
+```kusto
+Brigalow_CL
+| where Action startswith "key." or Action startswith "access." or Action == "policy.created"
+| project TimeGenerated, ActorName, Action, Subject, Details
+```

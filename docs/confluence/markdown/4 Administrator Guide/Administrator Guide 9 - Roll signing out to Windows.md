@@ -1,0 +1,132 @@
+# Administrator Guide 9 - Roll signing out to Windows
+
+Getting files signed doesn’t stop unsigned ones. Windows does that, once you turn it on. What you turn on depends on the kind of file:
+
+| To stop unsigned or altered | Use |
+|----|----|
+| PowerShell scripts | `AllSigned`, set by Group Policy, and App Control as well |
+| Programs, libraries and installers | App Control. Nothing else here does it |
+| Office macros | Office’s own settings, in guide 10 |
+
+> **Warning:** **Windows doesn’t check a program’s signature by itself.** In our test without App Control, an unsigned program ran, and so did a signed one that we’d altered. If you sign programs, plan to use App Control.
+
+![Getting your certificate onto computers](images/windows-setup.png)
+
+*Figure 1. Getting your certificate onto computers*
+
+![Turning on enforcement safely](images/rollout.png)
+
+*Figure 2. Turning on enforcement safely*
+
+## 9.1 Step 1. Send out the certificates
+
+| Certificate | Windows store |
+|----|----|
+| Your certificate authority’s root | Trusted Root Certification Authorities |
+| Any issuing authority between the two | Intermediate Certification Authorities |
+| The script signing certificate | Trusted Publishers |
+
+The same signing certificate covers scripts, macros, programs and installers. Use the *Local Computer* stores, not a single user’s.
+
+- **Group Policy:** Computer Configuration, Policies, Windows Settings, Security Settings, Public Key Policies.
+- **Intune:** a *Trusted certificate* profile for the root and issuing certificates. Trusted Publishers needs a custom profile with the setting below.
+
+```text
+OMA-URI:   ./Device/Vendor/MSFT/RootCATrustedCertificates/TrustedPublisher/<thumbprint>/EncodedCertificate
+Data type: String
+Value:     the certificate in Base64, on one line
+```
+
+Check one computer with a signed script:
+
+``` powershell
+Get-AuthenticodeSignature .\Any-Signed-Script.ps1 | Format-List Status, SignerCertificate
+```
+
+It should say `Valid`.
+
+## 9.2 Step 2. Sign what you already use
+
+List your scripts before you turn anything on: login scripts, scheduled tasks, monitoring agents, deployment tools and anything in shared folders. Upload each one, or replace it.
+
+App Control covers programs and installers too, so list those as well. Get the ones your own teams made signed (guide 11).
+
+Software its maker has already signed doesn’t need your signature, and Brigalow refuses it. If you trust the maker, add them to your App Control policy. For their scripts, add their certificate to Trusted Publishers as well.
+
+## 9.3 Step 3. Watch first
+
+Turn on App Control in audit mode. Nothing is stopped, but Windows records what would have been. `docs/proof/app-control/README.md` in the repository shows how we built our test policy. Yours needs its own design, including the block rules Microsoft recommends.
+
+- Look in Event Viewer under **Applications and Services Logs, Microsoft, Windows, AppLocker, MSI and Script**. Event 8028 is a script that wouldn’t have passed. Windows Server Core doesn’t have this log.
+- Programs are recorded under **CodeIntegrity, Operational**. Event 3076 is one that would have been blocked. Once App Control is enforced, event 3077 is one that was.
+
+Leave it on long enough to cover month-end and other occasional jobs.
+
+## 9.4 Step 4. Pilot
+
+Choose a few computers whose owners will tell you quickly if something breaks. For them:
+
+1.  Set the PowerShell execution policy to `AllSigned` with Group Policy, not on each computer. The setting is **Turn on Script Execution**, under Administrative Templates, Windows Components, Windows PowerShell. Choose **Allow only signed scripts**.
+2.  Switch App Control from audit to enforced.
+3.  If they open files from a file server, set that up too. See *Share signed files*, at the end of this guide.
+
+**Why Group Policy matters.** Anyone can add `-ExecutionPolicy Bypass` to a command. In our tests, that got an unsigned script past `AllSigned` when the setting was made on the computer itself. When Group Policy made it, Windows refused the script.
+
+If you use Azure Artifact Signing instead of your own key, use App Control only. Its certificate changes about once a day, which `AllSigned` can’t follow.
+
+This is what happened in our test:
+
+| Someone tries to | With `AllSigned` by Group Policy | With App Control as well |
+|----|----|----|
+| Run an unsigned or altered script | Refused | Refused |
+| Do that with `-ExecutionPolicy Bypass` | Refused | Refused |
+| Pipe a script’s text into PowerShell | **Runs, with full freedom** | Runs, but restricted |
+| Run an unsigned or altered program | **Runs** | Blocked |
+| Install an unsigned or altered installer | Not covered. `AllSigned` is only for scripts | Refused, with error 1625 |
+
+![App Control stops an unsigned program](images/windows-lab-app-control-stops-unsigned.png)
+
+*Figure 3. App Control stops an unsigned program*
+
+> **Note:** We tested on Windows Server 2025 with Windows PowerShell 5.1, and loaded the App Control policy on each computer ourselves. We haven’t tested Windows 11, PowerShell 7, or sending App Control out by Group Policy or Intune. Your pilot has to cover those.
+
+## 9.5 Step 5. Widen it
+
+Go group by group. Move on only when nothing that people need has been stopped. Keep a way back: know how to remove the policy from one computer quickly.
+
+## 9.6 Share signed files
+
+Do these before people open signed files from a file server.
+
+### Tell Windows the server is on your own network
+
+Otherwise, it warns about every program there and doesn’t say who signed it. In Group Policy, turn on **Intranet Sites: Include all network paths (UNCs)**. It’s under Administrative Templates, Windows Components, Internet Explorer, Internet Control Panel, Security Page. On Windows Server, Enhanced Security mode ignored this setting until we turned that mode off.
+
+### Let only a few people change the shared folder
+
+Without App Control, Windows still runs a signed program after someone has altered it.
+
+### Clear the download mark on each program, installer and Office file
+
+Windows marks anything that’s downloaded, and the mark goes with the file to a shared folder. Until it’s cleared, Windows asks everyone before a program runs, and Office opens files in Protected View. Scripts weren’t affected in our test.
+
+1.  Right-click the signed copy and choose **Properties**.
+2.  Tick **Unblock** and choose **OK**.
+
+![Clearing the download mark](images/windows-lab-clear-download-mark.png)
+
+*Figure 4. Clearing the download mark*
+
+For many files at once, use PowerShell:
+
+``` powershell
+Get-ChildItem .\Signed -File | Unblock-File
+```
+
+### What an administrator sees
+
+When they run a signed installer, Windows names your organisation and the file:
+
+![Windows shows who signed an installer, and its name](images/windows-lab-installer-prompt.png)
+
+*Figure 5. Windows shows who signed an installer, and its name*

@@ -1,0 +1,31 @@
+# Solution Design 7 - Information it keeps
+
+![The main records and how they connect](images/data-model.png)
+
+*Figure 1. The main records and how they connect*
+
+| Table | Holds | Can it change? |
+|----|----|----|
+| `organisations`, `projects` | Names and IDs | Add only |
+| `signing_keys` | Public key, certificates, state and purpose | State moves forward |
+| `policies` | Signing rules | Never edited |
+| `script_intakes` | The uploaded file, its fingerprint, scan report, verdict and ticket number, and where a program came from | State moves forward |
+| `script_readings` | What Brigalow read in each program or installer, for its page to show | Add only |
+| `sign_requests` | Who asked, under which policy, and the signature | State moves forward |
+| `approval_decisions` | Who, when, yes or no, and why | Add only |
+| `access` | Roles and file types given in Brigalow, and blocks | Yes, by administrators |
+| `people` | Names and sign-ins, to show on pages | Updated at sign-in |
+| `credentials` | Hashes of sessions and API tokens | Can be revoked |
+| `audit_entries` | Everything that happened | Add only |
+| `event_feeds` | The last entry each SIEM accepted | Yes, by the feed |
+| `outbox`, `mail_status` | Emails waiting to go, and whether sending works | Yes, by the scheduler |
+| `threat_feeds`, `indicators`, `techniques` | Each list, and how far it has got | Yes, as each list says |
+| `script_observables` | The fingerprints of each file, and the addresses it mentions | Add only |
+| `late_matches` | Signed files that were listed later | Add only |
+| `rate_limits` | Recent request counts | Yes, and old ones are cleared |
+
+Some names say *script* because scripts came first. Those tables hold every kind of upload. A few tables aren’t listed: used request IDs, release windows, signed checkpoints, and records for the optional certificate authority.
+
+**Keeping organisations apart.** Every table that holds an organisation’s data records which one it belongs to. The database itself enforces that, so a mistake in the code can’t show one organisation another’s data.
+
+**Personal information.** Names, sign-in names, what people did and when. Scripts and programs may contain more, and Office files can contain anything that was in the document. Nothing is deleted automatically yet, so agree on how long to keep it.

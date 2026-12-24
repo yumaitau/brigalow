@@ -1,0 +1,70 @@
+# User Guide 4 - Fix a script that wasn't signed
+
+For an Office file, see guide 7. For a program or installer, see guide 9.
+
+![Fixing a script that wasn’t signed](images/guide-fix.png)
+
+*Figure 1. Fixing a script that wasn’t signed*
+
+## 4.1 Find out why
+
+1.  Open **Scripts** and choose the script.
+2.  Read the red box at the top. It says why, who decided, when, and **What to do next**.
+3.  Choose a line number to jump to that line.
+4.  Fix your **original** file on your computer. You can’t edit a script in Brigalow.
+5.  Choose **Upload again** and upload the fixed file. It’s checked from the start.
+
+## 4.2 If it was blocked
+
+![A blocked script. The page names the line that caused it](images/blocked.png)
+
+*Figure 2. A blocked script. The page names the line that caused it*
+
+| The page says | How to fix it |
+|----|----|
+| PowerShell can’t read this line | There’s a typing mistake. Open the script in Visual Studio Code or PowerShell ISE, which underline it in red |
+| Downloads code and runs it | Download that code yourself, read it, put it in your script and upload the result |
+| Decodes hidden text and runs it | Replace the encoded text with the ordinary commands it stands for |
+| Starts PowerShell with a hidden, encoded command | Write the command in plain text instead of using `-EncodedCommand` |
+| Runs a tool which is often misused to load malware | Use a PowerShell command instead of `certutil`, `bitsadmin`, `mshta` and similar. For example, use `Get-FileHash` instead of `certutil` |
+| Changes Microsoft Defender settings | Take it out. Ask your IT team to change those settings centrally |
+| Refers to password-stealing tools | Take the name out, even if it’s only in a comment |
+| Tries to switch off antivirus script scanning | Take it out. If you didn’t write that part, don’t run the script, and tell your IT security team |
+| Clears or removes event logs | Take it out |
+| Loads a program straight from memory, or injects code | Take it out, or ask your IT team for another way to do the job |
+| This file matches known malware, or is on a threat list | Don’t run it or upload it again. Tell your IT security team now |
+| Mentions an address which is on a threat list | If you didn’t write that part, don’t run the script, and tell your IT security team. If you know the address is safe, ask them to have it left out, then upload the script again |
+
+## 4.3 If a reviewer rejected it
+
+![A rejected script, with the reviewer’s reason, name and time](images/rejected.png)
+
+*Figure 3. A rejected script, with the reviewer’s reason, name and time*
+
+1.  Read the reason beside **Why**.
+2.  If it isn’t clear, contact the reviewer. Their name and sign-in are beside **Rejected by**.
+3.  Make the change and choose **Upload again**.
+
+## 4.4 If the upload wasn’t accepted
+
+**It’s already signed.** Upload your original instead. If you only have the signed copy, delete everything from `# SIG # Begin signature block` to the end, then upload that.
+
+**Save it as UTF-8 with BOM.** In Visual Studio Code:
+
+1.  Choose **UTF-8** at the bottom right.
+2.  Choose **Save with Encoding**.
+3.  Choose **UTF-8 with BOM**.
+
+**Rename the file.** Use only letters, numbers, spaces, dots, dashes, underscores and brackets.
+
+**You aren’t allowed to upload that type of file.** Your administrator chooses which types each person can upload. Ask them if you need another.
+
+**Signing Office macros, or programs and installers, isn’t turned on.** Ask your administrator.
+
+## 4.5 If it couldn’t finish
+
+![The checks couldn’t finish. This is a fault with Brigalow, not the script](images/failed.png)
+
+*Figure 4. The checks couldn’t finish. This is a fault with Brigalow, not the script*
+
+Upload it again. If it happens twice, tell your administrator and give them the script’s name and the time.

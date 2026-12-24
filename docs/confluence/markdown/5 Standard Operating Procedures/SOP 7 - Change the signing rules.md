@@ -1,0 +1,26 @@
+# SOP 7 - Change the signing rules
+
+| Procedure |  |
+|----|----|
+| Purpose | Change who must approve, how many, or whether timestamps are needed |
+| Who | Administrator to create policies, Azure operator to switch to them |
+| When | Your security team agrees to a change |
+| Time | 30 minutes |
+
+Policies can’t be edited, so you create new ones and switch to them.
+
+**Before you start.** Open a working session and sign in to Brigalow from it, with an account that has the **Administrator** role (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**, because this restarts Brigalow and interrupts any checks.
+
+1.  Choose new names. Adding the month helps, such as `scripts-auto-2027-02` and `scripts-review-2027-02`.
+2.  Create both policies, even if only one is changing. Use the commands in section 9 of the *Azure Deployment Guide* with the new names and settings.
+3.  In `$W/app-command`, set `--policies scripts-auto-2027-02,scripts-review-2027-02`.
+4.  Run it with `source "$W/app-command"`.
+5.  Delete `session.txt` and `session.json`, then store the private folder again.
+
+**Check it worked.** Upload a harmless script and a risky one. Open the risky one and check that it needs the right number of approvals.
+
+**If it goes wrong.** Put the old names back in `--policies` and run it again. The old policies still exist.
+
+**Record.** The change number, the old and new names, and who agreed.
+
+> **Note:** Requests that were already waiting keep the rule they started with.

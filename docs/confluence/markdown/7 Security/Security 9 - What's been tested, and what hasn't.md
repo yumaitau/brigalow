@@ -1,0 +1,64 @@
+# Security 9 - What's been tested, and what hasn't
+
+## 9.1 Tested
+
+| What | How |
+|----|----|
+| The controls in section 5 | 161 automated tests, against a real database, a software HSM and a test identity provider. All passed on 24 December 2026 |
+| The whole flow, with people | On 24 December 2026, five people with their own accounts used the live Azure test site from five Windows Server 2025 computers in one domain. They uploaded, reviewed, rejected, signed, shared and ran files. Each could do only their own job, and someone who was blocked couldn’t get back in |
+| The sandbox’s network | A script on the live test site tried Azure’s DNS and metadata services and the internet. Nothing got through |
+| Restoring the database | A real restore on Azure. Every audit entry was there |
+| Script signatures | Checked with OpenSSL and `osslsigncode`, which are independent of Brigalow, and on Windows PowerShell 5.1 |
+| Program and installer signatures | `osslsigncode` accepts them and works out the same fingerprints, including for the real 7-Zip installer and programs. A test in every build repeats this with sample files. Signed ones also ran on Windows |
+| Reading programs and installers | Every build feeds deliberately damaged ones to the code that reads them |
+| App Control and `AllSigned` | On Windows Server 2025. The next section has the results |
+| Audit log | Verified on the live test site. An edited copy was refused |
+| SIEM delivery | To Microsoft Sentinel. All 431 entries arrived with the same fingerprints |
+| Email | A real review email, sent from a Microsoft 365 mailbox in another tenant without a password. The reviewer received it |
+| Source code | An AI-assisted review on 12 November 2026. It found one problem, now fixed. The script portal, Azure signing, command-line sign-in, user pages, SIEM feeds, email, threat lists, Office macros, and programs and installers were added after that and weren’t part of it |
+| Signed macros | Opened in Excel, Word and PowerPoint 2024 on 24 December 2026, with the strictest settings on. Signed files ran, and unsigned, altered and untrusted ones didn’t. A form in a signed workbook was shown and used |
+| Reading Office files | Brigalow works out the same fingerprint as Microsoft’s own tool for four files made in Office 2024. We fed it 15,015 deliberately damaged files on 23 December 2026 with no failures, and every build repeats a shorter run |
+| Known flaws in Rust components | Checked in every build |
+| Secrets in the source code | Scanned on every pull request and every change to the main version |
+
+## 9.2 What Windows did
+
+| File | `AllSigned` by Group Policy | `AllSigned` and App Control |
+|----|----|----|
+| Signed script | Runs | Runs |
+| Unsigned or altered script | Refused | Refused |
+| Unsigned script, started with `-ExecutionPolicy Bypass` | Refused | Refused |
+| Unsigned text, piped into PowerShell | **Runs, with full access** | Runs, but restricted |
+| Signed program | Runs | Runs |
+| Unsigned program, or a signed one that’s been altered | **Runs** | Blocked |
+| Signed installer, run by an administrator | Not tested | Installs |
+| Unsigned installer, or a signed one that’s been altered | Not tested | Refused, error 1625 |
+
+- **Windows doesn’t check a program’s signature by itself.** Without App Control, signing a program changes nothing about what can run.
+- **Set `AllSigned` by Group Policy.** When it’s set on the computer itself, `-ExecutionPolicy Bypass` gets past it.
+
+![App Control stops an unsigned program](images/windows-lab-app-control-stops-unsigned.png)
+
+*Figure 1. App Control stops an unsigned program*
+
+The *Test Evidence* document has the full results and more pictures.
+
+## 9.3 Not tested
+
+| What | Why it matters |
+|----|----|
+| **A penetration test by an outside company** | Someone who didn’t build it will find things we didn’t |
+| **An independent review of the script portal** | It’s the newest and most exposed part |
+| Signed macros in Microsoft 365 Apps, in 32-bit Office, and in versions before 2024 | They may behave differently. SOP 19 has the test |
+| Windows 11 and PowerShell 7 | Our Windows computers ran Windows Server 2025 and Windows PowerShell 5.1. SOP 20 has a test for programs |
+| App Control sent by Group Policy or Intune | We loaded a test policy on each computer. A real one needs its own design, and time in audit mode |
+| Other makers’ software, signed and run on Windows | We wrote the program and installers we ran there |
+| Splunk, syslog and HTTPS feeds with real products | We used a stand-in |
+| A real feed of harmful files and addresses | We used a stand-in, including outages and wrong answers. MITRE ATT&CK is connected for real, but has no files or addresses |
+| Heavy use by many people at once | We’ve tested size and limits, not hundreds of users. In the Windows test, one person made ten uploads |
+| The production design in the *Azure Deployment Guide* | It’s a recommendation, not something we’ve built |
+| Physical HSMs from other vendors | We tested with software that behaves like one |
+
+## 9.4 Not claimed
+
+Brigalow isn’t certified or assessed under FIPS 140, Common Criteria, IRAP or any other scheme. Azure services have their own certifications, which don’t carry over to Brigalow.

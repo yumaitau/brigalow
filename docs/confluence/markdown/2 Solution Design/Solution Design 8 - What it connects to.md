@@ -1,0 +1,27 @@
+# Solution Design 8 - What it connects to
+
+| Connects to | Why | How it signs in | What’s sent | If it’s down |
+|----|----|----|----|----|
+| Microsoft Entra ID | Sign-in | OpenID Connect with PKCE | Nothing about uploads | Nobody new can sign in |
+| Azure Key Vault | Signing, and its own passwords | Managed identity, over a private connection | A fingerprint | Nothing can be signed, and the site may be unavailable |
+| Azure Container Instances | Sandboxes | Managed identity | The uploaded file, inside your network | Uploads can’t be checked |
+| Azure Monitor, through a data collection endpoint and rule | Sentinel | Managed identity | Audit entries | Brigalow keeps its place and catches up |
+| Splunk, HTTPS, syslog | Other SIEMs | A token, or TLS | Audit entries | The same |
+| Microsoft Graph (optional) | Email | Managed identity. For a mailbox in another tenant, an app that trusts it | Names, file names, reasons and links | Emails wait, and are sent later if they still matter |
+| TAXII 2.1 feeds (optional) | Threat lists | A password or token, kept in Key Vault | Nothing about uploads | The last copy is used, and each file’s page says so |
+| Timestamp service | Proof of when | None | A fingerprint of the signature | Files that need one can’t be signed |
+| Azure Artifact Signing (optional) | Another way to sign | Managed identity | A fingerprint | Requests that use it fail |
+| Your own checks, called gates (optional) | Extra rules before signing | A shared secret | IDs, the requester’s verified details and the fingerprint | The request is refused |
+
+## 8.1 The API
+
+| Request | Does |
+|----|----|
+| `POST /v1/orgs/{org}/projects/{project}/scripts` | Uploads a file. For a program or installer, `origin` says where it came from, and is required |
+| `GET /v1/orgs/{org}/scripts/{id}` | Gets its status |
+| `GET /v1/orgs/{org}/scripts/{id}/signed` | Downloads the signed copy |
+| `POST /v1/orgs/{org}/projects/{project}/policies` | Creates a policy |
+| `POST /v1/orgs/{org}/projects/{project}/keys` | Registers a key |
+| `POST /v1/orgs/{org}/keys/{key}/csr`, `/certificate`, `/activate`, `/disable`, `/retire` | Moves a key through its life |
+| `POST /v1/orgs/{org}/tokens` | Creates an API token |
+| `GET /healthz`, `GET /livez` | Shows whether it’s healthy |

@@ -1,0 +1,45 @@
+# Administrator Guide 7 - Email
+
+Brigalow can email people from a Microsoft 365 mailbox when something needs them. It signs in as its own managed identity, so there’s no password to look after.
+
+![How a reviewer hears about a script](images/mail-flow.png)
+
+*Figure 1. How a reviewer hears about a script*
+
+![The Email page](images/email.png)
+
+*Figure 2. The Email page*
+
+## 7.1 What it sends
+
+| Who | When |
+|----|----|
+| Reviewers | A file needs their decision. Again after 24 hours, and 24 hours before it closes |
+| Whoever uploaded it | A reviewer approves or rejects it, or nobody decides in time |
+| Administrators | Someone is waiting for access |
+| Administrators | Nobody can approve a file |
+| Administrators | A signed file turns up on a threat list |
+| Administrators | The audit log hasn’t reached your SIEM for an hour, or a threat list hasn’t updated for a day |
+| Administrators | The signing certificate expires in 60, 30, 14, 7 or 1 days |
+
+Several things for one person go in one email. If something is dealt with before the email goes, it’s left out.
+
+![An email to a reviewer](images/message.png)
+
+*Figure 3. An email to a reviewer*
+
+## 7.2 Check it’s working
+
+1.  Choose **Email** in the menu.
+2.  Choose **Send me a test email**. It should arrive within two minutes.
+3.  Look for **Brigalow can’t email everyone**. It lists people whose sign-in name isn’t an email address.
+
+If the page says **Not getting through**, follow SOP 16.
+
+![The Email page when something’s wrong](images/email-failing.png)
+
+*Figure 4. The Email page when something’s wrong*
+
+## 7.3 Why nobody can approve from an email
+
+A reviewer has to look at the file, and an email doesn’t show it. Mail systems also open links on their own to check them, so a link that approved something could be “clicked” by a machine.

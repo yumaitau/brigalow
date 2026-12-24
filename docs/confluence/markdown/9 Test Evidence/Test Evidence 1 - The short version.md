@@ -1,0 +1,15 @@
+# Test Evidence 1 - The short version
+
+**It works from start to finish.** Five people used Brigalow on five Windows computers to upload, check, approve, sign, share and run real files. Windows ran the signed ones. With the right settings, it refused the unsigned and altered ones.
+
+| Question | Answer | More in |
+|----|----|----|
+| Do signed scripts, macros, programs and installers run on Windows? | Yes | Sections 4 to 6 |
+| Does Windows stop unsigned and altered ones? | Yes, once `AllSigned`, App Control and Office’s own settings are on. **Not without them** | Sections 4 to 6 |
+| Can people do only their own job? | Yes | Section 3 |
+| Can someone change the audit log without it showing? | Not in our tests | Section 7 |
+| Does it run in Azure, in Australia, with the key in an HSM? | Yes | Section 8 |
+| Do the automated tests pass? | Yes, all 161 | Section 9 |
+| Has an outside company tested its security? | **No** | Section 11 |
+
+> **Note:** **Two settings do most of the work.** Brigalow marks good files. Windows stops the others, and only after you turn on App Control and set `AllSigned` by Group Policy. Without App Control, an altered program still ran.

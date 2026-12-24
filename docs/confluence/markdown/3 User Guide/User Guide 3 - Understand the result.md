@@ -1,0 +1,81 @@
+# User Guide 3 - Understand the result
+
+## 3.1 Every status
+
+| Status | What it means | What to do |
+|----|----|----|
+| **Checking** | The malware scan, code check and sandbox are running | Nothing. It usually takes a few minutes |
+| **Signing** | It passed, and the signature is being made | Nothing. It takes a few seconds |
+| **Needs review** | It could change something, or it’s an Office file, program or installer. A person has to decide | If you uploaded it, nothing |
+| **Signed** | It passed every check, or a reviewer approved it | Download the signed copy and use that one |
+| **Rejected** | A reviewer said no, and gave a reason | Make the change they asked for and upload it again |
+| **Blocked** | The checks found something Brigalow never signs | Fix it, or ask whoever made it to, and upload it again. Nobody can override a block |
+| **Not reviewed** | Nobody decided in time | Upload it again and let a reviewer know |
+| **Couldn’t finish** | Something went wrong with Brigalow, not your file | Follow the advice on the file’s page |
+
+## 3.2 What the checks look at
+
+| Check | What it does |
+|----|----|
+| **Malware scan** | Compares the file with known malware, using ClamAV |
+| **Code check** | Reads the code without running it, and looks for commands that could change something or hide something |
+| **Threat lists** | Compares the file, and every domain, address and link in it, with lists of what attackers use. Your organisation chooses the lists |
+| **Sandbox** | Runs the script in a sealed computer with no network, and records which programs it starts, which files it touches and what it tries to connect to. Data files (`.psd1`) are read but not run |
+
+The sandbox can’t run macros or Windows programs, so a person always decides on those. They get the first three checks:
+
+- **Office files.** The code check reads the macros and forms, and only the addresses in those are compared.
+- **Programs and installers.** The code check reads what the file says about itself, and what an installer would run and change. It can’t read everything a program does.
+
+Each finding has an effect:
+
+| Effect            | What it means                                |
+|-------------------|----------------------------------------------|
+| **Note**          | Worth knowing. It doesn’t change the result  |
+| **Caution**       | It might be fine, but a reviewer has to look |
+| **Stops signing** | The file is blocked until this is taken out  |
+
+## 3.3 Were any signs of an attack found?
+
+Once a file has been checked, its page answers this directly. An *indicator of compromise* is something known to belong to an attack: a harmful file, or an address attackers use.
+
+![Nothing found. The page lists what was compared](images/indicators-none.png)
+
+*Figure 1. Nothing found. The page lists what was compared*
+
+| The page says | What it means |
+|----|----|
+| **No known indicators of compromise found** | The malware scan, the file and every address in it were compared, and nothing matched |
+| **Indicators of compromise found** | Something matched. The page says what, and on which list |
+| **No malware found, but addresses weren’t compared** | The malware scan was clean, but there was no list of addresses to compare with |
+
+Underneath, you can see each address the file mentions, and anything a script tried to connect to in the sandbox.
+
+“None found” means nothing matched what’s known today. It isn’t a promise that the file is safe.
+
+## 3.4 What the numbers beside a finding mean
+
+A number such as **T1059.001 PowerShell** is a technique from MITRE ATT&CK, a public list of how attackers work. Choose it to read more. Ordinary files use many of the same techniques, so a number on its own doesn’t mean something is wrong.
+
+## 3.5 What gets signed straight away
+
+Scripts that only read files, calculate or print. These always need a reviewer:
+
+- changing, creating or deleting files, settings, services or users
+- using the network or other computers
+- starting programs, or calling .NET directly
+- reading event logs or Windows system details, with commands such as `Get-WinEvent` and `Get-CimInstance`
+- commands the sandbox doesn’t have, such as `Get-ADUser`
+- handling passwords. `Get-Credential` is safer than writing one in the script, but it still needs a reviewer
+
+So does every Office file, program and installer, whatever the checks find.
+
+Needing a review isn’t a mark against your script. The sandbox runs Linux, so it can’t try most Windows commands. A person has to look at those.
+
+## 3.6 While you wait for a reviewer
+
+![Your own script, waiting for a reviewer](images/own.png)
+
+*Figure 2. Your own script, waiting for a reviewer*
+
+The page names the people who can approve it, and when the request closes. If it’s urgent, contact one of them. You can’t approve your own upload, even if you’re an approver.
