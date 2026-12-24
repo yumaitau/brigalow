@@ -11,6 +11,13 @@ with tempfile.TemporaryDirectory(prefix="brigalow-release-test-") as directory:
     subprocess.run(["python3","scripts/package_release.py","--binaries",str(binaries),"--output",str(d/"dist")],check=True)
     with tarfile.open(d/"dist/brigalow-linux.tar.gz") as archive:
         assert set(archive.getnames())==set(names+["LICENSE"])
+        assert all((m.uid, m.gid, m.uname, m.gname) == (0, 0, "", "") for m in archive.getmembers())
+    # Symlinked input binaries are refused at packaging time.
+    symlink_bin = d/"symlink-bin"; symlink_bin.mkdir()
+    for name in names: (symlink_bin/name).write_bytes(b"generated packaging fixture")
+    (symlink_bin/"brig").unlink()
+    (symlink_bin/"brig").symlink_to(binaries/"brig")
+    assert subprocess.run(["python3","scripts/package_release.py","--binaries",str(symlink_bin),"--output",str(d/"dist-sym")],capture_output=True).returncode!=0
     sbom=json.loads((d/"dist/sbom.cdx.json").read_text())
     assert sbom["bomFormat"]=="CycloneDX" and any(c["name"]=="brigalow-core" for c in sbom["components"])
     def openssl(*args):
