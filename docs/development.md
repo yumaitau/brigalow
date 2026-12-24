@@ -10,7 +10,7 @@ Install current stable Rust with rustfmt/clippy, Python 3, OpenSSL and Docker Co
 
 ```sh
 scripts/e2e.sh --context orbstack
-# On a GitHub-hosted Linux runner, such as in the manual release workflow:
+# On a GitHub-hosted Linux runner, as in the ci and release workflows:
 # scripts/e2e.sh --context default
 ```
 
@@ -18,7 +18,7 @@ The harness uses random Compose project names and loopback-only database ports. 
 
 `cargo test --workspace` runs the tests that need no other services: rules, settings, secret redaction, every web page, and reading and signing Office files and programs. `--features integration` additionally requires the harness environment and never silently skips missing infrastructure.
 
-On every change, GitHub runs format, clippy (including integration code), these unit tests, the independent signature check, the sandbox test, fuzzing, chart rendering, a dependency audit and a full-history secret scan. It hasn't run the full Compose suite since 13 December 2026, so run that yourself. Only the manual release workflow runs it there. All Actions are SHA-pinned and runners are GitHub-hosted.
+On every change, GitHub runs format, clippy (including integration code), these unit tests, the full Compose suite, the independent signature check, the sandbox test, fuzzing, chart rendering, a dependency audit and a full-history secret scan. The full suite takes about 16 minutes and runs beside the rest. All Actions are SHA-pinned and runners are GitHub-hosted.
 
 For the script portal:
 

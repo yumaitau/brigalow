@@ -76,6 +76,8 @@ The sandbox is a separate image (`deploy/sandbox`) with no access to Brigalow, i
 
 Three files are checked at a time. A program or installer takes all three slots, because checking one holds a few copies of it in memory. If Brigalow restarts while it's checking a file, the file is marked as failed 30 minutes after its upload, and never signed. One that's only waiting keeps its place.
 
+Once a minute, the server erases files past the period an administrator has chosen, if there is one. The record and the audit log stay. The database checks the rule again, so the server can't erase a file early ([decision 0008](decisions/0008-retention.md)).
+
 ## Certificates the service replaces
 
 Most keys have one certificate that a custodian imports. Azure Artifact Signing issues a new one about once a day, so for those keys Brigalow stores the profile's permanent EKU and the root it must chain to. Each signature arrives with its own certificate. Brigalow checks the signature, the chain and the EKU, then stores that certificate with the request. Code that expects a fixed public key gets an error for these keys. See [decision 0005](decisions/0005-artifact-signing.md).

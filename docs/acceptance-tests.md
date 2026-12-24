@@ -4,8 +4,8 @@ What has to be true before Brigalow is released, and the automated test that pro
 
 | Where | What runs |
 | --- | --- |
-| GitHub, on every change | Unit tests, web pages, independent checks of signed files (AT-SCR-01, AT-PRG-01), the sandbox (AT-SCR-06), fuzzing, chart rendering and a secret scan |
-| `scripts/e2e.sh`, on your own computer | Everything else, against a real database. GitHub runs it only in the manual release workflow, since 13 December 2026 |
+| GitHub, on every change | All of the automated tests: unit tests and web pages, `scripts/e2e.sh` with a real database, independent checks of signed files (AT-SCR-01, AT-PRG-01), the sandbox (AT-SCR-06), fuzzing, chart rendering and a secret scan |
+| `scripts/e2e.sh`, on your own computer | The same full suite, before you push |
 | By hand | [What Windows and Office do](#tested-by-hand) with signed files |
 
 Integration tests use `deploy/dev/compose.yml` (Postgres + SoftHSM2) and run with `cargo test --workspace --features integration`. Use `scripts/e2e.sh --context <local-context>` to generate credentials and TLS keys, start Compose, set the test environment, run integration and end-to-end tests, then clean up. Missing integration configuration fails rather than silently skipping tests. None of these need a real CA, a cloud account or a purchased certificate.
@@ -159,6 +159,9 @@ AT-ID-01/02 additionally reject signed tokens with invalid nonce, issued-at/azp/
 - **AT-PRG-02 Programs need a person.** An upload that doesn't say where it came from is refused. One with nothing suspicious still waits for a reviewer, who sees where it came from and what can be read in it. The author can't approve it. A file that's already signed is refused, naming who signed it. Run: `crates/brigalow-server/tests/support/programs.rs`.
 - **AT-PRG-03 Programs refused.** An installer that runs a hidden command is blocked without a signing request. Damaged files, wrong names, drivers and archives are refused, and each says what to do. Run: as AT-PRG-02.
 - **AT-PRG-04 Programs are a choice.** They're off unless a project turns them on, and an administrator can limit who uploads them. Run: as AT-PRG-02.
+- **AT-RET-01 Choosing a period.** Nobody has chosen one to begin with, and nothing is deleted. Only an administrator can choose, auditors can look, and others get 403. A missing CSRF token, and anything but a whole number from 7 to 36,500, is refused. Run: `cargo test -p brigalow-server --lib retention`, and the full suite.
+- **AT-RET-02 A day's wait.** A choice starts 24 hours later, and saving the same one again doesn't put it off. Administrators are emailed once. Until it starts, the website's own database login can't erase a file, change one, or make the choice start sooner. Run: the full suite.
+- **AT-RET-03 Only old files go.** A file goes when its period ends, counted from when it was signed or closed, not from the upload. One still waiting for a reviewer stays, however old. The page, findings and audit log stay, with an entry for each file. Downloads answer 410. Emptying the boxes stops it straight away. Run: the full suite.
 - **AT-AZS-01 Replaced certificates.** With a signer that changes its certificate for every signature, each request keeps the certificate that made it, and OpenSSL verifies the CMS output. Refused: an uploaded certificate, an unconfigured root, another customer's profile under the same root, and our profile under another root. Run: `crates/brigalow-server/tests/support/managed.rs`. The Azure protocol, and the rules for issuers with and without a usage list, are tested against a local stand-in in `crates/brigalow-crypto/src/artifact_signing.rs`.
 - **AT-SCR-06 Sandbox.** With no network and no added privileges, the sandbox records process, network and file activity, times out hung scripts, detects EICAR, and hides its token and evidence from the sample. Every code rule has a positive case, including Windows-only actions that do nothing on Linux. Run: `python3 deploy/sandbox/test_sandbox.py --context <context>`.
 
@@ -170,6 +173,7 @@ These need real Windows, Office or Azure, so no automated test covers them. Repe
 | --- | --- | --- |
 | Five people using the site from start to finish, and Windows running or refusing signed, unsigned and altered scripts, programs, installers and a workbook | 24 December 2026 | [Windows test](proof/windows-lab/README.md) |
 | Signed macros in Excel, Word and PowerPoint 2024, for all eight file types | 24 December 2026 | [Office macros](proof/office-macros/README.md) |
+| Windows 11, with Windows PowerShell and PowerShell 7 | 24 December 2026 | [Windows 11](proof/windows-11/README.md) |
 | App Control with signed and unsigned scripts and programs | 24 December 2026 | [App Control](proof/app-control/README.md), then the Windows test above |
 | Azure Artifact Signing | 23 December 2026 | [Artifact Signing](proof/azure-artifact-signing/README.md) |
 | Installing on Azure from nothing, Sentinel, restoring the database, the password vault and email | 23 December 2026 | [Operations](proof/operations/README.md) |

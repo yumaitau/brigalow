@@ -8,7 +8,7 @@ Two rules for everything here: security controls ship with the feature they prot
 
 - **Every phase below is built,** apart from the parts listed under [Not done](#not-done).
 - **The portal works from start to finish** on a test site in Azure, and its files have been [tested on Windows](docs/proof/windows-lab/README.md). There's no production deployment.
-- **The full test suite runs on our own computers,** with `scripts/e2e.sh`, and in the manual release workflow. GitHub stopped running it on every change on 13 December 2026. It still runs the unit tests, fuzzing, the sandbox test and the independent signature checks.
+- **GitHub runs the full test suite on every change,** in about 16 minutes. It was off from 13 to 24 December 2026. You can run it on your own computer too, with `scripts/e2e.sh`.
 
 ## The original phases
 
@@ -40,7 +40,8 @@ None of this was in the original phases.
 | **Email** and reminders through Microsoft Graph | AT-MAIL-01 and 02 | [One mailbox](docs/proof/operations/README.md#email-from-another-tenant) |
 | **Threat lists** by TAXII 2.1, and MITRE ATT&CK | AT-INTEL-01 | MITRE's server only |
 | **Office macros** | AT-MAC-01 to 04 | [Office 2024](docs/proof/office-macros/README.md) |
-| **Programs and installers** | AT-PRG-01 to 04 | [Windows Server 2025](docs/proof/windows-lab/README.md) |
+| **Programs and installers** | AT-PRG-01 to 04 | [Windows Server 2025](docs/proof/windows-lab/README.md) and [Windows 11](docs/proof/windows-11/README.md) |
+| **Deleting old files** after a period an administrator chooses | AT-RET-01 to 03 | Not yet. It deletes nothing until someone chooses |
 
 We also wrote the [PDF and Word documents](docs/documents/README.md), pages for [Confluence](docs/confluence/README.md), and notes on [ASD Essentials](docs/compliance/asd-essentials.md) and the [Essential Eight](docs/compliance/essential-eight.md).
 
@@ -49,12 +50,11 @@ We also wrote the [PDF and Word documents](docs/documents/README.md), pages for 
 | Gap | What it means for now |
 | --- | --- |
 | No outside company has tested the security | Arrange your own test before you rely on it. [The checklist](docs/security-review-checklist.md) is a place to start |
-| Uploads are never deleted automatically | Agree how long to keep them with your records team |
 | Audit checkpoints need a PKCS#11 HSM | With Azure Key Vault, compare the last entry with your SIEM's copy |
 | No page for keys or policies | Custodians and administrators use the API |
 | One server only | Upgrades interrupt people for a moment |
 | The recommended Azure production design hasn't been built | The templates make the test design |
-| Not tested: Windows 11, Microsoft 365 Apps, 32-bit or older Office, PowerShell 7, App Control sent by Group Policy or Intune, a vendor's PKCS#11 HSM, a real Kubernetes cluster, heavy use | Test with what you use |
+| Not tested: Microsoft 365 Apps, 32-bit or older Office, Office on Windows 11, App Control sent by Group Policy or Intune, a vendor's PKCS#11 HSM, a real Kubernetes cluster, heavy use | Test with what you use |
 
 ## What comes next
 

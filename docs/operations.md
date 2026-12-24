@@ -75,13 +75,17 @@ The generated key is ephemeral and the manifest explicitly says `lab`. Its inclu
 
 `python3 scripts/test_release.py` tests archive/SBOM packaging and payload tamper rejection with generated fixture binaries. The full Compose tool test separately verifies signing through the real local control plane and rejects a modified manifest. `scripts/verify_release.py <directory> --public-key <independently-trusted-PEM>` verifies signature and all listed payload digests.
 
+## Old files
+
+An administrator can have uploaded files deleted after a period, on the **Retention** page ([how it works](decisions/0008-retention.md)). The server looks once a minute. Backups keep deleted files until the backups expire, so take that into account when you promise a period. Postgres uses the freed space again but doesn't give it back to the disk.
+
 ## Upgrade
 
 1. Back up the database, and keep the latest audit checkpoint or SIEM copy.
 2. If you use the script portal, build the new sandbox image. An older one refuses file types it doesn't know, so they'd all end as "Couldn't finish".
-3. Stop the previous server and run `brigalow-admin migrate` with the operator login. There are 19 migrations, and running it again is safe.
+3. Stop the previous server and run `brigalow-admin migrate` with the operator login. There are 20 migrations, and running it again is safe.
 4. Start the new server. It checks every migration's checksum and won't start if one is missing or changed.
-5. Turn on anything new, such as `programs = true`, only after that. Programs need migration 0019, and Office macros need 0018.
+5. Turn on anything new, such as `programs = true`, only after that. Programs need migration 0019, and Office macros need 0018. Migration 0020 adds the **Retention** page, which deletes nothing until an administrator chooses a period.
 
 On Azure, the [deployment tool](guides/azure-setup.md) does these in stages. Include every option you already use when you run the `app` stage, because leaving one out turns that feature off.
 

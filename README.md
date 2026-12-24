@@ -161,7 +161,7 @@ For an installer, the page also lists every command and script it runs, and the 
 
 #### Clear the download mark
 
-Windows marks anything you download, and the mark goes with the file when you copy it to a shared folder. Until it's cleared, Windows asks everyone before a program runs, and Office opens files in Protected View. So before you share a signed program, installer or Office file, right-click it, choose **Properties**, tick **Unblock** and choose **OK**.
+Windows marks anything you download, and the mark goes with the file when you copy it to a shared folder. Until it's cleared, Windows 11 stops a program even if it's signed, and Office opens files in Protected View. So before you share a signed program, installer or Office file, right-click it, choose **Properties**, tick **Unblock** and choose **OK**.
 
 ### Manage people and check the audit log
 
@@ -182,6 +182,10 @@ Windows marks anything you download, and the mark goes with the file when you co
 ![Jo Nguyen's page. One role is managed in Microsoft Entra ID, with steps to take it away. The others have tick boxes](docs/documents/images/user.png)
 
 **Remove someone.** Open their name and choose **Block**. It takes effect straight away, even if they're signed in.
+
+**Delete old files.** Open **Retention** and choose how many days to keep signed files, and files that weren't signed. Nothing is deleted until you do. A change waits 24 hours, and the record of each file stays. [How it works](docs/decisions/0008-retention.md)
+
+![The Retention page: deleting starts in a day, with how many files will go, and boxes for the number of days](docs/documents/images/retention.png)
 
 **See who did what.** Open **Audit log** and search for a person, file or ticket number. **Download for Excel** gives you a readable copy. **Download as evidence** gives you the exact entries, and `brig audit verify` shows whether any were changed or taken out of the middle. To show that none are missing from the end, compare the last entry with your SIEM's copy.
 
@@ -213,7 +217,7 @@ Get-AuthenticodeSignature .\Get-LargeFiles.ps1   # Status should be Valid
 .\Get-LargeFiles.ps1
 ```
 
-**5. Roll it out with Group Policy.** The certificates go under **Public Key Policies**. The setting is **Turn on Script Execution**, set to **Allow only signed scripts**.
+**5. Roll it out with Group Policy.** The certificates go under **Public Key Policies**. The setting is **Turn on Script Execution**, set to **Allow only signed scripts**. If anyone has PowerShell 7, [set that too](docs/proof/windows-11/README.md), because it ignores this one.
 
 **6. Add App Control for Business.** You need it for two reasons:
 
@@ -242,6 +246,14 @@ On 24 December 2026 we built a small Windows network with five computers and gav
 
 ![Windows asks an administrator whether to install a signed installer, and names the publisher and the file](docs/proof/windows-lab/installer-prompt.png)
 
+### On Windows 11 and PowerShell 7
+
+Signed files worked on Windows 11 too. Three things are different, and [the test](docs/proof/windows-11/README.md) shows each one:
+
+- **PowerShell 7 ignores the Windows PowerShell setting.** It ran unsigned scripts until we set its own.
+- **PowerShell 7.7.1 refuses signed scripts** for ordinary users, which looks like a fault in that version. Use 7.6.
+- **Windows 11 stops a downloaded program even if it's signed,** until you [clear the download mark](#clear-the-download-mark).
+
 ### In Azure
 
 | What we tested | Evidence |
@@ -251,11 +263,11 @@ On 24 December 2026 we built a small Windows network with five computers and gav
 | What App Control adds to `AllSigned`, and how to build the policy | [App Control](docs/proof/app-control/README.md) |
 | The audit log reaching Microsoft Sentinel with no gaps, a changed copy being refused, restoring the database, the closed password vault, and email | [Running it day to day](docs/proof/operations/README.md) |
 
-There are also 161 automated tests, which use a real database and local stand-ins for the HSM and sign-in service. The [acceptance tests](docs/acceptance-tests.md) say what each one proves.
+There are also 164 automated tests. GitHub runs them on every change, against a real database and local stand-ins for the HSM and sign-in service. The [acceptance tests](docs/acceptance-tests.md) say what each one proves.
 
 ### What this doesn't show
 
-- **Windows 11, Microsoft 365 Apps, 32-bit or older Office, and PowerShell 7.** We used Windows Server 2025 and Office LTSC 2024, both 64-bit.
+- **Microsoft 365 Apps, 32-bit or older Office, and Office on Windows 11.** We used 64-bit Office LTSC 2024 on Windows Server 2025.
 - **App Control sent by Group Policy or Intune.** We loaded the policy on each computer.
 - **Heavy use, or other makers' software on Windows.**
 - **Public trust.** Our certificates are private, so they're trusted only on computers where you install them.
@@ -280,6 +292,7 @@ Signing keys still end up on build agents and laptops. Commercial signing platfo
 
 **People and records**
 - Sign-in with OpenID Connect, such as Microsoft Entra ID. Build systems use short-lived identity tokens, matched to the repository, branch and workflow.
+- Old files deleted after a period you choose, with the record kept.
 - Roles, file types and blocking, managed in the browser. Emails when something needs someone, with reminders.
 - An audit log you can search, download and check offline, sent to Splunk, Microsoft Sentinel, or anything that accepts syslog or HTTPS.
 - On Azure, every password is in a Key Vault that's closed to the internet. [How it's protected](deploy/azure/README.md#where-the-secrets-are)
@@ -322,7 +335,7 @@ cargo test --locked --workspace
 scripts/e2e.sh --context orbstack
 ```
 
-The full suite makes a throwaway database, HSM, sign-in service and timestamp service with new passwords and keys, runs everything against them, then removes them. It doesn't contact a CA or a real signing service. GitHub runs the first three commands on every change, but not the full suite, so run it yourself. See [local development](docs/development.md).
+The full suite makes a throwaway database, HSM, sign-in service and timestamp service with new passwords and keys, runs everything against them, then removes them. It doesn't contact a CA or a real signing service. GitHub runs all of this on every change. See [local development](docs/development.md).
 
 To check an audit log you've downloaded:
 

@@ -10,7 +10,7 @@ An email never approves anything. It links to the file's page, where the reviewe
 | --- | --- |
 | Reviewers | A script, Office file, program or installer needs their decision. Again after 24 hours, and 24 hours before it closes |
 | Whoever uploaded it | A reviewer approves or rejects it, or nobody decides in time |
-| Administrators | Someone is waiting for access. Nobody can approve a file. A signed file turns up on a threat list. The audit log has failed to reach your SIEM for an hour, or a threat list to update for a day. The signing certificate expires in 60, 30, 14, 7 or 1 days |
+| Administrators | Someone is waiting for access. Nobody can approve a file. A signed file turns up on a threat list. Someone chooses when old files will be deleted. The audit log has failed to reach your SIEM for an hour, or a threat list to update for a day. The signing certificate expires in 60, 30, 14, 7 or 1 days |
 
 Several things for one person go in one email, and nobody gets the same one twice. An email has the file's name, who uploaded it and any reviewer's reason. One about a threat list also says what matched. No email ever has the file itself.
 

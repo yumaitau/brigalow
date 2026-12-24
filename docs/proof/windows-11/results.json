@@ -1,0 +1,41 @@
+{
+  "tested": "2026-12-24 (Australian time)",
+  "windows": "Windows 11 Enterprise 25H2, build 26200.10251",
+  "files": "signed by the Azure test site with its HSM key",
+  "person": "an ordinary user, unless it says otherwise",
+  "powershell": {
+    "Windows PowerShell": "5.1.26100",
+    "PowerShell 7.6": "7.6.11, from Microsoft's installer",
+    "PowerShell 7.7": "7.7.1, from Microsoft's .zip"
+  },
+  "no policies": {
+    "5.1, 7.6 and 7.7": "signed, unsigned and altered scripts all run"
+  },
+  "AllSigned for Windows PowerShell only": {
+    "5.1": "signed runs; unsigned, altered and Bypass refused; piped text runs in FullLanguage",
+    "7.6 and 7.7": "everything runs"
+  },
+  "AllSigned for PowerShell 7 as well, set directly or shared with Windows PowerShell": {
+    "7.6": "signed runs; unsigned, altered and Bypass refused; piped text runs in FullLanguage",
+    "7.7": "every script refused with 'AuthorizationManager check failed', inner error 'Cannot process request because the process has exited'",
+    "7.7 as an administrator or SYSTEM": "signed runs"
+  },
+  "AllSigned for PowerShell 7, before Microsoft's certificates are trusted publishers": {
+    "7.6": "signed script runs, but the Microsoft.PowerShell.Security module doesn't load"
+  },
+  "with App Control": {
+    "language when typing or piping": "ConstrainedLanguage in 5.1, 7.6 and 7.7",
+    "signed program": "runs",
+    "unsigned program": "blocked",
+    "altered program": "blocked",
+    "signed installer": "exit 0",
+    "unsigned installer": "exit 1625",
+    "altered installer": "exit 1625"
+  },
+  "without App Control": {
+    "signed program": "runs",
+    "unsigned program": "runs",
+    "altered program": "runs"
+  },
+  "download mark on a signed program": "stopped by SmartScreen; without the mark it runs"
+}

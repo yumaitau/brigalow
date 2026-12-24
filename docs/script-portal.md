@@ -54,7 +54,7 @@ For a file bigger than 50 MB, a build system can send a fingerprint and sign thr
 
 ## Before you share a signed file
 
-Windows marks anything you download, and the mark goes with the file to a shared folder. Until it's cleared, Windows asks everyone before a program runs, and Office opens files in Protected View. A form that shows when a workbook opens can also give an error.
+Windows marks anything you download, and the mark goes with the file to a shared folder. Until it's cleared, Windows 11 stops a program with **Windows protected your PC**, even if it's signed. Windows Server asks before it runs, and Office opens files in Protected View. A form that shows when a workbook opens can also give an error.
 
 Right-click your signed copy, choose **Properties**, tick **Unblock** and choose **OK**. In PowerShell, use `Unblock-File`. Scripts weren't affected in [our test](proof/windows-lab/README.md#what-to-know-before-you-share-signed-files).
 
@@ -81,11 +81,15 @@ So set it by Group Policy, and add App Control for Business. With App Control on
 
 Signatures without a timestamp stop being valid when the signing certificate expires. Configure a timestamp service, or re-sign before then. With Azure Artifact Signing, certificates last 72 hours, so set `timestamp` to `required` in both policies.
 
+### PowerShell 7 needs its own setting
+
+PowerShell 7 ignores the Windows PowerShell policy, and runs unsigned scripts until you set its own. PowerShell 7.7.1 also refuses signed scripts for ordinary users, so use 7.6. [What we saw, and what to set](proof/windows-11/README.md)
+
 ### Programs and installers need App Control
 
 Windows doesn't check a program's signature by itself, and `AllSigned` covers only PowerShell. Without App Control, unsigned programs run, and so does a signed program that's been altered. With it on, both are blocked, and unsigned or altered installers fail with error 1625. [What we saw](proof/windows-lab/README.md#programs)
 
-We loaded the policy on each computer ourselves. We haven't tested sending it by Group Policy or Intune, or Windows 11. Run yours in audit mode first.
+We loaded the policy on each computer ourselves. We got the same results on [Windows 11](proof/windows-11/README.md). We haven't tested sending it by Group Policy or Intune. Run yours in audit mode first.
 
 ### Artifact Signing and AllSigned
 
@@ -138,7 +142,7 @@ For a program or installer, add where it came from: `&origin=https://builds.exam
 ## Limits
 
 - A clean result means nothing bad was seen, not that a file is safe. A signature means the checks or a named person accepted that exact file.
-- Uploads are stored in the database so reviewers and auditors can see what was signed. There is no automatic deletion yet. Don't upload anything containing passwords. The checks catch only one common way of writing them in a script.
+- Uploads are stored in the database so reviewers and auditors can see what was signed. They're kept for good unless an administrator chooses a period on the **Retention** page ([how it works](decisions/0008-retention.md)). Don't upload anything containing passwords. The checks catch only one common way of writing them in a script.
 - Brigalow can't run Office macros to see what they do, so a person reads every one. A signature covers only the macros and forms, not the rest of the document. [Office 2024 accepts signed files](proof/office-macros/README.md). We haven't tested Microsoft 365 Apps, or older or 32-bit versions.
 - Brigalow doesn't look at the files inside an installer, apart from the malware scan.
 - Very long scripts are shown 5,000 lines at a time. Reviewers can download the original to read it in an editor.

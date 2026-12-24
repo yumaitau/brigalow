@@ -2,7 +2,7 @@
 
 Date: 12 November 2026. Scope: self-hosted signing software and a single-instance deployment reference, not a deployed production service.
 
-**Update, 24 December 2026:** production mode now also accepts Azure Key Vault, and GitHub stopped running the full Compose suite on every change on 13 December. The script portal came later, and this review doesn't cover it. The [roadmap](../ROADMAP.md) says where things stand.
+**Update, 24 December 2026:** production mode now also accepts Azure Key Vault, and GitHub didn't run the full Compose suite on every change from 13 to 24 December. The script portal came later, and this review doesn't cover it. The [roadmap](../ROADMAP.md) says where things stand.
 
 ## Delivered changes
 
