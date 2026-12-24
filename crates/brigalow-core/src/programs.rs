@@ -1,6 +1,7 @@
 //! What to point out about a program or installer. Nobody can read a compiled program, so a person always
 //! decides, and most of this only explains. The few that block are things no installer has a reason to do.
 use crate::intake::{Finding, Severity};
+use std::{collections::BTreeSet, net::Ipv6Addr};
 use Severity::{High, Medium};
 
 fn finding(rule: &str, severity: Severity, detail: impl Into<String>) -> Finding {
@@ -48,28 +49,56 @@ pub fn addresses(texts: &[String]) -> Vec<String> {
         "www.w3.org",
         "ns.adobe.com",
     ];
-    let mut out: Vec<String> = vec![];
-    for text in texts {
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    let end = |c: char| c.is_whitespace() || c.is_control() || "\"'<>()[]{}|\\^`,;".contains(c);
+    'texts: for text in texts {
+        let lower = text.to_ascii_lowercase();
         for start in ["http://", "https://", "ftp://"] {
-            for (at, _) in text.match_indices(start) {
-                let end = |c: char| {
-                    c.is_whitespace() || c.is_control() || "\"'<>()[]{}|\\^`,;".contains(c)
+            for (at, _) in lower.match_indices(start) {
+                if out.len() >= 500 {
+                    break 'texts;
+                }
+                let rest = &text[at + start.len()..];
+                let bracketed = rest.strip_prefix('[').and_then(|s| {
+                    let close = s.find(']')?;
+                    s[..close].parse::<Ipv6Addr>().ok()?;
+                    Some(close + 1)
+                });
+                let found: String = if let Some(close) = bracketed {
+                    let tail = rest[close + 1..].chars().take_while(|c| !end(*c));
+                    text[at..at + start.len() + close + 1]
+                        .chars()
+                        .chain(tail)
+                        .take(500)
+                        .collect()
+                } else {
+                    text[at..]
+                        .chars()
+                        .take_while(|c| !end(*c))
+                        .take(500)
+                        .collect()
                 };
-                let found: String = text[at..]
-                    .chars()
-                    .take_while(|c| !end(*c))
-                    .take(500)
-                    .collect();
-                let host = &found[start.len()..];
-                let real = host.contains('.') && !formats.iter().any(|f| host.starts_with(f));
-                if real && out.len() < 500 && !out.contains(&found) {
-                    out.push(found);
+                let after = &found[start.len()..];
+                let authority = after.split(['/', '?', '#']).next().unwrap_or_default();
+                let authority = authority.rsplit('@').next().unwrap_or_default();
+                let real = if let Some(rest) = authority.strip_prefix('[') {
+                    rest.split_once(']')
+                        .is_some_and(|(ip, _)| ip.parse::<Ipv6Addr>().is_ok())
+                } else {
+                    let host = authority
+                        .split_once(':')
+                        .map_or(authority, |(h, _)| h)
+                        .trim_end_matches('.')
+                        .to_ascii_lowercase();
+                    host.contains('.') && !formats.contains(&host.as_str())
+                };
+                if real {
+                    out.insert(found);
                 }
             }
         }
     }
-    out.sort();
-    out
+    out.into_iter().collect()
 }
 /// Only the web addresses in a listing, each still on its own line.
 pub fn links(listing: &str) -> String {
@@ -79,9 +108,13 @@ pub fn links(listing: &str) -> String {
     each.collect::<Vec<_>>().join("\n")
 }
 fn hidden_command(text: &str) -> bool {
-    text.contains("powershell")
+    (names(text, "powershell") || names(text, "pwsh"))
         && text.split_whitespace().any(|w| {
-            ["-e", "-ec", "/e"].contains(&w) || w.starts_with("-en") || w.starts_with("/en")
+            let w = w.split_once(':').map_or(w, |(flag, _)| flag);
+            let Some(flag) = w.strip_prefix(['-', '/', '\u{2013}', '\u{2014}', '\u{2015}']) else {
+                return false;
+            };
+            matches!(flag, "e" | "ec") || (flag.len() >= 2 && "encodedcommand".starts_with(flag))
         })
 }
 const THIEVES: [&str; 3] = ["mimikatz", "sekurlsa", "lsadump"];
@@ -244,6 +277,15 @@ pub fn once(found: Vec<Finding>) -> Vec<Finding> {
             out[at].1 += 1;
         } else if out.len() < 500 {
             out.push((f, 1));
+        } else if let Some((at, (existing, _))) = out
+            .iter()
+            .enumerate()
+            .rev()
+            .min_by_key(|(_, (o, _))| o.severity)
+        {
+            if f.severity > existing.severity {
+                out[at] = (f, 1);
+            }
         }
     }
     let mut out: Vec<Finding> = out
@@ -309,8 +351,55 @@ mod tests {
             "see https://example.com/help, or http://schemas.microsoft.com/x".to_string(),
             "https://example.com/help".into(),
             "http://localhost/".into(),
+            "http://localhost/app.exe".into(),
+            "http://[]/bad".into(),
+            "http://SCHEMAS.MICROSOFT.COM/SMI/2005".into(),
+            "HTTPS://schemas.microsoft.com.evil.example/drop".into(),
+            "fetch http://[2001:db8::1]:8080/a and [https://example.org/b]".into(),
         ];
-        assert_eq!(addresses(&texts), ["https://example.com/help"]);
+        assert_eq!(
+            addresses(&texts),
+            [
+                "HTTPS://schemas.microsoft.com.evil.example/drop",
+                "http://[2001:db8::1]:8080/a",
+                "https://example.com/help",
+                "https://example.org/b",
+            ]
+        );
+    }
+    #[test]
+    fn pwsh_and_variant_encoded_commands_block() {
+        for cmd in [
+            "pwsh -enc SQBFAFgA",
+            "pwsh.exe /ec SQBFAFgA",
+            "powershell -e:SQBFAFgA",
+            "powershell \u{2013}encodedcommand SQBFAFgA",
+        ] {
+            assert_eq!(
+                rules(command(cmd)),
+                [("encoded-command".into(), High)],
+                "{cmd}"
+            );
+        }
+        assert_eq!(
+            rules(command("pwsh.exe -File setup.ps1")),
+            [("child-powershell".into(), Medium)]
+        );
+    }
+    #[test]
+    fn high_findings_survive_padding_in_once() {
+        let mut found: Vec<Finding> = (0..600)
+            .map(|i| finding("installer-script", Medium, format!("note {i}")))
+            .collect();
+        found.push(finding(
+            "encoded-command",
+            High,
+            "Starts PowerShell with a hidden command",
+        ));
+        let kept = once(found);
+        assert_eq!(kept.len(), 200);
+        assert_eq!(kept[0].severity, High);
+        assert_eq!(kept[0].rule, "encoded-command");
     }
     #[test]
     fn a_borrowed_name_is_pointed_out() {

@@ -194,25 +194,45 @@ const MISUSED: [&str; 9] = [
 ];
 
 /// Keeps each finding once, with the first line and how many times it was seen.
+/// When full, higher-severity findings evict lower-severity ones so padding can't hide blocks.
 #[derive(Default)]
-struct Found(Vec<(Finding, usize)>);
+struct Found {
+    items: Vec<(Finding, usize)>,
+    dropped: usize,
+}
 impl Found {
     fn add(&mut self, rule: &str, severity: Severity, detail: impl Into<String>, line: u32) {
         let detail: String = detail.into().chars().take(300).collect();
         let same = |f: &Finding| f.rule == rule && f.detail == detail;
-        if let Some((_, times)) = self.0.iter_mut().find(|(f, _)| same(f)) {
+        if let Some((_, times)) = self.items.iter_mut().find(|(f, _)| same(f)) {
             *times += 1;
-        } else if self.0.len() < 500 {
-            self.0.push((
-                Finding {
-                    rule: rule.into(),
-                    severity,
-                    detail,
-                    line: Some(line),
-                },
-                1,
-            ));
+            return;
         }
+        let item = (
+            Finding {
+                rule: rule.into(),
+                severity,
+                detail,
+                line: Some(line),
+            },
+            1,
+        );
+        if self.items.len() < 500 {
+            self.items.push(item);
+            return;
+        }
+        let lowest = self
+            .items
+            .iter()
+            .enumerate()
+            .rev()
+            .min_by_key(|(_, (f, _))| f.severity);
+        if let Some((at, (existing, _))) = lowest {
+            if severity > existing.severity {
+                self.items[at] = item;
+            }
+        }
+        self.dropped = self.dropped.saturating_add(1);
     }
 }
 /// Whether `name` appears as a word of its own, or as a program such as `C:\x\name.exe`.
@@ -223,9 +243,13 @@ fn names(text: &str, name: &str) -> bool {
     })
 }
 fn encoded(text: &str) -> bool {
-    text.contains("powershell")
+    (names(text, "powershell") || names(text, "pwsh"))
         && text.split_whitespace().any(|w| {
-            ["-e", "-ec", "/e"].contains(&w) || w.starts_with("-en") || w.starts_with("/en")
+            let w = w.split_once(':').map_or(w, |(flag, _)| flag);
+            let Some(flag) = w.strip_prefix(['-', '/', '\u{2013}', '\u{2014}', '\u{2015}']) else {
+                return false;
+            };
+            matches!(flag, "e" | "ec") || (flag.len() >= 2 && "encodedcommand".starts_with(flag))
         })
 }
 
@@ -243,8 +267,9 @@ pub fn spoken(source: &str) -> String {
             });
         for text in line.quoted(true) {
             if program != Some(text.as_str()) {
-                let at = &mut out[line.number as usize - 1];
-                *at += &format!(" \"{text}\"");
+                if let Some(at) = out.get_mut((line.number as usize).saturating_sub(1)) {
+                    *at += &format!(" \"{text}\"");
+                }
             }
         }
     }
@@ -555,7 +580,7 @@ pub fn review(source: &str) -> Vec<Finding> {
 /// Worst first, so padding a macro with small findings can't push a serious one off the end.
 fn finish(found: Found) -> Vec<Finding> {
     let mut all: Vec<_> = found
-        .0
+        .items
         .into_iter()
         .map(|(mut f, times)| {
             if times > 1 {
@@ -565,8 +590,8 @@ fn finish(found: Found) -> Vec<Finding> {
         })
         .collect();
     all.sort_by_key(|f| std::cmp::Reverse(f.severity));
-    if all.len() > 150 {
-        let extra = all.len() - 150;
+    let extra = all.len().saturating_sub(150).saturating_add(found.dropped);
+    if extra > 0 {
         all.truncate(150);
         all.push(Finding {
             rule: "more-findings".into(),
@@ -682,16 +707,40 @@ mod tests {
     #[test]
     fn serious_findings_survive_padding() {
         let mut source = String::new();
-        for i in 0..400 {
+        for i in 0..600 {
             source.push_str(&format!(
                 "Declare Function f{i} Lib \"lib{i}\" () As Long\n"
             ));
         }
         source.push_str("Shell \"mshta x\"\n");
         let all = review(&source);
-        assert!(all.len() <= 151);
+        assert_eq!(all.len(), 151);
         assert_eq!(all[0].severity, Severity::High);
-        assert!(all.last().unwrap().detail.contains("more things to review"));
+        assert_eq!(all[0].rule, "system-tool-abuse");
+        // 600 Declare + 1 Shell (Medium) + 1 mshta (High) = 602 unique findings; 150 shown, 452 more.
+        assert_eq!(
+            all.last().unwrap().detail,
+            "There are 452 more things to review than fit in this list"
+        );
+    }
+    #[test]
+    fn pwsh_and_variant_encoded_flags_are_blocked() {
+        for source in [
+            "Shell \"pwsh -enc SQBFAFgA\"",
+            "Shell \"C:\\Program Files\\PowerShell\\7\\pwsh.exe /ec SQBFAFgA\"",
+            "Shell \"powershell -e:SQBFAFgA\"",
+            "Shell \"powershell \u{2013}enc SQBFAFgA\"",
+            "Shell \"powershell /EncodedCommand SQBFAFgA\"",
+        ] {
+            assert!(blocks(source), "{source}");
+        }
+        for safe in [
+            "Shell \"pwsh -File build.ps1\"",
+            "Shell \"powershell -ExecutionPolicy Bypass -File build.ps1\"",
+            "MsgBox \"powershell -end\"",
+        ] {
+            assert!(!blocks(safe), "{safe}");
+        }
     }
     #[test]
     fn only_words_in_quotation_marks_can_be_addresses() {

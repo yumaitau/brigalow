@@ -178,6 +178,9 @@ pub fn normalise(kind: Kind, value: &str) -> Option<String> {
         }
         Kind::Range => {
             let (address, prefix) = value.split_once('/')?;
+            if !prefix.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
             let address: IpAddr = address.parse().ok()?;
             let prefix: u8 = prefix.parse().ok()?;
             // Anything wider would match half the internet.
@@ -186,7 +189,7 @@ pub fn normalise(kind: Kind, value: &str) -> Option<String> {
             } else {
                 (32, 127)
             };
-            ((least..=most).contains(&prefix) && public(&address))
+            ((least..=most).contains(&prefix) && public_range(address, prefix))
                 .then(|| format!("{}/{prefix}", network(address, prefix)))
         }
         Kind::Url => url(value),
@@ -231,12 +234,85 @@ fn public(address: &IpAddr) -> bool {
                 || first == 100 && (64..128).contains(&second))
         }
         IpAddr::V6(a) => {
-            let first = a.segments()[0];
+            if let Some(v4) = a.to_ipv4_mapped() {
+                return public(&IpAddr::V4(v4));
+            }
+            let segments = a.segments();
+            let first = segments[0];
             !(a.is_loopback()
                 || a.is_unspecified()
                 || a.is_multicast()
+                || segments[..6] == [0; 6]
                 || first & 0xfe00 == 0xfc00
                 || first & 0xffc0 == 0xfe80)
+        }
+    }
+}
+/// A CIDR range is only accepted if none of it overlaps private, loopback or reserved space.
+fn public_range(address: IpAddr, prefix: u8) -> bool {
+    match address {
+        IpAddr::V4(a) => {
+            let mask = u32::MAX << (32 - u32::from(prefix));
+            let start = u32::from(a) & mask;
+            let end = start | !mask;
+            let reserved = [
+                (Ipv4Addr::new(0, 0, 0, 0), 8_u32),
+                (Ipv4Addr::new(10, 0, 0, 0), 8),
+                (Ipv4Addr::new(100, 64, 0, 0), 10),
+                (Ipv4Addr::new(127, 0, 0, 0), 8),
+                (Ipv4Addr::new(169, 254, 0, 0), 16),
+                (Ipv4Addr::new(172, 16, 0, 0), 12),
+                (Ipv4Addr::new(192, 168, 0, 0), 16),
+                (Ipv4Addr::new(224, 0, 0, 0), 3),
+            ];
+            reserved.into_iter().all(|(net, bits)| {
+                let rmask = u32::MAX << (32 - bits);
+                let rstart = u32::from(net) & rmask;
+                let rend = rstart | !rmask;
+                end < rstart || start > rend
+            })
+        }
+        IpAddr::V6(a) => {
+            let mask = u128::MAX << (128 - u32::from(prefix));
+            let start = u128::from(a) & mask;
+            let end = start | !mask;
+            if prefix >= 108 {
+                if let (Some(v4_start), Some(v4_end)) = (
+                    Ipv6Addr::from(start).to_ipv4_mapped(),
+                    Ipv6Addr::from(end).to_ipv4_mapped(),
+                ) {
+                    return public_range(IpAddr::V4(v4_start), prefix - 96)
+                        && public(&IpAddr::V4(v4_end));
+                }
+            }
+            let reserved: [(u128, u128); 5] = [
+                // ::/96 (unspecified, loopback, deprecated IPv4-compatible)
+                (0, u128::from(u32::MAX)),
+                // ::ffff:0:0/96 (IPv4-mapped; ranges wholly inside it are handled above)
+                (0xffff_0000_0000, 0xffff_ffff_ffff),
+                // fc00::/7 (unique local)
+                (
+                    u128::from(Ipv6Addr::new(0xfc00, 0, 0, 0, 0, 0, 0, 0)),
+                    u128::from(Ipv6Addr::new(
+                        0xfdff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff,
+                    )),
+                ),
+                // fe80::/10 (link-local)
+                (
+                    u128::from(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 0)),
+                    u128::from(Ipv6Addr::new(
+                        0xfebf, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff,
+                    )),
+                ),
+                // ff00::/8 (multicast)
+                (
+                    u128::from(Ipv6Addr::new(0xff00, 0, 0, 0, 0, 0, 0, 0)),
+                    u128::MAX,
+                ),
+            ];
+            reserved
+                .into_iter()
+                .all(|(rstart, rend)| end < rstart || start > rend)
         }
     }
 }
@@ -258,21 +334,54 @@ fn domain(value: &str) -> Option<String> {
     .then_some(value)
 }
 fn url(value: &str) -> Option<String> {
+    if value.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
     let (scheme, rest) = value.split_once("://")?;
     let scheme = scheme.to_ascii_lowercase();
     if !matches!(scheme.as_str(), "http" | "https" | "ftp") {
         return None;
     }
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let (host, path) = rest.split_at(end);
-    let host = host.rsplit('@').next()?.to_ascii_lowercase();
-    let host = match (scheme.as_str(), host.rsplit_once(':')) {
-        ("http", Some((name, "80"))) | ("https", Some((name, "443"))) => name.to_string(),
-        _ => host,
+    let (authority, path) = rest.split_at(end);
+    let authority = authority.rsplit('@').next()?.to_ascii_lowercase();
+    let (name, port) = if let Some(after_open) = authority.strip_prefix('[') {
+        let (ip, rest) = after_open.split_once(']')?;
+        let ip: Ipv6Addr = ip.parse().ok()?;
+        let port = match rest {
+            "" => None,
+            r => Some(r.strip_prefix(':')?),
+        };
+        (format!("[{ip}]"), port)
+    } else if let Some((name, port)) = authority.rsplit_once(':') {
+        (name.trim_end_matches('.').to_string(), Some(port))
+    } else {
+        (authority.trim_end_matches('.').to_string(), None)
+    };
+    if name.is_empty() {
+        return None;
+    }
+    let port = match port {
+        None => None,
+        Some(p)
+            if !p.is_empty()
+                && p.bytes().all(|b| b.is_ascii_digit())
+                && p.parse::<u16>().is_ok_and(|n| n > 0) =>
+        {
+            match (scheme.as_str(), p) {
+                ("http", "80") | ("https", "443") => None,
+                _ => Some(p),
+            }
+        }
+        Some(_) => return None,
+    };
+    let host = match port {
+        Some(p) => format!("{name}:{p}"),
+        None => name,
     };
     let path = path.split('#').next().unwrap_or_default();
     let path = if path == "/" { "" } else { path };
-    (!host.is_empty()).then(|| format!("{scheme}://{host}{path}"))
+    Some(format!("{scheme}://{host}{path}"))
 }
 /// The domains above this one that a feed might list: "c2.evil.example" gives "evil.example".
 pub fn parents(domain: &str) -> impl Iterator<Item = &str> {
@@ -335,10 +444,33 @@ fn joined(line: &str) -> String {
         }
     }
     out.push_str(rest);
-    out.replace("[.]", ".")
-        .replace("(.)", ".")
-        .replace("hxxp", "http")
-        .replace("hXXp", "http")
+    let out = out.replace("[.]", ".").replace("(.)", ".");
+    refang_scheme(&out)
+}
+/// Turns defanged `hxxp://` / `hxxps://` (in any case) back into `http://` / `https://`.
+fn refang_scheme(text: &str) -> String {
+    let lower = text.to_ascii_lowercase();
+    if !lower.contains("hxxp") {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    let bytes = lower.as_bytes();
+    let mut i = 0;
+    while i + 4 <= bytes.len() {
+        if &bytes[i..i + 4] == b"hxxp"
+            && (bytes[i + 4..].starts_with(b"://") || bytes[i + 4..].starts_with(b"s://"))
+        {
+            out.push_str(&text[last..i]);
+            out.push_str("http");
+            i += 4;
+            last = i;
+        } else {
+            i += 1;
+        }
+    }
+    out.push_str(&text[last..]);
+    out
 }
 /// Text hidden as Base64, read both ways PowerShell writes it.
 fn decoded(line: &str) -> Vec<String> {
@@ -346,7 +478,9 @@ fn decoded(line: &str) -> Vec<String> {
         .filter(|word| word.len() >= 16)
         .filter_map(|word| STANDARD.decode(word).ok())
         .filter_map(|bytes| {
-            let wide = bytes.len() >= 4 && bytes.iter().skip(1).step_by(2).all(|b| *b == 0);
+            let wide = bytes.len() >= 4
+                && bytes.len().is_multiple_of(2)
+                && bytes.iter().skip(1).step_by(2).all(|b| *b == 0);
             if wide {
                 let units: Vec<_> = bytes
                     .as_chunks::<2>()
@@ -571,6 +705,11 @@ mod tests {
             Kind::Url,
             "https://evil.example/x"
         ));
+        assert!(has(
+            "# HXXPS://evil[.]example/y",
+            Kind::Url,
+            "https://evil.example/y"
+        ));
         let plain = STANDARD.encode("iwr https://evil.example/a");
         assert!(has(
             &format!("$x = \"{plain}\""),
@@ -597,11 +736,71 @@ mod tests {
             "169.254.1.1",
             "0.0.0.0",
             "fe80::1",
+            "::ffff:127.0.0.1",
+            "::ffff:10.0.0.1",
+            "::ffff:192.168.1.5",
+            "::ffff:169.254.169.254",
+            "::10.0.0.1",
             "1.2.3",
             "$a.b = 1.5",
         ] {
             assert!(!found(text).iter().any(|(k, ..)| *k == Kind::Ip), "{text}");
         }
+        for private_range in [
+            "192.160.0.0/12",
+            "169.240.0.0/12",
+            "::ffff:10.0.0.0/104",
+            "::ffff:0:0/96",
+            "::ffff:198.51.100.0/97",
+            "fc00::/32",
+        ] {
+            assert_eq!(
+                normalise(Kind::Range, private_range),
+                None,
+                "{private_range}"
+            );
+        }
+        assert_eq!(
+            normalise(Kind::Ip, "::ffff:203.0.113.9"),
+            Some("::ffff:203.0.113.9".into())
+        );
+        assert_eq!(
+            normalise(Kind::Range, "::ffff:198.51.100.7/120"),
+            Some("::ffff:198.51.100.0/120".into())
+        );
+    }
+    #[test]
+    fn url_normalisation_rejects_malformed_and_strips_trailing_host_dot() {
+        for bad in [
+            "https://@:/",
+            "https://:/path",
+            "https://./path",
+            "https://evil.example/a b",
+            "https://evil.example:99999/a",
+            "https://evil.example:0/a",
+            "https://evil.example:+443/a",
+            "https://evil.example:abc/a",
+            "https://[not-an-ip]/a",
+        ] {
+            assert_eq!(normalise(Kind::Url, bad), None, "{bad}");
+        }
+        assert_eq!(
+            normalise(Kind::Url, "https://Evil.Example.:443/a"),
+            Some("https://evil.example/a".into())
+        );
+        assert_eq!(
+            normalise(Kind::Url, "https://[2001:db8::0001]:443/"),
+            Some("https://[2001:db8::1]".into())
+        );
+        assert_eq!(
+            normalise(Kind::Url, "http://[2001:db8::1]:8080/x"),
+            Some("http://[2001:db8::1]:8080/x".into())
+        );
+    }
+    #[test]
+    fn odd_length_base64_is_not_truncated_as_utf16() {
+        let odd = STANDARD.encode(b"a\0b\0c\0d\0e\0f\0g");
+        assert!(decoded(&odd).is_empty() || decoded(&odd)[0].ends_with('g'));
     }
     #[test]
     fn says_when_there_are_too_many() {
