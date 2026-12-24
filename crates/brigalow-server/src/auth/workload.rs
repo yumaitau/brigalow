@@ -196,4 +196,35 @@ mod tests {
             .is_err());
         }
     }
+
+    #[test]
+    fn identity_rejects_empty_workload_claim_keys_or_values() {
+        for claims in [
+            BTreeMap::new(),
+            BTreeMap::from([("".into(), "acme/app".into())]),
+            BTreeMap::from([("repository".into(), "".into())]),
+        ] {
+            assert!(Identity::new(
+                IdentityConfig {
+                    public_url: "https://brigalow.test".into(),
+                    ca_file: None,
+                    authorities: vec![Authority {
+                        org_id: Uuid::from_u128(1),
+                        name: "github".into(),
+                        issuer: "https://token.actions.githubusercontent.com".into(),
+                        jwks_url: "https://token.actions.githubusercontent.com/.well-known/jwks"
+                            .into(),
+                        human: None,
+                        workloads: vec![WorkloadRule {
+                            project: Uuid::from_u128(2),
+                            policy: Uuid::from_u128(3),
+                            claims,
+                        }],
+                    }],
+                },
+                Mode::Lab
+            )
+            .is_err());
+        }
+    }
 }

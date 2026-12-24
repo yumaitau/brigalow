@@ -441,6 +441,11 @@ pub async fn change(
             if types.iter().any(|t| !FILE_TYPES.contains(&t.as_str())) {
                 return Err(WebError(StatusCode::BAD_REQUEST));
             }
+            let types: Vec<String> = FILE_TYPES
+                .into_iter()
+                .filter(|t| types.iter().any(|chosen| chosen == t))
+                .map(String::from)
+                .collect();
             let submits = roles
                 .iter()
                 .chain(&user.group_roles)

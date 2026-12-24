@@ -380,15 +380,14 @@ pub unsafe extern "C" fn C_Login(
     _len: CK_ULONG,
 ) -> CK_RV {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if user != CKU_USER {
-            return CKR_USER_TYPE_INVALID;
-        }
         state(|s| {
-            if s.sessions.contains_key(&session) {
-                CKR_OK
-            } else {
-                CKR_SESSION_HANDLE_INVALID
+            if !s.sessions.contains_key(&session) {
+                return CKR_SESSION_HANDLE_INVALID;
             }
+            if user != CKU_USER {
+                return CKR_USER_TYPE_INVALID;
+            }
+            CKR_OK
         })
     }))
     .unwrap_or(CKR_GENERAL_ERROR)
@@ -595,23 +594,23 @@ pub unsafe extern "C" fn C_SignInit(
     key: CK_OBJECT_HANDLE,
 ) -> CK_RV {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if mechanism.is_null() {
-            return CKR_ARGUMENTS_BAD;
-        }
-        if key != 2 {
-            return CKR_KEY_HANDLE_INVALID;
-        }
-        if (*mechanism).ulParameterLen != 0 {
-            return CKR_MECHANISM_PARAM_INVALID;
-        }
-        let operation = match (*mechanism).mechanism {
-            CKM_RSA_PKCS => Operation::DigestInfo,
-            CKM_SHA256_RSA_PKCS => Operation::Hash(Sha256::new()),
-            _ => return CKR_MECHANISM_INVALID,
-        };
         state(|s| {
+            if mechanism.is_null() {
+                return CKR_ARGUMENTS_BAD;
+            }
             let Some(session) = s.sessions.get_mut(&session) else {
                 return CKR_SESSION_HANDLE_INVALID;
+            };
+            if key != 2 {
+                return CKR_KEY_HANDLE_INVALID;
+            }
+            if (*mechanism).ulParameterLen != 0 {
+                return CKR_MECHANISM_PARAM_INVALID;
+            }
+            let operation = match (*mechanism).mechanism {
+                CKM_RSA_PKCS => Operation::DigestInfo,
+                CKM_SHA256_RSA_PKCS => Operation::Hash(Sha256::new()),
+                _ => return CKR_MECHANISM_INVALID,
             };
             if session.sign.is_some() {
                 return CKR_OPERATION_ACTIVE;
@@ -641,40 +640,44 @@ fn digest(operation: Operation, bytes: &[u8]) -> Result<[u8; 32], CK_RV> {
         }
     }
 }
-unsafe fn sign(
+unsafe fn sign_in_state(
+    s: &mut State,
     session: CK_SESSION_HANDLE,
     data: &[u8],
     out: *mut CK_BYTE,
     len: *mut CK_ULONG,
+    require_hash: bool,
 ) -> CK_RV {
     if len.is_null() {
         return CKR_ARGUMENTS_BAD;
     }
-    state(|s| {
-        let Some(session) = s.sessions.get_mut(&session) else {
-            return CKR_SESSION_HANDLE_INVALID;
-        };
-        let Some(operation) = session.sign.as_ref() else {
-            return CKR_OPERATION_NOT_INITIALIZED;
-        };
-        if out.is_null() {
-            *len = 384;
-            return CKR_OK;
-        }
-        if *len < 384 {
-            *len = 384;
-            return CKR_BUFFER_TOO_SMALL;
-        }
-        let digest = digest(operation.clone(), data);
+    let Some(session) = s.sessions.get_mut(&session) else {
+        return CKR_SESSION_HANDLE_INVALID;
+    };
+    let Some(operation) = session.sign.as_ref() else {
+        return CKR_OPERATION_NOT_INITIALIZED;
+    };
+    if require_hash && matches!(operation, Operation::DigestInfo) {
         session.sign = None;
-        match digest {
-            Err(e) => e,
-            Ok(d) => match s.remote.sign(d) {
-                Ok(signature) => output(out, len, &signature),
-                Err(()) => CKR_FUNCTION_FAILED,
-            },
-        }
-    })
+        return CKR_FUNCTION_NOT_SUPPORTED;
+    }
+    if out.is_null() {
+        *len = 384;
+        return CKR_OK;
+    }
+    if *len < 384 {
+        *len = 384;
+        return CKR_BUFFER_TOO_SMALL;
+    }
+    let digest = digest(operation.clone(), data);
+    session.sign = None;
+    match digest {
+        Err(e) => e,
+        Ok(d) => match s.remote.sign(d) {
+            Ok(signature) => output(out, len, &signature),
+            Err(()) => CKR_FUNCTION_FAILED,
+        },
+    }
 }
 #[no_mangle]
 pub unsafe extern "C" fn C_Sign(
@@ -689,7 +692,7 @@ pub unsafe extern "C" fn C_Sign(
             Ok(v) => v,
             Err(e) => return e,
         };
-        sign(session, bytes, out, len)
+        state(|s| sign_in_state(s, session, bytes, out, len, false))
     }))
     .unwrap_or(CKR_GENERAL_ERROR)
 }
@@ -730,23 +733,7 @@ pub unsafe extern "C" fn C_SignFinal(
     len: *mut CK_ULONG,
 ) -> CK_RV {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let supported = state(|s| {
-            let Some(session) = s.sessions.get_mut(&session) else {
-                return CKR_SESSION_HANDLE_INVALID;
-            };
-            match &session.sign {
-                Some(Operation::Hash(_)) => CKR_OK,
-                Some(Operation::DigestInfo) => {
-                    session.sign = None;
-                    CKR_FUNCTION_NOT_SUPPORTED
-                }
-                None => CKR_OPERATION_NOT_INITIALIZED,
-            }
-        });
-        if supported != CKR_OK {
-            return supported;
-        }
-        sign(session, &[], out, len)
+        state(|s| sign_in_state(s, session, &[], out, len, true))
     }))
     .unwrap_or(CKR_GENERAL_ERROR)
 }
@@ -1367,6 +1354,21 @@ mod tests {
             assert_eq!(
                 C_Initialize((&mut args as *mut CK_C_INITIALIZE_ARGS).cast()),
                 CKR_ARGUMENTS_BAD
+            );
+            let mut mech = CK_MECHANISM {
+                mechanism: CKM_RSA_PKCS,
+                pParameter: std::ptr::null_mut(),
+                ulParameterLen: 0,
+            };
+            assert_eq!(C_SignInit(1, &mut mech, 99), CKR_CRYPTOKI_NOT_INITIALIZED);
+            assert_eq!(
+                C_Login(1, CKU_SO, std::ptr::null_mut(), 0),
+                CKR_CRYPTOKI_NOT_INITIALIZED
+            );
+            let mut sig_len: CK_ULONG = 0;
+            assert_eq!(
+                C_SignFinal(1, std::ptr::null_mut(), &mut sig_len),
+                CKR_CRYPTOKI_NOT_INITIALIZED
             );
         }
     }

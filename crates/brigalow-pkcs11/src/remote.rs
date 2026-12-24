@@ -3,14 +3,28 @@ use brigalow_core::{
     keys::{Algorithm, KeyRecord},
     policy::{Format, Policy, RequestState, SignRequest, Submission},
 };
+use rsa::pkcs8::DecodePublicKey;
 use serde::{de::DeserializeOwned, Deserialize};
 use std::{
     io::Read,
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 use uuid::Uuid;
 use zeroize::Zeroizing;
+
+fn read_bounded(path: &Path, max: u64) -> Result<Vec<u8>, ()> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .map_err(|_| ())?
+        .take(max + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| ())?;
+    if bytes.len() as u64 > max {
+        return Err(());
+    }
+    Ok(bytes)
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Config {
@@ -42,11 +56,10 @@ fn decode<T: DeserializeOwned>(response: reqwest::blocking::Response) -> Result<
 }
 impl Remote {
     pub fn load() -> Result<Self, ()> {
-        let config: Config = toml::from_str(
-            &std::fs::read_to_string(std::env::var("BRIGALOW_PKCS11_CONFIG").map_err(|_| ())?)
-                .map_err(|_| ())?,
-        )
-        .map_err(|_| ())?;
+        let config_path = std::env::var("BRIGALOW_PKCS11_CONFIG").map_err(|_| ())?;
+        let config_text =
+            String::from_utf8(read_bounded(Path::new(&config_path), 262_144)?).map_err(|_| ())?;
+        let config: Config = toml::from_str(&config_text).map_err(|_| ())?;
         let url = reqwest::Url::parse(&config.server).map_err(|_| ())?;
         if url.scheme() != "https"
             || url.host_str().is_none()
@@ -73,8 +86,7 @@ impl Remote {
             .timeout(Duration::from_secs(60));
         if let Some(path) = &config.ca_file {
             builder = builder.add_root_certificate(
-                reqwest::Certificate::from_pem(&std::fs::read(path).map_err(|_| ())?)
-                    .map_err(|_| ())?,
+                reqwest::Certificate::from_pem(&read_bounded(path, 262_144)?).map_err(|_| ())?,
             );
         }
         let client = builder.build().map_err(|_| ())?;
@@ -172,6 +184,10 @@ impl Remote {
         if signature.len() != 384 {
             return Err(());
         }
+        rsa::PublicKey::from_public_key_der(&self.key.public_key)
+            .map_err(|_| ())?
+            .pkcs1v15_verify_prehash::<rsa::sha2::Sha256>(&digest, &signature)
+            .map_err(|_| ())?;
         Ok(signature)
     }
 }

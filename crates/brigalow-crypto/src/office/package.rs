@@ -261,6 +261,7 @@ impl<'a> Package<'a> {
             };
             let xml = out.xml(&list)?;
             let links = &mut out.links;
+            let mut ids = std::collections::BTreeSet::new();
             elements(&xml, LINKS_NS, "Relationships", |name, values| {
                 let get = |key: &str| values.get(key).cloned().ok_or(DAMAGED);
                 if name != "Relationship" {
@@ -269,9 +270,13 @@ impl<'a> Package<'a> {
                 if links.len() == MAX_LINKS {
                     return Err(OfficeError::TooBig);
                 }
+                let id = get("Id")?;
+                if id.is_empty() || !ids.insert(id.clone()) {
+                    return Err(DAMAGED);
+                }
                 links.push(Link {
                     from: from.clone(),
-                    id: get("Id")?,
+                    id,
                     kind: get("Type")?,
                     target: get("Target")?,
                     external: match values.get("TargetMode").map(String::as_str) {

@@ -154,7 +154,7 @@ impl Endpoint {
         let mut bytes = vec![];
         while let Some(chunk) = stream.next().await {
             let chunk = chunk.map_err(|_| "transport_or_timeout")?;
-            if bytes.len() + chunk.len() > 8192 {
+            if bytes.len().saturating_add(chunk.len()) > 8192 {
                 return Err("size");
             }
             bytes.extend_from_slice(&chunk);

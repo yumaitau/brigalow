@@ -168,7 +168,8 @@ impl Identity {
                 }
             }
             for r in &a.workloads {
-                if r.claims.is_empty() {
+                if r.claims.is_empty() || r.claims.iter().any(|(k, v)| k.is_empty() || v.is_empty())
+                {
                     return Err(AuthError);
                 }
             }
@@ -209,7 +210,7 @@ impl Identity {
         let mut body = Vec::new();
         while let Some(chunk) = stream.next().await {
             let chunk = chunk.map_err(|_| AuthError)?;
-            if body.len() + chunk.len() > 1_048_576 {
+            if body.len().saturating_add(chunk.len()) > 1_048_576 {
                 return Err(AuthError);
             }
             body.extend_from_slice(&chunk);

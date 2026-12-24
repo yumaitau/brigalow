@@ -563,13 +563,16 @@ pub async fn create_project(
     if !p.allows(Action::ManageProject) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
-    if input.name.is_empty() || input.name.chars().count() > 200 {
+    if input.name.trim().is_empty()
+        || input.name.chars().count() > 200
+        || input.name.chars().any(char::is_control)
+    {
         return Err(WebError(StatusCode::BAD_REQUEST));
     }
     let id = state
         .store
         .tenant(org)
-        .create_project_once(&p.actor, &input.name, input.request_id)
+        .create_project_once(&p.actor, input.name.trim(), input.request_id)
         .await?;
     Ok((StatusCode::CREATED, Json(serde_json::json!({"id":id}))))
 }
@@ -1051,13 +1054,20 @@ pub async fn project_form(
     if !credential.principal.allows(Action::ManageProject) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
-    if input.name.is_empty() || input.name.chars().count() > 200 {
+    if input.name.trim().is_empty()
+        || input.name.chars().count() > 200
+        || input.name.chars().any(char::is_control)
+    {
         return Err(WebError(StatusCode::BAD_REQUEST));
     }
     let id = state
         .store
         .tenant(org)
-        .create_project_once(&credential.principal.actor, &input.name, input.request_id)
+        .create_project_once(
+            &credential.principal.actor,
+            input.name.trim(),
+            input.request_id,
+        )
         .await?;
     Ok(Redirect::to(&format!("/orgs/{org}/projects/{id}")).into_response())
 }

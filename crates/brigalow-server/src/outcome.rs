@@ -615,7 +615,11 @@ pub(crate) fn steps(listed: &Listed, people: &People) -> [Step; 4] {
     let review = |mark, note: &str, at| step("Reviewed", mark, note, at);
     let review = match state {
         "awaiting_approval" => review(Mark::Now, "Waiting for a decision", None),
-        "rejected" => review(Mark::Stopped, "Rejected", last.or(closed)),
+        "rejected" => review(
+            Mark::Stopped,
+            "Rejected",
+            progress.and_then(denial).map(|d| d.at).or(last).or(closed),
+        ),
         "expired" => review(Mark::Stopped, "Nobody decided in time", closed),
         _ if asked => {
             let names: Vec<_> = progress
@@ -623,7 +627,14 @@ pub(crate) fn steps(listed: &Listed, people: &People) -> [Step; 4] {
                 .flat_map(|r| approvals(r))
                 .map(|d| people.short(&d.actor))
                 .collect();
-            review(Mark::Done, &format!("Approved by {}", all_of(names)), last)
+            let approved = progress
+                .and_then(|r| r.approval.as_ref())
+                .is_some_and(|a| a.status(i64::MIN) == brigalow_core::approvals::Status::Approved);
+            if approved && !names.is_empty() {
+                review(Mark::Done, &format!("Approved by {}", all_of(names)), last)
+            } else {
+                review(Mark::Stopped, "Not completed", closed.or(last))
+            }
         }
         "scanning" if kind == Kind::Macros => {
             review(Mark::Later, "A person reads every macro", None)
@@ -643,7 +654,7 @@ pub(crate) fn steps(listed: &Listed, people: &People) -> [Step; 4] {
         }
         "signed" => signed(Mark::Done, "Ready to download", closed),
         "signing" | "gating" => signed(Mark::Now, "Creating the signature", None),
-        "failed" if checks.mark == Mark::Done => signed(
+        "failed" if checks.mark == Mark::Done && review.mark != Mark::Stopped => signed(
             Mark::Stopped,
             "Couldn\u{2019}t finish",
             closed.or(listed.checked_at),
@@ -707,5 +718,66 @@ mod tests {
         ] {
             assert_ne!(fault(code).0, vague, "{code}");
         }
+    }
+    #[test]
+    fn failed_request_before_approval_does_not_claim_approved() {
+        use brigalow_core::{
+            approvals::Rule,
+            intake::Intake,
+            rbac::{Principal, Role},
+        };
+        use uuid::Uuid;
+        let principal = Principal {
+            org_id: Uuid::from_u128(1),
+            credential_owner: None,
+            actor: "alice".into(),
+            roles: vec![Role::Submitter],
+            scope: None,
+            human: true,
+            claims: Default::default(),
+        };
+        let approval = Approval::new(
+            Rule {
+                approvers: vec!["bob".into()],
+                required: 1,
+                ttl_seconds: 3600,
+            },
+            "alice".into(),
+            100,
+        )
+        .unwrap();
+        let listed = Listed {
+            intake: Intake {
+                id: Uuid::from_u128(2),
+                project: Uuid::from_u128(3),
+                name: "Deploy.ps1".into(),
+                sha256: "0".repeat(64),
+                size: 10,
+                principal,
+                state: State::Submitted,
+                report: None,
+                verdict: None,
+                failure: None,
+                reference: None,
+                origin: None,
+                compared: None,
+            },
+            created_at: 100,
+            checked_at: Some(110),
+            deleted_at: None,
+            request: Some(Progress {
+                state: "rejected".into(),
+                failure: Some("policy_changed".into()),
+                approval: Some(approval),
+                decisions: vec![],
+                closed_at: Some(120),
+            }),
+        };
+        let people = People::sample("alice", &[("bob", "Bob", "bob@x")]);
+        let timeline = steps(&listed, &people);
+        assert_eq!(timeline[2].label, "Reviewed");
+        assert!(timeline[2].mark == Mark::Stopped);
+        assert_eq!(timeline[2].note, "Not completed");
+        assert!(timeline[3].mark == Mark::Later);
     }
 }
