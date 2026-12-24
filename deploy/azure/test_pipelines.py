@@ -27,6 +27,7 @@ class Pipelines(unittest.TestCase):
         for claim in GITHUB["trust"][0]:
             self.refused(claim, lambda s: s[0]["trust"][0].pop(claim) and None)
         for claim, value in (("repository_id", "scripts"), ("ref", "main"), ("ref", "refs/pull/7/merge"), ("ref", "refs/heads/*"),
+                             ("ref", "refs/heads/main\nextra"), ("repository", "onlyname"),
                              ("repository", "someone/else"), ("workflow_ref", "acme/scripts/.github/workflows/sign.yml"), ("repository_id", 42)):
             self.refused("github: ", lambda s: s[0]["trust"][0].update({claim: value}))
         # An enterprise's own address on GitHub is held to the same rules.

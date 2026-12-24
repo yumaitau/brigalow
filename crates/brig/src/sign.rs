@@ -16,7 +16,7 @@ async fn bounded(response: reqwest::Response) -> Result<Vec<u8>, &'static str> {
     let mut stream = response.bytes_stream();
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|_| "cannot read server response")?;
-        if bytes.len() + chunk.len() > 1048576 {
+        if bytes.len().saturating_add(chunk.len()) > 1_048_576 {
             return Err("server response too large");
         }
         bytes.extend_from_slice(&chunk);
@@ -69,7 +69,21 @@ fn check_sidecars(
     Ok(())
 }
 
+fn check_terminal_state(state: RequestState) -> Result<(), &'static str> {
+    match state {
+        RequestState::Signed => Ok(()),
+        RequestState::Rejected => Err("signing request was rejected"),
+        RequestState::Expired => Err("signing request expired before approval"),
+        RequestState::Failed => Err("signing request failed"),
+        _ => Err("signature response does not match request"),
+    }
+}
+
 pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
+    if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
+        println!("usage: brig sign --server <https://origin> --org <uuid> --project <uuid> --policy <id|name> --output <file> [--format raw|cms] [--ca-file <pem>] <artifact>");
+        return Ok(());
+    }
     let mut options = BTreeMap::new();
     let mut file = None;
     let mut i = 0;
@@ -252,8 +266,8 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
         )
         .map_err(|_| "invalid request status")?;
     }
-    if result.state != RequestState::Signed
-        || result.submission.request_id != submission.request_id
+    check_terminal_state(result.state)?;
+    if result.submission.request_id != submission.request_id
         || result.submission.digest != submission.digest
         || result.submission.policy != policy.id
         || result.submission.format != submission.format
@@ -328,5 +342,22 @@ mod tests {
         assert!(check_sidecars(Timestamp::Optional, None, false, true).is_err());
         assert!(check_sidecars(Timestamp::Optional, None, false, false).is_ok());
         assert!(check_sidecars(Timestamp::Required, Some(&[1]), true, true).is_ok());
+    }
+
+    #[test]
+    fn terminal_states_report_actionable_errors() {
+        assert!(check_terminal_state(RequestState::Signed).is_ok());
+        assert_eq!(
+            check_terminal_state(RequestState::Rejected),
+            Err("signing request was rejected")
+        );
+        assert_eq!(
+            check_terminal_state(RequestState::Expired),
+            Err("signing request expired before approval")
+        );
+        assert_eq!(
+            check_terminal_state(RequestState::Failed),
+            Err("signing request failed")
+        );
     }
 }

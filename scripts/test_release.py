@@ -21,6 +21,13 @@ with tempfile.TemporaryDirectory(prefix="brigalow-release-test-") as directory:
     openssl("dgst","-sha256","-sign",str(d/"key"),"-out",str(d/"dist/manifest.sig"),str(d/"dist/manifest.json"))
     verify=["python3","scripts/verify_release.py",str(d/"dist"),"--public-key",str(d/"public")]
     subprocess.run(verify,check=True)
+    # Symlinked payload files are refused even if the target matches the digest.
+    copy=d/"outside.tar.gz"
+    copy.write_bytes((d/"dist/brigalow-linux.tar.gz").read_bytes())
+    (d/"dist/brigalow-linux.tar.gz").unlink()
+    (d/"dist/brigalow-linux.tar.gz").symlink_to(copy)
+    assert subprocess.run(verify,capture_output=True).returncode!=0
+    (d/"dist/brigalow-linux.tar.gz").unlink()
     (d/"dist/brigalow-linux.tar.gz").write_bytes(b"tampered payload")
     assert subprocess.run(verify,capture_output=True).returncode!=0
     assert subprocess.run(["python3","-O",*verify[1:]],capture_output=True).returncode!=0

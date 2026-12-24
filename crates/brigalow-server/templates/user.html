@@ -3,7 +3,7 @@
 {% block content %}
 <p class="crumb"><a href="/orgs/{{ shell.org }}/users">Users</a></p>
 <header class="page-header"><div class="page-heading"><h1>{{ row.name }}</h1><p class="state"><span class="badge" data-tone="{{ row.tone }}">{{ row.status }}</span></p><p>{% if !row.login.is_empty() %}{{ row.login }}. {% endif %}Last signed in {{ row.seen }}.{% if let Some((by, at)) = changed %} Access last changed by {{ by }}, {{ at }}.{% endif %}</p></div>
-<a data-slot="button" href="/orgs/{{ shell.org }}/audit?q={{ row.login|urlencode }}">See their activity</a></header>
+<a data-slot="button" href="/orgs/{{ shell.org }}/audit?q={% if !row.login.is_empty() %}{{ row.login|urlencode }}{% else %}{{ row.name|urlencode }}{% endif %}">See their activity</a></header>
 {% if let Some((heading, detail)) = done %}<section class="panel" data-tone="ok"><div class="panel-header" role="status"><h2>{{ heading }}</h2><p>{{ detail }}</p></div></section>{% endif %}
 {% if is_self %}<section class="panel" data-tone="warn"><div class="panel-header"><h2>This is you</h2><p>You can’t change your own access, so nobody can give themselves more power. Ask another administrator.</p></div></section>{% endif %}
 {% if !from_groups.is_empty() %}<section class="panel" aria-labelledby="groups-heading">
