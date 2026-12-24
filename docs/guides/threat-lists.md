@@ -1,22 +1,24 @@
 # Check scripts against threat lists
 
-Brigalow can compare every script with threat feeds: lists of harmful files, and of the domains, addresses and links attackers use. It works with any feed that supports TAXII 2.1, the standard way to share them.
+Brigalow can compare every upload with threat feeds: lists of harmful files, and of the domains, addresses and links attackers use. It works with any feed that supports TAXII 2.1, the standard way to share them.
 
 ## What it does
 
 | It looks for | If it's listed |
 | --- | --- |
 | The file, by its SHA-256, SHA-1 or MD5 fingerprint | Blocked |
-| A domain, IP address or link in the script, or an address it tried to reach in the sandbox | Blocked, or sent to a reviewer if you choose that |
+| A domain, IP address or link in the file, or an address a script tried to reach in the sandbox | Blocked, or sent to a reviewer if you choose that |
 | A name under a listed domain, such as `cdn.bad.example` when `bad.example` is listed | Sent to a reviewer |
 
-It sees through simple hiding: an address split into pieces, written as `bad[.]example`, or encoded in Base64. The finding names the feed, the address and the line.
+It sees through simple hiding: an address split into pieces, written as `bad[.]example`, or encoded in Base64. The finding names the feed, the address and where it is.
 
-**It keeps checking after signing.** When a feed adds something that a signed script mentions, Brigalow stops anyone downloading that script, shows it at the top of the **Threat lists** page, adds `threat.found_later` to the audit log, and emails administrators. Copies already on computers still run, so your security team has to deal with those.
+**What it reads depends on the file.** In a script, it reads everything. In an Office file, it reads the macros. In a program or installer, it reads only full web addresses, such as `https://bad.example/file`, so it misses a domain or IP address on its own. It doesn't look inside the files an installer carries.
 
-## What a script's page says
+**It keeps checking after signing.** When a feed adds a file you've signed, or an address that one mentions, Brigalow stops anyone downloading it, shows it at the top of the **Threat lists** page, adds `threat.found_later` to the audit log, and emails administrators. Copies already on computers still run, so your security team has to deal with those.
 
-Once a script has been checked, its page says one of three things:
+## What a file's page says
+
+Once a file has been checked, its page says one of three things:
 
 | It says | When |
 | --- | --- |
@@ -24,11 +26,11 @@ Once a script has been checked, its page says one of three things:
 | **Indicators of compromise found** | Something matched. The page says what, and on which list |
 | **No malware found, but addresses weren't compared** | The malware scan was clean, but no list of files and addresses was available |
 
-Underneath, it lists the addresses the script mentions with their line numbers, what it tried to reach in the sandbox, and each list with its size and last update. The same details are in the API's answer, under `compared`.
+Underneath, it lists the addresses the file mentions and where they are, what a script tried to reach in the sandbox, and each list with its size and last update. The same details are in the API's answer, under `compared`.
 
 ## Explain findings with MITRE ATT&CK
 
-[MITRE ATT&CK](https://attack.mitre.org/) is a public list of the techniques attackers use. It has no files or addresses, so it can't show whether a script is harmful. Brigalow uses it to explain findings instead: a reviewer sees "T1059.001 PowerShell" under a finding, with a link to read more, and your SIEM gets the numbers in `Details.techniques`. It never changes a result.
+[MITRE ATT&CK](https://attack.mitre.org/) is a public list of the techniques attackers use. It has no files or addresses, so it can't show whether a file is harmful. Brigalow uses it to explain findings instead: a reviewer sees "T1059.001 PowerShell" under a finding, with a link to read more, and your SIEM gets the numbers in `Details.techniques`. It never changes a result.
 
 It's free and needs no account. Follow the steps below with this entry:
 
@@ -101,7 +103,7 @@ The Azure tool accepts the same names in the JSON file, with `password` instead 
 
 ## If a feed is wrong
 
-Feeds sometimes list something everyone uses. Nobody can override a block, so add the domain or address to `ignore` and run the app command. That covers names under it too. Then upload the script again. A signed script that was stopped can be downloaded again.
+Feeds sometimes list something everyone uses. Nobody can override a block, so add the domain or address to `ignore` and run the app command. That covers names under it too. Then upload the file again. A signed file that was stopped can be downloaded again.
 
 If a feed is often wrong, set `on_match` to `review`, or raise `min_confidence`.
 
@@ -110,8 +112,9 @@ If a feed is often wrong, set `on_match` to `review`, or raise `min_confidence`.
 - It uses entries that name one thing. An entry such as "this address **and** that port" needs both to be true, so Brigalow counts it under **Entries not used** instead of guessing.
 - It ignores private addresses, and ranges so wide they'd match much of the internet.
 - A determined attacker can hide an address better than this can find it. The other checks still apply.
-- If a feed can't be updated, Brigalow keeps using its last copy, and each script's page says so. If a feed has never loaded, scripts are still signed, and their pages say the list wasn't used.
-- It sends nothing about your scripts to the feed's owner. It downloads the list and compares it here.
+- If a feed can't be updated, Brigalow keeps using its last copy, and each file's page says so. If a feed has never loaded, files can still be signed, and their pages say the list wasn't used.
+- It knows a file by the original someone uploaded. A feed that lists the signed copy's fingerprint won't match.
+- It sends nothing about your files to the feed's owner. It downloads the list and compares it here.
 - Client certificates aren't supported, only passwords and tokens.
 
 We tested this against a stand-in TAXII server, including wrong passwords, outages, redirects, several pages and withdrawn entries. ATT&CK is connected to MITRE's real server. We haven't connected a real feed of files and addresses yet.

@@ -1,10 +1,12 @@
 # Operations and hardening
 
-Brigalow is self-hosted. These are operator procedures and a tested single-instance deployment reference, not a production deployment or a security/compliance certification. Run the complete acceptance suite and commission an independent review of your exact configuration/revision before production use.
+Brigalow is self-hosted. This page is for the people who run it: limits, checkpoints, recovery, upgrades and incidents. It isn't a security or compliance certification. Before you use Brigalow for real work, run the complete acceptance suite and arrange an independent review of your exact configuration and version.
+
+If you run it on Azure, use the [Azure guide](guides/azure-setup.md) and the [Standard Operating Procedures](documents/README.md) for the day-to-day work. For connections to other systems, see [SIEM](guides/siem.md), [email](guides/email.md) and [threat lists](guides/threat-lists.md).
 
 ## Request budgets and ingress
 
-The server accepts at most 64 KiB request bodies. Configure a trusted TLS reverse proxy with connection/header/time limits and network controls; unauthenticated login/token verification and health traffic need ingress limits independently of authenticated budgets.
+The server accepts at most 64 KiB request bodies, except for files sent to the script portal: up to 100 MB for each upload in the browser, and 50 MB for each file through the API. Your proxy has to allow those, as [the reference one](../deploy/production/nginx.conf) does. Configure a trusted TLS reverse proxy with connection/header/time limits and network controls; unauthenticated login/token verification and health traffic need ingress limits independently of authenticated budgets.
 
 Operator TOML may include:
 
@@ -37,7 +39,7 @@ Retain the latest checkpoint outside the database and pin the audit public key t
 
 ## Backup and recovery
 
-Back up Postgres with an operator-controlled, encrypted and access-restricted backup system. Include all schemas/migration history, organisations, policy/approval/window records, credential hashes, audit entries/checkpoints and optional CA issuance/revocation/CRL ledger. Back up non-secret configuration and public certificate/key-reference files separately. Protect DB passwords, HSM PINs, OIDC/session configuration and webhook secrets using your secret manager; never place them in repository fixtures or logs.
+Back up Postgres with an operator-controlled, encrypted and access-restricted backup system. Include all schemas/migration history, organisations, policy/approval/window records, credential hashes, audit entries/checkpoints, uploaded files and what was read in them, people's access, and the optional CA issuance/revocation/CRL ledger. Back up non-secret configuration and public certificate/key-reference files separately. Protect DB passwords, HSM PINs, OIDC/session configuration and webhook secrets using your secret manager; never place them in repository fixtures or logs.
 
 The HSM's keys remain in the HSM. Use only its supported operator backup/HA procedures; Brigalow provides no private-key export. Preserve stable token/backend IDs and key UUIDs. A DB-only backup cannot recover missing HSM keys. Lab software keys are intentionally ephemeral and are not a production recovery mechanism.
 
@@ -53,17 +55,17 @@ Recovery sequence:
 
 ## Single-instance deployment and readiness
 
-Use the [production reference](../deploy/production/README.md) for the container image, TLS Compose configuration, Helm chart, separate migration command and organisation bootstrap. Production startup requires PKCS#11, configured identity and the exact applied migration set/checksums. The runtime cannot apply migrations or rewrite their history. `brigalow-admin` is a separate owner-only process; its credentials must never reach the server.
+Use the [production reference](../deploy/production/README.md) for the container image, TLS Compose configuration, Helm chart, separate migration command and organisation bootstrap. Production startup requires a PKCS#11 or Azure Key Vault backend, configured identity and the exact applied migration set/checksums. The runtime cannot apply migrations or rewrite their history. `brigalow-admin` is a separate owner-only process; its credentials must never reach the server.
 
 Only one server replica is supported. Pending OIDC state is process-local, so restart invalidates unfinished logins; authenticated sessions and signing intents remain in Postgres. Helm rejects additional replicas. A shared database alone does not provide login coordination or qualify vendor HSM failover. There is no exactly-once hardware-signature guarantee across crashes.
 
-`/livez` checks process liveness; `/healthz` also checks Postgres and the logged-in HSM session in production. An unavailable/busy HSM makes readiness fail without signing. Vendor transport timeouts remain operator-owned because native calls cannot be forcibly cancelled safely.
+`/livez` checks process liveness; `/healthz` also checks Postgres and, in production, the logged-in HSM session or the key in Azure Key Vault. It asks Key Vault at most once a minute. An unavailable/busy HSM makes readiness fail without signing. Vendor transport timeouts remain operator-owned because native calls cannot be forcibly cancelled safely.
 
-The chart requires a digest-pinned provider image, runtime-only Secret and explicit egress rules. It supplies a default-deny NetworkPolicy, private ClusterIP service and restricted container. Projected secrets are copied into memory-backed regular 0600 files; changes require rollout. A real cluster must enforce the policy through its CNI and supply trusted TLS ingress. Local rendering and disposable Compose tests do not establish cluster or vendor-device readiness. No production service has been deployed.
+The chart requires a digest-pinned provider image, runtime-only Secret and explicit egress rules. It supplies a default-deny NetworkPolicy, private ClusterIP service and restricted container. Projected secrets are copied into memory-backed regular 0600 files; changes require rollout. A real cluster must enforce the policy through its CNI and supply trusted TLS ingress. Local rendering and disposable Compose tests do not establish cluster or vendor-device readiness. We've run Brigalow on Azure, but not on a real cluster or with a vendor's PKCS#11 HSM.
 
 ## Parser fuzzing
 
-Application code builds on stable Rust. Fuzz instrumentation alone uses nightly and pinned `cargo-fuzz 0.13.2`. Run `python3 scripts/fuzz.py` after installing those tools. Targets cover request/policy JSON, X.509/CMS/CSR wrappers and audit/checkpoint parsing. Public certificate seeds are generated at run time; private generation material is temporary and discarded. Inputs are capped at 64 KiB with time/memory limits. CI gives each target 15 seconds; extend locally with `BRIGALOW_FUZZ_SECONDS` (maximum 300). Bounded fuzzing is regression evidence, not proof of parser safety. Reproduce/minimise crashes before committing a regression fixture, and ensure it contains no secrets.
+Application code builds on stable Rust. Fuzz instrumentation alone uses nightly and pinned `cargo-fuzz 0.13.2`. Run `python3 scripts/fuzz.py` after installing those tools. The five targets cover request/policy JSON, X.509/CMS/CSR wrappers, audit/checkpoint parsing, Office files, and programs and installers. The last two damage good sample files, because Brigalow's server reads those itself. Public certificate seeds are generated at run time; private generation material is temporary and discarded. Inputs are capped at 64 KiB with time/memory limits. CI gives each target 15 seconds; extend locally with `BRIGALOW_FUZZ_SECONDS` (maximum 300). Bounded fuzzing is regression evidence, not proof of parser safety. Reproduce/minimise crashes before committing a regression fixture, and ensure it contains no secrets.
 
 ## Lab-signed release artifacts
 
@@ -73,9 +75,17 @@ The generated key is ephemeral and the manifest explicitly says `lab`. Its inclu
 
 `python3 scripts/test_release.py` tests archive/SBOM packaging and payload tamper rejection with generated fixture binaries. The full Compose tool test separately verifies signing through the real local control plane and rejects a modified manifest. `scripts/verify_release.py <directory> --public-key <independently-trusted-PEM>` verifies signature and all listed payload digests.
 
-## Upgrade through migration 0010
+## Upgrade
 
-Stop the previous server, apply migrations with the operator login, then start the updated server. The application verifies migration checksums at startup.
+1. Back up the database, and keep the latest audit checkpoint or SIEM copy.
+2. If you use the script portal, build the new sandbox image. An older one refuses file types it doesn't know, so they'd all end as "Couldn't finish".
+3. Stop the previous server and run `brigalow-admin migrate` with the operator login. There are 19 migrations, and running it again is safe.
+4. Start the new server. It checks every migration's checksum and won't start if one is missing or changed.
+5. Turn on anything new, such as `programs = true`, only after that. Programs need migration 0019, and Office macros need 0018.
+
+On Azure, the [deployment tool](guides/azure-setup.md) does these in stages. Include every option you already use when you run the `app` stage, because leaving one out turns that feature off.
+
+### Coming from migration 0009 or earlier
 
 - **Provenance.** Generate and activate a separate online attestation key per policy. Create a replacement immutable policy with its UUID in `attestation_key`. Upgrade signing clients that parse immutable policy JSON, update workload rules, and independently distribute the attestation public key to consumers before switching policy IDs. Treat old envelopes as historical evidence subject to the shared-key limitation.
 - **API credentials.** Reissue legacy tokens used with approval policies. Legacy pending API requests lack a verified issuer and must expire. Submit a new request with the replacement token. Newly issued tokens exclude their issuing human from decisions.

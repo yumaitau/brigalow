@@ -1,6 +1,6 @@
 # Local development
 
-The development server authenticates humans/workloads and signs digests using lab or PKCS#11 keys, with policy, approvals, release windows and audit. Do not deploy it to production.
+This is for working on Brigalow's code, and for looking up its settings and API. To run it for other people, use the [Azure guide](guides/azure-setup.md) or the [production reference](../deploy/production/README.md).
 
 Start with the [first-signature guide](getting-started.md) for a shorter lab using Postgres, the test identity provider and timestamp service.
 
@@ -10,13 +10,23 @@ Install current stable Rust with rustfmt/clippy, Python 3, OpenSSL and Docker Co
 
 ```sh
 scripts/e2e.sh --context orbstack
-# GitHub-hosted Linux runner:
+# On a GitHub-hosted Linux runner, such as in the manual release workflow:
 # scripts/e2e.sh --context default
 ```
 
 The harness uses random Compose project names and loopback-only database ports. All credentials, TLS keys, test records and tokens are disposable. Its `finally` cleanup removes only its own containers, network, locally built SoftHSM image and temporary files; database/token data lives in tmpfs. SoftHSM2 is an in-process PKCS#11 library, so the container provides the test environment, not a remote HSM API. The Linux container generates a disposable token and runs the Rust cryptoki/OpenSSL acceptance client. The harness includes an HTTPS test IdP/JWKS service; a generated-key HTTPS OpenSSL TSA verifies timestamping.
 
-`cargo test --workspace` runs pure/CLI/config/redaction tests. `--features integration` additionally requires the harness environment and never silently skips missing infrastructure. CI runs format, clippy (including integration code), unit tests, Compose acceptance tests and a separate full-history secret scan. All Actions are SHA-pinned and runners are GitHub-hosted.
+`cargo test --workspace` runs the tests that need no other services: rules, settings, secret redaction, every web page, and reading and signing Office files and programs. `--features integration` additionally requires the harness environment and never silently skips missing infrastructure.
+
+On every change, GitHub runs format, clippy (including integration code), these unit tests, the independent signature check, the sandbox test, fuzzing, chart rendering, a dependency audit and a full-history secret scan. It hasn't run the full Compose suite since 13 December 2026, so run that yourself. Only the manual release workflow runs it there. All Actions are SHA-pinned and runners are GitHub-hosted.
+
+For the script portal:
+
+| To check | Run |
+| --- | --- |
+| The sandbox | `python3 deploy/sandbox/test_sandbox.py --context orbstack` |
+| Signed scripts, programs and installers, with `osslsigncode` | `cargo test --locked -p brigalow-crypto --features tool-tests --test authenticode` |
+| How a page looks, without a database | `BRIGALOW_UI_DIR=/tmp/pages cargo test -p brigalow-server --lib` writes every page to that folder, which must exist |
 
 ## Server configuration
 
@@ -32,13 +42,27 @@ Set `BRIGALOW_CONFIG` to a TOML file, optionally starting from `deploy/dev/briga
 | `db_password_file` | `BRIGALOW_DB_PASSWORD_FILE` |
 | `hsm_pin_file` | `BRIGALOW_HSM_PIN_FILE` |
 
-Alternatively supply secret values in `BRIGALOW_DB_PASSWORD` and `BRIGALOW_HSM_PIN`. The password is required; the PIN is optional until a backend is configured. Configuring both a value and file for one secret fails closed. Secret files require Unix, regular-file type, no symlink, exact mode `0600`, at most 4096 bytes and non-empty UTF-8 content. One terminal newline is removed. Errors never echo raw input, file paths, database diagnostics or secret values. Non-Unix hosts must use environment secrets.
+Alternatively supply secret values in `BRIGALOW_DB_PASSWORD` and `BRIGALOW_HSM_PIN`. The password is required; only the PKCS#11 backend needs the PIN. The password for fetching the sandbox image on Azure comes from `BRIGALOW_SANDBOX_REGISTRY_PASSWORD` or `BRIGALOW_SANDBOX_REGISTRY_PASSWORD_FILE`. Configuring both a value and file for one secret fails closed. Secret files require Unix, regular-file type, no symlink, exact mode `0600`, at most 4096 bytes and non-empty UTF-8 content. One terminal newline is removed. Errors never echo raw input, file paths, database diagnostics or secret values. Non-Unix hosts must use environment secrets.
+
+Everything else is set only in the file:
+
+| Section | For | More |
+| --- | --- | --- |
+| `[key_vault]`, `[artifact_signing]` | Keys in Azure | [Azure](../deploy/azure/README.md) |
+| `[[trust_anchors]]` | Root certificates you trust | [Key custody](#key-custody-setup-phase-2) |
+| `[tsa]` | Timestamps | [Digest signing](#digest-signing-phase-3) |
+| `[intake]` | The script portal, with `macros` and `programs` | [Script portal](script-portal.md#set-it-up) |
+| `[[siem]]`, `[[email]]`, `[[threat_feeds]]` | Connections to other systems | [SIEM](guides/siem.md), [email](guides/email.md), [threat lists](guides/threat-lists.md) |
+| `[[notifications]]`, `[[gates]]` | Webhooks for approvals, and outside checks | [Approvals](#approvals-and-release-windows-phase-4), [gates](#pre-sign-gates-and-provenance-phase-5) |
+| `[rate_limit]` | Request budgets | [Operations](operations.md#request-budgets-and-ingress) |
+| `[support]`, `logo_file` | Help desk details and your logo on every page | [Example file](../deploy/dev/brigalow.example.toml) |
+| `[csc_mock]` | A mock signing service, in lab mode only | [CSC mock](integrations/csc-mock.md) |
 
 Database TLS always verifies both CA and hostname. Use the database CA certificate via `db_ca_file`; never bypass TLS verification. Local tests generate their own one-day certificate with loopback subject alternative names.
 
 ## Database setup for manual development
 
-Use a dedicated PostgreSQL database with verified TLS. Run `brigalow-admin migrate` with separate owner credentials to apply every embedded SQLx migration under its migration lock. Do not apply SQL files manually or mix migration tracking systems. Run `brigalow-admin org-create --org <UUID> --name <name>` to provision an organisation and its initial audit record atomically. Repeated matching provisioning is idempotent; conflicting names fail.
+Use a dedicated PostgreSQL database with verified TLS. Run `brigalow-admin migrate` with separate owner credentials to apply every embedded SQLx migration under its migration lock. Do not apply SQL files manually or mix migration tracking systems. Run `brigalow-admin org-create --org <UUID> --name <name>` to provision an organisation and its initial audit record atomically. `brigalow-admin project-create --org <UUID> --project <UUID> --name <name>` does the same for a project with an ID you choose, which the script portal's settings need. Repeated matching provisioning is idempotent; conflicting names fail.
 
 Provision a separate runtime login with membership in `brigalow_app`, no superuser, BYPASSRLS, replication, role/database creation or table ownership. Set its password through a secure administrative prompt or secret provisioner. The server refuses schema drift and never migrates at startup. See the [production reference](../deploy/production/README.md) for owner/runtime separation and configuration.
 
@@ -46,41 +70,43 @@ Provision a separate runtime login with membership in `brigalow_app`, no superus
 cargo run -p brigalow-server
 ```
 
-`GET /livez` checks process liveness. `GET /healthz` reports `status`, `mode` and `signing_available`; production checks the database and authenticated HSM session. There is no debug/config endpoint. Tenant APIs require a valid session, scoped API token or verified workload identity. Shutdown handles SIGTERM and Ctrl-C. Runtime database failure returns 503. Logs accept application targets only; `RUST_LOG` cannot expose dependency debug output.
+`GET /livez` checks process liveness. `GET /healthz` reports `status`, `mode` and `signing_available`; it always checks the database, and in production the HSM session or the key in Azure Key Vault. There is no debug/config endpoint. Tenant APIs require a valid session, scoped API token or verified workload identity. Shutdown handles SIGTERM and Ctrl-C. Runtime database failure returns 503. Logs accept application targets only; `RUST_LOG` cannot expose dependency debug output.
 
 ## Audit format and limits
 
 Each organisation has its own sequence starting at 1, an all-zero genesis hash, and RFC 8785 canonical JSON hashed with SHA-256. Hash input is the entire entry except `entry_hash`. `at` is Unix milliseconds; details must use exact JSON integers within ±(2^53−1), strings for larger numbers and no floating-point values. Hashes use lowercase hexadecimal.
 
-The store serialises appends with a transaction advisory lock. Project creation and its audit entry commit together. Export through the tenant handle's bounded `audit_page` method, in sequence order, one JSON object per line. Verify with `brig audit verify <export.jsonl>`. CLI lines are limited to 1 MiB; empty or malformed exports fail. A hash chain alone does not authenticate its final head or detect suffix truncation/full replacement; use independently retained signed checkpoints for authenticated prefix verification (see [operations](operations.md)).
+The store serialises appends with a transaction advisory lock. Project creation and its audit entry commit together. Export from **Audit log** with **Download as evidence**: one JSON object per line, in sequence order. Verify with `brig audit verify <export.jsonl>`. CLI lines are limited to 1 MiB; empty or malformed exports fail. A hash chain alone does not authenticate its final head or detect suffix truncation/full replacement; use independently retained signed checkpoints for authenticated prefix verification (see [operations](operations.md)).
 
 ## Identity setup (Phase 1)
 
 Set `BRIGALOW_IDENTITY_FILE` to an operator-owned JSON document with `public_url` (the HTTPS origin of Brigalow, no path), optional `ca_file` (PEM CA for a private IdP) and `authorities`. Each authority contains `org_id`, unique `name`, exact `issuer`, `jwks_url`, optional `human`, and `workloads`. All endpoint URLs require HTTPS and verified certificates; put the HTTP listener behind your TLS reverse proxy. Do not expose the test IdP outside the disposable test harness.
 
-Human settings: `client_id`, `authorization_url`, `token_url`, and `group_roles` mapping exact IdP group names to `org_admin`, `key_custodian`, `project_admin`, `approver`, `submitter` or `auditor`. Register a public OIDC client with S256 PKCE and exact redirect `https://<brigalow-origin>/auth/<org>/<name>/callback`. Enter through `/auth/<org>/<name>/login`. The explicit Continue step preserves Strict cookie semantics. No group match means no access. No implicit administrator or bootstrap authentication bypass exists; provision organisations with the owner tooling first.
+Human settings: `client_id`, `authorization_url`, `token_url`, and `group_roles` mapping each group, exactly as the token names it (Microsoft Entra ID sends its ID), to `org_admin`, `key_custodian`, `project_admin`, `approver`, `submitter` or `auditor`. Register a public OIDC client with S256 PKCE and exact redirect `https://<brigalow-origin>/auth/<org>/<name>/callback`. Enter through the site's root or `/auth/<org>/<name>/login`. The last page submits itself, which keeps cookies `SameSite=Strict`, and shows **Continue** if scripts are off. Someone with no matching group can't get in until an administrator gives them a role on the **Users** page. Key custodians come only from groups. No implicit administrator or bootstrap authentication bypass exists, so map at least one group to `org_admin`, and provision organisations with the owner tooling first.
 
-Two more human settings are optional. `subject_claim` is `sub` (default) or `oid`; for Microsoft Entra ID use `oid` with `"scope": "openid profile"`, because Entra's `sub` can differ between applications. `cli` turns on command-line sign-in and requires `oid`: `{"scope": "cli", "clients": ["04b07795-8ddb-461a-bbee-02f9e1bf7b46"]}` accepts Azure CLI tokens that carry the `cli` scope of your app registration. Changing `subject_claim` changes every person's identity in policies and approvals, so choose it before first use. Exchange a token with `POST /auth/<org>/<name>/cli` and an `Authorization: Bearer` header. The response sets the session cookie and returns its CSRF value.
+Three more human settings are optional. `scope` is `openid groups` unless you change it. `subject_claim` is `sub` (default) or `oid`; for Microsoft Entra ID use `oid` with `"scope": "openid profile"`, because Entra's `sub` can differ between applications. `cli` turns on command-line sign-in and requires `oid`: `{"scope": "cli", "clients": ["04b07795-8ddb-461a-bbee-02f9e1bf7b46"]}` accepts Azure CLI tokens that carry the `cli` scope of your app registration. Changing `subject_claim` changes every person's identity in policies and approvals, so choose it before first use. Exchange a token with `POST /auth/<org>/<name>/cli` and an `Authorization: Bearer` header. The response sets the session cookie and returns its CSRF value.
 
 Each workload rule has `project`, `policy` and non-empty `claims` mapping verified claim names to exact string values. GitHub examples use `repository`, `ref`, `workflow` and `environment`; use the actual issuer's claim names. Workload audience must be `brigalow:<org>`, with a maximum one-hour lifetime. Configuration is loaded at startup; changing trusted issuers requires restart. Initial identity support uses RS256 and public-client PKCE.
 
-JSON APIs: `GET /v1/orgs/<org>/{projects,keys,policies,requests}/<id>`; `POST /v1/orgs/<org>/projects` with name and unique request_id; `POST /v1/orgs/<org>/tokens` with project, policy and expires_at (Unix seconds); `DELETE /v1/orgs/<org>/tokens/<id>`. Token issuance requires an org admin; credentials are returned only once. Cookie-authenticated mutations require the configured Origin and `X-CSRF-Token`; HTML forms carry the same session CSRF value. Bearer API tokens can only read/submit within their binding and cannot administer projects or credentials.
+JSON APIs: `GET /v1/orgs/<org>/{projects,keys,policies,requests}/<id>`; `POST /v1/orgs/<org>/projects` with name and unique request_id; `POST /v1/orgs/<org>/tokens` with project, policy and expires_at (Unix seconds, at most 30 days ahead); `DELETE /v1/orgs/<org>/tokens/<id>`. Token issuance requires an org admin; credentials are returned only once. Cookie-authenticated mutations require the configured Origin and `X-CSRF-Token`; HTML forms carry the same session CSRF value. Bearer API tokens can only read/submit within their binding and cannot administer projects or credentials. The script portal has its own routes: see [use it from a pipeline](script-portal.md#use-it-from-a-pipeline).
 
 ## Key custody setup (Phase 2)
 
-Backends default to `disabled`. Configure `backend = "pkcs11"`, stable `backend_id`, `hsm_module` (installed provider path), `hsm_token` (exact unique label), and the existing PIN secret source. Environment overrides: `BRIGALOW_BACKEND`, `BRIGALOW_BACKEND_ID`, `BRIGALOW_HSM_MODULE`, `BRIGALOW_HSM_TOKEN`. Provision tokens through operator tooling; the server never initialises one. Keep backend ID bound to the same provider/token across restarts. HSM failure aborts startup. For disposable lab use, `mode = "lab"` and `backend = "software"`; software keys disappear on restart and cannot be used for release.
+Backends default to `disabled`. The others are `pkcs11`, `azure_key_vault`, and `software` and `csc_mock` for lab mode. Production accepts only the first two.
 
-Optional TOML `[[trust_anchors]]` entries have `name`, `tier = "private"` or `"external-ca"`, and `file` pointing to a DER certificate. Only operator configuration can classify anchors. `external-ca` is configuration evidence, never a public-trust assertion. Imported chains require code-signing EKU. Software keys retain lab classification even after valid certificate import.
+For PKCS#11, configure `backend = "pkcs11"`, stable `backend_id`, `hsm_module` (installed provider path), `hsm_token` (exact unique label), and the existing PIN secret source. Environment overrides: `BRIGALOW_BACKEND`, `BRIGALOW_BACKEND_ID`, `BRIGALOW_HSM_MODULE`, `BRIGALOW_HSM_TOKEN`. Provision tokens through operator tooling; the server never initialises one. Keep backend ID bound to the same provider/token across restarts. HSM failure aborts startup. For Key Vault, list each existing key under `[[key_vault.bindings]]`. Brigalow never creates keys there: a custodian registers one by its ID, in `remote_key`. For disposable lab use, `mode = "lab"` and `backend = "software"`; software keys disappear on restart and cannot be used for release.
 
-Custodian JSON API: `POST /v1/orgs/<org>/projects/<project>/keys` with `algorithm` (`rsa3072`, `p256`, `ed25519` where supported), `purpose` (`test`/`release`) and `offline` boolean. Read public metadata at `GET /v1/orgs/<org>/keys/<key>`. Lifecycle POST routes below that key: `/csr` with `subject` (RFC 4514 distinguished name); `/certificate` with `chain` (leaf-first arrays of DER bytes); `/activate`, `/disable`, `/retire` with `{}`. All require the existing session Origin/CSRF protection. Certificate import precedes activation for release keys. Disable is permanent; retire requires disabled state. There is no export route. Offline keys require an active release window.
+Optional TOML `[[trust_anchors]]` entries have `name`, `tier = "private"` or `"external-ca"`, and `file` pointing to a DER or PEM certificate. Only operator configuration can classify anchors. `external-ca` is configuration evidence, never a public-trust assertion. Imported chains require code-signing EKU. Software keys retain lab classification even after valid certificate import.
+
+Custodian JSON API: `POST /v1/orgs/<org>/projects/<project>/keys` with `algorithm` (`rsa3072`, `p256`, `ed25519` where supported), `purpose` (`test`, `release`, `attestation` for provenance, or `intake` for the script portal), `offline` boolean, and `remote_key` for a key that already exists in Azure or the CSC mock. Read public metadata at `GET /v1/orgs/<org>/keys/<key>`. Lifecycle POST routes below that key: `/csr` with `subject` (RFC 4514 distinguished name); `/certificate` with `chain` (leaf-first arrays of DER bytes); `/activate`, `/disable`, `/retire` with `{}`. All require the existing session Origin/CSRF protection. Certificate import precedes activation for release keys, and for portal keys outside lab mode. For an Artifact Signing key, send `/certificate` an empty `{}`, because Microsoft supplies the certificate. Disable is permanent; retire requires disabled state. There is no export route. Offline keys require an active release window.
 
 ## Digest signing (Phase 3)
 
-An org/project admin creates a named policy using `POST /v1/orgs/<org>/projects/<project>/policies`: `name` (lowercase letters/digits/hyphens), `key`, `purpose`, `claims` (exact verified claim matches), `algorithms`, and `timestamp` (`disabled`, `optional`, `required`). Release policies require repository/ref/environment rules and `ref_protected = "true"`; only an IdP-verified claim can satisfy this. API credentials carry no invented workload claims, so use a policy that explicitly allows their scope. Policies are immutable in this initial API. Read by UUID through the existing policy route or by name through `/projects/<project>/policies/<name>`.
+An org/project admin creates a named policy using `POST /v1/orgs/<org>/projects/<project>/policies`: `name` (lowercase letters/digits/hyphens), `key`, `purpose`, `claims` (exact verified claim matches), `algorithms`, and `timestamp` (`disabled`, `optional`, `required`). Release policies require repository/ref/environment rules and `ref_protected = "true"`; only an IdP-verified claim can satisfy this. API credentials carry no invented workload claims, so use a policy that explicitly allows their scope. Portal policies have the purpose `intake`. Policies can't be changed, only replaced. Read by UUID through the existing policy route or by name through `/projects/<project>/policies/<name>`.
 
 `POST /v1/orgs/<org>/projects/<project>/sign-requests` accepts `request_id`, `policy` UUID, `digest_alg = "sha256"`, `digest` (32 bytes), `artifact_name`, `format` (`raw` or `cms`) and optional self-reported `metadata`. No artifact upload field exists. Request IDs never retry a signature. Query `/v1/orgs/<org>/requests/<request>` after interruption; `signing_outcome_unknown` requires operator reconciliation using the request ID and HSM audit. Required timestamp failure produces a failed record with no output. Offline keys require an active release window.
 
-For a TSA, add `[tsa]` with `url`, optional `tls_ca_file` (PEM), `signer_file` (pinned DER TSA certificate) and `anchors` (DER CA paths). The signer must have critical, exclusive timeStamping EKU. This configuration is independent of code-signing trust anchors. No real TSA is needed for tests: Compose includes a generated-key HTTPS OpenSSL TSA.
+For a TSA, add `[tsa]` with `url`, optional `tls_ca_file` (PEM), `signer_file` (pinned TSA certificate) and `anchors` (CA paths), all DER or PEM. The signer must have critical, exclusive timeStamping EKU. This configuration is independent of code-signing trust anchors. No real TSA is needed for tests: Compose includes a generated-key HTTPS OpenSSL TSA.
 
 ```sh
 # Supply BRIGALOW_TOKEN securely in the environment, never as a command argument.
@@ -100,7 +126,7 @@ Submission returns HTTP 202 while pending. `brig sign` polls for up to five minu
 
 Custodians create windows at `POST /v1/orgs/<org>/keys/<key>/windows` with `name`, `starts_at`, `ends_at` (Unix seconds) and optional `cap`. Duration is at most seven days. Intervals include start and exclude end; overlapping open windows on the same key are rejected. Read `/v1/orgs/<org>/windows/<window>`; POST `{}` to its `/close` route. Quorum completion rechecks current key/policy/window. Each committed signing attempt consumes one slot, including later backend/TSA failure, so failures never replenish authority. Already committed signing attempts may finish after closure/expiry.
 
-Optional operator-owned TOML `[[notifications]]` entries contain `org`, `url` (HTTPS), `secret_file` (regular 0600 file, generated random secret of at least 32 bytes), and optional `tls_ca_file` (PEM). One endpoint per org. No endpoint can be supplied by an API caller. A pending approval triggers one best-effort attempt with a three-second timeout, no redirects/proxies, and verified TLS. Failure is audited and does not decide or cancel the request. A process interruption can lose this notification; the pending queue remains authoritative. No delivery retries or emails.
+Optional operator-owned TOML `[[notifications]]` entries contain `org`, `url` (HTTPS), `secret_file` (regular 0600 file, generated random secret of at least 32 bytes), and optional `tls_ca_file` (PEM). One endpoint per org. No endpoint can be supplied by an API caller. A pending approval triggers one best-effort attempt with a three-second timeout, no redirects/proxies, and verified TLS. Failure is audited and does not decide or cancel the request. A process interruption can lose this notification; the pending queue remains authoritative. It isn't retried. To email people instead, with reminders, see [the email guide](guides/email.md).
 
 Notification JSON contains only `version`, `event = "approval.requested"`, `org`, `project`, `request`, random `event_id` and Unix-second `at`. Header `X-Brigalow-Signature` is standard Base64 HMAC-SHA256 over the exact bytes `brigalow.notification.v1\n` followed by the raw body. Receivers must verify before parsing, reject stale timestamps and deduplicate event IDs. Notifications are informational: their secret cannot approve or sign. `deploy/dev/test_notifications.py` is a loopback-only independent Python HMAC verifier, never a deployment component.
 
@@ -114,16 +140,13 @@ After approvals, the request durably enters `gating`. Gates execute in order and
 
 Policy `attestation: true` requires verified workload source/builder claims and returns DSSE provenance signed by its dedicated `attestation_key`. See [the v1 schema and limitations](attestation-v1.md). No SLSA assurance level is claimed. `brig sign` saves an additional `.dsse.json` file. Workers commit each gate result before dispatching the next step. After interruption, queued work resumes and dispatched work requires reconciliation.
 
-
 ## Native tools and GitHub Actions (Phase 6)
 
-See [PKCS#11 recipes](integrations/pkcs11.md) and [the OIDC action](integrations/github-actions.md). The full acceptance harness builds pinned cosign/jsign plus distribution OpenSSL, osslsigncode and GPG in a disposable Linux image. Runtime tools use an internal Compose network without external egress. For focused iteration only, use `scripts/e2e.sh --context orbstack --tools-only`; this does not replace the full phase gate. No Node toolchain is required.
-
+See [PKCS#11 recipes](integrations/pkcs11.md) and [the OIDC action](integrations/github-actions.md). The full acceptance harness builds pinned cosign/jsign plus distribution OpenSSL, osslsigncode and GPG in a disposable Linux image. Runtime tools use an internal Compose network without external egress. For focused iteration only, use `scripts/e2e.sh --context orbstack --tools-only`; this does not replace the full suite. No Node toolchain is required.
 
 ## Optional private CA (Phase 7)
 
 See [private CA operations](private-ca.md). `brigalow-ca` uses a separate restricted CA login and HSM issuer token; it does not run inside the HTTP service. The full Compose harness tests its real command across process restarts and verifies certificates/CRLs with OpenSSL. No root private key is loaded by Brigalow.
-
 
 ## Operations checks (Phase 8)
 
@@ -131,4 +154,4 @@ See [operations](operations.md) for credential budgets, signed checkpoints, reco
 
 ## Remote signing mock
 
-`backend="csc_mock"` is available only in lab mode against literal-loopback HTTPS. See [CSC configuration and protocol limits](integrations/csc-mock.md), [outside-CA HSM attestation planning](integrations/hsm-ca-attestation.md), and [Azure evaluation](integrations/azure-evaluation.md). The mock cannot enrol with or contact a real CA.
+`backend="csc_mock"` is available only in lab mode against literal-loopback HTTPS. See [CSC configuration and protocol limits](integrations/csc-mock.md), and [outside-CA HSM attestation planning](integrations/hsm-ca-attestation.md). The mock cannot enrol with or contact a real CA. Azure Artifact Signing is a real backend, not a mock: see [decision 0005](decisions/0005-artifact-signing.md).

@@ -1,52 +1,58 @@
 # Brigalow
 
-Open-source, self-hosted signing for software and scripts. Keys stay in an HSM, policy decides who can sign, and every step goes into a tamper-evident record.
+Brigalow checks files, asks a person when it matters, and signs them with a key nobody can copy. With the right settings, Windows then refuses scripts, macros and programs that aren't signed. It's open source, and you run it yourself.
 
-- **Build systems** send a digest. Brigalow checks who is asking and whether policy allows it, then has the HSM sign it.
-- **People** upload a PowerShell script in the browser. Brigalow scans it, runs it in a sealed sandbox, and signs it if the checks find nothing risky. Anything doubtful goes to a reviewer. It can also sign the [macros in Word, Excel and PowerPoint files](docs/script-portal.md#office-files-with-macros). That's off by default, and [tested in desktop Office 2024](docs/proof/office-macros/README.md). See [the script portal](docs/script-portal.md).
+| What it signs | How | Default |
+| --- | --- | --- |
+| **PowerShell scripts** | People upload them in a browser. Harmless ones are signed straight away, risky ones go to a reviewer, and dangerous ones are blocked | On when you set up the portal |
+| **Macros in Word, Excel and PowerPoint files** | The same way. A person reads every one | Off |
+| **Programs and installers** (`.exe`, `.dll`, `.msi`) | The same way. A person approves every one | Off |
+| **Anything from a build system** | The build sends only a fingerprint, and the file stays where it is. Brigalow checks who's asking and what your policy allows | On |
 
-![The Brigalow overview: counts of scripts waiting, signed and blocked, above a table of recent uploads](docs/documents/images/overview.png)
+Signing keys stay in a hardware security module (HSM), and every step goes into a log that shows if anyone has changed it.
 
-> **Status: implementation spans Phases 0–9; phase issues track local and hosted acceptance gates.** Implemented: OIDC/RBAC, tenant isolation, HSM/lab key custody, digest signing and CMS/timestamps, approvals, release windows, gates, provenance, native-tool integrations, optional private CA, rate limits, signed audit checkpoints and recovery drills. Phase 9 adds a local CSC mock only. See [phase issues](https://github.com/yumaitau/brigalow/issues) for the authoritative completion evidence. This remains development software. A test deployment runs in Azure Australia East; there is no production deployment or public CA integration.
+**It's for** organisations that want only approved scripts, macros and programs to run, and for teams who want signing keys off laptops and build servers.
+
+![The Brigalow overview: a request that needs a decision, counts of uploads waiting, in progress, signed and not signed, and a table of recent uploads](docs/documents/images/overview.png)
+
+**Where it's up to.** It runs in Azure, and five people have used it from start to finish [on real Windows computers](#proof). No outside company has tested its security yet, so arrange that before you rely on it. The [roadmap](ROADMAP.md) says what's done and what isn't.
 
 ## Get started
 
-- **Try one signature locally.** Run the disposable lab from a checkout. It signs a fixture through the real CLI, then checks the signature, detached CMS and timestamp with OpenSSL. [First-signature guide](docs/getting-started.md)
-- **Connect a build.** Use a scoped identity, select a test policy and verify the output on the build machine. [First client request](docs/getting-started.md#sign-your-own-artifact) · [GitHub Actions](docs/integrations/github-actions.md)
-- **Evaluate a deployment.** Start with the single-instance reference, trace each trust boundary to its tests, and rehearse recovery with your own provider. [Production setup](deploy/production/README.md) · [Threat map](docs/threat-model.md#operator-threat-map) · [Operations](docs/operations.md)
+- **See it.** Read the [guides](#guides) below, or the [demo playbook](docs/documents/Brigalow-Demo-Playbook.pdf).
+- **Set up the portal in Azure.** [The Azure guide](docs/guides/azure-setup.md) goes from an empty subscription to a working site: the resources, Microsoft Entra ID, a certificate for the signing key, and who approves what.
+- **Try one signature on your own computer.** A throwaway lab signs a test file, then checks it with OpenSSL. [First-signature guide](docs/getting-started.md)
+- **Connect a build.** [First client request](docs/getting-started.md#sign-your-own-artifact) · [GitHub Actions](docs/integrations/github-actions.md) · [osslsigncode, jsign, cosign and GPG](docs/integrations/pkcs11.md)
+- **Run it on your own servers.** [Production setup](deploy/production/README.md) · [Operations](docs/operations.md) · [Threat map](docs/threat-model.md#operator-threat-map)
 
 ## Documents
 
-Branded PDF and Word copies to read, share or adapt. [See all eight](docs/documents/README.md).
+Branded PDF and Word copies to read, share or adapt. [See them all](docs/documents/README.md).
 
 - [How script signing works](docs/documents/Brigalow-How-Script-Signing-Works.pdf), in plain language, with words you can use to explain it
-- [User guide](docs/documents/Brigalow-User-Guide.pdf), [administrator guide](docs/documents/Brigalow-Administrator-Guide.pdf) and [19 operating procedures](docs/documents/Brigalow-Standard-Operating-Procedures.pdf)
+- [Test evidence](docs/documents/Brigalow-Test-Evidence.pdf): what we tested on Windows, Office and Azure, with pictures
+- [User guide](docs/documents/Brigalow-User-Guide.pdf), [administrator guide](docs/documents/Brigalow-Administrator-Guide.pdf) and [operating procedures](docs/documents/Brigalow-Standard-Operating-Procedures.pdf)
 - [Azure deployment guide](docs/documents/Brigalow-Azure-Deployment-Guide.pdf), [solution design](docs/documents/Brigalow-Solution-Design.pdf) and [security](docs/documents/Brigalow-Security.pdf)
+
+**Using Confluence?** The same documents come as [Word pages to import](docs/confluence/README.md), and as [Markdown pages](docs/confluence/markdown), which you can also read here on GitHub.
 
 ## Guides
 
 - [Get a script signed](#get-a-script-signed), for anyone who writes PowerShell
 - [Review a script](#review-a-script), for approvers
 - [Get Office macros signed](#get-office-macros-signed), for anyone with macros in Word, Excel or PowerPoint, and the people who review them
-- [Make Windows run only signed scripts](#make-windows-run-only-signed-scripts), for the people who manage your PCs
+- [Get programs and installers signed](#get-programs-and-installers-signed), for anyone who builds or receives them, and the people who review them
+- [Make Windows run only signed scripts](#make-windows-run-only-signed-scripts), and only signed programs, for the people who manage your PCs
 - [Manage people and check the audit log](#manage-people-and-check-the-audit-log), for administrators and auditors
-- [Send the audit log to your SIEM](docs/guides/siem.md), [send email](docs/guides/email.md), [check scripts against threat lists](docs/guides/threat-lists.md) and [set up Brigalow in Azure](docs/guides/azure-setup.md), for the people who run it
+- [Send the audit log to your SIEM](docs/guides/siem.md), [send email](docs/guides/email.md) and [check files against threat lists](docs/guides/threat-lists.md), for the people who run it
 
 The same guides are inside Brigalow. Choose **Help** at the top of any page to see the ones for your role.
 
-![A guide inside Brigalow: numbered steps for getting a script signed, using the names of the real buttons](docs/images/help.png)
-
-The pictures use sample data. Sam writes scripts and Alex reviews them.
+The pictures use sample data. Sam uploads files and Alex reviews them.
 
 ### Get a script signed
 
-**1. Sign in.** Open your Brigalow address and sign in with your normal work account. If you're already signed in to it, you go straight to your overview.
-
-Links to a script or an approval work the same way: you sign in if you need to, then land on that page.
-
-In the wrong account? Choose **Sign out**, then **Use a different account**.
-
-![The signed-out page, with buttons to sign in or use a different account](docs/images/signed-out.png)
+**1. Sign in.** Open your Brigalow address and sign in with your normal work account. In the wrong account? Choose **Sign out**, then **Use a different account**.
 
 **2. Upload your script.** Choose **Scripts** in the sidebar. Drag your files onto the box, or choose them, then select **Check and sign**. You can upload up to 20 `.ps1`, `.psm1` or `.psd1` files at once, 20 MB each. If your team uses tickets, add the ticket or change number so people can search for it later.
 
@@ -73,9 +79,9 @@ In the wrong account? Choose **Sign out**, then **Use a different account**.
 
 ![A rejected script. It shows the reviewer's reason in full, their name, the date and time, and what to do next](docs/documents/images/rejected.png)
 
-This one was blocked by the automatic checks, which nobody can override. It tells you which line is the problem:
+This one was blocked by the automatic checks, which nobody can override. It says which line is the problem:
 
-![A blocked script. The first finding says it downloads code and runs it, on line 2, and that this stops signing](docs/documents/images/blocked.png)
+![A blocked script. It downloads code and runs it, on line 2, and mentions an address on a threat list. It says who blocked it, when, and what to do next](docs/documents/images/blocked.png)
 
 **Signed automatically:** scripts that only read, calculate or print, like this one:
 
@@ -95,11 +101,9 @@ Anything that changes a computer, such as restarting a service or deleting a fil
 
 ![The Approvals page. One script is waiting for you, with a Review button. Two others are waiting for someone else, with the reason](docs/documents/images/approvals.png)
 
-The second list shows requests you can't approve, why, and who can.
-
 **2. Read the evidence, top to bottom.** Check who uploaded it, what the checks found, and the full source. Select a line number to jump to that line.
 
-![A script waiting for review: the uploader's name, one finding on line 3, the full source, then Approve and Reject buttons](docs/documents/images/review.png)
+![A script waiting for review: when to decide by, who uploaded it, whether it matches any known threat, and the Approve and Reject buttons](docs/documents/images/review.png)
 
 **3. Decide.** **Approve this script** and **Reject this script** stay at the bottom of the screen while you read. Before you choose, ask yourself:
 
@@ -109,11 +113,9 @@ The second list shows requests you can't approve, why, and who can.
 
 If any answer is no, choose **Reject this script** and say why. A reason is required: say what's wrong and what would fix it. The person who uploaded it sees your reason, your name and the time.
 
-![The box that asks why you're rejecting a script](docs/images/reject.png)
+![The box that asks why you're rejecting a script](docs/proof/windows-lab/reject-with-reason.png)
 
 Approving lets this exact file be signed. The audit log records every decision, with its reason.
-
-**Looking for a past decision?** Recent ones are at the bottom of **Approvals**. For older ones, open **Scripts** and search for the file name or ticket number.
 
 **No Approve button?** You can't approve your own script, even if you're an approver. The page tells you who can. Nobody can approve a blocked script. If nobody decides in time, the request closes and the author can upload it again.
 
@@ -131,20 +133,46 @@ The code is underneath, with the line numbers Office's editor shows and the deci
 
 ![The code from each macro, with buttons to approve or reject these macros](docs/documents/images/macro-code.png)
 
-**3. Download the signed file.** Use that copy. The signature covers the macros and any forms, not the cells, text or pictures. Changing a macro removes it.
+**3. Download the signed file.** Use that copy, and [clear its download mark](#clear-the-download-mark) before you share it. The signature covers the macros and any forms, not the cells, text or pictures. Changing a macro removes it.
 
 Dangerous macros are blocked, and nobody can override that. The [user guide](docs/documents/Brigalow-User-Guide.pdf) says how to fix one.
+
+### Get programs and installers signed
+
+Whoever runs your Brigalow server has to turn this on first. It takes `.exe`, `.dll` and `.msi` files, up to 50 MB each.
+
+**1. Get it ready.** Take it out of a `.zip` first. If a program goes inside an installer, get the program signed, build the installer with the signed copy, then get the installer signed too. Signing an installer doesn't sign the files inside it.
+
+**2. Upload it, and say where it came from.** Add it on the **Scripts** page and fill in **Where did it come from?** Reviewers rely on the answer, so Brigalow won't accept the file without it.
+
+![The upload form, with a box that asks where a program or installer came from](docs/documents/images/program-upload.png)
+
+**3. A reviewer decides.** Nobody can read a finished program, and Brigalow can't run one, so a person approves every one. If that's you, check what the uploader says, then choose **download it to test** and try it on a spare computer.
+
+![An installer waiting for a decision. The page says to check where it came from, and has a link to download it to test](docs/documents/images/program-review.png)
+
+For an installer, the page also lists every command and script it runs, and the services, files and Windows settings it changes:
+
+![Four findings for an installer, above the program and script it runs, the service it installs, the setting it changes and its three files](docs/documents/images/program-findings.png)
+
+**4. Download the signed copy,** and clear its download mark before you share it.
+
+**What it won't sign:** files that already have a signature (ask your IT team to trust that publisher instead), Windows drivers, archives such as `.zip`, and packages such as `.msix`. Dangerous installers are blocked, and nobody can override that. [How it works](docs/decisions/0007-programs.md)
+
+#### Clear the download mark
+
+Windows marks anything you download, and the mark goes with the file when you copy it to a shared folder. Until it's cleared, Windows asks everyone before a program runs, and Office opens files in Protected View. So before you share a signed program, installer or Office file, right-click it, choose **Properties**, tick **Unblock** and choose **OK**.
 
 ### Manage people and check the audit log
 
 **Let someone in.** Ask them to open Brigalow and sign in once. They'll see a page saying they don't have access yet, and a number appears beside **Users** for you. Choose **Give access**, tick their roles and select **Save access**.
 
-![The Users page. One person is waiting for access. Five others are listed with their roles and status](docs/documents/images/users.png)
+![The Users page. One person is waiting for access. Others are listed with their roles and status](docs/documents/images/users.png)
 
 | Role | What they can do |
 | --- | --- |
-| Submitter | Upload scripts and download the signed copies. You can limit them to certain file types |
-| Approver | Read risky scripts, then approve or reject them. Never their own |
+| Submitter | Upload files and download the signed copies. You can limit them to certain file types |
+| Approver | Read anything the checks can't clear, then approve or reject it. Never their own |
 | Auditor | Read everything, including the audit log. Change nothing |
 | Project administrator | Create projects and signing policies |
 | Administrator | Manage users and projects, and read the audit log |
@@ -155,7 +183,7 @@ Dangerous macros are blocked, and nobody can override that. The [user guide](doc
 
 **Remove someone.** Open their name and choose **Block**. It takes effect straight away, even if they're signed in.
 
-**See who did what.** Open **Audit log** and search for a person, script or ticket number. **Download for Excel** gives you a readable copy. **Download as evidence** gives you the exact entries, and `brig audit verify` shows whether any were changed or taken out of the middle.
+**See who did what.** Open **Audit log** and search for a person, file or ticket number. **Download for Excel** gives you a readable copy. **Download as evidence** gives you the exact entries, and `brig audit verify` shows whether any were changed or taken out of the middle. To show that none are missing from the end, compare the last entry with your SIEM's copy.
 
 ![The audit log, with a search box above entries that say who did what and when](docs/documents/images/audit-log.png)
 
@@ -163,7 +191,7 @@ Dangerous macros are blocked, and nobody can override that. The [user guide](doc
 
 Try this on a test computer first. It stops every unsigned script, including ones your team relies on today.
 
-**1. Get two certificates from your Brigalow administrator:** your organisation's root certificate and the script signing certificate.
+**1. Get two certificates from your Brigalow administrator:** your organisation's root certificate and the signing certificate.
 
 **2. Trust them.** In PowerShell as administrator:
 
@@ -185,128 +213,124 @@ Get-AuthenticodeSignature .\Get-LargeFiles.ps1   # Status should be Valid
 .\Get-LargeFiles.ps1
 ```
 
-**5. Roll it out.** Use Group Policy or Intune to do the same on every computer. In Group Policy, the certificates go under **Public Key Policies**, and the setting is **Turn on Script Execution**, set to **Allow only signed scripts**.
+**5. Roll it out with Group Policy.** The certificates go under **Public Key Policies**. The setting is **Turn on Script Execution**, set to **Allow only signed scripts**.
 
-`AllSigned` stops mistakes, not attackers: in our tests, one extra option on the command line got past it. Add App Control for Business to close that gap. [See what we tested and how](docs/proof/app-control/README.md).
+**6. Add App Control for Business.** You need it for two reasons:
 
-To undo it on a test computer, run `Set-ExecutionPolicy RemoteSigned -Scope LocalMachine` and delete the two certificates in `certlm.msc`.
+- **`AllSigned` stops mistakes, not attackers.** Set on the computer itself, as in step 3, it can be skipped with `-ExecutionPolicy Bypass`. Set by Group Policy, it can't. Either way, text piped into PowerShell still runs. With App Control on, that text runs restricted.
+- **Windows doesn't check a program's signature by itself.** Without App Control, unsigned programs run, and so does a signed one that's been altered. With it on, both are blocked, and so are unsigned or altered installers.
 
-### Set up Brigalow in Azure
+See [what we tested](docs/proof/windows-lab/README.md#on-windows) and [how we made the policy](docs/proof/app-control/README.md). Run a real one in audit mode first.
 
-[The Azure guide](docs/guides/azure-setup.md) goes from an empty subscription to a working portal: creating the resources, connecting Microsoft Entra ID, getting a certificate for the signing key, and choosing who approves what.
+If signed files are on a file server, turn on the Group Policy setting **Intranet Sites: Include all network paths (UNCs)**. Without it, Windows warns about every program there and doesn't show who signed it.
 
-## Why
+To undo steps 2 and 3 on a test computer, run `Set-ExecutionPolicy RemoteSigned -Scope LocalMachine` and delete the two certificates in `certlm.msc`.
 
-Signing keys still end up on build agents and laptops. Commercial signing platforms fix that, but the only open-source signing server with a long history (SignServer Community Edition) dropped HSM support in 7.7.1 and is labelled non-production. Brigalow aims to be a production-intended, HSM-first option you can run yourself, including air-gapped.
+## Proof
 
-## Capabilities
+### On real Windows computers
 
-- Keep private keys in an HSM, through PKCS#11 or Azure Key Vault Premium. Software keys are lab-only. No export.
-- On Azure, keep every password in a Key Vault that's closed to the internet. Everything else signs in with a managed identity. [How it's protected](deploy/azure/README.md#where-the-secrets-are).
-- Optionally sign with Azure Artifact Signing, where Microsoft holds the key and renews the certificate. See [the proof](docs/proof/azure-artifact-signing/README.md) and [when not to use it](docs/script-portal.md#artifact-signing-and-allsigned).
-- Accept digests only; artifacts stay on the build machine. The script portal is the one opt-in exception.
-- Check, sandbox and sign PowerShell scripts uploaded in the browser or by API. The portal's key can't sign anything that skipped the checks.
-- Authenticate humans with OIDC and CI jobs with OIDC workload tokens, matched against rules (repo, branch, workflow, environment). People can also sign in with the Azure CLI if you turn that on.
-- Enforce signing policies with a test or release purpose, async k-of-n approvals where one deny rejects, release windows with signature caps, and fail-closed pre-sign gates.
-- Produce raw signatures and detached CMS with RFC 3161 timestamps; a PKCS#11 module so existing tools (osslsigncode, jsign, cosign, GPG) work unchanged.
-- Tell people why a script wasn't signed, who decided, when, and what to do next.
-- Manage users in the browser: roles, file types, blocking people and signing them out.
-- Record every step in a hash-chained audit log you can read, search, download and verify offline. Send it to Splunk, Microsoft Sentinel, or anything that accepts syslog or HTTPS.
+On 24 December 2026 we built a small Windows network with five computers and gave five people their own accounts. They uploaded, reviewed, signed, shared and ran files through the test site, which signs with an HSM key. [Everything that happened, with pictures](docs/proof/windows-lab/README.md)
 
-## Proof: signing in Azure
-
-On 23 December 2026 a test deployment in Azure Australia East signed real PowerShell scripts and a normal file, using keys held in an Azure Key Vault HSM.
-
-![The Brigalow script portal showing three signed scripts, one waiting for review and one blocked](docs/proof/azure-australia-east/portal-results.png)
-
-This picture was taken on the day, before the app was redesigned.
-
-| Uploaded | Result |
-| --- | --- |
-| Three harmless scripts (ASCII, UTF-8 with BOM, UTF-16) | Scanned, run in the sandbox and signed automatically, in one to two minutes each |
-| A script that restarts a service | Held for a reviewer. The author tried to approve it and was refused. A second person approved it and it was signed |
-| A script that downloads code and runs it | Blocked ([what the author sees](docs/proof/azure-australia-east/portal-blocked.png)) |
-| A normal file, through `brig sign` | Signed. OpenSSL and Windows both verify it |
-| A digest sent straight to the script key, skipping the checks | Refused |
-
-We then ran the first three scripts in a Windows Server 2022 container with Windows PowerShell 5.1 and the execution policy set to `AllSigned`:
-
-| File | Windows says | Did it run? |
+| | Signed | Unsigned or altered |
 | --- | --- | --- |
-| Signed scripts, publisher trusted | `Valid` | Yes, all three |
-| Signed scripts, before trusting the publisher | `UnknownError` (untrusted root) | No |
-| Signed script with one character changed | `HashMismatch` | No |
-| The same script, unsigned | `NotSigned` | No |
+| Scripts, with `AllSigned` set by Group Policy | Ran | Refused |
+| Programs, with App Control on | Ran | Blocked |
+| Programs, without App Control | Ran | **Ran** |
+| Installers, with App Control on | Installed | Refused |
+| [Macros in Office 2024](docs/proof/office-macros/README.md), with its strictest settings | Ran | Didn't run |
 
-The signed files, certificates and raw results are in [docs/proof/azure-australia-east](docs/proof/azure-australia-east/README.md), with commands to check them yourself.
+![Windows asks an administrator whether to install a signed installer, and names the publisher and the file](docs/proof/windows-lab/installer-prompt.png)
 
-The approved script and one automatic one also carry a timestamp, so their signatures outlive the certificate. An independent tool, `osslsigncode`, verifies both.
+### In Azure
 
-### Signing with Azure Artifact Signing
+| What we tested | Evidence |
+| --- | --- |
+| Scripts and a normal file signed with a Key Vault HSM key, and checked with OpenSSL, `osslsigncode` and Windows. A digest sent straight to the script key was refused | [Signing in Australia East](docs/proof/azure-australia-east/README.md) |
+| A script signed by Azure Artifact Signing, where Microsoft holds the key. It doesn't suit computers that rely on `AllSigned`, because the certificate changes every day | [Artifact Signing](docs/proof/azure-artifact-signing/README.md) |
+| What App Control adds to `AllSigned`, and how to build the policy | [App Control](docs/proof/app-control/README.md) |
+| The audit log reaching Microsoft Sentinel with no gaps, a changed copy being refused, restoring the database, the closed password vault, and email | [Running it day to day](docs/proof/operations/README.md) |
 
-The same portal also signed a script with a real Azure Artifact Signing profile in Japan East, the closest region that offers it. `osslsigncode` verifies it. On Windows it is `Valid` and runs once the root and publisher certificate are trusted; altered and unsigned copies don't run. Because Microsoft replaces the certificate daily, it doesn't suit computers that rely on PowerShell's `AllSigned` policy. The file and results are in [docs/proof/azure-artifact-signing](docs/proof/azure-artifact-signing/README.md).
-
-### Enforcing it with App Control
-
-On Windows Server 2025, `AllSigned` alone could be sidestepped with `-ExecutionPolicy Bypass`. With App Control for Business added, scripts signed by Brigalow ran normally, sidestepped ones ran restricted, and an unsigned program didn't run. Results and policy steps are in [docs/proof/app-control](docs/proof/app-control/README.md).
-
-### Running it day to day
-
-Every audit entry reached a real Azure log table that Microsoft Sentinel can read, with no gaps or repeats. A copy of the log with one word changed was refused. [See what we checked](docs/proof/operations/README.md).
+There are also 161 automated tests, which use a real database and local stand-ins for the HSM and sign-in service. The [acceptance tests](docs/acceptance-tests.md) say what each one proves.
 
 ### What this doesn't show
 
-Public trust: both signers use private certificates that you have to install. The HSM examples come from a test CA with no revocation list, so software that insists on checking revocation will reject them. Ordinary files have been signed only with the HSM key, not with Artifact Signing.
+- **Windows 11, Microsoft 365 Apps, 32-bit or older Office, and PowerShell 7.** We used Windows Server 2025 and Office LTSC 2024, both 64-bit.
+- **App Control sent by Group Policy or Intune.** We loaded the policy on each computer.
+- **Heavy use, or other makers' software on Windows.**
+- **Public trust.** Our certificates are private, so they're trusted only on computers where you install them.
+
+## Why
+
+Signing keys still end up on build agents and laptops. Commercial signing platforms fix that, but the only open-source signing server with a long history (SignServer Community Edition) dropped HSM support in 7.7.1 and is labelled non-production. Brigalow aims to be an HSM-first option you can run yourself, including air-gapped.
+
+## Capabilities
+
+**Keys and signing**
+- Private keys stay in an HSM, through PKCS#11 or Azure Key Vault Premium, and can't be exported. Software keys work only in lab mode.
+- The portal's key signs only files that went through the portal's checks.
+- Optional signing with Azure Artifact Signing. See [when not to use it](docs/script-portal.md#artifact-signing-and-allsigned).
+- Raw signatures, detached CMS and Windows Authenticode, with RFC 3161 timestamps.
+- A PKCS#11 module, so `osslsigncode`, `jsign`, `cosign` and GPG work unchanged.
+
+**Checks and decisions**
+- Malware scan, code rules, [threat lists](docs/guides/threat-lists.md), and a sealed sandbox for scripts. Findings link to MITRE ATT&CK.
+- Approvals by one or more people, never the author. One "no" rejects, and it needs a reason.
+- Separate policies for tests and releases, release windows with a limit on signatures, and outside checks that must pass first.
+
+**People and records**
+- Sign-in with OpenID Connect, such as Microsoft Entra ID. Build systems use short-lived identity tokens, matched to the repository, branch and workflow.
+- Roles, file types and blocking, managed in the browser. Emails when something needs someone, with reminders.
+- An audit log you can search, download and check offline, sent to Splunk, Microsoft Sentinel, or anything that accepts syslog or HTTPS.
+- On Azure, every password is in a Key Vault that's closed to the internet. [How it's protected](deploy/azure/README.md#where-the-secrets-are)
 
 ## What it won't do
 
-Brigalow's optional private CA supports self-hosted trust. Brigalow cannot act as a public CA or make a signature publicly trusted. Public trust (Windows SmartScreen, macOS Gatekeeper and similar) needs a certificate from a public CA after identity validation, usually with a fee and certified key hardware. Brigalow can put policy, approvals and audit in front of such a key, but the trust comes from the CA. See [docs/product/scope.md](docs/product/scope.md).
+- **Say a file is safe.** A signature means the checks or a named person accepted this exact file, and nobody has changed it since.
+- **Make a signature publicly trusted.** Windows SmartScreen, macOS Gatekeeper and similar need a certificate from a public CA, after it checks who you are. Brigalow can put policy, approvals and an audit log in front of that key, but the trust comes from the CA. Its own optional private CA works only on computers you set up.
+
+See [the product scope](docs/product/scope.md).
 
 ## Docs
 
 | Doc | What's in it |
 | --- | --- |
-| [docs/research/](docs/research/README.md) | Research on ten commercial signing products, with an evidence register and comparison |
+| [docs/script-portal.md](docs/script-portal.md) | The portal: uploads, checks, review, setup and limits |
+| [docs/proof/](docs/proof) | Everything we've tested by hand, with results you can check |
+| [ROADMAP.md](ROADMAP.md) | What's done, what isn't and what's next |
 | [docs/product/scope.md](docs/product/scope.md) | Who it's for, trust tiers, scope and non-goals |
-| [design.md](design.md) | How the web app looks: type, colour and layout rules |
 | [docs/architecture.md](docs/architecture.md) | Components, request lifecycle, audit chain, identity, tenancy |
-| [docs/guides/siem.md](docs/guides/siem.md) | Splunk, Microsoft Sentinel, syslog and HTTPS |
-| [docs/confluence](docs/confluence) | The same documents as pages to import into Confluence, with pictures |
-| [docs/guides/email.md](docs/guides/email.md) | Email from Microsoft 365: reviews, reminders and warnings |
-| [docs/guides/threat-lists.md](docs/guides/threat-lists.md) | TAXII 2.1 threat feeds, for files, domains, addresses and links |
-| [docs/compliance/asd-essentials.md](docs/compliance/asd-essentials.md) | What helps with ASD Essentials, which replaced the Essential Eight, and what doesn't |
-| [docs/compliance/essential-eight.md](docs/compliance/essential-eight.md) | The same for the Essential Eight, if you still report on it |
-| [docs/script-portal.md](docs/script-portal.md) | PowerShell upload, checks, review, setup and limits |
-| [docs/research/macrosine.md](docs/research/macrosine.md) | How Brigalow compares with Macrosine, and what to build next |
-| [deploy/azure/](deploy/azure/README.md) | Azure deployment in Australian regions, with optional Artifact Signing overseas |
 | [docs/threat-model.md](docs/threat-model.md) | Assets, boundaries, threats, controls |
-| [docs/acceptance-tests.md](docs/acceptance-tests.md) | Executable acceptance tests per phase |
-| [ROADMAP.md](ROADMAP.md) | Phased plan |
-| [docs/decisions/](docs/decisions) | Licence, stack, trust tier decisions |
+| [docs/acceptance-tests.md](docs/acceptance-tests.md) | What the automated tests prove, and where each one lives |
+| [docs/decisions/](docs/decisions) | Why it works the way it does, including [macros](docs/decisions/0006-office-macros.md) and [programs](docs/decisions/0007-programs.md) |
+| [deploy/azure/](deploy/azure/README.md) | Azure deployment in Australian regions, with optional Artifact Signing overseas |
+| [ASD Essentials](docs/compliance/asd-essentials.md) and [Essential Eight](docs/compliance/essential-eight.md) | What Brigalow helps with, and what it doesn't |
+| [docs/research/](docs/research/README.md) | How ten commercial signing products compare, and [Macrosine](docs/research/macrosine.md) beside Brigalow |
+| [design.md](design.md) | How the web app looks: type, colour and layout rules |
+
+More for operators and developers: [private CA](docs/private-ca.md), [provenance format](docs/attestation-v1.md), [CSC mock](docs/integrations/csc-mock.md), [HSM key attestation](docs/integrations/hsm-ca-attestation.md).
 
 ## Build
 
-Requires stable Rust (CI uses the current stable release), OpenSSL, Python 3 and Docker Compose for integration tests.
+You need stable Rust 1.94 or later, OpenSSL and Python 3. The full suite also needs Docker Compose.
 
 ```bash
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 cargo test --locked --workspace
-# Use your explicitly selected local Docker context (e.g. orbstack on macOS).
+# The full suite. Name your own local Docker context.
 scripts/e2e.sh --context orbstack
 ```
 
-The end-to-end harness creates disposable Postgres and SoftHSM2 containers, generates passwords and TLS keys at runtime, runs acceptance tests, starts the server, checks health and secret redaction, then removes its containers, image, network and temporary files. It does not enrol with a CA or contact a signing service. See [local development](docs/development.md) for configuration and database setup.
+The full suite makes a throwaway database, HSM, sign-in service and timestamp service with new passwords and keys, runs everything against them, then removes them. It doesn't contact a CA or a real signing service. GitHub runs the first three commands on every change, but not the full suite, so run it yourself. See [local development](docs/development.md).
 
-Verify a single-organisation audit export offline:
+To check an audit log you've downloaded:
 
 ```bash
-cargo run -p brig -- audit verify export.jsonl
+cargo run -p brig -- audit verify brigalow-audit.jsonl
 ```
 
-This checks chain integrity. Add `--checkpoint checkpoint.json --public-key trusted.der` to authenticate an exact exported prefix against an independently pinned audit key. Retain the latest signed head outside the signing host to detect rollback. See [operations](docs/operations.md).
-
-Additional guides: [private CA](docs/private-ca.md), [native integrations](docs/integrations/pkcs11.md), [CSC mock](docs/integrations/csc-mock.md), [HSM CA attestation](docs/integrations/hsm-ca-attestation.md), [Azure evaluation](docs/integrations/azure-evaluation.md).
+This shows whether entries were changed or removed from the middle. With a PKCS#11 HSM you can also [sign checkpoints](docs/operations.md#signed-audit-checkpoints), which show whether any are missing from the end.
 
 ## Licence
 

@@ -4,6 +4,7 @@ Desk research on ten products Justin listed, done on 2026-11-11 from public sour
 
 - [evidence-register.md](evidence-register.md): every finding, its URL, and whether it came from vendor docs, a vendor claim, a third party, or is unknown.
 - [comparison.md](comparison.md): what each product is, a capability matrix, and the patterns and gaps that shaped the design.
+- [macrosine.md](macrosine.md): a closer comparison with Macrosine, from December 2026, and what to build next.
 
 ## Key takeaways
 

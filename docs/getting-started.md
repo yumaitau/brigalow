@@ -2,6 +2,8 @@
 
 Brigalow keeps the artifact on the build machine. The client sends a SHA-256 digest to a policy-bound signing key. This guide starts with a disposable lab and finishes with a request you can use against a provisioned test project.
 
+It's for build systems. To upload scripts, Office files or programs in a browser, see [the script portal](script-portal.md).
+
 ## Run the signing lab
 
 Use a local macOS or Linux development machine with Git, current stable Rust, a native compiler toolchain, OpenSSL 3 on PATH, Python 3 and Docker with Compose. The first build downloads crates and container images. The harness generates its own private CA, service credentials and P-256 lab key.
@@ -74,7 +76,7 @@ Use a separately provisioned test project for this step. The disposable demo rem
 | --- | --- |
 | Compose cannot read a secret or mount a file | Check the context endpoint and desktop file-sharing settings. Use a writable private temporary directory shared with the local engine. |
 | TLS or OIDC verification fails | Check the trusted CA, hostname, system clock, configured issuer and exact organisation audience. For a login, check the registered callback URI and IdP group mapping. |
-| CLI prints a request ID, then times out | Open the request in the organisation's review UI or query `GET /v1/orgs/<org>/requests/<id>` with the authorised credential. Review approval, gate and dispatch status before another submission. |
+| CLI prints a request ID, then times out | Open the request under **Approvals** or query `GET /v1/orgs/<org>/requests/<id>` with the authorised credential. Review approval, gate and dispatch status before another submission. |
 | CLI reports a policy/output mismatch | Preserve the ID, check the immutable policy, investigate the server response and audit trail. An upstream signature may already exist. |
 | Server returns 503 at readiness | Check the restricted DB login, migration checksums and provider session. Use the separate owner command for migrations. See [operations](operations.md). |
 

@@ -4,7 +4,7 @@ One system for every page of the web app. Change this file and `crates/brigalow-
 
 ## Direction
 
-Enterprise tool, not a marketing site. People come here to upload a script, or to decide whether something gets signed. Pages are calm, dense enough to scan, and look the same everywhere.
+Enterprise tool, not a marketing site. People come here to upload a file, or to decide whether something gets signed. Pages are calm, dense enough to scan, and look the same everywhere.
 
 - **Genre:** modern-minimal.
 - **Every signed-in page:** sidebar, top bar, page heading, then panels. No page invents its own layout.
@@ -39,18 +39,18 @@ A shield with a leaf inside, amber on the left half and deeper orange on the rig
 
 ## Parts
 
-- **Panel:** one border, 8px corners, no shadow. Panels are never nested.
+- **Panel:** one border, 8px corners. Panels are never nested. Only the decision bar and the box that asks for a reason have a shadow, because they sit on top of the page.
 - **Table:** for any list with more than one fact per row. On phones each row becomes a labelled block.
 - **Badge:** square-cornered tag with a word.
 - **Buttons:** at most one solid button per view, or one per row where each row needs the same action. Reject is outlined red, never solid.
-- **Progress:** four steps on every script page: uploaded, checked, reviewed, signed.
-- **Result:** one panel that says why, who, when and what to do next, in that order, for every way a script can end.
+- **Progress:** four steps on every file's page: uploaded, checked, reviewed, signed.
+- **Result:** one panel that says why, who, when and what to do next, in that order, for every way an upload can end.
 - **Box:** only for asking why something is rejected. Everything else happens on the page.
 - **Motion:** none, apart from instant hover and focus states.
 
 ## Rules
 
-- Approve and Reject stay on screen while a reviewer reads, in a bar at the bottom. The evidence is always on the same page, so nobody decides from a list.
+- Approve and Reject stay on screen while a reviewer reads, in a bar at the bottom. The evidence is always on the same page, so nobody decides from a list. If Brigalow can't show what a file does, as with a program, the page says so and offers a copy to test.
 - A rejection always has a reason, and the person who asked sees it with the reviewer's name and the time.
 - "Rejected" means a person said no. "Blocked" means the checks did. "Couldn't finish" means a fault. Never mix them up.
 - Every status in a list has a few words beside it saying why.

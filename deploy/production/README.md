@@ -1,6 +1,8 @@
 # Single-instance production reference
 
-This directory supplies deployment configuration, not a running production service. Use the exact tested revision, an operator-reviewed image including your vendor PKCS#11 provider, external PostgreSQL with verified TLS, a configured RS256 OIDC provider and operator-supplied TLS certificates. No CA purchase, cloud account or production deployment is performed by these files or tests.
+This directory helps you run Brigalow on your own servers. For Azure, use [the Azure deployment](../azure/README.md) instead.
+
+It supplies deployment configuration, not a running production service. Use the exact tested revision, an operator-reviewed image including your vendor PKCS#11 provider, external PostgreSQL with verified TLS, a configured RS256 OIDC provider and operator-supplied TLS certificates. No CA purchase, cloud account or production deployment is performed by these files or tests.
 
 Supported topology: one server, one TLS proxy, external Postgres and a vendor HSM. In-progress OIDC login state is process-local: restarting the server requires restarting that login. Existing authenticated sessions remain in Postgres. Do not scale beyond one server; the Helm chart rejects that setting and uses Recreate updates to prevent overlapping server pods. HA and vendor-device qualification remain outside this reference.
 
@@ -8,7 +10,7 @@ Supported topology: one server, one TLS proxy, external Postgres and a vendor HS
 
 Build the `production` target from the repository's root Dockerfile using an explicitly named Docker context. The final image runs as UID/GID 10001, includes the server and operator commands, and defaults to production mode. It contains neither a compiler nor SoftHSM. Builder/runtime base images are pinned by digest. Rebuild and scan OS packages and the vendor provider as part of your image release process.
 
-Extend that image with your licensed/reviewed vendor PKCS#11 module and its required non-secret configuration. Configure `hsm_module` to the exact path and `hsm_token` to the intended token label. The stock image cannot sign without that provider; it never falls back. Do not deploy the `test-runtime` target: it adds SoftHSM solely for isolated acceptance tests.
+Extend that image with your licensed/reviewed vendor PKCS#11 module and its required non-secret configuration. Configure `hsm_module` to the exact path and `hsm_token` to the intended token label. With `backend = "pkcs11"`, the stock image cannot sign without that provider; it never falls back. Do not deploy the `test-runtime` target: it adds SoftHSM solely for isolated acceptance tests.
 
 `python3 scripts/e2e.py --context <local-context>` validates the production image contract, then starts a separate production-mode container with the test-only provider, external test Postgres/IdP and generated credentials. The real TLS proxy is checked for body/rate limits and secret-free output. No real HSM or cluster is contacted. A successful SoftHSM run is not evidence about vendor hardware, firmware, backup or key attestation.
 
@@ -20,8 +22,8 @@ Run the released `brigalow-admin` command using a separate private config file s
 
 1. `brigalow-admin migrate` applies embedded migrations under SQLx's lock. Repeating it is safe. Migrations never run in the HTTP server or on each replica.
 2. Provision a separate login through your DB administration process: NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOREPLICATION, NOBYPASSRLS; grant only membership in `brigalow_app`. Set its password interactively or through your secret manager. A CA operator, if used, gets a separate login inheriting `brigalow_ca`, not `brigalow_app`.
-3. `brigalow-admin org-create --org <UUID> --name <name>` creates the tenant and its first audit event atomically. Repeating the same UUID/name does nothing; a conflicting name fails rather than renaming the tenant.
-4. Configure that exact organisation UUID in `identity.json`. Map the operator's IdP groups to required roles. Org administration does not grant signing/approval authority; keep requester, custodian and approver separation.
+3. `brigalow-admin org-create --org <UUID> --name <name>` creates the tenant and its first audit event atomically. Repeating the same UUID/name does nothing; a conflicting name fails rather than renaming the tenant. `brigalow-admin project-create --org <UUID> --project <UUID> --name <name>` does the same for a project, so you can put its ID in the script portal's settings before anyone signs in.
+4. Configure that exact organisation UUID in `identity.json`. Map the operator's IdP groups to required roles. At least one group needs `org_admin`. After that, administrators can give everyone else roles on the **Users** page, except key custodians. Org administration does not grant signing/approval authority; keep requester, custodian and approver separation.
 5. Start the application with the restricted runtime login. It refuses missing, extra, failed or checksum-mismatched migrations. Do not run an older binary against a newer schema; restore through the documented recovery procedure if rollback is necessary.
 
 ## Assemble a candidate configuration
@@ -78,6 +80,12 @@ file = "/run/brigalow/code-signing-root.der"
 3. Have an administrator create the project. Have the custodian generate a **test** key, request a CSR, import the private-CA-issued code-signing chain and activate it. The administrator can then bind the key to a test policy. Record the project, key and policy UUIDs. [Lifecycle routes and input fields](../../docs/development.md#key-custody-setup-phase-2)
 4. Add a workload authority with the exact CI issuer, JWKS URL, project UUID, policy UUID and verified repository/ref/workflow/environment rules. Restart the single server to load the configuration. Exercise signing with the intended identity and independently verify the result. [GitHub OIDC setup](../../docs/integrations/github-actions.md) · [Client walkthrough](../../docs/getting-started.md#sign-your-own-artifact)
 
+### Add the script portal
+
+To let people upload files, add `[intake]` to `config.toml` and run a sandbox you isolate yourself. [How to set it up](../../docs/script-portal.md#set-it-up). The sandbox isn't part of this Compose file or the Helm chart. Brigalow must be able to reach it, and it must not be able to reach anything.
+
+For the audit log, email and threat lists, see the [SIEM](../../docs/guides/siem.md), [email](../../docs/guides/email.md) and [threat list](../../docs/guides/threat-lists.md) guides. Email needs Azure.
+
 ## Docker Compose
 
 Set `BRIGALOW_IMAGE` to the reviewed immutable image digest, `BRIGALOW_CONFIG_DIR` to a private directory owned/readable by UID 10001, and `BRIGALOW_TLS_DIR` to a private directory owned/readable by UID 101. Values select paths/images; never put PINs or passwords in the Compose file. Both directories must have mode 0700; all files must be regular files with mode 0600.
@@ -86,14 +94,14 @@ The config directory contains `config.toml`, `identity.json`, DB CA certificate,
 
 Use `python3 scripts/production.py --context <context> config --quiet` before an operator-authorised rollout, then the same checked entry point with `up -d`. It rejects mutable image tags, missing files, symlinks and permissive directory/file modes and ownership mismatching each container UID. The bind-mount reference assumes ordinary Linux Docker UID mapping; user namespaces or desktop file sharing require separate ownership qualification. Direct Compose invocation bypasses these input guards and is not the supported entry point. The default host binding is loopback port 8443; selecting another bind address is an explicit operator network decision. The backend HTTP port is never published. The runtime mounts that private directory read-only; credential changes require a controlled server restart. Never place owner credentials in that directory.
 
-The proxy uses TLS 1.2/1.3, 64 KiB body limits, bounded headers/connections/timeouts, an IP budget and no automatic upstream retry. Request/error access logs are disabled because OIDC URLs can carry codes; application audit records provide business/security history. Use infrastructure metrics and health probes that do not capture credentials. Do not put an unconfigured proxy in front that lets clients choose their own source-IP identity; the reference ignores caller-supplied forwarding headers.
+The proxy uses TLS 1.2/1.3, 64 KiB body limits (101 MB for the script portal's upload addresses), bounded headers/connections/timeouts, an IP budget and no automatic upstream retry. Request/error access logs are disabled because OIDC URLs can carry codes; application audit records provide business/security history. Use infrastructure metrics and health probes that do not capture credentials. Do not put an unconfigured proxy in front that lets clients choose their own source-IP identity; the reference ignores caller-supplied forwarding headers.
 
 ## Helm
 
-The chart requires an immutable image digest, an existing runtime-only Secret and explicit egress destination/port rules. A default-deny NetworkPolicy admits HTTP only from the configured TLS ingress namespace and pod labels. DNS uses kube-system/k8s-app=kube-dns; adapt this selector for the intended cluster. The CNI must actually enforce NetworkPolicy. Supply a separately configured TLS ingress with the same body/header/connection/time limits as the Compose proxy; the chart intentionally does not create public ingress or certificates.
+The chart requires an immutable image digest, an existing runtime-only Secret and explicit egress destination/port rules. A default-deny NetworkPolicy admits HTTP only from the configured TLS ingress namespace and pod labels. DNS uses kube-system/k8s-app=kube-dns; adapt this selector for the intended cluster. The CNI must actually enforce NetworkPolicy. If you use a SIEM, threat lists or a script sandbox, allow egress to them too. Supply a separately configured TLS ingress with the same body/header/connection/time limits as the Compose proxy, including the larger ones for uploads; the chart intentionally does not create public ingress or certificates.
 
 Run migrations as an explicit owner-controlled one-shot job/command before applying the server revision. Do not add owner credentials to the chart's runtime Secret. Projected runtime secrets are copied to regular 0600 files in a memory-backed volume, with no service-account token, root user, writable root filesystem or Linux capabilities.
 
-`/livez` reports HTTP process liveness and does not restart the service for a database outage. `/healthz` checks database reachability and the logged-in PKCS#11 session with a bounded response timeout; busy/unavailable HSM checks make the instance unready. This probe does not create a signature or prove a particular key's policy/availability. Set vendor module transport timeouts; an uninterruptible native call requires operator recovery. In-flight signing intents must never be blindly retried.
+`/livez` reports HTTP process liveness and does not restart the service for a database outage. `/healthz` checks database reachability and the logged-in PKCS#11 session (or the key in Azure Key Vault) with a bounded response timeout; busy/unavailable HSM checks make the instance unready. This probe does not create a signature or prove a particular key's policy/availability. Set vendor module transport timeouts; an uninterruptible native call requires operator recovery. In-flight signing intents must never be blindly retried.
 
 Before go-live, qualify the actual HSM/provider, TLS/IdP and restricted DB roles, validate ingress/CNI enforcement, pin the signing/audit public keys independently, rehearse your real HSM/DB restore procedure and review the exact deployed image/configuration. The repository tests establish software/reference-container behaviour only. No HA, public trust, FIPS validation or compliance certification is claimed.

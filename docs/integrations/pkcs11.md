@@ -1,6 +1,10 @@
 # PKCS#11 client provider
 
-Status: Phase 6 local and hosted acceptance passed. Supported initial signing profile: RSA-3072 and SHA-256 on Linux. This client module is distinct from the server's HSM backend. It stores no private key, creates no certificate, and claims no hardware assurance or public trust. Use an HSM-backed server key for real custody; software remains lab-only.
+This lets signing tools you already use, such as `osslsigncode` and `jsign`, sign with a key in Brigalow. The tool runs on your build machine and sends only a fingerprint.
+
+Use it for programs too big for the [script portal](../script-portal.md#programs-and-installers), which stops at 50 MB. Brigalow never sees the file, so none of the portal's checks apply, and the portal's own key refuses these requests.
+
+Tested with RSA-3072 and SHA-256 on Linux. It's a PKCS#11 module, so Microsoft's SignTool can't use it. This client module is distinct from the server's HSM backend. It stores no private key, creates no certificate, and claims no hardware assurance or public trust. Use an HSM-backed server key for real custody; software remains lab-only.
 
 Build with `cargo build --locked -p brigalow-pkcs11`. The module is `target/debug/libbrigalow_pkcs11.so` on Linux. Point `BRIGALOW_PKCS11_CONFIG` to a non-secret TOML file:
 

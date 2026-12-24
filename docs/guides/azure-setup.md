@@ -101,9 +101,9 @@ Create one group for each role:
 
 | Group | People in it can |
 | --- | --- |
-| `brigalow-submitters` | Upload scripts and download their own signed copies |
+| `brigalow-submitters` | Upload files and download their own signed copies |
 | `brigalow-approvers` | Read every upload, and approve other people's |
-| `brigalow-admins` | Manage people, projects and policies, and read every script and the audit log |
+| `brigalow-admins` | Manage people, projects and policies, and read every upload and the audit log |
 | `brigalow-custodians` | Register signing keys. They can't upload or approve |
 
 Two more roles, **Auditor** and **Project administrator**, don't have a group. Give them on the **Users** page.
@@ -134,9 +134,11 @@ source "$W/app-command"
 curl "$B/healthz"
 ```
 
-The `app` stage rebuilds all of Brigalow's settings from the options you give it. **If you leave one out next time, such as `--sentinel`, that feature turns off.** That's why the command goes in a file.
+The `app` stage rebuilds all of Brigalow's settings from the options you give it. **If you leave one out next time, such as `--sentinel`, `--macros` or `--programs`, that feature turns off.** That's why the command goes in a file.
 
 You should see `"status":"ok"`.
+
+The site takes PowerShell scripts. To take [Office files with macros](../script-portal.md#office-files-with-macros) too, add `--macros` to the command. To take [programs and installers](../script-portal.md#programs-and-installers), add `--programs`. Both can wait until everything else works.
 
 ## 7. Give the script key a certificate
 
@@ -185,7 +187,7 @@ The last reply should include `"state":"active"`.
 
 ## 8. Say who approves what
 
-You need two policies: one for scripts that pass every check, and one for scripts a person must read. In the second, `role:approver` means anyone with the Approver role can decide, except on their own scripts.
+You need two policies: one for scripts that pass every check, and one for files a person must decide on. In the second, `role:approver` means anyone with the Approver role can decide, except on their own uploads.
 
 ```bash
 python3 - "$KEY" > "$W/policies.txt" <<'PY'
@@ -221,7 +223,9 @@ Group changes reach a browser at the next sign-in. The Azure CLI can take about 
 | Microsoft says the reply address doesn't match | Compare the app registration's redirect address with `$B/auth/$ORG/entra/callback` |
 | "You don't have access yet" | Give them a role on the **Users** page, or add them to a group |
 | "Sign-in didn't finish" | They took more than five minutes, or their browser used the wrong account. They can choose **Use a different account** |
-| A script says "The checks couldn't finish" | Look for errors in the sandbox resource group, whose name ends in `-sandbox` |
+| A file says "The checks couldn't finish" | Look for errors in the sandbox resource group, whose name ends in `-sandbox` |
+| Every Office file or program says that, but scripts are fine | The sandbox image is old. Build it again as in step 3, then run the `app` stage |
+| Brigalow says signing Office macros, or programs and installers, isn't turned on | `--macros` or `--programs` was missing the last time the `app` stage ran. Add it to `$W/app-command` and run that again |
 | A command returns `Forbidden` | You're missing the role for that step, or your Azure CLI token is older than the group change |
 
 ## Open a working session
@@ -253,12 +257,14 @@ When you finish, delete `session.txt` and `session.json`. If anything else in th
 
 ## Upgrading
 
-Open a working session, and check that no script is **Checking**. Build both images as in step 3, then apply database changes before starting the new version:
+Open a working session, and check that nothing is **Checking**. Build both images as in step 3, then apply database changes before starting the new version:
 
 ```bash
 deploy --stage migrate
 source "$W/app-command"
 ```
+
+**Turning on `--macros` or `--programs` for the first time?** Do all of this first, then add the option to `$W/app-command` and run it again. An old sandbox image can't scan those files, and programs need database migration 19.
 
 ### If your private folder has a file called `owner_password`
 

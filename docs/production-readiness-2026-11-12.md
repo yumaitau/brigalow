@@ -2,6 +2,8 @@
 
 Date: 12 November 2026. Scope: self-hosted signing software and a single-instance deployment reference, not a deployed production service.
 
+**Update, 24 December 2026:** production mode now also accepts Azure Key Vault, and GitHub stopped running the full Compose suite on every change on 13 December. The script portal came later, and this review doesn't cover it. The [roadmap](../ROADMAP.md) says where things stand.
+
 ## Delivered changes
 
 - All direct RSA/P-256 operations use current RustCrypto families; JWT verification uses jsonwebtoken/AWS-LC. OAuth2 PKCE plus explicit OIDC claim checks replace the advisory-bearing OIDC dependency chain. SQLx 0.9 uses a Postgres-only facade; Askama excludes unused TOML parsing. See [ADR 0003](decisions/0003-dependency-audit.md).

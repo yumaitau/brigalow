@@ -17,14 +17,15 @@ In October 2026 the Australian Signals Directorate (ASD) evolved the Essential E
 
 ## Where Brigalow helps
 
-Scripts mostly come under **Trustworthy software (PRO-07)**, which replaces application control and the macro strategy.
+Scripts, macros and programs mostly come under **Trustworthy software (PRO-07)**, which replaces application control and the macro strategy.
 
 | Principle | Action, in short | What Brigalow does | What you still do |
 | --- | --- | --- | --- |
-| **Trustworthy software** (PRO-07) | Only supported, verified and authorised software runs. Exceptions are few, approved, time-limited and reviewed | Checks each PowerShell script, records who authorised it, and signs it so Windows can tell. Nobody can override a block | Turn on App Control or `AllSigned`. Without them, unsigned scripts still run. Keep your own register of exceptions, because Brigalow doesn't give a signed script an end date |
+| **Trustworthy software** (PRO-07) | Only supported, verified and authorised software runs. Exceptions are few, approved, time-limited and reviewed | Checks each PowerShell script, records who authorised it, and signs it so Windows can tell. Nobody can override a block | Turn on App Control. `AllSigned` helps with scripts, but [there are ways around it](../proof/windows-lab/README.md#scripts). Keep your own register of exceptions, because Brigalow doesn't give a signed file an end date |
+| **Trustworthy software** (PRO-07) | The same, for programs and installers | The uploader has to say where it came from, and a person approves every one. This is off by default. A signature doesn't show that a program is safe | Turn on App Control. Without it, [Windows runs unsigned and altered programs](../proof/windows-lab/README.md#programs) |
 | **Trustworthy software** (PRO-07) | Office macros are part of this. ASD's transition guide says trusted publisher arrangements can be evidence | A person reads every macro, then it's signed with Microsoft's V3 signature. This is off by default. [Office 2024 accepts it](../proof/office-macros/README.md), and we haven't tested other versions | Set Office to run only macros from trusted publishers, and turn macros off for people who don't need them |
 | **Trustworthy software** (PRO-07) | Administrative tools are limited to an approved set, and run only from known places | Gives you an approved set of administrative scripts | Limit where they run, and who can run them |
-| **Cyber supply chain security** (PRO-16) | Software is checked for integrity and authenticity before use | Scans each script, compares it with threat lists and runs it in a sandbox. It checks signed scripts again when a list changes | Everything that isn't a PowerShell script or an Office macro |
+| **Cyber supply chain security** (PRO-16) | Software is checked for integrity and authenticity before use | Scans each file and compares it with threat lists, and again when a list changes. Runs scripts in a sandbox. Records where each program came from | Check that the maker really made it, and test it. Brigalow can't run a program, and doesn't check the files inside an installer one by one |
 | **Centralised event logging** (DET-01) | Logs can't be changed or deleted, and important ones go to a central store | Its own log is add-only and chained, and can be [sent to your SIEM](../guides/siem.md) over an encrypted connection | Protect the central store, and collect logs from your other systems |
 | **Secure administration** (PRO-05) | Administrative changes are recorded, with who, when and what | Records changes made in Brigalow to people's access, projects, policies and keys | Record changes to your Entra ID groups, and what scripts change on your computers. Brigalow doesn't see either |
 | **Identity, credential and access management** (PRO-13) | Passwords left in code and files are found | Spots one common way of writing a password in a script, and sends that script to a reviewer | Use a proper secret scanner on your scripts and everything else |
@@ -33,7 +34,7 @@ Scripts mostly come under **Trustworthy software (PRO-07)**, which replaces appl
 
 - **Office's macro settings** (PRO-04). Turning macros off, blocking the ones from the internet and stopping people changing the settings all happen on your computers.
 - **Watching what runs** (DET-04). Turn on PowerShell logging and use your endpoint protection.
-- **Setting up computers** (PRO-04). Brigalow signs scripts, but your team manages the settings that trust them. [Our test](../proof/app-control/README.md) shows the rules we used.
+- **Setting up computers** (PRO-04). Brigalow signs files, but your team manages the settings that trust them. [Our test](../proof/app-control/README.md) shows the rules we used.
 - **Everything else in ASD Essentials,** including patching, backups, sign-in, governance and incident response.
 
 ## Evidence for an assessor
@@ -42,13 +43,14 @@ ASD looks for proof that a control keeps working, not only that it was switched 
 
 | Evidence | Where it comes from |
 | --- | --- |
-| Which scripts were signed, blocked or rejected, who decided, when and why | **Audit log**, then **Download for Excel** |
+| Which files were signed, blocked or rejected, who decided, when and why | **Audit log**, then **Download for Excel** |
+| Where each program came from | Its own page, and **Download as evidence** |
 | Proof that nobody changed those records | **Download as evidence**, then `brig audit verify brigalow-audit.jsonl`. Compare the last entry with your SIEM's copy to show that none are missing from the end |
 | Regular access reviews, daily checks and restore tests | The records you keep from the Standard Operating Procedures |
-| Signed scripts being checked again when threat lists change | **Threat lists**, and `threat.found_later` in the audit log |
-| Unapproved scripts not running | Your own App Control or `AllSigned` test on a computer. Brigalow can't show this |
+| Signed files being checked again when threat lists change | **Threat lists**, and `threat.found_later` in the audit log |
+| Unapproved files not running | Your own App Control test on a computer. Brigalow can't show this. [Ours](../proof/windows-lab/README.md) is an example of what to test |
 
-An assessor will look at each domain separately. Scripts for servers, administrators and staff computers may need their own evidence.
+An assessor will look at each domain separately. Files for servers, administrators and staff computers may need their own evidence.
 
 ## Where this comes from
 

@@ -1,18 +1,18 @@
 # Send email from Brigalow
 
-Brigalow can email reviewers when a script needs them, remind them, tell authors the result, and warn administrators when something needs attention. It sends through Microsoft Graph from a Microsoft 365 mailbox, signed in as its own managed identity. There's no password to store.
+Brigalow can email reviewers when a file needs them, remind them, tell people what happened to their uploads, and warn administrators when something needs attention. It sends through Microsoft Graph from a Microsoft 365 mailbox, signed in as its own managed identity. There's no password to store.
 
-An email never approves anything. It links to the script's page, where the reviewer signs in, reads the script and decides.
+An email never approves anything. It links to the file's page, where the reviewer signs in, checks the file and decides.
 
 ## What it sends
 
 | Who | When |
 | --- | --- |
-| Reviewers | A script needs their decision. Again after 24 hours, and 24 hours before it closes |
-| Script authors | A reviewer approves or rejects their script, or nobody decides in time |
-| Administrators | Someone is waiting for access. Nobody can approve a script. A signed script turns up on a threat list. The audit log has failed to reach your SIEM for an hour, or a threat list to update for a day. The signing certificate expires in 60, 30, 14, 7 or 1 days |
+| Reviewers | A script, Office file, program or installer needs their decision. Again after 24 hours, and 24 hours before it closes |
+| Whoever uploaded it | A reviewer approves or rejects it, or nobody decides in time |
+| Administrators | Someone is waiting for access. Nobody can approve a file. A signed file turns up on a threat list. The audit log has failed to reach your SIEM for an hour, or a threat list to update for a day. The signing certificate expires in 60, 30, 14, 7 or 1 days |
 
-Several things for one person go in one email, and nobody gets the same one twice. An email has the script's name, who uploaded it and any reviewer's reason. It never has the script itself.
+Several things for one person go in one email, and nobody gets the same one twice. An email has the file's name, who uploaded it and any reviewer's reason. One about a threat list also says what matched. No email ever has the file itself.
 
 People are written to at their sign-in name, so that has to be their email address. The **Email** page lists anyone Brigalow can't reach.
 
@@ -124,6 +124,6 @@ The **Email** page says what's wrong.
 | Azure didn't give Brigalow a sign-in token | The managed identity was removed from the app. Run the app command again |
 | Brigalow couldn't reach Microsoft Graph, or Microsoft's sign-in service | Something is blocking `graph.microsoft.com` or `login.microsoftonline.com` |
 
-Nothing is lost while it's down. When it's back, Brigalow sends what still matters and leaves out anything that's been dealt with.
+Brigalow keeps trying. When email is back, it sends what still matters and leaves out anything that's been dealt with. It gives up on a message after about a day and a half, so after a longer outage, look at **Approvals**, **Users** and **Threat lists** yourself.
 
 We tested this against a stand-in for Microsoft Graph, including an outage. On Azure, Brigalow then sent a real review email from a shared mailbox in another tenant, and the reviewer received it. We haven't tried a mailbox in Brigalow's own tenant, which skips one step, so send the test email before you rely on it.

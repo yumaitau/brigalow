@@ -2,6 +2,8 @@
 
 Checked on 23 December 2026 (Australian time) on the test deployment in Azure Australia East. The audit log itself isn't published here, because it names real people.
 
+**Update, 24 December 2026:** after five people had used the site, all 431 entries were in Sentinel, with the same hashes. See the [Windows test](../windows-lab/README.md#in-brigalow).
+
 | What we did | What happened |
 | --- | --- |
 | Sent the whole audit log to a Log Analytics table, the way Microsoft Sentinel reads it | All 173 entries arrived, from 1 to 173, with no gaps and no repeats |

@@ -1,6 +1,6 @@
 # 0007: Signing programs and installers
 
-Status: accepted. Built, and off unless a project turns it on. Date: 24 December 2026.
+Status: accepted. Built, and off unless a project turns it on. [Tested on Windows Server 2025](../proof/windows-lab/README.md) on 24 December 2026. Date: 24 December 2026.
 
 ## Decision
 
@@ -10,7 +10,7 @@ People can upload `.exe`, `.dll` and `.msi` files, the same way they upload Powe
 2. **The uploader has to say where it came from.** That's the main thing a reviewer has to go on, so an upload without it is refused. The answer is kept with the file and in the audit log.
 3. **A file that's already signed is refused.** Signing it again would put our name where the maker's was. The page names the publisher and says to trust them instead.
 4. **The same key, policies, approvals and audit log as scripts.** The signing key still refuses anything that didn't come through the portal.
-5. **At most 50 MB each.** Uploads are kept in the database and checked in memory. For bigger files, a build system can send a fingerprint instead and sign with `signtool`, `osslsigncode` or `jsign` through the [PKCS#11 module](../integrations/pkcs11.md). Brigalow doesn't see the file then.
+5. **At most 50 MB each.** Uploads are kept in the database and checked in memory. For bigger files, a build system can send a fingerprint instead and sign with `osslsigncode` or `jsign` through the [PKCS#11 module](../integrations/pkcs11.md), on Linux. Brigalow doesn't see the file then, so the portal's checks don't apply.
 
 Drivers are refused, because Windows needs Microsoft's signature on them. `.msix`, `.appx`, `.cab`, `.ocx` and `.msp` aren't supported yet.
 
@@ -30,7 +30,7 @@ Text found inside a compiled program never blocks it, because it may only be a m
 Microsoft Authenticode with SHA-256, in the same CMS signature as scripts.
 
 - **Programs.** The hash covers the whole file except the checksum and the place for the signature. The file is padded to 8 bytes, the signature goes on the end, and the checksum is worked out again.
-- **Installers.** The hash covers every stream and storage. Brigalow also adds `MsiDigitalSignatureEx`, which covers their names, sizes and times. Without it, two files inside an installer could swap names and keep the signature.
+- **Installers.** The hash covers every stream and storage. Brigalow also adds `MsiDigitalSignatureEx`, which covers their names, sizes and times. Without it, two files inside an installer could swap names and keep the signature. The signature also carries the installer's file name, because Windows shows the administrator a made-up one otherwise.
 
 `osslsigncode`, which has nothing to do with Brigalow, verifies both and works out the same hashes, including for the real 7-Zip installer and programs. A test repeats this with sample files (AT-PRG-01).
 
@@ -44,6 +44,7 @@ What was read is saved when the file is checked, so showing its page never means
 
 - **It doesn't show that a program is safe.** A signature means a named person accepted this exact file.
 - **It doesn't look inside the files an installer carries.** The malware scan unpacks them, but the rules and the listing don't. Get a program signed before you put it in an installer.
+- **It doesn't stop anything by itself.** Windows runs unsigned programs, and altered ones, unless App Control is on. [Our test](../proof/windows-lab/README.md#programs) shows both.
 - **It doesn't give public trust.** Windows on other people's computers will still say the publisher is unknown.
 
 ## Alternatives

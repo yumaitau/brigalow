@@ -1,45 +1,75 @@
 # Roadmap
 
-Phased so each phase ends with something runnable and tested. Acceptance test IDs refer to [docs/acceptance-tests.md](docs/acceptance-tests.md). One GitHub issue tracks each phase.
+What's done, what isn't, and what comes next. Checked against the code and tests on 24 December 2026. Test IDs refer to the [acceptance tests](docs/acceptance-tests.md).
 
-Rule for every phase: security controls ship with the feature they protect, not later.
+Two rules for everything here: security controls ship with the feature they protect, and nothing is done until its tests are automated and pass.
 
-## Phase 0: Foundations
-Workspace, CI (fmt, clippy, test, secret scan), config loading with `lab`/`production` modes, health endpoint, Postgres + migrations, tenancy model, audit chain in `brigalow-core` with tests, docker compose for Postgres and SoftHSM2.
-Exit: AT-OPS-01, AT-AUD-01, AT-TEN-01 (store level).
+## Where things stand
 
-## Phase 1: Identity and access
-OIDC sign-in for humans, sessions with CSRF protection, roles, API tokens (hashed, scoped, expiring), CI workload OIDC verification with configured issuers and claim rules.
-Exit: AT-ID-01..03, AT-WEB-01, AT-TEN-01 (API level).
+- **Every phase below is built,** apart from the parts listed under [Not done](#not-done).
+- **The portal works from start to finish** on a test site in Azure, and its files have been [tested on Windows](docs/proof/windows-lab/README.md). There's no production deployment.
+- **The full test suite runs on our own computers,** with `scripts/e2e.sh`, and in the manual release workflow. GitHub stopped running it on every change on 13 December 2026. It still runs the unit tests, fuzzing, the sandbox test and the independent signature checks.
 
-## Phase 2: Keys and certificates
-`KeyBackend` trait, PKCS#11 backend against SoftHSM2, lab software backend, key purpose and online/offline state, CSR generation, certificate chain import and validation, trust tier labelling.
-Exit: AT-KEY-01..03, AT-CERT-01..02.
+## The original phases
 
-## Phase 3: Signing requests and policy
-Projects, signing policies, submitter rules, digest signing API, `brig sign` (hash locally, raw signature and detached CMS), RFC 3161 timestamping via configured TSA.
-Exit: AT-POL-01..03, AT-SIGN-01..03.
+| Phase | What it added | Tests | Status |
+| --- | --- | --- | --- |
+| 0. Foundations | Configuration, health checks, Postgres and migrations, separate organisations, the audit chain | AT-OPS-01, AT-AUD-01, AT-TEN-01 | Done |
+| 1. Identity and access | OpenID Connect sign-in, sessions, roles, API tokens, build system identity | AT-ID-01 to 03, AT-WEB-01, AT-TEN-01 | Done |
+| 2. Keys and certificates | PKCS#11 and lab key backends, certificate requests and imports, trust tiers | AT-KEY-01 to 03, AT-CERT-01 and 02 | Done |
+| 3. Signing and policy | Projects, policies, the digest signing API, `brig sign`, detached CMS, timestamps | AT-POL-01 to 03, AT-SIGN-01 to 03 | Done |
+| 4. Approvals and release windows | Approval by several people, expiry, release windows with a limit on signatures, webhooks | AT-APR-01 to 03, AT-REL-01 and 02 | Done |
+| 5. Gates and provenance | Signed outside checks, an example rebuild check, in-toto and SLSA provenance | AT-GATE-01 and 02, AT-ATT-01 | Done |
+| 6. Client integrations | PKCS#11 module, GitHub Action, tested recipes for `osslsigncode`, `jsign`, `cosign`, GPG and OpenSSL | AT-INT-01 | Done, on Linux |
+| 7. Private CA | Optional internal CA, 72-hour certificates, revocation by day | AT-CA-01 and 02 | Done |
+| 8. Hardening and operations | Rate limits, signed audit checkpoints, fuzzing, restore drill, Helm chart, release bundle with a software bill of materials, review checklist | AT-AUD-02, AT-OPS-02 to 05 | Done, apart from an outside security review |
+| 9. Outside signing services | A mock of the Cloud Signature Consortium API, a guide to HSM key attestation, an evaluation of Azure Artifact Signing | AT-PUB-01 | Done with a mock only. Artifact Signing was then built for real |
 
-## Phase 4: Approvals and release windows
-Async k-of-n approvals with deny-wins and expiry, approver exclusions, approval UI, release windows with signature caps, outbound notification webhooks.
-Exit: AT-APR-01..03, AT-REL-01..02.
+## Built since then
 
-## Phase 5: Gates and attestations
-Signed webhook gates (fail closed), reference gate for rebuild/hash validation, in-toto statement with SLSA provenance in a DSSE envelope bound to verified CI claims.
-Exit: AT-GATE-01..02, AT-ATT-01.
+None of this was in the original phases.
 
-## Phase 6: Client integrations
-PKCS#11 provider module for existing tools, GitHub Action wrapper, documented recipes for osslsigncode, jsign, cosign, GPG, OpenSSL. Each recipe has an automated test in CI on Linux.
-Exit: AT-INT-01.
+| What | Tests | Tried for real |
+| --- | --- | --- |
+| **Script portal:** upload, malware scan, code rules, sandbox, automatic signing of harmless scripts, reviews with reasons, search, and use from a pipeline | AT-SCR-01 to 09 | [Azure](docs/proof/azure-australia-east/README.md) and [Windows](docs/proof/windows-lab/README.md) |
+| **Azure:** Key Vault HSM keys, deployment templates, and every password in a closed vault | Unit tests | [Azure](docs/proof/operations/README.md#passwords-and-the-vault) |
+| **Azure Artifact Signing** | AT-AZS-01 | [Azure and Windows](docs/proof/azure-artifact-signing/README.md) |
+| **Users page,** names, in-app help, and command-line sign-in | AT-USR-01, AT-HELP-01, AT-ID-04 and 05 | [Five people](docs/proof/windows-lab/README.md#in-brigalow) |
+| **Audit log page** and evidence download | AT-LOG-01 | [Azure](docs/proof/operations/README.md) |
+| **SIEM:** Splunk, Microsoft Sentinel, syslog and HTTPS | AT-SIEM-01 | Sentinel only. The rest were tested against a local stand-in |
+| **Email** and reminders through Microsoft Graph | AT-MAIL-01 and 02 | [One mailbox](docs/proof/operations/README.md#email-from-another-tenant) |
+| **Threat lists** by TAXII 2.1, and MITRE ATT&CK | AT-INTEL-01 | MITRE's server only |
+| **Office macros** | AT-MAC-01 to 04 | [Office 2024](docs/proof/office-macros/README.md) |
+| **Programs and installers** | AT-PRG-01 to 04 | [Windows Server 2025](docs/proof/windows-lab/README.md) |
 
-## Phase 7: Private CA and short-lived certificates
-Optional internal CA (root offline or in HSM), short-lived leaf certs per signing profile (default 72h), operator-configured durable profile OID, CRL publication, revocation by day.
-Exit: AT-CA-01..02.
+We also wrote the [PDF and Word documents](docs/documents/README.md), pages for [Confluence](docs/confluence/README.md), and notes on [ASD Essentials](docs/compliance/asd-essentials.md) and the [Essential Eight](docs/compliance/essential-eight.md).
 
-## Phase 8: Hardening and operations
-Rate limits, fuzzing of parsers, backup and restore drill, HA notes, Helm chart, signed release artefacts with SBOM, external security review checklist.
-Exit: AT-OPS-02..03.
+## Not done
 
-## Phase 9: Public-trust integrations (needs outside accounts)
-Remote-signing backend for CA services with a published API (for example the CSC API), a guide for HSM key attestation with a CA, and an evaluation of delegating to Azure Artifact Signing. Built and tested against mocks. No real enrolment, purchase or production use without Justin's explicit go-ahead.
-Exit: AT-PUB-01 (mock only).
+| Gap | What it means for now |
+| --- | --- |
+| No outside company has tested the security | Arrange your own test before you rely on it. [The checklist](docs/security-review-checklist.md) is a place to start |
+| Uploads are never deleted automatically | Agree how long to keep them with your records team |
+| Audit checkpoints need a PKCS#11 HSM | With Azure Key Vault, compare the last entry with your SIEM's copy |
+| No page for keys or policies | Custodians and administrators use the API |
+| One server only | Upgrades interrupt people for a moment |
+| The recommended Azure production design hasn't been built | The templates make the test design |
+| Not tested: Windows 11, Microsoft 365 Apps, 32-bit or older Office, PowerShell 7, App Control sent by Group Policy or Intune, a vendor's PKCS#11 HSM, a real Kubernetes cluster, heavy use | Test with what you use |
+
+## What comes next
+
+First, in the [recommended order](docs/research/macrosine.md#recommended-order):
+
+1. Test signed macros in Microsoft 365 Apps.
+2. A Windows sandbox, so fewer ordinary scripts need a reviewer. It could also give reviewers more to go on for programs.
+3. Scan folders and sign in bulk, with a report of what's unsigned or risky. Every risky file would still need its own decision.
+4. A ServiceNow app.
+
+Also planned, in no order:
+
+- More file types: `.msix`, `.appx`, `.cab`, `.ocx` and `.msp` ([decision 0007](docs/decisions/0007-programs.md)), and signing the files inside a package.
+- GitLab build identities, and other cloud key services.
+- A signed software bill of materials for what people sign.
+- Remote signing with a real CA service. It needs an outside account, and the project owner's explicit approval first.
+- More than one server at a time.
+- Builds of Brigalow that anyone can reproduce and compare.

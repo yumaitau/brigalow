@@ -1,6 +1,6 @@
 # Azure deployment (Australia)
 
-A small single-instance deployment for testing Brigalow, including the script portal. `main.bicep` accepts only `australiaeast` or `australiasoutheast`; every regional resource uses that one location. The private DNS zone is a global Azure object and holds only an internal database address.
+A small single-instance deployment for testing Brigalow, including the script portal. `main.bicep` accepts only `australiaeast` or `australiasoutheast`; every regional resource uses that one location. The two private DNS zones are global Azure objects, and hold only the internal addresses of the database and the vault.
 
 | Part | Service |
 | --- | --- |
@@ -8,7 +8,7 @@ A small single-instance deployment for testing Brigalow, including the script po
 | Passwords | The same vault, which only Brigalow's own network can reach |
 | App | Container Apps, exactly one replica |
 | Database | PostgreSQL flexible server, private network only |
-| Script sandbox | One Container Instance per upload, in a subnet with all outbound traffic denied and no managed identity |
+| Sandbox | One Container Instance per upload, in a subnet with all outbound traffic denied and no managed identity |
 | Images | Container Registry |
 
 To set it up, follow the [step-by-step guide](../../docs/guides/azure-setup.md).
@@ -18,7 +18,7 @@ To set it up, follow the [step-by-step guide](../../docs/guides/azure-setup.md).
 | | Key Vault HSM key (default) | Azure Artifact Signing (optional) |
 | --- | --- | --- |
 | Where it signs | Australia | Overseas. No Australian region offers it; Japan East is the closest |
-| What leaves Australia | Nothing, unless you add a timestamp service | The digest being signed, never the script or file |
+| What leaves Australia | Nothing, unless you add a timestamp service | The digest being signed, never the file |
 | Certificate | From your own CA. You renew it | From Microsoft, replaced about once a day |
 | Works with PowerShell `AllSigned` | Yes | [Not practically](../../docs/script-portal.md#artifact-signing-and-allsigned) |
 | Trusted by | Computers where you install your CA | Private profile: computers where you install its root. Public profile: Windows, once Microsoft has validated your organisation |
@@ -33,7 +33,7 @@ To set it up, follow the [step-by-step guide](../../docs/guides/azure-setup.md).
    ```
 
 2. In the Azure portal, open the account and complete **Identity validations**. Microsoft doesn't allow this step from the command line.
-3. Create one certificate profile per purpose. Scripts and ordinary files can't share one. A Basic account allows one profile of each type.
+3. Create one certificate profile per purpose. Portal uploads and files signed by their digest can't share one. A Basic account allows one profile of each type.
 4. Give the app's managed identity the `Artifact Signing Certificate Profile Signer` role on each profile.
 5. Run the `app` stage with `--artifact-signing` and `--tsa`, then register each profile as a key and create policies with `"timestamp": "required"`.
 
@@ -47,17 +47,24 @@ Add `--sentinel` to the `app` stage. Brigalow signs in as its managed identity a
 
 ### Accept Office files with macros
 
-Add `--macros` to the `app` stage to accept [Office files with macros](../../docs/script-portal.md#office-files-with-macros). Rebuild the sandbox image first.
+Add `--macros` to the `app` stage to accept [Office files with macros](../../docs/script-portal.md#office-files-with-macros). Rebuild the sandbox image first, or none of them will finish.
+
+**Keep it in the command you save.** Every `app` run starts from nothing, so a later one without `--macros` turns this off again.
 
 ### Accept programs and installers
 
-Add `--programs` to the `app` stage to accept [`.exe`, `.dll` and `.msi` files](../../docs/script-portal.md#programs-and-installers). Rebuild the sandbox image first.
+Add `--programs` to the `app` stage to accept [`.exe`, `.dll` and `.msi` files](../../docs/script-portal.md#programs-and-installers) of up to 50 MB each. First, in this order:
+
+1. Rebuild both images.
+2. Run `--stage migrate`. Programs need database migration 19.
+
+[Upgrading](../../docs/guides/azure-setup.md#upgrading) has the commands. Keep `--programs` in the command you save, for the same reason as `--macros`.
 
 ### Send email
 
 Add `--email-from <mailbox>` to the `app` stage, with `--time-zone` if you aren't on Sydney time. Brigalow sends as its managed identity, so there's no password. An Exchange administrator has to allow it first. If the mailbox is in another tenant, add `--email-tenant` and `--email-app` too. See [the email guide](../../docs/guides/email.md).
 
-### Check scripts against threat feeds
+### Check uploads against threat feeds
 
 Add `--threat-feeds <file>` to the `app` stage. A feed's password goes into Key Vault with the `feed-password` stage. See [the threat list guide](../../docs/guides/threat-lists.md).
 

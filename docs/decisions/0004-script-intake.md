@@ -11,6 +11,8 @@ Date: 2026-12-22. Status: accepted.
 5. PowerShell Authenticode encoding is implemented with the existing `cms` and `der` crates. It adds no cryptography: hashing is RustCrypto and signatures come from the key backend. An independent implementation verifies it in tests.
 6. Azure Key Vault is a production backend, limited to enabled, non-exportable `RSA-HSM` 3072-bit keys at an exact version, using a managed identity. There is no client-secret option.
 
+> **24 December 2026:** the portal can now also take [Office macros](0006-office-macros.md) and [programs and installers](0007-programs.md), if a project turns them on. A person approves every one, so point 4 applies only to scripts.
+
 ## Why
 
 Checking a script needs its contents, so digest-only can't work for this feature. A separate purpose keeps that exception from weakening anything else. The sandbox runs Linux, where a Windows-only action can silently do nothing and look clean, so a quiet run alone can't justify a signature.

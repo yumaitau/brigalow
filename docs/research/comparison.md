@@ -38,6 +38,8 @@ Based on [evidence-register.md](evidence-register.md). Cell codes: **D** = vendo
 
 ## Patterns worth adopting (as ideas, not copies)
 
+As at 24 December 2026, Brigalow has its own version of all eight. The [roadmap](../../ROADMAP.md) says how each was tested.
+
 1. **Hash-only signing with native shims** (DigiCert, Venafi, EC, Azure; GaraTrust claims it). Small network payload; the artifact stays with the build. Not universal: SignPath uploads artifacts so it can deep-sign and inspect them.
 2. **Purpose-typed policies** so release keys can't be used by test policies (SignPath S3).
 3. **Deny-wins k-of-n approvals** (SignPath S4) that are **asynchronous**, unlike the fixed 100-second window in EC (E5).

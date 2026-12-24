@@ -80,9 +80,9 @@ Syslog sends no receipts. If your SIEM accepts a message and then loses it, Brig
 
 ## Anything else
 
-`kind = "https"` posts a JSON list of entries to `url` with `Authorization: Bearer <token>`. Any 2xx answer means accepted. Service desk tools such as ServiceNow and Jira can receive this through an integration platform: match on `Action`, and on `Details.reference` for the ticket number someone typed when uploading.
+`kind = "https"` posts a JSON list of entries to `url` with `Authorization: Bearer <token>`. Any 2xx answer means accepted. Service desk tools such as ServiceNow and Jira can receive this through an integration platform: match on `Action`, and on `Details.reference` for the ticket number someone typed when uploading. For a program or installer, `Details.origin` is what they said about where it came from.
 
-We [tested this with real Azure logs](../proof/operations/README.md). Splunk, HTTPS and syslog have been tested against a local stand-in, so check your own connection when you set it up.
+We [tested this with real Azure logs](../proof/operations/README.md). In [a later test](../proof/windows-lab/README.md), all 431 audit entries reached Microsoft Sentinel with the same hashes. Splunk, HTTPS and syslog have been tested against a local stand-in, so check your own connection when you set it up.
 
 ## What's in an entry
 
@@ -91,7 +91,7 @@ We [tested this with real Azure logs](../proof/operations/README.md). Splunk, HT
 | `TimeGenerated` | When it happened, in UTC |
 | `Seq` | Entry number, with no gaps |
 | `Actor`, `ActorName`, `ActorLogin` | Who did it. `Actor` never changes; names can |
-| `Action` | What they did, such as `script.uploaded`, `approval.decided` or `access.changed` |
+| `Action` | What they did, such as `script.uploaded`, `approval.decided` or `access.changed`. The ones that start with `script.` cover every kind of file, including Office files, programs and installers |
 | `Subject` | What they did it to |
-| `Details` | More about it. This includes reviewers' reasons and script names, but never a script's contents |
+| `Details` | More about it, such as file names, ticket numbers, where a program came from and reviewers' reasons. It never has the file itself. An entry about a file that was signed before a threat list named it includes the address that matched |
 | `PrevHash`, `EntryHash` | Links each entry to the one before, so an edited entry shows, and so does a gap in the middle |

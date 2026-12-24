@@ -1,6 +1,6 @@
 # Macrosine compared with Brigalow
 
-Reviewed 22 December 2026, and again on 23 December against its [features page](https://www.macrosine.com.au/features), from Macrosine's public website, brochure, case study and product screenshots. We have not used the product. "Not stated" means its public material doesn't say, not that the feature is missing.
+Reviewed 22 December 2026, and again on 23 December against its [features page](https://www.macrosine.com.au/features), from Macrosine's public website, brochure, case study and product screenshots. We have not used the product. Brigalow's side was updated on 24 December. "Not stated" means its public material doesn't say, not that the feature is missing.
 
 ## What it is
 
@@ -13,9 +13,10 @@ Its [case study](https://docs.fujitsu/documents/apac-adauntingtaskofofficemacrom
 | | Macrosine | Brigalow |
 | --- | --- | --- |
 | PowerShell upload, scan, sandbox, sign, download | Yes | Yes |
-| Office macros (VBA) | Yes | New and off by default. Checked, read by a person and signed. [Tested in desktop Office 2024](../proof/office-macros/README.md) |
+| Office macros (VBA) | Yes | Yes, off by default. Checked, read by a person and signed. [Tested in desktop Office 2024](../proof/office-macros/README.md) |
+| Programs and installers (`.exe`, `.dll`, `.msi`) | Not stated. Its features page names only macros and PowerShell scripts, with "a range of scripting files" | Yes, off by default. A person approves every one. [Tested on Windows Server 2025](../proof/windows-lab/README.md) |
 | Sandbox | FortiSandbox or Trellix IVX, bought separately (shown in screenshots) | Built in; Linux only, so Windows-only behaviour goes to a reviewer |
-| Risk levels | Clean, Low, Medium, High | Same levels, each with a plain reason and line number |
+| Risk levels | Clean, Low, Medium, High | Same levels, each with a plain reason and, where there is one, a line number |
 | Risky result | An administrator can override the rating | Someone other than the author must approve. High risk can't be overridden |
 | Bulk upload | Yes, used at 900,000-file scale | 20 files and 100 MB at a time, plus an API |
 | Signing key | "Public and private digital certificate support"; HSM use not stated | HSM only in production; keys can't be exported |
@@ -29,16 +30,16 @@ Its [case study](https://docs.fujitsu/documents/apac-adauntingtaskofofficemacrom
 | Dashboard, search, filters | Yes | Yes |
 | Portal branding and support details | Yes | Your logo and help desk details. Colours are fixed |
 | Public and private certificates | Yes | Yes, using a certificate you import |
-| Compliance help | ACSC, AESCSF, ADHA, Essential Eight | [Essential Eight notes](../compliance/essential-eight.md) only |
+| Compliance help | ACSC, AESCSF, ADHA, Essential Eight | Notes on [ASD Essentials](../compliance/asd-essentials.md) and the [Essential Eight](../compliance/essential-eight.md) only |
 | User guides | Yes | Yes |
 | Product support | Paid, from Fujitsu | None included |
 | Where it runs | On-premises, Azure, AWS | Anywhere containers run; Azure Australia template included |
 | Price | Not published | Free, Apache-2.0 |
-| Track record | Government customers | None yet |
+| Track record | Government customers | None yet. Only a test site, and [a test with five people](../proof/windows-lab/README.md) |
 
 ## Where Brigalow is already stronger
 
-- **The key can't be misused.** The portal's key signs only what the portal scanned. Asking it to sign anything else is refused.
+- **The key can't be used on files that skipped the checks.** The portal's key signs only what the portal scanned. Asking it to sign anything else is refused.
 - **It assumes the sandbox can be fooled.** Automatic signing is limited to scripts made only of known read, calculate and print commands. Everything else goes to a person.
 - **Reviewers see evidence.** They get the source, findings with line numbers and what the script did, not just a score.
 - **Open source**, so security teams can inspect it.
@@ -48,7 +49,7 @@ Its [case study](https://docs.fujitsu/documents/apac-adauntingtaskofofficemacrom
 1. **Experience with Office macros.** This is most of its market. Brigalow now checks and signs them without Windows, using the newest "V3" signature that ASD asks for, and [Office 2024 accepts the result](../proof/office-macros/README.md). But it's new, and nobody uses it for real work yet. Macrosine also runs macros in a commercial sandbox, and Brigalow can't run them at all.
 2. **Backlog tools.** Finding, queueing and re-signing thousands of existing files.
 3. **Ready-made integrations** with ServiceNow and commercial sandboxes.
-4. **More script types.** It says it supports "a range of scripting files". Brigalow accepts `.ps1`, `.psm1` and `.psd1`, and Office files with macros.
+4. **More script types.** It says it supports "a range of scripting files". Brigalow accepts `.ps1`, `.psm1` and `.psd1`, Office files with macros, and `.exe`, `.dll` and `.msi` files.
 5. **A supported product** with a vendor to call and government customers already using it.
 
 ## Recommended order

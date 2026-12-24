@@ -8,11 +8,11 @@ How Brigalow can help with the [Essential Eight maturity model](https://www.cybe
 
 | Requirement | Level | What Brigalow does | What you still do |
 | --- | --- | --- | --- |
-| Application control restricts scripts to an approved set | 1 to 3 | Signs only scripts that passed checks or a reviewer, with one certificate your rules can name | Turn on App Control or AppLocker. [Our test](../proof/app-control/README.md) shows the rules we used |
+| Application control restricts programs, libraries, scripts and installers to an approved set | 1 to 3 | Signs only files that passed checks or a reviewer, with one certificate your rules can name. Programs and installers are off by default, and a person approves every one | Turn on App Control or AppLocker. We tested App Control: [the rules we used](../proof/app-control/README.md), and [what it blocked](../proof/windows-lab/README.md#on-windows) |
 | PowerShell uses Constrained Language Mode | 3 | Scripts it signs run with full access under App Control, and others run restricted, [as tested](../proof/app-control/README.md) | Enforce App Control |
 | PowerShell module, script block and transcription events are logged centrally | 2 and 3 | Nothing. Windows makes these | Turn them on in Group Policy or Intune |
 | Event logs are protected from being changed or deleted | 2 and 3 | Its own log is add-only, each entry is chained to the last, and it can be [sent to your SIEM](../guides/siem.md) | Protect the logs from everything else |
-| Only trusted people decide what can run | Supports several | Someone other than the author must approve risky scripts and give a reason to reject them. Nobody can override a block | Review who has each role on the **Users** page |
+| Only trusted people decide what can run | Supports several | Someone other than the author must approve risky scripts, and every macro, program and installer. They give a reason to reject one. Nobody can override a block | Review who has each role on the **Users** page |
 | Office macros are checked for malicious code before they're signed | 3 | Scans each file, and a person reads every macro. This is off by default | Choose reviewers who read VBA |
 | Only Office macros from a trusted publisher run (or from a sandbox or Trusted Location), and only with a V3 signature | 3 | Makes only V3 signatures. [Office 2024 accepts them](../proof/office-macros/README.md) with the V3-only policy on | Test it with your version of Office, then set Office's macro policies |
 | Office macros can't call Windows directly (Win32 API) | 2 and 3 | Points these out to the reviewer | Block them on your computers |

@@ -1,8 +1,10 @@
-# PowerShell script portal
+# Script portal
 
 New here? Start with the [step-by-step guides](../README.md#guides).
 
-People upload a script in the browser. Brigalow scans it for malware, reviews the code, runs it in a sealed sandbox and signs it if it's safe. It is off unless you configure it.
+People upload a PowerShell script in the browser. Brigalow scans it for malware, checks the code and runs it in a sealed sandbox. Harmless scripts are signed straight away. Risky ones wait for a person, and dangerous ones are blocked. The portal is off unless you configure it.
+
+It can also sign [Office macros](#office-files-with-macros) and [programs and installers](#programs-and-installers). Each is a separate option, and a person approves every one.
 
 ## What happens to a script
 
@@ -25,26 +27,38 @@ Automatic signing is deliberately narrow: only scripts made of commands known to
 
 ## Office files with macros
 
-Set `macros = true` for a project to accept `.docm`, `.dotm`, `.xlsm`, `.xltm`, `.xlam`, `.pptm`, `.potm` and `.ppam` files too. They go through the same page, malware scan, threat lists, approvals and audit log, with these differences:
+Set `macros = true` for a project (`--macros` on Azure) to accept `.docm`, `.dotm`, `.xlsm`, `.xltm`, `.xlam`, `.pptm`, `.potm` and `.ppam` files too. They go through the same page, malware scan, threat lists, approvals and audit log, with these differences:
 
 - **Every one needs a reviewer.** Brigalow reads the code and points out risks, but can't run it.
 - **The signed copy is rebuilt from the code the reviewer read.** The compiled copy and any older signature are left out.
 - **Some files can't be signed:** older formats such as `.xls`, files with a password, Excel 4.0 macro sheets, and documents already signed as a whole. The page says what to do about each.
 
-It uses Office's newest macro signature, V3. Office needs an update from about March 2021 or later to accept it. [How it works, and what isn't proven yet](decisions/0006-office-macros.md).
+It uses Office's newest macro signature, V3. Office needs an update from about March 2021 or later to accept it. [How it works](decisions/0006-office-macros.md), and [what happened in Office 2024](proof/office-macros/README.md).
 
 Update the sandbox image before you turn this on. An older one refuses Office files, so they'd all end as "Couldn't finish".
 
 ## Programs and installers
 
-Set `programs = true` for a project to accept `.exe`, `.dll` and `.msi` files too, up to 50 MB each. They go through the same page, malware scan, threat lists, approvals and audit log, with these differences:
+Set `programs = true` for a project (`--programs` on Azure) to accept `.exe`, `.dll` and `.msi` files too, up to 50 MB each. They go through the same page, malware scan, threat lists, approvals and audit log, with these differences:
 
-- **Every one needs a reviewer,** because nobody can read a finished program and Brigalow can't run one.
+- **Every one needs a reviewer,** because nobody can read a finished program and Brigalow can't run one. Reviewers can download a copy to try on a spare computer. Its name ends in `.unsigned`, so it can't start by accident.
 - **The uploader has to say where it came from.** Reviewers check that first.
 - **For an installer, the reviewer sees what it would do:** every command and script it runs, the services and files it installs, and the Windows settings it changes.
 - **Some files can't be signed:** ones that already have a signature, drivers, archives such as `.zip`, and packages such as `.msix`. The page says what to do about each.
 
-Sign a program before you put it in an installer, then sign the installer. [How it works](decisions/0007-programs.md). Update the sandbox image first, as for Office files.
+Signing an installer doesn't sign the files inside it. Get the program signed, build the installer with the signed copy, then get the installer signed.
+
+Before you turn this on, update the sandbox image, as for Office files, and [apply the database changes](operations.md#upgrade). Brigalow checks up to three files at a time, but a program is checked on its own, so other uploads may wait a little longer.
+
+For a file bigger than 50 MB, a build system can send a fingerprint and sign through the [PKCS#11 module](integrations/pkcs11.md). That skips the portal's checks. [How it all works](decisions/0007-programs.md)
+
+## Before you share a signed file
+
+Windows marks anything you download, and the mark goes with the file to a shared folder. Until it's cleared, Windows asks everyone before a program runs, and Office opens files in Protected View. A form that shows when a workbook opens can also give an error.
+
+Right-click your signed copy, choose **Properties**, tick **Unblock** and choose **OK**. In PowerShell, use `Unblock-File`. Scripts weren't affected in [our test](proof/windows-lab/README.md#what-to-know-before-you-share-signed-files).
+
+If the file is on a file server, Windows also has to treat that server as part of your own network. Otherwise it warns about every program there and doesn't show who signed it. Use the Group Policy setting **Intranet Sites: Include all network paths (UNCs)**.
 
 ## Make Windows require signed scripts
 
@@ -54,9 +68,24 @@ Install your root certificate in *Trusted Root Certification Authorities* and th
 Set-ExecutionPolicy AllSigned -Scope LocalMachine
 ```
 
-Test on a few machines first: this blocks every unsigned script. Microsoft describes execution policy as a safeguard against mistakes, not a security boundary, so use App Control for Business as well where you need enforcement. In [our test](proof/app-control/README.md), `-ExecutionPolicy Bypass` got an unsigned script past `AllSigned` with full freedom; with App Control on, the same script ran restricted, and unsigned programs didn't run at all.
+Test on a few machines first: this blocks every unsigned script.
+
+Microsoft describes execution policy as a safeguard against mistakes, not a security boundary. This is what got an unsigned script past `AllSigned` in our tests:
+
+| | Set on the computer itself, as above | Set by Group Policy |
+| --- | --- | --- |
+| Adding `-ExecutionPolicy Bypass` | Runs, full freedom | Refused |
+| Piping the text into PowerShell | Not tested. Expect the same | Runs, full freedom |
+
+So set it by Group Policy, and add App Control for Business. With App Control on, a script that got past `AllSigned` ran restricted. See the [Windows test](proof/windows-lab/README.md#scripts) and [how we made the policy](proof/app-control/README.md).
 
 Signatures without a timestamp stop being valid when the signing certificate expires. Configure a timestamp service, or re-sign before then. With Azure Artifact Signing, certificates last 72 hours, so set `timestamp` to `required` in both policies.
+
+### Programs and installers need App Control
+
+Windows doesn't check a program's signature by itself, and `AllSigned` covers only PowerShell. Without App Control, unsigned programs run, and so does a signed program that's been altered. With it on, both are blocked, and unsigned or altered installers fail with error 1625. [What we saw](proof/windows-lab/README.md#programs)
+
+We loaded the policy on each computer ourselves. We haven't tested sending it by Group Policy or Intune, or Windows 11. Run yours in audit mode first.
 
 ### Artifact Signing and AllSigned
 
@@ -93,7 +122,7 @@ On Azure, use `kind = "azure_container_instances"`, which creates and deletes on
 
 Build the sandbox from `deploy/sandbox` and rebuild it daily: malware signatures are baked in because the sandbox has no network. Never give it a route out, a cloud identity or access to other systems. With `kind = "http"`, isolation is your responsibility.
 
-An `intake` key signs only scripts that went through these checks. Requests to sign a digest directly with it are refused.
+An `intake` key signs only files that went through these checks. Requests to sign a digest directly with it are refused.
 
 ## Use it from a pipeline
 
@@ -108,8 +137,9 @@ For a program or installer, add where it came from: `&origin=https://builds.exam
 
 ## Limits
 
-- A clean result means nothing bad was seen, not that a script is safe.
-- Uploads are stored in the database so reviewers and auditors can see what was signed. There is no automatic deletion yet. Don't upload scripts containing passwords. The checks catch only one common way of writing them.
-- Brigalow can't run Office macros to see what they do, so a person reads every one. A signature covers only the macros and forms, not the rest of the document. [Office 2024 accepts signed files](proof/office-macros/README.md). We haven't tested other versions.
+- A clean result means nothing bad was seen, not that a file is safe. A signature means the checks or a named person accepted that exact file.
+- Uploads are stored in the database so reviewers and auditors can see what was signed. There is no automatic deletion yet. Don't upload anything containing passwords. The checks catch only one common way of writing them in a script.
+- Brigalow can't run Office macros to see what they do, so a person reads every one. A signature covers only the macros and forms, not the rest of the document. [Office 2024 accepts signed files](proof/office-macros/README.md). We haven't tested Microsoft 365 Apps, or older or 32-bit versions.
+- Brigalow doesn't look at the files inside an installer, apart from the malware scan.
 - Very long scripts are shown 5,000 lines at a time. Reviewers can download the original to read it in an editor.
 - Scripts with non-English characters must be saved as UTF-8 with BOM.

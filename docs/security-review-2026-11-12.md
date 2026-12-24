@@ -6,6 +6,8 @@ A separate, read-only Codex reviewer (`/root/security_review`, reviewer role) in
 
 Subsequent dependency remediation and production-reference evidence: [12 November follow-up](production-readiness-2026-11-12.md). The findings below describe the earlier reviewed revision.
 
+**Update, 24 December 2026:** the script portal, the Azure backends, Office macros, and programs and installers were built after this review, so it doesn't cover them.
+
 ## Scope and limitations
 
 Source review covered tenant RLS, composite references, restricted database roles, OIDC/PKCE, workload claims, session/credential handling, CSRF, approval/window/gate transitions, HSM and client PKCS#11 boundaries, CSC mock, certificates/CSR/private CA/CRL, audit checkpoints/restore, rate budgets, workflows and chart configuration. No further source-backed exploitable defect was identified. This does not establish absence of defects.
