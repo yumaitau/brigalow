@@ -2,9 +2,9 @@
 {% block title %}Threat lists · Brigalow{% endblock %}
 {% block content %}
 <header class="page-header"><div class="page-heading"><h1>Threat lists</h1><p>Brigalow checks every script against lists of files, domains and addresses that attackers use. <a href="/orgs/{{ shell.org }}/help/threats">How it works</a></p></div></header>
-{% if !late.is_empty() %}<section class="panel" data-tone="bad" aria-labelledby="late-heading"><div class="panel-header"><h2 id="late-heading">Signed scripts now on a threat list</h2><p>They were signed before the list named them. Nobody can download them from Brigalow now, but copies already on computers still run. Tell your security team.</p></div>
-<table class="table"><thead><tr><th scope="col">Script</th><th scope="col">Mentions</th><th scope="col">List</th><th scope="col">Found</th></tr></thead><tbody>
-{% for l in late %}<tr><td data-label="Script"><a href="/orgs/{{ shell.org }}/scripts/{{ l.id }}">{{ l.script }}</a></td><td data-label="Mentions">{{ l.found }}</td><td data-label="List">{{ l.feed }}</td><td data-label="Found">{{ l.at }}</td></tr>{% endfor %}
+{% if !late.is_empty() %}<section class="panel" data-tone="bad" aria-labelledby="late-heading"><div class="panel-header"><h2 id="late-heading">Signed files now on a threat list</h2><p>They were signed before the list named them. Nobody can download them from Brigalow now, but copies already on computers still run. Tell your security team.</p></div>
+<table class="table"><thead><tr><th scope="col">File</th><th scope="col">Mentions</th><th scope="col">List</th><th scope="col">Found</th></tr></thead><tbody>
+{% for l in late %}<tr><td data-label="File"><a href="/orgs/{{ shell.org }}/scripts/{{ l.id }}">{{ l.script }}</a></td><td data-label="Mentions">{{ l.found }}</td><td data-label="List">{{ l.feed }}</td><td data-label="Found">{{ l.at }}</td></tr>{% endfor %}
 </tbody></table></section>{% endif %}
 {% for f in feeds %}<section class="panel" aria-label="{{ f.name }}"{% if f.failing.is_some() %} data-tone="bad"{% endif %}>
 <div class="panel-header"><h2>{{ f.name }}</h2><p class="state">{% if f.failing.is_some() %}<span class="badge" data-tone="bad">Can’t update</span>{% else if f.checked.is_some() %}<span class="badge" data-tone="ok">Up to date</span>{% else %}<span class="badge">Loading for the first time</span>{% endif %}</p></div>

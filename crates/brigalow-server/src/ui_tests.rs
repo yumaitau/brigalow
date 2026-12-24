@@ -1556,7 +1556,7 @@ fn threat_lists_and_email_pages_say_what_is_wrong() {
     let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
     let lists = page("threats");
     for text in [
-        "Signed scripts now on a threat list",
+        "Signed files now on a threat list",
         "Get-LargeFiles.ps1",
         "It didn\u{2019}t accept Brigalow",
         "48,213",

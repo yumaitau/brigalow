@@ -128,6 +128,31 @@ pub(crate) async fn programs_need_a_person(
     let only = role_session(f, "no-programs", vec![Role::Submitter]).await;
     let (_, _, html) = upload_from(f, &only, FROM, &[("Tool.exe", &exe)]).await;
     assert!(html.contains("allowed to upload program files"));
+
+    // A file can wait a long time behind others. Only one that nothing is working on was lost.
+    let every = service.slots.available_permits() as u32;
+    let busy = service.slots.clone().acquire_many_owned(every).await;
+    let (_, headers, _) = upload_from(f, author, FROM, &[("Waiting.exe", &exe)]).await;
+    let waiting = id_from(&headers);
+    sqlx::query("UPDATE brigalow.script_intakes SET created_at=created_at-interval '1 hour' WHERE org_id=$1 AND id=$2").bind(org).bind(waiting).execute(&f.admin).await.unwrap();
+    while !service.working().contains(&waiting) {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let working = service.working();
+    tenant.expire_intakes(&working).await.unwrap();
+    let path = format!("/v1/orgs/{org}/scripts/{waiting}");
+    let read = |body: Vec<u8>| serde_json::from_slice::<Value>(&body).unwrap();
+    assert_eq!(read(fetch(f, author, &path).await.2)["status"], "scanning");
+    drop(busy);
+    let settled = settle(f, author, waiting).await;
+    assert_eq!(settled["status"], "awaiting_approval");
+    let busy = service.slots.clone().acquire_many_owned(every).await;
+    let (_, headers, _) = upload_from(f, author, FROM, &[("Lost.exe", &exe)]).await;
+    let lost = id_from(&headers);
+    sqlx::query("UPDATE brigalow.script_intakes SET created_at=created_at-interval '1 hour' WHERE org_id=$1 AND id=$2").bind(org).bind(lost).execute(&f.admin).await.unwrap();
+    tenant.expire_intakes(&[]).await.unwrap();
+    assert_eq!(settle(f, author, lost).await["status"], "failed");
+    drop(busy);
     let bindings = service.bindings.iter().cloned();
     let off = Service {
         bindings: std::sync::Arc::new(

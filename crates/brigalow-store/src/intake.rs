@@ -263,15 +263,17 @@ impl Tenant {
         .await?;
         Ok(())
     }
-    /// A restart loses in-flight scans. Fail them visibly instead of leaving them spinning.
-    pub async fn expire_intakes(&self) -> Result<(), Error> {
+    /// A restart loses in-flight scans. Fail them visibly instead of leaving them spinning. `working` is what
+    /// this server still has in hand, because a file can wait a long time behind others.
+    pub async fn expire_intakes(&self, working: &[Uuid]) -> Result<(), Error> {
         let mut tx = self.begin().await?;
         let stale: Vec<Uuid> = sqlx::query_scalar(
             "SELECT id FROM brigalow.script_intakes i WHERE org_id=$1 AND state IN ('scanning','submitted')
-             AND created_at < clock_timestamp() - interval '30 minutes'
+             AND created_at < clock_timestamp() - interval '30 minutes' AND id<>ALL($2)
              AND NOT EXISTS (SELECT 1 FROM brigalow.sign_requests r WHERE r.org_id=i.org_id AND r.id=i.id) LIMIT 20",
         )
         .bind(self.org_id)
+        .bind(working)
         .fetch_all(&mut *tx)
         .await?;
         if !stale.is_empty() {

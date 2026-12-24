@@ -27,7 +27,10 @@ use brigalow_crypto::{artifact, office, program};
 use brigalow_store::intake::{display_state, Listed};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::sync::Arc;
+use std::{
+    collections::HashSet,
+    sync::{Arc, Mutex},
+};
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
@@ -81,6 +84,15 @@ pub struct Service {
     pub slots: Arc<Semaphore>,
     /// Uploads being read. Each can hold 100 MB, so the rest wait their turn.
     pub uploads: Arc<Semaphore>,
+    /// Files being checked or waiting for a slot.
+    pub working: Arc<Mutex<HashSet<Uuid>>>,
+}
+/// Takes a file off the list when its checks end, however they end.
+struct Working(Service, Uuid);
+impl Drop for Working {
+    fn drop(&mut self) {
+        self.0.list().remove(&self.1);
+    }
 }
 impl Service {
     pub fn new(
@@ -100,7 +112,19 @@ impl Service {
             scanner: Arc::new(scanner),
             slots: Arc::new(Semaphore::new(SLOTS as usize)),
             uploads: Arc::new(Semaphore::new(2)),
+            working: Default::default(),
         })
+    }
+    fn list(&self) -> std::sync::MutexGuard<'_, HashSet<Uuid>> {
+        self.working.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn start(&self, id: Uuid) -> Working {
+        self.list().insert(id);
+        Working(self.clone(), id)
+    }
+    /// What this server still has in hand. Anything else that never finished was lost in a restart.
+    pub fn working(&self) -> Vec<Uuid> {
+        self.list().iter().copied().collect()
     }
     fn binding(&self, org: Uuid, project: Uuid) -> Option<&Binding> {
         self.bindings
@@ -359,6 +383,7 @@ async fn process(
 ) -> std::result::Result<(), brigalow_store::Error> {
     use brigalow_store::Error;
     let service = state.intake.as_ref().ok_or(Error::Invalid)?.clone();
+    let _working = service.start(record.id);
     let tenant = state.store.tenant(record.principal.org_id);
     // A program can be 50 MB, and checking one holds a few copies, so it gets every slot to itself.
     let alone = intake::kind(&record.name) == Kind::Program;

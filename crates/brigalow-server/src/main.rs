@@ -184,7 +184,9 @@ async fn run() -> Result<(), &'static str> {
                     if tenant.prune_rate_limits().await.is_err() {
                         tracing::warn!("rate limit cleanup failed");
                     }
-                    if tenant.expire_intakes().await.is_err() {
+                    let working = state.intake.as_ref().map(|s| s.working());
+                    let working = working.unwrap_or_default();
+                    if tenant.expire_intakes(&working).await.is_err() {
                         tracing::warn!("script intake maintenance failed");
                     }
                     if tenant.expire_requests().await.is_err() {
