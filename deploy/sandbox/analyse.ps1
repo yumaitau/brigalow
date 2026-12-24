@@ -12,6 +12,7 @@ class Collector : System.Management.Automation.Language.AstVisitor2 {
     $Calls = [System.Collections.Generic.List[object]]::new()
     $Converts = [System.Collections.Generic.List[object]]::new()
     $Constraints = [System.Collections.Generic.List[object]]::new()
+    $Types = [System.Collections.Generic.List[object]]::new()
     $Attributes = [System.Collections.Generic.List[object]]::new()
     $StaticWrites = [System.Collections.Generic.List[object]]::new()
     $DriveWrites = [System.Collections.Generic.List[object]]::new()
@@ -19,20 +20,48 @@ class Collector : System.Management.Automation.Language.AstVisitor2 {
     $SpecialVars = [System.Collections.Generic.List[object]]::new()
     $Redirections = [System.Collections.Generic.List[object]]::new()
     $Drives = [System.Collections.Generic.List[object]]::new()
+    [void] CheckAssignTarget([System.Management.Automation.Language.Ast]$node) {
+        if ($null -eq $node) { return }
+        if ($node -is [System.Management.Automation.Language.AttributedExpressionAst]) {
+            $this.CheckAssignTarget($node.Child)
+            return
+        }
+        if ($node -is [System.Management.Automation.Language.ParenExpressionAst]) {
+            $pipe = $node.Pipeline
+            if ($pipe -is [System.Management.Automation.Language.PipelineAst] -and $pipe.PipelineElements.Count -eq 1 -and $pipe.PipelineElements[0] -is [System.Management.Automation.Language.CommandExpressionAst]) {
+                $this.CheckAssignTarget($pipe.PipelineElements[0].Expression)
+            }
+            return
+        }
+        if ($node -is [System.Management.Automation.Language.ArrayLiteralAst]) {
+            foreach ($el in $node.Elements) { $this.CheckAssignTarget($el) }
+            return
+        }
+        if ($node -is [System.Management.Automation.Language.IndexExpressionAst]) {
+            $this.CheckAssignTarget($node.Target)
+            return
+        }
+        if ($node -is [System.Management.Automation.Language.MemberExpressionAst] -and $node.Static) {
+            $this.StaticWrites.Add($node)
+            return
+        }
+        if ($node -is [System.Management.Automation.Language.VariableExpressionAst]) {
+            if ($node.VariablePath.IsDriveQualified) { $this.DriveWrites.Add($node) }
+            elseif (($node.VariablePath.UserPath -replace '^(?i)(global|local|script|private):', '') -eq 'PSDefaultParameterValues') { $this.SpecialVars.Add($node) }
+        }
+    }
     [System.Management.Automation.Language.AstVisitAction] VisitCommand([System.Management.Automation.Language.CommandAst]$a) { $this.Commands.Add($a); return 'Continue' }
     [System.Management.Automation.Language.AstVisitAction] VisitInvokeMemberExpression([System.Management.Automation.Language.InvokeMemberExpressionAst]$a) { $this.Calls.Add($a); return 'Continue' }
     [System.Management.Automation.Language.AstVisitAction] VisitConvertExpression([System.Management.Automation.Language.ConvertExpressionAst]$a) { $this.Converts.Add($a); return 'Continue' }
     [System.Management.Automation.Language.AstVisitAction] VisitTypeConstraint([System.Management.Automation.Language.TypeConstraintAst]$a) { $this.Constraints.Add($a); return 'Continue' }
+    [System.Management.Automation.Language.AstVisitAction] VisitTypeExpression([System.Management.Automation.Language.TypeExpressionAst]$a) { $this.Types.Add($a); return 'Continue' }
     [System.Management.Automation.Language.AstVisitAction] VisitAttribute([System.Management.Automation.Language.AttributeAst]$a) { $this.Attributes.Add($a); return 'Continue' }
     [System.Management.Automation.Language.AstVisitAction] VisitAssignmentStatement([System.Management.Automation.Language.AssignmentStatementAst]$a) {
-        if ($a.Left -is [System.Management.Automation.Language.MemberExpressionAst] -and $a.Left.Static) { $this.StaticWrites.Add($a.Left) }
-        $target = $a.Left
-        while ($target -is [System.Management.Automation.Language.AttributedExpressionAst]) { $target = $target.Child }
-        if ($target -is [System.Management.Automation.Language.VariableExpressionAst] -and $target.VariablePath.IsDriveQualified) { $this.DriveWrites.Add($target) }
+        $this.CheckAssignTarget($a.Left)
         return 'Continue'
     }
     [System.Management.Automation.Language.AstVisitAction] VisitMemberExpression([System.Management.Automation.Language.MemberExpressionAst]$a) {
-        if ($a.Member -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $a.Member.Value -in 'InvokeProvider', 'InvokeCommand', 'SessionState', 'LanguageMode') {
+        if ($a.Member -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $a.Member.Value -in 'InvokeProvider', 'InvokeCommand', 'SessionState', 'LanguageMode', 'Runspace', 'SessionStateProxy') {
             $this.SpecialMembers.Add($a)
         }
         return 'Continue'
@@ -40,7 +69,7 @@ class Collector : System.Management.Automation.Language.AstVisitor2 {
     [System.Management.Automation.Language.AstVisitAction] VisitFileRedirection([System.Management.Automation.Language.FileRedirectionAst]$a) { $this.Redirections.Add($a); return 'Continue' }
     [System.Management.Automation.Language.AstVisitAction] VisitVariableExpression([System.Management.Automation.Language.VariableExpressionAst]$a) {
         if ($a.VariablePath.IsDriveQualified) { $this.Drives.Add($a) }
-        elseif (($a.VariablePath.UserPath -replace '^(?i)(global|local|script|private):', '') -eq 'ExecutionContext') { $this.SpecialVars.Add($a) }
+        elseif (($a.VariablePath.UserPath -replace '^(?i)(global|local|script|private):', '') -in 'ExecutionContext', 'PSDefaultParameterValues') { $this.SpecialVars.Add($a) }
         return 'Continue'
     }
 }
@@ -79,9 +108,38 @@ $exists = @{}
 $unknown = [System.Collections.Generic.List[string]]::new()
 $download = $null; $execute = $null
 $tame = '^((Get|Select|Where|Sort|Group|Measure|Format|Write|ConvertTo|ConvertFrom|Compare|Join|Split|Test|Resolve)-[A-Za-z]+|ForEach-Object|Out-(String|Null|Host|Default)|New-TimeSpan|Start-Sleep|Import-Csv|Set-StrictMode|Set-Variable|New-Variable|Export-ModuleMember)$'
-# Allowlisted verbs, but these reach other computers or read secrets.
-$notTame = '^(Get-Credential|Get-PfxCertificate|Resolve-DnsName|Test-(Connection|NetConnection|WSMan)|Get-(WmiObject|CimInstance|Clipboard|WinEvent|EventLog)|Write-EventLog|ConvertFrom-SecureString)$'
-$safeTypes = '^(System\.)?(void|object|switch|math|string|char|int|int32|int64|long|double|decimal|bool|byte|datetime|datetimeoffset|timespan|guid|version|array|uri|regex|Text\.RegularExpressions\.Regex|convert|pscustomobject|psobject|ordered|hashtable|Management\.Automation\.PSObject|Collections\.(ArrayList|Hashtable)|Collections\.Generic\.[A-Za-z]+(`\d)?(\[.*\])?|Text\.StringBuilder|IO\.Path)(\[\])*$'
+# Allowlisted verbs, but these reach other computers, inspect runspaces, deserialize, or read secrets.
+$notTame = '^(Get-Credential|Get-PfxCertificate|Get-Runspace|Get-PSHostProcessInfo|Test-ModuleManifest|ConvertFrom-CliXml|Resolve-DnsName|Test-(Connection|NetConnection|WSMan)|Get-(WmiObject|CimInstance|Clipboard|WinEvent|EventLog)|Write-EventLog|ConvertFrom-SecureString)$'
+$safeLeafTypes = '^(System\.)?(void|object|switch|math|string|char|int|int32|int64|long|double|decimal|bool|byte|datetime|datetimeoffset|timespan|guid|version|array|uri|regex|Text\.RegularExpressions\.Regex|convert|pscustomobject|psobject|ordered|hashtable|Management\.Automation\.PSObject|Collections\.(ArrayList|Hashtable)|Text\.StringBuilder|IO\.Path)$'
+$safeGenericPattern = '^(System\.)?Collections\.Generic\.(List|Dictionary|HashSet|Queue|Stack|SortedSet|SortedList|SortedDictionary|KeyValuePair|IEnumerable|IList|ICollection|IDictionary|IReadOnlyList|IReadOnlyCollection|IReadOnlyDictionary)(`\d)?\[(.+)\]$'
+function Test-SafeType([string]$Name, [int]$Depth = 0) {
+    if ($Depth -gt 6 -or [string]::IsNullOrWhiteSpace($Name)) { return $false }
+    $t = $Name.Trim()
+    while ($t.EndsWith('[]')) { $t = $t.Substring(0, $t.Length - 2).Trim() }
+    if ($t -match $safeLeafTypes) { return $true }
+    if ($t -match $safeGenericPattern) {
+        $inner = $Matches[4]
+        $args = [System.Collections.Generic.List[string]]::new()
+        $level = 0; $start = 0
+        for ($i = 0; $i -lt $inner.Length; $i++) {
+            $ch = $inner[$i]
+            if ($ch -eq '[') { $level++ }
+            elseif ($ch -eq ']') { $level--; if ($level -lt 0) { return $false } }
+            elseif ($ch -eq ',' -and $level -eq 0) {
+                $args.Add($inner.Substring($start, $i - $start).Trim())
+                $start = $i + 1
+            }
+        }
+        if ($level -ne 0) { return $false }
+        $args.Add($inner.Substring($start).Trim())
+        if ($args.Count -eq 0) { return $false }
+        foreach ($arg in $args) {
+            if (-not (Test-SafeType $arg ($Depth + 1))) { return $false }
+        }
+        return $true
+    }
+    return $false
+}
 $safeAttributes = '^(System\.Management\.Automation\.)?(CmdletBinding|OutputType|Parameter|Alias|AllowNull|AllowEmptyString|AllowEmptyCollection|ValidateNotNull|ValidateNotNullOrEmpty|ValidateSet|ValidateRange|ValidateLength|ValidateCount|ValidatePattern|ValidateScript|ValidateDrive|SupportsWildcards|PSTypeName|ArgumentCompleter|Hidden|NoRunspaceAffinity)(Attribute)?$'
 $riskyMembers = '^(Delete|Kill|Invoke.*|DynamicInvoke|BeginInvoke|EndInvoke|Start|Create.*|Write.*|Save.*|Copy.*|Move.*|Set.*|Open.*|Load.*|Connect.*|Download.*|Upload.*|Send.*|Run.*|Exec.*|Change.*|Put|Terminate|Shutdown|Reboot|Encrypt|Decrypt|GetMethod.*|GetType|GetField.*|GetProperty.*|NewScriptBlock|ExpandString|AddScript|AddCommand|AppendText|AppendAll.*)$'
 
@@ -124,7 +182,7 @@ foreach ($c in $seen.Commands) {
                     $type = $el
                 }
             }
-            if (-not $badParam -and $type -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $type.Value -match $safeTypes) { continue }
+            if (-not $badParam -and $type -is [System.Management.Automation.Language.StringConstantExpressionAst] -and (Test-SafeType $type.Value)) { continue }
             $shown = if ($type) { $type.Extent.Text } else { $text }
             Add-Finding 'dotnet-object' 'medium' "Creates a .NET object: $shown" $line
         } else { Add-Finding 'can-change-things' 'medium' "Runs $name, which isn't on the list of commands known to be harmless" $line }
@@ -145,7 +203,7 @@ foreach ($c in $seen.Commands) {
                     continue
                 }
                 if ($el.ParameterName -match '^(?i)UseNewRunspace$' -and $null -eq $el.Argument) { continue }
-                if ($el.ParameterName -match '^(?i)ThrottleLimit$') {
+                if ($el.ParameterName -match '^(?i)(ThrottleLimit|InputObject)$') {
                     if ($null -eq $el.Argument -and $i + 1 -lt $elems.Count) { $i++ }
                     continue
                 }
@@ -196,7 +254,7 @@ foreach ($m in $seen.Calls) {
         $type = if ($m.Expression -is [System.Management.Automation.Language.TypeExpressionAst]) { $m.Expression.TypeName.FullName } else { '' }
         if ($type -match '^(System\.)?IO\.Path$' -and $m.Member.Value -eq 'GetTempFileName') {
             Add-Finding 'writes-file' 'medium' 'Creates a temporary file with [IO.Path]::GetTempFileName' $line
-        } elseif ($type -notmatch $safeTypes) {
+        } elseif (-not (Test-SafeType $type)) {
             Add-Finding 'dotnet-call' 'medium' "Calls .NET directly: $($m.Expression.Extent.Text)::$($m.Member.Value)" $line
         }
     } elseif ($m.Member.Value -match $riskyMembers) {
@@ -205,14 +263,22 @@ foreach ($m in $seen.Calls) {
 }
 foreach ($c in $seen.Converts) {
     $type = $c.Type.TypeName.FullName
-    if ($type -notmatch $safeTypes) {
+    if (-not (Test-SafeType $type)) {
         Add-Finding 'dotnet-object' 'medium' "Creates a .NET object: $type" $c.Extent.StartLineNumber
     }
 }
 foreach ($c in $seen.Constraints) {
     $type = $c.TypeName.FullName
-    if ($type -notmatch $safeTypes) {
+    if (-not (Test-SafeType $type)) {
         Add-Finding 'dotnet-object' 'medium' "Creates a .NET object: $type" $c.Extent.StartLineNumber
+    }
+}
+foreach ($t in $seen.Types) {
+    $parent = $t.Parent
+    if ($parent -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and $parent.Static -and $parent.Expression -eq $t) { continue }
+    $type = $t.TypeName.FullName
+    if (-not (Test-SafeType $type)) {
+        Add-Finding 'dotnet-object' 'medium' "Uses .NET type: $type" $t.Extent.StartLineNumber
     }
 }
 foreach ($a in $seen.Attributes) {
@@ -223,7 +289,7 @@ foreach ($a in $seen.Attributes) {
 }
 foreach ($w in $seen.StaticWrites) {
     $type = if ($w.Expression -is [System.Management.Automation.Language.TypeExpressionAst]) { $w.Expression.TypeName.FullName } else { '' }
-    if ($type -notmatch $safeTypes) {
+    if (-not (Test-SafeType $type)) {
         Add-Finding 'dotnet-call' 'medium' "Changes .NET state: $($w.Extent.Text)" $w.Extent.StartLineNumber
     }
 }
@@ -231,7 +297,7 @@ foreach ($v in $seen.DriveWrites) {
     Add-Finding 'drive-variable' 'medium' "Changes $($v.Extent.Text)" $v.Extent.StartLineNumber
 }
 foreach ($v in $seen.SpecialVars) {
-    Add-Finding 'dynamic-code' 'medium' 'Uses PowerShell runtime internals through $ExecutionContext' $v.Extent.StartLineNumber
+    Add-Finding 'dynamic-code' 'medium' "Uses PowerShell runtime internals through $($v.Extent.Text)" $v.Extent.StartLineNumber
 }
 foreach ($m in $seen.SpecialMembers) {
     Add-Finding 'dynamic-code' 'medium' "Uses PowerShell runtime internals through $($m.Member.Value)" $m.Extent.StartLineNumber
@@ -269,7 +335,7 @@ foreach ($p in $patterns) {
     $m = [regex]::Match($scanBody, $p[2])
     if ($m.Success) { Add-Finding $p[0] $p[1] $p[3] ($scanBody.Substring(0, $m.Index).Split("`n").Count) }
 }
-$web = [regex]::Match($scanBody, '(?i)(Net\.WebClient|Net\.Http\.HttpClient|DownloadString|DownloadFile|DownloadData)')
+$web = [regex]::Match($scanBody, '(?i)(Net\.WebClient|Net\.Http\.HttpClient|Net\.(Http)?WebRequest|Net\.Sockets\.(TcpClient|Socket|UdpClient)|DownloadString|DownloadFile|DownloadData|GetStringAsync|GetByteArrayAsync|GetStreamAsync)')
 if ($web.Success) {
     $at = $scanBody.Substring(0, $web.Index).Split("`n").Count
     if (-not $download) { Add-Finding 'network-command' 'medium' 'Downloads from the network' $at }
