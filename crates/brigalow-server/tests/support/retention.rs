@@ -1,0 +1,216 @@
+//! AT-RET-01..03: files are deleted when an administrator's period ends, and never before, with real Postgres.
+use super::intake::{fetch, id_from, settle, upload, upload_from};
+use super::operate::change;
+use super::*;
+use brigalow_crypto::program::sample::{Installer, Program};
+
+pub(crate) async fn old_files_are_deleted_and_nothing_else(
+    f: &Fixture,
+    author: &(String, String),
+    admin: &(String, String),
+) {
+    let org = f.orgs[0];
+    let tenant = f.store.tenant(org);
+    let path = format!("/orgs/{org}/retention");
+    let see = |who: &(String, String), path: String| {
+        let who = who.clone();
+        async move {
+            let (status, _, body) = fetch(f, &who, &path).await;
+            (status.as_u16(), String::from_utf8_lossy(&body).into_owned())
+        }
+    };
+    // AT-RET-01: only an administrator chooses, auditors can look, and nothing happens until someone chooses.
+    let auditor = role_session(f, "looks-only", vec![Role::Auditor]).await;
+    assert_eq!(see(author, path.clone()).await.0, 403);
+    let (status, html) = see(&auditor, path.clone()).await;
+    assert!(status == 200 && html.contains("Files are kept for good"));
+    assert!(!html.contains("Days to keep signed files"));
+    let month = [("signed", "30"), ("other", "7")];
+    assert_eq!(change(f, &auditor, &path, &month).await, 403);
+    assert_eq!(change(f, author, &path, &month).await, 403);
+    let forged = (admin.0.clone(), "wrong".to_string());
+    assert_eq!(change(f, &forged, &path, &month).await, 403);
+    for wrong in ["6", "soon", "-1", "36501"] {
+        let fields = [("signed", wrong), ("other", "")];
+        assert_eq!(change(f, admin, &path, &fields).await, 422, "{wrong}");
+    }
+    assert!(tenant.retention().await.unwrap().is_none());
+
+    let bad = Installer {
+        maker: "Example",
+        actions: vec![("Go", 34, "SystemFolder", "powershell -enc SQBFAFgA")],
+        ..Default::default()
+    }
+    .build();
+    let from = "The Tools team";
+    let sent = upload(f, author, &[("Old-Report.ps1", b"Get-Date")]).await;
+    let signed = id_from(&sent.1);
+    let sent = upload_from(f, author, from, &[("Old-Helper.msi", &bad)]).await;
+    let blocked = id_from(&sent.1);
+    let sent = upload_from(
+        f,
+        author,
+        from,
+        &[("Old-Tool.exe", &Program::default().build())],
+    )
+    .await;
+    let waiting = id_from(&sent.1);
+    let sent = upload(f, author, &[("New-Report.ps1", b"Get-Date")]).await;
+    let new = id_from(&sent.1);
+    for (id, state) in [
+        (signed, "signed"),
+        (blocked, "blocked"),
+        (waiting, "awaiting_approval"),
+        (new, "signed"),
+    ] {
+        assert_eq!(settle(f, author, id).await["status"], state);
+    }
+    sqlx::query("UPDATE brigalow.script_intakes SET created_at=created_at-interval '31 days', checked_at=checked_at-interval '31 days' WHERE id=ANY($1)")
+        .bind(vec![signed, blocked, waiting]).execute(&f.admin).await.unwrap();
+    // For a signed file, this is the time that counts.
+    let age =
+        "UPDATE brigalow.sign_requests SET closed_at=closed_at-interval '31 days' WHERE id=$1";
+    assert_eq!(tenant.stored().await.unwrap().due, 0);
+
+    // The website's own login, doing what a flaw in the website might.
+    let as_website = |sql: &'static str, id: Uuid| async move {
+        let mut tx = f.admin.begin().await.unwrap();
+        sqlx::query("SET LOCAL ROLE brigalow_app")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query("SELECT set_config('brigalow.org_id',$1,true)")
+            .bind(org.to_string())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query(sql)
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    };
+    const ERASE: &str = "UPDATE brigalow.script_intakes SET content=NULL WHERE id=$1";
+    const REPLACE: &str = "UPDATE brigalow.script_intakes SET content='changed' WHERE id=$1";
+    const FORGET: &str = "DELETE FROM brigalow.script_readings WHERE intake_id=$1";
+
+    // AT-RET-02: a day's wait, whoever asks. Saving the same thing again doesn't put it off.
+    assert_eq!(change(f, admin, &path, &month).await, 303);
+    let chosen = tenant.retention().await.unwrap().unwrap();
+    let wait = chosen.starts_at - auth::now();
+    assert!((86_000..=86_400).contains(&wait), "{wait}");
+    assert_eq!(change(f, admin, &path, &month).await, 303);
+    assert_eq!(tenant.retention().await.unwrap().unwrap(), chosen);
+    let (_, html) = see(admin, path.clone()).await;
+    assert!(html.contains("Deleting starts") && html.contains("At least 1 file ("));
+    assert_eq!(tenant.delete_expired_files().await.unwrap(), 0);
+    for (sql, id) in [
+        (ERASE, signed),
+        (REPLACE, signed),
+        (FORGET, blocked),
+        (
+            "UPDATE brigalow.script_intakes SET deleted_at=clock_timestamp() WHERE id=$1",
+            signed,
+        ),
+        (
+            "UPDATE brigalow.retention_changes SET starts_at=clock_timestamp() WHERE org_id<>$1",
+            signed,
+        ),
+        (
+            "INSERT INTO brigalow.retention_changes (org_id,signed_days,changed_by,starts_at) VALUES ($1,7,'x',clock_timestamp())",
+            org,
+        ),
+    ] {
+        assert!(as_website(sql, id).await.is_err(), "{sql}");
+    }
+
+    // AT-RET-03: then the old ones go, apart from the one that still needs a decision.
+    sqlx::query("UPDATE brigalow.retention_changes SET starts_at=clock_timestamp()-interval '1 minute' WHERE org_id=$1")
+        .bind(org).execute(&f.admin).await.unwrap();
+    for (sql, id) in [(ERASE, waiting), (ERASE, new), (REPLACE, signed)] {
+        assert!(as_website(sql, id).await.is_err(), "{sql}");
+    }
+    // One was uploaded long ago but signed today, so it gets its whole period.
+    assert!(as_website(ERASE, signed).await.is_err());
+    assert_eq!(tenant.stored().await.unwrap().due, 1);
+    sqlx::query(age)
+        .bind(signed)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    assert_eq!(tenant.stored().await.unwrap().due, 2);
+    assert_eq!(tenant.delete_expired_files().await.unwrap(), 2);
+    assert_eq!(tenant.delete_expired_files().await.unwrap(), 0);
+    assert_eq!(tenant.stored().await.unwrap().deleted, 2);
+    let gone: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM brigalow.script_intakes WHERE content IS NULL ORDER BY id",
+    )
+    .fetch_all(&f.admin)
+    .await
+    .unwrap();
+    let mut expected = vec![signed, blocked];
+    expected.sort();
+    assert_eq!(gone, expected);
+    let read: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM brigalow.script_readings WHERE intake_id=$1")
+            .bind(blocked)
+            .fetch_one(&f.admin)
+            .await
+            .unwrap();
+    assert_eq!(read, 0);
+
+    // The record stays, the pages say what happened, and the log has an entry for each file.
+    let file = |id: Uuid| format!("/orgs/{org}/scripts/{id}");
+    let (status, html) = see(author, file(signed)).await;
+    assert!(status == 200 && html.contains("Brigalow has since deleted its copy"));
+    assert!(
+        html.contains("Record of the deleted file") && !html.contains("Download signed script")
+    );
+    let browser = Request::builder()
+        .uri(format!("{}/download", file(signed)))
+        .header("cookie", &author.0)
+        .header("accept", "text/html")
+        .body(Body::empty())
+        .unwrap();
+    let response = f.router.clone().oneshot(browser).await.unwrap();
+    assert_eq!(response.status(), 410);
+    let html = response.into_body().collect().await.unwrap().to_bytes();
+    assert!(String::from_utf8_lossy(&html).contains("This file has been deleted"));
+    assert_eq!(
+        see(author, format!("{}/original", file(signed))).await.0,
+        410
+    );
+    let (status, html) = see(author, file(blocked)).await;
+    assert!(status == 200 && html.contains("Blocked by the automatic checks"));
+    let (_, answer) = see(author, format!("/v1/orgs/{org}/scripts/{signed}")).await;
+    let answer: Value = serde_json::from_str(&answer).unwrap();
+    assert!(answer["deleted_at"].is_i64() && answer["status"] == "signed");
+    let (_, html) = see(author, file(new)).await;
+    assert!(html.contains("Download it before") && html.contains("Download signed script"));
+    let search = brigalow_store::activity::Search {
+        actions: vec!["script.deleted".into(), "retention.changed".into()],
+        ..Default::default()
+    };
+    let entries = tenant.activity(&search, 10).await.unwrap();
+    let count = |action: &str| entries.iter().filter(|e| e.action == action).count();
+    assert_eq!(
+        (count("script.deleted"), count("retention.changed")),
+        (2, 1)
+    );
+    let entry = entries
+        .iter()
+        .find(|e| e.subject == signed.to_string())
+        .unwrap();
+    assert_eq!(entry.details["name"], "Old-Report.ps1");
+    assert_eq!(entry.details["days"], 30);
+
+    // Emptying both boxes stops it.
+    sqlx::query(age).bind(new).execute(&f.admin).await.unwrap();
+    assert_eq!(tenant.stored().await.unwrap().due, 1);
+    let never = [("signed", ""), ("other", "")];
+    assert_eq!(change(f, admin, &path, &never).await, 303);
+    assert_eq!(tenant.delete_expired_files().await.unwrap(), 0);
+    let (_, html) = see(admin, path).await;
+    assert!(html.contains("Files are kept for good") && html.contains(">2 files<"));
+}

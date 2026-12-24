@@ -81,7 +81,12 @@ async fn get(f: &Fixture, who: &(String, String), path: &str) -> (u16, String) {
     let (status, _, body) = request(f, "GET", path, Some(&who.0), None, None, Value::Null).await;
     (status.as_u16(), body)
 }
-async fn change(f: &Fixture, who: &(String, String), page: &str, fields: &[(&str, &str)]) -> u16 {
+pub(crate) async fn change(
+    f: &Fixture,
+    who: &(String, String),
+    page: &str,
+    fields: &[(&str, &str)],
+) -> u16 {
     let form = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("csrf", &who.1)
         .extend_pairs(fields)

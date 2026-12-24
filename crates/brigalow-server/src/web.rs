@@ -247,6 +247,10 @@ fn error_page(status: StatusCode, path: &str) -> Option<Response> {
             "There\u{2019}s no signed copy to download",
             "The file isn\u{2019}t signed, a threat list has named it since, or its signing key has been turned off. Its page says which.",
         ),
+        StatusCode::GONE => (
+            "This file has been deleted",
+            "It was older than your organisation keeps files. Its page still says what happened to it. Copies already on computers keep working.",
+        ),
         StatusCode::PAYLOAD_TOO_LARGE => (
             "That upload is too big",
             "Each file can be up to 20 MB, and one upload up to 100 MB. Upload fewer or smaller files.",

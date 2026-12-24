@@ -70,6 +70,7 @@ const GROUPS: [(&str, &str, &[&str]); 5] = [
             "project.",
             "window.",
             "organisation.",
+            "retention.",
             "ca.",
         ],
     ),
@@ -130,6 +131,18 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
         "script.failed" => said("couldn\u{2019}t finish checking a file"),
         "script.downloaded" => said("downloaded a signed file"),
         "script.read" => said("downloaded a file\u{2019}s code to read"),
+        "script.deleted" => (
+            "deleted a file at the end of its retention period".into(),
+            format!("Kept for {} days", d["days"]),
+        ),
+        "retention.changed" => (
+            "changed how long files are kept".into(),
+            format!(
+                "Signed: {}. Not signed: {}",
+                crate::retention::period(d["signed_days"].as_i64()),
+                crate::retention::period(d["other_days"].as_i64())
+            ),
+        ),
         "request.submitted" => said("asked for a file to be signed"),
         "request.authorised" => said("met the signing policy"),
         "request.awaiting_approval" => said("needs a reviewer\u{2019}s decision"),

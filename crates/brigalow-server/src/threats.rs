@@ -728,7 +728,7 @@ pub async fn run(store: Store, org: Uuid, feeds: Vec<Arc<Feed>>) {
 pub async fn tick(tenant: &Tenant, feeds: &[Arc<Feed>]) -> Result<(), brigalow_store::Error> {
     // Scripts from before there were feeds, a few at a time.
     for id in tenant.unread_scripts().await? {
-        if let Some((listed, content)) = tenant.intake(id).await? {
+        if let Some((listed, Some(content))) = tenant.intake(id).await? {
             let name = listed.intake.name;
             let (all, _) = tokio::task::spawn_blocking(move || read_file(&name, &content))
                 .await

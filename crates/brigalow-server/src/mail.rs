@@ -441,6 +441,18 @@ impl Mailer {
                 ));
             }
         }
+        // Early enough to stop it, if it's a mistake.
+        if let Some(r) = tenant.retention().await? {
+            if r.starts_at > now && r.signed_days.or(r.other_days).is_some() {
+                let at = r.changed_at;
+                alerts.push((
+                    format!("retention:{at}"),
+                    "retention",
+                    r.changed_by,
+                    json!({ "starts": r.starts_at, "changed_at": at, "signed": r.signed_days, "other": r.other_days }),
+                ));
+            }
+        }
         for (reason, kind, subject, details) in alerts {
             for to in &admins {
                 let reason = format!("{reason}:{to}");
@@ -476,7 +488,7 @@ impl Mailer {
         };
         let text = |key: &str| mail.details[key].as_str().unwrap_or_default().to_string();
         // Whichever time this message is about.
-        let moment = ["since", "ends"]
+        let moment = ["since", "ends", "starts"]
             .iter()
             .find_map(|k| mail.details[*k].as_i64());
         let moment = match moment {
@@ -550,6 +562,24 @@ impl Mailer {
                      ("Because it mentions", text("found")),
                      ("What to do", "Tell your security team. Copies already on computers still run.".into())],
             ),
+            "retention" => {
+                let latest = tenant.retention().await?.map(|r| r.changed_at);
+                if latest != mail.details["changed_at"].as_i64() {
+                    return Ok(None);
+                }
+                let period = |key: &str| {
+                    crate::retention::period(mail.details[key].as_i64()).replacen('k', "K", 1)
+                };
+                item(
+                    "Old files will be deleted".into(),
+                    "retention",
+                    vec![("Changed by", name(&mail.subject)),
+                         ("Signed files", period("signed")),
+                         ("Not signed", period("other")),
+                         ("Starts", moment),
+                         ("What to do", "Nothing, if you expected this. If you didn\u{2019}t, open the page, empty both boxes and save. Then tell your security team.".into())],
+                )
+            }
             "access" => item(
                 text("name"),
                 "users",
@@ -707,12 +737,13 @@ impl Mailer {
     }
 }
 /// Every kind of message, in the order they appear, with its heading and button.
-const KINDS: [(&str, &str, &str); 11] = [
+const KINDS: [(&str, &str, &str); 12] = [
     (
         "threat",
         "Signed files now on a threat list",
         "See the details",
     ),
+    ("retention", "How long files are kept", "Open the page"),
     ("closing", "Closing soon", "Read and decide"),
     ("review", "Needs your review", "Read and decide"),
     ("remind", "Still waiting for you", "Read and decide"),

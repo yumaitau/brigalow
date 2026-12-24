@@ -13,6 +13,7 @@ mod outcome;
 mod people;
 pub mod portal;
 pub mod rate_limit;
+pub mod retention;
 pub mod scanner;
 mod siem;
 pub mod signing;
@@ -131,6 +132,10 @@ pub fn application(state: AppState) -> Router {
         .route("/orgs/{org}/siem/test", post(siem::test))
         .route("/orgs/{org}/threats", get(threats::page))
         .route("/orgs/{org}/email", get(mail::page))
+        .route(
+            "/orgs/{org}/retention",
+            get(retention::page).post(retention::change),
+        )
         .route("/orgs/{org}/email/test", post(mail::test))
         .route("/orgs/{org}/users", get(users::list))
         .route(

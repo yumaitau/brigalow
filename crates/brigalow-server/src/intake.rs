@@ -208,7 +208,8 @@ async fn visible(state: &AppState, p: &Principal, id: Uuid) -> Result<Listed> {
 /// The file itself. Check that this person can see it first.
 async fn content(state: &AppState, p: &Principal, id: Uuid) -> Result<Vec<u8>> {
     let found = state.store.tenant(p.org_id).intake(id).await?;
-    Ok(found.ok_or(WebError(StatusCode::NOT_FOUND))?.1)
+    let (_, content) = found.ok_or(WebError(StatusCode::NOT_FOUND))?;
+    content.ok_or(WebError(StatusCode::GONE))
 }
 /// The page where this person can read a request: the script's own page if it has one.
 pub(crate) async fn page_for(state: &AppState, p: &Principal, id: Uuid) -> String {
@@ -394,6 +395,7 @@ async fn process(
         .await
         .map_err(|_| Error::Invalid)?;
     let (_, content) = tenant.intake(record.id).await?.ok_or(Error::NotFound)?;
+    let content = content.ok_or(Error::NotFound)?;
     let nonce = Uuid::new_v4();
     let (scanner, name, bytes) = (
         service.scanner.clone(),
@@ -635,7 +637,13 @@ impl Row {
             when: When(listed.created_at),
             who: people.short(&listed.intake.principal.actor),
             status: status(listed),
-            note: outcome::note(listed, p, now, people),
+            note: match listed.deleted_at {
+                // Otherwise people would open it to download something that isn't there.
+                Some(_) if outcome::state(listed) == "signed" => {
+                    "The signed copy is no longer kept here".into()
+                }
+                _ => outcome::note(listed, p, now, people),
+            },
             at: outcome::settled_at(listed),
         }
     }
@@ -991,6 +999,8 @@ pub(crate) struct PageTemplate {
     pub status: Status,
     pub outcome: Outcome,
     pub steps: [Step; 4],
+    /// The file has gone, but not what's known about it.
+    pub deleted: Option<When>,
     /// A threat list has named this script since it was signed.
     pub listed_since: Option<ListedSince>,
     pub indicators: Option<crate::threats::Indicators>,
@@ -1287,9 +1297,21 @@ async fn page(
             .and_then(|r| serde_json::from_value(r).ok())
             .map(Reading::program)
             .unwrap_or_default(),
+        _ if listed.deleted_at.is_some() => Reading::default(),
         _ => Reading::load(name, content(&state, p, id).await?).await,
     };
     let mut page = view(shell, p, now, &listed, &reading, query.page, &people);
+    if page.can_download {
+        // Worth knowing before it's too late to download it.
+        if let Some(until) = tenant
+            .retention()
+            .await?
+            .zip(outcome::settled_at(&listed))
+            .and_then(|(r, signed)| r.until(true, signed.0))
+        {
+            page.outcome.kept_until(until);
+        }
+    }
     let feeds = crate::threats::of(&state.portal.threats, org);
     if let Some(verdict) = &listed.intake.verdict {
         let known = crate::threats::explain(&feeds, &tenant, &verdict.reasons).await?;
@@ -1391,7 +1413,9 @@ pub(crate) fn view(
             .intake
             .report
             .as_ref()
-            .is_some_and(|r| r.antivirus.infected.is_none()),
+            .is_some_and(|r| r.antivirus.infected.is_none())
+            && listed.deleted_at.is_none(),
+        deleted: listed.deleted_at.map(When),
         decided: listed
             .request
             .as_ref()
@@ -1434,7 +1458,7 @@ pub(crate) fn view(
         empty: reading.empty(),
         libraries: reading.libraries.join(", "),
         has_techniques: false,
-        can_download: shown == "signed",
+        can_download: shown == "signed" && listed.deleted_at.is_none(),
         can_decide: shown == "awaiting_approval"
             && listed
                 .request
@@ -1477,6 +1501,15 @@ pub(crate) fn view(
                 current: number == page,
             })
             .collect(),
+    }
+}
+/// "840 KB" or "1.9 MB", for a total nobody needs to check.
+pub(crate) fn about(size: i64) -> String {
+    match size {
+        ..1024 => format!("{size} bytes"),
+        1024..1_048_576 => format!("{} KB", (size + 1023) / 1024),
+        1_048_576..1_073_741_824 => format!("{:.1} MB", size as f64 / 1_048_576.0),
+        _ => format!("{:.1} GB", size as f64 / 1_073_741_824.0),
     }
 }
 /// "840 KB (859,210 bytes)" or "1.9 MB (1,987,584 bytes)", because checking a download needs the exact number.
@@ -1679,6 +1712,7 @@ async fn status_api(
         "failure": listed.intake.failure,
         "compared": listed.intake.compared,
         "decisions": listed.request.as_ref().map(|r| &r.decisions),
+        "deleted_at": listed.deleted_at,
     })))
 }
 async fn download_api(

@@ -26,11 +26,12 @@ impl Topic {
         match self.slug {
             "macros" => shell.takes.macros,
             "programs" => shell.takes.programs,
+            "retention" => shell.scripts,
             _ => true,
         }
     }
 }
-pub(crate) const TOPICS: [Topic; 13] = [
+pub(crate) const TOPICS: [Topic; 14] = [
     Topic {
         slug: "start",
         title: "How Brigalow works",
@@ -90,6 +91,12 @@ pub(crate) const TOPICS: [Topic; 13] = [
         slug: "threats",
         title: "Understand threat lists",
         summary: "What Brigalow compares scripts with, and what to do about a match.",
+        needs: Action::Audit,
+    },
+    Topic {
+        slug: "retention",
+        title: "How long files are kept",
+        summary: "What\u{2019}s deleted, what stays, and how to choose a period.",
         needs: Action::Audit,
     },
     Topic {

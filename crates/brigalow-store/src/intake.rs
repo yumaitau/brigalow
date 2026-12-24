@@ -14,11 +14,14 @@ pub struct Listed {
     pub checked_at: Option<i64>,
     /// The signing request sharing this ID, once one exists.
     pub request: Option<Progress>,
+    /// When the file itself was deleted, because it was older than the organisation keeps them.
+    pub deleted_at: Option<i64>,
 }
 type Stored = (
     Json<Intake>,
-    Vec<u8>,
+    Option<Vec<u8>>,
     i64,
+    Option<i64>,
     Option<i64>,
     Option<Json<Progress>>,
 );
@@ -61,7 +64,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(())
     }
-    pub async fn intake(&self, id: Uuid) -> Result<Option<(Listed, Vec<u8>)>, Error> {
+    /// An upload and its contents, unless they've been deleted.
+    pub async fn intake(&self, id: Uuid) -> Result<Option<(Listed, Option<Vec<u8>>)>, Error> {
         self.one(id, true).await
     }
     /// An upload without its contents, which can be 50 MB.
@@ -92,11 +96,11 @@ impl Tenant {
         tx.commit().await?;
         Ok(row)
     }
-    async fn one(&self, id: Uuid, whole: bool) -> Result<Option<(Listed, Vec<u8>)>, Error> {
+    async fn one(&self, id: Uuid, whole: bool) -> Result<Option<(Listed, Option<Vec<u8>>)>, Error> {
         let mut tx = self.begin().await?;
         let row: Option<Stored> = sqlx::query_as(concat!(
-            "SELECT i.record, CASE WHEN $3 THEN i.content ELSE ''::bytea END, floor(extract(epoch FROM i.created_at))::bigint,
-                    floor(extract(epoch FROM i.checked_at))::bigint, ",
+            "SELECT i.record, CASE WHEN $3 THEN i.content END, floor(extract(epoch FROM i.created_at))::bigint,
+                    floor(extract(epoch FROM i.checked_at))::bigint, floor(extract(epoch FROM i.deleted_at))::bigint, ",
             progress!(),
             " FROM brigalow.script_intakes i LEFT JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
              WHERE i.org_id=$1 AND i.id=$2"
@@ -107,19 +111,20 @@ impl Tenant {
         .fetch_optional(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(
-            row.map(|(Json(intake), content, created_at, checked_at, request)| {
+        Ok(row.map(
+            |(Json(intake), content, created_at, checked_at, deleted_at, request)| {
                 (
                     Listed {
                         intake,
                         created_at,
                         checked_at,
                         request: request.map(|r| r.0),
+                        deleted_at,
                     },
                     content,
                 )
-            }),
-        )
+            },
+        ))
     }
     /// Newest first. `submitter` limits the list to one person's own uploads, and `search` to names,
     /// ticket numbers and SHA-256 hashes that contain it.
@@ -129,10 +134,16 @@ impl Tenant {
         search: Option<&str>,
     ) -> Result<Vec<Listed>, Error> {
         let mut tx = self.begin().await?;
-        type Row = (Json<Intake>, i64, Option<i64>, Option<Json<Progress>>);
+        type Row = (
+            Json<Intake>,
+            i64,
+            Option<i64>,
+            Option<i64>,
+            Option<Json<Progress>>,
+        );
         let rows: Vec<Row> = sqlx::query_as(concat!(
             "SELECT i.record, floor(extract(epoch FROM i.created_at))::bigint,
-                    floor(extract(epoch FROM i.checked_at))::bigint, ",
+                    floor(extract(epoch FROM i.checked_at))::bigint, floor(extract(epoch FROM i.deleted_at))::bigint, ",
             progress!(),
             " FROM brigalow.script_intakes i LEFT JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
              WHERE i.org_id=$1 AND ($2::text IS NULL OR i.submitter=$2)
@@ -147,12 +158,15 @@ impl Tenant {
         tx.commit().await?;
         Ok(rows
             .into_iter()
-            .map(|(Json(intake), created_at, checked_at, request)| Listed {
-                intake,
-                created_at,
-                checked_at,
-                request: request.map(|r| r.0),
-            })
+            .map(
+                |(Json(intake), created_at, checked_at, deleted_at, request)| Listed {
+                    intake,
+                    created_at,
+                    checked_at,
+                    request: request.map(|r| r.0),
+                    deleted_at,
+                },
+            )
             .collect())
     }
     /// Commits evidence and its decision once. A late or duplicate result changes nothing.

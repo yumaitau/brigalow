@@ -196,6 +196,40 @@ fn threat_lists(trouble: bool) -> ThreatsTemplate {
         },
     }
 }
+/// `starts` is seconds from now. `None` means nobody has chosen a period.
+fn retention(starts: Option<i64>) -> crate::retention::RetentionTemplate {
+    let chosen = starts.map(|s| brigalow_store::retention::Retention {
+        signed_days: Some(365),
+        other_days: Some(90),
+        changed_by: "priya".into(),
+        changed_at: NOW + s - 86_400,
+        starts_at: NOW + s,
+    });
+    let stored = brigalow_store::retention::Stored {
+        signed: 1_842,
+        signed_bytes: 9_800_000_000,
+        other: 377,
+        other_bytes: 1_200_000_000,
+        open: 6,
+        open_bytes: 31_000_000,
+        deleted: if starts.is_some_and(|s| s < 0) {
+            1_209
+        } else {
+            0
+        },
+        due: if starts.is_some_and(|s| s > 0) {
+            214
+        } else {
+            0
+        },
+        due_bytes: 1_400_000_000,
+    };
+    let shell = administrator("retention");
+    let mut page = crate::retention::view(shell, true, chosen.as_ref(), &stored, NOW);
+    page.changed = chosen.map(|r| ("Priya Shah".into(), When(r.changed_at)));
+    page.emails = true;
+    page
+}
 fn email(problem: Option<&str>) -> EmailTemplate {
     EmailTemplate {
         shell: Shell {
@@ -625,6 +659,7 @@ fn sample(kind: Sample) -> (Listed, String) {
         created_at: at,
         checked_at: (kind != Checking).then_some(at + 120),
         request: request.filter(|_| kind != Blocked),
+        deleted_at: None,
     };
     (listed, content)
 }
@@ -1300,6 +1335,33 @@ fn pages() -> Vec<(&'static str, String)> {
             ),
         ),
         ("email", render(email(None).render())),
+        ("retention", render(retention(Some(-86_400 * 40)).render())),
+        ("retention-none", render(retention(None).render())),
+        ("retention-starting", render(retention(Some(86_000)).render())),
+        ("retention-auditor", {
+            let mut page = retention(Some(-86_400 * 40));
+            page.can_change = false;
+            page.shell.can_manage_users = false;
+            page.shell.role = "Auditor".into();
+            render(page.render())
+        }),
+        ("retention-error", {
+            let mut page = retention(Some(-86_400 * 40));
+            page.signed_error = Some(crate::retention::wrong("signed files"));
+            page.signed = "3 months".into();
+            render(page.render())
+        }),
+        ("script-kept", {
+            let mut page = script(Sample::Signed, "sam");
+            page.outcome.kept_until(NOW + 86_400 * 90);
+            render(page.render())
+        }),
+        ("script-deleted", {
+            let (mut listed, _) = sample(Sample::Signed);
+            listed.deleted_at = Some(NOW - 7200);
+            let reading = Reading::default();
+            render(view(developer("scripts"), &person("sam"), NOW, &listed, &reading, 1, &people("sam")).render())
+        }),
         (
             "email-failing",
             render(email(Some("Brigalow isn\u{2019}t allowed to send from this mailbox.")).render()),
@@ -1584,6 +1646,37 @@ fn threat_lists_and_email_pages_say_what_is_wrong() {
     assert!(page("email").contains(">Working<"));
     assert!(page("email-none").contains("Not set up yet"));
 }
+#[test]
+fn retention_pages_say_when_files_go_and_how_to_stop_it() {
+    let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+    let starting = page("retention-starting");
+    for text in [
+        "Deleting starts <time",
+        "At least 214 files (1.3 GB) will be deleted for good then",
+        "empty both boxes and save",
+        "Kept for 365 days",
+        "nothing is deleted for 24 hours",
+    ] {
+        assert!(starting.contains(text), "{text}");
+    }
+    assert!(page("retention").contains("Old files are deleted automatically"));
+    assert!(page("retention-none").contains("Files are kept for good"));
+    let auditor = page("retention-auditor");
+    assert!(
+        auditor.contains("Only an administrator can change this")
+            && !auditor.contains("<input data-slot")
+    );
+    let error = page("retention-error");
+    assert!(error.matches("aria-invalid").count() == 1 && error.contains("from 7 to 36,500."));
+    assert!(error.contains("Nothing was saved") && error.contains("value=\"3 months\""));
+    assert!(page("script-kept").contains("Download it before"));
+    let deleted = page("script-deleted");
+    assert!(
+        deleted.contains("has since deleted its copy")
+            && deleted.contains("Record of the deleted file")
+    );
+    assert!(!deleted.contains("Download signed") && !deleted.contains("Download the original"));
+}
 /// Guides are only useful while they match the screen.
 #[test]
 fn guides_name_only_buttons_links_and_messages_that_exist() {
@@ -1613,6 +1706,7 @@ fn guides_name_only_buttons_links_and_messages_that_exist() {
                     "/siem",
                     "/threats",
                     "/email",
+                    "/retention",
                     "/help",
                     "/logout",
                 ]
@@ -1846,7 +1940,7 @@ fn help_puts_your_own_guides_first() {
     );
     assert_eq!(
         slugs(&sam.others),
-        ["review", "people", "audit", "siem", "threats"]
+        ["review", "people", "audit", "siem", "threats", "retention"]
     );
     assert!(help::topic(developer("help"), &person("sam"), "nope", ENTRA).is_none());
     // Someone who signs in another way isn't told to go to Microsoft.

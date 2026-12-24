@@ -52,6 +52,15 @@ pub(crate) struct Outcome {
     /// Uploading it again is the way forward.
     pub again: bool,
 }
+impl Outcome {
+    /// Says how long someone has to download it, and what happens then.
+    pub fn kept_until(&mut self, until: i64) {
+        self.rows
+            .push(("Download it before", Value::Time(When(until))));
+        let gone = "Brigalow deletes its copy after that. Yours keeps working.";
+        self.rows.push(("Good to know", text(gone)));
+    }
+}
 fn text(value: impl Into<String>) -> Value {
     Value::Text(value.into())
 }
@@ -297,7 +306,11 @@ pub(crate) fn script(
         (state, Some(progress)) => {
             let mut outcome = ended(state, progress, uploader, people, words)
                 .unwrap_or_else(|| wait("Waiting for a reviewer", ""));
-            if state == "signed" {
+            if let ("signed", Some(at)) = (state, listed.deleted_at) {
+                outcome.headline = format!("This {} was signed. Brigalow has since deleted its copy", words.0);
+                outcome.rows.push(("Deleted", Value::Time(When(at))));
+                outcome.rows.push((NEXT, text("Nothing, if you have the signed copy. It keeps working. If you don\u{2019}t, upload the original to be checked again.")));
+            } else if state == "signed" {
                 outcome.headline = "The signed copy is ready".into();
                 let changing = match kind {
                     Kind::Macros => "Editing the macros",
@@ -625,6 +638,9 @@ pub(crate) fn steps(listed: &Listed, people: &People) -> [Step; 4] {
     };
     let signed = |mark, note: &str, at| step("Signed", mark, note, at);
     let signed = match state {
+        "signed" if listed.deleted_at.is_some() => {
+            signed(Mark::Done, "No longer kept here", closed)
+        }
         "signed" => signed(Mark::Done, "Ready to download", closed),
         "signing" | "gating" => signed(Mark::Now, "Creating the signature", None),
         "failed" if checks.mark == Mark::Done => signed(

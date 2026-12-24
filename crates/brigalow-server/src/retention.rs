@@ -1,0 +1,252 @@
+//! The Retention page: how long uploaded files are kept. Administrators choose, auditors can look, and the
+//! database does the enforcing.
+use crate::{
+    intake::about,
+    outcome::When,
+    threats::thousands,
+    web::{self, Result, WebError},
+    AppState,
+};
+use askama::Template;
+use axum::{
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode},
+    response::{Html, IntoResponse, Redirect, Response},
+    Form,
+};
+use brigalow_core::rbac::Action;
+use brigalow_store::identity::Credential;
+use brigalow_store::retention::{Retention, Stored, LEAST_DAYS, MOST_DAYS};
+use serde::Deserialize;
+use uuid::Uuid;
+
+pub(crate) fn period(days: Option<i64>) -> String {
+    days.map_or("kept for good".into(), |d| format!("kept for {d} days"))
+}
+fn files(count: i64) -> String {
+    match count {
+        1 => "1 file".into(),
+        n => format!("{} files", thousands(n)),
+    }
+}
+pub(crate) enum Now {
+    /// Nothing is ever deleted.
+    Never,
+    Starts(When),
+    Running,
+}
+pub(crate) struct Row {
+    pub label: &'static str,
+    pub count: String,
+    pub size: String,
+    pub period: String,
+}
+#[derive(Template)]
+#[template(path = "retention.html")]
+pub(crate) struct RetentionTemplate {
+    pub shell: web::Shell,
+    pub can_change: bool,
+    pub now: Now,
+    /// How much is old enough to go already.
+    pub due: Option<String>,
+    pub rows: [Row; 3],
+    pub deleted: String,
+    pub changed: Option<(String, When)>,
+    /// What's in the boxes, which may be something that couldn't be saved.
+    pub signed: String,
+    pub other: String,
+    /// What's wrong with each box, if anything.
+    pub signed_error: Option<String>,
+    pub other_error: Option<String>,
+    pub saved: bool,
+    pub emails: bool,
+}
+pub(crate) fn view(
+    shell: web::Shell,
+    can_change: bool,
+    chosen: Option<&Retention>,
+    stored: &Stored,
+    now: i64,
+) -> RetentionTemplate {
+    let days = |pick: fn(&Retention) -> Option<i32>| chosen.and_then(pick);
+    let (signed, other) = (days(|r| r.signed_days), days(|r| r.other_days));
+    let starts = chosen.map_or(0, |r| r.starts_at);
+    let typed = |d: Option<i32>| d.map(|d| d.to_string()).unwrap_or_default();
+    let row = |label, count, bytes, period| Row {
+        label,
+        count: thousands(count),
+        size: about(bytes),
+        period,
+    };
+    let upper = |text: String| text.replacen('k', "K", 1);
+    RetentionTemplate {
+        shell,
+        can_change,
+        now: if signed.or(other).is_none() {
+            Now::Never
+        } else if starts > now {
+            Now::Starts(When(starts))
+        } else {
+            Now::Running
+        },
+        due: (stored.due > 0)
+            .then(|| format!("{} ({})", files(stored.due), about(stored.due_bytes))),
+        rows: [
+            row(
+                "Signed",
+                stored.signed,
+                stored.signed_bytes,
+                upper(period(signed.map(i64::from))),
+            ),
+            row(
+                "Not signed",
+                stored.other,
+                stored.other_bytes,
+                upper(period(other.map(i64::from))),
+            ),
+            row(
+                "Still being checked or reviewed",
+                stored.open,
+                stored.open_bytes,
+                "Never deleted".into(),
+            ),
+        ],
+        deleted: files(stored.deleted),
+        changed: None,
+        signed: typed(signed),
+        other: typed(other),
+        signed_error: None,
+        other_error: None,
+        saved: false,
+        emails: false,
+    }
+}
+#[derive(Default, Deserialize)]
+pub struct PageQuery {
+    #[serde(default)]
+    saved: bool,
+}
+async fn load(state: &AppState, org: Uuid, session: &Credential) -> Result<RetentionTemplate> {
+    let p = &session.principal;
+    if !p.allows(Action::Audit) || state.intake.is_none() {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    let tenant = state.store.tenant(org);
+    let chosen = tenant.retention().await?;
+    let shell = web::Shell::load(state, org, session, "retention").await?;
+    let now = crate::auth::now();
+    let can_change = p.allows(Action::ManageIdentity);
+    let mut page = view(
+        shell,
+        can_change,
+        chosen.as_ref(),
+        &tenant.stored().await?,
+        now,
+    );
+    page.emails = crate::mail::of(state, org).is_some();
+    if let Some(r) = &chosen {
+        let actors = std::iter::once(r.changed_by.as_str());
+        let people = crate::people::People::load(&tenant, &p.actor, actors).await?;
+        page.changed = Some((people.mention(&r.changed_by), When(r.changed_at)));
+    }
+    Ok(page)
+}
+fn html(page: &RetentionTemplate) -> Result<Html<String>> {
+    page.render()
+        .map(Html)
+        .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))
+}
+pub async fn page(
+    State(state): State<AppState>,
+    Path(org): Path<Uuid>,
+    Query(query): Query<PageQuery>,
+    headers: HeaderMap,
+) -> Result<Html<String>> {
+    let session = web::session(&state, &headers, org).await?;
+    let mut page = load(&state, org, &session).await?;
+    page.saved = query.saved;
+    html(&page)
+}
+#[derive(Deserialize)]
+pub struct ChangeForm {
+    csrf: String,
+    #[serde(default)]
+    signed: String,
+    #[serde(default)]
+    other: String,
+}
+pub(crate) fn wrong(files: &str) -> String {
+    let most = thousands(MOST_DAYS.into());
+    format!("Days to keep {files} must be a whole number from {LEAST_DAYS} to {most}.")
+}
+/// An empty box keeps files for good.
+fn days(typed: &str) -> std::result::Result<Option<i32>, ()> {
+    let typed = typed.trim().replace(',', "");
+    match typed.as_str() {
+        "" => Ok(None),
+        typed => match typed.parse() {
+            Ok(d) if (LEAST_DAYS..=MOST_DAYS).contains(&d) => Ok(Some(d)),
+            _ => Err(()),
+        },
+    }
+}
+pub async fn change(
+    State(state): State<AppState>,
+    Path(org): Path<Uuid>,
+    headers: HeaderMap,
+    Form(form): Form<ChangeForm>,
+) -> Result<Response> {
+    web::check_origin(&state, &headers)?;
+    let session = web::session(&state, &headers, org).await?;
+    web::csrf(&session, Some(&form.csrf))?;
+    if !session.principal.allows(Action::ManageIdentity) || state.intake.is_none() {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    let (signed, other) = (days(&form.signed), days(&form.other));
+    let (Ok(signed), Ok(other)) = (signed, other) else {
+        let mut page = load(&state, org, &session).await?;
+        page.signed_error = signed.is_err().then(|| wrong("signed files"));
+        page.other_error = other
+            .is_err()
+            .then(|| wrong("files that weren\u{2019}t signed"));
+        page.signed = form.signed.chars().take(20).collect();
+        page.other = form.other.chars().take(20).collect();
+        return Ok((StatusCode::UNPROCESSABLE_ENTITY, html(&page)?).into_response());
+    };
+    state
+        .store
+        .tenant(org)
+        .set_retention(&session.principal.actor, signed, other)
+        .await?;
+    Ok(Redirect::to(&format!("/orgs/{org}/retention?saved=true")).into_response())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn at_ret_01_only_sensible_periods_are_accepted() {
+        assert_eq!(days(""), Ok(None));
+        assert_eq!(days("  "), Ok(None));
+        assert_eq!(days(" 90 "), Ok(Some(90)));
+        assert_eq!(days("7"), Ok(Some(7)));
+        assert_eq!(days("36,500"), Ok(Some(36_500)));
+        for wrong in ["6", "0", "-30", "36501", "90 days", "1.5", "99999999999"] {
+            assert_eq!(days(wrong), Err(()), "{wrong}");
+        }
+    }
+    #[test]
+    fn at_ret_01_a_file_goes_after_its_period_but_never_before_the_change_starts() {
+        let r = Retention {
+            signed_days: Some(90),
+            other_days: None,
+            changed_by: "priya".into(),
+            changed_at: 1_000_000,
+            starts_at: 1_086_400,
+        };
+        assert_eq!(r.until(true, 1_000_000), Some(1_000_000 + 90 * 86_400));
+        assert_eq!(r.until(true, 0), Some(90 * 86_400));
+        assert_eq!(r.until(true, -90 * 86_400), Some(1_086_400));
+        assert_eq!(r.until(false, 0), None);
+    }
+}

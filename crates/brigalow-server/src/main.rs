@@ -168,8 +168,14 @@ async fn run() -> Result<(), &'static str> {
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut look_for_old_files = std::time::Instant::now();
             loop {
                 interval.tick().await;
+                let now = std::time::Instant::now();
+                let looking = look_for_old_files <= now;
+                if looking {
+                    look_for_old_files = now + std::time::Duration::from_secs(60);
+                }
                 if !orgs.is_empty() {
                     orgs.rotate_left(1);
                 }
@@ -188,6 +194,14 @@ async fn run() -> Result<(), &'static str> {
                     let working = working.unwrap_or_default();
                     if tenant.expire_intakes(&working).await.is_err() {
                         tracing::warn!("script intake maintenance failed");
+                    }
+                    if looking {
+                        match tenant.delete_expired_files().await {
+                            Ok(0) => {}
+                            // There may be more, so look again straight away.
+                            Ok(_) => look_for_old_files = now,
+                            Err(_) => tracing::warn!("deleting old files failed; will retry"),
+                        }
                     }
                     if tenant.expire_requests().await.is_err() {
                         tracing::warn!("approval expiry maintenance failed");

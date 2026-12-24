@@ -600,6 +600,17 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
     assert_eq!(priya.1, "Kim is waiting for access to Brigalow");
     assert!(tenant.mail_status().await.unwrap().problem.is_none());
 
+    // Administrators hear about a choice to delete old files while there's still time to stop it.
+    tenant.set_retention("priya", Some(90), None).await.unwrap();
+    for _ in 0..2 {
+        mailer.plan(&state, &tenant).await.unwrap();
+        mailer.deliver(&state, &tenant, 0).await.unwrap();
+    }
+    let told = outside.sent()[2..].to_vec();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].0 == "priya@example.test" && told[0].1 == "Old files will be deleted");
+    assert!(told[0].2.contains("Kept for 90 days") && told[0].2.contains("Kept for good"));
+
     // A day later there's one reminder. Something already decided isn't mentioned.
     for (id, left) in [(first, week - 90_000), (second, week - 90_000)] {
         sqlx::query("UPDATE brigalow.sign_requests SET record=jsonb_set(record,'{approval,expires_at}',to_jsonb($2::bigint)) WHERE id=$1")
@@ -610,7 +621,7 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
         .bind(second).execute(&f.admin).await.unwrap();
     mailer.plan(&state, &tenant).await.unwrap();
     mailer.deliver(&state, &tenant, 0).await.unwrap();
-    let later = outside.sent()[2..].to_vec();
+    let later = outside.sent()[3..].to_vec();
     assert_eq!(later.len(), 2, "{later:?}");
     let reminder = later.iter().find(|m| m.0 == "alex@example.test").unwrap();
     assert_eq!(reminder.1, "One.ps1 needs your review");

@@ -328,7 +328,7 @@ current!(),
     pub async fn unread_scripts(&self) -> Result<Vec<Uuid>, Error> {
         let mut tx = self.begin().await?;
         let ids = sqlx::query_scalar(
-            "SELECT s.id FROM brigalow.script_intakes s WHERE s.org_id=$1 AND s.state='submitted'
+            "SELECT s.id FROM brigalow.script_intakes s WHERE s.org_id=$1 AND s.state='submitted' AND s.deleted_at IS NULL
              AND NOT EXISTS (SELECT 1 FROM brigalow.script_observables o WHERE o.org_id=s.org_id AND o.intake_id=s.id)
              ORDER BY s.created_at DESC LIMIT 20",
         )
