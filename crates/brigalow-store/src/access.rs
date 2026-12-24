@@ -198,8 +198,21 @@ impl Tenant {
         Ok(())
     }
     pub async fn sign_out_everywhere(&self, by: &str, actor: &str) -> Result<(), Error> {
+        if by == actor {
+            return Err(Error::Forbidden);
+        }
         let mut tx = self.begin().await?;
         self.lock_audit(&mut tx).await?;
+        let known: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM brigalow.people WHERE org_id=$1 AND actor=$2)",
+        )
+        .bind(self.org_id)
+        .bind(actor)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !known {
+            return Err(Error::NotFound);
+        }
         let ended = self.end_sessions(&mut tx, actor, false).await?;
         self.append(
             &mut tx,

@@ -682,6 +682,11 @@ impl Mailer {
                     });
                 }
             }
+            for mail in &due {
+                if !KINDS.iter().any(|(kind, _, _)| *kind == mail.kind) {
+                    stale.push(mail.id);
+                }
+            }
             tenant.mail_done(&stale, "not needed any more").await?;
             if sections.is_empty() {
                 tenant.mail_done(&used, "not needed any more").await?;

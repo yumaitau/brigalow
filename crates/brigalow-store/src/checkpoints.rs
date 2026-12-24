@@ -17,7 +17,7 @@ impl Tenant {
         Ok(Checkpoint {
             version: 1,
             org_id: self.org_id,
-            seq: seq as u64,
+            seq: u64::try_from(seq).map_err(|_| Error::Audit)?,
             entry_hash: hash,
             at,
             key_id: key.id,
@@ -26,8 +26,10 @@ impl Tenant {
     }
     pub async fn save_checkpoint(&self, signed: &SignedCheckpoint) -> Result<(), Error> {
         let checkpoint = &signed.checkpoint;
+        let seq = i64::try_from(checkpoint.seq).map_err(|_| Error::Invalid)?;
         if checkpoint.org_id != self.org_id
             || checkpoint.message().is_err()
+            || signed.signature.is_empty()
             || signed.signature.len() > 1024
         {
             return Err(Error::Invalid);
@@ -38,14 +40,14 @@ impl Tenant {
             "SELECT entry->>'entry_hash' FROM brigalow.audit_entries WHERE org_id=$1 AND seq=$2",
         )
         .bind(self.org_id)
-        .bind(checkpoint.seq as i64)
+        .bind(seq)
         .fetch_optional(&mut *tx)
         .await?;
         if hash.as_deref() != Some(&checkpoint.entry_hash) {
             return Err(Error::Conflict);
         }
         // A checkpoint authenticates this exact prefix, even if new events have arrived.
-        let changed=sqlx::query("INSERT INTO brigalow.audit_checkpoints(org_id,seq,record) VALUES($1,$2,$3) ON CONFLICT DO NOTHING").bind(self.org_id).bind(checkpoint.seq as i64).bind(Json(signed)).execute(&mut *tx).await?.rows_affected();
+        let changed=sqlx::query("INSERT INTO brigalow.audit_checkpoints(org_id,seq,record) VALUES($1,$2,$3) ON CONFLICT DO NOTHING").bind(self.org_id).bind(seq).bind(Json(signed)).execute(&mut *tx).await?.rows_affected();
         if changed != 1 {
             return Err(Error::Conflict);
         }

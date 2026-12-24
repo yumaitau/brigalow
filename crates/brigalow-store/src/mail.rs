@@ -46,17 +46,39 @@ impl Tenant {
         tx.commit().await?;
         Ok(done.rows_affected() == 1)
     }
-    /// Everything due for whoever has waited longest, so several things go in one message. New items
-    /// wait `settle` seconds, in case more are on the way.
+    /// Atomically claims everything due for whoever has waited longest, so several things go in one
+    /// message and concurrent replicas never double-send the same batch. New items wait `settle`
+    /// seconds, in case more are on the way.
     pub async fn due_mail(&self, settle: i64) -> Result<Vec<Mail>, Error> {
         let mut tx = self.begin().await?;
         type Row = (Uuid, String, String, String, serde_json::Value, i32);
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT id, actor, kind, subject, details, tries FROM brigalow.outbox
-             WHERE org_id=$1 AND done_at IS NULL AND next_try<=clock_timestamp() AND actor=(
-                 SELECT actor FROM brigalow.outbox WHERE org_id=$1 AND done_at IS NULL AND next_try<=clock_timestamp()
-                 AND created_at<=clock_timestamp()-make_interval(secs=>$2) ORDER BY next_try, created_at LIMIT 1)
-             ORDER BY created_at, id LIMIT 50",
+            "WITH target AS (
+                 SELECT actor FROM brigalow.outbox
+                 WHERE org_id=$1 AND done_at IS NULL AND next_try<=clock_timestamp()
+                   AND created_at<=clock_timestamp()-make_interval(secs=>$2)
+                 ORDER BY next_try, created_at
+                 LIMIT 1
+                 FOR UPDATE SKIP LOCKED
+             ),
+             batch AS (
+                 SELECT o.id FROM brigalow.outbox o
+                 JOIN target t ON o.actor = t.actor
+                 WHERE o.org_id=$1 AND o.done_at IS NULL AND o.next_try<=clock_timestamp()
+                 ORDER BY o.created_at, o.id
+                 LIMIT 50
+                 FOR UPDATE OF o SKIP LOCKED
+             ),
+             claimed AS (
+                 UPDATE brigalow.outbox o
+                 SET next_try = clock_timestamp() + interval '5 minutes'
+                 FROM batch
+                 WHERE o.org_id=$1 AND o.id = batch.id
+                 RETURNING o.id, o.actor, o.kind, o.subject, o.details, o.tries, o.created_at
+             )
+             SELECT id, actor, kind, subject, details, tries
+             FROM claimed
+             ORDER BY created_at, id",
         )
         .bind(self.org_id)
         .bind(settle.clamp(0, 86_400) as f64)
@@ -169,10 +191,15 @@ impl Tenant {
     /// Finished messages are only kept long enough to stop repeats.
     pub async fn forget_old_mail(&self) -> Result<(), Error> {
         let mut tx = self.begin().await?;
-        sqlx::query("DELETE FROM brigalow.outbox WHERE org_id=$1 AND done_at<clock_timestamp()-interval '400 days'")
-            .bind(self.org_id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "DELETE FROM brigalow.outbox WHERE org_id=$1 AND id IN (
+                 SELECT id FROM brigalow.outbox
+                 WHERE org_id=$1 AND done_at<clock_timestamp()-interval '400 days'
+                 ORDER BY done_at LIMIT 500 FOR UPDATE SKIP LOCKED)",
+        )
+        .bind(self.org_id)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         Ok(())
     }

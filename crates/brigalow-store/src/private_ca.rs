@@ -177,6 +177,9 @@ impl CaStore {
         Ok(())
     }
     pub async fn reserve_crl(&self, issuer: Uuid) -> Result<CrlIntent, Error> {
+        if issuer.is_nil() {
+            return Err(Error::Invalid);
+        }
         let t = &self.tenant;
         let mut tx = t.begin().await?;
         t.lock_audit(&mut tx).await?;
@@ -227,6 +230,9 @@ impl CaStore {
         intent: &CrlIntent,
         der: Vec<u8>,
     ) -> Result<(), Error> {
+        if issuer.is_nil() || der.is_empty() || der.len() > 16 * 1_048_576 {
+            return Err(Error::Invalid);
+        }
         let t = &self.tenant;
         let mut tx = t.begin().await?;
         t.lock_audit(&mut tx).await?;

@@ -201,13 +201,16 @@ impl Tenant {
     ) -> Result<Entry, Error> {
         let head: Option<(i64, String)> = sqlx::query_as("SELECT seq, entry->>'entry_hash' FROM brigalow.audit_entries WHERE org_id=$1 ORDER BY seq DESC LIMIT 1")
             .bind(self.org_id).fetch_optional(&mut **tx).await?;
-        let (seq, prev) = head.map_or((1, GENESIS.to_string()), |(n, h)| (n + 1, h));
+        let (seq, prev) = match head {
+            None => (1_i64, GENESIS.to_string()),
+            Some((n, h)) => (n.checked_add(1).ok_or(Error::Audit)?, h),
+        };
         let at: i64 =
             sqlx::query_scalar("SELECT (extract(epoch FROM clock_timestamp()) * 1000)::bigint")
                 .fetch_one(&mut **tx)
                 .await?;
         let entry = Entry::new(
-            seq as u64,
+            u64::try_from(seq).map_err(|_| Error::Audit)?,
             prev,
             Event {
                 org_id: self.org_id,

@@ -27,7 +27,11 @@ type Stored = (
 );
 impl Tenant {
     pub async fn create_intake(&self, intake: &Intake, content: &[u8]) -> Result<(), Error> {
-        if intake.state != State::Scanning || intake.principal.org_id != self.org_id {
+        if intake.state != State::Scanning
+            || intake.principal.org_id != self.org_id
+            || content.is_empty()
+            || intake.size != content.len()
+        {
             return Err(Error::Invalid);
         }
         let mut tx = self.begin().await?;
@@ -43,7 +47,7 @@ impl Tenant {
         if active >= 50 {
             return Err(Error::Conflict);
         }
-        sqlx::query("INSERT INTO brigalow.script_intakes (org_id,id,project_id,submitter,content,state,record) VALUES ($1,$2,$3,$4,$5,$6,$7)")
+        let inserted = sqlx::query("INSERT INTO brigalow.script_intakes (org_id,id,project_id,submitter,content,state,record) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (org_id,id) DO NOTHING")
             .bind(self.org_id)
             .bind(intake.id)
             .bind(intake.project)
@@ -53,6 +57,9 @@ impl Tenant {
             .bind(Json(intake))
             .execute(&mut *tx)
             .await?;
+        if inserted.rows_affected() != 1 {
+            return Err(Error::Conflict);
+        }
         self.append(
             &mut tx,
             &intake.principal.actor,

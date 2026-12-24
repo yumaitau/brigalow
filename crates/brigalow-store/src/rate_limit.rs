@@ -6,6 +6,9 @@ const HOUR: u32 = 3600;
 impl Tenant {
     /// Whether to record this refusal: once an hour for each `key`, and only so many in all.
     pub async fn take_refusal_slot(&self, key: &str, actor: &str) -> Result<bool, Error> {
+        if key.is_empty() {
+            return Err(Error::Invalid);
+        }
         // Looked at first, so strangers can't fill this table either.
         let mut tx = self.begin().await?;
         let full: bool = sqlx::query_scalar(

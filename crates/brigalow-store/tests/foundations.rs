@@ -438,7 +438,7 @@ async fn at_ten_01_store_isolation_and_atomic_audit() {
         project: proj,
         name: "Check.ps1".into(),
         sha256: "a".repeat(64),
-        size: 10,
+        size: b"Get-Date".len(),
         principal: brigalow_core::rbac::Principal {
             org_id: search_org,
             credential_owner: None,
@@ -894,7 +894,145 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
     }
     assert_eq!(allowed, 4);
 
-    // 7. Entire org's audit chain remains strictly linear and hash-verified after all races.
+    // 7. Concurrent due_mail claim across 4 replicas: every queued item is claimed exactly once.
+    for i in 0..3 {
+        assert!(tenant
+            .queue_mail(
+                &format!("alice-{i}"),
+                "alice",
+                "review",
+                &format!("req-a-{i}"),
+                &serde_json::json!({}),
+            )
+            .await
+            .unwrap());
+    }
+    for i in 0..2 {
+        assert!(tenant
+            .queue_mail(
+                &format!("bob-{i}"),
+                "bob",
+                "review",
+                &format!("req-b-{i}"),
+                &serde_json::json!({}),
+            )
+            .await
+            .unwrap());
+    }
+    let mut mail_tasks = Vec::new();
+    for _ in 0..4 {
+        let t = store.tenant(org);
+        mail_tasks.push(tokio::spawn(async move { t.due_mail(0).await.unwrap() }));
+    }
+    let mut claimed_ids = std::collections::HashSet::new();
+    let mut claimed_total = 0usize;
+    for task in mail_tasks {
+        let batch = task.await.unwrap();
+        if let Some(first) = batch.first() {
+            assert!(
+                batch.iter().all(|m| m.actor == first.actor),
+                "each claimed mail batch belongs to one actor"
+            );
+        }
+        for mail in batch {
+            assert!(
+                claimed_ids.insert(mail.id),
+                "outbox item {} claimed more than once across concurrent replicas",
+                mail.id
+            );
+            claimed_total += 1;
+        }
+    }
+    assert_eq!(claimed_total, 5);
+    assert!(
+        tenant.due_mail(0).await.unwrap().is_empty(),
+        "claimed outbox items must remain leased during delivery"
+    );
+
+    // 8. Store-layer invariants: checkpoint signature, self sign-out, scoped approval, duplicate intake.
+    let head_key = brigalow_core::keys::Key {
+        id: Uuid::new_v4(),
+        algorithm: Algorithm::P256,
+        purpose: Purpose::Test,
+    };
+    let cp = tenant.checkpoint_head(&head_key).await.unwrap();
+    assert!(matches!(
+        tenant
+            .save_checkpoint(&brigalow_core::audit::SignedCheckpoint {
+                checkpoint: cp.clone(),
+                signature: vec![],
+            })
+            .await,
+        Err(brigalow_store::Error::Invalid)
+    ));
+    let mut overflow_cp = cp;
+    overflow_cp.seq = u64::MAX;
+    assert!(matches!(
+        tenant
+            .save_checkpoint(&brigalow_core::audit::SignedCheckpoint {
+                checkpoint: overflow_cp,
+                signature: vec![1, 2, 3],
+            })
+            .await,
+        Err(brigalow_store::Error::Invalid)
+    ));
+    assert!(matches!(
+        tenant.sign_out_everywhere("admin", "admin").await,
+        Err(brigalow_store::Error::Forbidden)
+    ));
+    assert!(matches!(
+        tenant.sign_out_everywhere("admin", "nobody").await,
+        Err(brigalow_store::Error::NotFound)
+    ));
+    let req_scope = Uuid::new_v4();
+    tenant
+        .prepare_sign(
+            &submitter,
+            project,
+            submission(quorum1_policy.id, req_scope),
+            true,
+        )
+        .await
+        .unwrap();
+    let mut wrong_scope_rev = principal("rev1", vec![Role::Approver]);
+    wrong_scope_rev.scope = Some(brigalow_core::rbac::Scope {
+        project: Uuid::new_v4(),
+        policy: quorum1_policy.id,
+    });
+    assert!(matches!(
+        tenant
+            .decide(&wrong_scope_rev, req_scope, Decision::Approve, None, true)
+            .await,
+        Err(brigalow_store::Error::Forbidden)
+    ));
+    let intake_id = Uuid::new_v4();
+    let mut intake = brigalow_core::intake::Intake {
+        id: intake_id,
+        project,
+        name: "check.ps1".into(),
+        sha256: "a".repeat(64),
+        size: 99,
+        principal: submitter.clone(),
+        state: brigalow_core::intake::State::Scanning,
+        report: None,
+        verdict: None,
+        failure: None,
+        reference: None,
+        origin: None,
+        compared: None,
+    };
+    assert!(matches!(
+        tenant.create_intake(&intake, b"hello").await,
+        Err(brigalow_store::Error::Invalid)
+    ));
+    intake.size = 5;
+    tenant.create_intake(&intake, b"hello").await.unwrap();
+    assert!(matches!(
+        tenant.create_intake(&intake, b"hello").await,
+        Err(brigalow_store::Error::Conflict)
+    ));
+
+    // 9. Entire org's audit chain remains strictly linear and hash-verified after all races.
     let entries = tenant.audit_page(0, 1000).await.unwrap();
     let mut verifier = Verifier::default();
     for entry in &entries {
