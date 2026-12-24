@@ -72,5 +72,51 @@
       "pipeline": "stopped"
     },
     "token turned off afterwards": true
+  },
+  "refused pipelines in the audit log": {
+    "tested": "2026-12-24 (Australian time)",
+    "site": "the Azure test site, revision 39",
+    "51559030433, the trusted one": "signed",
+    "51559030498, another branch": {
+      "upload": 401,
+      "entry": {
+        "reason": "not_trusted",
+        "claims": [
+          "ref",
+          "workflow_ref"
+        ],
+        "run_id": "51559030498"
+      }
+    },
+    "51559030417, another workflow file": {
+      "upload": 401,
+      "entry": {
+        "reason": "not_trusted",
+        "claims": [
+          "workflow_ref"
+        ],
+        "run_id": "51559030417"
+      }
+    },
+    "an API token after it was turned off, three times": {
+      "upload": [
+        401,
+        401,
+        401
+      ],
+      "entries": 1,
+      "entry": {
+        "reason": "token_revoked"
+      }
+    },
+    "a made-up API token": {
+      "upload": 401,
+      "entries": 0
+    },
+    "a forged GitHub identity": {
+      "upload": 401,
+      "entries": 0
+    },
+    "entries that reached Microsoft Sentinel": 3
   }
 }

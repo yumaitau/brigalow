@@ -116,12 +116,27 @@ In Brigalow, the pipeline shows up as **example-org/scripts on GitHub**. The aud
 
 ## If it's refused
 
+Open **Audit log** in Brigalow and choose **Sign-ins and access**. The entry says which pipeline it was, why it was refused, and its run number on GitHub:
+
+> **example-org/scripts on GitHub** tried to use Brigalow, but was refused
+>
+> Brigalow doesn't trust its branch or tag (refs/heads/test). Run 20418833907
+
+
 | Answer | What to check |
 | --- | --- |
 | 401 | Compare all four values with the pipeline, including the branch. The identity may also have expired, so ask for a new one each time |
 | 404 | The organisation or project ID is wrong, or another pipeline uploaded that file |
 | The file ends as **Rejected** straight away | `policy` isn't the ID of your automatic policy |
 | GitHub says `ACTIONS_ID_TOKEN_REQUEST_URL` isn't set | The job is missing `id-token: write` |
+
+**Not every refusal is in the audit log.** Nobody can clear the log, and anyone on GitHub can get a real identity, so Brigalow limits what it records:
+
+- The same pipeline, refused for the same reason, is recorded once an hour.
+- After 50 refusals in an hour, one entry says there were more. They're still refused.
+- A made-up token or a forged identity is refused without an entry, because it could be from anyone.
+
+API tokens are covered too. An entry says if a token was turned off, has expired, or was made by someone who's now blocked.
 
 ## Stop trusting one
 

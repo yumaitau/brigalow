@@ -272,10 +272,10 @@ We did the things people do with signed files on Windows 11, and [this is what h
 | Scripts and a normal file signed with a Key Vault HSM key, and checked with OpenSSL, `osslsigncode` and Windows. A digest sent straight to the script key was refused | [Signing in Australia East](docs/proof/azure-australia-east/README.md) |
 | A script signed by Azure Artifact Signing, where Microsoft holds the key. It doesn't suit computers that rely on `AllSigned`, because the certificate changes every day | [Artifact Signing](docs/proof/azure-artifact-signing/README.md) |
 | What App Control adds to `AllSigned`, and how to build the policy | [App Control](docs/proof/app-control/README.md) |
-| GitHub Actions pipelines sending scripts to the test site and downloading signed copies, with a token and with no password. Another branch and another workflow were refused | [Real pipelines](docs/proof/pipeline/README.md) |
+| GitHub Actions pipelines sending scripts to the test site and downloading signed copies, with a token and with no password. Another branch and another workflow were refused, and the audit log says why | [Real pipelines](docs/proof/pipeline/README.md) |
 | The audit log reaching Microsoft Sentinel with no gaps, a changed copy being refused, restoring the database, the closed password vault, and email | [Running it day to day](docs/proof/operations/README.md) |
 
-There are also 168 automated tests. GitHub runs them on every change, against a real database and local stand-ins for the HSM and sign-in service. The [acceptance tests](docs/acceptance-tests.md) say what each one proves.
+There are also 169 automated tests. GitHub runs them on every change, against a real database and local stand-ins for the HSM and sign-in service. The [acceptance tests](docs/acceptance-tests.md) say what each one proves.
 
 ### What this doesn't show
 

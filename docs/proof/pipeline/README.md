@@ -20,7 +20,21 @@ We ran three at once. All three had real identities from GitHub, but we'd told B
 - GitHub used its newer kind of identity, which has permanent numbers for the owner and the repository.
 - We also gave the deployment tool a rule without the workflow file. It refused, and changed nothing.
 
-The audit log doesn't record the two refusals. It records what trusted people and pipelines do.
+## What the audit log says about refusals
+
+When we first ran those pipelines, the audit log didn't mention the two refusals. We changed that, and tried again with everything in this table:
+
+| What we sent | Answer | In the audit log |
+| --- | --- | --- |
+| The trusted pipeline, from another branch | 401 | The pipeline, the branch and workflow file Brigalow doesn't trust, and GitHub's run number |
+| A different workflow file, on the trusted branch | 401 | The same, but only the workflow file |
+| An API token we'd turned off, three times | 401 each time | One entry, which says it had been turned off |
+| A made-up API token | 401 | Nothing, because it could be from anyone |
+| A forged GitHub identity | 401 | Nothing, for the same reason |
+
+The trusted pipeline still worked. All three entries also reached Microsoft Sentinel.
+
+Nobody can clear the audit log, so refusals are limited to one an hour for each pipeline and reason, and 50 an hour in all. The automated tests check those limits.
 
 ## With an API token, and two kinds of line endings
 

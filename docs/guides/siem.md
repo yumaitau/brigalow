@@ -53,6 +53,16 @@ Brigalow_CL
 | project TimeGenerated, ActorName, Reason = tostring(Details.reason), Subject
 ```
 
+To find build pipelines that were refused, and why:
+
+```kusto
+Brigalow_CL
+| where Action startswith "pipeline."
+| project TimeGenerated, Action, Actor, Reason = tostring(Details.reason), Details
+```
+
+A single refusal is usually a mistake in a pipeline. An alert is worth having for `token_revoked`, which means someone used a token after it was turned off, and for `pipeline.refusals_suppressed`, which means more than 50 in an hour.
+
 To use a workspace you already have, deploy [`sentinel.bicep`](../../deploy/azure/sentinel.bicep) to it and use its outputs:
 
 ```toml
@@ -91,7 +101,7 @@ We [tested this with real Azure logs](../proof/operations/README.md). In [a late
 | `TimeGenerated` | When it happened, in UTC |
 | `Seq` | Entry number, with no gaps |
 | `Actor`, `ActorName`, `ActorLogin` | Who did it. `Actor` never changes; names can |
-| `Action` | What they did, such as `script.uploaded`, `approval.decided` or `access.changed`. `retention.changed` means someone chose how long to keep files, and `script.deleted` is one file going at the end of its period. The ones that start with `script.` cover every kind of file, including Office files, programs and installers |
+| `Action` | What they did, such as `script.uploaded`, `approval.decided` or `access.changed`. `retention.changed` means someone chose how long to keep files, and `script.deleted` is one file going at the end of its period. `pipeline.refused` is a build pipeline that wasn't let in. The ones that start with `script.` cover every kind of file, including Office files, programs and installers |
 | `Subject` | What they did it to |
 | `Details` | More about it, such as file names, ticket numbers, where a program came from and reviewers' reasons. It never has the file itself. An entry about a file that was signed before a threat list named it includes the address that matched |
 | `PrevHash`, `EntryHash` | Links each entry to the one before, so an edited entry shows, and so does a gap in the middle |
