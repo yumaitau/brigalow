@@ -4,7 +4,7 @@
 
 *Figure 1. The audit log and its copies*
 
-Every important action adds an entry: sign-ins, uploads, results, decisions, downloads, access changes, key changes and exports. For a program or installer, the upload’s entry includes what the uploader said about where it came from. Entries can’t be edited or deleted through Brigalow, and its database login isn’t allowed to either.
+Every important action adds an entry: sign-ins, uploads, results, decisions, downloads, access changes, key changes, exports and build pipelines that were refused. For a program or installer, the upload’s entry includes what the uploader said about where it came from. Entries can’t be edited or deleted through Brigalow, and its database login isn’t allowed to either.
 
 ![The Audit log page](images/audit-log.png)
 

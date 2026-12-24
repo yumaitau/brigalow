@@ -22,4 +22,4 @@ Read this first if signing is new to you, or if you have to explain it to someon
 | [How Script Signing Works 10 - Questions people ask](How%20Script%20Signing%20Works%2010%20-%20Questions%20people%20ask.md) |
 | [How Script Signing Works 11 - Words you’ll hear](How%20Script%20Signing%20Works%2011%20-%20Words%20you%27ll%20hear.md) |
 
-Version 1.14, 24 December 2026. Describes Brigalow 0.0.1, as at 24 December 2026.
+Version 1.15, 24 December 2026. Describes Brigalow 0.0.1, as at 24 December 2026.

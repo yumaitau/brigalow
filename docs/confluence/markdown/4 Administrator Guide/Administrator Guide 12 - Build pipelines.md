@@ -68,7 +68,28 @@ The *User Guide* has the pipeline itself. In Brigalow, its files show as uploade
 
 Take its block out of `pipelines.json` and run `$W/app-command`. It can’t sign in once the new version of the site has started, which takes a minute or two. The **Users** page doesn’t list these pipelines.
 
-## 12.3 Create an API token
+## 12.3 See which pipelines were refused
+
+![A refused pipeline in the audit log](images/audit-refused.png)
+
+*Figure 1. A refused pipeline in the audit log*
+
+Open **Audit log** and choose **Sign-ins and access**. Each entry says which pipeline it was, or which API token, and why:
+
+| Reason | What to do |
+|----|----|
+| Brigalow doesn’t trust its repository, branch or workflow file | If it’s yours, compare `pipelines.json` with what the entry says. If it isn’t, nothing got in |
+| Its identity had expired | Ask for a new identity for each request, as the pipeline in the *User Guide* does |
+| Its identity was made for something else | Check the organisation ID after `brigalow:` in the pipeline |
+| Its API token has expired | Create a new one |
+| Its API token has been turned off | Find out who’s still using it. **If you turned it off because it was stolen, tell your security team** |
+| Whoever made its API token is blocked | Create a new one from your own account |
+
+For a GitHub pipeline, the entry also has the run number, so you can find it on GitHub.
+
+**Some refusals aren’t recorded.** Nobody can clear the audit log, and anyone on GitHub can get a real identity, so Brigalow limits them. It records the same pipeline and reason once an hour. After 50 in an hour, one entry says there were more. Made-up tokens are refused without an entry, because they could be from anyone.
+
+## 12.4 Create an API token
 
 A token can upload the same types of file as the person who made it. For a program or installer, the pipeline also has to say where it came from. The *User Guide* shows how.
 
@@ -84,7 +105,7 @@ A token can upload the same types of file as the person who made it. For a progr
 
 4.  Keep `id` somewhere. You need it to turn the token off.
 
-## 12.4 Turn a token off
+## 12.5 Turn a token off
 
 ``` bash
 api "$B/v1/orgs/$ORG/tokens/<id>" --request DELETE

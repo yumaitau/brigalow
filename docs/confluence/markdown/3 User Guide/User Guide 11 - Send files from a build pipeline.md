@@ -40,7 +40,7 @@ curl --fail -H "Authorization: Bearer $BRIGALOW_TOKEN" \
 | Answer | What it means |
 |----|----|
 | 202 | The upload was accepted. The answer has the `id`, and any `warnings` |
-| 401 | The token or identity is wrong, has expired or isn’t trusted any more |
+| 401 | The token or identity is wrong, has expired or isn’t trusted. Your administrator can usually see why in the audit log |
 | 403 | The token isn’t allowed to do this |
 | 404 | There’s no such file, or this token can’t see it |
 | 409 on the signed copy | It isn’t signed, or its key has been turned off |
@@ -107,7 +107,7 @@ jobs:
 
 - **`id-token: write` is needed.** Without it, GitHub won’t give the job an identity.
 - **The runner has to be able to reach Brigalow.** If yours is private, run GitHub’s runner on your own network. Never leave one connected to a public repository, because other people may be able to run their code on it.
-- **If the answer is 401,** ask your administrator to compare the repository, its number, the branch and the workflow file with what Brigalow trusts.
+- **If the answer is 401,** ask your administrator to look in the audit log. It usually says what didn’t match.
 
 ## 11.4 Wait for the result
 

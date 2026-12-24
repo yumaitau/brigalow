@@ -502,7 +502,7 @@ The likelihoods are our judgement. Replace them with your own.
 
 | Requirement | Tests |
 |---|---|
-| F1 Upload | AT-SCR-02, AT-SCR-08, AT-SCR-09, AT-SCR-10, AT-SCR-11 |
+| F1 Upload | AT-SCR-02, AT-SCR-08, AT-SCR-09, AT-SCR-10, AT-SCR-11, AT-SCR-12 |
 | F2 Checks | AT-SCR-05, AT-SCR-06 |
 | F3 Automatic signing | AT-SCR-02 |
 | F4 Second person | AT-SCR-03, AT-APR-01, AT-APR-02 |

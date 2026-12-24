@@ -11,7 +11,7 @@
 | Does it work on Windows 11 and in PowerShell 7? | Yes, but PowerShell 7 needs its own setting, and 7.7.1 has a fault | Section 7 |
 | Do signed files survive being downloaded and saved? | Downloaded, yes. **Saving a signed script in some editors can break it** | Section 7 |
 | Does it run in Azure, in Australia, with the key in an HSM? | Yes | Section 9 |
-| Do the automated tests pass? | Yes, all 168 | Section 10 |
+| Do the automated tests pass? | Yes, all 169 | Section 10 |
 | Has an outside company tested its security? | **No** | Section 12 |
 
 ::: note
@@ -262,10 +262,11 @@ These were done on 23 and 24 December 2026, in Azure Australia East.
 | Sent email from a shared mailbox in another tenant | It arrived, with no password stored anywhere |
 | Sent two scripts from a real GitHub Actions pipeline, running on Linux | Both were signed about 75 seconds later. The one with Linux line endings got a warning. The one with the settings in the *User Guide* didn't |
 | Let a real GitHub Actions pipeline sign in with no password, using an identity that lasts five minutes | Its script was signed. The same pipeline on another branch was refused, and so was another workflow on the same branch |
+| Checked what the audit log says about pipelines that were refused | It named both pipelines, what Brigalow didn't trust and GitHub's run numbers. An API token used after it was turned off was recorded too. All of them reached Microsoft Sentinel |
 
 # What the automated tests cover
 
-All 168 passed on 24 December 2026, on GitHub, which now runs them for every change. They run against a real database, a software HSM and a test sign-in service. The list is in `docs/acceptance-tests.md` in the repository.
+All 169 passed on 24 December 2026, on GitHub, which now runs them for every change. They run against a real database, a software HSM and a test sign-in service. The list is in `docs/acceptance-tests.md` in the repository.
 
 | Area | Examples |
 |---|---|
@@ -291,6 +292,7 @@ All 168 passed on 24 December 2026, on GitHub, which now runs them for every cha
 | Excel and PowerPoint ran unsigned add-ins that were already installed, with the macro settings we recommended | The *Administrator Guide* now adds the policy that stops them, and SOP 19 tests it |
 | PowerShell 7 ignores the usual setting, and 7.7.1 has a fault | Our guides and Brigalow's help now say what to do |
 | Reviewers couldn't tell two pipelines from the same organisation apart | Brigalow now shows a GitHub pipeline's repository |
+| The audit log didn't mention pipelines that were refused | It does now, with the reason |
 
 While updating these documents, we also found that a file waiting more than 30 minutes behind others was given up on. Brigalow now lets it wait.
 

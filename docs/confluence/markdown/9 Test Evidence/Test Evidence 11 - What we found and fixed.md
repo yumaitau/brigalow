@@ -12,6 +12,7 @@
 | Excel and PowerPoint ran unsigned add-ins that were already installed, with the macro settings we recommended | The *Administrator Guide* now adds the policy that stops them, and SOP 19 tests it |
 | PowerShell 7 ignores the usual setting, and 7.7.1 has a fault | Our guides and Brigalow’s help now say what to do |
 | Reviewers couldn’t tell two pipelines from the same organisation apart | Brigalow now shows a GitHub pipeline’s repository |
+| The audit log didn’t mention pipelines that were refused | It does now, with the reason |
 
 While updating these documents, we also found that a file waiting more than 30 minutes behind others was given up on. Brigalow now lets it wait.
 

@@ -149,7 +149,7 @@ The key can't be copied out of the HSM, but someone who took over the server cou
 
 ![The audit log and its copies](diagrams/audit-chain.png)
 
-Every important action adds an entry: sign-ins, uploads, results, decisions, downloads, access changes, key changes and exports. For a program or installer, the upload's entry includes what the uploader said about where it came from. Entries can't be edited or deleted through Brigalow, and its database login isn't allowed to either.
+Every important action adds an entry: sign-ins, uploads, results, decisions, downloads, access changes, key changes, exports and build pipelines that were refused. For a program or installer, the upload's entry includes what the uploader said about where it came from. Entries can't be edited or deleted through Brigalow, and its database login isn't allowed to either.
 
 ![The Audit log page](images/audit-log.png)
 
@@ -725,6 +725,25 @@ The *User Guide* has the pipeline itself. In Brigalow, its files show as uploade
 ## Stop trusting a pipeline
 
 Take its block out of `pipelines.json` and run `$W/app-command`. It can't sign in once the new version of the site has started, which takes a minute or two. The **Users** page doesn't list these pipelines.
+
+## See which pipelines were refused
+
+![A refused pipeline in the audit log](images/audit-refused.png)
+
+Open **Audit log** and choose **Sign-ins and access**. Each entry says which pipeline it was, or which API token, and why:
+
+| Reason | What to do |
+|---|---|
+| Brigalow doesn't trust its repository, branch or workflow file | If it's yours, compare `pipelines.json` with what the entry says. If it isn't, nothing got in |
+| Its identity had expired | Ask for a new identity for each request, as the pipeline in the *User Guide* does |
+| Its identity was made for something else | Check the organisation ID after `brigalow:` in the pipeline |
+| Its API token has expired | Create a new one |
+| Its API token has been turned off | Find out who's still using it. **If you turned it off because it was stolen, tell your security team** |
+| Whoever made its API token is blocked | Create a new one from your own account |
+
+For a GitHub pipeline, the entry also has the run number, so you can find it on GitHub.
+
+**Some refusals aren't recorded.** Nobody can clear the audit log, and anyone on GitHub can get a real identity, so Brigalow limits them. It records the same pipeline and reason once an hour. After 50 in an hour, one entry says there were more. Made-up tokens are refused without an entry, because they could be from anyone.
 
 ## Create an API token
 

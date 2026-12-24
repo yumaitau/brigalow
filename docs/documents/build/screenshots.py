@@ -29,7 +29,7 @@ SHOTS = {
     "overview": ("overview", 760), "overview-author": ("overview-developer", 700), "scripts": ("scripts", 800), "scripts-errors": ("scripts-errors", 560), "checking": ("script-checking", 560),
     "signed": ("script-signed", 640), "line-endings": ("script-line-endings", 700), "indicators-none": ("script-signed", 940, 232, 612), "indicators-found": ("script-blocked", 1034, 232, 664), "review": ("script-review", 860), "own": ("script-own", 600), "rejected": ("script-rejected", 600), "blocked": ("script-blocked", 760), 
     "failed": ("script-failed", 560), "approvals": ("approvals", 660), "users": ("users", 760), "user": ("user", 1080), "user-blocked": ("user-blocked", 600), "user-yourself": ("user-yourself", 560),
-    "audit-log": ("audit-log", 820), "siem": ("siem", 820), "threats": ("threats", 860), "email": ("email", 760), "message": ("mail-review", 640),
+    "audit-log": ("audit-log", 820), "audit-refused": ("audit-log", 1500, 232, 1048, 1250), "siem": ("siem", 820), "threats": ("threats", 860), "email": ("email", 760), "message": ("mail-review", 640),
     "siem-failing": ("siem-several", 1560, 232, 1040), "email-failing": ("email-failing", 520), "listed": ("script-listed", 760),
     "macro-scripts": ("scripts-with-macros", 590), "macro-review": ("macro-review", 860), "macro-findings": ("macro-review", 2000, 232, 922, 1800), "macro-code": ("macro-review", 2600, 232, 1806),
     "macro-signed": ("macro-signed", 600), "macro-blocked": ("macro-blocked", 580), "user-types": ("user", 1520, 232, 1118, 1490),

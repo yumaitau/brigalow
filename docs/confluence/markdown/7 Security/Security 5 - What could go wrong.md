@@ -18,7 +18,8 @@ The last column names the automated test for each threat, where there is one. We
 | Someone goes around the checks and asks for a signature directly | The portal’s key refuses anything that didn’t come through the portal | None known | AT-SCR-04 |
 | A stolen session | Secure cookies, one hour at most, and pages that can’t run outside code | A session used on the person’s own computer | AT-WEB-01 |
 | Someone pretends to be a trusted build pipeline | The build system signs each identity. It has to match the exact repository, its permanent number, the branch and the workflow file, and it lasts minutes | Anyone who can change that branch can send files, which still go through the checks. Protect the branch | AT-ID-02, AT-SCR-11 |
-| A stolen build token | Tied to one project and policy, 30 days at most, and can be revoked | Until it’s revoked, it can submit files, which still go through the checks | AT-SCR-09, AT-TEN-01 |
+| A stolen build token | Tied to one project and policy, 30 days at most, and can be revoked. Using it after that is recorded | Until it’s revoked, it can submit files, which still go through the checks | AT-SCR-09, AT-TEN-01 |
+| Someone fills the audit log with refused pipelines | Only ones Brigalow can identify are recorded, once an hour each and 50 an hour in all | They could use up the 50 to hide a later refusal. One entry says there were more | AT-SCR-12 |
 | Someone edits the audit log | The database login can’t. Entries are chained. A copy goes to the SIEM | A database owner could rewrite it all. The SIEM’s copy would show that | AT-AUD-01, AT-AUD-02 |
 | Audit entries don’t reach the SIEM | Brigalow keeps its place, tries again, and shows the problem | Syslog doesn’t confirm arrival | AT-SIEM-01 |
 | Someone in another organisation sees your data | Every record has an owner, checked in the database as well as in the code | None known | AT-TEN-01 |
