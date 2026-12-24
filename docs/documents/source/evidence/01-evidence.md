@@ -11,7 +11,7 @@
 | Does it work on Windows 11 and in PowerShell 7? | Yes, but PowerShell 7 needs its own setting, and 7.7.1 has a fault | Section 7 |
 | Do signed files survive being downloaded and saved? | Downloaded, yes. **Saving a signed script in some editors can break it** | Section 7 |
 | Does it run in Azure, in Australia, with the key in an HSM? | Yes | Section 9 |
-| Do the automated tests pass? | Yes, all 167 | Section 10 |
+| Do the automated tests pass? | Yes, all 168 | Section 10 |
 | Has an outside company tested its security? | **No** | Section 12 |
 
 ::: note
@@ -261,10 +261,11 @@ These were done on 23 and 24 December 2026, in Azure Australia East.
 | Signed a script with Azure Artifact Signing | It worked. Its certificate changes about once a day, so it doesn't suit computers that rely on `AllSigned` |
 | Sent email from a shared mailbox in another tenant | It arrived, with no password stored anywhere |
 | Sent two scripts from a real GitHub Actions pipeline, running on Linux | Both were signed about 75 seconds later. The one with Linux line endings got a warning. The one with the settings in the *User Guide* didn't |
+| Let a real GitHub Actions pipeline sign in with no password, using an identity that lasts five minutes | Its script was signed. The same pipeline on another branch was refused, and so was another workflow on the same branch |
 
 # What the automated tests cover
 
-All 167 passed on 24 December 2026, on GitHub, which now runs them for every change. They run against a real database, a software HSM and a test sign-in service. The list is in `docs/acceptance-tests.md` in the repository.
+All 168 passed on 24 December 2026, on GitHub, which now runs them for every change. They run against a real database, a software HSM and a test sign-in service. The list is in `docs/acceptance-tests.md` in the repository.
 
 | Area | Examples |
 |---|---|
@@ -278,7 +279,7 @@ All 167 passed on 24 December 2026, on GitHub, which now runs them for every cha
 
 # What we found and fixed
 
-| What we found on Windows | What we did |
+| What we found | What we did |
 |---|---|
 | Windows called our installer `2976fd.msi` when it asked an administrator to allow it | Brigalow now puts the file's name in an installer's signature |
 | A small installer said it installs "0.0 MB" | It now shows KB |
@@ -289,6 +290,7 @@ All 167 passed on 24 December 2026, on GitHub, which now runs them for every cha
 | Windows warned about every program on the file server, and didn't show who signed it | Our guides now say to tell Windows the server is on your own network |
 | Excel and PowerPoint ran unsigned add-ins that were already installed, with the macro settings we recommended | The *Administrator Guide* now adds the policy that stops them, and SOP 19 tests it |
 | PowerShell 7 ignores the usual setting, and 7.7.1 has a fault | Our guides and Brigalow's help now say what to do |
+| Reviewers couldn't tell two pipelines from the same organisation apart | Brigalow now shows a GitHub pipeline's repository |
 
 While updating these documents, we also found that a file waiting more than 30 minutes behind others was given up on. Brigalow now lets it wait.
 
@@ -304,8 +306,7 @@ While updating these documents, we also found that a file waiting more than 30 m
 | App Control sent out by Group Policy or Intune | Test it on a few computers in audit mode first |
 | App Control with your own rules | Ours was Microsoft's example. A real policy needs its own design |
 | Programs and installers from other makers, on Windows | We wrote ours for the test. `osslsigncode` also checked signatures we put on the real 7-Zip ones |
-| Build systems other than GitHub Actions | The commands are the same. Try them in yours |
-| Sending files from a pipeline with a short-lived identity instead of an API token | Use a token, or test it with your build system first |
+| Build systems other than GitHub Actions | With a token, the commands are the same. Test a short-lived identity with yours first |
 | Browsers other than Edge | Try yours. The warnings will differ |
 | Heavy use | One person made ten uploads. Try your own busiest day |
 
@@ -323,5 +324,5 @@ Everything here is in the repository, in `docs/proof`. Each folder has a `README
 | `app-control` | How we built the App Control policy |
 | `azure-australia-east` | Signed files you can check on your own computer |
 | `azure-artifact-signing` | The same, signed by Microsoft's service |
-| `pipeline` | A real build pipeline, with the signed copies it downloaded |
+| `pipeline` | Real build pipelines, with and without a password, and the signed copies they downloaded |
 | `operations` | The audit log, Sentinel, backups, passwords and email |

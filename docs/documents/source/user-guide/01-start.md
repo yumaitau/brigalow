@@ -801,10 +801,10 @@ A pipeline can upload files, check the result and download signed copies. It goe
 
 Ask your administrator for:
 
-- an API token, or a short-lived identity from your build system
 - your organisation's ID and your project's ID
+- a way for the pipeline to sign in: a **short-lived identity** or an **API token**
 
-Keep a token in your build system's secret store. It works like a password, and it lasts up to 30 days.
+A short-lived identity is better, because there's no password to keep. We've tested it with GitHub Actions, and there's a whole pipeline to copy below. A token works with any build system. Keep it in your build system's secret store, because it works like a password. It lasts up to 30 days.
 
 The commands use these names:
 
@@ -814,7 +814,7 @@ The commands use these names:
 | `ORG` and `PROJECT` | The two IDs |
 | `ID` | The `id` in the answer to your upload |
 
-## Upload, wait and download
+## With an API token
 
 ```bash
 B=https://brigalow.example
@@ -835,12 +835,74 @@ curl --fail -H "Authorization: Bearer $BRIGALOW_TOKEN" \
 | Answer | What it means |
 |---|---|
 | 202 | The upload was accepted. The answer has the `id`, and any `warnings` |
-| 401 | The token is wrong, has expired or has been turned off |
+| 401 | The token or identity is wrong, has expired or isn't trusted any more |
 | 403 | The token isn't allowed to do this |
 | 404 | There's no such file, or this token can't see it |
 | 409 on the signed copy | It isn't signed, or its key has been turned off |
 | 422 | The file wasn't accepted. The answer says why. To see it, use `--fail-with-body` instead of `--fail` |
 | 429 | Too many requests. Wait a minute and try again |
+
+## With GitHub Actions and no token
+
+Your administrator has to tell Brigalow which repository, branch and workflow file to trust. Then the pipeline asks GitHub to prove which one it is:
+
+```yaml
+name: Sign scripts
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  sign:
+    runs-on: [your-runner]
+    timeout-minutes: 15
+    env:
+      B: https://brigalow.example
+      ORG: <organisation ID>
+      PROJECT: <project ID>
+      FILE: Get-Report.ps1
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Sign
+        shell: bash
+        run: |
+          # A new identity for each request, because each lasts a few minutes
+          identity() {
+            curl --fail --silent --show-error \
+              -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=brigalow:$ORG" | jq -er .value
+          }
+
+          curl --fail-with-body --silent --show-error --data-binary @"$FILE" \
+            -H "Authorization: Bearer $(identity)" -o upload.json \
+            "$B/v1/orgs/$ORG/projects/$PROJECT/scripts?name=$FILE" \
+            || { cat upload.json; exit 1; }
+          jq -r '.warnings[] | "::warning::\(.message)"' upload.json
+          ID=$(jq -er .id upload.json)
+
+          for try in $(seq 40); do
+            STATUS=$(curl --fail --silent --show-error \
+              -H "Authorization: Bearer $(identity)" \
+              "$B/v1/orgs/$ORG/scripts/$ID" | jq -er .status)
+            echo "$FILE: $STATUS"
+            case $STATUS in scanning|signing|gating) sleep 15 ;; *) break ;; esac
+          done
+          [ "$STATUS" = signed ] || {
+            echo "Not signed yet. See $B/orgs/$ORG/scripts/$ID"; exit 1; }
+
+          mkdir -p signed
+          curl --fail --silent --show-error -o "signed/$FILE" \
+            -H "Authorization: Bearer $(identity)" \
+            "$B/v1/orgs/$ORG/scripts/$ID/signed"
+```
+
+- **`id-token: write` is needed.** Without it, GitHub won't give the job an identity.
+- **The runner has to be able to reach Brigalow.** If yours is private, run GitHub's runner on your own network. Never leave one connected to a public repository, because other people may be able to run their code on it.
+- **If the answer is 401,** ask your administrator to compare the repository, its number, the branch and the workflow file with what Brigalow trusts.
 
 ## Wait for the result
 

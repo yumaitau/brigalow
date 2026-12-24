@@ -45,7 +45,7 @@
 
 7.  Send the request to your certificate authority. When the certificate comes back, have the Windows team add it to *Trusted Publishers* **before** you go on. **Leave the old one there**, because files signed with it still need it.
 
-8.  Load the certificate and activate the key. Then, as an administrator, create the two new policies on the new key.
+8.  Load the certificate and activate the key. Then, as an administrator, create the two new policies on the new key. If pipelines use Brigalow, put the new automatic policy’s ID in `pipelines.json` and run `$W/app-command` again, and replace any API tokens.
 
 9.  Upload a harmless script and check that it’s signed with the new certificate. Tell people that signing is back.
 

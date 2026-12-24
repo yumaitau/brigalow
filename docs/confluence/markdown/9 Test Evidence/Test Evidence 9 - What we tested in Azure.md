@@ -13,3 +13,4 @@ These were done on 23 and 24 December 2026, in Azure Australia East.
 | Signed a script with Azure Artifact Signing | It worked. Its certificate changes about once a day, so it doesn’t suit computers that rely on `AllSigned` |
 | Sent email from a shared mailbox in another tenant | It arrived, with no password stored anywhere |
 | Sent two scripts from a real GitHub Actions pipeline, running on Linux | Both were signed about 75 seconds later. The one with Linux line endings got a warning. The one with the settings in the *User Guide* didn’t |
+| Let a real GitHub Actions pipeline sign in with no password, using an identity that lasts five minutes | Its script was signed. The same pipeline on another branch was refused, and so was another workflow on the same branch |

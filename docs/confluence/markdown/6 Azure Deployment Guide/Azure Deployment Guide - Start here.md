@@ -28,4 +28,4 @@ We’ve installed and used the test design in Azure Australia East. The producti
 | [Azure Deployment Guide 14 - Remove Brigalow](Azure%20Deployment%20Guide%2014%20-%20Remove%20Brigalow.md) |
 | [Azure Deployment Guide 15 - When something goes wrong](Azure%20Deployment%20Guide%2015%20-%20When%20something%20goes%20wrong.md) |
 
-Version 1.13, 24 December 2026. Describes Brigalow 0.0.1, as at 24 December 2026.
+Version 1.14, 24 December 2026. Describes Brigalow 0.0.1, as at 24 December 2026.

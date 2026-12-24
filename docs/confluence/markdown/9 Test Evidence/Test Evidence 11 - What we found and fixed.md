@@ -1,6 +1,6 @@
 # Test Evidence 11 - What we found and fixed
 
-| What we found on Windows | What we did |
+| What we found | What we did |
 |----|----|
 | Windows called our installer `2976fd.msi` when it asked an administrator to allow it | Brigalow now puts the file’s name in an installer’s signature |
 | A small installer said it installs “0.0 MB” | It now shows KB |
@@ -11,6 +11,7 @@
 | Windows warned about every program on the file server, and didn’t show who signed it | Our guides now say to tell Windows the server is on your own network |
 | Excel and PowerPoint ran unsigned add-ins that were already installed, with the macro settings we recommended | The *Administrator Guide* now adds the policy that stops them, and SOP 19 tests it |
 | PowerShell 7 ignores the usual setting, and 7.7.1 has a fault | Our guides and Brigalow’s help now say what to do |
+| Reviewers couldn’t tell two pipelines from the same organisation apart | Brigalow now shows a GitHub pipeline’s repository |
 
 While updating these documents, we also found that a file waiting more than 30 minutes behind others was given up on. Brigalow now lets it wait.
 

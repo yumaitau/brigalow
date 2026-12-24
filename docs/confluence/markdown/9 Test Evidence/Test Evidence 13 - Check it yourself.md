@@ -12,5 +12,5 @@ Everything here is in the repository, in `docs/proof`. Each folder has a `README
 | `app-control` | How we built the App Control policy |
 | `azure-australia-east` | Signed files you can check on your own computer |
 | `azure-artifact-signing` | The same, signed by Microsoft’s service |
-| `pipeline` | A real build pipeline, with the signed copies it downloaded |
+| `pipeline` | Real build pipelines, with and without a password, and the signed copies they downloaded |
 | `operations` | The audit log, Sentinel, backups, passwords and email |

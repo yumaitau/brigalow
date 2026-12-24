@@ -13,8 +13,8 @@ Policies can’t be edited, so you create new ones and switch to them.
 
 1.  Choose new names. Adding the month helps, such as `scripts-auto-2027-02` and `scripts-review-2027-02`.
 2.  Create both policies, even if only one is changing. Use the commands in section 9 of the *Azure Deployment Guide* with the new names and settings.
-3.  In `$W/app-command`, set `--policies scripts-auto-2027-02,scripts-review-2027-02`.
-4.  Run it with `source "$W/app-command"`.
+3.  In `$W/app-command`, set `--policies scripts-auto-2027-02,scripts-review-2027-02`. If it has `--pipelines`, put the new automatic policy’s ID in `pipelines.json` too.
+4.  Run it with `source "$W/app-command"`. Then replace any API tokens (*Administrator Guide*, section 12), because the old ones stop working.
 5.  Delete `session.txt` and `session.json`, then store the private folder again.
 
 **Check it worked.** Upload a harmless script and a risky one. Open the risky one and check that it needs the right number of approvals.

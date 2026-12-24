@@ -21,8 +21,8 @@ This explains how each part works and how to use it. For step-by-step checklists
 | [Administrator Guide 9 - Roll signing out to Windows](Administrator%20Guide%209%20-%20Roll%20signing%20out%20to%20Windows.md) |
 | [Administrator Guide 10 - Office macros](Administrator%20Guide%2010%20-%20Office%20macros.md) |
 | [Administrator Guide 11 - Programs and installers](Administrator%20Guide%2011%20-%20Programs%20and%20installers.md) |
-| [Administrator Guide 12 - API tokens for pipelines](Administrator%20Guide%2012%20-%20API%20tokens%20for%20pipelines.md) |
+| [Administrator Guide 12 - Build pipelines](Administrator%20Guide%2012%20-%20Build%20pipelines.md) |
 | [Administrator Guide 13 - Looking after Brigalow](Administrator%20Guide%2013%20-%20Looking%20after%20Brigalow.md) |
 | [Administrator Guide 14 - When something goes wrong](Administrator%20Guide%2014%20-%20When%20something%20goes%20wrong.md) |
 
-Version 1.13, 24 December 2026. Describes Brigalow 0.0.1, as at 24 December 2026.
+Version 1.14, 24 December 2026. Describes Brigalow 0.0.1, as at 24 December 2026.

@@ -58,9 +58,13 @@ def control(doc):
             ("Describes", COMMON["describes"]), ("Sharing", doc.get("sharing", "Public. It has no client, tenant or personal details")), ("Next review", "When Brigalow changes, or within 12 months")]
     text = "## About this document {.unnumbered .unlisted}\n\n" + doc["about"] + "\n\n"
     text += "## Document control {.unnumbered .unlisted}\n\n| Item | Detail |\n|---|---|\n" + "".join(f"| {a} | {b} |\n" for a, b in rows)
-    text += "\n## Version history {.unnumbered .unlisted}\n\n| Version | Date | What changed |\n|---|---|---|\n" + "".join(f"| {a} | {b} | {c} |\n" for a, b, c in doc.get("history", COMMON["history"]))
+    history = doc.get("history", COMMON["history"])
+    # Six rows leave room on the page for the approval table under them.
+    text += "\n## Version history {.unnumbered .unlisted}\n\n| Version | Date | What changed |\n|---|---|---|\n" + "".join(f"| {a} | {b} | {c} |\n" for a, b, c in history[-6:])
+    if len(history) > 6:
+        text += "\nEarlier versions are listed in `docs/documents/documents.json` in the repository.\n"
     if doc.get("sign_off"):
-        text += "\n## Review and approval {.unnumbered .unlisted}\n\nFor your organisation to fill in.\n\n| Name | Role | Decision | Date |\n|---|---|---|---|\n" + "".join(f"| | {role} | | |\n" for role in doc["sign_off"])
+        text += "\n## Review and approval {.unnumbered .unlisted}\n\nFor your organisation to fill in:\n\n| Name | Role | Decision | Date |\n|---|---|---|---|\n" + "".join(f"| | {role} | | |\n" for role in doc["sign_off"])
     return text
 
 

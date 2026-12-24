@@ -250,6 +250,7 @@ These need Entra ID P1. Temporary access and access reviews need P2 or Entra ID 
 | `--email-from <mailbox>` | Sends email from that mailbox. Add `--time-zone` if you aren't on Sydney time |
 | `--email-tenant <ID>`, `--email-app <ID>` | Needed only if the mailbox is in another tenant |
 | `--threat-feeds <file>` | Compares uploads with threat lists |
+| `--pipelines <file>` | Lets build pipelines you name sign in without a password (*Administrator Guide*, section 12) |
 | `--macros` | Accepts Word, Excel and PowerPoint files with macros (section 10.7) |
 | `--programs` | Accepts programs and installers: `.exe`, `.dll` and `.msi` files (section 10.8) |
 | `--support-name`, `--support-email`, `--support-phone`, `--support-url` | Shows people where to get help, on every page |
