@@ -123,6 +123,14 @@ impl Shell {
         session: &Credential,
         at: &'static str,
     ) -> Result<Self> {
+        Ok(Self::load_with_pending(state, org, session, at).await?.0)
+    }
+    async fn load_with_pending(
+        state: &AppState,
+        org: Uuid,
+        session: &Credential,
+        at: &'static str,
+    ) -> Result<(Self, usize)> {
         let scripts = crate::intake::enabled(state, org);
         let (tenant, actor) = (state.store.tenant(org), &session.principal.actor);
         let can_audit = session.principal.allows(Action::Audit);
@@ -152,44 +160,52 @@ impl Shell {
             }
             threat_problems += crate::threats::late(&threats, &tenant, None).await?.len();
         }
-        Ok(Self {
-            at,
-            org,
-            org_name: tenant.organisation_name().await?.unwrap_or_default(),
-            name: tenant
-                .people(std::slice::from_ref(actor))
-                .await?
-                .remove(actor)
-                .map(|p| p.name),
-            role: role_label(&session.principal.roles),
-            lab: state.mode == crate::config::Mode::Lab,
-            scripts,
-            takes: crate::intake::takes(state, org),
-            can_upload: scripts && session.principal.allows(Action::Submit),
-            to_review: if session.principal.allows(Action::Approve) {
-                crate::approvals::waiting(state, &session.principal)
+        let (to_review, pending) = if session.principal.allows(Action::Approve) || at == "overview"
+        {
+            crate::approvals::waiting(state, &session.principal).await?
+        } else {
+            (0, 0)
+        };
+        let to_review = if session.principal.allows(Action::Approve) {
+            to_review
+        } else {
+            0
+        };
+        Ok((
+            Self {
+                at,
+                org,
+                org_name: tenant.organisation_name().await?.unwrap_or_default(),
+                name: tenant
+                    .people(std::slice::from_ref(actor))
                     .await?
-                    .0
-            } else {
-                0
+                    .remove(actor)
+                    .map(|p| p.name),
+                role: role_label(&session.principal.roles),
+                lab: state.mode == crate::config::Mode::Lab,
+                scripts,
+                takes: crate::intake::takes(state, org),
+                can_upload: scripts && session.principal.allows(Action::Submit),
+                to_review,
+                can_manage_users: session.principal.allows(Action::ManageIdentity),
+                to_admit: if session.principal.allows(Action::ManageIdentity) {
+                    tenant.waiting_for_access().await?
+                } else {
+                    0
+                },
+                can_audit,
+                failing_feeds,
+                threat_problems,
+                email_failing: can_audit
+                    && crate::mail::of(state, org).is_some()
+                    && tenant.mail_status().await?.failing_since.is_some(),
+                siem: crate::siem::label(state, org),
+                support: state.portal.support.clone(),
+                logo: state.portal.logo.is_some(),
+                csrf: session.csrf.clone().unwrap_or_default(),
             },
-            can_manage_users: session.principal.allows(Action::ManageIdentity),
-            to_admit: if session.principal.allows(Action::ManageIdentity) {
-                tenant.waiting_for_access().await?
-            } else {
-                0
-            },
-            can_audit,
-            failing_feeds,
-            threat_problems,
-            email_failing: can_audit
-                && crate::mail::of(state, org).is_some()
-                && tenant.mail_status().await?.failing_since.is_some(),
-            siem: crate::siem::label(state, org),
-            support: state.portal.support.clone(),
-            logo: state.portal.logo.is_some(),
-            csrf: session.csrf.clone().unwrap_or_default(),
-        })
+            pending,
+        ))
     }
 }
 fn role_label(roles: &[Role]) -> String {
@@ -602,7 +618,8 @@ pub async fn issue_token(
     {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
-    if input.expires_at <= auth::now() || input.expires_at > auth::now() + 86400 * 30 {
+    let now = auth::now();
+    if input.expires_at <= now || input.expires_at > now.saturating_add(86400 * 30) {
         return Err(WebError(StatusCode::BAD_REQUEST));
     }
     let scope = state
@@ -990,7 +1007,7 @@ pub async fn home(
     if !credential.principal.allows(Action::Read) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
-    let shell = Shell::load(&state, org, &credential, "overview").await?;
+    let (shell, pending) = Shell::load_with_pending(&state, org, &credential, "overview").await?;
     let uploads = if shell.scripts {
         Some(crate::intake::summary(&state, &credential.principal).await?)
     } else {
@@ -1002,9 +1019,7 @@ pub async fn home(
             request_id: Uuid::new_v4(),
             can_manage: credential.principal.allows(Action::ManageProject),
             is_approver: credential.principal.allows(Action::Approve),
-            pending: crate::approvals::waiting(&state, &credential.principal)
-                .await?
-                .1,
+            pending,
             uploads,
         }
         .render()

@@ -109,10 +109,7 @@ fn client(ca: Option<&PathBuf>) -> Result<reqwest::Client, &'static str> {
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(20));
     if let Some(path) = ca {
-        let bytes = crate::config::pem_file(path).map_err(|_| "cannot read SIEM TLS CA")?;
-        builder = builder.add_root_certificate(
-            reqwest::Certificate::from_pem(&bytes).map_err(|_| "invalid SIEM TLS CA")?,
-        );
+        builder = crate::config::add_ca_bundle(builder, path).map_err(|_| "invalid SIEM TLS CA")?;
     }
     builder.build().map_err(|_| "cannot build SIEM client")
 }
@@ -151,6 +148,9 @@ pub fn build(configs: &[Config]) -> Result<Vec<Arc<Feed>>, &'static str> {
     configs
         .iter()
         .map(|config| {
+            if config.org.is_nil() {
+                return Err("SIEM requires a valid organisation");
+            }
             let named = !config.name.trim().is_empty()
                 && config.name.chars().count() <= 80
                 && !config.name.chars().any(char::is_control);
@@ -427,8 +427,10 @@ impl Feed {
     ) -> Result<bool, brigalow_store::Error> {
         match self.send(batch).await {
             Ok(()) => {
-                let last = batch.last().map_or(0, |(e, _)| e.seq as i64);
-                tenant.feed_sent(&self.name, last).await?;
+                if let Some((e, _)) = batch.last() {
+                    let last = i64::try_from(e.seq).map_err(|_| brigalow_store::Error::Invalid)?;
+                    tenant.feed_sent(&self.name, last).await?;
+                }
                 Ok(true)
             }
             Err(problem) => {

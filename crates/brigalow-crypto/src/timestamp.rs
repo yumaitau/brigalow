@@ -283,9 +283,14 @@ impl Client {
             .redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(5));
         if let Some(ca) = tls_ca_pem {
-            builder = builder.add_root_certificate(
-                reqwest::Certificate::from_pem(ca).map_err(|_| Error::Certificate)?,
-            );
+            let certs =
+                reqwest::Certificate::from_pem_bundle(ca).map_err(|_| Error::Certificate)?;
+            if certs.is_empty() {
+                return Err(Error::Certificate);
+            }
+            for cert in certs {
+                builder = builder.add_root_certificate(cert);
+            }
         }
         Ok(Self {
             http: builder.build().map_err(|_| Error::Backend)?,

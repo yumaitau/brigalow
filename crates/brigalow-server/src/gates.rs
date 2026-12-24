@@ -37,7 +37,8 @@ impl Gates {
     pub fn new(configs: &[Config]) -> Result<Self, &'static str> {
         let mut endpoints = BTreeMap::new();
         for config in configs {
-            if !(100..=30000).contains(&config.timeout_ms)
+            if config.org.is_nil()
+                || !(100..=30000).contains(&config.timeout_ms)
                 || config.name.is_empty()
                 || config.name.len() > 64
                 || !config
@@ -70,12 +71,8 @@ impl Gates {
                 .redirect(reqwest::redirect::Policy::none())
                 .timeout(Duration::from_millis(config.timeout_ms));
             if let Some(path) = &config.tls_ca_file {
-                builder = builder.add_root_certificate(
-                    reqwest::Certificate::from_pem(
-                        &crate::config::pem_file(path).map_err(|_| "cannot read gate TLS CA")?,
-                    )
-                    .map_err(|_| "invalid gate TLS CA")?,
-                );
+                builder = crate::config::add_ca_bundle(builder, path)
+                    .map_err(|_| "invalid gate TLS CA")?;
             }
             let client = builder.build().map_err(|_| "cannot build gate client")?;
             if endpoints

@@ -227,4 +227,37 @@ mod tests {
             .is_err());
         }
     }
+
+    #[test]
+    fn identity_rejects_oversized_provider_names_and_nil_ids() {
+        let base_authority = |org_id: Uuid, name: String, project: Uuid, policy: Uuid| Authority {
+            org_id,
+            name,
+            issuer: "https://token.actions.githubusercontent.com".into(),
+            jwks_url: "https://token.actions.githubusercontent.com/.well-known/jwks".into(),
+            human: None,
+            workloads: vec![WorkloadRule {
+                project,
+                policy,
+                claims: BTreeMap::from([("repository".into(), "acme/app".into())]),
+            }],
+        };
+        let valid_id = Uuid::from_u128(1);
+        for authority in [
+            base_authority(Uuid::nil(), "github".into(), valid_id, valid_id),
+            base_authority(valid_id, "a".repeat(65), valid_id, valid_id),
+            base_authority(valid_id, "github".into(), Uuid::nil(), valid_id),
+            base_authority(valid_id, "github".into(), valid_id, Uuid::nil()),
+        ] {
+            assert!(Identity::new(
+                IdentityConfig {
+                    public_url: "https://brigalow.test".into(),
+                    ca_file: None,
+                    authorities: vec![authority],
+                },
+                Mode::Lab
+            )
+            .is_err());
+        }
+    }
 }

@@ -72,6 +72,22 @@ pub fn pem_file(path: &Path) -> Result<Vec<u8>, ConfigError> {
     Ok(bytes)
 }
 
+pub fn add_ca_bundle(
+    mut builder: reqwest::ClientBuilder,
+    path: &Path,
+) -> Result<reqwest::ClientBuilder, ConfigError> {
+    let bytes = pem_file(path)?;
+    let certs = reqwest::Certificate::from_pem_bundle(&bytes)
+        .map_err(|_| ConfigError("invalid PEM certificate"))?;
+    if certs.is_empty() {
+        return Err(ConfigError("invalid PEM certificate"));
+    }
+    for cert in certs {
+        builder = builder.add_root_certificate(cert);
+    }
+    Ok(builder)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TsaConfig {

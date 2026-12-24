@@ -193,10 +193,8 @@ fn client(
         .connect_timeout(Duration::from_secs(10))
         .timeout(timeout);
     if let Some(path) = tls_ca_file {
-        let bytes = crate::config::pem_file(path).map_err(|_| "cannot read threat feed TLS CA")?;
-        client = client.add_root_certificate(
-            reqwest::Certificate::from_pem(&bytes).map_err(|_| "invalid threat feed TLS CA")?,
-        );
+        client =
+            crate::config::add_ca_bundle(client, path).map_err(|_| "invalid threat feed TLS CA")?;
     }
     client
         .build()
