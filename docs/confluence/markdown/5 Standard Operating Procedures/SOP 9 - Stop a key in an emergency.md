@@ -66,14 +66,24 @@
 
 6.  If nothing bad was signed, leave the old certificate trusted. Files that are already signed keep working.
 7.  If something bad was signed, or you can’t tell, stop trusting the certificate. **Everything signed with it stops working,** so tell people first.
-    - **Scripts and macros:** remove the certificate from *Trusted Publishers* and add it to *Untrusted Certificates* on every computer.
+    - **Scripts and macros:** remove the certificate from *Trusted Publishers* and add it to *Untrusted Certificates* on every computer. Both are in Group Policy, under Public Key Policies.
+
+      ![The certificate under Untrusted Certificates](images/group-policy-gp-untrusted.png)
+
+      *Figure 1. The certificate under Untrusted Certificates*
+
     - **Programs and installers:** take the rule that trusts the certificate out of your App Control policy. The policy keeps its own list, separate from the one above. Where App Control isn’t on, Windows runs them whatever you do to the certificate, so find them and remove them.
+
     - Ask your certificate authority to revoke it as well.
 
 **Get going again**
 
 8.  Follow SOP 8 from step 3 to make a new key, then sign the files people need most.
 
-**Check it worked.** Uploading a script no longer gets a signature. If you removed trust, an old signed script is refused on a test computer, and an old signed program is blocked where App Control is on.
+**Check it worked.** Uploading a script no longer gets a signature. If you removed trust, an old signed script is refused on a test computer, and an old signed program is blocked where App Control is on. Windows now says `NotTrusted` about the script:
+
+![Windows 11 refuses a signed script, because its certificate isn’t trusted any more](images/group-policy-certificate-not-trusted.png)
+
+*Figure 2. Windows 11 refuses a signed script, because its certificate isn’t trusted any more*
 
 **Record.** An incident report with the times, who decided, both lists of signatures, and any that didn’t match.

@@ -258,6 +258,8 @@ Someone with **Owner** on the resource group can give themselves access to the v
 - **PowerShell 7 ignores the Windows PowerShell setting,** and needs its own. On Windows 11 it ran unsigned scripts until we set that. Use 7.6, because 7.7.1 refused signed scripts as well.
 - **Set `AllSigned` by Group Policy.** When it's set on the computer itself, `-ExecutionPolicy Bypass` gets past it.
 
+![Windows runs the signed script and refuses the unsigned one, even with Bypass](../proof/windows-lab/scripts-user.png)
+
 ![App Control stops an unsigned program](../proof/windows-lab/app-control-stops-unsigned.png)
 
 The *Test Evidence* document has the full results and more pictures.

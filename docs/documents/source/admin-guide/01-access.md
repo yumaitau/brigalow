@@ -373,7 +373,7 @@ Getting files signed doesn't stop unsigned ones. Windows does that, once you tur
 
 The same signing certificate covers scripts, macros, programs and installers. Use the *Local Computer* stores, not a single user's.
 
-- **Group Policy:** Computer Configuration, Policies, Windows Settings, Security Settings, Public Key Policies.
+- **Group Policy:** Computer Configuration, Policies, Windows Settings, Security Settings, Public Key Policies. Right-click the store and choose **Import**.
 - **Intune:** a *Trusted certificate* profile for the root and issuing certificates. Trusted Publishers needs a custom profile with the setting below.
 
 ```text
@@ -382,13 +382,19 @@ Data type: String
 Value:     the certificate in Base64, on one line
 ```
 
+![The signing certificate under Trusted Publishers, in Group Policy](../proof/group-policy/gp-trusted-publishers.png)
+
 Check one computer with a signed script:
 
 ```powershell
 Get-AuthenticodeSignature .\Any-Signed-Script.ps1 | Format-List Status, SignerCertificate
 ```
 
-It should say `Valid`.
+It should say `Valid`, which means the root arrived:
+
+![A signed script on Windows 11, with the root sent by Group Policy](../proof/group-policy/certificate-arrived.png)
+
+Now run the script. If Windows asks whether to trust the publisher, the signing certificate isn't under *Trusted Publishers* on that computer yet.
 
 ## Step 2. Sign what you already use
 
@@ -405,16 +411,30 @@ Turn on App Control in audit mode. Nothing is stopped, but Windows records what 
 - Look in Event Viewer under **Applications and Services Logs, Microsoft, Windows, AppLocker, MSI and Script**. Event 8028 is a script that wouldn't have passed. Windows Server Core doesn't have this log.
 - Programs are recorded under **CodeIntegrity, Operational**. Event 3076 is one that would have been blocked. Once App Control is enforced, event 3077 is one that was.
 
+![Event 3076. The program ran, but App Control would have blocked it](../proof/group-policy/event-3076.png)
+
+![Event 8028, for a script](../proof/group-policy/event-8028.png)
+
 Leave it on long enough to cover month-end and other occasional jobs.
 
 ## Step 4. Pilot
 
-Choose a few computers whose owners will tell you quickly if something breaks. For them:
+Choose a few computers whose owners will tell you quickly if something breaks. Put them in an organisational unit (OU) of their own in Active Directory, and link the policies to it, so the settings reach nobody else:
+
+![Three policies linked to an OU called Pilot computers](../proof/group-policy/gp-pilot-computers.png)
+
+For those computers:
 
 1. Set the PowerShell execution policy to `AllSigned` with Group Policy, not on each computer. The setting is **Turn on Script Execution**, under Administrative Templates, Windows Components, Windows PowerShell. Choose **Allow only signed scripts**.
 2. **If they have PowerShell 7, set that too.** It ignores the setting in step 1. See *PowerShell 7 needs its own setting*, below.
 3. Switch App Control from audit to enforced.
 4. If they open files from a file server, set that up too. See *Share signed files*, at the end of this guide.
+
+![Turn on Script Execution, set to allow only signed scripts](../proof/group-policy/gp-script-execution.png){.part width=9.5cm}
+
+To check that it's reached a computer, run `Get-ExecutionPolicy -List` there. **MachinePolicy** should say `AllSigned`:
+
+![The policy has reached a Windows 11 computer](../proof/group-policy/policy-arrived.png)
 
 **Why Group Policy matters.** Anyone can add `-ExecutionPolicy Bypass` to a command. In our tests, that got an unsigned script past `AllSigned` when the setting was made on the computer itself. When Group Policy made it, Windows refused the script.
 
@@ -444,8 +464,11 @@ We tested on Windows Server 2025 and Windows 11 Enterprise 25H2, and loaded the 
 **PowerShell 7 ignores the Windows PowerShell setting.** In our test on Windows 11, it ran unsigned and altered scripts until we set its own.
 :::
 
-1. On one computer with PowerShell 7, run `InstallPSCorePolicyDefinitions.ps1` from `C:\Program Files\PowerShell\7` as an administrator. This adds its settings to Group Policy. If you keep your policy templates in a central store, copy them there.
+1. On one computer with PowerShell 7, open **PowerShell 7** as an administrator. In it, run `InstallPSCorePolicyDefinitions.ps1` from `C:\Program Files\PowerShell\7`. This adds its settings to Group Policy. The script doesn't work in Windows PowerShell. If you keep your policy templates in a central store, copy them there.
 2. In Group Policy, under Administrative Templates, **PowerShell Core**, open **Turn on Script Execution**. Choose **Use Windows PowerShell Policy setting**, so there's only one setting to look after.
+
+   ![PowerShell 7's own setting, told to follow the usual one](../proof/group-policy/gp-powershell-7.png){.part width=9.5cm}
+
 3. Add Microsoft's PowerShell certificates to *Trusted Publishers*. PowerShell 7's own files are signed, and `AllSigned` asks about their publisher too. `docs/proof/windows-11/README.md` in the repository has a script that collects them. Do this again when you update PowerShell 7.
 4. Check with a signed script and an unsigned one.
 
@@ -464,6 +487,8 @@ Do these before people open signed files from a file server.
 ### Tell Windows the server is on your own network
 
 Otherwise, it warns about every program there and doesn't say who signed it. In Group Policy, turn on **Intranet Sites: Include all network paths (UNCs)**. It's under Administrative Templates, Windows Components, Internet Explorer, Internet Control Panel, Security Page. On Windows Server, Enhanced Security mode ignored this setting until we turned that mode off.
+
+![The setting for file servers on your own network](../proof/group-policy/gp-intranet.png){.part width=9.5cm}
 
 ### Let only a few people change the shared folder
 
@@ -491,10 +516,12 @@ Get-ChildItem .\Signed -File | Unblock-File
 Microsoft Edge asks people whether to keep every script they download, signed or not. If you'd rather it didn't for Brigalow, turn on **Disable download file type extension-based warnings for specified file types on domains**, under Administrative Templates, Microsoft Edge. List only Brigalow's address:
 
 ```text
-[{"file_extension": "ps1", "domains": ["https://brigalow.example.com"]},
- {"file_extension": "psm1", "domains": ["https://brigalow.example.com"]},
- {"file_extension": "psd1", "domains": ["https://brigalow.example.com"]}]
+[{"file_extension":"ps1","domains":["https://brigalow.example.com"]},{"file_extension":"psm1","domains":["https://brigalow.example.com"]},{"file_extension":"psd1","domains":["https://brigalow.example.com"]}]
 ```
+
+The box in Group Policy takes only one line. If this page has wrapped the text, join it into one line before you paste it.
+
+![Edge's setting in Group Policy](../proof/group-policy/gp-edge.png){.part width=9.5cm}
 
 This worked in our test. It doesn't change the warning for programs and installers, which comes from Microsoft Defender SmartScreen.
 
@@ -560,9 +587,19 @@ Signing macros doesn't stop unsigned ones. Office does that, once you set these 
 
 They're under **User Configuration, Policies, Administrative Templates**. The V3 policy is in **Microsoft Office 2016, Security Settings, Trust Center**. The others are set for each program, such as **Microsoft Word 2016, Word Options, Security, Trust Center**. The names say 2016 for newer versions too.
 
+![Excel's policies in Group Policy, with three turned on](../proof/group-policy/gp-excel-trust-center.png)
+
+![Macro Notification Settings for Excel](../proof/group-policy/gp-macro-settings.png){.part width=9.5cm}
+
+![The policy for V3 signatures](../proof/group-policy/gp-v3.png){.part width=9.5cm}
+
 ::: warning
 **Don't leave out the add-in policy.** The macro policies don't cover add-ins that are already installed. In our test on Windows 11, Excel and PowerPoint ran unsigned ones until we turned it on. It covers other makers' add-ins too, so try it with a few people first.
 :::
+
+When Office refuses a macro, the file still opens. Excel may show a yellow bar that says macros have been disabled:
+
+![Excel refuses a macro that was swapped after signing](../proof/office-macros/excel-swapped.png){.part}
 
 For people who don't need macros at all, choose **Disable all without notification** instead. In Excel, these choices say *VBA* where the others say *all*.
 

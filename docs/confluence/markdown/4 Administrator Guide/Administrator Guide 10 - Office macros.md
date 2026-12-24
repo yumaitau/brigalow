@@ -48,7 +48,25 @@ Signing macros doesn’t stop unsigned ones. Office does that, once you set thes
 
 They’re under **User Configuration, Policies, Administrative Templates**. The V3 policy is in **Microsoft Office 2016, Security Settings, Trust Center**. The others are set for each program, such as **Microsoft Word 2016, Word Options, Security, Trust Center**. The names say 2016 for newer versions too.
 
+![Excel’s policies in Group Policy, with three turned on](images/group-policy-gp-excel-trust-center.png)
+
+*Figure 2. Excel’s policies in Group Policy, with three turned on*
+
+![Macro Notification Settings for Excel](images/group-policy-gp-macro-settings.png)
+
+*Figure 3. Macro Notification Settings for Excel*
+
+![The policy for V3 signatures](images/group-policy-gp-v3.png)
+
+*Figure 4. The policy for V3 signatures*
+
 > **Warning:** **Don’t leave out the add-in policy.** The macro policies don’t cover add-ins that are already installed. In our test on Windows 11, Excel and PowerPoint ran unsigned ones until we turned it on. It covers other makers’ add-ins too, so try it with a few people first.
+
+When Office refuses a macro, the file still opens. Excel may show a yellow bar that says macros have been disabled:
+
+![Excel refuses a macro that was swapped after signing](images/office-macros-excel-swapped.png)
+
+*Figure 5. Excel refuses a macro that was swapped after signing*
 
 For people who don’t need macros at all, choose **Disable all without notification** instead. In Excel, these choices say *VBA* where the others say *all*.
 

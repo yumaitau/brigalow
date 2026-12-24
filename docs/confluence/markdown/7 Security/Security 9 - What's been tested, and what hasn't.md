@@ -39,9 +39,13 @@
 - **PowerShell 7 ignores the Windows PowerShell setting,** and needs its own. On Windows 11 it ran unsigned scripts until we set that. Use 7.6, because 7.7.1 refused signed scripts as well.
 - **Set `AllSigned` by Group Policy.** When it’s set on the computer itself, `-ExecutionPolicy Bypass` gets past it.
 
+![Windows runs the signed script and refuses the unsigned one, even with Bypass](images/windows-lab-scripts-user.png)
+
+*Figure 1. Windows runs the signed script and refuses the unsigned one, even with Bypass*
+
 ![App Control stops an unsigned program](images/windows-lab-app-control-stops-unsigned.png)
 
-*Figure 1. App Control stops an unsigned program*
+*Figure 2. App Control stops an unsigned program*
 
 The *Test Evidence* document has the full results and more pictures.
 

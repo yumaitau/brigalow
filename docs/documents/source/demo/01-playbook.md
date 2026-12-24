@@ -118,6 +118,9 @@ On the Windows computer:
    It says `Valid`.
 2. Open the file, add a space to the comment, and save it.
 3. Run the same command again. It says `HashMismatch`.
+4. Try to run it. Windows refuses.
+
+![Windows refuses a script that changed after it was signed. Below it is one that was never signed](../proof/group-policy/check-broken.png)
 
 ::: say
 "I added one space. Windows noticed, and it won't run this now."

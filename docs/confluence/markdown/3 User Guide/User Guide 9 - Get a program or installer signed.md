@@ -132,11 +132,19 @@ Edge may say the file “isn’t commonly downloaded”. It says this about prog
 | Your organization used App Control for Business to block this app | It isn’t signed, or it changed after it was signed | Download the signed copy again. If that’s blocked too, ask your IT team |
 | The system administrator has set policies to prevent this installation | The same, for an installer. You may see error 1625 | The same |
 
+![Windows asks about a signed program that still has its download mark](images/windows-lab-program-asks-first-message.png)
+
+*Figure 7. Windows asks about a signed program that still has its download mark*
+
+![App Control stops an unsigned program](images/windows-lab-app-control-stops-unsigned.png)
+
+*Figure 8. App Control stops an unsigned program*
+
 The pictures and messages are from Windows Server 2025. On Windows 11, a file that still has its download mark shows this instead:
 
 ![Windows 11 stops a signed program that still has its download mark](images/windows-11-downloaded-program.png)
 
-*Figure 7. Windows 11 stops a signed program that still has its download mark*
+*Figure 9. Windows 11 stops a signed program that still has its download mark*
 
 ## 9.10 When there’s a new version
 

@@ -130,6 +130,11 @@ Get-AuthenticodeSignature ".\Get-Total.ps1"
 | `HashMismatch` | Something changed after it was signed | Download the signed copy again |
 | `NotSigned` | Windows can't find a signature. It's probably the original, or a signed copy that was changed or saved again | Download the signed copy, and don't save it from an editor |
 | `UnknownError` | Usually, this computer doesn't trust the certificate yet. It can also mean the certificate has expired | Ask your IT team |
+| `NotTrusted` | Your organisation has stopped trusting the certificate | Don't run it. Ask your IT team |
+
+This is a signed script on Windows 11:
+
+![Windows says a signed script is valid, and runs it](../proof/group-policy/check-and-run.png)
 
 ## What happened when we tried it
 
@@ -142,6 +147,8 @@ We signed scripts with Brigalow in Azure, then ran them on a Windows server set 
 | Not signed | Refused (`NotSigned`) | Refused (`NotSigned`) |
 
 Later we tried it on five Windows Server 2025 computers in one network, with Group Policy telling them to run only signed scripts. The signed ones ran, and the unsigned and altered ones didn't.
+
+![Windows runs the signed script and refuses the unsigned one, even with Bypass](../proof/windows-lab/scripts-user.png)
 
 A signature lets a script run, but it doesn't give anyone extra rights. When someone who wasn't an administrator ran our signed script, Windows still wouldn't let them restart the service.
 
@@ -162,6 +169,8 @@ With App Control on, an administrator could install a signed installer. Unsigned
 ![Windows names the publisher and the installer before an administrator installs it](../proof/windows-lab/installer-prompt.png)
 
 To see who signed a program or installer, right-click it, choose **Properties**, then **Digital Signatures**.
+
+![The signed program names its publisher](../proof/windows-lab/digital-signatures.png){.part width=7cm}
 
 ## The download mark
 

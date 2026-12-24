@@ -212,6 +212,20 @@ PowerShell 7.7.1 refused signed scripts for ordinary users, but not for administ
 
 ![Windows 11 stops a signed program that still has its download mark](../proof/windows-11/downloaded-program.png){.part}
 
+## Settings sent by Group Policy
+
+We put the script settings from the *Administrator Guide* into Group Policy, and joined a new Windows 11 computer to the domain. We didn't change its script settings by hand. The script was signed by the test site.
+
+| What Group Policy sent | What Windows 11 did |
+|---|---|
+| The certificate, and `AllSigned` | Ran the signed script without asking. Refused an altered one and an unsigned one |
+| `AllSigned`, without the certificate under *Trusted Publishers* | Asked whether to run software from an untrusted publisher |
+| The certificate, under *Untrusted Certificates*, as in SOP 9 | Refused the signed script, and called it `NotTrusted` |
+
+![Windows 11 refuses the altered script and the unsigned one](../proof/group-policy/check-broken.png)
+
+![After the emergency step, Windows 11 refuses a script it ran before](../proof/group-policy/certificate-not-trusted.png)
+
 ## Downloading, saving and changing signed files
 
 We used the same version of Windows 11, with only signed scripts allowed to run.
@@ -263,6 +277,7 @@ These were done on 23 and 24 December 2026, in Azure Australia East.
 | Sent two scripts from a real GitHub Actions pipeline, running on Linux | Both were signed about 75 seconds later. The one with Linux line endings got a warning. The one with the settings in the *User Guide* didn't |
 | Let a real GitHub Actions pipeline sign in with no password, using an identity that lasts five minutes | Its script was signed. The same pipeline on another branch was refused, and so was another workflow on the same branch |
 | Checked what the audit log says about pipelines that were refused | It named both pipelines, what Brigalow didn't trust and GitHub's run numbers. An API token used after it was turned off was recorded too. All of them reached Microsoft Sentinel |
+| Had a real pipeline send five fingerprints and a script from a branch Brigalow doesn't trust | It refused all six. The audit log has one entry for them, not six |
 
 # What the automated tests cover
 
@@ -293,6 +308,8 @@ All 169 passed on 24 December 2026, on GitHub, which now runs them for every cha
 | PowerShell 7 ignores the usual setting, and 7.7.1 has a fault | Our guides and Brigalow's help now say what to do |
 | Reviewers couldn't tell two pipelines from the same organisation apart | Brigalow now shows a GitHub pipeline's repository |
 | The audit log didn't mention pipelines that were refused | It does now, with the reason |
+| A refused pipeline that sent only a fingerprint could add up to 600 entries a minute | It now has the same limits as the others: once an hour for each reason, and 50 an hour in all |
+| Three steps in our Windows guides were wrong or incomplete. PowerShell 7's policy script fails in Windows PowerShell, Edge's setting has to be on one line, and `NotTrusted` wasn't explained | We fixed them, and added pictures of each setting |
 
 While updating these documents, we also found that a file waiting more than 30 minutes behind others was given up on. Brigalow now lets it wait.
 

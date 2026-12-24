@@ -62,9 +62,17 @@
     | Run your original installer as an administrator | Windows refuses, and says the system administrator has set policies to prevent it |
     | Run the signed installer as an administrator | Windows shows your organisation’s name and the file’s name, then installs it |
 
-    ![Windows refuses an unsigned installer](images/windows-lab-installer-refused.png)
+    ![App Control stops the original program](images/windows-lab-app-control-stops-unsigned.png)
 
-    *Figure 3. Windows refuses an unsigned installer*
+    *Figure 3. App Control stops the original program*
+
+    ![Windows refuses the original installer](images/windows-lab-installer-refused.png)
+
+    *Figure 4. Windows refuses the original installer*
+
+    ![Windows names your organisation and the signed installer](images/windows-lab-installer-prompt.png)
+
+    *Figure 5. Windows names your organisation and the signed installer*
 
     If the signed installer works but the program it installed is blocked, that program wasn’t signed. Get it signed, build the installer again with the signed copy, then get the new installer signed.
 

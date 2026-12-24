@@ -56,6 +56,10 @@
     | Type in a cell of the signed copy, save, close and open it again | “This macro ran” |
     | Change the macro’s message in the signed copy, save, close and open it again | The macro doesn’t run |
 
+    ![A signed workbook’s macro runs. The message in our test was different from yours](images/office-macros-excel-signed.png)
+
+    *Figure 2. A signed workbook’s macro runs. The message in our test was different from yours*
+
     Repeat this with:
 
     - a Word file, with the macro named `AutoOpen`. Type in the document instead of a cell

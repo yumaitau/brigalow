@@ -101,6 +101,10 @@ If a reviewer rejected it, their reason is on the file’s page. Make the change
 3.  Share and use only that copy.
 4.  Open it in an up-to-date version of Word, Excel or PowerPoint on Windows.
 
+![A form in a signed workbook, open in Excel](images/windows-lab-excel-form.png)
+
+*Figure 6. A form in a signed workbook, open in Excel*
+
 Windows marks every file you download, and the mark goes with it to a shared folder. If you leave it, the file opens in Protected View for everyone. A form that shows as soon as the file opens can also give an error the first time.
 
 To see who signed it, press **Alt+F11**, then choose **Tools** and **Digital Signature**.
@@ -115,3 +119,9 @@ If a signed file doesn’t work, tell your IT team, and say which version of Off
 
 1.  Change them in your own copy, not the signed one.
 2.  Upload your copy again. A reviewer reads the new version.
+
+If you change a macro in the signed copy by mistake, Office warns you when you save it. Choose **Cancel save**.
+
+![Excel says that saving will discard the signature](images/office-macros-excel-editing-macro.png)
+
+*Figure 7. Excel says that saving will discard the signature*

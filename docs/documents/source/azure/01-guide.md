@@ -292,6 +292,10 @@ This is what a signed script looks like:
 
 ![A signed script, ready to download](images/signed.png)
 
+This is what you see when you check it and run it on Windows 11:
+
+![Windows says a signed script is valid, and runs it](../proof/group-policy/check-and-run.png)
+
 This test script is safe, because the address doesn't exist, but Brigalow should block it:
 
 ```powershell

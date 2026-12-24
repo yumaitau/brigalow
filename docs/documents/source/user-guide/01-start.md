@@ -38,6 +38,8 @@ Your role is shown under your name, at the top right. You can have more than one
 | **Sign-in didn't finish** | It took more than five minutes, or the browser used the wrong account | Choose **Use a different account** and try again |
 | The page won't load | Your network may not be allowed to reach it | Connect to your work network or VPN, or ask your IT team |
 
+![What you see if nobody has given you a role. Your own account name shows in the gap](../proof/windows-lab/no-access-message.png){.part}
+
 You stay signed in for up to an hour. If you're on a shared computer, sign out of Brigalow and of your work account when you finish.
 
 ## Find your way around
@@ -139,6 +141,9 @@ If you upload several scripts at once, the **Scripts** page names the ones this 
 
 1. When the status is **Signed**, choose **Download signed script**.
 2. If Microsoft Edge says it "could harm your device", check the name, then choose **Keep**. Edge says this about every script, signed or not.
+
+   ![Edge asks before it keeps a script](../proof/downloads-and-changes/edge-keep-script.png){.part width=7cm}
+
 3. Share and run only the downloaded copy.
 4. Keep your original somewhere separate. You'll need it to make changes.
 
@@ -385,6 +390,9 @@ You can't change a decision after it's made.
 
 1. On the script's page in Brigalow, choose **Download signed script**.
 2. In File Explorer, open the folder you saved it to. Type `powershell` in the address bar and press **Enter**.
+
+   ![Type powershell where the folder's name was](../proof/group-policy/explorer-type-powershell.png)
+
 3. Type this, with your script's name, and press **Enter**:
 
    ```powershell
@@ -393,12 +401,15 @@ You can't change a decision after it's made.
 
 4. Look under **Status**.
 
+   ![Windows says this script's signature is valid](../proof/group-policy/check-valid.png)
+
 | Windows says | What it means | What to do |
 |---|---|---|
 | `Valid` | The signature is good | Run it |
 | `HashMismatch` | Something changed after it was signed | Download it from Brigalow again. To change it, edit your original and upload that |
 | `NotSigned` | This is the original, or a signed copy that was changed or saved again | Download the signed copy, and don't save it from an editor |
 | `UnknownError` | Usually, this computer doesn't trust your organisation's certificate yet | Ask your IT team to set it up |
+| `NotTrusted` | Your organisation has stopped trusting the certificate that signed it | Don't run it. Ask your IT team for a newly signed copy |
 
 ## Run the script
 
@@ -414,13 +425,19 @@ For a module, which ends in `.psm1`, use this instead:
 Import-Module ".\Your Module.psm1"
 ```
 
+![A signed script, checked and then run](../proof/group-policy/check-and-run.png)
+
 A signature doesn't give you any extra rights. If the script needs an administrator, one still has to run it.
 
-If Windows asks whether to trust the publisher, check that the name is your organisation's before you agree. If you aren't sure, ask your IT team.
+If Windows asks whether to trust the publisher, check that the name is your organisation's before you agree. To run it this once, type **R** and press **Enter**. If you aren't sure, just press **Enter** to say no, and ask your IT team. Don't choose **A** or **V**, because they also change what happens next time.
+
+![Windows asks about a publisher that this computer hasn't been told to trust](../proof/group-policy/publisher-question.png)
 
 ::: danger
 If Windows says "running scripts is disabled on this system" or "is not digitally signed", don't change the setting yourself. Download the signed copy again and try that. If it still won't run, ask your IT team.
 :::
+
+![Windows refuses a script that changed after it was signed, and one that was never signed](../proof/group-policy/check-broken.png)
 
 ## What breaks a signature
 
@@ -531,6 +548,8 @@ If a reviewer rejected it, their reason is on the file's page. Make the change i
 3. Share and use only that copy.
 4. Open it in an up-to-date version of Word, Excel or PowerPoint on Windows.
 
+![A form in a signed workbook, open in Excel](../proof/windows-lab/excel-form.png)
+
 Windows marks every file you download, and the mark goes with it to a shared folder. If you leave it, the file opens in Protected View for everyone. A form that shows as soon as the file opens can also give an error the first time.
 
 To see who signed it, press **Alt+F11**, then choose **Tools** and **Digital Signature**.
@@ -547,6 +566,10 @@ If Office says macros are blocked or disabled, don't change the setting yourself
 
 1. Change them in your own copy, not the signed one.
 2. Upload your copy again. A reviewer reads the new version.
+
+If you change a macro in the signed copy by mistake, Office warns you when you save it. Choose **Cancel save**.
+
+![Excel says that saving will discard the signature](../proof/office-macros/excel-editing-macro.png){.part}
 
 # Review Office macros
 
@@ -724,6 +747,10 @@ Edge may say the file "isn't commonly downloaded". It says this about programs f
 | The publisher is unknown | It's the original, or this computer doesn't trust your organisation's certificate yet | Check that you're using the signed copy, then ask your IT team |
 | Your organization used App Control for Business to block this app | It isn't signed, or it changed after it was signed | Download the signed copy again. If that's blocked too, ask your IT team |
 | The system administrator has set policies to prevent this installation | The same, for an installer. You may see error 1625 | The same |
+
+![Windows asks about a signed program that still has its download mark](../proof/windows-lab/program-asks-first-message.png){.part}
+
+![App Control stops an unsigned program](../proof/windows-lab/app-control-stops-unsigned.png){.part}
 
 The pictures and messages are from Windows Server 2025. On Windows 11, a file that still has its download mark shows this instead:
 

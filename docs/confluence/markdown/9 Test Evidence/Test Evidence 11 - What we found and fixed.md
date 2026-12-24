@@ -13,6 +13,8 @@
 | PowerShell 7 ignores the usual setting, and 7.7.1 has a fault | Our guides and Brigalow’s help now say what to do |
 | Reviewers couldn’t tell two pipelines from the same organisation apart | Brigalow now shows a GitHub pipeline’s repository |
 | The audit log didn’t mention pipelines that were refused | It does now, with the reason |
+| A refused pipeline that sent only a fingerprint could add up to 600 entries a minute | It now has the same limits as the others: once an hour for each reason, and 50 an hour in all |
+| Three steps in our Windows guides were wrong or incomplete. PowerShell 7’s policy script fails in Windows PowerShell, Edge’s setting has to be on one line, and `NotTrusted` wasn’t explained | We fixed them, and added pictures of each setting |
 
 While updating these documents, we also found that a file waiting more than 30 minutes behind others was given up on. Brigalow now lets it wait.
 

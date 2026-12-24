@@ -268,6 +268,9 @@ Requests that were already waiting keep the rule they started with.
 5. Choose new policy names and put them in `--policies` in `$W/app-command`. Run it.
 6. As a key custodian, register the new key and ask for a certificate request (*Azure Deployment Guide*, section 9). Use the same name in the subject, so App Control rules that go by name keep working.
 7. Send the request to your certificate authority. When the certificate comes back, have the Windows team add it to *Trusted Publishers* **before** you go on. **Leave the old one there**, because files signed with it still need it.
+
+   ![Where the certificates go in Group Policy. You should see both, the old one and the new one](../proof/group-policy/gp-trusted-publishers.png)
+
 8. Load the certificate and activate the key. Then, as an administrator, create the two new policies on the new key. If pipelines use Brigalow, put the new automatic policy's ID in `pipelines.json` and run `$W/app-command` again, and replace any API tokens.
 9. Upload a harmless script and check that it's signed with the new certificate. Tell people that signing is back.
 
@@ -354,7 +357,10 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
 
 6. If nothing bad was signed, leave the old certificate trusted. Files that are already signed keep working.
 7. If something bad was signed, or you can't tell, stop trusting the certificate. **Everything signed with it stops working,** so tell people first.
-   - **Scripts and macros:** remove the certificate from *Trusted Publishers* and add it to *Untrusted Certificates* on every computer.
+   - **Scripts and macros:** remove the certificate from *Trusted Publishers* and add it to *Untrusted Certificates* on every computer. Both are in Group Policy, under Public Key Policies.
+
+     ![The certificate under Untrusted Certificates](../proof/group-policy/gp-untrusted.png)
+
    - **Programs and installers:** take the rule that trusts the certificate out of your App Control policy. The policy keeps its own list, separate from the one above. Where App Control isn't on, Windows runs them whatever you do to the certificate, so find them and remove them.
    - Ask your certificate authority to revoke it as well.
 
@@ -362,7 +368,9 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
 
 8. Follow SOP 8 from step 3 to make a new key, then sign the files people need most.
 
-**Check it worked.** Uploading a script no longer gets a signature. If you removed trust, an old signed script is refused on a test computer, and an old signed program is blocked where App Control is on.
+**Check it worked.** Uploading a script no longer gets a signature. If you removed trust, an old signed script is refused on a test computer, and an old signed program is blocked where App Control is on. Windows now says `NotTrusted` about the script:
+
+![Windows 11 refuses a signed script, because its certificate isn't trusted any more](../proof/group-policy/certificate-not-trusted.png)
 
 **Record.** An incident report with the times, who decided, both lists of signatures, and any that didn't match.
 
@@ -802,6 +810,8 @@ AZKVAuditLogs
    | Type in a cell of the signed copy, save, close and open it again | "This macro ran" |
    | Change the macro's message in the signed copy, save, close and open it again | The macro doesn't run |
 
+   ![A signed workbook's macro runs. The message in our test was different from yours](../proof/office-macros/excel-signed.png){.part}
+
    Repeat this with:
 
    - a Word file, with the macro named `AutoOpen`. Type in the document instead of a cell
@@ -887,7 +897,11 @@ AZKVAuditLogs
    | Run your original installer as an administrator | Windows refuses, and says the system administrator has set policies to prevent it |
    | Run the signed installer as an administrator | Windows shows your organisation's name and the file's name, then installs it |
 
-   ![Windows refuses an unsigned installer](../proof/windows-lab/installer-refused.png){.part}
+   ![App Control stops the original program](../proof/windows-lab/app-control-stops-unsigned.png){.part}
+
+   ![Windows refuses the original installer](../proof/windows-lab/installer-refused.png){.part}
+
+   ![Windows names your organisation and the signed installer](../proof/windows-lab/installer-prompt.png){.part}
 
    If the signed installer works but the program it installed is blocked, that program wasn't signed. Get it signed, build the installer again with the signed copy, then get the new installer signed.
 

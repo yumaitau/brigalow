@@ -27,7 +27,25 @@ PowerShell 7.7.1 refused signed scripts for ordinary users, but not for administ
 
 *Figure 3. Windows 11 stops a signed program that still has its download mark*
 
-## 7.1 Downloading, saving and changing signed files
+## 7.1 Settings sent by Group Policy
+
+We put the script settings from the *Administrator Guide* into Group Policy, and joined a new Windows 11 computer to the domain. We didn’t change its script settings by hand. The script was signed by the test site.
+
+| What Group Policy sent | What Windows 11 did |
+|----|----|
+| The certificate, and `AllSigned` | Ran the signed script without asking. Refused an altered one and an unsigned one |
+| `AllSigned`, without the certificate under *Trusted Publishers* | Asked whether to run software from an untrusted publisher |
+| The certificate, under *Untrusted Certificates*, as in SOP 9 | Refused the signed script, and called it `NotTrusted` |
+
+![Windows 11 refuses the altered script and the unsigned one](images/group-policy-check-broken.png)
+
+*Figure 4. Windows 11 refuses the altered script and the unsigned one*
+
+![After the emergency step, Windows 11 refuses a script it ran before](images/group-policy-certificate-not-trusted.png)
+
+*Figure 5. After the emergency step, Windows 11 refuses a script it ran before*
+
+## 7.2 Downloading, saving and changing signed files
 
 We used the same version of Windows 11, with only signed scripts allowed to run.
 
@@ -45,7 +63,7 @@ We used the same version of Windows 11, with only signed scripts allowed to run.
 
 ![The same signed script, untouched and after saving it in two editors](images/downloads-and-changes-saved-in-editors.png)
 
-*Figure 4. The same signed script, untouched and after saving it in two editors*
+*Figure 6. The same signed script, untouched and after saving it in two editors*
 
 **Downloading in Microsoft Edge works, but Edge asks first.** It asks once about a script and twice about a program or installer, even a signed one. After that, the files opened normally and kept their signatures. A program from a downloaded zip was stopped until its mark was cleared.
 

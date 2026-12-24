@@ -80,8 +80,15 @@ If you upload several scripts at once, the **Scripts** page names the ones this 
 *Figure 6. A signed script, ready to download*
 
 1.  When the status is **Signed**, choose **Download signed script**.
+
 2.  If Microsoft Edge says it “could harm your device”, check the name, then choose **Keep**. Edge says this about every script, signed or not.
+
+    ![Edge asks before it keeps a script](images/downloads-and-changes-edge-keep-script.png)
+
+    *Figure 7. Edge asks before it keeps a script*
+
 3.  Share and run only the downloaded copy.
+
 4.  Keep your original somewhere separate. You’ll need it to make changes.
 
 > **Warning:** If the page says **Download it before**, Brigalow deletes its copy after that date. Yours keeps working.

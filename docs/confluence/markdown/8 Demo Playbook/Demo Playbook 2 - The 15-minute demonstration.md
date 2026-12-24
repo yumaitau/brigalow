@@ -68,6 +68,12 @@ On the Windows computer:
 
 3.  Run the same command again. It says `HashMismatch`.
 
+4.  Try to run it. Windows refuses.
+
+![Windows refuses a script that changed after it was signed. Below it is one that was never signed](images/group-policy-check-broken.png)
+
+*Figure 5. Windows refuses a script that changed after it was signed. Below it is one that was never signed*
+
 > **Say:** “I added one space. Windows noticed, and it won’t run this now.”
 
 ## 2.7 Minute 14 to 15: the record
@@ -76,7 +82,7 @@ Open **Audit log** as the administrator.
 
 ![Everything that just happened](images/audit-log.png)
 
-*Figure 5. Everything that just happened*
+*Figure 6. Everything that just happened*
 
 > **Say:** “Everything we just did is here: who uploaded, what the checks said, who approved and when. It can’t be edited, and your security team gets a copy in Sentinel as it happens.”
 
@@ -96,7 +102,7 @@ End Sub
 
     ![What the checks found, and the macros in the workbook](images/macro-findings.png)
 
-    *Figure 6. What the checks found, and the macros in the workbook*
+    *Figure 7. What the checks found, and the macros in the workbook*
 
 3.  Choose **Approve these macros**. Show that the signed file is ready.
 
@@ -118,7 +124,7 @@ The day before, find an unsigned `.msi`. One your own team built is best. Upload
 
     ![What the checks found, and what the installer would do](images/program-findings.png)
 
-    *Figure 7. What the checks found, and what the installer would do*
+    *Figure 8. What the checks found, and what the installer would do*
 
 3.  Choose **Reject this installer** and give a reason, or approve it if you’ve really checked it.
 
@@ -126,7 +132,7 @@ The day before, find an unsigned `.msi`. One your own team built is best. Upload
 
     ![An installer blocked for starting PowerShell with a hidden command](images/program-blocked.png)
 
-    *Figure 8. An installer blocked for starting PowerShell with a hidden command*
+    *Figure 9. An installer blocked for starting PowerShell with a hidden command*
 
 > **Say:** “Nobody can read a finished program, so a person decides on every one. Brigalow asks where it came from, and shows the reviewer every command the installer would run. This one hid a command, so it was blocked, and nobody can override that.”
 

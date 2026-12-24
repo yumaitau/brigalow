@@ -23,4 +23,4 @@ Each guide stands alone, so go straight to the one you need. The pictures use ma
 | [User Guide 11 - Send files from a build pipeline](User%20Guide%2011%20-%20Send%20files%20from%20a%20build%20pipeline.md) |
 | [User Guide 12 - Questions people ask](User%20Guide%2012%20-%20Questions%20people%20ask.md) |
 
-Version 1.15, 24 December 2026. Describes Brigalow 0.0.1, as at 24 December 2026.
+Version 1.16, 24 December 2026. Describes Brigalow 0.0.1, as at 24 December 2026.
