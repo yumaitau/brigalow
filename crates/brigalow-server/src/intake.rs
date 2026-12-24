@@ -289,6 +289,19 @@ impl Said {
         }
     }
 }
+struct Accepted {
+    id: Uuid,
+    /// See [`unix_line_ends`].
+    unix: bool,
+}
+/// Whether any line ends the way Mac and Linux files do. A signature always uses Windows line endings, so the
+/// signed copy of such a script has both kinds. Notepad, Visual Studio Code and Git can make them all the same,
+/// which breaks the signature. See docs/proof/downloads-and-changes.
+fn unix_line_ends(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut each = bytes.iter().enumerate();
+    each.any(|(i, b)| *b == b'\n' && (i == 0 || bytes[i - 1] != b'\r'))
+}
 async fn accept(
     state: &AppState,
     p: &Principal,
@@ -296,7 +309,7 @@ async fn accept(
     name: &str,
     said: Said,
     content: Vec<u8>,
-) -> std::result::Result<Uuid, String> {
+) -> std::result::Result<Accepted, String> {
     let binding = state
         .intake
         .as_ref()
@@ -333,9 +346,11 @@ async fn accept(
     }
     // Unpacking a large Office file takes a moment, so it mustn't hold up everyone else.
     let file = name.to_string();
-    let (checked, content) = tokio::task::spawn_blocking(move || {
+    let (checked, unix, content) = tokio::task::spawn_blocking(move || {
         let checked = artifact::check(&file, &content);
-        (checked, content)
+        let script = intake::kind(&file) == Kind::Script;
+        let text = artifact::source(&file, &content).filter(|_| script && checked.is_ok());
+        (checked, text.is_some_and(|t| unix_line_ends(&t)), content)
     })
     .await
     .map_err(|_| office::OfficeError::Damaged.to_string())?;
@@ -376,7 +391,7 @@ async fn accept(
             tracing::warn!(%id, "script intake interrupted");
         }
     });
-    Ok(id)
+    Ok(Accepted { id, unix })
 }
 async fn process(
     state: &AppState,
@@ -753,6 +768,9 @@ struct ListQuery {
     show: Show,
     #[serde(default)]
     q: String,
+    /// Scripts just uploaded together that have Mac or Linux line endings.
+    #[serde(default)]
+    endings: String,
 }
 pub(crate) struct Filter {
     pub name: &'static str,
@@ -793,6 +811,8 @@ pub(crate) struct ListTemplate {
     pub rows: Vec<Row>,
     pub errors: Vec<(String, String)>,
     pub accepted: usize,
+    /// The names of scripts this person just uploaded that have Mac or Linux line endings.
+    pub endings: Vec<String>,
     pub busy: bool,
     pub max_files: usize,
 }
@@ -821,8 +841,8 @@ async fn render_list(
     org: Uuid,
     session: &brigalow_store::identity::Credential,
     (show, search): (Show, &str),
-    errors: Vec<(String, String)>,
-    accepted: usize,
+    (errors, accepted): (Vec<(String, String)>, usize),
+    endings: &[Uuid],
 ) -> Result<Html<String>> {
     let p = &session.principal;
     if !p.allows(Action::Read) {
@@ -844,6 +864,13 @@ async fn render_list(
         .await?;
     let people = people_in(state, p, &listed).await?;
     let now = crate::auth::now();
+    // The address only says which uploads to name. It can't name someone else's, or anything that isn't a script.
+    let named = listed.iter().map(|l| &l.intake).filter(|i| {
+        endings.contains(&i.id)
+            && i.principal.actor == p.actor
+            && intake::kind(&i.name) == Kind::Script
+    });
+    let endings = named.map(|i| i.name.clone()).collect();
     let rows: Vec<Row> = listed
         .iter()
         .map(|l| Row::new(l, p, now, &people))
@@ -868,6 +895,7 @@ async fn render_list(
             rows,
             errors,
             accepted,
+            endings,
             max_files: MAX_FILES,
         }
         .render()
@@ -883,7 +911,14 @@ async fn list(
     service(&state)?;
     let session = web::session(&state, &headers, org).await?;
     let search: String = query.q.trim().chars().take(200).collect();
-    render_list(&state, org, &session, (query.show, &search), vec![], 0).await
+    let endings: Vec<Uuid> = query
+        .endings
+        .split(',')
+        .take(MAX_FILES)
+        .filter_map(|id| id.parse().ok())
+        .collect();
+    let shown = (query.show, search.as_str());
+    render_list(&state, org, &session, shown, (vec![], 0), &endings).await
 }
 async fn upload_form(
     State(state): State<AppState>,
@@ -947,7 +982,7 @@ async fn upload_form(
         errors.push(("No file chosen".into(), "Choose at least one file.".into()));
     }
     let said = Said::new(reference.as_deref(), origin.as_deref());
-    let (count, mut last, mut accepted) = (files.len(), None, 0);
+    let (count, mut last, mut accepted, mut endings) = (files.len(), None, 0, vec![]);
     for (name, content) in files {
         match accept(
             &state,
@@ -959,20 +994,27 @@ async fn upload_form(
         )
         .await
         {
-            Ok(id) => {
+            Ok(Accepted { id, unix }) => {
                 last = Some(id);
                 accepted += 1;
+                endings.extend(unix.then_some(id));
             }
             Err(message) => errors.push((name, message)),
         }
     }
     if !errors.is_empty() {
-        let page = render_list(&state, org, &session, (Show::All, ""), errors, accepted).await?;
+        let (shown, uploaded) = ((Show::All, ""), (errors, accepted));
+        let page = render_list(&state, org, &session, shown, uploaded, &endings).await?;
         return Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response());
     }
     let target = match last {
+        // Its own page says so.
         Some(id) if count == 1 => format!("/orgs/{org}/scripts/{id}"),
-        _ => format!("/orgs/{org}/scripts"),
+        _ if endings.is_empty() => format!("/orgs/{org}/scripts"),
+        _ => {
+            let ids: Vec<String> = endings.iter().map(Uuid::to_string).collect();
+            format!("/orgs/{org}/scripts?endings={}", ids.join(","))
+        }
     };
     Ok(Redirect::to(&target).into_response())
 }
@@ -1023,6 +1065,10 @@ pub(crate) struct PageTemplate {
     pub can_decide: bool,
     /// The uploader can fix this by uploading again.
     pub can_retry: bool,
+    /// It has Mac or Linux line endings, and this person may save the signed copy or fix the original.
+    pub unix_line_ends: bool,
+    /// They uploaded it, so they can fix it.
+    pub mine: bool,
     /// Known malware is never handed out.
     pub can_fetch: bool,
     /// This person has already decided on it.
@@ -1407,8 +1453,20 @@ pub(crate) fn view(
         })
         .collect();
     let outcome = outcome::script(listed, p, now, (page, reading), people);
+    let mine = shell.can_upload && listed.intake.principal.actor == p.actor;
+    let can_retry = outcome.again && mine;
     PageTemplate {
-        can_retry: outcome.again && shell.can_upload && listed.intake.principal.actor == p.actor,
+        can_retry,
+        mine,
+        // Someone deciding on it has no use for this, and neither has anyone whose script is malware.
+        unix_line_ends: kind == Kind::Script
+            && listed.deleted_at.is_none()
+            && match status(listed).tone {
+                "ok" => true,
+                "bad" => can_retry,
+                _ => mine,
+            }
+            && unix_line_ends(source),
         can_fetch: listed
             .intake
             .report
@@ -1649,7 +1707,9 @@ async fn upload_api(
         )
         .await
         {
-            Ok(id) => (StatusCode::ACCEPTED, Json(serde_json::json!({"id":id}))).into_response(),
+            Ok(Accepted { id, .. }) => {
+                (StatusCode::ACCEPTED, Json(serde_json::json!({"id":id}))).into_response()
+            }
             Err(message) => (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 Json(serde_json::json!({"error":message})),

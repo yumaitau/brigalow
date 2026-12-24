@@ -570,7 +570,7 @@ fn sample(kind: Sample) -> (Listed, String) {
         ),
         Unsignable => ("Get-Uptime.ps1", "sam", &largest, vec![]),
     };
-    let content = source.join("\n") + "\n";
+    let content = source.join("\r\n") + "\r\n";
     let at = NOW - 3600 * EVERY.iter().position(|k| *k == kind).unwrap() as i64;
     let severity = reasons.first().map_or(Severity::Info, |r| r.severity);
     let route = match severity {
@@ -665,6 +665,14 @@ fn sample(kind: Sample) -> (Listed, String) {
 }
 fn script(kind: Sample, viewer: &str) -> PageTemplate {
     let (listed, content) = sample(kind);
+    shown(&listed, &content, viewer)
+}
+/// The same script, saved on a Mac or Linux.
+fn unix(kind: Sample, viewer: &str) -> PageTemplate {
+    let (listed, content) = sample(kind);
+    shown(&listed, &content.replace("\r\n", "\n"), viewer)
+}
+fn shown(listed: &Listed, content: &str, viewer: &str) -> PageTemplate {
     let shell = if viewer == "sam" {
         developer("scripts")
     } else {
@@ -674,7 +682,7 @@ fn script(kind: Sample, viewer: &str) -> PageTemplate {
         shell,
         &person(viewer),
         NOW,
-        &listed,
+        listed,
         &Reading::of(&listed.intake.name, content.as_bytes()),
         1,
         &people(viewer),
@@ -918,6 +926,7 @@ fn list(viewer: &str, show: Show, rows: Vec<Row>) -> ListTemplate {
         rows,
         errors: vec![],
         accepted: 0,
+        endings: vec![],
         max_files: 20,
     }
 }
@@ -1082,6 +1091,28 @@ fn pages() -> Vec<(&'static str, String)> {
                 }
                 .render(),
             ),
+        ),
+        (
+            "scripts-line-endings",
+            render(
+                ListTemplate {
+                    endings: vec!["Get-LargeFiles.ps1".into(), "Restart-IIS.ps1".into()],
+                    ..list("sam", Show::All, rows("sam"))
+                }
+                .render(),
+            ),
+        ),
+        (
+            "script-line-endings",
+            render(unix(Sample::Checking, "alex").render()),
+        ),
+        (
+            "script-line-endings-rejected",
+            render(unix(Sample::Rejected, "sam").render()),
+        ),
+        (
+            "script-line-endings-signed",
+            render(unix(Sample::Signed, "sam").render()),
         ),
         (
             "script-checking",
@@ -2021,6 +2052,71 @@ fn users_page_explains_its_limits() {
     ] {
         assert!(audit.contains(text), "{text}");
     }
+}
+/// A signed script with Mac or Linux line endings breaks if someone saves it again, so the people who might need to know.
+#[test]
+fn line_endings_that_break_signatures_are_pointed_out() {
+    let has = |page: PageTemplate| {
+        let html = page.render().unwrap();
+        let notice = html
+            .split("id=\"endings-heading\"")
+            .nth(1)
+            .unwrap_or_default();
+        let notice = notice.split("</section>").next().unwrap();
+        // It must never talk about a signed copy that nobody will make.
+        assert!(!notice.contains("won\u{2019}t stop it being signed") || !html.contains("Blocked"));
+        (
+            notice.contains("has Mac or Linux line endings"),
+            notice.contains("<b>CRLF</b>"),
+        )
+    };
+    // The author hears about it from the start, and can fix it. Alex wrote the one being checked.
+    for (kind, author) in [
+        (Sample::Checking, "alex"),
+        (Sample::Waiting, "sam"),
+        (Sample::Signed, "sam"),
+        (Sample::Blocked, "sam"),
+        (Sample::Rejected, "sam"),
+    ] {
+        assert_eq!(has(unix(kind, author)), (true, true));
+        assert_eq!(has(script(kind, author)), (false, false));
+    }
+    let why = |kind| unix(kind, "sam").render().unwrap();
+    assert!(why(Sample::Signed).contains("Saving the signed copy can stop it running"));
+    assert!(why(Sample::Waiting).contains("Saving the signed copy could stop it running"));
+    assert!(why(Sample::Rejected).contains("This isn\u{2019}t why it wasn\u{2019}t signed."));
+    // Anyone else hears only once there's a signed copy to look after.
+    assert_eq!(has(unix(Sample::Signed, "alex")), (true, false));
+    for kind in [Sample::Waiting, Sample::Blocked, Sample::Rejected] {
+        assert_eq!(has(unix(kind, "alex")), (false, false));
+    }
+    // One stray line is enough. A script with no line endings at all is safe.
+    let (mut listed, content) = sample(Sample::Signed);
+    let last = format!("{content}Get-Date\n");
+    assert_eq!(has(shown(&listed, &last, "sam")), (true, true));
+    assert_eq!(has(shown(&listed, "Get-Date", "sam")), (false, false));
+    // Nothing to save, or nothing anyone should save.
+    listed.deleted_at = Some(NOW);
+    assert_eq!(has(shown(&listed, &last, "sam")), (false, false));
+    let (mut listed, _) = sample(Sample::Blocked);
+    let verdict = listed.intake.verdict.as_mut().unwrap();
+    verdict.reasons[0].rule = "antivirus".into();
+    assert_eq!(has(shown(&listed, &last, "sam")), (false, false));
+    let mut page = unix(Sample::Signed, "sam");
+    page.listed_since = Some(ListedSince {
+        why: "It is on a list.".into(),
+        at: When(NOW),
+    });
+    assert_eq!(has(page), (false, false));
+    // Office files and programs aren't text, so this doesn't apply to them.
+    assert!(!macros(Sample::Signed, "sam").unix_line_ends);
+    // Several at once go to the list, which names them.
+    let (_, html) = pages()
+        .into_iter()
+        .find(|(name, _)| *name == "scripts-line-endings")
+        .unwrap();
+    assert!(html.contains("Saving the signed copies could stop 2 scripts running"));
+    assert!(html.contains("<li>Get-LargeFiles.ps1</li><li>Restart-IIS.ps1</li>"));
 }
 /// Someone whose script wasn't signed must be able to tell why, who decided, when, and what to do.
 #[test]

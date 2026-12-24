@@ -335,6 +335,38 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
         .trim_end()
         .ends_with("# SIG # End signature block"));
 
+    // AT-SCR-10: line endings that break a signature are pointed out, and nothing about the script is changed.
+    const ENDINGS: &str = "Mac or Linux line endings";
+    let read = |path: String, who: &(String, String)| {
+        let (f, who) = (&f, who.clone());
+        async move { String::from_utf8(fetch(f, &who, &path).await.2).unwrap() }
+    };
+    assert!(!read(format!("/orgs/{org}/scripts/{signed_id}"), &author)
+        .await
+        .contains(ENDINGS));
+    let unix = b"Write-Output 'hello'\n";
+    let (status, headers, _) = upload(&f, &author, &[("Mac.ps1", unix)]).await;
+    assert_eq!(status, 303);
+    let mac = id_from(&headers);
+    assert_eq!(settle(&f, &author, mac).await["status"], "signed");
+    let page = read(format!("/orgs/{org}/scripts/{mac}"), &author).await;
+    assert!(page.contains(ENDINGS) && page.contains("Saving the signed copy can stop it running"));
+    let (_, _, bytes) = fetch(&f, &author, &format!("/orgs/{org}/scripts/{mac}/download")).await;
+    assert!(bytes.starts_with(unix));
+    // Several at once go to the list, which names only the ones it's about, and only to whoever uploaded them.
+    let both: [(&str, &[u8]); 2] = [("Fine.ps1", clean), ("Linux.ps1", unix)];
+    let (status, headers, _) = upload(&f, &author, &both).await;
+    assert_eq!(status, 303);
+    let list = headers["location"].to_str().unwrap().to_string();
+    let page = read(list.clone(), &author).await;
+    assert!(page.contains("Saving the signed copy could stop 1 script running"));
+    assert!(page.contains("<li>Linux.ps1</li>") && !page.contains("<li>Fine.ps1</li>"));
+    assert!(!read(list, &admin).await.contains(ENDINGS));
+    let made_up = format!("/orgs/{org}/scripts?endings=nonsense,{}", Uuid::new_v4());
+    assert!(!read(made_up, &author).await.contains(ENDINGS));
+    let (status, _, page) = upload(&f, &author, &[("Linux.ps1", unix), ("notes.txt", b"x")]).await;
+    assert!(status == 422 && page.contains("<li>Linux.ps1</li>"));
+
     // Other submitters and tenants cannot tell it exists.
     for path in [
         format!("/orgs/{org}/scripts/{signed_id}"),
