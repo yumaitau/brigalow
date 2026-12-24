@@ -84,25 +84,6 @@ impl Identity {
             run: kept(&claims, "run_id"),
         })
     }
-    /// Diagnostic only: reverify before naming a failed configured claim in the audit log.
-    pub async fn rejected_claim(
-        &self,
-        org: Uuid,
-        token: &str,
-        scope: &Scope,
-    ) -> Option<(String, String)> {
-        let (authority, claims) = self.workload_claims(org, token).await.ok()?;
-        let rule = authority
-            .workloads
-            .iter()
-            .find(|r| r.project == scope.project && r.policy == scope.policy)?;
-        let (name, _) = rule
-            .claims
-            .iter()
-            .find(|(k, v)| !claim_matches(claims.get(*k), v))?;
-        let principal = Self::principal(authority, &claims, vec![], None, None).ok()?;
-        Some((principal.actor, name.clone()))
-    }
     pub async fn workload(
         &self,
         org: Uuid,

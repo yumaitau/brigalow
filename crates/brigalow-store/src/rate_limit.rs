@@ -50,23 +50,6 @@ impl Tenant {
         .await
     }
 
-    pub async fn take_denial_audit_slot(
-        &self,
-        actor_hash: &str,
-        actor: &str,
-        limit: u32,
-        seconds: u32,
-    ) -> Result<bool, Error> {
-        self.take_budget_slot(
-            &format!("denied:{actor_hash}"),
-            actor,
-            limit,
-            seconds,
-            Some(("audit.claim_denials_suppressed", "denial-audit-budget")),
-        )
-        .await
-    }
-
     async fn take_budget_slot(
         &self,
         credential: &str,

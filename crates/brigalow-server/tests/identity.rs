@@ -701,24 +701,6 @@ async fn at_id_02_workload_claims_and_at_id_03_expiry_rechecked() {
     let token = mint(&f, single, false, "RS256").await;
     assert!(f.identity.workload(org, &token, &scope).await.is_ok());
 
-    let mut mismatched = claims.clone();
-    mismatched["repository"] = json!("other/app");
-    let token = mint(&f, mismatched.clone(), false, "RS256").await;
-    assert_eq!(
-        f.identity
-            .rejected_claim(org, &token, &scope)
-            .await
-            .unwrap()
-            .1,
-        "repository"
-    );
-    mismatched["iat"] = json!(0);
-    let token = mint(&f, mismatched, false, "RS256").await;
-    assert!(f
-        .identity
-        .rejected_claim(org, &token, &scope)
-        .await
-        .is_none());
     // Signed but malformed dates must fail closed in debug and release builds.
     let now = auth::now();
     for (issued, expires) in [
@@ -1971,37 +1953,24 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
         .unwrap();
     let mut bad = claims;
     bad["ref"] = json!("refs/heads/feature-x");
-    let mut denied_ids = Vec::new();
-    for _ in 0..4 {
+    // Asking again, for something else or on another route, adds nothing: they all share one limit.
+    for policy in [workload_policy.id, workload_policy.id, Uuid::new_v4()] {
         let token = mint(&f, bad.clone(), false, "RS256").await;
-        let submission = input(workload_policy.id);
-        denied_ids.push(submission["request_id"].as_str().unwrap().to_owned());
-        assert_eq!(
-            request(&f, "POST", &submit, None, Some(&token), None, submission)
-                .await
-                .0,
-            401
-        );
+        let sent = request(&f, "POST", &submit, None, Some(&token), None, input(policy)).await;
+        assert_eq!(sent.0, 401);
+        let read = format!("/v1/orgs/{org}/policies/{policy}");
+        let read = request(&f, "GET", &read, None, Some(&token), None, Value::Null).await;
+        assert_eq!(read.0, 401);
     }
     let audit = f.store.tenant(org).audit_page(0, 1000).await.unwrap();
-    let recorded: Vec<_> = audit
+    let refused: Vec<_> = audit
         .iter()
-        .filter(|e| e.action == "request.rejected" && denied_ids.contains(&e.subject))
-        .map(|e| e.subject.clone())
+        .filter(|e| e.action.starts_with("pipeline."))
+        .map(|e| (e.action.as_str(), &e.details))
         .collect();
-    assert_eq!(recorded, denied_ids[..2]);
+    let why = json!({"reason":"not_trusted","claims":{"ref":"refs/heads/feature-x"}});
+    assert_eq!(refused, [("pipeline.refused", &why)]);
     assert!(!audit.iter().any(|e| e.action == "credential.rate_limited"));
-    assert_eq!(
-        audit
-            .iter()
-            .filter(|e| e.action == "audit.claim_denials_suppressed"
-                && e.subject == "denial-audit-budget")
-            .count(),
-        1
-    );
-    assert!(audit
-        .iter()
-        .any(|e| e.action == "request.rejected" && e.details["reason"] == "claim:ref"));
     assert!(audit
         .iter()
         .any(|e| e.details["reason"] == "unknown_policy_or_project"));

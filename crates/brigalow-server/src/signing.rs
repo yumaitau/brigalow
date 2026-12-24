@@ -115,48 +115,6 @@ pub async fn lookup_policy(
     }
     Ok(Json(policy))
 }
-async fn audit_claim_denial(
-    state: &AppState,
-    headers: &HeaderMap,
-    org: Uuid,
-    scope: &Scope,
-    request_id: Uuid,
-) -> Result<bool> {
-    let token = headers
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .filter(|v| !v.starts_with("brg_"));
-    let (Some(identity), Some(token)) = (&state.identity, token) else {
-        return Ok(false);
-    };
-    let Some((actor, claim)) = identity.rejected_claim(org, token, scope).await else {
-        return Ok(false);
-    };
-    // A verified actor without an authorised scope shares one denial budget
-    // across token refreshes, requested policies and request IDs.
-    let tenant = state.store.tenant(org);
-    if tenant
-        .take_denial_audit_slot(
-            &crate::auth::hash(&actor),
-            &actor,
-            state.rate_limit.requests,
-            state.rate_limit.period_seconds,
-        )
-        .await?
-    {
-        tenant
-            .record(
-                &actor,
-                "request.rejected",
-                &request_id.to_string(),
-                serde_json::json!({"reason":format!("claim:{claim}")}),
-            )
-            .await?;
-    }
-    Ok(true)
-}
-
 pub async fn submit(
     State(state): State<AppState>,
     Path((org, project)): Path<(Uuid, Uuid)>,
@@ -173,24 +131,8 @@ pub async fn submit(
     };
     // Unknown IDs still authenticate against configured authority before returning a uniform 404.
     let existing = tenant.policy(input.policy).await?;
-    let p = match crate::web::identify(
-        &state,
-        &headers,
-        org,
-        existing.as_ref().map(|_| &scope),
-        true,
-    )
-    .await
-    {
-        Ok(p) => p,
-        Err(error) if error.0 == StatusCode::UNAUTHORIZED => {
-            if !audit_claim_denial(&state, &headers, org, &scope, input.request_id).await? {
-                crate::refusals::record(&state, &headers, org).await?;
-            }
-            return Err(error);
-        }
-        Err(error) => return Err(error),
-    };
+    let known = existing.as_ref().map(|_| &scope);
+    let p = authenticate(&state, &headers, org, known, true).await?;
     if !p.allows(Action::Submit) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }

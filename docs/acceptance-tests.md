@@ -135,7 +135,7 @@ AT-PUB-01 runs `tests/support/csc.rs` through the Linux tools acceptance suite. 
 
 ## Client and identity boundary regressions
 
-AT-ID-02/03 covers a signed token with the tenant as its sole audience, including a single-element array, rejection of additional audiences, and attribution of a failed claim only within the verified workload lifetime. AT-SIGN-01/03 additionally exercises CLI selector and sidecar checks through `cargo test --locked -p brig --bin brig`. The local first-signature guide runs the HTTPS/OpenSSL signing acceptance case against disposable services. [Getting started](getting-started.md)
+AT-ID-02/03 covers a signed token with the tenant as its sole audience, including a single-element array, and rejection of additional audiences. AT-POL-02 checks that a refused fingerprint names the failed claim, and that asking again for another policy or on another route adds no entry. AT-SIGN-01/03 additionally exercises CLI selector and sidecar checks through `cargo test --locked -p brig --bin brig`. The local first-signature guide runs the HTTPS/OpenSSL signing acceptance case against disposable services. [Getting started](getting-started.md)
 
 ## Dependency remediation regressions
 

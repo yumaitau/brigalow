@@ -430,8 +430,7 @@ pub async fn authenticate(
     }
     found
 }
-/// [`authenticate`], for a caller that records refusals itself.
-pub(crate) async fn identify(
+async fn identify(
     state: &AppState,
     headers: &HeaderMap,
     org: Uuid,
