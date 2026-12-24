@@ -12,6 +12,7 @@ class Collector : System.Management.Automation.Language.AstVisitor2 {
     $Calls = [System.Collections.Generic.List[object]]::new()
     $Converts = [System.Collections.Generic.List[object]]::new()
     $Constraints = [System.Collections.Generic.List[object]]::new()
+    $Attributes = [System.Collections.Generic.List[object]]::new()
     $StaticWrites = [System.Collections.Generic.List[object]]::new()
     $DriveWrites = [System.Collections.Generic.List[object]]::new()
     $SpecialMembers = [System.Collections.Generic.List[object]]::new()
@@ -22,6 +23,7 @@ class Collector : System.Management.Automation.Language.AstVisitor2 {
     [System.Management.Automation.Language.AstVisitAction] VisitInvokeMemberExpression([System.Management.Automation.Language.InvokeMemberExpressionAst]$a) { $this.Calls.Add($a); return 'Continue' }
     [System.Management.Automation.Language.AstVisitAction] VisitConvertExpression([System.Management.Automation.Language.ConvertExpressionAst]$a) { $this.Converts.Add($a); return 'Continue' }
     [System.Management.Automation.Language.AstVisitAction] VisitTypeConstraint([System.Management.Automation.Language.TypeConstraintAst]$a) { $this.Constraints.Add($a); return 'Continue' }
+    [System.Management.Automation.Language.AstVisitAction] VisitAttribute([System.Management.Automation.Language.AttributeAst]$a) { $this.Attributes.Add($a); return 'Continue' }
     [System.Management.Automation.Language.AstVisitAction] VisitAssignmentStatement([System.Management.Automation.Language.AssignmentStatementAst]$a) {
         if ($a.Left -is [System.Management.Automation.Language.MemberExpressionAst] -and $a.Left.Static) { $this.StaticWrites.Add($a.Left) }
         $target = $a.Left
@@ -30,7 +32,7 @@ class Collector : System.Management.Automation.Language.AstVisitor2 {
         return 'Continue'
     }
     [System.Management.Automation.Language.AstVisitAction] VisitMemberExpression([System.Management.Automation.Language.MemberExpressionAst]$a) {
-        if ($a.Member -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $a.Member.Value -eq 'InvokeProvider') {
+        if ($a.Member -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $a.Member.Value -in 'InvokeProvider', 'InvokeCommand', 'SessionState', 'LanguageMode') {
             $this.SpecialMembers.Add($a)
         }
         return 'Continue'
@@ -80,6 +82,7 @@ $tame = '^((Get|Select|Where|Sort|Group|Measure|Format|Write|ConvertTo|ConvertFr
 # Allowlisted verbs, but these reach other computers or read secrets.
 $notTame = '^(Get-Credential|Get-PfxCertificate|Resolve-DnsName|Test-(Connection|NetConnection|WSMan)|Get-(WmiObject|CimInstance|Clipboard|WinEvent|EventLog)|Write-EventLog|ConvertFrom-SecureString)$'
 $safeTypes = '^(System\.)?(void|object|switch|math|string|char|int|int32|int64|long|double|decimal|bool|byte|datetime|datetimeoffset|timespan|guid|version|array|uri|regex|Text\.RegularExpressions\.Regex|convert|pscustomobject|psobject|ordered|hashtable|Management\.Automation\.PSObject|Collections\.(ArrayList|Hashtable)|Collections\.Generic\.[A-Za-z]+(`\d)?(\[.*\])?|Text\.StringBuilder|IO\.Path)(\[\])*$'
+$safeAttributes = '^(System\.Management\.Automation\.)?(CmdletBinding|OutputType|Parameter|Alias|AllowNull|AllowEmptyString|AllowEmptyCollection|ValidateNotNull|ValidateNotNullOrEmpty|ValidateSet|ValidateRange|ValidateLength|ValidateCount|ValidatePattern|ValidateScript|ValidateDrive|SupportsWildcards|PSTypeName|ArgumentCompleter|Hidden|NoRunspaceAffinity)(Attribute)?$'
 $riskyMembers = '^(Delete|Kill|Invoke.*|DynamicInvoke|BeginInvoke|EndInvoke|Start|Create.*|Write.*|Save.*|Copy.*|Move.*|Set.*|Open.*|Load.*|Connect.*|Download.*|Upload.*|Send.*|Run.*|Exec.*|Change.*|Put|Terminate|Shutdown|Reboot|Encrypt|Decrypt|GetMethod.*|GetType|GetField.*|GetProperty.*|NewScriptBlock|ExpandString|AddScript|AddCommand|AppendText|AppendAll.*)$'
 
 foreach ($c in $seen.Commands) {
@@ -212,6 +215,12 @@ foreach ($c in $seen.Constraints) {
         Add-Finding 'dotnet-object' 'medium' "Creates a .NET object: $type" $c.Extent.StartLineNumber
     }
 }
+foreach ($a in $seen.Attributes) {
+    $type = $a.TypeName.FullName
+    if ($type -notmatch $safeAttributes) {
+        Add-Finding 'dotnet-object' 'medium' "Uses .NET attribute: $type" $a.Extent.StartLineNumber
+    }
+}
 foreach ($w in $seen.StaticWrites) {
     $type = if ($w.Expression -is [System.Management.Automation.Language.TypeExpressionAst]) { $w.Expression.TypeName.FullName } else { '' }
     if ($type -notmatch $safeTypes) {
@@ -225,7 +234,7 @@ foreach ($v in $seen.SpecialVars) {
     Add-Finding 'dynamic-code' 'medium' 'Uses PowerShell runtime internals through $ExecutionContext' $v.Extent.StartLineNumber
 }
 foreach ($m in $seen.SpecialMembers) {
-    Add-Finding 'dynamic-code' 'medium' 'Uses PowerShell provider internals through InvokeProvider' $m.Extent.StartLineNumber
+    Add-Finding 'dynamic-code' 'medium' "Uses PowerShell runtime internals through $($m.Member.Value)" $m.Extent.StartLineNumber
 }
 foreach ($r in $seen.Redirections) {
     if ($r.Location.Extent.Text -ne '$null') { Add-Finding 'writes-file' 'medium' "Writes output to a file: $($r.Location.Extent.Text)" $r.Extent.StartLineNumber }
@@ -246,6 +255,9 @@ if ($null -ne $ast.ScriptRequirements) {
     }
 }
 $body = $ast.Extent.Text
+# Strip harmless PowerShell backtick identity escapes (backtick before non-escape characters) so
+# patterns still match obfuscated tokens like "Amsi`Utils" or "Virtual`Alloc" without altering line numbers.
+$scanBody = [regex]::Replace($body, '`([^0abefnrtuv`''"\r\n\s])', '$1')
 $patterns = @(
     @('amsi-bypass', 'high', '(?i)amsi(Utils|InitFailed|Context|ScanBuffer)', 'Tries to switch off antivirus script scanning'),
     @('native-injection', 'high', '(?i)\b(VirtualAlloc(Ex)?|VirtualProtect|WriteProcessMemory|CreateRemoteThread|QueueUserAPC|NtMapViewOfSection|NtAllocateVirtualMemory|NtProtectVirtualMemory|NtWriteVirtualMemory|NtCreateThreadEx|RtlCreateUserThread)\b', 'Uses Windows functions for injecting code into memory'),
@@ -254,24 +266,24 @@ $patterns = @(
     @('log-tamper', 'high', '(?i)(wevtutil(\.exe)?\s+[''"]?(cl|clear-log)[''"]?\b|Clear-EventLog|Remove-EventLog)', 'Clears or removes event logs')
 )
 foreach ($p in $patterns) {
-    $m = [regex]::Match($body, $p[2])
-    if ($m.Success) { Add-Finding $p[0] $p[1] $p[3] ($body.Substring(0, $m.Index).Split("`n").Count) }
+    $m = [regex]::Match($scanBody, $p[2])
+    if ($m.Success) { Add-Finding $p[0] $p[1] $p[3] ($scanBody.Substring(0, $m.Index).Split("`n").Count) }
 }
-$web = [regex]::Match($body, '(?i)(Net\.WebClient|Net\.Http\.HttpClient|DownloadString|DownloadFile|DownloadData)')
+$web = [regex]::Match($scanBody, '(?i)(Net\.WebClient|Net\.Http\.HttpClient|DownloadString|DownloadFile|DownloadData)')
 if ($web.Success) {
-    $at = $body.Substring(0, $web.Index).Split("`n").Count
+    $at = $scanBody.Substring(0, $web.Index).Split("`n").Count
     if (-not $download) { Add-Finding 'network-command' 'medium' 'Downloads from the network' $at }
     $download = $at
 }
 $runsCode = $execute
 if (-not $runsCode) {
-    $dyn = [regex]::Match($body, '(?i)(\[(System\.Management\.Automation\.)?scriptblock\]\s*::\s*Create|InvokeScript\s*\(|InvokeCommand\s*\.\s*ExpandString\s*\()')
-    if ($dyn.Success) { $runsCode = $body.Substring(0, $dyn.Index).Split("`n").Count }
+    $dyn = [regex]::Match($scanBody, '(?i)(\[(System\.Management\.Automation\.)?scriptblock\]\s*::\s*Create|InvokeScript\s*\(|InvokeCommand\s*\.\s*ExpandString\s*\(|AddScript\s*\(|NewScriptBlock\s*\()')
+    if ($dyn.Success) { $runsCode = $scanBody.Substring(0, $dyn.Index).Split("`n").Count }
 }
 if ($download -and $runsCode) {
     Add-Finding 'download-and-run' 'high' 'Downloads code and runs it, so nobody can check what will really run' $download
 }
-if ($body -match '(?i)FromBase64String' -and $runsCode) { Add-Finding 'hidden-code' 'high' 'Decodes hidden text and runs it' $runsCode }
+if ($scanBody -match '(?i)FromBase64String' -and $runsCode) { Add-Finding 'hidden-code' 'high' 'Decodes hidden text and runs it' $runsCode }
 # Brigalow accepts 200 findings. Put the worst first, so padding a script with small ones can't push a
 # serious one off the end, and say so when there were more.
 $order = @{ high = 0; medium = 1; low = 2; info = 3 }
