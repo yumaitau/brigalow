@@ -200,6 +200,9 @@ fn chain(bytes: &[u8]) -> Result<Vec<Vec<u8>>> {
             .collect();
         STANDARD.decode(text).map_err(|_| Error::Certificate)?
     };
+    if der.len() > 131_072 {
+        return Err(Error::Certificate);
+    }
     let content = ContentInfo::from_der(&der).map_err(|_| Error::Certificate)?;
     if content.content_type != oid("1.2.840.113549.1.7.2") {
         return Err(Error::Certificate);

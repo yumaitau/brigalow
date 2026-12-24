@@ -53,6 +53,7 @@ pub fn provenance(backend: &dyn KeyBackend, key: &Key, request: &SignRequest) ->
     .into_bytes();
     pae.extend_from_slice(&payload);
     let signature = backend.sign_message(key, &pae)?;
+    crate::audit::verify_message(key.algorithm, &backend.public_key(key)?, &pae, &signature)?;
     Ok(
         json!({"payloadType":PAYLOAD_TYPE,"payload":STANDARD.encode(payload),"signatures":[{"keyid":key.id.to_string(),"sig":STANDARD.encode(signature)}]}),
     )

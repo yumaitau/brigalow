@@ -43,7 +43,7 @@ impl Profile {
             || parts[6].parse::<u32>().map_or(true, |n| n == 0)
             || self.oid.parse::<der::asn1::ObjectIdentifier>().is_err()
             || self.id.is_nil()
-            || self.subject.is_empty()
+            || self.subject.trim().is_empty()
             || self.subject.len() > 1024
             || Name::from_str(&self.subject).is_err()
         {
@@ -90,6 +90,9 @@ impl<'a> Issuer<'a> {
             return Err(Error::Certificate);
         }
         let certificate = Certificate::from_der(&chain[0]).map_err(|_| Error::Certificate)?;
+        for extra in chain.iter().skip(1).chain(&anchors) {
+            Certificate::from_der(extra).map_err(|_| Error::Certificate)?;
+        }
         let tbs = &certificate.tbs_certificate;
         if tbs
             .subject_public_key_info
@@ -229,6 +232,10 @@ impl<'a> Issuer<'a> {
         {
             return Err(Error::Certificate);
         }
+        let mut seen = std::collections::HashSet::with_capacity(revoked.len());
+        if !revoked.iter().all(|(s, _)| seen.insert(s)) {
+            return Err(Error::Certificate);
+        }
         let validity = &self.certificate.tbs_certificate.validity;
         let issuer_end = validity.not_after.to_unix_duration().as_secs();
         let next = at.saturating_add(86400).min(issuer_end);
@@ -269,9 +276,15 @@ impl<'a> Issuer<'a> {
             },
             crl_extensions: Some(extensions),
         };
-        let signature = self
-            .backend
-            .sign_message(self.key, &tbs.to_der().map_err(|_| Error::Certificate)?)?;
+        let tbs_der = tbs.to_der().map_err(|_| Error::Certificate)?;
+        let signature = self.backend.sign_message(self.key, &tbs_der)?;
+        let issuer_public = self
+            .certificate
+            .tbs_certificate
+            .subject_public_key_info
+            .to_der()
+            .map_err(|_| Error::Certificate)?;
+        crate::audit::verify_message(self.key.algorithm, &issuer_public, &tbs_der, &signature)?;
         CertificateList {
             tbs_cert_list: tbs,
             signature_algorithm: signature_algorithm(self.key.algorithm),
@@ -314,4 +327,19 @@ pub fn csr_public_key(csr: &[u8]) -> Result<Vec<u8>> {
     let sig = csr.signature.as_bytes().ok_or(Error::Certificate)?;
     crate::audit::verify_message(algorithm, &public, &message, sig)?;
     Ok(public)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profile_rejects_whitespace_subject() {
+        let profile = Profile {
+            id: Uuid::new_v4(),
+            oid: "1.3.6.1.4.1.32473.1".into(),
+            subject: "   ".into(),
+        };
+        assert!(matches!(profile.validate(), Err(Error::Certificate)));
+    }
 }

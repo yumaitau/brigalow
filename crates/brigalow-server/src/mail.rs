@@ -1063,7 +1063,7 @@ mod tests {
             let identity = brigalow_crypto::azure::ManagedIdentity::new(
                 "http://127.0.0.1:1/token",
                 "h".into(),
-                Uuid::nil(),
+                Uuid::from_u128(1),
                 EXCHANGE,
             )
             .unwrap();

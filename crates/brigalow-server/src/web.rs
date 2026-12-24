@@ -260,7 +260,7 @@ fn error_page(status: StatusCode, path: &str) -> Option<Response> {
         ),
         StatusCode::PAYLOAD_TOO_LARGE => (
             "That upload is too big",
-            "Each file can be up to 20 MB, and one upload up to 100 MB. Upload fewer or smaller files.",
+            "Each file can be up to 20 MB (50 MB for a program or installer), and one upload up to 100 MB. Upload fewer or smaller files.",
         ),
         StatusCode::TOO_MANY_REQUESTS => ("Too many requests", "Wait a minute, then try again."),
         s if s.is_client_error() => (

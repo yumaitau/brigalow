@@ -61,11 +61,14 @@ pub fn detached(
     if key.algorithm == Algorithm::Ed25519 {
         return Err(Error::Algorithm);
     }
-    if crate::artifact_signing::leaf_public_key(chain)? != backend.public_key(key)? {
+    let leaf_public = crate::artifact_signing::leaf_public_key(chain)?;
+    if leaf_public != backend.public_key(key)? {
         return Err(Error::Certificate);
     }
     let attrs = signed_attributes(digest)?;
-    let signature = backend.sign_message(key, &attrs.to_der().map_err(|_| Error::Certificate)?)?;
+    let attrs_der = attrs.to_der().map_err(|_| Error::Certificate)?;
+    let signature = backend.sign_message(key, &attrs_der)?;
+    crate::audit::verify_message(key.algorithm, &leaf_public, &attrs_der, &signature)?;
     assemble(attrs, signature, chain, key.algorithm)
 }
 /// For services that choose the certificate while signing. Returns the path they used.

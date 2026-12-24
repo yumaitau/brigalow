@@ -58,6 +58,12 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn client_rejects_empty_or_invalid_signer_and_anchors() {
+        assert!(Client::new("https://tsa.example/ts", None, vec![], vec![vec![1]]).is_err());
+        assert!(Client::new("https://tsa.example/ts", None, vec![0x30, 0x00], vec![]).is_err());
+        assert!(Client::new("http://tsa.example/ts", None, vec![1], vec![vec![1]]).is_err());
+    }
 }
 /// Only the configured signer is accepted. Token-supplied certificates cannot select trust.
 pub fn verify(
@@ -103,6 +109,14 @@ pub fn verify(
         return Err(Error::Certificate);
     }
     let cert = Certificate::from_der(signer_der).map_err(error)?;
+    if cert
+        .tbs_certificate
+        .get::<x509_cert::ext::pkix::BasicConstraints>()
+        .map_err(error)?
+        .is_some_and(|(_, constraints)| constraints.ca)
+    {
+        return Err(Error::Certificate);
+    }
     let (critical, eku) = cert
         .tbs_certificate
         .get::<ExtendedKeyUsage>()
@@ -250,8 +264,18 @@ impl Client {
         {
             return Err(Error::Certificate);
         }
-        if signer.len() > 65536 || anchors.len() > 32 || anchors.iter().any(|a| a.len() > 65536) {
+        if signer.is_empty()
+            || signer.len() > 65536
+            || anchors.is_empty()
+            || anchors.len() > 32
+            || anchors.iter().any(|a| a.is_empty() || a.len() > 65536)
+        {
             return Err(Error::Certificate);
+        }
+        Certificate::from_der(&signer).map_err(|_| Error::Certificate)?;
+        for anchor in &anchors {
+            let der = rustls_pki_types::CertificateDer::from(anchor.as_slice());
+            webpki::anchor_from_trusted_cert(&der).map_err(|_| Error::Certificate)?;
         }
         let mut builder = reqwest::Client::builder()
             .https_only(true)
@@ -299,7 +323,7 @@ impl Client {
         let mut bytes = vec![];
         while let Some(chunk) = stream.next().await {
             let chunk = chunk.map_err(|_| Error::Backend)?;
-            if bytes.len() + chunk.len() > 1048576 {
+            if bytes.len().saturating_add(chunk.len()) > 1_048_576 {
                 return Err(Error::Certificate);
             }
             bytes.extend_from_slice(&chunk);

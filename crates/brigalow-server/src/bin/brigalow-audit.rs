@@ -85,10 +85,8 @@ async fn execute(args: Args) -> Result<(), ()> {
                 .open(output.join("audit.jsonl"))
                 .map_err(|_| ())?;
             while verifier.count() < checkpoint.seq {
-                let entries = tenant
-                    .audit_page(verifier.count() as i64, 1000)
-                    .await
-                    .map_err(|_| ())?;
+                let after = i64::try_from(verifier.count()).map_err(|_| ())?;
+                let entries = tenant.audit_page(after, 1000).await.map_err(|_| ())?;
                 if entries.is_empty() {
                     return Err(());
                 }

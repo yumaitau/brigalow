@@ -120,7 +120,7 @@ async fn execute(args: Args) -> Result<(), ()> {
     }
     let backend = config.key_backend().map_err(|_| ())?.ok_or(())?;
     if let Command::Init { subject, output } = &args.command {
-        if subject.len() > 1024 || subject.is_empty() {
+        if subject.len() > 1024 || subject.trim().is_empty() {
             return Err(());
         }
         std::fs::create_dir(output).map_err(|_| ())?;
@@ -191,13 +191,9 @@ async fn execute(args: Args) -> Result<(), ()> {
                 )
                 .await
                 .map_err(|_| ())?;
+            let issued_at = u64::try_from(leaf.issued_at).map_err(|_| ())?;
             let chain = issuer
-                .issue(
-                    &leaf.public_key,
-                    &leaf.serial,
-                    profile,
-                    leaf.issued_at as u64,
-                )
+                .issue(&leaf.public_key, &leaf.serial, profile, issued_at)
                 .map_err(|_| ())?;
             store.finish(&leaf, chain.clone()).await.map_err(|_| ())?;
             export(&output, &chain)?;
@@ -227,9 +223,9 @@ async fn execute(args: Args) -> Result<(), ()> {
                 return Err(());
             }
             let intent = store.reserve_crl(key.id).await.map_err(|_| ())?;
-            let der = issuer
-                .crl(intent.number as u64, &intent.revoked, intent.at as u64)
-                .map_err(|_| ())?;
+            let number = u64::try_from(intent.number).map_err(|_| ())?;
+            let at = u64::try_from(intent.at).map_err(|_| ())?;
+            let der = issuer.crl(number, &intent.revoked, at).map_err(|_| ())?;
             store
                 .finish_crl(key.id, &intent, der.clone())
                 .await

@@ -52,11 +52,28 @@ impl ManagedIdentity {
     pub fn new(endpoint: &str, header: String, client_id: Uuid, resource: &str) -> Result<Self> {
         let endpoint = reqwest::Url::parse(endpoint).map_err(|_| Error::Backend)?;
         let local = endpoint.host_str().is_some_and(|h| {
+            let raw = h
+                .strip_prefix('[')
+                .and_then(|s| s.strip_suffix(']'))
+                .unwrap_or(h);
             h == "localhost"
-                || h.parse::<std::net::Ipv4Addr>()
+                || raw
+                    .parse::<std::net::Ipv4Addr>()
                     .is_ok_and(|a| a.is_loopback() || a.is_link_local())
+                || raw
+                    .parse::<std::net::Ipv6Addr>()
+                    .is_ok_and(|a| a.is_loopback())
         });
-        if endpoint.scheme() != "http" || !local || header.is_empty() {
+        if endpoint.scheme() != "http"
+            || !local
+            || !endpoint.username().is_empty()
+            || endpoint.password().is_some()
+            || endpoint.fragment().is_some()
+            || client_id.is_nil()
+            || resource.is_empty()
+            || header.is_empty()
+            || header.chars().any(char::is_control)
+        {
             return Err(Error::Backend);
         }
         Ok(Self {
@@ -95,14 +112,19 @@ impl ManagedIdentity {
                 .map_err(|_| Error::Backend)?,
         )?;
         let token = match body["access_token"].take() {
-            Value::String(s) if !s.is_empty() => Zeroizing::new(s),
+            Value::String(s) if !s.is_empty() && !s.chars().any(char::is_control) => {
+                Zeroizing::new(s)
+            }
             _ => return Err(Error::Backend),
         };
-        let expires = match &body["expires_on"] {
+        let expires: u64 = match &body["expires_on"] {
             Value::String(s) => s.parse().map_err(|_| Error::Backend)?,
             Value::Number(n) => n.as_u64().ok_or(Error::Backend)?,
             _ => return Err(Error::Backend),
         };
+        if expires <= now {
+            return Err(Error::Backend);
+        }
         *cached = Some(Cached {
             token: token.clone(),
             refresh_at: expires.saturating_sub(300),
@@ -332,8 +354,20 @@ mod tests {
         let make = |url| ManagedIdentity::new(url, "h".into(), Uuid::from_u128(1), "r").is_ok();
         assert!(make("http://localhost:42356/msi/token"));
         assert!(make("http://169.254.169.254/token"));
+        assert!(make("http://[::1]:42356/msi/token"));
         assert!(!make("http://example.com/token"));
         assert!(!make("https://localhost.example.com/token"));
+        assert!(!make("http://user:pass@127.0.0.1/token"));
+        assert!(ManagedIdentity::new(
+            "http://127.0.0.1/token",
+            "h\r\n".into(),
+            Uuid::from_u128(1),
+            "r"
+        )
+        .is_err());
+        assert!(
+            ManagedIdentity::new("http://127.0.0.1/token", "h".into(), Uuid::nil(), "r").is_err()
+        );
     }
     #[test]
     fn software_exportable_disabled_or_small_keys_are_refused() {
