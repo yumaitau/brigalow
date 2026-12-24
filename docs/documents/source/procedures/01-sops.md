@@ -9,12 +9,13 @@
 | Time | 5 minutes |
 :::
 
-**Before you start.** Check the request says which role they need and who approved it. If they need **Approver** or **Administrator**, check that your security team agrees.
+**Before you start.** Check the request says which role they need, what types of file they'll upload and who approved it. If they need **Approver** or **Administrator**, check that your security team agrees.
 
 **If you manage access with groups**
 
 1. In Microsoft Entra ID, add the person to the matching group.
 2. Ask them to open Brigalow and sign in.
+3. For a submitter, open their page on **Users** and untick any type of file they shouldn't upload. A group can't set that, and every type is ticked to start with.
 
 **If you manage access in Brigalow**
 
@@ -28,10 +29,10 @@
 
    ![Choosing someone's roles](images/user.png){.part}
 
-5. For a submitter, untick any type of file they shouldn't upload.
+5. For a submitter, untick any type of file they shouldn't upload. Leave **Office files with macros** and **Programs and installers** ticked only if the request asks for them.
 6. Choose **Save access** and ask them to sign in again.
 
-**Check it worked.** Their page on **Users** shows the right roles, and they can open what they need.
+**Check it worked.** Their page on **Users** shows the right roles and types of file, and they can open what they need.
 
 **Record.** The ticket number. Brigalow records who gave the access and when.
 
@@ -47,7 +48,7 @@
 :::
 
 1. Open **Users** and choose their name.
-2. For a role with a **tick box**, tick or untick it and choose **Save access**.
+2. For a role with a **tick box**, tick or untick it and choose **Save access**. The types of file they can upload are on the same page.
 3. For a role with a **padlock**, choose the link to its group, change the members there, then come back and choose **Only sign them out**.
 
    ![A role from a group has a padlock. A role given in Brigalow has a tick box](images/user.png){.part}
@@ -86,42 +87,52 @@ You can't change your own access. Ask another administrator.
 **If their account was compromised,** also:
 
 1. Open **Audit log**, search for their name, and set **From** to the last time you're sure it was really them.
-2. List every script they uploaded or approved. Treat each approval as suspect and follow SOP 4.
+2. List every file they uploaded or approved. Treat each approval as suspect and follow SOP 4.
 
-**Record.** The ticket or incident number, and the list of scripts if you made one.
+**Record.** The ticket or incident number, and the list of files if you made one.
 
-# Deal with a script that shouldn't have been signed
+# Deal with a file that shouldn't have been signed
 
 ::: card
 | Procedure | |
 |---|---|
-| Purpose | Limit the harm from a signed script or macro that turns out to be wrong or malicious |
+| Purpose | Limit the harm from a signed script, macro, program or installer that turns out to be wrong or malicious |
 | Who | Administrator and the security team |
 | When | Straight away |
 | Time | Depends on how far it has spread |
 :::
 
-A signed script keeps working wherever it is, even if you block its author. You have to stop it on the computers.
+A signed file keeps working wherever it is, even if you block whoever uploaded it. You have to stop it on the computers. Brigalow can't withdraw one signed file either, so tell people not to download it.
 
-1. Open the script's page. Note its name, who uploaded it, who approved it and when.
+1. Open the file's page. Note its name, who uploaded it, who approved it and when. For a program or installer, note what **The uploader says** too.
 
    ![A signed script's page](images/signed.png){.part}
 
-2. In **Audit log**, search for the script's name to see who downloaded it. Open one of those entries with **Entry** and its number, and note `signed_sha256`. That's the fingerprint of the file on people's computers. The one on the script's page belongs to the unsigned original.
-3. Tell your security team. Ask them to look for that fingerprint on computers. **For an Office file, look for its name as well,** because the fingerprint changes as soon as someone saves the file.
-4. Choose how to stop it:
+2. In **Audit log**, search for the file's name to see who downloaded it. Open one of those entries with **Entry** and its number, and note `signed_sha256`. That's the fingerprint of the file on people's computers. The one on the file's page belongs to the unsigned original.
+3. Tell your security team. Ask them to look for that fingerprint on computers. **For an Office file, look for its name as well,** because the fingerprint changes as soon as someone saves the file. **For an installer, look for what it installed too.** Its page lists the files, services and settings.
+4. Look everywhere a signed copy might be:
+   - shared folders and people's **Downloads** folders
+   - software deployment tools, and the images you build computers from
+   - USB drives, email and backups
+   - installers built with the signed program inside
+5. Choose how to stop it:
 
    | Option | Stops | Side effects |
    |---|---|---|
    | Delete the file where it was shared | Honest use | Copies elsewhere still run |
-   | Add a deny rule for that file to App Control | That exact script, everywhere App Control is on. It doesn't stop Office files | None for other scripts |
-   | Stop trusting the signing certificate (SOP 9) | Everything signed with that key | Every other script and macro stops too |
+   | Add a deny rule for that file to App Control | That exact file, everywhere App Control is on. A script may still run, but restricted, so delete it as well. It doesn't stop Office files | None for other files |
+   | Stop trusting the signing certificate (SOP 9) | Everything signed with that key. Programs and installers stop only where App Control is on | Every other signed file stops too |
 
-5. Work out how it got through. If a reviewer missed it, talk about what to look for. If the checks missed it, report it to the Brigalow project without including anything sensitive.
+   **For an installer, add a deny rule for each program it installs as well.** Blocking the installer only stops new installs, so uninstall it wherever it's already on.
 
-**Check it worked.** The script no longer runs on a test computer that has the change.
+   We haven't tested deny rules with files Brigalow signed. Try yours on one computer first.
 
-**Record.** An incident report with the script's `signed_sha256`, the people involved, the computers affected, and what was done.
+6. If a malicious program or installer has already run on a computer, treat that computer as compromised. Stopping the file doesn't undo what it did.
+7. Work out how it got through. If a reviewer missed it, talk about what to look for. If the checks missed it, report it to the Brigalow project without including anything sensitive.
+
+**Check it worked.** The file no longer runs on a test computer that has the change.
+
+**Record.** An incident report with the file's `signed_sha256`, where it came from, the people involved, the computers affected, and what was done.
 
 # Review who has access
 
@@ -142,10 +153,11 @@ A signed script keeps working wherever it is, even if you block its author. You 
 3. With the system owner, go through the list and ask:
    - Do they still work here, in the same job?
    - Have they used it in the last three months? Their page shows when they last signed in.
+   - Does each submitter still need every type of file they can upload? Look hardest at programs and installers.
    - Is anyone both an administrator and a key custodian? Split them up.
    - Are there still at least two administrators and two approvers?
 4. Change or block people with SOPs 2 and 3.
-5. Look for API tokens nobody needs. In **Audit log**, choose **Sign-ins and access** and look for **created an API token**. They last up to 30 days. To turn one off, see the *Administrator Guide*, guide 11.
+5. Look for API tokens nobody needs. In **Audit log**, choose **Sign-ins and access** and look for **created an API token**. They last up to 30 days. To turn one off, see the *Administrator Guide*, guide 12.
 
 **Check it worked.** The list matches what the system owner agreed to.
 
@@ -164,7 +176,7 @@ A signed script keeps working wherever it is, even if you block its author. You 
 
 **Before you start.** Get the exact public range from your network team, such as `203.0.113.0/28`. Don't use a range that belongs to a mobile or home internet provider, because other people share it.
 
-1. Open a working session (*Azure Deployment Guide*, section 12). Check that no script is **Checking**, because this restarts Brigalow and interrupts them.
+1. Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**, because this restarts Brigalow and interrupts any checks.
 2. Open `$W/app-command`. Add another `--allow <range>` and leave everything else as it is.
 3. Run it:
 
@@ -191,7 +203,7 @@ A signed script keeps working wherever it is, even if you block its author. You 
 
 Policies can't be edited, so you create new ones and switch to them.
 
-**Before you start.** Open a working session and sign in to Brigalow from it, with an account that has the **Administrator** role (*Azure Deployment Guide*, section 12). Check that no script is **Checking**, because this restarts Brigalow and interrupts them.
+**Before you start.** Open a working session and sign in to Brigalow from it, with an account that has the **Administrator** role (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**, because this restarts Brigalow and interrupts any checks.
 
 1. Choose new names. Adding the month helps, such as `scripts-auto-2027-02` and `scripts-review-2027-02`.
 2. Create both policies, even if only one is changing. Use the commands in section 9 of the *Azure Deployment Guide* with the new names and settings.
@@ -221,7 +233,7 @@ Requests that were already waiting keep the rule they started with.
 :::
 
 ::: warning
-**We haven't rehearsed this on Azure yet.** Do it on your test site first and correct these steps if you need to. The deployment tool works with one script key at a time, so nobody can get scripts signed between steps 4 and 9. Ask your certificate authority for a quick turnaround on the day.
+**We haven't rehearsed this on Azure yet.** Do it on your test site first and correct these steps if you need to. The deployment tool works with one script key at a time, so nobody can get anything signed between steps 4 and 9. Ask your certificate authority for a quick turnaround on the day.
 :::
 
 **Two months before**
@@ -232,7 +244,7 @@ Requests that were already waiting keep the rule they started with.
    (Get-AuthenticodeSignature .\Any-Signed-Script.ps1).SignerCertificate.NotAfter
    ```
 
-2. Find out whether your scripts and Office files have timestamps. If they don't, every one has to be signed again before that date. Make a list now.
+2. Find out whether your signed files have timestamps. If they don't, every one has to be signed again before that date. Make a list now.
 
 **In the maintenance window**
 
@@ -255,16 +267,16 @@ Requests that were already waiting keep the rule they started with.
 
 5. Choose new policy names and put them in `--policies` in `$W/app-command`. Run it.
 6. As a key custodian, register the new key and ask for a certificate request (*Azure Deployment Guide*, section 9). Use the same name in the subject, so App Control rules that go by name keep working.
-7. Send the request to your certificate authority. When the certificate comes back, have the Windows team add it to *Trusted Publishers* **before** you go on. **Leave the old one there**, because scripts signed with it still need it.
+7. Send the request to your certificate authority. When the certificate comes back, have the Windows team add it to *Trusted Publishers* **before** you go on. **Leave the old one there**, because files signed with it still need it.
 8. Load the certificate and activate the key. Then, as an administrator, create the two new policies on the new key.
 9. Upload a harmless script and check that it's signed with the new certificate. Tell people that signing is back.
 
 **Afterwards**
 
-10. If your old scripts have no timestamps, sign them again.
-11. Leave the old key **active** in Brigalow for as long as people need to download scripts it signed. It can't sign anything new, because it's no longer connected to the vault.
+10. If your old files have no timestamps, sign them again. Upload the originals, because Brigalow doesn't accept a script, program or installer that's already signed.
+11. Leave the old key **active** in Brigalow for as long as people need to download files it signed. It can't sign anything new, because it's no longer connected to the vault.
 
-**Check it worked.** A newly signed script and an old one both show `Valid` on a normal computer.
+**Check it worked.** A newly signed script and an old one both show `Valid` on a normal computer. If you sign programs, a new one and an old one both run where App Control is on.
 
 **If it goes wrong.** Copy `state-before.json` over `state.json`, put the old names back in `--policies`, and run the app command. Brigalow goes back to the old key, which is still in the vault. We haven't rehearsed that either.
 
@@ -305,13 +317,13 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
 
    We rehearsed this on Azure on 23 December 2026. The site couldn't sign from that moment and showed as unavailable, and the vault refused everything within a minute. Your SIEM still has the audit log.
 
-2. **To keep the site running, disable the key in Brigalow instead.** Do this if you trust the server and the problem is a person or a script. Sign in to a working session as a key custodian (*Azure Deployment Guide*, section 12), then:
+2. **To keep the site running, disable the key in Brigalow instead.** Do this if you trust the server and the problem is a person or a file. Sign in to a working session as a key custodian (*Azure Deployment Guide*, section 12), then:
 
    ```bash
    api "$B/v1/orgs/$ORG/keys/$KEY/disable" --data '{}'
    ```
 
-   Nothing more can be signed with it, and nobody can download scripts it signed. **This can't be undone.** If you've just joined the custodians group, run `az logout` and `az login` first, or Azure may not notice for 90 minutes.
+   Nothing more can be signed with it, and nobody can download files it signed. **This can't be undone.** If you've just joined the custodians group, run `az logout` and `az login` first, or Azure may not notice for 90 minutes.
 
 3. If you did step 1 and the key turns out to be fine, run the last command again with `approve` instead of `reject`. If Azure says the connection is `Updating`, wait a minute and try again. In our rehearsal, the site was back in half a minute. If the key isn't fine, reconnect once the server is safe, then do step 2 straight away.
 
@@ -340,14 +352,17 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
 
 **Decide about computers**
 
-6. If nothing bad was signed, leave the old certificate trusted. Existing scripts keep working.
-7. If something bad was signed, or you can't tell, remove the certificate from *Trusted Publishers* and add it to *Untrusted Certificates* on every computer. **Every script and macro signed with it stops running,** so tell people first. Ask your certificate authority to revoke it as well.
+6. If nothing bad was signed, leave the old certificate trusted. Files that are already signed keep working.
+7. If something bad was signed, or you can't tell, stop trusting the certificate. **Everything signed with it stops working,** so tell people first.
+   - **Scripts and macros:** remove the certificate from *Trusted Publishers* and add it to *Untrusted Certificates* on every computer.
+   - **Programs and installers:** take the rule that trusts the certificate out of your App Control policy. The policy keeps its own list, separate from the one above. Where App Control isn't on, Windows runs them whatever you do to the certificate, so find them and remove them.
+   - Ask your certificate authority to revoke it as well.
 
 **Get going again**
 
-8. Follow SOP 8 from step 3 to make a new key, then sign the scripts people need most.
+8. Follow SOP 8 from step 3 to make a new key, then sign the files people need most.
 
-**Check it worked.** Uploading a script no longer gets a signature. If you removed trust, an old signed script is refused on a test computer.
+**Check it worked.** Uploading a script no longer gets a signature. If you removed trust, an old signed script is refused on a test computer, and an old signed program is blocked where App Control is on.
 
 **Record.** An incident report with the times, who decided, both lists of signatures, and any that didn't match.
 
@@ -362,10 +377,10 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
 | Time | 5 minutes |
 :::
 
-1. Open **Scripts** and choose **In progress**. Look for any that have been **Checking** for more than 15 minutes. Then choose **Not signed** and look for several that **Couldn't finish**.
+1. Open **Scripts** and choose **In progress**. Look for any that have been **Checking** for more than 15 minutes. Programs and installers are checked one at a time, so a few big ones can hold up the rest. Then choose **Not signed** and look for several that **Couldn't finish**.
 2. Open **Approvals**. Open anything that's been waiting a while and check **Decide by**. If it closes in the next day, remind its reviewers.
 
-   ![Scripts waiting for a reviewer](images/approvals.png){.part}
+   ![Files waiting for a reviewer](images/approvals.png){.part}
 
 3. Open **Sentinel** (or **Splunk**, or **SIEM**). It should say **Up to date** or **Sent**.
 
@@ -377,12 +392,12 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
 
 | If you see | Do this |
 |---|---|
-| Many scripts couldn't finish | *Administrator Guide*, "When something goes wrong" |
+| Many files couldn't finish | *Administrator Guide*, "When something goes wrong" |
 | **Not getting through** on the SIEM page | SOP 11 |
 | A warning on **Email** or **Threat lists** | SOP 16 |
-| **Signed scripts now on a threat list** | SOP 17, straight away |
+| **Signed files now on a threat list** | SOP 17, straight away |
 | An access change nobody can explain | Block the person who made it (SOP 3) and tell your security team |
-| A blocked script that matched malware | Tell your security team, and check the author's computer |
+| A blocked file that matched malware | Tell your security team, and check the computer it was uploaded from |
 
 **Record.** Only if you found something.
 
@@ -439,7 +454,7 @@ Brigalow_CL
 
 The sandbox has no network, so it can't update itself. Its malware list is built into its image, and the only way to refresh it is to build a new one. There's no automatic refresh yet.
 
-1. Open a working session (*Azure Deployment Guide*, section 12). Check that no script is **Checking**, because step 3 interrupts them.
+1. Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**, because step 3 interrupts it.
 2. Build a new sandbox image. Azure builds it from scratch, so it fetches today's list:
 
    ```bash
@@ -518,8 +533,8 @@ The sandbox has no network, so it can't update itself. Its malware list is built
 1. Note the time. You'd restore the database to this moment if you had to go back.
 2. Download the audit log as evidence (SOP 13).
 3. Get the new version: `git fetch --tags`, then check out the version you tested.
-4. Open a working session (*Azure Deployment Guide*, section 12). Check that no script is **Checking**.
-5. Build both images. The rules that read scripts are in the second one:
+4. Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**.
+5. Build both images. The malware scanner and the rules that read scripts are in the second one:
 
    ```bash
    az acr build --subscription "$S" -r "$R" -t brigalow:1 --platform linux/amd64 --target production .
@@ -533,9 +548,11 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    source "$W/app-command"
    ```
 
-**Check it worked.** `/healthz` says `ok`, a harmless script gets signed, a risky one waits for review, and the SIEM page says **Up to date**.
+   **Always run `app-command`, and don't type the command yourself.** Every run starts from nothing, so leaving out `--macros` or `--programs` turns that feature off. The same goes for `--sentinel` and the others.
 
-**If it goes wrong.** If the new version doesn't start, Azure keeps the old one running, but an older version won't run on a database that's been updated once it restarts. Look at the messages in Log Analytics and fix the setting. 
+**Check it worked.** `/healthz` says `ok`, a harmless script gets signed, a risky one waits for review, and the SIEM page says **Up to date**. If you've turned on Office macros or programs, the **Scripts** page still accepts them.
+
+**If it goes wrong.** If the new version doesn't start, Azure keeps the old one running, but an older version won't run on a database that's been updated once it restarts. Look at the messages in Log Analytics and fix the setting.
 
 **There's no quick way back after the database has been updated.** You'd rebuild the old version, restore the database to the time from step 1, and point Brigalow at the restored copy by hand. We haven't rehearsed that, so try each upgrade on the test site first.
 
@@ -606,7 +623,7 @@ We did this on Azure on 23 December 2026. The copy was ready in 8 minutes with e
 | Time | 15 to 60 minutes |
 :::
 
-Nothing is lost while either is down. Emails that still matter are sent when it's back. Scripts are compared with the last copy of the list, and each script's page says so.
+Brigalow keeps trying while either is down. When email is back, it sends the ones that still matter, but it gives up on each one after about a day and a half. Files are compared with the last copy of the list, and each file's page says so.
 
 1. Open the page and read **What's wrong** and since when.
 
@@ -627,7 +644,7 @@ Nothing is lost while either is down. Emails that still matter are sent when it'
 
 3. For email, choose **Send me a test email**. For a threat list, wait five minutes and refresh the page.
 
-**Check it worked.** The page says **Working** or **Up to date**.
+**Check it worked.** The page says **Working** or **Up to date**. If email was down for more than a day, look at **Approvals**, **Users** and **Threat lists** for anything people weren't told about.
 
 **Record.** How long it was down, and why.
 
@@ -636,44 +653,45 @@ Nothing is lost while either is down. Emails that still matter are sent when it'
 ::: card
 | Procedure | |
 |---|---|
-| Purpose | Act on a script that mentions something attackers use |
+| Purpose | Act on a file that's on a threat list, or that mentions something attackers use |
 | Who | Security team, with an administrator |
-| When | Straight away for a signed script. The same day for a blocked one |
+| When | Straight away for a signed file. The same day for a blocked one |
 | Time | Depends on what you find |
 :::
 
-**If the script is already signed**
+**If the file is already signed**
 
 Brigalow has stopped anyone downloading it, but copies on computers still run.
 
-1. Open **Threat lists** and choose the script. Its page says which list, what it matched and when.
+1. Open **Threat lists** and choose the file. Its page says which list, what it matched and when.
 
    ![A signed script that's now on a threat list](images/listed.png){.part}
 
 2. Treat it as real until you know otherwise. Follow SOP 4 to find and stop the copies.
-3. Talk to the author. Did they write that part? Where did it come from?
-4. Look at the other scripts they uploaded. In **Audit log**, search for their name.
+3. Talk to whoever uploaded it. Did they write that part? Where did it come from? For a program or installer, the page shows what they said when they uploaded it.
+4. Look at the other files they uploaded. In **Audit log**, search for their name.
 
-**If the script was blocked**
+**If the file was blocked**
 
-1. Open the script and read **What the checks found**. Choose the line number.
+1. Open its page and read **What the checks found**. It names the list and what matched.
 
    ![What matched, and on which list](images/indicators-found.png){.part}
 
-2. Ask the author why the address is there. If they don't know, treat their computer as suspect.
+2. Ask whoever uploaded it why the address is there. If they don't know, treat their computer as suspect.
+3. If it's a program someone else made, make sure nobody runs it, and ask the maker about it.
 
 **If the list is wrong**
 
 Do this only when your security team agrees that the address is safe.
 
-1. Open a working session (*Azure Deployment Guide*, section 12). Check that no script is **Checking**.
+1. Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**.
 2. In `$W/threat-feeds.json`, add the domain or address to that feed's `ignore` list, such as `"ignore": ["github.com"]`. This covers every name under it too.
 3. Run `source "$W/app-command"`, then store the private folder again.
 4. Tell the feed's owner, so they can correct it.
 
-**Check it worked.** The signed script can be downloaded again, or the blocked one passes when it's uploaded again.
+**Check it worked.** The signed file can be downloaded again, or the blocked one isn't blocked when it's uploaded again.
 
-**Record.** The script, the list and what it matched, what you decided and who agreed. Review the `ignore` list every three months with SOP 5.
+**Record.** The file, the list and what it matched, what you decided and who agreed. Review the `ignore` list every three months with SOP 5.
 
 # Replace the passwords
 
@@ -688,7 +706,7 @@ Do this only when your security team agrees that the address is safe.
 
 Nobody has to choose, type or see these passwords. The tool makes new ones and puts them straight into Key Vault. The signing key isn't a password, so use SOP 8 for that.
 
-**Before you start.** Tell people when it will happen. Open a working session (*Azure Deployment Guide*, section 12). Check that no script is **Checking**, because this restarts Brigalow and interrupts them.
+**Before you start.** Tell people when it will happen. Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**, because this restarts Brigalow and interrupts any checks.
 
 1. Replace the database owner's password. This also puts the template's other settings back, so repeat any changes you made in section 11 of the *Azure Deployment Guide*:
 
@@ -747,14 +765,14 @@ AZKVAuditLogs
 
 **Turn it on**
 
-1. Open a working session (*Azure Deployment Guide*, section 12). Check that no script is **Checking**, because this restarts Brigalow and interrupts them.
+1. Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**, because this restarts Brigalow and interrupts any checks.
 2. Build a new sandbox image. An old one doesn't know about Office files, so none of them would finish:
 
    ```bash
    az acr build --subscription "$S" -r "$R" -t brigalow-sandbox:1 --platform linux/amd64 deploy/sandbox
    ```
 
-3. In `$W/app-command`, add `--macros` to the end of the command. Then run it:
+3. In `$W/app-command`, add `--macros` to the end of the command and leave everything else as it is. Then run it:
 
    ```bash
    source "$W/app-command"
@@ -774,7 +792,7 @@ AZKVAuditLogs
    End Sub
    ```
 
-6. Upload it to Brigalow, have a second person approve it, and download the signed copy.
+6. Upload it to Brigalow, have a second person approve it, and download the signed copy. Right-click the copy, choose **Properties**, tick **Unblock** and choose **OK**. Otherwise Office opens it in Protected View first.
 7. Do each of these, in order:
 
    | Do this | You should see |
@@ -796,9 +814,98 @@ AZKVAuditLogs
 
 8. Repeat steps 1 to 4 on the production site.
 9. Have the Windows team set the Office policies for a few people first. Move on when nothing they need has stopped working.
+10. Tell people to unblock each signed copy before they share it, the way you did in step 6.
 
-**Check it worked.** The **Scripts** page offers **Upload scripts or Office files**, and a signed macro runs on a pilot computer that refuses unsigned ones.
+**Check it worked.** The **Scripts** page accepts Office files with macros, and a signed macro runs on a pilot computer that refuses unsigned ones.
+
+**Keep `--macros` in `app-command` from now on.** A later run without it turns this off.
 
 **If it goes wrong.** Take `--macros` out of `$W/app-command` and run it again. Nobody can upload new Office files. Ones already waiting can still be approved, so reject those in **Approvals**. People can still download the ones already signed. If Office is stopping work people need, undo the policy for them while you find out why.
 
 **Record.** The change number, the version of Office you tested, the result of each test, and who can upload and review macros.
+
+# Turn on programs and installers
+
+::: card
+| Procedure | |
+|---|---|
+| Purpose | Let people get programs (`.exe`), libraries (`.dll`) and installers (`.msi`) signed |
+| Who | Azure operator, administrator, a reviewer and the Windows team |
+| When | Your security team agrees. Test site first, then production |
+| Time | 1 hour, and a short interruption. Rolling out App Control takes longer |
+:::
+
+::: warning
+**Signing programs doesn't stop unsigned ones.** Only App Control does that. We've tested it on Windows Server 2025 and not on Windows 11, so don't skip steps 5 to 8.
+:::
+
+**Before you start**
+
+- Set up a test Windows computer with the test site's certificates and App Control enforced (*Administrator Guide*, guide 9). The policy has to trust your signing certificate.
+- Choose reviewers who can check where software came from. They need a spare computer that isn't connected to anything important. Read guide 10 in the *User Guide* with them.
+- Find a small program and a small installer that your own team made and nobody has signed.
+- Check that the database has room. Our template gives it 32 GB, uploads are never deleted, and each program can take up 50 MB.
+
+**If you haven't upgraded since programs were added on 24 December 2026,** do that first with SOP 14. Older versions won't start with this option, and the database needs a change. The upgrade rebuilds the sandbox image too, so you can skip step 2.
+
+**Turn it on**
+
+1. Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**, because this restarts Brigalow and interrupts any checks.
+2. Build a new sandbox image. An old one doesn't know about programs, so none of them would finish:
+
+   ```bash
+   az acr build --subscription "$S" -r "$R" -t brigalow-sandbox:1 --platform linux/amd64 deploy/sandbox
+   ```
+
+3. In `$W/app-command`, add `--programs` to the end of the command and leave everything else as it is, including `--macros` if it's there. Then run it:
+
+   ```bash
+   source "$W/app-command"
+   ```
+
+4. Open **Users**. For each submitter who shouldn't upload programs, untick **Programs and installers** and choose **Save access**. Anyone who could already upload every type can upload these too, so do this straight away.
+
+   ![Choosing what someone can upload](images/user-types.png){.part}
+
+**Test it**
+
+5. Upload your program and your installer. Fill in **Where did it come from?** first, because Brigalow won't accept them without it.
+
+   ![The upload form, with the question about where the file came from](images/program-upload.png){.part}
+
+6. Have a reviewer open each one, check what it says, choose **download it to test**, try it on the spare computer, and approve it.
+7. Download both signed copies. Right-click each one, choose **Properties**, tick **Unblock** and choose **OK**.
+8. On the test computer, do each of these:
+
+   | Do this | You should see |
+   |---|---|
+   | Run your original program | Windows blocks it |
+   | Run the signed copy | It runs, without asking |
+   | Right-click the signed copy, choose **Properties**, then **Digital Signatures** | Your organisation's name |
+   | Run your original installer as an administrator | Windows refuses, and says the system administrator has set policies to prevent it |
+   | Run the signed installer as an administrator | Windows shows your organisation's name and the file's name, then installs it |
+
+   ![Windows refuses an unsigned installer](../proof/windows-lab/installer-refused.png){.part}
+
+   If the signed installer works but the program it installed is blocked, that program wasn't signed. Get it signed, build the installer again with the signed copy, then get the new installer signed.
+
+**If any result is different,** stop and check the App Control policy and the certificates. If they're right, turn programs off as described below, and report it to the Brigalow project without including anything sensitive.
+
+**Move to production**
+
+9. Repeat steps 1 to 4 on the production site.
+10. Have the Windows team turn on App Control for a few people first, in audit mode and then enforced. Move on when nothing they need has stopped working.
+
+**Each time someone shares a signed program or installer**
+
+11. Use the signed copy from its page in Brigalow, not the original. Check your organisation's name under **Digital Signatures**.
+12. Unblock it, as in step 7. Otherwise Windows asks everyone before it runs.
+13. Put it in a shared folder that only a few people can change, on a server Windows treats as part of your network (*Administrator Guide*, guide 9).
+
+**Check it worked.** The **Scripts** page asks **Where did it come from?**, and a pilot computer runs a signed program and blocks an unsigned one.
+
+**Keep `--programs` in `app-command` from now on.** A later run without it turns this off.
+
+**If it goes wrong.** Take `--programs` out of `$W/app-command` and run it again. Nobody can upload new programs. Ones already waiting can still be approved, so reject those in **Approvals**. People can still download the ones already signed. If App Control is stopping work people need, put it back in audit mode for them while you find out why.
+
+**Record.** The change number, the version of Windows you tested, the result of each test, and who can upload and review programs.

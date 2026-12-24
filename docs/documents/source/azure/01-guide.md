@@ -1,6 +1,6 @@
 # What you're installing
 
-Brigalow checks PowerShell scripts and signs the ones that pass. It can do the same for macros in Office files, if you turn that on. On Azure it runs in your own subscription, in an Australian region, and uses Microsoft Entra ID for sign-in.
+Brigalow checks PowerShell scripts and signs the ones that pass. If you turn them on, it also takes Office files with macros, and Windows programs and installers. A person has to approve every one of those. On Azure it runs in your own subscription, in an Australian region, and uses Microsoft Entra ID for sign-in.
 
 ![What the templates create in Azure](diagrams/azure.png)
 
@@ -10,7 +10,7 @@ Brigalow checks PowerShell scripts and signs the ones that pass. It can do the s
 | **Container Instances** | Scans each upload, and runs scripts, in a throwaway sandbox | 2 CPU, 4 GB, for a few minutes per upload |
 | **Key Vault Premium** | Holds the signing keys in an HSM, and every password | RSA 3072-bit keys that can't be exported |
 | **Private endpoint** | The only way in to Key Vault | One |
-| **Azure Database for PostgreSQL** | Keeps scripts, decisions and the audit log | Version 16, Burstable B1ms, 32 GB |
+| **Azure Database for PostgreSQL** | Keeps uploaded files, decisions and the audit log | Version 16, Burstable B1ms, 32 GB |
 | **Container Registry** | Holds the Brigalow and sandbox images | Basic |
 | **Log Analytics** | App logs, every use of the vault, and the audit table for Microsoft Sentinel | 30 days, up to 1 GB a day |
 | **Data collection endpoint and rule** | The way in to the audit table, if you use Sentinel | One of each |
@@ -23,7 +23,7 @@ Brigalow checks PowerShell scripts and signs the ones that pass. It can do the s
 - A signing key that has never existed outside the HSM
 - Harmless scripts signed automatically, and risky ones sent to a reviewer
 - An audit log, with a copy in Log Analytics if you want one
-- Emails to reviewers and administrators, and checks against threat lists, if you want them
+- Emails to reviewers and administrators, checks against threat lists, Office macros, and programs and installers, if you want them
 
 ## How long it takes
 
@@ -38,7 +38,7 @@ Allow about an hour, plus however long your certificate authority takes to issue
 Install a test site first, and keep it. You'll use it to try upgrades and rehearse procedures.
 
 ::: danger
-Never let production computers trust the test certificate. Anyone who can get a script signed on the test site could then run it in production.
+Never let production computers trust the test certificate. Anyone who can get a file signed on the test site could then run it in production.
 :::
 
 ## Decisions to make before you start
@@ -49,21 +49,22 @@ Never let production computers trust the test certificate. Anyone who can get a 
 | Who can reach the site | List your office and VPN ranges. Nobody else can connect | Network team |
 | Network range | The template uses `10.60.0.0/16`. If that clashes with yours, change it in `main.bicep` before the first install | Network team |
 | Certificate authority | Your organisation's own. A throwaway one is fine for a test site | Security team |
-| Name on the certificate | What people will recognise, such as *Example Department Script Signing* | Security team |
-| Timestamps | On. They keep scripts valid after the certificate expires. The service sees fingerprints only, but may be overseas | Security team |
+| Name on the certificate | What people will recognise, such as *Example Department Script Signing*. Windows also shows it when someone installs a signed program, so choose one that suits both | Security team |
+| Timestamps | On. They keep signatures valid after the certificate expires. The service sees fingerprints only, but may be overseas | Security team |
 | How many approvals | 1 to start | System owner |
 | How long to keep uploads | Ask your records team. Brigalow doesn't delete them yet | Records team |
 | Which SIEM | Microsoft Sentinel is the simplest on Azure | Security team |
 | Email | A shared mailbox for Brigalow to send from | Exchange administrator |
 | Threat lists | Any TAXII 2.1 feed you can join | Security team |
 | Office macros | Off to start with. Turn them on at your test site and do the test in SOP 19 before you turn them on in production | Security team |
+| Programs and installers | Off to start with. First decide who'll review them, and how they'll check where a file came from. Plan for App Control too, because Windows doesn't check a program's signature without it. SOP 20 has the steps | Security team |
 
 ## Which signing service
 
 | | Key Vault HSM key (default) | Azure Artifact Signing (optional) |
 |---|---|---|
 | Where it signs | Australia | Overseas. Japan East is the closest region |
-| What leaves Australia | Nothing, unless you add timestamps | Fingerprints, never scripts |
+| What leaves Australia | Nothing, unless you add timestamps | Fingerprints, never files |
 | Certificate | From your own authority. You renew it | From Microsoft, replaced about once a day |
 | Works with `AllSigned` | Yes | Not practically |
 | Works with App Control | Yes | Yes |
@@ -151,7 +152,7 @@ You need:
 
 ![Deployment, start to finish](diagrams/deploy-stages.png)
 
-**Copy the commands from `docs/guides/azure-setup.md` in the repository, not from this document.** Long commands here can be split across lines. The file covers sections 5, 6, 8, 9 and 12. Sections 10.4 to 10.6 are in `email.md` and `threat-lists.md` beside it. The commands in section 11 are only here.
+**Copy the commands from `docs/guides/azure-setup.md` in the repository, not from this document.** Long commands here can be split across lines. The file covers sections 5, 6, 8, 9, 12 and 13. Sections 10.4 to 10.6 are in `email.md` and `threat-lists.md` beside it. The commands in section 11 are only here.
 
 Replace anything in angle brackets, such as `<subscription ID>`, along with the example names, *Example Department*, and the example network, `203.0.113.10/32`.
 
@@ -248,13 +249,14 @@ These need Entra ID P1. Temporary access and access reviews need P2 or Entra ID 
 | `--sentinel` | Sends the audit log to Log Analytics |
 | `--email-from <mailbox>` | Sends email from that mailbox. Add `--time-zone` if you aren't on Sydney time |
 | `--email-tenant <ID>`, `--email-app <ID>` | Needed only if the mailbox is in another tenant |
-| `--threat-feeds <file>` | Compares scripts with threat lists |
-| `--macros` | Accepts Word, Excel and PowerPoint files with macros |
+| `--threat-feeds <file>` | Compares uploads with threat lists |
+| `--macros` | Accepts Word, Excel and PowerPoint files with macros (section 10.7) |
+| `--programs` | Accepts programs and installers: `.exe`, `.dll` and `.msi` files (section 10.8) |
 | `--support-name`, `--support-email`, `--support-phone`, `--support-url` | Shows people where to get help, on every page |
 | `--artifact-signing <file>` | Adds Azure Artifact Signing |
 
 ::: danger
-Every run of the `app` stage starts from nothing. An option you leave out is turned off. Keep the full command in the `app-command` file, change it there, and always run it from there.
+Every run of the `app` stage starts from nothing. An option you leave out is turned off. Leave out `--macros` or `--programs`, for example, and people can't upload those files any more. Keep the full command in the `app-command` file, change it there, and always run it from there.
 :::
 
 # Give the key a certificate
@@ -357,14 +359,29 @@ It can take a few minutes the first time.
 
 People can then upload Word, Excel and PowerPoint files, and a reviewer reads every macro before it's signed.
 
-1. If you installed Brigalow before 24 December 2026, upgrade it first (section 13). Older versions don't know about Office files and won't start with this option.
-2. Add `--macros` to `$W/app-command` and run it.
-3. On the **Users** page, check who can upload Office files.
+1. If you installed or last upgraded Brigalow before 24 December 2026, upgrade it first (section 13). That builds a new sandbox image, which has to come before this option. An old one can't scan Office files, so they'd all end as **Couldn't finish**. An old version of Brigalow won't start with this option at all.
+2. Add `--macros` to `$W/app-command` and run it. Leave it there. If a later run doesn't have it, Office files are turned off again.
+3. On the **Users** page, check who can upload Office files. Anyone who could already upload every type of file can upload these too.
 
 ![The Scripts page when Office files are turned on](images/macro-scripts.png)
 
 ::: warning
 We've tested signed files in Office 2024 only. Do the test in SOP 19 with your own version before anyone relies on it.
+:::
+
+## Accept programs and installers
+
+People can then upload `.exe`, `.dll` and `.msi` files of up to 50 MB each. They have to say where each one came from, and a reviewer decides on every one.
+
+1. If you installed or last upgraded Brigalow on or before 24 December 2026, upgrade it first (section 13). That builds a new sandbox image and makes a database change, number 19. Both have to come before this option, for the same reasons as in section 10.7.
+2. Add `--programs` to `$W/app-command` and run it. If you use `--macros`, keep that too. Leaving either one out of a later run turns that feature off.
+3. On the **Users** page, check who can upload programs and installers. Anyone who could already upload every type of file can upload these too.
+4. Do the test in SOP 20 before anyone relies on it.
+
+![The Scripts page when Office files and programs are both turned on](images/program-upload.png)
+
+::: warning
+**Signing programs doesn't stop unsigned ones.** Windows doesn't check a program's signature by itself. In our test, unsigned and altered programs still ran until App Control was on. We tested on Windows Server 2025, not Windows 11.
 :::
 
 # Get ready for production
@@ -412,12 +429,13 @@ Running `deploy --stage azure` again puts the template's own settings back, incl
 | Hub network and firewall | Everything goes through your usual controls | Peer the networks, and route outbound traffic through the firewall |
 | Zone-redundant database | It survives the loss of one data centre | A General Purpose database, in a region with availability zones |
 | Your security team's workspace | They already watch it | Deploy `sentinel.bicep` to that workspace |
+| More database storage | Brigalow keeps every upload, and a program can be 50 MB. The template gives the database 32 GB | Raise `storageSizeGB` in `main.bicep`. Azure can't make it smaller again |
 
 ## What to know about availability
 
 Brigalow runs as **one copy**. It doesn't support two.
 
-| If this happens | People will notice | Signed scripts already on computers |
+| If this happens | People will notice | Signed files already on computers |
 |---|---|---|
 | You upgrade or change a setting | Anyone partway through signing in has to start again | Keep working |
 | The container stops | The site is down until Azure restarts it | Keep working |
@@ -425,7 +443,7 @@ Brigalow runs as **one copy**. It doesn't support two.
 | The vault can't be reached | No new signatures, and the site may show as unavailable | Keep working |
 | Entra ID is down | Nobody new can sign in | Keep working |
 
-Computers never contact Brigalow to run a signed script, so an outage stops new signatures and nothing else.
+Computers never contact Brigalow to check a signature, so an outage stops new signatures and nothing else.
 
 ## Sign-off before real use
 
@@ -439,6 +457,7 @@ Computers never contact Brigalow to run a signed script, so an outage stops new 
 | Backups set, and a restore practised (SOP 15) | | |
 | Audit log reaching the SIEM (section 10.3), with alerts (*Administrator Guide*, guide 6) | | |
 | Emergency key procedure read by everyone who'd do it (SOP 9) | | |
+| If you'll sign programs, App Control on and tested on your own computers | | |
 | Private folder kept where only Azure operators can change it, and other copies deleted | | |
 | How long to keep uploads agreed with the records team | | |
 
@@ -462,7 +481,8 @@ Always upgrade the test site first.
 
 1. Open `/healthz`. It should say `"status":"ok"`.
 2. Upload a harmless script and check it's signed.
-3. Check the SIEM page says **Up to date**.
+3. If you use Sentinel, check that its page says **Up to date**.
+4. If you've turned on Office files or programs, check that the upload form on the **Scripts** page still offers them.
 
 ## If an upgrade goes wrong
 
@@ -480,10 +500,10 @@ Don't run an older version against a database that's been migrated. It will refu
 # Remove Brigalow
 
 ::: danger
-This deletes the scripts, decisions and audit log. Download the audit log as evidence first, and check with your records team.
+This deletes the uploaded files, decisions and audit log. Download the audit log as evidence first, and check with your records team.
 :::
 
-1. Remove the certificate from *Trusted Publishers* on your computers if you're stopping for good. Signed scripts will stop running under `AllSigned`.
+1. If you're stopping for good, remove the certificate from *Trusted Publishers* on your computers, and from your App Control policy if you have one. Scripts will stop running under `AllSigned`, and App Control will block the programs you signed.
 2. Delete both resource groups:
 
    ```bash
@@ -509,5 +529,5 @@ More problems that come up during an install:
 | `--work must be private (0700)` | Run `chmod 700 "$W"` |
 | Loading the certificate returns 422 | The certificate isn't for this key, isn't for code signing, or doesn't lead to `root.pem`. Load the signing certificate first in the list |
 | Every script says **Couldn't finish** | Look in the sandbox resource group. The usual causes are a quota for Container Instances or a policy that blocks them |
-| Every Office file says **Couldn't finish**, but scripts are fine | Build the sandbox image again (section 5.3), then run the app command |
 | Every script waits for review | The checks are being careful. Try one that only prints text |
+| Every Office file, program and installer waits for review | Nothing. A person always decides on those |

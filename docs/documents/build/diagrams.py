@@ -27,18 +27,18 @@ def sign_make():
     d = Diagram("sign-make", "How a signature is made", 760, 268)
     top, w, h = 40, 132, 82
     for i, (k, head, body, style) in enumerate((
-            ("s", "1. Script", "The exact file that passed the checks", "plain"),
+            ("s", "1. File", "The exact one that was checked", "plain"),
             ("f", "2. Fingerprint", "Brigalow works out its SHA-256 number", "plain"),
             ("k", "3. Sign", "The HSM signs the fingerprint", "dark"),
             ("t", "4. Timestamp", "If it's turned on, another service signs the time", "plain"),
-            ("o", "5. Signed copy", "The signature is added at the end", "good"))):
+            ("o", "5. Signed copy", "The signature is added to a copy", "good"))):
         d.box(k, 8 + i * 153, top, w, h, head, body, style)
     for a, b in ("sf", "fk", "kt", "to"):
         d.arrow(f"{a} r", f"{b} l")
     d.box("hsm", 262, 168, 236, 88, "Azure Key Vault HSM", "Holds the private key. It can use the key, but nobody can copy it out, including administrators.", "cyan")
     d.arrow("hsm t", "k b", colour=CYAN)
-    d.label(8, 188, "The script never goes to the HSM or the timestamp service. They only see fingerprints.", 11.5, room=226)
-    d.box("orig", 530, 178, 222, 68, "Your original", "stays as it was. You run the signed copy.", "soft", dash=True)
+    d.label(8, 188, "The file never goes to the HSM or the timestamp service. They only see fingerprints.", 11.5, room=226)
+    d.box("orig", 530, 178, 222, 68, "Your original", "stays as it was. Use the signed copy.", "soft", dash=True)
     return d
 
 
@@ -137,12 +137,12 @@ def journey():
 
 def context():
     d = Diagram("context", "Brigalow and what it connects to", 760, 470)
-    d.box("b", 270, 160, 220, 130, "Brigalow", "Checks scripts, applies your rules, gets them signed and records everything", "dark", 14)
+    d.box("b", 270, 160, 220, 130, "Brigalow", "Checks files, applies your rules, gets them signed and records everything", "dark", 14)
     for k, y, head, body, at, bend, style in (
-            ("dev", 10, "Script authors", "Upload scripts and download signed copies", 0.15, 245, "orange"),
-            ("rev", 118, "Reviewers", "Approve or reject risky scripts", 0.4, 218, "orange"),
+            ("dev", 10, "Authors", "Upload files and download signed copies", 0.15, 245, "orange"),
+            ("rev", 118, "Reviewers", "Decide on risky scripts, and all macros and programs", 0.4, 218, "orange"),
             ("adm", 226, "Administrators and auditors", "Manage people, read the audit log", 0.62, 218, "orange"),
-            ("ci", 372, "Build pipelines", "Submit scripts or fingerprints through the API", 0.88, 245, "plain")):
+            ("ci", 372, "Build pipelines", "Submit files or fingerprints through the API", 0.88, 245, "plain")):
         d.box(k, 10, y, 180, 74, head, body, style)
         ax, ay = d._side(k, "r")[:2]
         bx, by = d._side("b", f"l:{at}")[:2]
@@ -158,8 +158,8 @@ def context():
         ax, ay = d._side("b", f"r:{at}")[:2]
         bx, by = d._side(k, "l")[:2]
         d.arrow(f"b r:{at}", f"{k} l", via=[(bend, ay), (bend, by)])
-    d.box("win", 270, 372, 220, 74, "Windows computers", "Run the signed copy. They never contact Brigalow.", "soft", dash=True)
-    d.arrow("b b", "win t", "signed scripts", dash=True, room=200)
+    d.box("win", 270, 372, 220, 74, "Windows computers", "Use the signed copy. They never contact Brigalow.", "soft", dash=True)
+    d.arrow("b b", "win t", "signed files", dash=True, room=200)
     return d
 
 
@@ -367,7 +367,7 @@ def data_model():
     t("proj", 296, 100, "projects", "A name for a set of keys and policies")
     t("key", 40, 100, "signing_keys", "Purpose, state, certificate chain. Never a private key")
     t("pol", 40, 212, "policies", "Can't be edited. Key, who may ask, who must approve")
-    t("intake", 296, 212, "script_intakes", "The upload, its fingerprint, scan report and verdict", "orange")
+    t("intake", 296, 212, "script_intakes", "The upload, scan report and verdict. script_readings has what was read in a program", "orange")
     t("req", 296, 324, "sign_requests", "The state of each signature and the result", "orange")
     t("dec", 40, 324, "approval_decisions", "Who, when, yes or no, and why. Add only")
     t("aud", 552, 212, "audit_entries", "Everything that happened, chained. Add only", "cyan")
@@ -388,17 +388,17 @@ def data_model():
 
 
 def states():
-    d = Diagram("states", "Every state a script can be in", 760, 336)
+    d = Diagram("states", "Every state a file can be in", 760, 336)
     def s(k, x, y, head, body, style="plain", w=128, h=58):
         d.box(k, x, y, w, h, head, body, style)
     s("up", 8, 132, "Uploaded", "", "dark", 92)
     s("chk", 140, 132, "Checking", "Scan, rules, sandbox", "cyan")
-    s("rev", 322, 132, "Needs review", "A person decides", "warn")
+    s("rev", 322, 132, "Needs review", "Macros and programs always do", "warn")
     s("sig", 504, 132, "Signing", "HSM, timestamp", "cyan", 110)
     s("ok", 652, 132, "Signed", "Ready", "good", 100)
     s("blk", 140, 12, "Blocked", "Can't be overridden", "bad")
     s("rej", 322, 12, "Rejected", "With a reason", "bad")
-    s("fail", 322, 264, "Couldn't finish", "A fault, not the script", "bad", 292)
+    s("fail", 322, 264, "Couldn't finish", "A fault, not the file", "bad", 292)
     s("exp", 504, 12, "Not reviewed", "Nobody decided in time", "bad", 150)
     d.arrow("up r", "chk l")
     d.arrow("chk r", "rev l", "medium", at=(295, 151), colour=AMBER)
@@ -407,7 +407,7 @@ def states():
     d.arrow("chk t", "blk b", "high", colour=RED)
     d.arrow("rev t", "rej b", "no", colour=RED)
     d.arrow("rev t:0.85", "exp b", "too late", via=[(430.8, 100), (579, 100)], colour=RED, at=(500, 100))
-    d.arrow("chk b:0.7", "sig b", "clean or low", via=[(229.6, 222), (559, 222)], colour=GREEN, at=(395, 222), room=90)
+    d.arrow("chk b:0.7", "sig b", "harmless script", via=[(229.6, 222), (559, 222)], colour=GREEN, at=(395, 222), room=110)
     d.arrow("chk b:0.3", "fail l", via=[(178.4, 293)], colour=RED)
     d.arrow("sig r:0.9", "fail r", via=[(633, 184), (633, 293)], colour=RED)
     return d
@@ -502,7 +502,7 @@ def boundaries():
     d.box("cli", 22, 324, 172, 56, "brig", "Sends a fingerprint", "orange")
     d.box("app", 282, 120, 196, 96, "Server", "Checks every request again. Trusts nothing sent to it", "dark")
     d.box("op", 282, 312, 196, 68, "Operator tools", "Separate login. Never used by the website", "plain")
-    for k, y, head, body, style in (("sb", 40, "Sandbox", "Assumed hostile", "bad"), ("kv", 126, "HSM", "Holds the keys", "cyan"), ("db", 212, "Database", "Limited login", "cyan"), ("ex", 298, "Timestamps, SIEM, gates", "Answers are checked", "warn")):
+    for k, y, head, body, style in (("sb", 40, "Sandbox", "Assumed hostile", "bad"), ("kv", 126, "HSM", "Holds the keys", "cyan"), ("db", 212, "Database", "Limited login", "cyan"), ("ex", 298, "Timestamps, SIEM, email, threat feeds, gates", "Answers are checked", "warn")):
         d.box(k, 566, y, 172, 66, head, body, style)
     d.arrow("br r", "app l:0.25", "B2", via=[(238, 72), (238, 144)], at=(238, 108))
     d.arrow("ci r", "app l:0.75", "B1", via=[(238, 280), (238, 192)], at=(238, 236))
@@ -550,14 +550,14 @@ def key_life():
         if i:
             d.arrow(f"s{i - 1} r", f"s{i} l")
     d.label(8, 26, "A new certificate means a new key. Brigalow never puts a second certificate on a key that is in use.", 11.5, True, INK, room=744)
-    d.label(8, 176, "Disabling a key stops new signatures, and stops people downloading scripts it signed. Copies already on computers keep working until you remove trust.", 11.5, room=744)
+    d.label(8, 176, "Disabling a key stops new signatures, and stops people downloading files it signed. Copies already on computers keep working until you remove trust.", 11.5, room=744)
     return d
 
 
 def guide(name, title, people, steps, links, row=84):
     def make():
         d = lanes(name, title, people, steps, links, row=row)
-        if name in ("guide-review", "guide-macros"):
+        if name in ("guide-review", "guide-macros", "guide-programs"):
             x, y, w, h, _ = d.boxes["ad"]
             sx, sy, sw, sh, _ = d.boxes["sg"]
             d.arrow("sg r", "ad b", via=[(x + w / 2, sy + sh / 2)], colour=GREEN)
@@ -574,6 +574,8 @@ GUIDES = [
     guide("guide-review", "Reviewing a script", (A, R, B), (("o", "r", 0, "Open Approvals", "", "plain"), ("f", "r", 1, "Read the findings", "", "plain"), ("s", "r", 2, "Read all the source", "", "plain"), ("y", "r", 3, "Approve or reject", "", "warn"), ("rs", "a", 3, "Rejected", "Reads your reason", "bad"), ("sg", "b", 3, "Approved", "Signs it", "dark"), ("ad", "a", 4, "Downloads it", "", "good")),
           [("o", "f"), ("f", "s"), ("s", "y"), ("y", "sg", "", GREEN), ("y", "rs", "", RED)]),
     guide("guide-macros", "Getting Office macros signed", (A, R, B), (("p", "a", 0, "Save as .docm, .xlsm or .pptm", "", "plain"), ("u", "a", 1, "Upload it", "Scripts page", "plain"), ("c", "b", 1, "Scans it, finds the risks", "Never runs it", "dark"), ("no", "a", 2, "Blocked", "Told how to fix it", "bad"), ("s", "r", 2, "Reads every macro", "Always a person", "warn"), ("rs", "a", 3, "Rejected", "Told the reason", "bad"), ("sg", "b", 3, "Approved", "Signs what was read", "dark"), ("ad", "a", 4, "Downloads the signed copy", "", "good")),
+          [("p", "u"), ("u", "c"), ("c", "no", "", RED), ("c", "s"), ("s", "sg", "", GREEN), ("s", "rs", "", RED)]),
+    guide("guide-programs", "Getting a program or installer signed", (A, R, B), (("p", "a", 0, "Find out where it came from", "", "plain"), ("u", "a", 1, "Upload it, and say so", "Scripts page", "plain"), ("c", "b", 1, "Scans it, lists what it does", "Never runs it", "dark"), ("no", "a", 2, "Blocked", "Told why", "bad"), ("s", "r", 2, "Checks the maker, tries it", "Always a person", "warn"), ("rs", "a", 3, "Rejected", "Told the reason", "bad"), ("sg", "b", 3, "Approved", "Signs the whole file", "dark"), ("ad", "a", 4, "Downloads the signed copy", "", "good")),
           [("p", "u"), ("u", "c"), ("c", "no", "", RED), ("c", "s"), ("s", "sg", "", GREEN), ("s", "rs", "", RED)]),
     guide("guide-people", "Giving someone access", (("n", "New person", "orange"), ("d", "Admin", "orange"), B), (("s", "n", 0, "Signs in once", "", "plain"), ("w", "b", 0, "Lists them as waiting", "", "dark"), ("u", "d", 1, "Opens Users", "", "plain"), ("g", "d", 2, "Ticks their roles", "", "plain"), ("v", "d", 3, "Saves", "", "good"), ("r", "b", 3, "Records it and signs them out", "", "dark"), ("a", "n", 4, "Signs in again", "Has the roles", "good")),
           [("s", "w"), ("w", "u"), ("u", "g"), ("g", "v"), ("v", "r"), ("v", "a")]),

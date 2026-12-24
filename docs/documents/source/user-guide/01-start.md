@@ -2,11 +2,14 @@
 
 ## What Brigalow is for
 
-Your computers can be set to run only PowerShell scripts your organisation has signed. Brigalow is where you get a script checked and signed.
+Your computers can be set to run only what your organisation has signed. Brigalow is where you get a PowerShell script checked and signed.
 
-If your organisation has turned it on, you can get the macros in Word, Excel and PowerPoint files signed here too. Guides 7 and 8 cover those.
+You can get these signed here too, if your organisation has turned them on:
 
-A signature shows two things: your organisation accepted this script or macro, and nobody has changed it since. It isn't a promise that it can do no harm.
+- **Macros** in Word, Excel and PowerPoint files. See guides 7 and 8.
+- **Programs and installers,** which end in `.exe`, `.dll` or `.msi`. See guides 9 and 10.
+
+A signature shows two things: your organisation accepted this file, and nobody has changed it since. On an Office file, it covers only the macros and forms. It isn't a promise that the file can do no harm.
 
 ## Who does what
 
@@ -15,8 +18,8 @@ Your role is shown under your name, at the top right. You can have more than one
 | Role | What you can do |
 |---|---|
 | **Submitter** | Upload files and download the signed copies |
-| **Approver** | Read risky scripts and all Office macros, and approve or reject them, but never your own |
-| **Auditor** | Read every script and the audit log. Auditors can't change anything |
+| **Approver** | Check risky scripts, and all Office macros, programs and installers. Approve or reject them, but never your own |
+| **Auditor** | Read every upload and the audit log. Auditors can't change anything |
 | **Project administrator** | Create projects and signing policies |
 | **Administrator** | Manage people and projects, and read the audit log |
 | **Key custodian** | Manage signing keys. Custodians can't upload or approve |
@@ -41,9 +44,9 @@ You stay signed in for up to an hour. If you're on a shared computer, sign out o
 
 | Menu item | What's there | Who sees it |
 |---|---|---|
-| **Overview** | What needs your attention, and recent scripts | Everyone |
-| **Scripts** | Upload scripts and Office files, search for them and download signed copies | Everyone |
-| **Approvals** | Scripts and macros waiting for a decision. An orange number means some are waiting for you | Everyone |
+| **Overview** | What needs your attention, and recent uploads | Everyone |
+| **Scripts** | Upload files of any kind, search for them and download signed copies | Everyone |
+| **Approvals** | Files waiting for a decision. An orange number means some are waiting for you | Everyone |
 | **Users** | Who can use Brigalow | Administrators |
 | **Audit log** | Everything that has happened | Administrators and auditors |
 | **Sentinel**, **Splunk** or **SIEM** | Whether your security team's system is getting a copy of the audit log | Administrators and auditors |
@@ -57,16 +60,16 @@ If your organisation has turned on email, Brigalow writes to you when something 
 
 | If you | You get an email when |
 |---|---|
-| Review scripts | A script needs your decision, then a reminder if it's still waiting and another before it closes |
-| Upload scripts | A reviewer approves or rejects your script, or nobody decided in time |
+| Review files | A file needs your decision, then a reminder if it's still waiting and another before it closes |
+| Upload files | A reviewer approves or rejects your file, or nobody decided in time |
 
 Scripts that are signed automatically don't send an email, because they only take a few minutes.
 
 ![An email to a reviewer](images/message.png)
 
-**You can't approve from the email itself.** Choose **Read and decide**, sign in, read the script, then decide on its page.
+**You can't approve from the email itself.** Choose **Read and decide**, sign in, read what's there, then decide on its page.
 
-**To check an email is real,** make sure its links go to the address you normally use for Brigalow. It never asks for your password or attaches a script. If you aren't sure, open Brigalow yourself. Anything waiting for you is there too.
+**To check an email is real,** make sure its links go to the address you normally use for Brigalow. It never asks for your password or attaches a file. If you aren't sure, open Brigalow yourself. Anything waiting for you is there too.
 
 # Get a script signed
 
@@ -80,7 +83,7 @@ Anyone with the **Submitter** role.
 
 - **Finish the script.** Changing it after it's signed breaks the signature.
 - **Take out any passwords.** Reviewers, auditors and administrators can read what you upload.
-- **Check the file type.** This guide is for `.ps1`, `.psm1` and `.psd1`. For Word, Excel and PowerPoint files, use guide 7.
+- **Check the file type.** This guide is for `.ps1`, `.psm1` and `.psd1`. For Word, Excel and PowerPoint files, use guide 7. For programs and installers, use guide 9.
 - **Check how it's saved.** If it has letters outside plain English, such as é, save it as *UTF-8 with BOM*. Guide 4 shows how.
 
 ## Upload your script
@@ -89,20 +92,22 @@ Anyone with the **Submitter** role.
 
    ![The Scripts page](images/scripts.png)
 
-2. If your team uses tickets, type the number in **Ticket or change number (optional)**. People can search for it later.
-3. Drag your files onto the box, or choose them.
-4. Choose **Check and sign**.
+2. Drag your files onto the box, or choose them.
+3. If you see **Where did it come from?**, leave it empty. It's only for programs and installers.
+4. If your team uses tickets, type the number in **Ticket or change number (optional)**. People can search for it later.
+5. Choose **Check and sign**.
 
 | Limit | Amount |
 |---|---|
 | Files in one upload | 20 |
-| Size of each script | 20 MB |
+| Size of each script or Office file | 20 MB |
+| Size of each program or installer | 50 MB |
 | Size of one upload | 100 MB |
-| Your scripts being checked at once | 50 |
+| Your files being checked at once | 50 |
 
 If a file isn't accepted, the page says which one and what to fix. The others carry on.
 
-![One script is being checked, and two files weren't accepted](images/scripts-errors.png)
+![One script is being checked, and two files weren't accepted. This site takes only scripts](images/scripts-errors.png)
 
 ## Wait for the result
 
@@ -138,23 +143,26 @@ The audit log keeps your name, the script's name, the ticket number, the result 
 |---|---|---|
 | **Checking** | The malware scan, code check and sandbox are running | Nothing. It usually takes a few minutes |
 | **Signing** | It passed, and the signature is being made | Nothing. It takes a few seconds |
-| **Needs review** | It could change something, or it's an Office file with macros, so a person has to decide | If you uploaded it, nothing |
+| **Needs review** | It could change something, or it's an Office file, program or installer. A person has to decide | If you uploaded it, nothing |
 | **Signed** | It passed every check, or a reviewer approved it | Download the signed copy and use that one |
 | **Rejected** | A reviewer said no, and gave a reason | Make the change they asked for and upload it again |
-| **Blocked** | The checks found something Brigalow never signs | Fix it and upload it again. Nobody can override a block |
+| **Blocked** | The checks found something Brigalow never signs | Fix it, or ask whoever made it to, and upload it again. Nobody can override a block |
 | **Not reviewed** | Nobody decided in time | Upload it again and let a reviewer know |
-| **Couldn't finish** | Something went wrong with Brigalow, not your script | Follow the advice on the script's page |
+| **Couldn't finish** | Something went wrong with Brigalow, not your file | Follow the advice on the file's page |
 
 ## What the checks look at
 
 | Check | What it does |
 |---|---|
-| **Malware scan** | Compares the script with known malware, using ClamAV |
+| **Malware scan** | Compares the file with known malware, using ClamAV |
 | **Code check** | Reads the code without running it, and looks for commands that could change something or hide something |
 | **Threat lists** | Compares the file, and every domain, address and link in it, with lists of what attackers use. Your organisation chooses the lists |
 | **Sandbox** | Runs the script in a sealed computer with no network, and records which programs it starts, which files it touches and what it tries to connect to. Data files (`.psd1`) are read but not run |
 
-Office files get the first three checks, and only addresses in their macros and forms are compared. The sandbox can't run macros, so a person has to read them. See guide 7.
+The sandbox can't run macros or Windows programs, so a person always decides on those. They get the first three checks:
+
+- **Office files.** The code check reads the macros and forms, and only the addresses in those are compared.
+- **Programs and installers.** The code check reads what the file says about itself, and what an installer would run and change. It can't read everything a program does.
 
 Each finding has an effect:
 
@@ -162,11 +170,11 @@ Each finding has an effect:
 |---|---|
 | **Note** | Worth knowing. It doesn't change the result |
 | **Caution** | It might be fine, but a reviewer has to look |
-| **Stops signing** | The script is blocked until this is taken out |
+| **Stops signing** | The file is blocked until this is taken out |
 
 ## Were any signs of an attack found?
 
-Once a script has been checked, its page answers this directly. An *indicator of compromise* is something known to belong to an attack: a harmful file, or an address attackers use.
+Once a file has been checked, its page answers this directly. An *indicator of compromise* is something known to belong to an attack: a harmful file, or an address attackers use.
 
 ![Nothing found. The page lists what was compared](images/indicators-none.png)
 
@@ -176,13 +184,13 @@ Once a script has been checked, its page answers this directly. An *indicator of
 | **Indicators of compromise found** | Something matched. The page says what, and on which list |
 | **No malware found, but addresses weren't compared** | The malware scan was clean, but there was no list of addresses to compare with |
 
-Underneath, you can see each address the script mentions, and anything it tried to connect to in the sandbox.
+Underneath, you can see each address the file mentions, and anything a script tried to connect to in the sandbox.
 
-"None found" means nothing matched what's known today. It isn't a promise that the script is safe.
+"None found" means nothing matched what's known today. It isn't a promise that the file is safe.
 
 ## What the numbers beside a finding mean
 
-A number such as **T1059.001 PowerShell** is a technique from MITRE ATT&CK, a public list of how attackers work. Choose it to read more. Ordinary scripts use many of the same techniques, so a number on its own doesn't mean something is wrong.
+A number such as **T1059.001 PowerShell** is a technique from MITRE ATT&CK, a public list of how attackers work. Choose it to read more. Ordinary files use many of the same techniques, so a number on its own doesn't mean something is wrong.
 
 ## What gets signed straight away
 
@@ -195,15 +203,19 @@ Scripts that only read files, calculate or print. These always need a reviewer:
 - commands the sandbox doesn't have, such as `Get-ADUser`
 - handling passwords. `Get-Credential` is safer than writing one in the script, but it still needs a reviewer
 
+So does every Office file, program and installer, whatever the checks find.
+
 Needing a review isn't a mark against your script. The sandbox runs Linux, so it can't try most Windows commands. A person has to look at those.
 
 ## While you wait for a reviewer
 
 ![Your own script, waiting for a reviewer](images/own.png)
 
-The page names the people who can approve it, and when the request closes. If it's urgent, contact one of them. You can't approve your own script, even if you're an approver.
+The page names the people who can approve it, and when the request closes. If it's urgent, contact one of them. You can't approve your own upload, even if you're an approver.
 
 # Fix a script that wasn't signed
+
+For an Office file, see guide 7. For a program or installer, see guide 9.
 
 ![Fixing a script that wasn't signed](diagrams/guide-fix.png)
 
@@ -256,6 +268,8 @@ The page names the people who can approve it, and when the request closes. If it
 
 **You aren't allowed to upload that type of file.** Your administrator chooses which types each person can upload. Ask them if you need another.
 
+**Signing Office macros, or programs and installers, isn't turned on.** Ask your administrator.
+
 ## If it couldn't finish
 
 ![The checks couldn't finish. This is a fault with Brigalow, not the script](images/failed.png)
@@ -268,7 +282,7 @@ Upload it again. If it happens twice, tell your administrator and give them the 
 
 Anyone with the **Approver** role. You're the last person to look before your organisation puts its name on this script, so take the time you need.
 
-For a Word, Excel or PowerPoint file, read guide 8 as well.
+For a Word, Excel or PowerPoint file, read guide 8 as well. For a program or installer, read guide 10.
 
 ![Reviewing a script](diagrams/guide-review.png)
 
@@ -277,7 +291,7 @@ For a Word, Excel or PowerPoint file, read guide 8 as well.
 1. Choose **Approvals**. The orange number is how many are waiting for you.
 2. Under **Waiting for you**, choose **Review** beside one. The most urgent is first.
 
-The list can also show other files, such as installers, if your organisation signs those too. You can't see inside them in Brigalow, so check with the person who asked.
+Some requests come from a build system that sends only a file's fingerprint. Brigalow doesn't have the file, so you can't see inside it, and the checks haven't looked at it. Check with the person who asked.
 
 ![The Approvals page](images/approvals.png)
 
@@ -381,6 +395,8 @@ For a module, which ends in `.psm1`, use this instead:
 Import-Module ".\Your Module.psm1"
 ```
 
+A signature doesn't give you any extra rights. If the script needs an administrator, one still has to run it.
+
 If Windows asks whether to trust the publisher, check that the name is your organisation's before you agree. If you aren't sure, ask your IT team.
 
 ::: danger
@@ -437,8 +453,8 @@ Your organisation has to turn this on first. If the **Scripts** page doesn't men
 
    ![The Scripts page when Office files are turned on](images/macro-scripts.png)
 
-2. If your team uses tickets, type the number in **Ticket or change number (optional)**.
-3. Drag your files onto the box, or choose them. Scripts and Office files can go in the same upload.
+2. Drag your files onto the box, or choose them. Scripts and Office files can go in the same upload.
+3. If your team uses tickets, type the number in **Ticket or change number (optional)**.
 4. Choose **Check and sign**.
 5. Open the file's page and wait for a reviewer. It names the people who can decide, and shows what they decided.
 
@@ -483,8 +499,11 @@ If a reviewer rejected it, their reason is on the file's page. Make the change i
 ![Signed macros, ready to download](images/macro-signed.png)
 
 1. On the file's page, choose **Download signed file**.
-2. Share and use only that copy.
-3. Open it in an up-to-date version of Word, Excel or PowerPoint on Windows.
+2. **Clear the download mark before you share it.** Right-click your copy and choose **Properties**. Tick **Unblock**, then choose **OK**. Guide 9 has a picture.
+3. Share and use only that copy.
+4. Open it in an up-to-date version of Word, Excel or PowerPoint on Windows.
+
+Windows marks every file you download, and the mark goes with it to a shared folder. If you leave it, the file opens in Protected View for everyone. A form that shows as soon as the file opens can also give an error the first time.
 
 To see who signed it, press **Alt+F11**, then choose **Tools** and **Digital Signature**.
 
@@ -560,9 +579,182 @@ These don't change the result, but some are worth a question.
 | Reads values from another workbook | Some cells link to another file |
 | Connects to a database | Check which one, and what it reads or changes |
 
-# Send scripts from a build pipeline
+# Get a program or installer signed
 
-A pipeline can upload scripts, check the result and download signed copies. It goes through the same checks, and anything risky still waits for a person.
+## Who this is for
+
+Anyone with the **Submitter** role who has a program (`.exe`), a library (`.dll`) or an installer (`.msi`).
+
+Your organisation has to turn this on first. If the **Scripts** page doesn't mention programs, ask your administrator.
+
+![Getting a program or installer signed](diagrams/guide-programs.png)
+
+## What gets signed
+
+- **Brigalow signs the whole file.** Changing any part of it breaks the signature.
+- **Signing an installer doesn't sign the files inside it.** If your team built the program too, get that signed first. Build the installer with the signed copy, then get the installer signed.
+- **A person decides on every one,** even if the automatic checks find nothing. Nobody can read a finished program the way they can read a script, and Brigalow can't run one. So a signature isn't a promise that it's safe.
+- **Windows doesn't insist on a signature by itself.** It runs unsigned programs too, unless your IT team stops them with App Control.
+
+## Before you start
+
+- **Check that it isn't already signed.** If the maker has signed it, you don't need Brigalow. Ask your IT team to trust that publisher instead.
+- **Use the finished file,** up to 50 MB. Take it out of a `.zip` first.
+- **Find out where it came from.** Reviewers rely on this, and Brigalow won't accept the file without it.
+- **Take out any passwords.** People can find them in a finished program, and Brigalow keeps a copy of the whole file.
+
+## Upload it
+
+1. Choose **Scripts** in the menu.
+
+   ![The upload form when programs and installers are turned on](images/program-upload.png)
+
+2. Drag your files onto the box, or choose them. If they came from different places, upload them separately.
+3. Fill in **Where did it come from?** Say who made it and where you got it.
+4. If your team uses tickets, type the number in **Ticket or change number (optional)**.
+5. Choose **Check and sign**.
+6. Open the file's page and wait for a reviewer. It names the people who can decide, and shows what they decided.
+
+| Instead of | Write |
+|---|---|
+| "From the supplier" | "Label Designer 4.2, from the maker's download page: https://example.com/downloads" |
+| "We built it" | "Built by the Tools team from version 2.1: https://builds.example.gov.au/tools/482" |
+
+One upload can have 20 files or 100 MB. If your file is bigger than 50 MB, ask your administrator. A build system can get it signed another way, but Brigalow doesn't check it then.
+
+## If the file isn't accepted
+
+| The page says | What to do |
+|---|---|
+| Say where this came from | Fill in **Where did it come from?** and upload it again |
+| Someone has already signed this file | The page names them. Ask your IT team to trust that publisher |
+| Brigalow can't sign a `.zip` file | Take out the programs and installers inside it, and upload those. It's the same for `.7z`, `.cab` and `.iso` |
+| Brigalow can't sign `.msix` files yet | Ask the maker for an `.exe` or `.msi`. It's the same for `.appx`, `.msp` and `.ocx` |
+| Windows drivers need Microsoft's own signature | Ask the maker for a driver that Microsoft has signed |
+| This is a patch or a transform, not a complete installer | Upload the complete installer |
+| This file isn't the type its name says | Rename it to match what it is, or build it again |
+| Brigalow can't read this file | It may be damaged. Download it or build it again |
+| Signing programs and installers isn't turned on for this project, or you aren't allowed to upload them | Ask your administrator |
+
+## If it was blocked
+
+![A blocked installer. The page names the command that caused it](images/program-blocked.png)
+
+Nobody can override a block. **Don't run the file.**
+
+- **If a supplier made it,** tell your IT security team. Then send the supplier the reason, and ask for a new version.
+- **If your team built it,** make the change below and upload the new version.
+
+| The page says | How to fix it |
+|---|---|
+| Starts PowerShell with a hidden command | Write the command in plain text, or put it in a script and get that signed |
+| Downloads code and runs it | Put what it needs inside the installer |
+| Uses a tool which is often misused to load malware | Use an ordinary part of your installer tool instead of `mshta`, `certutil` or whichever tool it names |
+| Changes Microsoft Defender settings | Take it out. Only your IT team should change those |
+| Makes Windows start a different program in place of another | Take it out. If you didn't build it, tell your IT security team |
+| Refers to password-stealing tools | Take the name out, even if it's only in a message |
+| This file matches known malware, or is on a threat list | Don't run it or upload it again. Tell your IT security team now |
+| Mentions an address which is on a threat list | If you didn't build it, tell your IT security team. If you know the address is safe, ask them to have it left out, then upload the file again |
+
+If a reviewer rejected it, their reason is on the file's page.
+
+## Use the signed copy
+
+![A signed installer, ready to download](images/program-signed.png)
+
+1. On the file's page, choose the orange download button, such as **Download signed installer**.
+2. **Clear the download mark before you share it.** Right-click your copy and choose **Properties**. Tick **Unblock**, then choose **OK**.
+3. To check the signature, open **Properties** again and choose **Digital Signatures**. Your organisation's name should be there.
+4. Share and use only that copy.
+
+![Clear the mark](../proof/windows-lab/clear-download-mark.png){width=7cm} ![Check the signature](../proof/windows-lab/digital-signatures.png){width=7cm}
+
+The first picture shows **Unblock**, near the bottom. The second shows the signature.
+
+Windows marks every file you download, and the mark goes with it to a shared folder. If you leave it, Windows asks everyone whether they really want to run the program. In PowerShell, `Unblock-File` clears it too.
+
+When an administrator runs the signed installer, Windows shows your organisation's name and the name of the file.
+
+![Windows names the publisher and the installer](../proof/windows-lab/installer-prompt.png)
+
+## If Windows stops it or asks a question
+
+| Windows says | What it usually means | What to do |
+|---|---|---|
+| Do you want to run this file? | The file still has its download mark, or Windows doesn't know the shared folder is on your own network | Clear the mark on the shared copy. If Windows still asks, tell your IT team |
+| The publisher is unknown | It's the original, or this computer doesn't trust your organisation's certificate yet | Check that you're using the signed copy, then ask your IT team |
+| Your organization used App Control for Business to block this app | It isn't signed, or it changed after it was signed | Download the signed copy again. If that's blocked too, ask your IT team |
+| The system administrator has set policies to prevent this installation | The same, for an installer. You may see error 1625 | The same |
+
+The pictures and messages are from Windows Server 2025. We haven't tested Windows 11, so its wording may differ.
+
+## When there's a new version
+
+Upload the new version. A reviewer looks at it from the start, even if they approved the last one.
+
+# Review a program or installer
+
+## Who this is for
+
+Anyone with the **Approver** role. Guide 5 covers approving, rejecting and what to do about mistakes, and all of that works the same way here. This guide covers what's different.
+
+::: warning
+Brigalow can't run a program, and the checks can't see everything it does. **Where it came from matters most,** so check that yourself.
+:::
+
+## Check it
+
+1. Open the file from **Approvals**.
+
+   ![An installer waiting for a decision](images/program-review.png)
+
+2. Read what **The uploader says**, then check it yourself. Open the build, or ask the maker for the file's SHA-256 and compare it with the one on the page. Don't rely on a link you haven't checked.
+
+   ![What the uploader says, and what the file says about itself. Neither is proof](images/program-about.png)
+
+3. Look at **What the checks found**. Choose a place, such as **What it runs, line 1**, to jump to it.
+4. Read **What Brigalow can read in it**. For an installer, that's the commands and scripts it runs, the services and files it installs, and the Windows settings it changes. For a program, it's only the web addresses in it.
+
+   ![What the checks found, and what the installer would do](images/program-findings.png){.part}
+
+5. Choose **download it to test**. The name ends in `.unsigned`, so it can't start by accident. Take that off on a spare computer that isn't connected to anything important, and try it there.
+6. Choose **Approve this installer** or **Reject this installer**. For other files, the buttons say **program** or **library**.
+
+::: danger
+Don't try it on your own computer. Nobody has approved it yet.
+:::
+
+## Ask yourself
+
+- Do I know who made this, and have I checked that it's really theirs?
+- Do we need it, and is this the latest version?
+- If it runs commands or scripts, do I understand what each one does?
+- Did it do only what I expected when I tried it?
+- Would I be comfortable with it on every computer that trusts our signature?
+
+If the answer to any of these is no, reject it and say what would fix it.
+
+## What to look for
+
+| The page says | Why it matters | Ask |
+|---|---|---|
+| Doesn't say who made it | Most finished software names its maker | Who made it, and how do we know? |
+| Says it's from a well-known maker, but isn't signed | Those makers sign their own programs, so it may be a fake | Can we get the signed one from the maker? |
+| Runs something **with full control of the computer** | It can change anything | What does the command do, in plain words? |
+| Runs a script that isn't shown, or installs files from outside the installer | You can't read it, or the signature doesn't cover it | Can they put it inside the installer? |
+| Installs a service, or starts something each time someone signs in | It keeps running after the installer finishes | Does it need to? |
+| Adds a certificate for Windows to trust | Windows may then trust other things signed with it | Whose certificate is it, and why is it needed? |
+| Is packed, or has extra data on the end | It can hide what's inside. Some ordinary installers do this too | Is there a version that isn't packed? |
+| Can put code into other programs, or watch what people type | Attackers do this, and so do a few real tools | Why does this program need to? |
+| Can use the internet | It can send information out, or fetch something later | What does it connect to? |
+
+**Signing an installer doesn't sign the files inside it.** Brigalow lists them, but doesn't check whether they're signed or what they do. Ask the people who made it.
+
+Findings marked **Note** don't change the result, such as a program that asks for administrator rights each time it starts.
+
+# Send files from a build pipeline
+
+A pipeline can upload files, check the result and download signed copies. It goes through the same checks, and anything risky still waits for a person.
 
 ## Before you start
 
@@ -603,46 +795,61 @@ curl --fail -H "Authorization: Bearer $BRIGALOW_TOKEN" \
 |---|---|
 | 401 | The token is wrong, has expired or has been turned off |
 | 403 | The token isn't allowed to do this |
-| 404 | There's no such script, or this token can't see it |
+| 404 | There's no such file, or this token can't see it |
 | 409 on the signed copy | It isn't signed, or its key has been turned off |
+| 422 | The file wasn't accepted. The answer says why. To see it, use `--fail-with-body` instead of `--fail` |
 | 429 | Too many requests. Wait a minute and try again |
 
-Office files with macros go to the same address. They always wait for a reviewer, so a pipeline can't get one signed by itself.
+Office files, programs and installers go to the same address. They always wait for a reviewer, so a pipeline can't get one signed by itself.
 
-Check the status every 15 seconds or so, until it's one of the results below. A script that needs review can wait for days, so give the pipeline a time limit.
+For a program or installer, also say where it came from, or Brigalow refuses it. Add it to the end of the upload address, with any spaces and symbols URL-encoded:
+
+```text
+&origin=https://builds.example/482
+```
+
+For a file bigger than 50 MB, a build system can send only its fingerprint, through Brigalow's PKCS#11 module. The checks in these guides don't run then, so ask your administrator first.
+
+Check the status every 15 seconds or so, until it's one of the results below. A file that needs review can wait for days, so give the pipeline a time limit.
 
 | `status` | What the pipeline should do |
 |---|---|
 | `scanning`, `signing`, `gating` | Wait |
 | `awaiting_approval` | Tell someone it needs a reviewer, then wait or stop |
 | `signed` | Download it |
-| `blocked`, `rejected`, `expired`, `failed` | Stop, and show a link to the script's page |
+| `blocked`, `rejected`, `expired`, `failed` | Stop, and show a link to the file's page |
 
 # Questions people ask
 
 **How long does it take?**
-Usually a few minutes for a harmless script. If it needs a reviewer, it depends on them.
+Usually a few minutes for a harmless script. If a file needs a reviewer, it depends on them.
 
-**Can I sign a script I've already signed?**
-No. Upload your original. A second signature would hide who approved the first.
+**Can I sign a file that's already signed?**
+Not a script, program or installer. A second signature would hide who approved the first. Upload your original instead. If a supplier signed it, ask your IT team to trust that supplier. For Office macros, Brigalow takes off the old signature and adds its own.
 
 **Can I get Word, Excel and PowerPoint macros signed?**
 Yes, if your organisation has turned that on. Guide 7 shows how.
 
+**Can I get programs and installers signed?**
+Yes, if your organisation has turned that on. Brigalow takes `.exe`, `.dll` and `.msi` files. Guide 9 shows how.
+
+**Does signed mean safe?**
+No. It means your organisation accepted this exact file, and nobody has changed it since. The checks and reviewers can still miss something.
+
 **Who can see my uploads?**
 You, approvers, auditors and administrators, including project administrators. Other submitters can't.
 
-**Can I delete a script I uploaded?**
+**Can I delete a file I uploaded?**
 No. Brigalow keeps what was signed so it can be checked later. If you uploaded something private, such as a password, tell your administrator and change that password now.
 
-**Does a signed script expire?**
-It depends on your organisation's settings. With a timestamp, it keeps working. Without one, it stops when the certificate expires. Ask your administrator which you have.
+**Does a signature expire?**
+It depends on your organisation's settings. With a timestamp, the file keeps working. Without one, it stops when the certificate expires. Ask your administrator which you have.
 
-**My script was signed, but now I can't download it. Why?**
+**My file was signed, but now I can't download it. Why?**
 Its page says. Either its signing key has been turned off, or a threat list has named something in it since. If it's a threat list, don't run the copy you have, and tell your IT security team.
 
 **Can I run it on my own computer at home?**
-It'll show as `UnknownError`, because that computer doesn't trust your organisation's certificate.
+That computer doesn't trust your organisation's certificate. A script shows as `UnknownError`, and Windows says a program's publisher is unknown.
 
 **Why was my script sent for review when it's harmless?**
-Brigalow only signs automatically when it recognises every command as one that reads, calculates or prints. When it isn't sure, it asks a person. Office macros always go to a person.
+Brigalow only signs automatically when it recognises every command as one that reads, calculates or prints. When it isn't sure, it asks a person. Office macros, programs and installers always go to a person.

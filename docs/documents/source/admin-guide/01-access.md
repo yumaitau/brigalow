@@ -19,7 +19,7 @@ You can use both. A person has every role they get from either place, so taking 
 
 | | Submitter | Approver | Auditor | Project administrator | Administrator | Key custodian |
 |---|---|---|---|---|---|---|
-| Upload scripts and Office files | Yes | | | | | Never |
+| Upload files | Yes | | | | | Never |
 | Read all uploads | Own only | Yes | Yes | Yes | Yes | |
 | Approve or reject | | Yes, not own | | | | Never |
 | Create projects and policies | | | | Yes | Yes | |
@@ -31,7 +31,8 @@ You can use both. A person has every role they get from either place, so taking 
 
 ## Rules nobody can get around
 
-- Nobody can approve their own script or macros.
+- Nobody can approve their own upload.
+- Nobody can get Office macros, a program or an installer signed without a reviewer.
 - Nobody can change their own access.
 - Nobody can override a block.
 - Key custodians can't upload or approve, whatever other roles they have.
@@ -40,9 +41,9 @@ You can use both. A person has every role they get from either place, so taking 
 
 | Don't give one person | Because |
 |---|---|
-| Administrator and key custodian | They could change who approves scripts and also control the keys |
+| Administrator and key custodian | They could change who approves files and also control the keys |
 | Azure **Owner** and key custodian, day to day | They could change the site and its keys. Use temporary access instead |
-| Only one approver in total | Their own scripts could never be approved, and holidays would stop work |
+| Only one approver in total | Their own uploads could never be approved, and holidays would stop work |
 
 Have at least two administrators and at least two approvers. An administrator can't change their own access, so a second one is the way back in.
 
@@ -58,7 +59,7 @@ Have at least two administrators and at least two approvers. An administrator ca
 2. Open **Users**. They're under **Waiting for access**.
 3. Choose **Give access** beside their name.
 4. Tick the roles they need.
-5. If they're a submitter, untick any type of file they shouldn't upload. All are ticked to start with, including Office files if you've turned those on.
+5. If they're a submitter, untick any type of file they shouldn't upload. All are ticked to start with, including Office files and programs if you've turned those on.
 6. Choose **Save access**, then ask them to sign in again.
 
 If you use groups, add them to the right group before they first sign in and they won't need any of this.
@@ -101,14 +102,14 @@ A policy is a rule for one kind of signing: which key to use, who may ask, who h
 | Policy | Used for | Approval |
 |---|---|---|
 | **Automatic** | Scripts that pass every check | None |
-| **Review** | Scripts the checks send to a person, and every Office file that isn't blocked | One or more approvers |
+| **Review** | Scripts the checks send to a person, and every Office file, program and installer that isn't blocked | One or more approvers |
 
 ## What you can set
 
 | Setting | Choices | Our advice |
 |---|---|---|
 | `approvers` | `role:approver` for anyone with the Approver role. Or named people, by their permanent ID, who also need the Approver role | `role:approver`, so you manage reviewers on the **Users** page |
-| `required` | How many must approve, up to 32 | 1 to start. Use 2 for scripts that reach important systems |
+| `required` | How many must approve, up to 32 | 1 to start. Use 2 if what you sign reaches important systems. The same number applies to scripts, Office files and programs |
 | `ttl_seconds` | How long a request stays open, up to 7 days | 7 days (`604800`) |
 | `timestamp` | `disabled`, `optional` or `required` | `required`, once you've set up a timestamp service |
 
@@ -127,7 +128,7 @@ This is deliberate. Each signature records the policy that allowed it, so changi
 | **Generated** | The key exists in the HSM and is registered. It can't sign yet | Key custodian |
 | **Certificate issued** | Your authority's certificate has been loaded and matches the key | Key custodian |
 | **Active** | It can sign | Key custodian |
-| **Disabled** | It can never sign again, and people can't download scripts it signed | Key custodian |
+| **Disabled** | It can never sign again, and people can't download files it signed | Key custodian |
 | **Retired** | Closed. Kept so old records still make sense | Key custodian |
 
 There's no page for keys. Custodians use the API, with the commands in the *Azure Deployment Guide* and the procedures.
@@ -137,7 +138,7 @@ There's no page for keys. Custodians use the API, with the commands in the *Azur
 Brigalow never puts a second certificate on a key that's in use. When a certificate is due to expire, you make a new key, get a certificate for it, and move the policies across. Start **two months** before it expires, because your certificate authority and your Windows team both need time.
 
 ::: warning
-On Azure, the deployment tool works with one script key at a time. Nobody can get scripts signed between switching to the new key and loading its certificate, so plan a maintenance window. SOP 8 covers it. We haven't rehearsed that procedure on Azure yet.
+On Azure, the deployment tool works with one script key at a time. Nobody can get anything signed between switching to the new key and loading its certificate, so plan a maintenance window. SOP 8 covers it. We haven't rehearsed that procedure on Azure yet.
 :::
 
 ## If a key might be compromised
@@ -148,14 +149,14 @@ The key can't be copied out of the HSM, but someone who took over the server cou
 
 ![The audit log and its copies](diagrams/audit-chain.png)
 
-Every important action adds an entry: sign-ins, uploads, results, decisions, downloads, access changes, key changes and exports. Entries can't be edited or deleted through Brigalow, and its database login isn't allowed to either.
+Every important action adds an entry: sign-ins, uploads, results, decisions, downloads, access changes, key changes and exports. For a program or installer, the upload's entry includes what the uploader said about where it came from. Entries can't be edited or deleted through Brigalow, and its database login isn't allowed to either.
 
 ![The Audit log page](images/audit-log.png)
 
 ## Find something
 
 1. Open **Audit log**.
-2. Type a person's name, a script's name or a ticket number, then choose **Search**.
+2. Type a person's name, a file's name or a ticket number, then choose **Search**.
 3. To look at a period, set **From** and **To** before you search.
 4. Choose **Decisions**, **Sign-ins and access** or another filter to narrow it down.
 5. Choose **Entry** and its number to see everything that was stored.
@@ -232,13 +233,14 @@ For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment to
 
 | Watch for | `Action` | Why |
 |---|---|---|
-| A script matched malware, or was blocked | `script.scanned`, with `Details.route` equal to `block` | Someone may have an infected file, or be testing the limits |
+| A file matched malware, or was blocked | `script.scanned`, with `Details.route` equal to `block` | Someone may have an infected file, or be testing the limits |
+| Someone uploaded a program or installer | `script.uploaded`, where `Details.origin` isn't empty | Someone wants new software trusted. `Details.origin` is where they say it came from |
 | Someone's access changed in Brigalow | starts with `access.` | New approvers and administrators matter |
 | Someone joined a Brigalow group | In Entra ID's own audit log, not Brigalow's | It gives them the same power, and Brigalow can't see it happen |
 | A key changed | starts with `key.` | This should only happen when you've planned it |
 | A policy was created | `policy.created` | It could lower the number of approvals |
-| A signed script turned up on a threat list | `threat.found_later` | It may already be on computers |
-| A script used a particular technique | `script.scanned`, with the ATT&CK number in `Details.techniques` | For example, `T1685` is turning off security tools |
+| A signed file turned up on a threat list | `threat.found_later` | It may already be on computers |
+| A file used a particular technique | `script.scanned`, with the ATT&CK number in `Details.techniques` | For example, `T1685` is turning off security tools |
 | No entries for a day | none | Brigalow or the feed may have stopped |
 
 For Microsoft Sentinel, this search finds changes to keys, policies and access:
@@ -261,11 +263,11 @@ Brigalow can email people from a Microsoft 365 mailbox when something needs them
 
 | Who | When |
 |---|---|
-| Reviewers | A script needs their decision. Again after 24 hours, and 24 hours before it closes |
-| Script authors | A reviewer approves or rejects their script, or nobody decides in time |
+| Reviewers | A file needs their decision. Again after 24 hours, and 24 hours before it closes |
+| Whoever uploaded it | A reviewer approves or rejects it, or nobody decides in time |
 | Administrators | Someone is waiting for access |
-| Administrators | Nobody can approve a script |
-| Administrators | A signed script turns up on a threat list |
+| Administrators | Nobody can approve a file |
+| Administrators | A signed file turns up on a threat list |
 | Administrators | The audit log hasn't reached your SIEM for an hour, or a threat list hasn't updated for a day |
 | Administrators | The signing certificate expires in 60, 30, 14, 7 or 1 days |
 
@@ -285,11 +287,11 @@ If the page says **Not getting through**, follow SOP 16.
 
 ## Why nobody can approve from an email
 
-A reviewer has to read the script, and an email doesn't show it. Mail systems also open links on their own to check them, so a link that approved something could be "clicked" by a machine.
+A reviewer has to look at the file, and an email doesn't show it. Mail systems also open links on their own to check them, so a link that approved something could be "clicked" by a machine.
 
 # Threat lists
 
-Threat lists come from organisations that track attackers, such as a national cyber security centre or an industry sharing group. Brigalow compares every script with the lists you choose. It works with any feed that supports TAXII 2.1.
+Threat lists come from organisations that track attackers, such as a national cyber security centre or an industry sharing group. Brigalow compares every upload with the lists you choose. It works with any feed that supports TAXII 2.1.
 
 ![How threat lists are used](diagrams/threat-flow.png)
 
@@ -299,12 +301,12 @@ Threat lists come from organisations that track attackers, such as a national cy
 
 | Kind | What's in it | What Brigalow does with it |
 |---|---|---|
-| **Indicators** | Harmful files, and addresses attackers use | Compares every script with it. A match blocks the script, or sends it to a reviewer |
+| **Indicators** | Harmful files, and addresses attackers use | Compares every upload with it. A match blocks the file, or sends it to a reviewer |
 | **Techniques** | MITRE ATT&CK, a public list of how attackers work | Explains findings, with a link to read more. It never blocks anything |
 
-Connect at least one list of indicators. With only ATT&CK, scripts' pages say that addresses weren't compared.
+Connect at least one list of indicators. With only ATT&CK, each file's page says that addresses weren't compared.
 
-## What a script's page says
+## What a file's page says
 
 | It says | What it means |
 |---|---|
@@ -319,29 +321,41 @@ Connect at least one list of indicators. With only ATT&CK, scripts' pages say th
 | Brigalow finds | Result |
 |---|---|
 | The file itself is listed | Blocked |
-| A listed domain, address or link in the script | Blocked, or sent to a reviewer if you choose that |
+| A listed domain, address or link in the file | Blocked, or sent to a reviewer if you choose that |
 | A name under a listed domain | Sent to a reviewer |
-| Something in a script that's already signed | Nobody can download it any more, and administrators are told |
+| Something in a file that's already signed | Nobody can download it any more, and administrators are told |
+
+In a program or installer, Brigalow compares only full web addresses, such as `https://bad.example/file`. It can miss a domain or IP address on its own.
 
 ## What to look at
 
 | On the page | What it means | What to do |
 |---|---|---|
 | **Up to date** | The list loaded, and is checked for changes on time | Nothing |
-| **Loading for the first time** | It hasn't finished yet. Until it does, scripts are signed without it, and their pages say so | Wait a few minutes |
+| **Loading for the first time** | It hasn't finished yet. Until it does, files can be signed without it, and their pages say so | Wait a few minutes |
 | **Can't update** | Brigalow is using its last copy | Read **What's wrong** and follow SOP 16 |
 | **Entries not used** | Some entries need several things to be true together, or are of a kind Brigalow doesn't use | Nothing |
-| **Signed scripts now on a threat list** | A list has named something in a script you've already signed | Follow SOP 17 straight away |
+| **Signed files now on a threat list** | A list has named something in a file you've already signed | Follow SOP 17 straight away |
 
 ## When a list is wrong
 
 Lists sometimes name something everyone uses. Nobody can override a block, so your Azure operator adds that domain or address to the feed's `ignore` setting. SOP 17 has the steps.
 
-Comparing happens inside Brigalow. Nothing about your scripts is sent to whoever runs the list.
+Comparing happens inside Brigalow. Nothing about your files is sent to whoever runs the list.
 
 # Roll signing out to Windows
 
-Getting scripts signed doesn't stop unsigned ones. Windows does that, once you turn it on. Office macros have their own settings, which are in guide 10.
+Getting files signed doesn't stop unsigned ones. Windows does that, once you turn it on. What you turn on depends on the kind of file:
+
+| To stop unsigned or altered | Use |
+|---|---|
+| PowerShell scripts | `AllSigned`, set by Group Policy, and App Control as well |
+| Programs, libraries and installers | App Control. Nothing else here does it |
+| Office macros | Office's own settings, in guide 10 |
+
+::: warning
+**Windows doesn't check a program's signature by itself.** In our test without App Control, an unsigned program ran, and so did a signed one that we'd altered. If you sign programs, plan to use App Control.
+:::
 
 ![Getting your certificate onto computers](diagrams/windows-setup.png)
 
@@ -355,7 +369,7 @@ Getting scripts signed doesn't stop unsigned ones. Windows does that, once you t
 | Any issuing authority between the two | Intermediate Certification Authorities |
 | The script signing certificate | Trusted Publishers |
 
-Use the *Local Computer* stores, not a single user's.
+The same signing certificate covers scripts, macros, programs and installers. Use the *Local Computer* stores, not a single user's.
 
 - **Group Policy:** Computer Configuration, Policies, Windows Settings, Security Settings, Public Key Policies.
 - **Intune:** a *Trusted certificate* profile for the root and issuing certificates. Trusted Publishers needs a custom profile with the setting below.
@@ -374,18 +388,20 @@ Get-AuthenticodeSignature .\Any-Signed-Script.ps1 | Format-List Status, SignerCe
 
 It should say `Valid`.
 
-## Step 2. Sign the scripts you already use
+## Step 2. Sign what you already use
 
-List them before you turn anything on: login scripts, scheduled tasks, monitoring agents, deployment tools and anything in shared folders. Upload each one, or replace it.
+List your scripts before you turn anything on: login scripts, scheduled tasks, monitoring agents, deployment tools and anything in shared folders. Upload each one, or replace it.
 
-Some products come with their own signed scripts. Add their certificates to Trusted Publishers if you trust them.
+App Control covers programs and installers too, so list those as well. Get the ones your own teams made signed (guide 11).
+
+Software its maker has already signed doesn't need your signature, and Brigalow refuses it. If you trust the maker, add them to your App Control policy. For their scripts, add their certificate to Trusted Publishers as well.
 
 ## Step 3. Watch first
 
-Turn on App Control in audit mode. Nothing is stopped, but Windows records what would have been.
+Turn on App Control in audit mode. Nothing is stopped, but Windows records what would have been. `docs/proof/app-control/README.md` in the repository shows how we built our test policy. Yours needs its own design, including the block rules Microsoft recommends.
 
 - Look in Event Viewer under **Applications and Services Logs, Microsoft, Windows, AppLocker, MSI and Script**. Event 8028 is a script that wouldn't have passed. Windows Server Core doesn't have this log.
-- Programs are recorded under **CodeIntegrity, Operational**. Event 3076 is one that would have been blocked.
+- Programs are recorded under **CodeIntegrity, Operational**. Event 3076 is one that would have been blocked. Once App Control is enforced, event 3077 is one that was.
 
 Leave it on long enough to cover month-end and other occasional jobs.
 
@@ -393,19 +409,66 @@ Leave it on long enough to cover month-end and other occasional jobs.
 
 Choose a few computers whose owners will tell you quickly if something breaks. For them:
 
-1. Set the PowerShell execution policy to `AllSigned` with Group Policy, not on each computer. The setting is **Turn on Script Execution**, under Administrative Templates, Windows Components, Windows PowerShell. Choose **Allow only signed scripts**. Microsoft documents that this overrides anything typed on the command line.
+1. Set the PowerShell execution policy to `AllSigned` with Group Policy, not on each computer. The setting is **Turn on Script Execution**, under Administrative Templates, Windows Components, Windows PowerShell. Choose **Allow only signed scripts**.
 2. Switch App Control from audit to enforced.
+3. If they open files from a file server, set that up too. See *Share signed files*, at the end of this guide.
+
+**Why Group Policy matters.** Anyone can add `-ExecutionPolicy Bypass` to a command. In our tests, that got an unsigned script past `AllSigned` when the setting was made on the computer itself. When Group Policy made it, Windows refused the script.
 
 If you use Azure Artifact Signing instead of your own key, use App Control only. Its certificate changes about once a day, which `AllSigned` can't follow.
 
-| Setting | On its own | With the other |
+This is what happened in our test:
+
+| Someone tries to | With `AllSigned` by Group Policy | With App Control as well |
 |---|---|---|
-| `AllSigned` | Stops accidents. In our test, one extra word on the command line got past it when it was set on the computer itself | Unsigned scripts are refused |
-| App Control | Takes powers away from unsigned scripts, and stops unsigned programs | The same, even if someone sidesteps `AllSigned` |
+| Run an unsigned or altered script | Refused | Refused |
+| Do that with `-ExecutionPolicy Bypass` | Refused | Refused |
+| Pipe a script's text into PowerShell | **Runs, with full freedom** | Runs, but restricted |
+| Run an unsigned or altered program | **Runs** | Blocked |
+| Install an unsigned or altered installer | Not covered. `AllSigned` is only for scripts | Refused, with error 1625 |
+
+![App Control stops an unsigned program](../proof/windows-lab/app-control-stops-unsigned.png)
+
+::: note
+We tested on Windows Server 2025 with Windows PowerShell 5.1, and loaded the App Control policy on each computer ourselves. We haven't tested Windows 11, PowerShell 7, or sending App Control out by Group Policy or Intune. Your pilot has to cover those.
+:::
 
 ## Step 5. Widen it
 
 Go group by group. Move on only when nothing that people need has been stopped. Keep a way back: know how to remove the policy from one computer quickly.
+
+## Share signed files
+
+Do these before people open signed files from a file server.
+
+### Tell Windows the server is on your own network
+
+Otherwise, it warns about every program there and doesn't say who signed it. In Group Policy, turn on **Intranet Sites: Include all network paths (UNCs)**. It's under Administrative Templates, Windows Components, Internet Explorer, Internet Control Panel, Security Page. On Windows Server, Enhanced Security mode ignored this setting until we turned that mode off.
+
+### Let only a few people change the shared folder
+
+Without App Control, Windows still runs a signed program after someone has altered it.
+
+### Clear the download mark on each program, installer and Office file
+
+Windows marks anything that's downloaded, and the mark goes with the file to a shared folder. Until it's cleared, Windows asks everyone before a program runs, and Office opens files in Protected View. Scripts weren't affected in our test.
+
+1. Right-click the signed copy and choose **Properties**.
+2. Tick **Unblock** and choose **OK**.
+
+![Clearing the download mark](../proof/windows-lab/clear-download-mark.png){.part width=7cm}
+
+For many files at once, use PowerShell:
+
+```powershell
+Get-ChildItem .\Signed -File | Unblock-File
+```
+
+### What an administrator sees
+
+When they run a signed installer, Windows names your organisation and the file:
+
+![Windows shows who signed an installer, and its name](../proof/windows-lab/installer-prompt.png)
 
 # Office macros
 
@@ -429,9 +492,9 @@ Expect more work for reviewers. Choose some who can read VBA, the language macro
 
 ## Turn it on
 
-Your Azure operator adds one option and restarts Brigalow. SOP 19 has the steps, including a test and a way back.
+Your Azure operator adds `--macros` to the deployment command and restarts Brigalow. SOP 19 has the steps, including a test and a way back.
 
-Turning it off again stops new uploads. People can still download files that are already signed.
+**Keep `--macros` in the command from then on.** A later run without it turns this off, which stops new uploads. People can still download files that are already signed.
 
 ## Choose who can upload Office files
 
@@ -460,7 +523,7 @@ They're under **User Configuration, Policies, Administrative Templates**. The V3
 
 For people who don't need macros at all, choose **Disable all without notification** instead. In Excel, these choices say *VBA* where the others say *all*.
 
-**The certificate is the same one scripts use.** If you've followed guide 9, it's already in *Trusted Publishers*. If not, do step 1 there first. Trusting it covers everything signed with it, macros as well as scripts.
+**The certificate is the same one scripts use.** If you've followed guide 9, it's already in *Trusted Publishers*. If not, do step 1 there first. Trusting it covers everything signed with it: scripts, macros, programs and installers.
 
 ::: danger
 **Never choose Enable all macros,** not even for testing on a normal computer. Office then stops checking signatures. In our test, it ran hidden code that someone could add to a signed file. With signatures checked, it ignored that code and ran only what was signed.
@@ -472,14 +535,88 @@ For people who don't need macros at all, choose **Disable all without notificati
 |---|---|---|
 | A signed Excel add-in (`.xlam`) is blocked | Excel blocks add-ins marked as coming from the internet, even signed ones | Give them out from a folder you've made a *Trusted Location* that only administrators can change |
 | A signed macro that calls Windows directly doesn't work | Some organisations block that for every macro, and ASD asks for it at Essential Eight levels 2 and 3 | Ask the author to use an ordinary Office command |
+| A signed file opens in Protected View, or a form that shows as it opens gives an error | The file still has its download mark | Clear the mark before you share it. See *Share signed files* in guide 9 |
 | An old signed macro stops working | You turned on the V3 policy, and it has an older signature | Upload it to Brigalow and use the new copy |
 | Someone edits a macro in the signed copy | That removes the signature | They change their own copy and upload it again |
 
 These settings come from Microsoft's guides to [macros from the internet](https://learn.microsoft.com/microsoft-365-apps/security/internet-macros-blocked), [trusted publishers](https://learn.microsoft.com/microsoft-365-apps/security/trusted-publisher) and [V3 signatures](https://support.microsoft.com/topic/2b8b3cae-ad64-4b4b-aa85-c4a98ca6da87). Check them for changes before you roll this out.
 
+# Programs and installers
+
+Brigalow can sign Windows programs (`.exe`), libraries (`.dll`) and installers (`.msi`). It's off until you turn it on.
+
+::: warning
+**Signing programs is only half the job.** Without App Control, unsigned and altered programs still run. Guide 9 covers setting that up.
+:::
+
+## How it differs from scripts
+
+| | PowerShell scripts | Programs and installers |
+|---|---|---|
+| **Who decides** | Harmless ones are signed automatically | A person, unless the checks block it |
+| **What a reviewer goes on** | The whole script | Where it came from, what Brigalow can read in it, and trying it out |
+| **Sandbox** | Runs the script | Scans the file for malware. It can't run Windows programs |
+| **What's signed** | The whole script | The whole file. Signing an installer doesn't sign the files inside it |
+| **What makes computers insist on it** | `AllSigned` and App Control | App Control |
+| **Largest file** | 20 MB | 50 MB |
+
+Programs are checked one at a time, with nothing else running, so a few big ones can hold up other people's uploads.
+
+## What changes for reviewers
+
+Nobody can read a finished program the way they can read a script. So whoever uploads one has to fill in **Where did it come from?**, and Brigalow won't take the file without it. The answer is kept with the file and in the audit log.
+
+![What the uploader says about an installer, and what the file says about itself](images/program-about.png)
+
+None of that is proof. A reviewer needs to:
+
+1. **Check where it came from,** by opening the build or asking the maker.
+2. **Read what Brigalow found.** For an installer, that's every command and script it runs, and the services, settings and files it installs. For a program, it's the maker, product, version, libraries and warning signs.
+3. **Try it out.** They choose **download it to test**. The copy's name ends in `.unsigned`, so it can't start by accident.
+
+![What an installer would do to a computer](images/program-findings.png){.part}
+
+Choose reviewers who can check with the maker, and give them a spare computer that isn't connected to anything important. The steps are in the *User Guide*, guide 10. Once programs are turned on, they're also in Brigalow under **Help**.
+
+## Turn it on
+
+Your Azure operator updates the sandbox image, adds `--programs` to the deployment command and restarts Brigalow. SOP 20 has the steps, including a test and a way back.
+
+**Keep `--programs` in the command from then on.** A later run without it turns this off, which stops new uploads. People can still download files that are already signed.
+
+## Choose who can upload them
+
+::: note
+**When you turn programs on, anyone who can already upload every type of file can upload programs too.** People you've limited to certain types can't, until you tick the new box.
+:::
+
+1. Open **Users** and choose the person's name.
+2. Under **What they can upload**, tick or untick **Programs and installers**.
+3. Choose **Save access**. They're signed out, and the change applies when they sign in again.
+
+Keep this list short. Most people who write scripts don't need it.
+
+## What Brigalow won't sign
+
+| File | What to do instead |
+|---|---|
+| One its maker has already signed | Trust that maker in your App Control policy. Signing it again would hide who made it |
+| A Windows driver | Nothing. Drivers need Microsoft's own signature |
+| `.zip` or `.cab` | Take the programs and installers out, and upload those |
+| `.msix`, `.appx`, `.ocx`, `.msp`, and other patches or transforms | They aren't supported yet |
+| Anything over 50 MB | A build system can send the file's fingerprint and sign through the PKCS#11 module. **None of Brigalow's checks see the file then.** See `docs/integrations/pkcs11.md` in the repository |
+
+## What it doesn't do
+
+- **It doesn't show that a program is safe.** A signature means a named person accepted this exact file.
+- **It doesn't check the files inside an installer.** The malware scan unpacks them, but a reviewer sees only their names and sizes. Get a program signed first, build the installer with the signed copy, then get the installer signed.
+- **It doesn't make other organisations' computers trust it.** Windows there will still say the publisher is unknown.
+
 # API tokens for pipelines
 
-A build pipeline can upload scripts with an API token instead of a person's sign-in. Its scripts go through the same checks, and risky ones still wait for a reviewer. So does every Office file.
+A build pipeline can upload files with an API token instead of a person's sign-in. They go through the same checks. Risky scripts still wait for a reviewer, and so does every Office file, program and installer.
+
+A token can upload the same types of file as the person who made it. For a program or installer, the pipeline also has to say where it came from. The *User Guide* shows how.
 
 ## Create one
 
@@ -507,7 +644,7 @@ Blocking the person who made a token also turns it off.
 
 | How often | What to do | Procedure |
 |---|---|---|
-| Every working day | Check scripts in progress, approvals that are close to closing, and the SIEM, Threat lists and Email pages | SOP 10 |
+| Every working day | Check files in progress, approvals that are close to closing, and the SIEM, Threat lists and Email pages | SOP 10 |
 | Every working day | Rebuild the sandbox image, so malware signatures are fresh | SOP 12 |
 | Monthly | Download the audit log, verify it and store it | SOP 13 |
 | Every three months | Review who has each role | SOP 5 |
@@ -520,12 +657,14 @@ Blocking the person who made a token also turns it off.
 
 | Record | Where | How long |
 |---|---|---|
-| Uploaded scripts, results and decisions | Database | Kept. There's no automatic deletion yet |
+| Uploaded files, results and decisions | Database | Kept. There's no automatic deletion yet |
 | Audit log | Database, and your SIEM | Kept in the database. Your SIEM follows its own settings |
 | Names and sign-ins | Database | Kept, so old records still make sense |
 | Database backups | Azure | 7 days with our template. You can set up to 35 |
 
 Agree on how long to keep uploads with your records team before you start. Uploaded scripts can contain server names and other internal details, and Office files can contain anything that was in the document.
+
+**Watch how full the database gets, especially if you sign programs.** Our template gives it 32 GB, and each program can take up 50 MB. In the Azure portal, look at the database's **Storage percent**.
 
 ## Show people where to get help
 
@@ -541,11 +680,16 @@ Your help desk's name, phone, email and web address can appear on every page. On
 | Someone in the right group has no roles | They joined after signing in, or belong to so many groups that Entra ID leaves the list out | Ask them to sign in again. If that doesn't help, give the role on the **Users** page |
 | **Couldn't finish**, once | A sandbox didn't start | Ask them to upload it again |
 | **Couldn't finish**, every time | Sandboxes can't start. The registry, network or Azure quota may have changed | Look at the sandbox resource group, whose name ends in `-sandbox` |
-| Everything needs review | That's normal for scripts that change things, and for all Office files | Read guide 3 in the *User Guide* |
-| Every Office file **couldn't finish**, but scripts are fine | The sandbox image is older than macro support | Rebuild it with SOP 12 |
+| Everything needs review | That's normal for scripts that change things, and for all Office files, programs and installers | Read guide 3 in the *User Guide* |
+| Uploads stay on **Checking** longer than usual | A program or installer is being checked, and each one is checked alone | Wait. The others start when it's finished |
+| Every Office file or program **couldn't finish**, but scripts are fine | The sandbox image is too old to know about them | Rebuild it with SOP 12 |
+| Brigalow says signing Office macros or programs **isn't turned on**, but it was | Someone ran the deployment command without `--macros` or `--programs` | Put the option back in `app-command` and run it (SOP 19 or 20) |
 | Office says a signed file's macros are blocked | It's the original and not the signed copy, the certificate isn't in *Trusted Publishers*, or Office is too old | See guide 10, then repeat the test in SOP 19 |
-| One signed script can't be downloaded | A threat list has named it. Its page says which | SOP 17 |
-| No signed scripts can be downloaded | The key has been disabled | See SOP 9 |
+| An unsigned or altered program still runs | App Control isn't enforced on that computer | See guide 9 |
+| A program won't run, or an installer fails with error 1625 | App Control doesn't trust it. It may be the original and not the signed copy, or changed since it was signed | Download the signed copy again. If that fails too, check that your policy trusts the certificate |
+| Windows asks before running a signed program, or doesn't say who signed it | The file still has its download mark, or Windows doesn't treat the file server as part of your network | See *Share signed files* in guide 9 |
+| One signed file can't be downloaded | A threat list has named it. Its page says which | SOP 17 |
+| No signed files can be downloaded | The key has been disabled | See SOP 9 |
 | **Not getting through** on the SIEM page | An expired token, a changed address or an untrusted certificate | SOP 11 |
 | **Not getting through** on the Email page, or **Can't update** on Threat lists | A changed permission, password or address | SOP 16 |
 | The whole site is unavailable | Look at `/healthz`. It checks the database and the vault | See below |

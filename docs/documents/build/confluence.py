@@ -2,7 +2,8 @@
 # requires-python = ">=3.11"
 # dependencies = ["python-docx", "pillow"]
 # ///
-"""Builds the Confluence edition: one Word file for each page, in docs/confluence.
+"""Builds the Confluence edition: one Word file for each page, in docs/confluence. The same pages go in
+docs/confluence/markdown as Markdown, each set with its own pictures, for apps that import Markdown and for GitHub.
 
     uv run docs/documents/build/confluence.py                 everything
     uv run docs/documents/build/confluence.py user-guide      one document
@@ -17,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 
 import docx
 import source
@@ -28,6 +30,8 @@ from PIL import Image
 
 HERE = pathlib.Path(__file__).resolve().parent
 OUT = source.REPO / "docs/confluence"
+PLAIN = OUT / "markdown"
+PICTURE = r"\]\(((?:images|diagrams|\.\./proof)/[^)]+)\)"
 # Atlassian allows 30 files at once, 10 MB each and 50 MB together.
 MOST_FILES, MOST_EACH, MOST_TOGETHER = 30, 5_000_000, 50_000_000
 LARGEST = (900, 1200)
@@ -67,7 +71,8 @@ def numbered(text, number):
 
 
 def picture(path, folder):
-    small = folder / path.name
+    # Two folders of proof can hold pictures with the same name.
+    small = folder / (path.name if path.parent.parent == source.ROOT else f"{path.parent.name}-{path.name}")
     if not small.exists():
         image = Image.open(path).convert("RGB")
         image.thumbnail(LARGEST, Image.Resampling.LANCZOS)
@@ -177,15 +182,40 @@ def page(job):
     name, number, heading, text, folder, work, art = job
     doc = source.DOCS["documents"][name]
     whole = title(doc, number, heading) if number else heading
-    text = re.sub(r"\]\(((?:images|diagrams)/[^)]+)\)", lambda m: f"]({picture(source.ROOT / m[1], art)})", text)
+    if number and doc["part"] != "SOP":
+        text = numbered(text, number)
+    markdown(name, number, whole, text, folder.name, work, art)
+    text = re.sub(PICTURE, lambda m: f"]({picture(source.ROOT / m[1], art)})", text)
     draft = work / f"{name}-{number}.md"
-    draft.write_text(numbered(text, number) if number and doc["part"] != "SOP" else text)
+    draft.write_text(text)
     raw = draft.with_suffix(".docx")
     subprocess.run(["pandoc", draft, "-f", source.MARKDOWN, "-t", "docx", "--reference-doc", work / "reference.docx", "--lua-filter", HERE / "confluence.lua", "--syntax-highlighting=none", "-o", raw], check=True)
     out = folder / f"{whole}.docx"
     finish(raw, out, whole)
     assert out.stat().st_size < MOST_EACH, f"{out.name} is too big for Confluence"
     return out
+
+
+def markdown(name, number, whole, text, folder, work, art):
+    """The same page as Markdown. Only the first page of a set links to others, because it's the only one that lists them."""
+    out, used = PLAIN / folder, set()
+
+    def move(m):
+        small = picture(source.ROOT / m[1], art)
+        used.add(small)
+        return f"](images/{small.name})"
+
+    text = re.sub(PICTURE, move, text)
+    if not number:
+        text = re.sub(r"^\| (.+?) \|$", lambda m: m[0] if m[1] == "Page" else f"| [{m[1]}]({urllib.parse.quote(m[1])}.md) |", text, flags=re.M)
+    draft = work / f"{name}-{number}.plain.md"
+    draft.write_text(text)
+    body = subprocess.run(["pandoc", draft, "-f", source.MARKDOWN, "-t", "gfm-raw_html", "--wrap=none", "--lua-filter", HERE / "markdown.lua"], check=True, capture_output=True, text=True).stdout
+    assert not re.search(r"^\s*<(?:img|table|div|figure|span)\b", body, re.M), f"{whole} has HTML in it"
+    (out / "images").mkdir(parents=True, exist_ok=True)
+    for small in used:
+        shutil.copy(small, out / "images")
+    (out / f"{whole}.md").write_text(f"# {whole}\n\n{body}")
 
 
 def start(doc, pages):
@@ -210,11 +240,12 @@ def main():
             folder = OUT / f"{order} {doc['title']}"
             shutil.rmtree(folder, ignore_errors=True)
             folder.mkdir(parents=True)
+            shutil.rmtree(PLAIN / folder.name, ignore_errors=True)
             pages = split(source.body(name))
             assert len(pages) < MOST_FILES, f"{name} has too many pages to import at once"
             jobs.append((name, 0, f"{doc['title']} - Start here", start(doc, pages), folder, work, art))
             jobs += [(name, i, h, t, folder, work, art) for i, (h, t) in enumerate(pages, 1)]
-        for m in {m for j in jobs for m in re.findall(r"\]\(((?:images|diagrams)/[^)]+)\)", j[3])}:
+        for m in {m for j in jobs for m in re.findall(PICTURE, j[3])}:
             picture(source.ROOT / m, art)
         with concurrent.futures.ThreadPoolExecutor(6) as pool:
             made = list(pool.map(page, jobs))

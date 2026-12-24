@@ -55,7 +55,7 @@ def make_diagrams():
 
 def control(doc):
     rows = [("Document", f"Brigalow {doc['title']}"), ("Version", COMMON["version"]), ("Date", COMMON["date"]), ("Status", doc.get("status", "Issued for review")),
-            ("Describes", COMMON["describes"]), ("Sharing", "Public. It has no client, tenant or personal details"), ("Next review", "When Brigalow changes, or within 12 months")]
+            ("Describes", COMMON["describes"]), ("Sharing", doc.get("sharing", "Public. It has no client, tenant or personal details")), ("Next review", "When Brigalow changes, or within 12 months")]
     text = "## About this document {.unnumbered .unlisted}\n\n" + doc["about"] + "\n\n"
     text += "## Document control {.unnumbered .unlisted}\n\n| Item | Detail |\n|---|---|\n" + "".join(f"| {a} | {b} |\n" for a, b in rows)
     text += "\n## Version history {.unnumbered .unlisted}\n\n| Version | Date | What changed |\n|---|---|---|\n" + "".join(f"| {a} | {b} | {c} |\n" for a, b, c in doc.get("history", COMMON["history"]))
@@ -78,7 +78,7 @@ def build(name, work, made):
     # PDF
     text = folder / "body.md"
     # WeasyPrint turns arrowheads and some icons the wrong way in SVG, so the PDF uses the pictures too.
-    text.write_text(body.replace("(diagrams/", f"({(ROOT / 'diagrams').as_uri()}/").replace("(images/", f"({(ROOT / 'images').as_uri()}/"))
+    text.write_text(body.replace("(diagrams/", f"({(ROOT / 'diagrams').as_uri()}/").replace("(images/", f"({(ROOT / 'images').as_uri()}/").replace("(../proof/", f"({(ROOT.parent / 'proof').as_uri()}/"))
     page = work / f"{name}.html"
     (folder / "meta.json").write_text(json.dumps({"title": meta["title"], "part": doc.get("part", "Section")}))
     run("pandoc", text, "-f", MARKDOWN, "-t", "html5", "--standalone", "--template", HERE / "page.html", "--lua-filter", HERE / "filter.lua", "--number-sections", "--toc", "--toc-depth", doc.get("toc", 2),

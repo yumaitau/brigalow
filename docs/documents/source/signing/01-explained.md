@@ -11,6 +11,8 @@ Your Windows computers can be set to run only scripts with your organisation's s
 
 Brigalow is the office that holds the seal. It won't use it until a script has been checked, and nobody can take the seal home.
 
+It can seal Office macros, programs and installers too, if you turn those on. This document starts with scripts, then says what's different about the others.
+
 ::: say
 "We put a digital seal on every script we've checked. Our computers only run scripts with the seal. If anyone changes a script afterwards, the seal breaks and it won't run."
 :::
@@ -21,9 +23,9 @@ These are the most common misunderstandings. Being clear about them early will s
 
 | People often think | What's true |
 |---|---|
-| "Signed means it's safe" | It means your organisation accepted this exact script. A person or a check can still miss something |
-| "Signed means it's secret" | Anyone can open a signed script and read it. Signing isn't encryption |
-| "Signing stops bad scripts" | Signing only marks the good ones. **Windows** stops the others, once you turn that on. Part 7 covers how |
+| "Signed means it's safe" | It means your organisation accepted this exact file. A person or a check can still miss something |
+| "Signed means it's secret" | Anyone who has a signed file can still open it. Signing isn't encryption |
+| "Signing stops bad files" | Signing only marks the good ones. **Windows** stops the others, once you turn that on. Part 7 covers how |
 
 # What's inside a signature
 
@@ -43,7 +45,7 @@ A signed script is the original script with a block of text added to the end. Po
 Signing uses two keys that belong together.
 
 - The **private key** makes signatures. It's the seal itself, so it has to be protected. In Brigalow it lives in a hardware security module (HSM), which is a device built so keys can be used but never copied out.
-- The **public key** checks signatures. It can't make them, so it's safe to share. It travels inside the certificate, in every signed script.
+- The **public key** checks signatures. It can't make them, so it's safe to share. It travels inside the certificate, in every signed file.
 
 That's why a computer can check a signature without being able to forge one, and without contacting Brigalow.
 
@@ -57,6 +59,19 @@ A script is one piece of text, so its signature covers all of it. An Office file
 
 ::: say
 "The seal is on the macros, not on the whole workbook. It says we've read the code. It says nothing about the numbers in the cells."
+:::
+
+## Programs and installers
+
+A program ends in `.exe`, or `.dll` if it's a library that other programs use. An installer ends in `.msi`. Brigalow can sign all three, if you turn it on.
+
+The signature covers the whole file, as it does for a script. Two things are different:
+
+- **Signing an installer doesn't sign the programs inside it.** Each file needs its own signature. Sign the program first, build the installer with the signed copy, then sign the installer.
+- **An installer's signature carries the file's name.** Windows shows that name to the administrator who installs it.
+
+::: say
+"The seal on the box covers the box. Each thing inside needs its own seal."
 :::
 
 # How Brigalow makes one
@@ -79,17 +94,19 @@ Brigalow doesn't sign whatever it's given. Every script goes through the same ch
 
 Restarting a service isn't wrong. It just means a person should look first.
 
-**Office macros always wait for a reviewer.** Brigalow scans the file and points out risks in the code, but it can't run a macro safely to see what it does. Dangerous macros are still blocked.
+**Office macros, programs and installers always wait for a reviewer.** Brigalow scans the file and points out risks, but it can't run these to see what they do. Dangerous ones are still blocked.
+
+Reviewers can read all of a macro's code, but nobody can read a finished program that way. So the uploader has to say where a program came from, and the reviewer checks that. For an installer, the reviewer can also read every command it runs, and what it installs and changes.
 
 ## Then, it's signed
 
 ![How a signature is made](diagrams/sign-make.png)
 
-1. Brigalow works out the script's fingerprint.
-2. It sends **only the fingerprint** to the HSM. The script itself never goes there.
+1. Brigalow works out the file's fingerprint.
+2. It sends **only the fingerprint** to the HSM. The file itself never goes there.
 3. The HSM signs the fingerprint with the private key and sends back the signature.
 4. If timestamps are turned on, a separate service confirms the time.
-5. Brigalow adds the signature to a copy of the script, then checks the result before anyone can download it.
+5. Brigalow adds the signature to a copy of the file, then checks the result before anyone can download it.
 
 The person's original isn't touched. They download a signed copy and use that.
 
@@ -124,13 +141,39 @@ We signed scripts with Brigalow in Azure, then ran them on a Windows server set 
 | Signed, then altered | Refused (`HashMismatch`) | Refused (`HashMismatch`) |
 | Not signed | Refused (`NotSigned`) | Refused (`NotSigned`) |
 
+Later we tried it on five Windows Server 2025 computers in one network, with Group Policy telling them to run only signed scripts. The signed ones ran, and the unsigned and altered ones didn't.
+
+A signature lets a script run, but it doesn't give anyone extra rights. When someone who wasn't an administrator ran our signed script, Windows still wouldn't let them restart the service.
+
+## Windows doesn't check programs by itself
+
+This surprises people. Windows shows who signed a program, but it doesn't stop one that's unsigned, or one that changed after it was signed. **App Control for Business does,** once your IT team turns it on. This is what we saw:
+
+| Program | Without App Control | With App Control |
+|---|---|---|
+| Signed | Runs | Runs |
+| Not signed | **Runs** | Blocked |
+| Signed, then altered | **Runs** | Blocked |
+
+![App Control stops an unsigned program](../proof/windows-lab/app-control-stops-unsigned.png)
+
+With App Control on, an administrator could install a signed installer. Unsigned and altered ones were refused.
+
+![Windows names the publisher and the installer before an administrator installs it](../proof/windows-lab/installer-prompt.png)
+
+To see who signed a program or installer, right-click it, choose **Properties**, then **Digital Signatures**.
+
+## The download mark
+
+Windows marks every file that someone downloads, signed or not, and the mark goes with the file to a shared folder. Until someone clears it, Windows asks before it runs a program, and Office opens files in Protected View. So clear it before you share a signed program, installer or Office file. The *User Guide* shows how, in guide 9.
+
 ## Things that break a signature by accident
 
 - Editing the script, even to fix a typing mistake in a comment
 - Copying the text into a new file
 - Tools that tidy code or change line endings. Git can do this when it's set to convert them
 
-To change a signed script, change the original and get it signed again.
+To change a signed file, change the original and get it signed again. In an Office file, only a change to the macros or forms breaks the signature.
 
 # Why computers trust it
 
@@ -143,23 +186,25 @@ Your IT team puts two public certificates on every computer, once:
 | Certificate | Where it goes | What it does |
 |---|---|---|
 | **Root** | Trusted Root Certification Authorities | Tells Windows that your certificate authority is genuine |
-| **Script signing** | Trusted Publishers | Tells Windows to run this publisher's scripts without asking |
+| **Script signing** | Trusted Publishers | Tells Windows to run this publisher's scripts, and Office to run its macros, without asking |
 
 Both are public, so sending them out doesn't put anything at risk. The private key never leaves the HSM.
 
+If you use App Control, its policy also needs a rule that names your certificate.
+
 ::: warning
-Only your own computers trust these signatures. A script you send to another organisation shows as `UnknownError` there, unless they choose to trust your certificate. That's normal for a private certificate authority.
+Only your own computers trust these signatures. At another organisation, a script you send shows as `UnknownError`, and Windows says a program's publisher is unknown, unless they choose to trust your certificate. That's normal for a private certificate authority.
 :::
 
 # When certificates expire
 
-Certificates last for a set time, often a year. What happens to scripts you've already signed depends on whether they have a timestamp.
+Certificates last for a set time, often a year. What happens to files you've already signed depends on whether they have a timestamp.
 
 ![What a timestamp changes](diagrams/sign-expiry.png)
 
-Without a timestamp, every script you signed stops being valid on the day the certificate expires, and each one has to be signed again. With one, they keep working.
+Without a timestamp, every signature stops being valid on the day the certificate expires, and each file has to be signed again. With one, they keep working.
 
-We recommend timestamps for scripts you'll keep using. There's one thing to weigh up: the timestamp service is outside your organisation, and possibly outside Australia. It receives a fingerprint of the signature, never the script.
+We recommend timestamps for files you'll keep using. There's one thing to weigh up: the timestamp service is outside your organisation, and possibly outside Australia. It receives a fingerprint of the signature, never the file.
 
 # Making Windows insist on it
 
@@ -168,18 +213,23 @@ Signing on its own doesn't stop anything. Windows has two settings that do, and 
 | | `AllSigned` | App Control for Business |
 |---|---|---|
 | **What it is** | A PowerShell setting | A Windows security feature |
-| **What it stops** | Running an unsigned script by mistake | Unapproved programs, and scripts doing powerful things |
-| **Can someone get around it?** | Yes, on purpose. One extra word on the command line is enough when it's set on the computer itself | Much harder. That's what it's for |
+| **What it stops** | Running an unsigned script by mistake. It does nothing about programs | Unapproved programs and installers, and unapproved scripts doing powerful things |
+| **Can someone get around it?** | Yes, on purpose | Much harder. That's what it's for |
 | **How hard is it to set up?** | Easy | Needs planning and a trial period |
 
-We tested both on Windows Server 2025:
+We tested both on Windows Server 2025, with `AllSigned` set by Group Policy:
 
 | | `AllSigned` only | `AllSigned` and App Control |
 |---|---|---|
 | Signed script | Runs normally | Runs normally |
-| Unsigned script | Refused | Refused |
-| Unsigned script, with the extra word | **Runs normally** | Runs, but with its powers taken away |
-| Unsigned program | Runs | Refused |
+| Unsigned or altered script | Refused | Refused |
+| Unsigned script, with `-ExecutionPolicy Bypass` on the command line | Refused | Refused |
+| Unsigned script, with its text piped into PowerShell | **Runs normally** | Runs, but with its powers taken away |
+| Unsigned or altered program | **Runs** | Blocked |
+
+**Set `AllSigned` with Group Policy, not on each computer.** When it's set on the computer itself, `-ExecutionPolicy Bypass` is enough to get past it. Group Policy closes that gap. Piping the text in works either way, and that's why you need App Control too.
+
+We haven't tested Windows 11, PowerShell 7, or App Control sent out by Group Policy or Intune.
 
 Microsoft calls `AllSigned` a way to prevent mistakes, not a security boundary. Use it for good habits, and App Control for protection. The *Administrator Guide* covers rolling them out.
 
@@ -252,7 +302,9 @@ Choose the version that fits your listener.
 
 With Brigalow, each script is checked for malware, read by a set of rules and tried out in a sealed computer. Harmless ones are approved automatically. Risky ones go to a second person, who can't be the author. Dangerous ones are blocked, and nobody can wave them through.
 
-Approved scripts get a digital seal. The key that makes the seal is locked in special hardware in Australia, and can't be copied. Everything is written to a log that shows if it's been tampered with, and our security team gets a copy as it happens."
+Approved scripts get a digital seal. The key that makes the seal is locked in special hardware in Australia, and can't be copied. Everything is written to a log that shows if it's been tampered with, and our security team gets a copy as it happens.
+
+It can do the same for Office macros, programs and installers. A person always decides on those."
 :::
 
 ## In five minutes, to a developer
@@ -266,27 +318,28 @@ Cover these points in order:
 5. **What breaks a signature.** Any edit at all. Keep your original, change that, and upload it again.
 6. **What not to put in a script.** Passwords. Reviewers and auditors can read what you upload.
 7. **Office macros,** if you've turned them on. Upload the file the same way. A person always reads the code first.
+8. **Programs and installers,** if you've turned them on. Say where the file came from, with a link to the build. Get a program signed before you put it in an installer. A person always decides.
 
 ## To a security assessor
 
 - Keys are RSA 3072-bit, made in Azure Key Vault Premium's HSM and marked non-exportable. Brigalow's own identity can read and sign with them, and nothing else.
-- Scripts get standard Microsoft Authenticode signatures with SHA-256. Windows and `osslsigncode` both verify them.
+- Scripts, programs and installers get standard Microsoft Authenticode signatures with SHA-256. Windows and `osslsigncode` both verify them. An installer's signature also covers the names, sizes and times of the parts inside it.
 - Office macros get Microsoft's newest macro signature, called V3. Office 2024 accepts them, with its strictest macro settings on.
-- Nobody can approve their own script. People who manage keys can't upload or approve.
+- Nobody can approve their own upload. People who manage keys can't upload or approve.
 - A missing or incomplete check never leads to a signature.
 - The audit log is add-only and each entry is chained to the one before. It's also sent to your SIEM.
-- Brigalow isn't certified under any scheme. The *Security* document lists what's been tested and the risks that remain.
+- Brigalow isn't certified under any scheme. The *Security* document lists what's been tested and the risks that remain. *Test Evidence* has the results.
 
 # Questions people ask
 
-**Can an administrator get a bad script signed?**
-Not by themselves. Administrators can't override a block, and nobody can approve their own script. Two people working together could approve a risky script, and the audit log would name them both. Anyone with full control of the Azure subscription could change Brigalow itself, so limit who has that.
+**Can an administrator get a bad file signed?**
+Not by themselves. Administrators can't override a block, and nobody can approve their own upload. Two people working together could approve a risky file, and the audit log would name them both. Anyone with full control of the Azure subscription could change Brigalow itself, so limit who has that.
 
 **What if we sign something we shouldn't have?**
-The signed copy keeps working, because computers check signatures without contacting Brigalow. Tell your security team straight away. They can remove it from the places it was shared, block it with App Control or, as a last resort, stop trusting the certificate. The last option stops every script signed with it.
+The signed copy keeps working, because computers check signatures without contacting Brigalow. Tell your security team straight away. They can remove it from the places it was shared, block it with App Control or, as a last resort, stop trusting the certificate. The last option affects everything signed with it.
 
 **What if Brigalow is down?**
-Scripts that are already signed keep running. You can't sign new ones until it's back.
+Files that are already signed keep working. You can't sign new ones until it's back.
 
 **Could someone steal the key?**
 It can't be copied out of the HSM. Someone who took over Brigalow's server could ask the HSM to sign things until they were stopped, which is why every signature is logged.
@@ -294,16 +347,19 @@ It can't be copied out of the HSM. Someone who took over Brigalow's server could
 **Why not let everyone sign their own scripts on their own computer?**
 Then the key is on everyone's computer, where it can be copied. Nobody has checked the scripts, and there's no record of what was signed.
 
-**Do scripts leave Australia?**
+**Do our files leave Australia?**
 No. If you turn on timestamps or Azure Artifact Signing, those services receive fingerprints only.
 
 **Does this cover Office macros?**
 Yes, if you turn it on. People upload Word, Excel and PowerPoint files the same way as scripts, and a person reads every macro before it's signed.
 
-We've tested signed files in Excel, Word and PowerPoint 2024. If you use another version, test it first. It needs updates from about March 2021 or later.
+Signed macros ran in Excel, Word and PowerPoint 2024 with Office's strictest settings. Unsigned and altered ones didn't. We haven't tested Microsoft 365 Apps or older versions, so test yours first. Office needs updates from about March 2021 or later.
+
+**Does this cover programs and installers?**
+Yes, if you turn it on. It takes `.exe`, `.dll` and `.msi` files up to 50 MB, and a person decides on every one. It doesn't sign Windows drivers, or files someone else has already signed. Without App Control, Windows still runs unsigned programs.
 
 **Can we use a certificate from a public authority instead?**
-Brigalow signs with the certificate you give its key. For scripts that only run on your own computers, your own authority is simpler, and you control it.
+Brigalow signs with the certificate you give its key. For files that you only use on your own computers, your own authority is simpler, and you control it.
 
 # Words you'll hear
 
@@ -314,8 +370,11 @@ Brigalow signs with the certificate you give its key. For scripts that only run 
 | **Authenticode** | Microsoft's standard for signatures on programs and scripts |
 | **Certificate** | A file that says who a public key belongs to, and who vouches for that |
 | **Certificate authority (CA)** | Whoever issues certificates. Many organisations run their own |
+| **Download mark** | A note Windows keeps with a downloaded file, so it can be more careful with it. Microsoft calls it the Mark of the Web |
 | **Fingerprint, hash, digest** | Three words for the number worked out from a file's contents |
+| **Group Policy** | How an IT team sends the same settings to many Windows computers |
 | **HSM** | Hardware security module. It uses keys without ever giving them out |
+| **Installer** | A file that puts a program on a computer. Brigalow signs the `.msi` kind |
 | **Macro** | A small program inside a Word, Excel or PowerPoint file, written in a language called VBA |
 | **Private key** | The half that makes signatures. Kept secret |
 | **Public key** | The half that checks signatures. Safe to share |

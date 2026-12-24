@@ -1,0 +1,250 @@
+# The short version
+
+**It works from start to finish.** Five people used Brigalow on five Windows computers to upload, check, approve, sign, share and run real files. Windows ran the signed ones. With the right settings, it refused the unsigned and altered ones.
+
+| Question | Answer | More in |
+|---|---|---|
+| Do signed scripts, macros, programs and installers run on Windows? | Yes | Sections 4 to 6 |
+| Does Windows stop unsigned and altered ones? | Yes, once `AllSigned`, App Control and Office's own settings are on. **Not without them** | Sections 4 to 6 |
+| Can people do only their own job? | Yes | Section 3 |
+| Can someone change the audit log without it showing? | Not in our tests | Section 7 |
+| Does it run in Azure, in Australia, with the key in an HSM? | Yes | Section 8 |
+| Do the automated tests pass? | Yes, all 161 | Section 9 |
+| Has an outside company tested its security? | **No** | Section 11 |
+
+::: note
+**Two settings do most of the work.** Brigalow marks good files. Windows stops the others, and only after you turn on App Control and set `AllSigned` by Group Policy. Without App Control, an altered program still ran.
+:::
+
+# How we tested on Windows
+
+On 24 December 2026 (Australian time), we built a small Windows network in Azure and gave five people their own accounts. They used the live test site in Azure Australia East, which signs with a key in Azure Key Vault's HSM. The network and the accounts have since been deleted.
+
+| Computer | Used for | Person |
+|---|---|---|
+| DC01 | Domain controller. Sends settings to the others by Group Policy | None |
+| FS01 | File server, with App Control on | Priya, administrator |
+| WS01 | Making files, with Office 2024 | Sam, submitter |
+| WS02 | Reviewing | Alex, approver |
+| WS03 | Using the files, with Office 2024 and App Control on | Kim, who has no access to Brigalow |
+
+Morgan, the auditor, used a private window on FS01.
+
+| Software | Version |
+|---|---|
+| Windows | Windows Server 2025 Datacenter, 10.0.26100, on all five |
+| PowerShell | Windows PowerShell 5.1.26100.34029 |
+| Office | Office LTSC 2024, 16.0.17932.21222, 64-bit |
+| Browser | Microsoft Edge 159.0.4402.78 |
+
+Group Policy told every computer except DC01 to trust the signing certificate and run only signed scripts, and told Office to run only signed macros. We loaded the App Control policy on FS01 and WS03 ourselves. It was Microsoft's `AllowMicrosoft` example with our certificate added.
+
+In the pictures, the site's address is covered. Nothing else was changed, apart from cropping and making the files smaller.
+
+# What happened in Brigalow
+
+## Getting access
+
+Each person signed in with their own password and authenticator code. At first, Brigalow let nobody in except Priya.
+
+![Kim has signed in, but nobody has given them a role](../proof/windows-lab/no-access.png)
+
+Priya gave Sam, Alex and Morgan a role each. It applied the next time they opened Brigalow.
+
+![Priya gives Sam the Submitter role, and chooses which types of file Sam can upload](../proof/windows-lab/give-access.png)
+
+## Uploading and deciding
+
+Sam uploaded eight different files. The first six had their results in under three minutes.
+
+| File | What it is | Result |
+|---|---|---|
+| `Get-LargeFiles.ps1` | A script that only reads | Signed by itself after a minute |
+| `Restart-PrintService.ps1` | A script that restarts a service | Alex approved it |
+| `Remove-OldLogs.ps1` | A script that deletes files | Alex rejected it. Sam fixed it, and Alex approved the new one |
+| `Get-Update.ps1` | A script that downloads code and runs it | **Blocked** |
+| `Monthly-Figures.xlsm` | A workbook with a macro and a form | Alex approved its macros |
+| `LabelPrinter.exe` | A program | Alex approved it |
+| `LabelPrinter-Setup.msi` | An installer for that program | Alex approved it |
+| `Printer-Helper.msi` | An installer that starts PowerShell with a hidden command | **Blocked** |
+
+![Sam says where a program came from. Brigalow won't accept it without that](../proof/windows-lab/upload-program.png)
+
+![Alex reviews the program](../proof/windows-lab/review-program.png){.part}
+
+![Alex rejects a script and says why](../proof/windows-lab/reject-with-reason.png)
+
+![Sam sees the reason, who gave it and what to do next](../proof/windows-lab/author-sees-reason.png)
+
+![Brigalow blocks an installer, and names the command that caused it](../proof/windows-lab/blocked-installer.png){.part}
+
+![Sam's uploads after the second round](../proof/windows-lab/results.png)
+
+## Staying in their own lane
+
+| Who | Tried to | Result |
+|---|---|---|
+| Sam, submitter | Open the users, audit log, Sentinel and threat list pages | Refused |
+| Morgan, auditor | Approve or reject a file | There's no button |
+| Morgan, auditor | Open the users page | Refused |
+| Kim, no role | Get in | Refused |
+| Sam, after Priya blocked them | Sign in again | Refused |
+
+# What Windows did with scripts
+
+Kim used the files from the shared folder, like anyone in a department would.
+
+| Kim tried to | `AllSigned` by Group Policy | `AllSigned` and App Control |
+|---|---|---|
+| Run the signed script | Ran | Ran |
+| Run the unsigned one | Refused | Refused |
+| Run a signed one with one character changed | Refused | Refused |
+| Run the unsigned one with `-ExecutionPolicy Bypass` | Refused | Refused |
+| Pipe the unsigned text into PowerShell | **Ran, with full freedom** | Ran, but restricted |
+
+![Windows runs the signed script and refuses the unsigned one, even with Bypass](../proof/windows-lab/scripts-user.png)
+
+**A signature doesn't give anyone more rights.** When Kim ran the signed script that restarts the print service, Windows wouldn't let it, because Kim isn't an administrator. When Priya ran it, the service restarted.
+
+![Priya runs the signed script, and the print service restarts](../proof/windows-lab/scripts-administrator.png)
+
+::: note
+In an earlier test, `AllSigned` was set on the computer itself and not by Group Policy. There, `-ExecutionPolicy Bypass` did get past it. Use Group Policy.
+:::
+
+# What Windows did with programs and installers
+
+## Programs
+
+| | Without App Control | With App Control |
+|---|---|---|
+| Signed | Ran | Ran |
+| Unsigned | **Ran** | Blocked |
+| Signed, with one bit changed | **Ran** | Blocked |
+
+**Windows doesn't check a program's signature by itself.** Without App Control, the unsigned program opened with no warning at all.
+
+![App Control blocks the unsigned program](../proof/windows-lab/app-control-stops-unsigned.png)
+
+Windows also recorded each one it blocked, as event 3077 in the *CodeIntegrity* log.
+
+![The signed copy names its publisher](../proof/windows-lab/digital-signatures.png){.part width=7cm}
+
+## Installers
+
+Priya ran these as an administrator, with App Control on.
+
+| | Result |
+|---|---|
+| Signed | Installed. Its set-up step ran, and the program inside was trusted too |
+| Unsigned | Refused, error 1625 |
+| Signed, with one byte changed | Refused, error 1625 |
+
+![Windows refuses the unsigned installer, even for an administrator](../proof/windows-lab/installer-refused.png)
+
+![Windows names the publisher and the signed installer](../proof/windows-lab/installer-prompt.png)
+
+# What Office did with macros
+
+## In a workbook people used
+
+The signed workbook's macro ran and showed its form, with the right total. Its button worked. The unsigned one opened, but its macro didn't run.
+
+![The form in the signed workbook](../proof/windows-lab/excel-form.png)
+
+## In every type of file
+
+On another computer the same day, we opened files of all eight types in Excel, Word and PowerPoint 2024. Office was set to run only macros from trusted publishers, with the newest kind of signature.
+
+| File | Did the macro run? |
+|---|---|
+| Signed, all eight types | Yes, without asking |
+| The same files, not signed | No |
+| One file's signature on another file's code | No |
+| Signed, then typed in and saved | Yes. It kept its signature |
+| Signed, then its macro was changed | No. Office removed the signature |
+| Signed by a publisher the computer doesn't trust | No |
+| Signed, and marked as downloaded | Yes, after choosing **Enable Editing**. Excel add-ins (`.xlam`) didn't |
+
+![Excel refuses a macro that was swapped after signing](../proof/office-macros/excel-swapped.png)
+
+**We also tried to hide code.** Office keeps a compiled copy of each macro. We put different code in that copy after signing. Office ignored it whenever it relied on the signature. It ran only when Office was set to allow every macro, so never use that setting.
+
+# What the audit log showed
+
+| What we did | What happened |
+|---|---|
+| Counted the entries in Microsoft Sentinel | All 431 were there, each with the same fingerprint as in Brigalow |
+| Checked the downloaded log with `brig audit verify` | It passed |
+| Changed one ticket number in a copy and checked again | It failed, and named the entry |
+
+![Morgan reads who did what, and when](../proof/windows-lab/audit-log.png){.part}
+
+![The Sentinel page](../proof/windows-lab/sentinel.png)
+
+# What we tested in Azure
+
+These were done on 23 December 2026, in Azure Australia East.
+
+| What we did | What happened |
+|---|---|
+| Signed scripts and an ordinary file with an HSM key | OpenSSL, `osslsigncode` and Windows accepted them |
+| Sent a fingerprint straight to the script key, skipping the checks | Refused |
+| Installed Brigalow from nothing, with only our scripts | Ready in about 17 minutes. No password was typed, shown or saved |
+| Tried to read the password vault from the internet, as the Azure Owner | Refused, and recorded |
+| Restored the database to a new server | Ready in 8 minutes, with every audit entry |
+| Had a script in the sandbox try to reach other systems | The first try could look up a name through Azure's own DNS. We blocked that, and nothing got through after |
+| Signed a script with Azure Artifact Signing | It worked. Its certificate changes about once a day, so it doesn't suit computers that rely on `AllSigned` |
+| Sent email from a shared mailbox in another tenant | It arrived, with no password stored anywhere |
+
+# What the automated tests cover
+
+All 161 passed on 24 December 2026. They run against a real database, a software HSM and a test sign-in service. The list is in `docs/acceptance-tests.md` in the repository.
+
+| Area | Examples |
+|---|---|
+| Deciding | Nobody approves their own file. A block can't be overridden. A rejection needs a reason |
+| Signing | Signed scripts, programs and installers pass an independent checker, `osslsigncode`. Altered ones fail |
+| Macros | Brigalow works out the same hash as Microsoft's own tool for four files made in Office 2024 |
+| Separation | One organisation can't see or change another's records |
+| Audit log | Changed, removed and reordered entries are found |
+| Damaged files | Every build feeds deliberately damaged files to the code that reads them |
+
+# What we found and fixed
+
+| What we found on Windows | What we did |
+|---|---|
+| Windows called our installer `2976fd.msi` when it asked an administrator to allow it | Brigalow now puts the file's name in an installer's signature |
+| A small installer said it installs "0.0 MB" | It now shows KB |
+| Windows asks everyone before a downloaded program runs, even a signed one | Our guides and Brigalow's help now say to clear the download mark before sharing |
+| A form that shows when a workbook opens gives an error as Excel leaves Protected View | Excel does the same with the unsigned original, so signing isn't the cause. Clearing the download mark avoids it |
+| Windows warned about every program on the file server, and didn't show who signed it | Our guides now say to tell Windows the server is on your own network |
+
+While updating these documents, we also found that a file waiting more than 30 minutes behind others was given up on. Brigalow now lets it wait.
+
+![Tick Unblock to clear the download mark](../proof/windows-lab/clear-download-mark.png){.part width=7cm}
+
+# What we haven't tested
+
+| Not tested | What to do |
+|---|---|
+| **Security, by an outside company** | Arrange a test of your own set-up before you rely on it |
+| Windows 11 and PowerShell 7 | Try both in your pilot |
+| Microsoft 365 Apps, 32-bit Office, and versions before 2024 | Follow SOP 19 with your version |
+| App Control sent out by Group Policy or Intune | Test it on a few computers in audit mode first |
+| App Control with your own rules | Ours was Microsoft's example. A real policy needs its own design |
+| Programs and installers from other makers, on Windows | We wrote ours for the test. `osslsigncode` also checked signatures we put on the real 7-Zip ones |
+| Heavy use | One person made ten uploads. Try your own busiest day |
+
+# Check it yourself
+
+Everything here is in the repository, in `docs/proof`. Each folder has a `README.md`, and most have a results file.
+
+| Folder | What's in it |
+|---|---|
+| `windows-lab` | The five computers, with 26 pictures |
+| `office-macros` | Every macro test, with pictures |
+| `app-control` | How we built the App Control policy |
+| `azure-australia-east` | Signed files you can check on your own computer |
+| `azure-artifact-signing` | The same, signed by Microsoft's service |
+| `operations` | The audit log, Sentinel, backups, passwords and email |
