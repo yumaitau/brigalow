@@ -156,6 +156,9 @@ pub fn attach_timestamp(cms: &[u8], token: &[u8]) -> Result<Vec<u8>> {
         return Err(Error::Certificate);
     }
     let token = ContentInfo::from_der(token).map_err(|_| Error::Certificate)?;
+    if token.content_type != oid("1.2.840.113549.1.7.2") {
+        return Err(Error::Certificate);
+    }
     signers[0].unsigned_attrs = Some(
         SetOfVec::try_from(vec![attribute(
             "1.2.840.113549.1.9.16.2.14",

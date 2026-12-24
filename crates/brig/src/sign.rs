@@ -79,17 +79,19 @@ fn check_terminal_state(state: RequestState) -> Result<(), &'static str> {
     }
 }
 
-pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
-    if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
-        println!("usage: brig sign --server <https://origin> --org <uuid> --project <uuid> --policy <id|name> --output <file> [--format raw|cms] [--ca-file <pem>] <artifact>");
-        return Ok(());
-    }
+fn parse_args(args: &[OsString]) -> Result<(BTreeMap<&str, &str>, PathBuf), &'static str> {
     let mut options = BTreeMap::new();
     let mut file = None;
     let mut i = 0;
+    let mut flags_done = false;
     while i < args.len() {
         let value = args[i].to_str().ok_or("arguments must be UTF-8")?;
-        if value.starts_with("--") {
+        if !flags_done && value == "--" {
+            flags_done = true;
+            i += 1;
+            continue;
+        }
+        if !flags_done && value.starts_with("--") {
             if ![
                 "--policy",
                 "--format",
@@ -118,6 +120,16 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
             i += 1;
         }
     }
+    let path = file.ok_or("artifact required")?;
+    Ok((options, path))
+}
+
+pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
+    if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
+        println!("usage: brig sign --server <https://origin> --org <uuid> --project <uuid> --policy <id|name> --output <file> [--format raw|cms] [--ca-file <pem>] [--] <artifact>");
+        return Ok(());
+    }
+    let (options, path) = parse_args(args)?;
     let required = |name| {
         options
             .get(name)
@@ -151,7 +163,15 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(120));
     if let Some(path) = options.get("--ca-file") {
-        let cert = std::fs::read(path).map_err(|_| "cannot read server CA")?;
+        let mut cert = Vec::new();
+        std::fs::File::open(path)
+            .map_err(|_| "cannot read server CA")?
+            .take(262_145)
+            .read_to_end(&mut cert)
+            .map_err(|_| "cannot read server CA")?;
+        if cert.len() > 262_144 {
+            return Err("invalid server CA");
+        }
         builder = builder.add_root_certificate(
             reqwest::Certificate::from_pem(&cert).map_err(|_| "invalid server CA")?,
         );
@@ -189,6 +209,9 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
     .map_err(|_| "invalid policy response")?;
     check_policy(selector, project, &policy)?;
     let output = PathBuf::from(required("--output")?);
+    if output.as_os_str().is_empty() {
+        return Err("invalid output path");
+    }
     if output.exists()
         || (policy.timestamp != brigalow_core::policy::Timestamp::Disabled
             && PathBuf::from(format!("{}.tsr", output.display())).exists())
@@ -201,12 +224,14 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
         "cms" => Format::Cms,
         _ => return Err("format must be raw or cms"),
     };
-    let path = file.ok_or("artifact required")?;
     let name = path
         .file_name()
         .and_then(|v| v.to_str())
         .ok_or("invalid artifact name")?
         .to_string();
+    if name.chars().count() > 200 {
+        return Err("artifact name exceeds 200 characters");
+    }
     let mut reader = std::fs::File::open(path).map_err(|_| "cannot read artifact")?;
     let mut hash = Sha256::new();
     let mut buffer = [0u8; 65536];
@@ -359,5 +384,22 @@ mod tests {
             check_terminal_state(RequestState::Failed),
             Err("signing request failed")
         );
+    }
+
+    #[test]
+    fn parse_args_supports_double_dash_for_leading_dash_artifacts() {
+        let args: Vec<OsString> = ["--output", "out.sig", "--", "--weird.bin"]
+            .into_iter()
+            .map(OsString::from)
+            .collect();
+        let (opts, path) = parse_args(&args).unwrap();
+        assert_eq!(opts.get("--output"), Some(&"out.sig"));
+        assert_eq!(path, PathBuf::from("--weird.bin"));
+
+        let extra: Vec<OsString> = ["--", "a.bin", "b.bin"]
+            .into_iter()
+            .map(OsString::from)
+            .collect();
+        assert_eq!(parse_args(&extra), Err("expected one artifact"));
     }
 }

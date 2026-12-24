@@ -33,12 +33,15 @@ class Wrapper(unittest.TestCase):
         self.assertNotIn(token, str(run.call_args.args))
         self.assertNotIn(credential, str(run.call_args.args))
         self.assertNotIn("BRIGALOW_TOKEN", env)
+        self.assertEqual(run.call_args.args[0][-2:], ["--", "artifact.bin"])
 
     def test_redirects_and_plaintext_refused(self):
         with self.assertRaises(ValueError):
             action.NoRedirect().redirect_request(None)
         with self.assertRaises(ValueError):
             action.sign({"BRIGALOW_INPUT_ORG":str(uuid.uuid4()), "ACTIONS_ID_TOKEN_REQUEST_URL":"http://localhost/token"})
+        with self.assertRaises(ValueError):
+            action.sign({"BRIGALOW_INPUT_ORG":str(uuid.uuid4()), "ACTIONS_ID_TOKEN_REQUEST_URL":"https://oidc.example/token", "ACTIONS_ID_TOKEN_REQUEST_TOKEN":"bad\r\nheader"})
 
 if __name__ == "__main__":
     unittest.main()

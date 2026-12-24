@@ -240,6 +240,9 @@ pub(crate) fn signed_data(
     };
     if let Some(token) = timestamp {
         let token = ContentInfo::from_der(token).map_err(error)?;
+        if token.content_type != oid("1.2.840.113549.1.7.2") {
+            return Err(Error::Certificate);
+        }
         let mut signers = data.signer_infos.0.into_vec();
         // Microsoft's RFC 3161 countersignature attribute.
         signers[0].unsigned_attrs = Some(
