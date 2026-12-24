@@ -121,7 +121,7 @@ Approving lets this exact file be signed. The audit log records every decision, 
 
 ### Get Office macros signed
 
-Whoever runs your Brigalow server has to turn this on first. We've [tested signed files in Excel, Word and PowerPoint 2024](docs/proof/office-macros/README.md). If you use another version, test it before you rely on it.
+Whoever runs your Brigalow server has to turn this on first. We've [tested signed files in Excel, Word and PowerPoint 2024](docs/proof/office-macros/README.md). Excel in Microsoft 365 Apps [worked too](docs/proof/microsoft-365-apps/README.md), but we haven't finished testing Word and PowerPoint there. Test your own version before you rely on it.
 
 **1. Upload the file.** Save it as a type that allows macros, such as `.docm`, `.xlsm` or `.pptm`. Take out passwords and private information, because Brigalow keeps a copy of the whole file. Then add it on the **Scripts** page, the same way as a script.
 
@@ -243,6 +243,8 @@ On 24 December 2026 we built a small Windows network with five computers and gav
 | Programs, without App Control | Ran | **Ran** |
 | Installers, with App Control on | Installed | Refused |
 | [Macros in Office 2024](docs/proof/office-macros/README.md), with its strictest settings | Ran | Didn't run |
+| [Excel in Microsoft 365 Apps](docs/proof/microsoft-365-apps/README.md) on Windows 11, with the same settings | Ran | Didn't run |
+| [Installed add-ins](docs/proof/microsoft-365-apps/README.md#installed-add-ins-need-one-more-policy) in Excel and PowerPoint, with the same settings | Ran | **Ran**, until we set one more policy |
 
 ![Windows asks an administrator whether to install a signed installer, and names the publisher and the file](docs/proof/windows-lab/installer-prompt.png)
 
@@ -267,7 +269,8 @@ There are also 164 automated tests. GitHub runs them on every change, against a 
 
 ### What this doesn't show
 
-- **Microsoft 365 Apps, 32-bit or older Office, and Office on Windows 11.** We used 64-bit Office LTSC 2024 on Windows Server 2025.
+- **Word and PowerPoint presentations in Microsoft 365 Apps.** We had no licence, so [only part of the test](docs/proof/microsoft-365-apps/README.md) could be done. Excel worked.
+- **32-bit or older Office.**
 - **App Control sent by Group Policy or Intune.** We loaded the policy on each computer.
 - **Heavy use, or other makers' software on Windows.**
 - **Public trust.** Our certificates are private, so they're trusted only on computers where you install them.

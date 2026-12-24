@@ -756,7 +756,7 @@ AZKVAuditLogs
 :::
 
 ::: warning
-**We've tested this with Office 2024 only.** The test in steps 5 to 7 tells you it works with your version and your settings. Don't skip it, and don't go on to production if it fails.
+**We've tested this with Office 2024, and partly with Microsoft 365 Apps.** There, Excel files worked, but we couldn't finish Word and PowerPoint. The test in steps 5 to 7 tells you it works with your version and your settings. Don't skip it, and don't go on to production if it fails.
 :::
 
 **Before you start.** Set up a test Windows computer. It needs your usual version of Office, the test site's certificates (*Administrator Guide*, guide 9, step 1) and the Office policies in guide 10. Read guide 8 in the *User Guide* with the people who'll review macros.
@@ -807,6 +807,8 @@ AZKVAuditLogs
    - a Word file, with the macro named `AutoOpen`. Type in the document instead of a cell
    - a PowerPoint file, with the macro named `Test`. It won't run by itself, so press **Alt+F8** and run it each time
    - one of your own files, with a form if you use them
+
+   If people use add-ins, also install an unsigned one and restart the program. The add-in shouldn't load.
 
 **If any result is different,** stop, turn macros off as described below, and report it to the Brigalow project without including anything sensitive.
 

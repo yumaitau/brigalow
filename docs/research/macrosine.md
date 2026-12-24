@@ -13,7 +13,7 @@ Its [case study](https://docs.fujitsu/documents/apac-adauntingtaskofofficemacrom
 | | Macrosine | Brigalow |
 | --- | --- | --- |
 | PowerShell upload, scan, sandbox, sign, download | Yes | Yes |
-| Office macros (VBA) | Yes | Yes, off by default. Checked, read by a person and signed. [Tested in desktop Office 2024](../proof/office-macros/README.md) |
+| Office macros (VBA) | Yes | Yes, off by default. Checked, read by a person and signed. Tested in [Office 2024](../proof/office-macros/README.md) and [Excel in Microsoft 365 Apps](../proof/microsoft-365-apps/README.md) |
 | Programs and installers (`.exe`, `.dll`, `.msi`) | Not stated. Its features page names only macros and PowerShell scripts, with "a range of scripting files" | Yes, off by default. A person approves every one. [Tested on Windows Server 2025](../proof/windows-lab/README.md) |
 | Sandbox | FortiSandbox or Trellix IVX, bought separately (shown in screenshots) | Built in; Linux only, so Windows-only behaviour goes to a reviewer |
 | Risk levels | Clean, Low, Medium, High | Same levels, each with a plain reason and, where there is one, a line number |
@@ -54,7 +54,7 @@ Its [case study](https://docs.fujitsu/documents/apac-adauntingtaskofofficemacrom
 
 ## Recommended order
 
-1. **Test signed macros in Microsoft 365 Apps**, which most customers use. We've tested Office 2024.
+1. **Finish testing macros in Microsoft 365 Apps**, which most customers use. [Excel works](../proof/microsoft-365-apps/README.md). Word and PowerPoint presentations need a computer with a licence.
 2. **A Windows sandbox**, so fewer ordinary admin scripts need a reviewer.
 3. **Folder scan and bulk signing**, with a report of what is unsigned, signed with an old format, or risky.
 4. **A ServiceNow app.**

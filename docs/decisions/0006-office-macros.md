@@ -54,7 +54,9 @@ On 24 December 2026, in Office LTSC 2024 on Windows. [The full results](../proof
 - A signed file with a form is accepted.
 - Office ignores a compiled copy added after signing, unless all macros are allowed.
 
-Still to test: Microsoft 365 Apps, older versions, and 32-bit Office.
+[Excel in Microsoft 365 Apps](../proof/microsoft-365-apps/README.md) accepts a file with only a V3 signature too, and runs one whose compiled copy has been removed. An installed add-in runs unsigned there unless Office is also told that add-ins must be signed.
+
+Still to test: Word and PowerPoint presentations in Microsoft 365 Apps, older versions, and 32-bit Office.
 
 ## Alternatives
 

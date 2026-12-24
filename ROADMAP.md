@@ -39,7 +39,7 @@ None of this was in the original phases.
 | **SIEM:** Splunk, Microsoft Sentinel, syslog and HTTPS | AT-SIEM-01 | Sentinel only. The rest were tested against a local stand-in |
 | **Email** and reminders through Microsoft Graph | AT-MAIL-01 and 02 | [One mailbox](docs/proof/operations/README.md#email-from-another-tenant) |
 | **Threat lists** by TAXII 2.1, and MITRE ATT&CK | AT-INTEL-01 | MITRE's server only |
-| **Office macros** | AT-MAC-01 to 04 | [Office 2024](docs/proof/office-macros/README.md) |
+| **Office macros** | AT-MAC-01 to 04 | [Office 2024](docs/proof/office-macros/README.md), and [Excel in Microsoft 365 Apps](docs/proof/microsoft-365-apps/README.md) |
 | **Programs and installers** | AT-PRG-01 to 04 | [Windows Server 2025](docs/proof/windows-lab/README.md) and [Windows 11](docs/proof/windows-11/README.md) |
 | **Deleting old files** after a period an administrator chooses | AT-RET-01 to 03 | Not yet. It deletes nothing until someone chooses |
 
@@ -54,13 +54,13 @@ We also wrote the [PDF and Word documents](docs/documents/README.md), pages for 
 | No page for keys or policies | Custodians and administrators use the API |
 | One server only | Upgrades interrupt people for a moment |
 | The recommended Azure production design hasn't been built | The templates make the test design |
-| Not tested: Microsoft 365 Apps, 32-bit or older Office, Office on Windows 11, App Control sent by Group Policy or Intune, a vendor's PKCS#11 HSM, a real Kubernetes cluster, heavy use | Test with what you use |
+| Not tested: Word and PowerPoint presentations in Microsoft 365 Apps, 32-bit or older Office, App Control sent by Group Policy or Intune, a vendor's PKCS#11 HSM, a real Kubernetes cluster, heavy use | Test with what you use |
 
 ## What comes next
 
 First, in the [recommended order](docs/research/macrosine.md#recommended-order):
 
-1. Test signed macros in Microsoft 365 Apps.
+1. Finish [testing macros in Microsoft 365 Apps](docs/proof/microsoft-365-apps/README.md). Excel works. Word, presentations, and editing or downloading a signed file need a computer with a licence.
 2. A Windows sandbox, so fewer ordinary scripts need a reviewer. It could also give reviewers more to go on for programs.
 3. Scan folders and sign in bulk, with a report of what's unsigned or risky. Every risky file would still need its own decision.
 4. A ServiceNow app.

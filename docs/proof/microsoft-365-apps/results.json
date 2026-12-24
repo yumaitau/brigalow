@@ -1,0 +1,76 @@
+{
+  "date": "2026-12-24",
+  "windows": "Windows 11 Enterprise 25H2, build 26200.10251",
+  "office": "O365ProPlusRetail 16.0.20625.20254 x64, Monthly Enterprise Channel",
+  "licence": "none: every app showed a sign-in window",
+  "person": "an ordinary user",
+  "policies": {
+    "recommended": {
+      "vbawarnings": 3,
+      "vbadigsigtrustedpublishers": 1,
+      "vbarequirelmtrustedpublisher": 1,
+      "vbarequiredigsigwithcodesigningeku": 1,
+      "blockcontentexecutionfrominternet": 1,
+      "onlytrustvbasignaturev3": 1
+    },
+    "recommended and add-ins": {
+      "as recommended, plus requireaddinsig": 1
+    },
+    "v3_off": {
+      "vbawarnings": 3,
+      "onlytrustvbasignaturev3": 0
+    },
+    "default": {},
+    "control": {
+      "vbawarnings": 1
+    }
+  },
+  "results": [
+    {"app": "Excel", "file": "xlsm", "signed": true, "policies": "recommended", "ran": "signed source"},
+    {"app": "Excel", "file": "xlsm", "signed": false, "policies": "recommended", "ran": null},
+    {"app": "Excel", "file": "xlsm", "signed": false, "policies": "control", "ran": "source"},
+    {"app": "Excel", "file": "xltm", "signed": true, "policies": "recommended", "ran": "signed source"},
+    {"app": "Excel", "file": "xltm", "signed": false, "policies": "recommended", "ran": null},
+    {"app": "Excel", "file": "xltm", "signed": false, "policies": "control", "ran": "source"},
+    {"app": "Excel", "file": "xlam", "signed": true, "policies": "recommended", "ran": "signed source"},
+    {"app": "Excel", "file": "xlam", "signed": false, "policies": "recommended", "ran": null},
+    {"app": "Excel", "file": "xlam", "signed": false, "policies": "control", "ran": "source"},
+    {"app": "Excel", "file": "xlsm", "signed": false, "policies": "default", "ran": null, "offered": "Enable Content"},
+    {"app": "Excel", "file": "xlsm", "signed": true, "policies": "recommended", "ran": null, "change": "code swapped, signature kept"},
+    {"app": "Excel", "file": "xlsm", "signed": true, "policies": "v3_off", "ran": null, "change": "code swapped, signature kept"},
+    {"app": "Excel", "file": "xlsm", "signed": true, "policies": "control", "ran": "swapped code", "change": "code swapped, signature kept"},
+    {"app": "Excel", "file": "xlsm", "signed": true, "policies": "recommended", "ran": null, "change": "publisher not trusted"},
+    {"app": "Excel", "file": "xlsm", "signed": true, "policies": "default", "ran": null, "change": "publisher not trusted", "offered": "Enable Content"},
+    {"app": "Excel", "file": "xlsm", "signed": true, "policies": "control", "ran": "signed source", "change": "publisher not trusted"},
+    {"app": "Excel", "file": "xlsm with a form", "signed": true, "policies": "recommended", "ran": "signed source", "form": "shown, button worked"},
+    {"app": "Excel", "file": "xlsm with a form, signed by the Azure test site", "signed": true, "policies": "recommended and add-ins", "ran": null, "change": "certificate not trusted yet"},
+    {"app": "Excel", "file": "xlsm with a form, signed by the Azure test site", "signed": true, "policies": "recommended and add-ins", "ran": "signed source", "form": "shown, right total"},
+    {"app": "Excel", "file": "xlsm", "signed": true, "policies": "recommended", "ran": "signed source", "change": "other compiled copy added"},
+    {"app": "Excel", "file": "xlsm", "signed": true, "policies": "v3_off", "ran": "signed source", "change": "other compiled copy added"},
+    {"app": "Excel", "file": "xlsm", "signed": true, "policies": "default", "ran": "signed source", "change": "other compiled copy added"},
+    {"app": "Excel", "file": "xlsm", "signed": true, "policies": "control", "ran": "signed source", "change": "other compiled copy added", "note": "the attack didn't work even with all macros allowed, so this proves nothing about the signature check"},
+    {"app": "Excel", "file": "xlam, installed", "signed": true, "policies": "recommended", "ran": "signed source"},
+    {"app": "Excel", "file": "xlam, installed", "signed": true, "policies": "recommended and add-ins", "ran": "signed source"},
+    {"app": "Excel", "file": "xlam, installed", "signed": false, "policies": "recommended", "ran": "unsigned source"},
+    {"app": "Excel", "file": "xlam, installed", "signed": false, "policies": "recommended and add-ins", "ran": null},
+    {"app": "PowerPoint", "file": "ppam, installed", "signed": true, "policies": "recommended", "ran": "signed source"},
+    {"app": "PowerPoint", "file": "ppam, installed", "signed": true, "policies": "recommended and add-ins", "ran": "signed source"},
+    {"app": "PowerPoint", "file": "ppam, installed", "signed": false, "policies": "recommended", "ran": "unsigned source"},
+    {"app": "PowerPoint", "file": "ppam, installed", "signed": false, "policies": "recommended and add-ins", "ran": null},
+    {"app": "PowerPoint", "file": "ppam, installed", "signed": true, "policies": "recommended and add-ins", "ran": null, "change": "code swapped, signature kept"},
+    {"app": "PowerPoint", "file": "ppam, installed", "signed": true, "policies": "control", "ran": "swapped code", "change": "code swapped, signature kept"},
+    {"app": "PowerPoint", "file": "ppam, installed", "signed": true, "policies": "recommended and add-ins", "ran": null, "change": "publisher not trusted"},
+    {"app": "PowerPoint", "file": "ppam, installed", "signed": true, "policies": "control", "ran": "signed source", "change": "publisher not trusted"},
+    {"app": "Word", "file": "docm", "signed": true, "policies": "recommended", "ran": "signed source", "note": "only the first time Word opened"},
+    {"app": "Word", "file": "docm", "signed": true, "policies": "recommended", "ran": "unknown", "note": "the sign-in window came first, so this isn't a result"},
+    {"app": "Word", "file": "docm", "signed": false, "policies": "recommended", "ran": "unknown", "note": "the sign-in window came first, so this isn't a result"},
+    {"app": "Word", "file": "docm, code swapped", "signed": true, "policies": "recommended", "ran": "unknown", "note": "the sign-in window came first, so this isn't a result"},
+    {"app": "Word", "file": "docm, publisher not trusted", "signed": true, "policies": "recommended", "ran": "unknown", "note": "the sign-in window came first, so this isn't a result"},
+    {"app": "Word", "file": "docm, other compiled copy added", "signed": true, "policies": "recommended", "ran": "unknown", "note": "the sign-in window came first, so this isn't a result"},
+    {"app": "Word", "file": "dotm", "signed": true, "policies": "recommended", "ran": "unknown", "note": "the sign-in window came first, so this isn't a result"},
+    {"app": "Word", "file": "dotm", "signed": false, "policies": "recommended", "ran": "unknown", "note": "the sign-in window came first, so this isn't a result"},
+    {"app": "Word", "file": "dotm, in the STARTUP folder", "signed": true, "policies": "recommended", "ran": "unknown", "note": "the sign-in window came first, so this isn't a result"},
+    {"app": "Word", "file": "dotm, in the STARTUP folder", "signed": false, "policies": "recommended", "ran": "unknown", "note": "the sign-in window came first, so this isn't a result"},
+    {"app": "Word", "file": "dotm, in the STARTUP folder", "signed": false, "policies": "control", "ran": "unknown", "note": "the sign-in window came first, so this isn't a result"}
+  ]
+}

@@ -171,6 +171,23 @@ On another computer the same day, we opened files of all eight types in Excel, W
 
 **We also tried to hide code.** Office keeps a compiled copy of each macro. We put different code in that copy after signing. Office ignored it whenever it relied on the signature. It ran only when Office was set to allow every macro, so never use that setting.
 
+## In Microsoft 365 Apps
+
+Later that day, we tried Microsoft 365 Apps, 16.0.20625.20254, on Windows 11 Enterprise 25H2. **We had no licence, so a sign-in window covered each program soon after it opened.** We counted only what happened before that.
+
+| What we opened | Result |
+|---|---|
+| Excel workbook, template and add-in, signed | The macros ran |
+| Unsigned copies of those, a workbook with swapped code, and one from a publisher the computer doesn't trust | The macros didn't run. They did once we allowed all macros, so the settings made the difference |
+| The workbook signed by the test site | Its macro and form worked, once the computer trusted the site's certificate |
+| Unsigned add-ins, installed in Excel and PowerPoint | **They ran,** until we set the policy that says add-ins must be signed |
+| Signed add-ins, installed in Excel and PowerPoint | They ran with that policy on |
+| Word documents | One signed document worked the first time. After that the sign-in window came first, so we can't say |
+
+![Excel in Microsoft 365 Apps runs the macro in a workbook signed by the test site](../proof/microsoft-365-apps/excel-signed-by-the-site.png)
+
+Hidden code didn't run here even with all macros allowed. So that attack doesn't work in this version, and we can't tell whether the signature would have stopped it.
+
 # Windows 11 and PowerShell 7
 
 The same day, we used the signed files on a Windows 11 Enterprise 25H2 computer, as an ordinary user. Programs and installers gave the same results as in section 5. Scripts did too in Windows PowerShell.
@@ -244,6 +261,7 @@ All 164 passed on 24 December 2026, on GitHub, which now runs them for every cha
 | Windows asks everyone before a downloaded program runs, even a signed one | Our guides and Brigalow's help now say to clear the download mark before sharing |
 | A form that shows when a workbook opens gives an error as Excel leaves Protected View | Excel does the same with the unsigned original, so signing isn't the cause. Clearing the download mark avoids it |
 | Windows warned about every program on the file server, and didn't show who signed it | Our guides now say to tell Windows the server is on your own network |
+| Excel and PowerPoint ran unsigned add-ins that were already installed, with the macro settings we recommended | The *Administrator Guide* now adds the policy that stops them, and SOP 19 tests it |
 | PowerShell 7 ignores the usual setting, and 7.7.1 has a fault | Our guides and Brigalow's help now say what to do |
 
 While updating these documents, we also found that a file waiting more than 30 minutes behind others was given up on. Brigalow now lets it wait.
@@ -255,7 +273,8 @@ While updating these documents, we also found that a file waiting more than 30 m
 | Not tested | What to do |
 |---|---|
 | **Security, by an outside company** | Arrange a test of your own set-up before you rely on it |
-| Microsoft 365 Apps, 32-bit Office, versions before 2024, and Office on Windows 11 | Follow SOP 19 with your version |
+| In Microsoft 365 Apps: Word, PowerPoint presentations, downloaded files, and saving or changing a signed file | Follow SOP 19 on a computer with a licence |
+| 32-bit Office, and versions before 2024 | Follow SOP 19 with your version |
 | App Control sent out by Group Policy or Intune | Test it on a few computers in audit mode first |
 | App Control with your own rules | Ours was Microsoft's example. A real policy needs its own design |
 | Programs and installers from other makers, on Windows | We wrote ours for the test. `osslsigncode` also checked signatures we put on the real 7-Zip ones |
@@ -269,7 +288,8 @@ Everything here is in the repository, in `docs/proof`. Each folder has a `README
 |---|---|
 | `windows-lab` | The five computers, with 26 pictures |
 | `windows-11` | Windows 11 and PowerShell 7 |
-| `office-macros` | Every macro test, with pictures |
+| `office-macros` | Every macro test in Office 2024, with pictures |
+| `microsoft-365-apps` | Macros in Microsoft 365 Apps on Windows 11 |
 | `app-control` | How we built the App Control policy |
 | `azure-australia-east` | Signed files you can check on your own computer |
 | `azure-artifact-signing` | The same, signed by Microsoft's service |

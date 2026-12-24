@@ -143,7 +143,7 @@ For a program or installer, add where it came from: `&origin=https://builds.exam
 
 - A clean result means nothing bad was seen, not that a file is safe. A signature means the checks or a named person accepted that exact file.
 - Uploads are stored in the database so reviewers and auditors can see what was signed. They're kept for good unless an administrator chooses a period on the **Retention** page ([how it works](decisions/0008-retention.md)). Don't upload anything containing passwords. The checks catch only one common way of writing them in a script.
-- Brigalow can't run Office macros to see what they do, so a person reads every one. A signature covers only the macros and forms, not the rest of the document. [Office 2024 accepts signed files](proof/office-macros/README.md). We haven't tested Microsoft 365 Apps, or older or 32-bit versions.
+- Brigalow can't run Office macros to see what they do, so a person reads every one. A signature covers only the macros and forms, not the rest of the document. [Office 2024 accepts signed files](proof/office-macros/README.md). So does [Excel in Microsoft 365 Apps](proof/microsoft-365-apps/README.md), but we haven't finished testing Word and PowerPoint there, or tested older or 32-bit versions.
 - Brigalow doesn't look at the files inside an installer, apart from the malware scan.
 - Very long scripts are shown 5,000 lines at a time. Reviewers can download the original to read it in an editor.
 - Scripts with non-English characters must be saved as UTF-8 with BOM.

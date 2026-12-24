@@ -61,6 +61,6 @@ Microsoft changes these certificates from time to time, so do it again after upd
 
 ## What this doesn't show
 
-- **Office on Windows 11.** We tested Office on Windows Server.
+- **Office.** We [tested Microsoft 365 Apps on Windows 11 separately](../microsoft-365-apps/README.md).
 - **Settings sent by Group Policy or Intune.** We wrote the same registry values that Group Policy writes, and loaded the App Control policy ourselves. It was Microsoft's `AllowMicrosoft` example plus our certificate.
 - **Other editions and versions** of Windows 11, or PowerShell 7 from the Microsoft Store. We used Microsoft's `.msi` for 7.6 and its `.zip` for 7.7, which doesn't come as an `.msi`.

@@ -240,7 +240,7 @@ If the connection drops after the HSM was asked, Brigalow doesn't try again by i
 It makes only Microsoft's newest macro signature, called V3. The older two are weaker: they're based on MD5, or leave out parts of the project. Office needs an update from about March 2021 or later to accept V3.
 
 ::: good
-**Tested in Excel, Word and PowerPoint 2024 on 24 December 2026.** Office ran signed files of all eight types and refused unsigned or altered ones. A signed workbook's form was shown and used. When we added a different compiled copy after signing, Office ignored it and ran the signed code. The results are in `docs/proof/office-macros`. We haven't tested Microsoft 365 Apps, or older or 32-bit versions, so use SOP 19 to test yours.
+**Tested in Excel, Word and PowerPoint 2024 on 24 December 2026.** Office ran signed files of all eight types and refused unsigned or altered ones. A signed workbook's form was shown and used. When we added a different compiled copy after signing, Office ignored it and ran the signed code. The results are in `docs/proof/office-macros`. Excel in Microsoft 365 Apps also ran signed files and refused the others (`docs/proof/microsoft-365-apps`). We haven't finished testing Word and PowerPoint there, or tested older or 32-bit versions, so use SOP 19 to test yours.
 :::
 
 ## How a program or installer is signed
@@ -465,7 +465,7 @@ A fingerprint can't be turned back into a file.
 | Malware signatures refresh only when the image is rebuilt | They can go out of date | SOP 12 |
 | Changing the signing certificate on Azure needs a pause | Nobody can sign during it | SOP 8 |
 | No page for keys or policies | Custodians and administrators use commands | Follow the procedures |
-| Not tested with Microsoft 365 Apps, or with App Control sent by Group Policy or Intune | They may behave differently | Test with yours in a pilot |
+| Not fully tested with Word and PowerPoint in Microsoft 365 Apps, or with App Control sent by Group Policy or Intune | They may behave differently | Test with yours in a pilot |
 | Macros, programs and installers can't be run in the sandbox | A person has to decide on every one | Allow time for reviews. Choose reviewers who read VBA, and agree how they'll check where a program came from |
 | Brigalow doesn't read the files inside an installer | A reviewer can't see what they do | Get each program signed before it goes in an installer |
 | Programs and installers are checked one at a time | A large batch holds up everyone else's uploads for a while | Upload a few at a time |

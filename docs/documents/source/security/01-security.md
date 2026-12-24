@@ -233,7 +233,7 @@ Someone with **Owner** on the resource group can give themselves access to the v
 | SIEM delivery | To Microsoft Sentinel. All 431 entries arrived with the same fingerprints |
 | Email | A real review email, sent from a Microsoft 365 mailbox in another tenant without a password. The reviewer received it |
 | Source code | An AI-assisted review on 12 November 2026. It found one problem, now fixed. The script portal, Azure signing, command-line sign-in, user pages, SIEM feeds, email, threat lists, Office macros, and programs and installers were added after that and weren't part of it |
-| Signed macros | Opened in Excel, Word and PowerPoint 2024 on 24 December 2026, with the strictest settings on. Signed files ran, and unsigned, altered and untrusted ones didn't. A form in a signed workbook was shown and used |
+| Signed macros | Opened in Excel, Word and PowerPoint 2024 on 24 December 2026, with the strictest settings on. Signed files ran, and unsigned, altered and untrusted ones didn't. A form in a signed workbook was shown and used. Excel in Microsoft 365 Apps gave the same results on Windows 11. Excel and PowerPoint there ran unsigned add-ins that were already installed, until we set the policy that stops them |
 | Reading Office files | Brigalow works out the same fingerprint as Microsoft's own tool for four files made in Office 2024. We fed it 15,015 deliberately damaged files on 23 December 2026 with no failures, and every build repeats a shorter run |
 | Known flaws in Rust components | Checked in every build |
 | Secrets in the source code | Scanned on every pull request and every change to the main version |
@@ -265,8 +265,7 @@ The *Test Evidence* document has the full results and more pictures.
 |---|---|
 | **A penetration test by an outside company** | Someone who didn't build it will find things we didn't |
 | **An independent review of the script portal** | It's the newest and most exposed part |
-| Signed macros in Microsoft 365 Apps, in 32-bit Office, and in versions before 2024 | They may behave differently. SOP 19 has the test |
-| Office on Windows 11 | We tested Office on Windows Server. SOP 19 has a test |
+| Signed macros in Word and in PowerPoint presentations in Microsoft 365 Apps, in 32-bit Office, and in versions before 2024 | They may behave differently. SOP 19 has the test |
 | App Control sent by Group Policy or Intune | We loaded a test policy on each computer. A real one needs its own design, and time in audit mode |
 | Other makers' software, signed and run on Windows | We wrote the program and installers we ran there |
 | Splunk, syslog and HTTPS feeds with real products | We used a stand-in |
@@ -290,7 +289,7 @@ Brigalow doesn't make you compliant, and nobody has certified it. Your assessor 
 | Principle | What Brigalow does | What you still do |
 |---|---|---|
 | **Trustworthy software** (PRO-07). Only verified and authorised software runs | Checks each script, macro, program or installer you send it, records who authorised it, and signs it so Windows can tell | Turn on App Control, which is what stops everything else. `AllSigned` covers scripts only. Keep a register of exceptions with end dates |
-| **Trustworthy software** (PRO-07). ASD's transition guide says arrangements for trusted macro publishers can be evidence | Has a person read every macro, then signs it with Microsoft's V3 signature. Office 2024 accepts it | Set Office to run only macros from trusted publishers, and turn macros off for people who don't need them |
+| **Trustworthy software** (PRO-07). ASD's transition guide says arrangements for trusted macro publishers can be evidence | Has a person read every macro, then signs it with Microsoft's V3 signature. Office 2024 and Excel in Microsoft 365 Apps accept it | Set Office to run only macros and add-ins from trusted publishers, and turn macros off for people who don't need them |
 | **Trustworthy software** (PRO-07). Administrative tools are limited to an approved set and known places | Gives you an approved set of administrative scripts | Limit where they run, and who can run them |
 | **Cyber supply chain security** (PRO-16). Software is checked before use | Scans each file and compares it with threat lists. Runs scripts in a sandbox. Records where each program or installer came from, and has a person check it | Check the supplier. Brigalow can't tell you what a program does. Cover software it doesn't take, such as drivers and `.msix` packages |
 | **Centralised event logging** (DET-01). Logs are protected, and sent to a central store | Its own log is add-only and chained, and goes to your SIEM | Protect that store, and collect your other logs |
@@ -310,7 +309,7 @@ Brigalow doesn't make you compliant, and nobody has certified it. Your assessor 
 | PowerShell events are logged centrally | 2 and 3 | Nothing. Windows makes these | Turn them on in Group Policy or Intune |
 | Event logs are protected from change | 2 and 3 | Its own log is add-only and chained, and goes to your SIEM | Protect your other logs |
 | Macros are checked for malicious code before they're signed | 3 | Scans each file, and a person reads every macro | Choose reviewers who read VBA |
-| Only macros from a trusted publisher run, and only with a V3 signature | 3 | Makes only V3 signatures. Office 2024 accepts them with the V3-only policy on | Test your version (SOP 19), then set the Office policies in the *Administrator Guide*, guide 10 |
+| Only macros from a trusted publisher run, and only with a V3 signature | 3 | Makes only V3 signatures. Office 2024 and Excel in Microsoft 365 Apps accept them with the V3-only policy on | Test your version (SOP 19), then set the Office policies in the *Administrator Guide*, guide 10 |
 | Macros can't call Windows directly | 2 and 3 | Points these out to the reviewer | Block them on your computers |
 | Macros are off for people who don't need them, blocked in files from the internet and scanned by antivirus, and people can't change the settings | 1 to 3 | Nothing. These are settings on your computers | Set them in Group Policy or Intune |
 

@@ -47,6 +47,6 @@ A workbook signed by the test site's HSM key ran in Excel 2024 on another comput
 
 ## Not tested
 
-Microsoft 365 Apps, older versions of Office, 32-bit Office and Office for Mac.
+Older versions of Office, 32-bit Office, Office for Mac, and add-ins installed to load when the app starts. We [tested Microsoft 365 Apps separately](../microsoft-365-apps/README.md).
 
 `results.json` has every result.

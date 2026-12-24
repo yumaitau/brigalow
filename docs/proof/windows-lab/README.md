@@ -94,7 +94,7 @@ The signed workbook's macro ran in Excel 2024, and its form showed the right tot
 ## What this doesn't show
 
 - **Windows 11 and PowerShell 7.** We [tested those separately](../windows-11/README.md) the same day. Here, the workstations ran Windows Server 2025, with Internet Explorer Enhanced Security turned off because Windows 11 doesn't have it.
-- **Microsoft 365 Apps,** and older or 32-bit Office.
+- **Microsoft 365 Apps.** We [tested those separately](../microsoft-365-apps/README.md). Older and 32-bit Office aren't tested.
 - **App Control sent by Group Policy or Intune.** We loaded the policy on each computer. It was Microsoft's `AllowMicrosoft` example plus our certificate, made [this way](../app-control/README.md#how-the-policy-was-built). A real one needs its own design and time in audit mode.
 - **Software from other makers.** We wrote the program and both installers for the test.
 - **Heavy use.** One person made ten uploads.

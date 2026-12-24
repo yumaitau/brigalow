@@ -493,7 +493,7 @@ When they run a signed installer, Windows names your organisation and the file:
 Brigalow can sign the macros in Word, Excel and PowerPoint files. It's off until you turn it on.
 
 ::: warning
-**Test it with your own version of Office before you rely on it.** We've tested signed files in Excel, Word and PowerPoint 2024, with the settings in this guide. We haven't tested Microsoft 365 Apps or older versions. SOP 19 has the test.
+**Test it with your own version of Office before you rely on it.** Signed files worked in Excel, Word and PowerPoint 2024 with the macro settings in this guide, and in Excel in Microsoft 365 Apps. We haven't finished testing Word and PowerPoint in Microsoft 365 Apps, or tested older versions. SOP 19 has the test.
 :::
 
 ## How it differs from scripts
@@ -536,15 +536,20 @@ Signing macros doesn't stop unsigned ones. Office does that, once you set these 
 | The same policy | Tick **Block certificates from trusted publishers that are only installed in the current user certificate store** | Stops people trusting publishers for themselves |
 | **Only trust VBA macros that use V3 signatures** | **Enabled**, once nothing you need has an older signature | Ignores the older, weaker signatures. Brigalow makes only V3 |
 | **Block macros from running in Office files from the Internet** | **Enabled** | Stops unsigned macros in downloads and email attachments |
+| **Require that application add-ins are signed by Trusted Publisher** | **Enabled**, once you know which add-ins people use | Stops unsigned add-ins that load when a program starts |
 
 They're under **User Configuration, Policies, Administrative Templates**. The V3 policy is in **Microsoft Office 2016, Security Settings, Trust Center**. The others are set for each program, such as **Microsoft Word 2016, Word Options, Security, Trust Center**. The names say 2016 for newer versions too.
+
+::: warning
+**Don't leave out the add-in policy.** The macro policies don't cover add-ins that are already installed. In our test on Windows 11, Excel and PowerPoint ran unsigned ones until we turned it on. It covers other makers' add-ins too, so try it with a few people first.
+:::
 
 For people who don't need macros at all, choose **Disable all without notification** instead. In Excel, these choices say *VBA* where the others say *all*.
 
 **The certificate is the same one scripts use.** If you've followed guide 9, it's already in *Trusted Publishers*. If not, do step 1 there first. Trusting it covers everything signed with it: scripts, macros, programs and installers.
 
 ::: danger
-**Never choose Enable all macros,** not even for testing on a normal computer. Office then stops checking signatures. In our test, it ran hidden code that someone could add to a signed file. With signatures checked, it ignored that code and ran only what was signed.
+**Never choose Enable all macros,** not even for testing on a normal computer. Office then stops checking signatures. In our test, Office 2024 ran hidden code that someone could add to a signed file. With signatures checked, it ignored that code and ran only what was signed.
 :::
 
 ## Things that catch people out
@@ -554,6 +559,7 @@ For people who don't need macros at all, choose **Disable all without notificati
 | A signed Excel add-in (`.xlam`) is blocked | Excel blocks add-ins marked as coming from the internet, even signed ones | Give them out from a folder you've made a *Trusted Location* that only administrators can change |
 | A signed macro that calls Windows directly doesn't work | Some organisations block that for every macro, and ASD asks for it at Essential Eight levels 2 and 3 | Ask the author to use an ordinary Office command |
 | A signed file opens in Protected View, or a form that shows as it opens gives an error | The file still has its download mark | Clear the mark before you share it. See *Share signed files* in guide 9 |
+| An add-in stops loading | You turned on the add-in policy, and it isn't signed by a publisher the computer trusts | If your team wrote it, upload it to Brigalow. If not, ask its maker for a signed one, and trust their certificate if you're happy to |
 | An old signed macro stops working | You turned on the V3 policy, and it has an older signature | Upload it to Brigalow and use the new copy |
 | Someone edits a macro in the signed copy | That removes the signature | They change their own copy and upload it again |
 

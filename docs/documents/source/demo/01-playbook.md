@@ -155,7 +155,7 @@ End Sub
 "Macros are how a lot of attacks arrive, and most people can't see what's inside one. Brigalow opens the workbook up, points out the risky parts and shows a reviewer every line. Then it signs the macros and forms, not the rest of the workbook."
 :::
 
-Practise step 4 on the same computer first. We've tested it with Office 2024, but not with Microsoft 365 Apps or older versions.
+Practise step 4 on the same computer first. We've tested it with Office 2024, and with Excel in Microsoft 365 Apps.
 
 ## Three more minutes: an installer
 
@@ -194,7 +194,7 @@ If someone asks what happens on the computer, say that Windows runs unsigned pro
 **Has it been tested?**
 Yes, from start to finish on a real Azure site. Five people used it on five Windows Server 2025 computers to upload, review, sign, share and run scripts, a workbook, a program and an installer. All 431 log entries reached Microsoft Sentinel unchanged. We've also practised restoring the database. *Test Evidence* has the results.
 
-Signed files also worked on Windows 11 and in PowerShell 7.6. We haven't tested Microsoft 365 Apps or heavy use. Nobody outside the project has tested its security yet, so arrange that before you rely on it.
+Signed files also worked on Windows 11 and in PowerShell 7.6. Macros ran in Office 2024, and in Excel in Microsoft 365 Apps. We haven't finished testing Word and PowerPoint there, and we haven't tested heavy use. Nobody outside the project has tested its security yet, so arrange that before you rely on it.
 
 **Is it certified?**
 No. Brigalow isn't certified under any scheme, and hasn't had an outside security test. Your assessor decides whether it suits you.
@@ -212,7 +212,7 @@ Signing doesn't stop unsigned files. Windows does, once you turn on two settings
 Files that are already signed keep working, because computers check signatures by themselves. You can't sign new ones until it's back.
 
 **Can it sign Office macros?**
-Yes, if you turn it on. It takes current Word, Excel and PowerPoint files, and a person reads every macro before it's signed. Signed macros ran in Excel, Word and PowerPoint 2024 with the strictest settings, and unsigned ones didn't. If you use another version, test it first.
+Yes, if you turn it on. It takes current Word, Excel and PowerPoint files, and a person reads every macro before it's signed. Signed macros ran in Excel, Word and PowerPoint 2024 with the strictest settings, and unsigned ones didn't. Excel in Microsoft 365 Apps did the same. If you use another version, test it first.
 
 **Can it sign programs and installers?**
 Yes, if you turn it on. It takes `.exe`, `.dll` and `.msi` files up to 50 MB, and a person decides on every one. It won't sign drivers, or files someone else has already signed.
