@@ -27,7 +27,7 @@ If the connection drops after the HSM was asked, Brigalow doesn’t try again by
 
 It makes only Microsoft’s newest macro signature, called V3. The older two are weaker: they’re based on MD5, or leave out parts of the project. Office needs an update from about March 2021 or later to accept V3.
 
-> **Good:** **Tested in Excel, Word and PowerPoint 2024 on 24 December 2026.** Office ran signed files of all eight types and refused unsigned or altered ones. A signed workbook’s form was shown and used. When we added a different compiled copy after signing, Office ignored it and ran the signed code. The results are in `docs/proof/office-macros`. We haven’t tested Microsoft 365 Apps, or older or 32-bit versions, so use SOP 19 to test yours.
+> **Good:** **Tested in Excel, Word and PowerPoint 2024 on 24 December 2026.** Office ran signed files of all eight types and refused unsigned or altered ones. A signed workbook’s form was shown and used. When we added a different compiled copy after signing, Office ignored it and ran the signed code. The results are in `docs/proof/office-macros`. Excel in Microsoft 365 Apps also ran signed files and refused the others (`docs/proof/microsoft-365-apps`). We haven’t finished testing Word and PowerPoint there, or tested older or 32-bit versions, so use SOP 19 to test yours.
 
 ## 6.3 How a program or installer is signed
 

@@ -220,7 +220,7 @@ People can then upload Word, Excel and PowerPoint files, and a reviewer reads ev
 
 *Figure 9. The Scripts page when Office files are turned on*
 
-> **Warning:** We’ve tested signed files in Office 2024 only. Do the test in SOP 19 with your own version before anyone relies on it.
+> **Warning:** We’ve tested signed files in Office 2024, and in Excel in Microsoft 365 Apps. Do the test in SOP 19 with your own version before anyone relies on it.
 
 ## 10.8 Accept programs and installers
 

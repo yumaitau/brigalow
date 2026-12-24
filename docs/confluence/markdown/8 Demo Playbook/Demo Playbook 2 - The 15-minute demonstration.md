@@ -104,7 +104,7 @@ End Sub
 
 > **Say:** “Macros are how a lot of attacks arrive, and most people can’t see what’s inside one. Brigalow opens the workbook up, points out the risky parts and shows a reviewer every line. Then it signs the macros and forms, not the rest of the workbook.”
 
-Practise step 4 on the same computer first. We’ve tested it with Office 2024, but not with Microsoft 365 Apps or older versions.
+Practise step 4 on the same computer first. We’ve tested it with Office 2024, and with Excel in Microsoft 365 Apps.
 
 ## 2.9 Three more minutes: an installer
 

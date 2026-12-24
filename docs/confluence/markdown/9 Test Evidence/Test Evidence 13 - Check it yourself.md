@@ -6,7 +6,8 @@ Everything here is in the repository, in `docs/proof`. Each folder has a `README
 |----|----|
 | `windows-lab` | The five computers, with 26 pictures |
 | `windows-11` | Windows 11 and PowerShell 7 |
-| `office-macros` | Every macro test, with pictures |
+| `office-macros` | Every macro test in Office 2024, with pictures |
+| `microsoft-365-apps` | Macros in Microsoft 365 Apps on Windows 11 |
 | `app-control` | How we built the App Control policy |
 | `azure-australia-east` | Signed files you can check on your own computer |
 | `azure-artifact-signing` | The same, signed by Microsoft’s service |

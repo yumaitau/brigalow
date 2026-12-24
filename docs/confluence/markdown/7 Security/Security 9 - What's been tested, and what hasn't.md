@@ -16,7 +16,7 @@
 | SIEM delivery | To Microsoft Sentinel. All 431 entries arrived with the same fingerprints |
 | Email | A real review email, sent from a Microsoft 365 mailbox in another tenant without a password. The reviewer received it |
 | Source code | An AI-assisted review on 12 November 2026. It found one problem, now fixed. The script portal, Azure signing, command-line sign-in, user pages, SIEM feeds, email, threat lists, Office macros, and programs and installers were added after that and weren’t part of it |
-| Signed macros | Opened in Excel, Word and PowerPoint 2024 on 24 December 2026, with the strictest settings on. Signed files ran, and unsigned, altered and untrusted ones didn’t. A form in a signed workbook was shown and used |
+| Signed macros | Opened in Excel, Word and PowerPoint 2024 on 24 December 2026, with the strictest settings on. Signed files ran, and unsigned, altered and untrusted ones didn’t. A form in a signed workbook was shown and used. Excel in Microsoft 365 Apps gave the same results on Windows 11. Excel and PowerPoint there ran unsigned add-ins that were already installed, until we set the policy that stops them |
 | Reading Office files | Brigalow works out the same fingerprint as Microsoft’s own tool for four files made in Office 2024. We fed it 15,015 deliberately damaged files on 23 December 2026 with no failures, and every build repeats a shorter run |
 | Known flaws in Rust components | Checked in every build |
 | Secrets in the source code | Scanned on every pull request and every change to the main version |
@@ -50,8 +50,7 @@ The *Test Evidence* document has the full results and more pictures.
 |----|----|
 | **A penetration test by an outside company** | Someone who didn’t build it will find things we didn’t |
 | **An independent review of the script portal** | It’s the newest and most exposed part |
-| Signed macros in Microsoft 365 Apps, in 32-bit Office, and in versions before 2024 | They may behave differently. SOP 19 has the test |
-| Office on Windows 11 | We tested Office on Windows Server. SOP 19 has a test |
+| Signed macros in Word and in PowerPoint presentations in Microsoft 365 Apps, in 32-bit Office, and in versions before 2024 | They may behave differently. SOP 19 has the test |
 | App Control sent by Group Policy or Intune | We loaded a test policy on each computer. A real one needs its own design, and time in audit mode |
 | Other makers’ software, signed and run on Windows | We wrote the program and installers we ran there |
 | Splunk, syslog and HTTPS feeds with real products | We used a stand-in |

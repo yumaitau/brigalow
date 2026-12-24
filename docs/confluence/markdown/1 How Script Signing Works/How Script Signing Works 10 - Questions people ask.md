@@ -14,7 +14,7 @@
 
 **Does this cover Office macros?** Yes, if you turn it on. People upload Word, Excel and PowerPoint files the same way as scripts, and a person reads every macro before it’s signed.
 
-Signed macros ran in Excel, Word and PowerPoint 2024 with Office’s strictest settings. Unsigned and altered ones didn’t. We haven’t tested Microsoft 365 Apps or older versions, so test yours first. Office needs updates from about March 2021 or later.
+Signed macros ran in Excel, Word and PowerPoint 2024 with Office’s strictest settings. Unsigned and altered ones didn’t. Excel in Microsoft 365 Apps gave the same results. We haven’t finished testing Word and PowerPoint there, or tested older versions, so test yours first. Office needs updates from about March 2021 or later.
 
 **Does this cover programs and installers?** Yes, if you turn it on. It takes `.exe`, `.dll` and `.msi` files up to 50 MB, and a person decides on every one. It doesn’t sign Windows drivers, or files someone else has already signed. Without App Control, Windows still runs unsigned programs.
 
