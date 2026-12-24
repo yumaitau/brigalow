@@ -254,7 +254,7 @@ It makes only Microsoft's newest macro signature, called V3. The older two are w
 An installer's signature also holds the file's name. Windows opens a copy of an installer under a made-up name, and shows that to the administrator unless the signature gives the real one.
 
 ::: good
-**Tested on Windows on 24 December 2026.** With App Control on, signed programs and installers ran, and unsigned or altered ones didn't. **Without App Control, unsigned and altered programs still ran,** because Windows doesn't check a program's signature by itself. The results are in `docs/proof/windows-lab`. A separate tool, `osslsigncode`, accepts the signatures too, including on the real 7-Zip installer. We haven't tested Windows 11, or other makers' software on Windows.
+**Tested on Windows on 24 December 2026.** With App Control on, signed programs and installers ran, and unsigned or altered ones didn't. **Without App Control, unsigned and altered programs still ran,** because Windows doesn't check a program's signature by itself. The results are in `docs/proof/windows-lab`. A separate tool, `osslsigncode`, accepts the signatures too, including on the real 7-Zip installer. We saw the same on Windows 11.
 :::
 
 ## Keys
@@ -294,10 +294,11 @@ This is also how to sign a program bigger than 50 MB, using `signtool`, `osslsig
 | `organisations`, `projects` | Names and IDs | Add only |
 | `signing_keys` | Public key, certificates, state and purpose | State moves forward |
 | `policies` | Signing rules | Never edited |
-| `script_intakes` | The uploaded file, its fingerprint, scan report, verdict and ticket number, and where a program came from | State moves forward |
-| `script_readings` | What Brigalow read in each program or installer, for its page to show | Add only |
+| `script_intakes` | The uploaded file, its fingerprint, scan report, verdict and ticket number, and where a program came from | State moves forward. The file can be erased once its period ends, but never changed |
+| `script_readings` | What Brigalow read in each program or installer, for its page to show | Deleted with the file |
 | `sign_requests` | Who asked, under which policy, and the signature | State moves forward |
 | `approval_decisions` | Who, when, yes or no, and why | Add only |
+| `retention_changes` | How long files are kept, who chose that and when it starts | Add only |
 | `access` | Roles and file types given in Brigalow, and blocks | Yes, by administrators |
 | `people` | Names and sign-ins, to show on pages | Updated at sign-in |
 | `credentials` | Hashes of sessions and API tokens | Can be revoked |
@@ -313,7 +314,7 @@ Some names say *script* because scripts came first. Those tables hold every kind
 
 **Keeping organisations apart.** Every table that holds an organisation's data records which one it belongs to. The database itself enforces that, so a mistake in the code can't show one organisation another's data.
 
-**Personal information.** Names, sign-in names, what people did and when. Scripts and programs may contain more, and Office files can contain anything that was in the document. Nothing is deleted automatically yet, so agree on how long to keep it.
+**Personal information.** Names, sign-in names, what people did and when. Scripts and programs may contain more, and Office files can contain anything that was in the document. Files are kept for good unless an administrator chooses a period on the **Retention** page. Then the file is deleted, and the record of what happened stays. Agree how long with your records team.
 
 # What it connects to
 
@@ -391,6 +392,7 @@ Brigalow has its own scheduler, so it doesn't need another service to remind peo
 | Look for threat lists that are due an update | Every 30 seconds. Each list is fetched every hour unless you change it |
 | Compare signed files with threat lists again | Every 30 seconds |
 | Close requests nobody decided, and checks that a restart interrupted | Every second |
+| Delete files past their period, if an administrator has chosen one | Every minute |
 
 Each email has a unique reason, such as "this reviewer, this file, 24-hour reminder", and a reason is only ever used once. New items wait 45 seconds, so several uploads together make one email.
 
@@ -457,12 +459,13 @@ A fingerprint can't be turned back into a file.
 |---|---|---|
 | One copy at a time | A short interruption for upgrades | Upgrade outside busy hours |
 | The sandbox is Linux | Windows-only commands can't be tried, so they go to a reviewer | Expect more reviews for administration scripts |
-| Nothing is deleted automatically | Uploads build up | Agree a period with your records team |
+| Files are kept until an administrator chooses a period | Uploads build up | Agree a period with your records team, then set it (SOP 21) |
+| There's no hold for a single file | Deleting old files is on or off for everything | Download what an investigation needs first |
 | Signed checkpoints need PKCS#11 | Not available with Key Vault | Connect a SIEM |
 | Malware signatures refresh only when the image is rebuilt | They can go out of date | SOP 12 |
 | Changing the signing certificate on Azure needs a pause | Nobody can sign during it | SOP 8 |
 | No page for keys or policies | Custodians and administrators use commands | Follow the procedures |
-| Tested only on Windows Server 2025, Windows PowerShell 5.1 and Office 2024 | Windows 11, PowerShell 7, Microsoft 365 Apps and other versions may behave differently | Test on your own computers first. SOP 19 has the test for Office, and SOP 20 for programs |
+| Not tested with Microsoft 365 Apps, or with App Control sent by Group Policy or Intune | They may behave differently | Test with yours in a pilot |
 | Macros, programs and installers can't be run in the sandbox | A person has to decide on every one | Allow time for reviews. Choose reviewers who read VBA, and agree how they'll check where a program came from |
 | Brigalow doesn't read the files inside an installer | A reviewer can't see what they do | Get each program signed before it goes in an installer |
 | Programs and installers are checked one at a time | A large batch holds up everyone else's uploads for a while | Upload a few at a time |
@@ -492,6 +495,7 @@ The likelihoods are our judgement. Replace them with your own.
 | A person approves every macro, and compiled code is removed | Brigalow can't run macros, and the compiled copy can differ from what was read | `docs/decisions/0006` |
 | A person approves every program and installer, and the uploader says where it came from | Nobody can read a finished program, and the sandbox can't run one | `docs/decisions/0007` |
 | Files that are already signed are refused | Signing again would put your name where the maker's was | `docs/decisions/0007` |
+| Old files are deleted only after an administrator chooses a period, and only the file goes | Records rules differ, and people still need to see why something was signed | `docs/decisions/0008` |
 | Key custodian comes only from the identity provider | Running the site should never lead to the keys | `docs/threat-model.md` |
 
 # Requirements and their tests

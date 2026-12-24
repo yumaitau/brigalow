@@ -32,5 +32,6 @@ Where we haven’t rehearsed a procedure on Azure, it says so. Rehearse those on
 | [SOP 18 - Replace the passwords](SOP%2018%20-%20Replace%20the%20passwords.md) |
 | [SOP 19 - Turn on Office macros](SOP%2019%20-%20Turn%20on%20Office%20macros.md) |
 | [SOP 20 - Turn on programs and installers](SOP%2020%20-%20Turn%20on%20programs%20and%20installers.md) |
+| [SOP 21 - Choose how long to keep files](SOP%2021%20-%20Choose%20how%20long%20to%20keep%20files.md) |
 
-Version 1.7, 24 December 2026. Describes Brigalow 0.0.1, as at 24 December 2026.
+Version 1.8, 24 December 2026. Describes Brigalow 0.0.1, as at 24 December 2026.

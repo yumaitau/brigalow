@@ -381,7 +381,7 @@ People can then upload `.exe`, `.dll` and `.msi` files of up to 50 MB each. They
 ![The Scripts page when Office files and programs are both turned on](images/program-upload.png)
 
 ::: warning
-**Signing programs doesn't stop unsigned ones.** Windows doesn't check a program's signature by itself. In our test, unsigned and altered programs still ran until App Control was on. We tested on Windows Server 2025, not Windows 11.
+**Signing programs doesn't stop unsigned ones.** Windows doesn't check a program's signature by itself. In our test, unsigned and altered programs still ran until App Control was on. We saw the same on Windows Server 2025 and Windows 11.
 :::
 
 # Get ready for production
@@ -429,7 +429,7 @@ Running `deploy --stage azure` again puts the template's own settings back, incl
 | Hub network and firewall | Everything goes through your usual controls | Peer the networks, and route outbound traffic through the firewall |
 | Zone-redundant database | It survives the loss of one data centre | A General Purpose database, in a region with availability zones |
 | Your security team's workspace | They already watch it | Deploy `sentinel.bicep` to that workspace |
-| More database storage | Brigalow keeps every upload, and a program can be 50 MB. The template gives the database 32 GB | Raise `storageSizeGB` in `main.bicep`. Azure can't make it smaller again |
+| More database storage | A program can be 50 MB, and the template gives the database 32 GB. Brigalow keeps every upload unless you choose a period on its **Retention** page | Raise `storageSizeGB` in `main.bicep`. Azure can't make it smaller again |
 
 ## What to know about availability
 

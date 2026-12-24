@@ -7,14 +7,14 @@
 | When | Your security team agrees. Test site first, then production |
 | Time | 1 hour, and a short interruption. Rolling out App Control takes longer |
 
-> **Warning:** **Signing programs doesn’t stop unsigned ones.** Only App Control does that. We’ve tested it on Windows Server 2025 and not on Windows 11, so don’t skip steps 5 to 8.
+> **Warning:** **Signing programs doesn’t stop unsigned ones.** Only App Control does that. We’ve tested it on Windows Server 2025 and Windows 11, but your policy will be different, so don’t skip steps 5 to 8.
 
 **Before you start**
 
 - Set up a test Windows computer with the test site’s certificates and App Control enforced (*Administrator Guide*, guide 9). The policy has to trust your signing certificate.
 - Choose reviewers who can check where software came from. They need a spare computer that isn’t connected to anything important. Read guide 10 in the *User Guide* with them.
 - Find a small program and a small installer that your own team made and nobody has signed.
-- Check that the database has room. Our template gives it 32 GB, uploads are never deleted, and each program can take up 50 MB.
+- Check that the database has room. Our template gives it 32 GB, and each program can take up 50 MB. SOP 21 deletes old files.
 
 **If you haven’t upgraded since programs were added on 24 December 2026,** do that first with SOP 14. Older versions won’t start with this option, and the database needs a change. The upgrade rebuilds the sandbox image too, so you can skip step 2.
 
@@ -78,7 +78,7 @@
 **Each time someone shares a signed program or installer**
 
 11. Use the signed copy from its page in Brigalow, not the original. Check your organisation’s name under **Digital Signatures**.
-12. Unblock it, as in step 7. Otherwise Windows asks everyone before it runs.
+12. Unblock it, as in step 7. Otherwise Windows 11 stops it with **Windows protected your PC**, even though it’s signed.
 13. Put it in a shared folder that only a few people can change, on a server Windows treats as part of your network (*Administrator Guide*, guide 9).
 
 **Check it worked.** The **Scripts** page asks **Where did it come from?**, and a pilot computer runs a signed program and blocks an unsigned one.

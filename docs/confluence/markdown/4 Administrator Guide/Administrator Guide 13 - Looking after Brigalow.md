@@ -12,20 +12,36 @@
 | Every year | Replace the passwords in Key Vault | SOP 18 |
 | When there’s a release | Upgrade the test site, then production | SOP 14 |
 | Two months before it expires | Replace the signing certificate | SOP 8 |
+| When your records policy changes | Choose how long to keep files | SOP 21 |
 
 ## 13.2 What’s kept, and for how long
 
 | Record | Where | How long |
 |----|----|----|
-| Uploaded files, results and decisions | Database | Kept. There’s no automatic deletion yet |
+| Uploaded files | Database | For good, until you choose a period on the **Retention** page |
+| Results, reasons and decisions | Database | Kept, even after the file is deleted |
 | Audit log | Database, and your SIEM | Kept in the database. Your SIEM follows its own settings |
 | Names and sign-ins | Database | Kept, so old records still make sense |
 | Database backups | Azure | 7 days with our template. You can set up to 35 |
 
+## 13.3 Delete old files
+
+The **Retention** page shows how many files Brigalow is storing. You can choose how many days to keep signed files, and files that weren’t signed. SOP 21 has the steps.
+
+![The Retention page](images/retention.png)
+
+*Figure 1. The Retention page*
+
+- **Days count from when a file was signed, blocked, rejected or closed.** Files still being checked or reviewed are never deleted.
+- **A change waits 24 hours,** and every administrator gets an email. If you didn’t expect it, empty both boxes and save. That stops it straight away.
+- **The file goes, and the record stays:** its name, size and fingerprint, who decided and why, and what the checks found. Copies on computers keep working.
+- **Backups still have it** until they expire. That’s 7 days with our template.
+- **The database doesn’t get smaller,** but the space is used again for new files.
+
 Agree on how long to keep uploads with your records team before you start. Uploaded scripts can contain server names and other internal details, and Office files can contain anything that was in the document.
 
-**Watch how full the database gets, especially if you sign programs.** Our template gives it 32 GB, and each program can take up 50 MB. In the Azure portal, look at the database’s **Storage percent**.
+**Watch how full the database gets, especially if you sign programs.** Our template gives it 32 GB, and each program can take up 50 MB. Deleting old files keeps it steady. In the Azure portal, look at the database’s **Storage percent**.
 
-## 13.3 Show people where to get help
+## 13.4 Show people where to get help
 
 Your help desk’s name, phone, email and web address can appear on every page. On Azure, add `--support-name` and the others when you deploy. Brigalow can also show your organisation’s logo, with the `logo_file` setting. The Azure deployment tool can’t set that yet.

@@ -7,9 +7,10 @@
 | Do signed scripts, macros, programs and installers run on Windows? | Yes | Sections 4 to 6 |
 | Does Windows stop unsigned and altered ones? | Yes, once `AllSigned`, App Control and Office’s own settings are on. **Not without them** | Sections 4 to 6 |
 | Can people do only their own job? | Yes | Section 3 |
-| Can someone change the audit log without it showing? | Not in our tests | Section 7 |
-| Does it run in Azure, in Australia, with the key in an HSM? | Yes | Section 8 |
-| Do the automated tests pass? | Yes, all 161 | Section 9 |
-| Has an outside company tested its security? | **No** | Section 11 |
+| Can someone change the audit log without it showing? | Not in our tests | Section 8 |
+| Does it work on Windows 11 and in PowerShell 7? | Yes, but PowerShell 7 needs its own setting, and 7.7.1 has a fault | Section 7 |
+| Does it run in Azure, in Australia, with the key in an HSM? | Yes | Section 9 |
+| Do the automated tests pass? | Yes, all 164 | Section 10 |
+| Has an outside company tested its security? | **No** | Section 12 |
 
 > **Note:** **Two settings do most of the work.** Brigalow marks good files. Windows stops the others, and only after you turn on App Control and set `AllSigned` by Group Policy. Without App Control, an altered program still ran.

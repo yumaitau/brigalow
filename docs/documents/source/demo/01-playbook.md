@@ -194,7 +194,7 @@ If someone asks what happens on the computer, say that Windows runs unsigned pro
 **Has it been tested?**
 Yes, from start to finish on a real Azure site. Five people used it on five Windows Server 2025 computers to upload, review, sign, share and run scripts, a workbook, a program and an installer. All 431 log entries reached Microsoft Sentinel unchanged. We've also practised restoring the database. *Test Evidence* has the results.
 
-We haven't tested Windows 11, Microsoft 365 Apps or heavy use. Nobody outside the project has tested its security yet, so arrange that before you rely on it.
+Signed files also worked on Windows 11 and in PowerShell 7.6. We haven't tested Microsoft 365 Apps or heavy use. Nobody outside the project has tested its security yet, so arrange that before you rely on it.
 
 **Is it certified?**
 No. Brigalow isn't certified under any scheme, and hasn't had an outside security test. Your assessor decides whether it suits you.

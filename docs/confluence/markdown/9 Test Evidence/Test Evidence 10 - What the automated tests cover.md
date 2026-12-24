@@ -1,6 +1,6 @@
-# Test Evidence 9 - What the automated tests cover
+# Test Evidence 10 - What the automated tests cover
 
-All 161 passed on 24 December 2026. They run against a real database, a software HSM and a test sign-in service. The list is in `docs/acceptance-tests.md` in the repository.
+All 164 passed on 24 December 2026, on GitHub, which now runs them for every change. They run against a real database, a software HSM and a test sign-in service. The list is in `docs/acceptance-tests.md` in the repository.
 
 | Area | Examples |
 |----|----|
@@ -8,5 +8,6 @@ All 161 passed on 24 December 2026. They run against a real database, a software
 | Signing | Signed scripts, programs and installers pass an independent checker, `osslsigncode`. Altered ones fail |
 | Macros | Brigalow works out the same hash as Microsoft’s own tool for four files made in Office 2024 |
 | Separation | One organisation can’t see or change another’s records |
+| Deleting old files | Nothing goes before its period ends, and the website’s own login can’t change a file or erase one early |
 | Audit log | Changed, removed and reordered entries are found |
 | Damaged files | Every build feeds deliberately damaged files to the code that reads them |

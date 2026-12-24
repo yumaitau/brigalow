@@ -836,7 +836,7 @@ AZKVAuditLogs
 :::
 
 ::: warning
-**Signing programs doesn't stop unsigned ones.** Only App Control does that. We've tested it on Windows Server 2025 and not on Windows 11, so don't skip steps 5 to 8.
+**Signing programs doesn't stop unsigned ones.** Only App Control does that. We've tested it on Windows Server 2025 and Windows 11, but your policy will be different, so don't skip steps 5 to 8.
 :::
 
 **Before you start**
@@ -844,7 +844,7 @@ AZKVAuditLogs
 - Set up a test Windows computer with the test site's certificates and App Control enforced (*Administrator Guide*, guide 9). The policy has to trust your signing certificate.
 - Choose reviewers who can check where software came from. They need a spare computer that isn't connected to anything important. Read guide 10 in the *User Guide* with them.
 - Find a small program and a small installer that your own team made and nobody has signed.
-- Check that the database has room. Our template gives it 32 GB, uploads are never deleted, and each program can take up 50 MB.
+- Check that the database has room. Our template gives it 32 GB, and each program can take up 50 MB. SOP 21 deletes old files.
 
 **If you haven't upgraded since programs were added on 24 December 2026,** do that first with SOP 14. Older versions won't start with this option, and the database needs a change. The upgrade rebuilds the sandbox image too, so you can skip step 2.
 
@@ -899,7 +899,7 @@ AZKVAuditLogs
 **Each time someone shares a signed program or installer**
 
 11. Use the signed copy from its page in Brigalow, not the original. Check your organisation's name under **Digital Signatures**.
-12. Unblock it, as in step 7. Otherwise Windows asks everyone before it runs.
+12. Unblock it, as in step 7. Otherwise Windows 11 stops it with **Windows protected your PC**, even though it's signed.
 13. Put it in a shared folder that only a few people can change, on a server Windows treats as part of your network (*Administrator Guide*, guide 9).
 
 **Check it worked.** The **Scripts** page asks **Where did it come from?**, and a pilot computer runs a signed program and blocks an unsigned one.
@@ -909,3 +909,43 @@ AZKVAuditLogs
 **If it goes wrong.** Take `--programs` out of `$W/app-command` and run it again. Nobody can upload new programs. Ones already waiting can still be approved, so reject those in **Approvals**. People can still download the ones already signed. If App Control is stopping work people need, put it back in audit mode for them while you find out why.
 
 **Record.** The change number, the version of Windows you tested, the result of each test, and who can upload and review programs.
+
+# Choose how long to keep files
+
+::: card
+| Procedure | |
+|---|---|
+| Purpose | Delete uploaded files once they're older than your organisation needs |
+| Who | Administrator, with the records team's agreement |
+| When | Once, after you start using Brigalow, and when your records policy changes |
+| Time | 15 minutes, then a 24-hour wait |
+:::
+
+::: danger
+**Deleted files can't be got back,** except by restoring a backup of the whole database. Get the records team's agreement in writing first.
+:::
+
+**Before you start**
+
+- Ask your records team how long to keep files you've signed, and files that were blocked or rejected. Some may have to be kept by law.
+- Check that nobody needs old files for an investigation. You can't keep just one, so have them download what they need.
+- Tell the people who upload files. After the period, they can't download the signed copy again.
+
+**Steps**
+
+1. Open **Retention**. Note how many files are stored, and how big they are.
+2. Fill in **Days to keep signed files** and **Days to keep files that weren't signed**. The shortest is 7. Leave a box empty to keep those files for good.
+3. Choose **Save**.
+4. Read the yellow box. It says when deleting starts and at least how many files will go. If the number surprises you, empty both boxes and save. That stops it straight away.
+
+   ![Deleting starts a day after you save](images/retention.png){.part}
+
+5. The next day, open **Retention** again and check **Deleted so far**.
+
+**Check it worked.** The page says **Old files are deleted automatically**. In **Audit log**, there's an entry for your change and one for each file that was deleted.
+
+**If you get an email about a change you didn't expect,** open **Retention**, empty both boxes and save. Then find out who made the change in **Audit log**, and follow SOP 3 if their account may have been taken over.
+
+**If it goes wrong.** If files you needed have gone, stop it as in step 4. Ask whoever uploaded them for the originals. If that isn't possible, restore a backup to a separate server with SOP 15 and copy them from there. Backups last 7 days with our Azure template.
+
+**Record.** The records team's agreement, the periods, who set them and when.

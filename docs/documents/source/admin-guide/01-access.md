@@ -239,6 +239,7 @@ For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment to
 | Someone joined a Brigalow group | In Entra ID's own audit log, not Brigalow's | It gives them the same power, and Brigalow can't see it happen |
 | A key changed | starts with `key.` | This should only happen when you've planned it |
 | A policy was created | `policy.created` | It could lower the number of approvals |
+| Someone changed how long files are kept | `retention.changed` | You have 24 hours before anything is deleted |
 | A signed file turned up on a threat list | `threat.found_later` | It may already be on computers |
 | A file used a particular technique | `script.scanned`, with the ATT&CK number in `Details.techniques` | For example, `T1685` is turning off security tools |
 | No entries for a day | none | Brigalow or the feed may have stopped |
@@ -268,6 +269,7 @@ Brigalow can email people from a Microsoft 365 mailbox when something needs them
 | Administrators | Someone is waiting for access |
 | Administrators | Nobody can approve a file |
 | Administrators | A signed file turns up on a threat list |
+| Administrators | Someone chooses when old files will be deleted |
 | Administrators | The audit log hasn't reached your SIEM for an hour, or a threat list hasn't updated for a day |
 | Administrators | The signing certificate expires in 60, 30, 14, 7 or 1 days |
 
@@ -410,8 +412,9 @@ Leave it on long enough to cover month-end and other occasional jobs.
 Choose a few computers whose owners will tell you quickly if something breaks. For them:
 
 1. Set the PowerShell execution policy to `AllSigned` with Group Policy, not on each computer. The setting is **Turn on Script Execution**, under Administrative Templates, Windows Components, Windows PowerShell. Choose **Allow only signed scripts**.
-2. Switch App Control from audit to enforced.
-3. If they open files from a file server, set that up too. See *Share signed files*, at the end of this guide.
+2. **If they have PowerShell 7, set that too.** It ignores the setting in step 1. See *PowerShell 7 needs its own setting*, below.
+3. Switch App Control from audit to enforced.
+4. If they open files from a file server, set that up too. See *Share signed files*, at the end of this guide.
 
 **Why Group Policy matters.** Anyone can add `-ExecutionPolicy Bypass` to a command. In our tests, that got an unsigned script past `AllSigned` when the setting was made on the computer itself. When Group Policy made it, Windows refused the script.
 
@@ -430,8 +433,23 @@ This is what happened in our test:
 ![App Control stops an unsigned program](../proof/windows-lab/app-control-stops-unsigned.png)
 
 ::: note
-We tested on Windows Server 2025 with Windows PowerShell 5.1, and loaded the App Control policy on each computer ourselves. We haven't tested Windows 11, PowerShell 7, or sending App Control out by Group Policy or Intune. Your pilot has to cover those.
+We tested on Windows Server 2025 and Windows 11 Enterprise 25H2, and loaded the App Control policy on each computer ourselves. We haven't tested sending App Control out by Group Policy or Intune, so your pilot has to cover that.
 :::
+
+### PowerShell 7 needs its own setting
+
+::: warning
+**PowerShell 7 ignores the Windows PowerShell setting.** In our test on Windows 11, it ran unsigned and altered scripts until we set its own.
+:::
+
+1. On one computer with PowerShell 7, run `InstallPSCorePolicyDefinitions.ps1` from `C:\Program Files\PowerShell\7` as an administrator. This adds its settings to Group Policy. If you keep your policy templates in a central store, copy them there.
+2. In Group Policy, under Administrative Templates, **PowerShell Core**, open **Turn on Script Execution**. Choose **Use Windows PowerShell Policy setting**, so there's only one setting to look after.
+3. Add Microsoft's PowerShell certificates to *Trusted Publishers*. PowerShell 7's own files are signed, and `AllSigned` asks about their publisher too. `docs/proof/windows-11/README.md` in the repository has a script that collects them. Do this again when you update PowerShell 7.
+4. Check with a signed script and an unsigned one.
+
+![PowerShell 7.6 with its own policy. The signed script runs, and the unsigned one doesn't](../proof/windows-11/powershell-76.png)
+
+**Use PowerShell 7.6, not 7.7.1.** With `AllSigned` on, 7.7.1 refused every script for ordinary users, signed or not. It says "AuthorizationManager check failed". This looks like a fault in that version, so check whether a newer one fixes it.
 
 ## Step 5. Widen it
 
@@ -451,7 +469,7 @@ Without App Control, Windows still runs a signed program after someone has alter
 
 ### Clear the download mark on each program, installer and Office file
 
-Windows marks anything that's downloaded, and the mark goes with the file to a shared folder. Until it's cleared, Windows asks everyone before a program runs, and Office opens files in Protected View. Scripts weren't affected in our test.
+Windows marks anything that's downloaded, and the mark goes with the file to a shared folder. Until it's cleared, Windows 11 stops the program with **Windows protected your PC**, even though it's signed. Windows Server asks before it runs, and Office opens files in Protected View. Scripts weren't affected in our test.
 
 1. Right-click the signed copy and choose **Properties**.
 2. Tick **Unblock** and choose **OK**.
@@ -652,19 +670,33 @@ Blocking the person who made a token also turns it off.
 | Every year | Replace the passwords in Key Vault | SOP 18 |
 | When there's a release | Upgrade the test site, then production | SOP 14 |
 | Two months before it expires | Replace the signing certificate | SOP 8 |
+| When your records policy changes | Choose how long to keep files | SOP 21 |
 
 ## What's kept, and for how long
 
 | Record | Where | How long |
 |---|---|---|
-| Uploaded files, results and decisions | Database | Kept. There's no automatic deletion yet |
+| Uploaded files | Database | For good, until you choose a period on the **Retention** page |
+| Results, reasons and decisions | Database | Kept, even after the file is deleted |
 | Audit log | Database, and your SIEM | Kept in the database. Your SIEM follows its own settings |
 | Names and sign-ins | Database | Kept, so old records still make sense |
 | Database backups | Azure | 7 days with our template. You can set up to 35 |
 
+## Delete old files
+
+The **Retention** page shows how many files Brigalow is storing. You can choose how many days to keep signed files, and files that weren't signed. SOP 21 has the steps.
+
+![The Retention page](images/retention.png)
+
+- **Days count from when a file was signed, blocked, rejected or closed.** Files still being checked or reviewed are never deleted.
+- **A change waits 24 hours,** and every administrator gets an email. If you didn't expect it, empty both boxes and save. That stops it straight away.
+- **The file goes, and the record stays:** its name, size and fingerprint, who decided and why, and what the checks found. Copies on computers keep working.
+- **Backups still have it** until they expire. That's 7 days with our template.
+- **The database doesn't get smaller,** but the space is used again for new files.
+
 Agree on how long to keep uploads with your records team before you start. Uploaded scripts can contain server names and other internal details, and Office files can contain anything that was in the document.
 
-**Watch how full the database gets, especially if you sign programs.** Our template gives it 32 GB, and each program can take up 50 MB. In the Azure portal, look at the database's **Storage percent**.
+**Watch how full the database gets, especially if you sign programs.** Our template gives it 32 GB, and each program can take up 50 MB. Deleting old files keeps it steady. In the Azure portal, look at the database's **Storage percent**.
 
 ## Show people where to get help
 
@@ -686,6 +718,10 @@ Your help desk's name, phone, email and web address can appear on every page. On
 | Brigalow says signing Office macros or programs **isn't turned on**, but it was | Someone ran the deployment command without `--macros` or `--programs` | Put the option back in `app-command` and run it (SOP 19 or 20) |
 | Office says a signed file's macros are blocked | It's the original and not the signed copy, the certificate isn't in *Trusted Publishers*, or Office is too old | See guide 10, then repeat the test in SOP 19 |
 | An unsigned or altered program still runs | App Control isn't enforced on that computer | See guide 9 |
+| Unsigned scripts still run in PowerShell 7 | It ignores the Windows PowerShell setting | See *PowerShell 7 needs its own setting* in guide 9 |
+| PowerShell 7.7 says "AuthorizationManager check failed" | A fault in that version. It refuses signed scripts too | Use PowerShell 7.6 |
+| Windows 11 says **Windows protected your PC** about a signed program | It still has its download mark | Clear it. See *Share signed files* in guide 9 |
+| A signed copy can't be downloaded, and its page says it was deleted | It was older than your **Retention** period | Ask for the original and upload it again |
 | A program won't run, or an installer fails with error 1625 | App Control doesn't trust it. It may be the original and not the signed copy, or changed since it was signed | Download the signed copy again. If that fails too, check that your policy trusts the certificate |
 | Windows asks before running a signed program, or doesn't say who signed it | The file still has its download mark, or Windows doesn't treat the file server as part of your network | See *Share signed files* in guide 9 |
 | One signed file can't be downloaded | A threat list has named it. Its page says which | SOP 17 |

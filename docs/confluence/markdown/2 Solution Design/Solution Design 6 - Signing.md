@@ -39,7 +39,7 @@ It makes only Microsoft’s newest macro signature, called V3. The older two are
 
 An installer’s signature also holds the file’s name. Windows opens a copy of an installer under a made-up name, and shows that to the administrator unless the signature gives the real one.
 
-> **Good:** **Tested on Windows on 24 December 2026.** With App Control on, signed programs and installers ran, and unsigned or altered ones didn’t. **Without App Control, unsigned and altered programs still ran,** because Windows doesn’t check a program’s signature by itself. The results are in `docs/proof/windows-lab`. A separate tool, `osslsigncode`, accepts the signatures too, including on the real 7-Zip installer. We haven’t tested Windows 11, or other makers’ software on Windows.
+> **Good:** **Tested on Windows on 24 December 2026.** With App Control on, signed programs and installers ran, and unsigned or altered ones didn’t. **Without App Control, unsigned and altered programs still ran,** because Windows doesn’t check a program’s signature by itself. The results are in `docs/proof/windows-lab`. A separate tool, `osslsigncode`, accepts the signatures too, including on the real 7-Zip installer. We saw the same on Windows 11.
 
 ## 6.4 Keys
 

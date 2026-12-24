@@ -39,7 +39,7 @@ az monitor log-analytics workspace update --subscription "$S" -g "$G" -n brigalo
 | Hub network and firewall | Everything goes through your usual controls | Peer the networks, and route outbound traffic through the firewall |
 | Zone-redundant database | It survives the loss of one data centre | A General Purpose database, in a region with availability zones |
 | Your security team’s workspace | They already watch it | Deploy `sentinel.bicep` to that workspace |
-| More database storage | Brigalow keeps every upload, and a program can be 50 MB. The template gives the database 32 GB | Raise `storageSizeGB` in `main.bicep`. Azure can’t make it smaller again |
+| More database storage | A program can be 50 MB, and the template gives the database 32 GB. Brigalow keeps every upload unless you choose a period on its **Retention** page | Raise `storageSizeGB` in `main.bicep`. Azure can’t make it smaller again |
 
 ## 11.3 What to know about availability
 

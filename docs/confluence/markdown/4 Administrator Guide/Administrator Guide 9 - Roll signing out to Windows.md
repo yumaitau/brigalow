@@ -67,8 +67,9 @@ Leave it on long enough to cover month-end and other occasional jobs.
 Choose a few computers whose owners will tell you quickly if something breaks. For them:
 
 1.  Set the PowerShell execution policy to `AllSigned` with Group Policy, not on each computer. The setting is **Turn on Script Execution**, under Administrative Templates, Windows Components, Windows PowerShell. Choose **Allow only signed scripts**.
-2.  Switch App Control from audit to enforced.
-3.  If they open files from a file server, set that up too. See *Share signed files*, at the end of this guide.
+2.  **If they have PowerShell 7, set that too.** It ignores the setting in step 1. See *PowerShell 7 needs its own setting*, below.
+3.  Switch App Control from audit to enforced.
+4.  If they open files from a file server, set that up too. See *Share signed files*, at the end of this guide.
 
 **Why Group Policy matters.** Anyone can add `-ExecutionPolicy Bypass` to a command. In our tests, that got an unsigned script past `AllSigned` when the setting was made on the computer itself. When Group Policy made it, Windows refused the script.
 
@@ -88,7 +89,22 @@ This is what happened in our test:
 
 *Figure 3. App Control stops an unsigned program*
 
-> **Note:** We tested on Windows Server 2025 with Windows PowerShell 5.1, and loaded the App Control policy on each computer ourselves. We haven’t tested Windows 11, PowerShell 7, or sending App Control out by Group Policy or Intune. Your pilot has to cover those.
+> **Note:** We tested on Windows Server 2025 and Windows 11 Enterprise 25H2, and loaded the App Control policy on each computer ourselves. We haven’t tested sending App Control out by Group Policy or Intune, so your pilot has to cover that.
+
+### PowerShell 7 needs its own setting
+
+> **Warning:** **PowerShell 7 ignores the Windows PowerShell setting.** In our test on Windows 11, it ran unsigned and altered scripts until we set its own.
+
+1.  On one computer with PowerShell 7, run `InstallPSCorePolicyDefinitions.ps1` from `C:\Program Files\PowerShell\7` as an administrator. This adds its settings to Group Policy. If you keep your policy templates in a central store, copy them there.
+2.  In Group Policy, under Administrative Templates, **PowerShell Core**, open **Turn on Script Execution**. Choose **Use Windows PowerShell Policy setting**, so there’s only one setting to look after.
+3.  Add Microsoft’s PowerShell certificates to *Trusted Publishers*. PowerShell 7’s own files are signed, and `AllSigned` asks about their publisher too. `docs/proof/windows-11/README.md` in the repository has a script that collects them. Do this again when you update PowerShell 7.
+4.  Check with a signed script and an unsigned one.
+
+![PowerShell 7.6 with its own policy. The signed script runs, and the unsigned one doesn’t](images/windows-11-powershell-76.png)
+
+*Figure 4. PowerShell 7.6 with its own policy. The signed script runs, and the unsigned one doesn’t*
+
+**Use PowerShell 7.6, not 7.7.1.** With `AllSigned` on, 7.7.1 refused every script for ordinary users, signed or not. It says “AuthorizationManager check failed”. This looks like a fault in that version, so check whether a newer one fixes it.
 
 ## 9.5 Step 5. Widen it
 
@@ -108,14 +124,14 @@ Without App Control, Windows still runs a signed program after someone has alter
 
 ### Clear the download mark on each program, installer and Office file
 
-Windows marks anything that’s downloaded, and the mark goes with the file to a shared folder. Until it’s cleared, Windows asks everyone before a program runs, and Office opens files in Protected View. Scripts weren’t affected in our test.
+Windows marks anything that’s downloaded, and the mark goes with the file to a shared folder. Until it’s cleared, Windows 11 stops the program with **Windows protected your PC**, even though it’s signed. Windows Server asks before it runs, and Office opens files in Protected View. Scripts weren’t affected in our test.
 
 1.  Right-click the signed copy and choose **Properties**.
 2.  Tick **Unblock** and choose **OK**.
 
 ![Clearing the download mark](images/windows-lab-clear-download-mark.png)
 
-*Figure 4. Clearing the download mark*
+*Figure 5. Clearing the download mark*
 
 For many files at once, use PowerShell:
 
@@ -129,4 +145,4 @@ When they run a signed installer, Windows names your organisation and the file:
 
 ![Windows shows who signed an installer, and its name](images/windows-lab-installer-prompt.png)
 
-*Figure 5. Windows shows who signed an installer, and its name*
+*Figure 6. Windows shows who signed an installer, and its name*

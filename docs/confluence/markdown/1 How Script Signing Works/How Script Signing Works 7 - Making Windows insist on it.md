@@ -21,7 +21,9 @@ We tested both on Windows Server 2025, with `AllSigned` set by Group Policy:
 
 **Set `AllSigned` with Group Policy, not on each computer.** When it’s set on the computer itself, `-ExecutionPolicy Bypass` is enough to get past it. Group Policy closes that gap. Piping the text in works either way, and that’s why you need App Control too.
 
-We haven’t tested Windows 11, PowerShell 7, or App Control sent out by Group Policy or Intune.
+**PowerShell 7 has its own setting.** It ignores the one for Windows PowerShell, so it needs setting as well. With that done, PowerShell 7.6 gave the same results. PowerShell 7.7.1 refused signed scripts too for ordinary users, which looks like a fault, so use 7.6.
+
+We got the same results on Windows 11. We haven’t tested App Control sent out by Group Policy or Intune.
 
 Microsoft calls `AllSigned` a way to prevent mistakes, not a security boundary. Use it for good habits, and App Control for protection. The *Administrator Guide* covers rolling them out.
 

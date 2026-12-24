@@ -4,7 +4,7 @@
 
 | What | How |
 |----|----|
-| The controls in section 5 | 161 automated tests, against a real database, a software HSM and a test identity provider. All passed on 24 December 2026 |
+| The controls in section 5 | 164 automated tests, against a real database, a software HSM and a test identity provider. All passed on 24 December 2026 |
 | The whole flow, with people | On 24 December 2026, five people with their own accounts used the live Azure test site from five Windows Server 2025 computers in one domain. They uploaded, reviewed, rejected, signed, shared and ran files. Each could do only their own job, and someone who was blocked couldn’t get back in |
 | The sandbox’s network | A script on the live test site tried Azure’s DNS and metadata services and the internet. Nothing got through |
 | Restoring the database | A real restore on Azure. Every audit entry was there |
@@ -35,6 +35,7 @@
 | Unsigned installer, or a signed one that’s been altered | Not tested | Refused, error 1625 |
 
 - **Windows doesn’t check a program’s signature by itself.** Without App Control, signing a program changes nothing about what can run.
+- **PowerShell 7 ignores the Windows PowerShell setting,** and needs its own. On Windows 11 it ran unsigned scripts until we set that. Use 7.6, because 7.7.1 refused signed scripts as well.
 - **Set `AllSigned` by Group Policy.** When it’s set on the computer itself, `-ExecutionPolicy Bypass` gets past it.
 
 ![App Control stops an unsigned program](images/windows-lab-app-control-stops-unsigned.png)
@@ -50,7 +51,7 @@ The *Test Evidence* document has the full results and more pictures.
 | **A penetration test by an outside company** | Someone who didn’t build it will find things we didn’t |
 | **An independent review of the script portal** | It’s the newest and most exposed part |
 | Signed macros in Microsoft 365 Apps, in 32-bit Office, and in versions before 2024 | They may behave differently. SOP 19 has the test |
-| Windows 11 and PowerShell 7 | Our Windows computers ran Windows Server 2025 and Windows PowerShell 5.1. SOP 20 has a test for programs |
+| Office on Windows 11 | We tested Office on Windows Server. SOP 19 has a test |
 | App Control sent by Group Policy or Intune | We loaded a test policy on each computer. A real one needs its own design, and time in audit mode |
 | Other makers’ software, signed and run on Windows | We wrote the program and installers we ran there |
 | Splunk, syslog and HTTPS feeds with real products | We used a stand-in |

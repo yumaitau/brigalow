@@ -65,7 +65,9 @@ The four steps across the page show where it’s up to: **Uploaded**, **Checked*
 2.  Share and run only the downloaded copy.
 3.  Keep your original somewhere separate. You’ll need it to make changes.
 
-> **Warning:** Never edit the signed copy. Even one extra space breaks the signature. Change your original and upload it again.
+> **Warning:** If the page says **Download it before**, Brigalow deletes its copy after that date. Yours keeps working.
+>
+> Never edit the signed copy. Even one extra space breaks the signature. Change your original and upload it again.
 
 If you’ve lost your original, open the script’s page and choose **Download the original**. It’s saved with `.txt` on the end so it can’t run by accident. Take that off the name before you use it.
 

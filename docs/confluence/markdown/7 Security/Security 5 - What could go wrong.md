@@ -6,6 +6,7 @@ The last column names the automated test for each threat, where there is one. We
 |----|----|----|----|
 | Someone steals a key from a computer | Keys never leave the HSM, and there’s no export | Nothing to steal | AT-KEY-03, with a software HSM. Azure’s keys are checked when Brigalow starts |
 | Someone approves their own upload | The author is excluded in the core rules, not only on the page | Two people working together | AT-APR-02 |
+| Someone deletes files to hide what they did | Only administrators can choose a period. It starts 24 hours later, every administrator is emailed, and it’s logged. The database refuses to erase a file early, and the audit log and the file’s record stay | The contents are gone once the period ends. Backups have them for a few more days | AT-RET-01 to 03 |
 | An administrator gives themselves more power | Nobody can change their own access. Custodian comes only from Entra ID. Changes made in Brigalow are logged and sign the person out | Someone who controls two accounts, or who manages the groups in Entra ID. Group changes are in Entra ID’s log, not Brigalow’s | AT-USR-01 |
 | Someone who’s been blocked keeps working | Every request checks for a block. Blocking ends sessions and API tokens | None known | AT-USR-01 |
 | Reviewers wave things through | They see the findings, the author, and the code or whatever else Brigalow can read. There’s no approve-all. Rejecting needs a reason | A careless reviewer | AT-SCR-03, AT-SCR-07 |

@@ -235,4 +235,4 @@ People can then upload `.exe`, `.dll` and `.msi` files of up to 50 MB each. They
 
 *Figure 10. The Scripts page when Office files and programs are both turned on*
 
-> **Warning:** **Signing programs doesn’t stop unsigned ones.** Windows doesn’t check a program’s signature by itself. In our test, unsigned and altered programs still ran until App Control was on. We tested on Windows Server 2025, not Windows 11.
+> **Warning:** **Signing programs doesn’t stop unsigned ones.** Windows doesn’t check a program’s signature by itself. In our test, unsigned and altered programs still ran until App Control was on. We saw the same on Windows Server 2025 and Windows 11.

@@ -9,10 +9,11 @@
 | `organisations`, `projects` | Names and IDs | Add only |
 | `signing_keys` | Public key, certificates, state and purpose | State moves forward |
 | `policies` | Signing rules | Never edited |
-| `script_intakes` | The uploaded file, its fingerprint, scan report, verdict and ticket number, and where a program came from | State moves forward |
-| `script_readings` | What Brigalow read in each program or installer, for its page to show | Add only |
+| `script_intakes` | The uploaded file, its fingerprint, scan report, verdict and ticket number, and where a program came from | State moves forward. The file can be erased once its period ends, but never changed |
+| `script_readings` | What Brigalow read in each program or installer, for its page to show | Deleted with the file |
 | `sign_requests` | Who asked, under which policy, and the signature | State moves forward |
 | `approval_decisions` | Who, when, yes or no, and why | Add only |
+| `retention_changes` | How long files are kept, who chose that and when it starts | Add only |
 | `access` | Roles and file types given in Brigalow, and blocks | Yes, by administrators |
 | `people` | Names and sign-ins, to show on pages | Updated at sign-in |
 | `credentials` | Hashes of sessions and API tokens | Can be revoked |
@@ -28,4 +29,4 @@ Some names say *script* because scripts came first. Those tables hold every kind
 
 **Keeping organisations apart.** Every table that holds an organisation’s data records which one it belongs to. The database itself enforces that, so a mistake in the code can’t show one organisation another’s data.
 
-**Personal information.** Names, sign-in names, what people did and when. Scripts and programs may contain more, and Office files can contain anything that was in the document. Nothing is deleted automatically yet, so agree on how long to keep it.
+**Personal information.** Names, sign-in names, what people did and when. Scripts and programs may contain more, and Office files can contain anything that was in the document. Files are kept for good unless an administrator chooses a period on the **Retention** page. Then the file is deleted, and the record of what happened stays. Agree how long with your records team.

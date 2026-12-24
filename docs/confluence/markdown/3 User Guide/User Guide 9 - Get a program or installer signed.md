@@ -102,7 +102,7 @@ If a reviewer rejected it, their reason is on the file’s page.
 
 The first picture shows **Unblock**, near the bottom. The second shows the signature.
 
-Windows marks every file you download, and the mark goes with it to a shared folder. If you leave it, Windows asks everyone whether they really want to run the program. In PowerShell, `Unblock-File` clears it too.
+Windows marks every file you download, and the mark goes with it to a shared folder. If you leave it, Windows 11 stops the program, and Windows Server asks everyone whether they really want to run it. In PowerShell, `Unblock-File` clears it too.
 
 When an administrator runs the signed installer, Windows shows your organisation’s name and the name of the file.
 
@@ -114,12 +114,17 @@ When an administrator runs the signed installer, Windows shows your organisation
 
 | Windows says | What it usually means | What to do |
 |----|----|----|
+| Windows protected your PC | The file still has its download mark. Windows 11 shows this even when it’s signed | Clear the mark on the shared copy, and don’t tell people to choose **Run anyway** |
 | Do you want to run this file? | The file still has its download mark, or Windows doesn’t know the shared folder is on your own network | Clear the mark on the shared copy. If Windows still asks, tell your IT team |
 | The publisher is unknown | It’s the original, or this computer doesn’t trust your organisation’s certificate yet | Check that you’re using the signed copy, then ask your IT team |
 | Your organization used App Control for Business to block this app | It isn’t signed, or it changed after it was signed | Download the signed copy again. If that’s blocked too, ask your IT team |
 | The system administrator has set policies to prevent this installation | The same, for an installer. You may see error 1625 | The same |
 
-The pictures and messages are from Windows Server 2025. We haven’t tested Windows 11, so its wording may differ.
+The pictures and messages are from Windows Server 2025. On Windows 11, a file that still has its download mark shows this instead:
+
+![Windows 11 stops a signed program that still has its download mark](images/windows-11-downloaded-program.png)
+
+*Figure 6. Windows 11 stops a signed program that still has its download mark*
 
 ## 9.9 When there’s a new version
 

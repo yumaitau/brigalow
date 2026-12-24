@@ -19,6 +19,7 @@ Brigalow can email people from a Microsoft 365 mailbox when something needs them
 | Administrators | Someone is waiting for access |
 | Administrators | Nobody can approve a file |
 | Administrators | A signed file turns up on a threat list |
+| Administrators | Someone chooses when old files will be deleted |
 | Administrators | The audit log hasn’t reached your SIEM for an hour, or a threat list hasn’t updated for a day |
 | Administrators | The signing certificate expires in 60, 30, 14, 7 or 1 days |
 
