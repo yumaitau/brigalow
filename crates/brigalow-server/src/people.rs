@@ -15,11 +15,28 @@ pub(crate) fn clean(value: &str, max: usize) -> Option<String> {
     let short: String = joined.chars().take(max).collect();
     (!short.is_empty()).then_some(short)
 }
+/// The repository behind a GitHub Actions identity, such as "repo:acme/scripts:ref:refs/heads/main".
+/// Newer repositories have IDs in it too: "repo:acme@12/scripts@34:ref:refs/heads/main".
+fn repository(issuer: &str, subject: &str) -> Option<String> {
+    // The issuer comes from the server's own settings, and its signature was checked.
+    if !issuer.starts_with("https://token.actions.") {
+        return None;
+    }
+    let (owner, name) = subject
+        .strip_prefix("repo:")?
+        .split(':')
+        .next()?
+        .split_once('/')?;
+    let plain = |part: &str| part.split('@').next().and_then(|p| clean(p, 100));
+    Some(format!("{}/{} on GitHub", plain(owner)?, plain(name)?))
+}
 /// OIDC actors are stored as a JSON [issuer, subject] pair. Show just enough to tell people apart.
 pub(crate) fn short_id(actor: &str) -> String {
-    let subject = serde_json::from_str::<(String, String)>(actor)
-        .map(|(_, s)| s)
-        .unwrap_or_else(|_| actor.into());
+    let (issuer, subject) = serde_json::from_str::<(String, String)>(actor)
+        .unwrap_or_else(|_| (String::new(), actor.into()));
+    if let Some(pipeline) = repository(&issuer, &subject) {
+        return pipeline;
+    }
     if subject.chars().count() > 12 {
         format!("{}\u{2026}", subject.chars().take(12).collect::<String>())
     } else {
@@ -173,6 +190,25 @@ mod tests {
         );
         let unknown = r#"["https://idp.test","289ca2c4-aec1-4898-8069-c449d6797e03"]"#;
         assert_eq!(people.short(unknown), "289ca2c4-aec\u{2026}");
+    }
+    #[test]
+    fn a_pipeline_is_named_after_its_repository() {
+        let named = |issuer: &str, subject: &str| {
+            short_id(&serde_json::to_string(&(issuer, subject)).unwrap())
+        };
+        let github = "https://token.actions.githubusercontent.com";
+        for subject in [
+            "repo:acme/scripts:ref:refs/heads/main",
+            "repo:acme@12/scripts@34:ref:refs/heads/main",
+            "repo:acme/scripts:environment:release",
+        ] {
+            assert_eq!(named(github, subject), "acme/scripts on GitHub");
+        }
+        // Anything else keeps its ID, so nobody else's sign-in service can borrow the name.
+        let subject = "repo:acme/scripts:ref:refs/heads/main";
+        assert_eq!(named("https://idp.test", subject), "repo:acme/sc\u{2026}");
+        assert_eq!(named(github, "environment:release"), "environment:\u{2026}");
+        assert_eq!(named(github, "repo:acme"), "repo:acme");
     }
     #[test]
     fn disguising_characters_are_removed() {
