@@ -558,7 +558,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     // AT-SCR-11: a build system's own short-lived identity works instead of an API token.
     let claims = |repository: &str, branch: &str, pipeline: &str| {
         json!({"aud":format!("brigalow:{org}"),"repository":repository,
-            "ref":format!("refs/heads/{branch}"),"sub":pipeline})
+            "ref":format!("refs/heads/{branch}"),"sub":pipeline,"run_id":"4242"})
     };
     let address = |name: &str| format!("/v1/orgs/{org}/projects/{project}/scripts?name={name}");
     let ours = claims(
@@ -631,6 +631,95 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     }
     let everything = html(&reviewer, format!("/orgs/{org}/scripts")).await;
     assert!(everything.contains("Identity.ps1") && !everything.contains("Stranger.ps1"));
+
+    // AT-SCR-12: the audit log says which pipelines were refused and why, once each.
+    let refusals = || async {
+        let entries = f.store.tenant(org).audit_page(0, 1000).await.unwrap();
+        let ours = entries
+            .into_iter()
+            .filter(|e| e.action.starts_with("pipeline."));
+        ours.map(|e| (e.action, e.subject, e.details))
+            .collect::<Vec<_>>()
+    };
+    let refused = |subject: &str, details: Value| {
+        ("pipeline.refused".to_string(), subject.to_string(), details)
+    };
+    let mut expected = vec![
+        refused("identity", json!({"reason":"expired","run_id":"4242"})),
+        refused(
+            "identity",
+            json!({"reason":"not_trusted","claims":{"ref":"refs/heads/feature"},"run_id":"4242"}),
+        ),
+        refused(
+            "identity",
+            json!({"reason":"not_trusted","claims":{"repository":"someone/scripts"},"run_id":"4242"}),
+        ),
+    ];
+    // Made for another organisation, or too long-lived. Both match the rule, so that isn't the reason given.
+    for (change, value, reason) in [
+        (
+            "aud",
+            json!(format!("brigalow:{}", Uuid::new_v4())),
+            "audience",
+        ),
+        ("exp", json!(auth::now() + 7200), "lifetime"),
+    ] {
+        let mut wrong = ours.clone();
+        wrong[change] = value;
+        let wrong = mint(&f, wrong, false, "RS256").await;
+        let sent = bearer(&wrong, "POST", address("Stranger.ps1"), b"harmless").await;
+        assert_eq!(sent.unwrap().status(), 401, "{reason}");
+        expected.push(refused(
+            "identity",
+            json!({"reason":reason,"run_id":"4242"}),
+        ));
+    }
+    // Trying again in another run adds nothing.
+    let mut again = claims(
+        "acme/scripts",
+        "feature",
+        "repo:acme/scripts:ref:refs/heads/main",
+    );
+    again["run_id"] = json!("4243");
+    let again = mint(&f, again, false, "RS256").await;
+    // Neither does an identity or a token that nobody issued, because anyone could have sent it.
+    let forged = mint(&f, ours.clone(), true, "RS256").await;
+    let invented = format!("brg_{org}.{}", auth::random_secret());
+    for token in [&again, &forged, &invented] {
+        let sent = bearer(token, "POST", address("Stranger.ps1"), b"harmless").await;
+        assert_eq!(sent.unwrap().status(), 401);
+    }
+    assert_eq!(refusals().await, expected);
+    // A token that was turned off is one of ours, so it's recorded.
+    let issued = json!({"project":project,"policy":ids[1],"expires_at":auth::now() + 600});
+    let issued = json_as(&f, &format!("/v1/orgs/{org}/tokens"), &admin, issued).await;
+    let issued: Value = serde_json::from_str(&issued.2).unwrap();
+    let id = issued["id"].as_str().unwrap();
+    let tenant = f.store.tenant(org);
+    let off = tenant.revoke_credential(id.parse().unwrap(), "script-admin");
+    assert!(off.await.unwrap());
+    let off = issued["token"].as_str().unwrap();
+    let sent = bearer(off, "POST", address("Stranger.ps1"), b"harmless").await;
+    assert_eq!(sent.unwrap().status(), 401);
+    expected.push(refused(id, json!({"reason":"token_revoked"})));
+    assert_eq!(refusals().await, expected);
+    let page = html(&admin, format!("/orgs/{org}/audit?show=access")).await;
+    assert!(page.contains("trust its branch or tag (refs/heads/feature). Run 4242"));
+    // Nobody can fill the log. One last entry says there were more, and they're still refused.
+    for n in 0..50 {
+        let stranger = claims(
+            "someone/else",
+            "main",
+            &format!("repo:someone/else:ref:{n}"),
+        );
+        let stranger = mint(&f, stranger, false, "RS256").await;
+        let sent = bearer(&stranger, "POST", address("Stranger.ps1"), b"harmless").await;
+        assert_eq!(sent.unwrap().status(), 401);
+    }
+    let recorded = refusals().await;
+    assert_eq!(recorded.len(), 51);
+    assert_eq!(recorded[50].0, "pipeline.refusals_suppressed");
+    assert!(recorded[..50].iter().all(|r| r.0 == "pipeline.refused"));
 
     // AT-SCR-07: a rejection needs a reason, and everyone who sees the script sees why, who and when.
     let id = id_from(

@@ -346,6 +346,11 @@ fn audit() -> LogTemplate {
             serde_json::json!({"roles":["submitter"],"file_types":["psm1","psd1"],"blocked":false,"was":{"roles":["auditor"],"file_types":null,"blocked":false}}),
         ),
         (
+            r#"["https://token.actions.githubusercontent.com","repo:example-org/scripts:ref:refs/heads/test"]"#,
+            "pipeline.refused",
+            serde_json::json!({"reason":"not_trusted","claims":{"ref":"refs/heads/test","workflow_ref":"example-org/scripts/.github/workflows/sign.yml@refs/heads/test"},"run_id":"20418833907"}),
+        ),
+        (
             "kim",
             "access.refused",
             serde_json::json!({"reason":"no_role"}),

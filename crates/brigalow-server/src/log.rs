@@ -60,7 +60,11 @@ const GROUPS: [(&str, &str, &[&str]); 5] = [
     ("all", "Everything", &[]),
     ("scripts", "Scripts", &["script."]),
     ("decisions", "Decisions", &["approval.", "request."]),
-    ("access", "Sign-ins and access", &["credential.", "access."]),
+    (
+        "access",
+        "Sign-ins and access",
+        &["credential.", "access.", "pipeline."],
+    ),
     (
         "settings",
         "Keys and settings",
@@ -108,6 +112,44 @@ fn access_change(d: &Value) -> Vec<String> {
         });
     }
     changes
+}
+/// Why a pipeline was turned away, for someone who has to fix it or worry about it.
+fn refused(d: &Value) -> String {
+    let why = match d["reason"].as_str().unwrap_or_default() {
+        "not_trusted" => {
+            let claims = d["claims"].as_object().into_iter().flatten();
+            let wrong: Vec<_> = claims
+                .map(|(name, sent)| {
+                    let name = match name.as_str() {
+                        "repository_id" => "repository number",
+                        "ref" => "branch or tag",
+                        "workflow_ref" => "workflow file",
+                        other => other,
+                    };
+                    let sent = sent.as_str().filter(|s| !s.is_empty());
+                    format!("{name} ({})", sent.unwrap_or("none"))
+                })
+                .collect();
+            let wrong = match wrong.split_last() {
+                Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+                _ => wrong.concat(),
+            };
+            format!("Brigalow doesn\u{2019}t trust its {wrong}")
+        }
+        "audience" => {
+            "Its identity was made for something else, or for another organisation".into()
+        }
+        "expired" => "Its identity had expired. It needs a new one for each request".into(),
+        "lifetime" => "Its identity isn\u{2019}t valid yet, or lasts more than an hour".into(),
+        "token_revoked" => "Its API token has been turned off".into(),
+        "token_expired" => "Its API token has expired".into(),
+        "owner_blocked" => "Whoever made its API token is blocked".into(),
+        other => other.to_string(),
+    };
+    match d["run_id"].as_str() {
+        Some(run) => format!("{why}. Run {run}"),
+        None => why,
+    }
 }
 /// What happened, to follow the name of whoever did it, and anything worth adding.
 pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
@@ -173,6 +215,14 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
         "credential.revoked" => said("ended a sign-in or API token"),
         "access.refused" if d["reason"] == "blocked" => said("tried to sign in, but is blocked"),
         "access.refused" => said("signed in but has no access yet"),
+        "pipeline.refused" => ("tried to use Brigalow, but was refused".into(), refused(d)),
+        "pipeline.refusals_suppressed" => (
+            "stopped recording refused pipelines for up to an hour".into(),
+            format!(
+                "There were more than {}. They\u{2019}re still being refused.",
+                d["limit"]
+            ),
+        ),
         "access.signed_out" => (
             format!("signed {} out everywhere", people.mention(&entry.subject)),
             String::new(),
@@ -500,6 +550,28 @@ mod tests {
         assert_eq!(period("2026-12-23", "0").to(), Some(utc));
         for bad in ["", "yesterday", "2026-13-01", "2026-02-30"] {
             assert_eq!(period(bad, "").to(), None, "{bad}");
+        }
+    }
+    #[test]
+    fn a_refused_pipeline_says_what_to_look_at() {
+        let said = |details| refused(&details);
+        assert_eq!(
+            said(serde_json::json!({"reason":"not_trusted","run_id":"42",
+                "claims":{"environment":"","ref":"refs/heads/test","repository":"a/b"}})),
+            "Brigalow doesn\u{2019}t trust its environment (none), branch or tag (refs/heads/test) or repository (a/b). Run 42"
+        );
+        assert_eq!(
+            said(serde_json::json!({"reason":"token_revoked"})),
+            "Its API token has been turned off"
+        );
+        for reason in [
+            "audience",
+            "expired",
+            "lifetime",
+            "token_expired",
+            "owner_blocked",
+        ] {
+            assert_ne!(said(serde_json::json!({"reason":reason})), reason);
         }
     }
     #[test]

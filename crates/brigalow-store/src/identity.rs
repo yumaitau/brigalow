@@ -35,6 +35,33 @@ impl Tenant {
             expires_at,
         }))
     }
+    /// Which API token was turned away, who uses it, and why. None if it was never one of ours.
+    pub async fn refused_token(
+        &self,
+        hash: &str,
+    ) -> Result<Option<(Uuid, String, &'static str)>, Error> {
+        let mut tx = self.begin().await?;
+        let row: Option<(Uuid, String, bool, bool, bool)> = sqlx::query_as(
+            "SELECT id, principal->>'actor', revoked, expires_at<=clock_timestamp(),
+               EXISTS (SELECT 1 FROM brigalow.access a WHERE a.org_id=$1 AND a.blocked
+                       AND a.actor IN (principal->>'actor', principal->>'credential_owner'))
+             FROM brigalow.credentials WHERE org_id=$1 AND secret_hash=$2 AND kind='api'",
+        )
+        .bind(self.org_id)
+        .bind(hash)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(row.and_then(|(id, actor, revoked, expired, blocked)| {
+            let reason = match (blocked, revoked, expired) {
+                (true, _, _) => "owner_blocked",
+                (_, true, _) => "token_revoked",
+                (_, _, true) => "token_expired",
+                _ => return None,
+            };
+            Some((id, actor, reason))
+        }))
+    }
     pub async fn issue_credential(
         &self,
         hash: &str,

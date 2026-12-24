@@ -14,7 +14,76 @@ fn rule_matches(rule: &WorkloadRule, claims: &serde_json::Value) -> bool {
         .all(|(k, v)| claim_matches(claims.get(k), v))
 }
 
+/// Why a pipeline was turned away. For the audit log only: it never lets anyone in.
+pub(crate) struct Refusal {
+    pub actor: String,
+    pub reason: &'static str,
+    /// What didn't match the closest rule, as the pipeline sent it.
+    pub claims: BTreeMap<String, String>,
+    pub run: Option<String>,
+}
+/// Claims come from someone Brigalow has just refused, so they're short and plain before they're kept.
+fn kept(claims: &serde_json::Value, name: &str) -> Option<String> {
+    match claims.get(name)? {
+        serde_json::Value::String(s) => crate::people::clean(s, 300),
+        serde_json::Value::Bool(b) => Some(b.to_string()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
 impl Identity {
+    /// Says who a refused identity belongs to, and why it was refused. None unless the build system
+    /// really signed it, because then nobody can say who sent it.
+    pub(crate) async fn refusal(&self, org: Uuid, token: &str) -> Option<Refusal> {
+        let a = self.workload_authority(org, token).ok()?;
+        let mut signature_only = jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::RS256);
+        signature_only.set_issuer(&[&a.issuer]);
+        signature_only.set_required_spec_claims(&["iss", "sub"]);
+        signature_only.validate_aud = false;
+        signature_only.validate_exp = false;
+        signature_only.validate_nbf = false;
+        let claims = self.decoded(a, token, &signature_only).await.ok()?;
+        let closest = a
+            .workloads
+            .iter()
+            .map(|rule| {
+                let wrong = rule.claims.iter();
+                wrong
+                    .filter(|(k, v)| !claim_matches(claims.get(*k), v))
+                    .map(|(k, _)| k)
+                    .collect::<Vec<_>>()
+            })
+            .min_by_key(Vec::len)?;
+        let time = |name: &str| claims[name].as_i64();
+        let expired = time("exp").is_none_or(|t| t <= now());
+        let odd = time("iat").is_none_or(|t| {
+            let lasts = time("exp").and_then(|exp| exp.checked_sub(t));
+            t < 0 || t > now() + 30 || !lasts.is_some_and(|l| (1..=3600).contains(&l))
+        }) || time("nbf").is_some_and(|t| t > now());
+        let reason = if !closest.is_empty() {
+            "not_trusted"
+        } else if !Self::exact_audience(&claims, &format!("brigalow:{org}")) {
+            "audience"
+        } else if expired {
+            "expired"
+        } else if odd {
+            "lifetime"
+        } else {
+            // Nothing's wrong with it, so the build system's keys couldn't be fetched the first time.
+            return None;
+        };
+        let subject = kept(&claims, "sub")?;
+        Some(Refusal {
+            actor: serde_json::to_string(&(&a.issuer, subject)).ok()?,
+            reason,
+            claims: closest
+                .into_iter()
+                .map(|name| (name.clone(), kept(&claims, name).unwrap_or_default()))
+                .collect(),
+            run: kept(&claims, "run_id"),
+        })
+    }
     /// Diagnostic only: reverify before naming a failed configured claim in the audit log.
     pub async fn rejected_claim(
         &self,
@@ -46,11 +115,7 @@ impl Identity {
         }
         Ok(principal)
     }
-    async fn workload_claims(
-        &self,
-        org: Uuid,
-        token: &str,
-    ) -> Result<(&Authority, serde_json::Value), AuthError> {
+    fn workload_authority(&self, org: Uuid, token: &str) -> Result<&Authority, AuthError> {
         if token.len() > 16384 {
             return Err(AuthError);
         }
@@ -60,12 +125,18 @@ impl Identity {
             serde_json::from_slice(&URL_SAFE_NO_PAD.decode(raw).map_err(|_| AuthError)?)
                 .map_err(|_| AuthError)?;
         let issuer = claims["iss"].as_str().ok_or(AuthError)?;
-        let a = self
-            .config
+        self.config
             .authorities
             .iter()
             .find(|a| a.org_id == org && a.issuer == issuer && !a.workloads.is_empty())
-            .ok_or(AuthError)?;
+            .ok_or(AuthError)
+    }
+    async fn workload_claims(
+        &self,
+        org: Uuid,
+        token: &str,
+    ) -> Result<(&Authority, serde_json::Value), AuthError> {
+        let a = self.workload_authority(org, token)?;
         let claims = self.verified(a, token, &format!("brigalow:{org}")).await?;
         // CI identity must be short-lived; an exp-only, arbitrarily long token is insufficient.
         let issued = claims["iat"].as_i64().ok_or(AuthError)?;

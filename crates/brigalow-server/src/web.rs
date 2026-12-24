@@ -424,6 +424,20 @@ pub async fn authenticate(
     scope: Option<&Scope>,
     mutating: bool,
 ) -> Result<Principal> {
+    let found = identify(state, headers, org, scope, mutating).await;
+    if matches!(&found, Err(e) if e.0 == StatusCode::UNAUTHORIZED) {
+        crate::refusals::record(state, headers, org).await?;
+    }
+    found
+}
+/// [`authenticate`], for a caller that records refusals itself.
+pub(crate) async fn identify(
+    state: &AppState,
+    headers: &HeaderMap,
+    org: Uuid,
+    scope: Option<&Scope>,
+    mutating: bool,
+) -> Result<Principal> {
     if let Some(value) = headers.get(header::AUTHORIZATION) {
         let token = value
             .to_str()

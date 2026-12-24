@@ -121,17 +121,17 @@ async fn audit_claim_denial(
     org: Uuid,
     scope: &Scope,
     request_id: Uuid,
-) -> Result<()> {
+) -> Result<bool> {
     let token = headers
         .get("authorization")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .filter(|v| !v.starts_with("brg_"));
     let (Some(identity), Some(token)) = (&state.identity, token) else {
-        return Ok(());
+        return Ok(false);
     };
     let Some((actor, claim)) = identity.rejected_claim(org, token, scope).await else {
-        return Ok(());
+        return Ok(false);
     };
     // A verified actor without an authorised scope shares one denial budget
     // across token refreshes, requested policies and request IDs.
@@ -154,7 +154,7 @@ async fn audit_claim_denial(
             )
             .await?;
     }
-    Ok(())
+    Ok(true)
 }
 
 pub async fn submit(
@@ -173,7 +173,7 @@ pub async fn submit(
     };
     // Unknown IDs still authenticate against configured authority before returning a uniform 404.
     let existing = tenant.policy(input.policy).await?;
-    let p = match authenticate(
+    let p = match crate::web::identify(
         &state,
         &headers,
         org,
@@ -184,7 +184,9 @@ pub async fn submit(
     {
         Ok(p) => p,
         Err(error) if error.0 == StatusCode::UNAUTHORIZED => {
-            audit_claim_denial(&state, &headers, org, &scope, input.request_id).await?;
+            if !audit_claim_denial(&state, &headers, org, &scope, input.request_id).await? {
+                crate::refusals::record(&state, &headers, org).await?;
+            }
             return Err(error);
         }
         Err(error) => return Err(error),

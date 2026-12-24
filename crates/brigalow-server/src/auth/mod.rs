@@ -251,15 +251,14 @@ impl Identity {
         );
         Ok(value)
     }
-    pub(crate) async fn verified(
+    /// Checks who signed a token, then whatever else `validation` asks for.
+    async fn decoded(
         &self,
         a: &Authority,
         token: &str,
-        audience: &str,
+        validation: &jsonwebtoken::Validation,
     ) -> Result<serde_json::Value, AuthError> {
-        use jsonwebtoken::{
-            decode, decode_header, jwk::JwkSet, Algorithm, DecodingKey, Validation,
-        };
+        use jsonwebtoken::{decode, decode_header, jwk::JwkSet, Algorithm, DecodingKey};
         if token.len() > 16384 {
             return Err(AuthError);
         }
@@ -300,25 +299,35 @@ impl Identity {
         {
             return Err(AuthError);
         }
-        let mut validation = Validation::new(Algorithm::RS256);
+        Ok(decode::<serde_json::Value>(
+            token,
+            &DecodingKey::from_jwk(key).map_err(|_| AuthError)?,
+            validation,
+        )
+        .map_err(|_| AuthError)?
+        .claims)
+    }
+    fn exact_audience(claims: &serde_json::Value, audience: &str) -> bool {
+        match &claims["aud"] {
+            serde_json::Value::String(aud) => aud == audience,
+            serde_json::Value::Array(aud) => aud.len() == 1 && aud[0].as_str() == Some(audience),
+            _ => false,
+        }
+    }
+    pub(crate) async fn verified(
+        &self,
+        a: &Authority,
+        token: &str,
+        audience: &str,
+    ) -> Result<serde_json::Value, AuthError> {
+        let mut validation = jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::RS256);
         validation.set_issuer(&[&a.issuer]);
         validation.set_audience(&[audience]);
         validation.leeway = 0;
         validation.validate_nbf = true;
         validation.set_required_spec_claims(&["iss", "aud", "sub", "exp"]);
-        let claims = decode::<serde_json::Value>(
-            token,
-            &DecodingKey::from_jwk(key).map_err(|_| AuthError)?,
-            &validation,
-        )
-        .map_err(|_| AuthError)?
-        .claims;
-        let exact_audience = match &claims["aud"] {
-            serde_json::Value::String(aud) => aud == audience,
-            serde_json::Value::Array(aud) => aud.len() == 1 && aud[0].as_str() == Some(audience),
-            _ => false,
-        };
-        if !exact_audience
+        let claims = self.decoded(a, token, &validation).await?;
+        if !Self::exact_audience(&claims, audience)
             || claims["sub"].as_str().is_none_or(str::is_empty)
             || claims["exp"].as_i64().is_none_or(|t| t <= now())
         {
