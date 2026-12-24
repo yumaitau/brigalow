@@ -491,6 +491,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
         assert!(sent.status().is_success());
         let sent = sent.into_body().collect().await.unwrap().to_bytes();
         let sent: Value = serde_json::from_slice(&sent).unwrap();
+        assert_eq!(sent["warnings"], json!([]));
         let id: Uuid = sent["id"].as_str().unwrap().parse().unwrap();
         assert_eq!(settle(&f, &reviewer, id).await["status"], expected);
         let signed = || format!("/v1/orgs/{org}/scripts/{id}/signed");
@@ -505,6 +506,39 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
         let fetched = bearer(token, "GET", signed(), b"").await.unwrap();
         let wanted = if expected == "rejected" { 409 } else { 200 };
         assert_eq!(fetched.status(), wanted);
+    }
+
+    // AT-SCR-10: a pipeline hears about line endings when it uploads, and the script is still signed as it is.
+    for (name, script, codes) in [
+        ("Linux.ps1", &b"Get-Date\n"[..], vec!["unix-line-endings"]),
+        (
+            "Mixed.psm1",
+            b"Get-Date\r\nGet-Date\n",
+            vec!["unix-line-endings"],
+        ),
+        ("Windows.ps1", b"Get-Date\r\n", vec![]),
+    ] {
+        let upload = format!("/v1/orgs/{org}/projects/{project}/scripts?name={name}");
+        let sent = bearer(&tokens[1], "POST", upload, script).await.unwrap();
+        assert_eq!(sent.status(), 202);
+        let sent = sent.into_body().collect().await.unwrap().to_bytes();
+        let sent: Value = serde_json::from_slice(&sent).unwrap();
+        let warnings = sent["warnings"].as_array().unwrap();
+        let said: Vec<_> = warnings
+            .iter()
+            .map(|w| w["code"].as_str().unwrap())
+            .collect();
+        assert_eq!(said, codes, "{name}");
+        assert!(warnings.iter().all(|w| w["message"]
+            .as_str()
+            .unwrap()
+            .contains("Windows line endings")));
+        let id: Uuid = sent["id"].as_str().unwrap().parse().unwrap();
+        assert_eq!(settle(&f, &reviewer, id).await["status"], "signed");
+        let signed = format!("/v1/orgs/{org}/scripts/{id}/signed");
+        let signed = bearer(&tokens[1], "GET", signed, b"").await.unwrap();
+        let signed = signed.into_body().collect().await.unwrap().to_bytes();
+        assert!(signed.starts_with(script));
     }
 
     // AT-SCR-07: a rejection needs a reason, and everyone who sees the script sees why, who and when.

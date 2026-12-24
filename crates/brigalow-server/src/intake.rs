@@ -1676,6 +1676,13 @@ struct UploadQuery {
     /// Where a program came from.
     origin: Option<String>,
 }
+/// What a pipeline is told about [`unix_line_ends`]. It can act on the code, and people read the message in its log.
+fn line_ends_warning() -> serde_json::Value {
+    serde_json::json!({
+        "code": "unix-line-endings",
+        "message": "This script has Mac or Linux line endings. That won't stop it being signed. But if anyone opens the signed copy in Notepad or Visual Studio Code and saves it, the signature breaks and Windows can refuse to run it. To avoid that, give the script Windows line endings (CRLF) before you upload it.",
+    })
+}
 async fn upload_api(
     State(state): State<AppState>,
     Path((org, project)): Path<(Uuid, Uuid)>,
@@ -1707,8 +1714,11 @@ async fn upload_api(
         )
         .await
         {
-            Ok(Accepted { id, .. }) => {
-                (StatusCode::ACCEPTED, Json(serde_json::json!({"id":id}))).into_response()
+            Ok(Accepted { id, unix }) => {
+                // Always there, so a pipeline never has to ask whether this version sends it.
+                let warnings: Vec<_> = unix.then(line_ends_warning).into_iter().collect();
+                let answer = serde_json::json!({"id":id,"warnings":warnings});
+                (StatusCode::ACCEPTED, Json(answer)).into_response()
             }
             Err(message) => (
                 StatusCode::UNPROCESSABLE_ENTITY,
