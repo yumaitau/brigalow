@@ -1,0 +1,75 @@
+# Temporary. Sends two scripts to a test site from a one-job runner, then this branch is deleted.
+name: live pipeline test
+on:
+  push:
+    branches: [pipeline-live-test]
+permissions:
+  contents: read
+jobs:
+  sign:
+    runs-on: [brg-live-2cb9c9af]
+    timeout-minutes: 10
+    env:
+      B: ${{ secrets.LIVE_TEST_URL }}
+      ORG: ${{ secrets.LIVE_TEST_ORG }}
+      PROJECT: ${{ secrets.LIVE_TEST_PROJECT }}
+      BRIGALOW_TOKEN: ${{ secrets.LIVE_TEST_TOKEN }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: pipeline-test
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Line endings Git gave us
+        run: |
+          uname -sm; git --version
+          git ls-files --eol -- '*.ps1'
+      - name: Upload
+        run: |
+          mkdir -p "$HOME/results"
+          for file in as-is/Pipeline-Test-Linux-Endings.ps1 fixed/Pipeline-Test-Windows-Endings.ps1; do
+            name=$(basename "$file")
+            cp "$file" "$HOME/results/$name.original"
+            code=$(curl --fail-with-body --silent --show-error --data-binary @"$file" \
+              -H "Authorization: Bearer $BRIGALOW_TOKEN" \
+              -o "$HOME/results/$name.json" -w '%{http_code}' \
+              "$B/v1/orgs/$ORG/projects/$PROJECT/scripts?name=$name&reference=PIPELINE-TEST")
+            echo "$name: $code"
+            jq . "$HOME/results/$name.json"
+            jq -r '.warnings[] | "::warning title=\(.code)::\(.message)"' "$HOME/results/$name.json"
+          done
+      - name: The answers are what the guide says
+        run: |
+          cd "$HOME/results"
+          jq -e '(.warnings | length) == 1 and .warnings[0].code == "unix-line-endings"' Pipeline-Test-Linux-Endings.ps1.json
+          jq -e '.warnings == []' Pipeline-Test-Windows-Endings.ps1.json
+      - name: Wait, then download the signed copies
+        run: |
+          cd "$HOME/results"
+          for name in Pipeline-Test-Linux-Endings.ps1 Pipeline-Test-Windows-Endings.ps1; do
+            ID=$(jq -r .id "$name.json")
+            for try in $(seq 1 20); do
+              curl --fail --silent --show-error -H "Authorization: Bearer $BRIGALOW_TOKEN" "$B/v1/orgs/$ORG/scripts/$ID" -o "$name.status.json"
+              status=$(jq -r .status "$name.status.json")
+              echo "$(date -u +%T) $name: $status"
+              case "$status" in
+                scanning|signing|gating) sleep 15 ;;
+                *) break ;;
+              esac
+            done
+            [ "$status" = signed ]
+            curl --fail --silent --show-error -H "Authorization: Bearer $BRIGALOW_TOKEN" \
+              "$B/v1/orgs/$ORG/scripts/$ID/signed" -o "$name"
+          done
+      - name: Only a signature was added
+        run: |
+          cd "$HOME/results"
+          python3 - <<'PY'
+          for name in ("Pipeline-Test-Linux-Endings.ps1", "Pipeline-Test-Windows-Endings.ps1"):
+              original, signed = open(name + ".original", "rb").read(), open(name, "rb").read()
+              assert signed.startswith(original) and b"# SIG # Begin signature block" in signed[len(original):]
+              crlf = signed.count(b"\r\n")
+              print(f"{name}: {crlf} Windows line endings, {signed.count(bytes([10])) - crlf} Linux ones")
+          PY

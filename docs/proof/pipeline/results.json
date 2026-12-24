@@ -1,0 +1,44 @@
+{
+  "tested": "2026-12-24 (Australian time)",
+  "site": "the Azure test site, revision 37",
+  "pipeline": "GitHub Actions, run 51540805844, attempt 2",
+  "runner": "GitHub's own runner image 2.339.1, Ubuntu 24.04, Git 2.56.1, arm64",
+  "sign-in": "an API token for the automatic policy, one hour",
+  "scripts": {
+    "Pipeline-Test-Linux-Endings.ps1": {
+      "in .gitattributes": null,
+      "upload": 202,
+      "warnings": [
+        "unix-line-endings"
+      ],
+      "status": "signed",
+      "signed copy": {
+        "sha256": "902b941f6c78285d23e56747beecc026aee9f10c3351eced36403ecdcc16e213",
+        "Windows line endings": 205,
+        "Linux line endings": 5
+      },
+      "osslsigncode": "valid",
+      "osslsigncode after making the line endings all the same": "failed, wrong digest",
+      "notice on its page": true
+    },
+    "Pipeline-Test-Windows-Endings.ps1": {
+      "in .gitattributes": "*.ps1 text=auto eol=crlf",
+      "upload": 202,
+      "warnings": [],
+      "status": "signed",
+      "signed copy": {
+        "sha256": "ebb0fbf9cb23f16f44bd1bb8b1f4962a94fc72c0d14a20c366f57e92d204b414",
+        "Windows line endings": 210,
+        "Linux line endings": 0
+      },
+      "osslsigncode": "valid",
+      "osslsigncode after making the line endings all the same": "valid, no change to the file",
+      "notice on its page": false
+    }
+  },
+  "empty token (attempt 1)": {
+    "upload": 401,
+    "pipeline": "stopped"
+  },
+  "token turned off afterwards": true
+}
