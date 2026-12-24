@@ -4,6 +4,7 @@ pub mod artifact_signing;
 pub mod attestation;
 pub mod audit;
 pub mod authenticode;
+pub mod aws_kms;
 pub mod azure;
 pub mod certificates;
 pub mod cms;

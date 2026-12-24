@@ -17,6 +17,8 @@ tool-tests = ["samples"]
 [dependencies]
 zeroize = "1"
 base64 = "0.22"
+hmac = "0.12"
+time = { version = "0.3", features = ["formatting", "parsing"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "blocking", "json"] }
 futures-util = "0.3"
 cms = "0.2.3"

@@ -83,7 +83,7 @@ fn at_ops_04_production_server_requires_backend_and_identity() {
     for (backend, expected) in [
         (
             "disabled",
-            "production server requires a PKCS#11 or Azure Key Vault HSM backend",
+            "production server requires a PKCS#11, Azure Key Vault, or AWS KMS HSM backend",
         ),
         (
             "pkcs11",
@@ -91,6 +91,10 @@ fn at_ops_04_production_server_requires_backend_and_identity() {
         ),
         (
             "azure_key_vault",
+            "production server requires identity configuration",
+        ),
+        (
+            "aws_kms",
             "production server requires identity configuration",
         ),
     ] {

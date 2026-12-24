@@ -33,6 +33,7 @@ pub enum Backend {
     Pkcs11,
     CscMock,
     AzureKeyVault,
+    AwsKms,
 }
 
 #[derive(Deserialize)]
@@ -218,6 +219,43 @@ impl KeyVaultConfig {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AwsKmsConfig {
+    pub region: String,
+    #[serde(default)]
+    pub fips: bool,
+    pub bindings: Vec<AwsKmsBinding>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AwsKmsBinding {
+    pub id: uuid::Uuid,
+    pub org: uuid::Uuid,
+    pub project: uuid::Uuid,
+    pub purpose: brigalow_core::Purpose,
+    pub key_id: String,
+}
+impl AwsKmsConfig {
+    fn backend(&self) -> Result<brigalow_crypto::aws_kms::AwsKms, ConfigError> {
+        let bindings = self
+            .bindings
+            .iter()
+            .map(|b| brigalow_crypto::aws_kms::Binding {
+                id: b.id,
+                org: b.org,
+                project: b.project,
+                purpose: b.purpose,
+                key_id: b.key_id.clone(),
+            })
+            .collect();
+        let creds = brigalow_crypto::aws_kms::CredentialsProvider::from_env()
+            .map_err(|_| ConfigError("AWS credentials unavailable"))?;
+        brigalow_crypto::aws_kms::AwsKms::new(&self.region, self.fips, creds, bindings)
+            .map_err(|_| ConfigError("AWS KMS startup failed; no fallback allowed"))
+    }
+}
+
 /// Optional certificate profiles next to the Key Vault keys, never instead of them.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -287,6 +325,7 @@ pub enum ScannerConfig {
 
 pub struct Config {
     pub key_vault: Option<KeyVaultConfig>,
+    pub aws_kms: Option<AwsKmsConfig>,
     pub artifact_signing: Option<ArtifactSigningConfig>,
     pub intake: Option<IntakeConfig>,
     sandbox_registry_password: Option<Secret>,
@@ -351,6 +390,7 @@ struct FileConfig {
     tsa: Option<TsaConfig>,
     csc_mock: Option<CscMockConfig>,
     key_vault: Option<KeyVaultConfig>,
+    aws_kms: Option<AwsKmsConfig>,
     artifact_signing: Option<ArtifactSigningConfig>,
     intake: Option<IntakeConfig>,
     notifications: Option<Vec<crate::notifications::Config>>,
@@ -407,9 +447,12 @@ impl Config {
     /// Server startup only: owner tools intentionally do not load a signing backend.
     pub fn require_server(&self, identity_present: bool) -> Result<(), ConfigError> {
         if self.mode == Mode::Production {
-            if !matches!(self.backend, Backend::Pkcs11 | Backend::AzureKeyVault) {
+            if !matches!(
+                self.backend,
+                Backend::Pkcs11 | Backend::AzureKeyVault | Backend::AwsKms
+            ) {
                 return Err(ConfigError(
-                    "production server requires a PKCS#11 or Azure Key Vault HSM backend",
+                    "production server requires a PKCS#11, Azure Key Vault, or AWS KMS HSM backend",
                 ));
             }
             if !identity_present {
@@ -495,6 +538,7 @@ impl Config {
             Some("pkcs11") => Backend::Pkcs11,
             Some("csc_mock") => Backend::CscMock,
             Some("azure_key_vault") => Backend::AzureKeyVault,
+            Some("aws_kms") => Backend::AwsKms,
             Some("disabled") => Backend::Disabled,
             None => file.backend.unwrap_or_default(),
             _ => return Err(ConfigError("invalid key backend")),
@@ -550,6 +594,7 @@ impl Config {
             tsa: file.tsa,
             csc_mock: file.csc_mock,
             key_vault: file.key_vault,
+            aws_kms: file.aws_kms,
             artifact_signing: file.artifact_signing,
             intake: file.intake,
             sandbox_registry_password: read_secret(
@@ -609,6 +654,12 @@ impl Config {
                     None => std::sync::Arc::new(vault),
                 }
             }
+            Backend::AwsKms => std::sync::Arc::new(
+                self.aws_kms
+                    .as_ref()
+                    .ok_or(ConfigError("AWS KMS configuration required"))?
+                    .backend()?,
+            ),
             Backend::CscMock => {
                 if self.mode != Mode::Lab {
                     return Err(ConfigError("CSC mock backend requires lab mode"));
@@ -896,5 +947,37 @@ registry_username = "user"
         )
         .unwrap();
         assert!(aci_bad_digest.script_intake().is_err());
+
+        let aws_cfg = load(
+            r#"
+mode = "production"
+backend = "aws_kms"
+[aws_kms]
+region = "ap-southeast-2"
+fips = false
+[[aws_kms.bindings]]
+id = "00000000-0000-0000-0000-000000000001"
+org = "00000000-0000-0000-0000-000000000002"
+project = "00000000-0000-0000-0000-000000000003"
+purpose = "release"
+key_id = "1234abcd-12ab-34cd-56ef-1234567890ab"
+"#,
+            &[("BRIGALOW_DB_PASSWORD", &secret)],
+        )
+        .unwrap();
+        assert_eq!(aws_cfg.backend, Backend::AwsKms);
+        assert!(aws_cfg.require_server(true).is_ok());
+        // Secrets must never be accepted in TOML.
+        assert!(load(
+            r#"
+backend = "aws_kms"
+[aws_kms]
+region = "ap-southeast-2"
+secret_access_key = "forbidden"
+bindings = []
+"#,
+            &[("BRIGALOW_DB_PASSWORD", &secret)],
+        )
+        .is_err());
     }
 }
