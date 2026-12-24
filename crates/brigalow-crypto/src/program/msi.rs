@@ -674,8 +674,12 @@ impl Installer {
             } else {
                 0
             };
-            let (key, value) = (r[1].text(), r[3].text());
-            for f in programs::setting(key, r[2].text(), value) {
+            let (key, name, value) = (
+                unscathed(r[1].text()),
+                unscathed(r[2].text()),
+                unscathed(r[3].text()),
+            );
+            for f in programs::setting(&key, &name, &value) {
                 add(&f.rule, f.severity, f.detail, line);
             }
         }

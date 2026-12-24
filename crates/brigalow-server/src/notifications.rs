@@ -52,7 +52,8 @@ impl Notifications {
                 .redirect(reqwest::redirect::Policy::none())
                 .timeout(Duration::from_secs(3));
             if let Some(path) = &config.tls_ca_file {
-                let bytes = std::fs::read(path).map_err(|_| "cannot read notification TLS CA")?;
+                let bytes =
+                    crate::config::pem_file(path).map_err(|_| "cannot read notification TLS CA")?;
                 builder = builder.add_root_certificate(
                     reqwest::Certificate::from_pem(&bytes)
                         .map_err(|_| "invalid notification TLS CA")?,

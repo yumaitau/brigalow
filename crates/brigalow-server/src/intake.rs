@@ -566,6 +566,9 @@ async fn submit(
 }
 /// Rebuilds the signed file from stored bytes and the recorded signature, verifying both.
 async fn signed(state: &AppState, p: &Principal, id: Uuid) -> Result<(String, Vec<u8>)> {
+    if !p.allows(Action::Read) {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
     let listed = visible(state, p, id).await?;
     let tenant = state.store.tenant(p.org_id);
     let request = tenant
@@ -1357,17 +1360,6 @@ async fn page(
         },
     };
     let mut page = view(shell, p, now, &listed, &reading, query.page, &people);
-    if page.can_download {
-        // Worth knowing before it's too late to download it.
-        if let Some(until) = tenant
-            .retention()
-            .await?
-            .zip(outcome::settled_at(&listed))
-            .and_then(|(r, signed)| r.until(true, signed.0))
-        {
-            page.outcome.kept_until(until);
-        }
-    }
     let feeds = crate::threats::of(&state.portal.threats, org);
     if let Some(verdict) = &listed.intake.verdict {
         let known = crate::threats::explain(&feeds, &tenant, &verdict.reasons).await?;
@@ -1384,6 +1376,17 @@ async fn page(
         });
         page.can_download = false;
         page.steps[3].note = "Downloads stopped".into();
+    }
+    if page.can_download {
+        // Worth knowing before it's too late to download it.
+        if let Some(until) = tenant
+            .retention()
+            .await?
+            .zip(outcome::settled_at(&listed))
+            .and_then(|(r, signed)| r.until(true, signed.0))
+        {
+            page.outcome.kept_until(until);
+        }
     }
     page.render()
         .map(Html)
@@ -1481,7 +1484,7 @@ pub(crate) fn view(
             .intake
             .report
             .as_ref()
-            .is_some_and(|r| r.antivirus.infected.is_none())
+            .is_some_and(|r| r.antivirus.completed && r.antivirus.infected.is_none())
             && listed.deleted_at.is_none(),
         deleted: listed.deleted_at.map(When),
         decided: listed
@@ -1573,6 +1576,7 @@ pub(crate) fn view(
 }
 /// "840 KB" or "1.9 MB", for a total nobody needs to check.
 pub(crate) fn about(size: i64) -> String {
+    let size = size.max(0);
     match size {
         ..1024 => format!("{size} bytes"),
         1024..1_048_576 => format!("{} KB", (size + 1023) / 1024),
@@ -1637,13 +1641,16 @@ async fn original_page(
     service(&state)?;
     let session = web::session(&state, &headers, org).await?;
     let p = &session.principal;
+    if !p.allows(Action::Read) {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
     let listed = visible(&state, p, id).await?;
     let report = listed
         .intake
         .report
         .as_ref()
         .ok_or(WebError(StatusCode::CONFLICT))?;
-    if report.antivirus.infected.is_some() {
+    if !report.antivirus.completed || report.antivirus.infected.is_some() {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     let name = &listed.intake.name;

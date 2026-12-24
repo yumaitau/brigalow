@@ -181,8 +181,10 @@ impl Identity {
             .timeout(Duration::from_secs(5));
         if let Some(path) = &config.ca_file {
             builder = builder.add_root_certificate(
-                reqwest::Certificate::from_pem(&std::fs::read(path).map_err(|_| AuthError)?)
-                    .map_err(|_| AuthError)?,
+                reqwest::Certificate::from_pem(
+                    &crate::config::pem_file(path).map_err(|_| AuthError)?,
+                )
+                .map_err(|_| AuthError)?,
             );
         }
         Ok(Arc::new(Self {

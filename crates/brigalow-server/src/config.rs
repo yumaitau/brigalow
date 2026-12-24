@@ -59,6 +59,19 @@ pub fn certificate_der(bytes: Vec<u8>) -> Result<Vec<u8>, ConfigError> {
     Ok(der)
 }
 
+pub fn pem_file(path: &Path) -> Result<Vec<u8>, ConfigError> {
+    let file =
+        std::fs::File::open(path).map_err(|_| ConfigError("cannot read certificate file"))?;
+    let mut bytes = Vec::new();
+    file.take(262_145)
+        .read_to_end(&mut bytes)
+        .map_err(|_| ConfigError("cannot read certificate file"))?;
+    if bytes.len() > 262_144 {
+        return Err(ConfigError("certificate too large"));
+    }
+    Ok(bytes)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TsaConfig {
@@ -69,25 +82,13 @@ pub struct TsaConfig {
 }
 impl TsaConfig {
     pub fn client(&self) -> Result<brigalow_crypto::timestamp::Client, ConfigError> {
-        let read = |path: &PathBuf| -> Result<Vec<u8>, ConfigError> {
-            let file = std::fs::File::open(path)
-                .map_err(|_| ConfigError("cannot read TSA certificate"))?;
-            let mut bytes = Vec::new();
-            file.take(262_145)
-                .read_to_end(&mut bytes)
-                .map_err(|_| ConfigError("cannot read TSA certificate"))?;
-            if bytes.len() > 262_144 {
-                return Err(ConfigError("certificate too large"));
-            }
-            Ok(bytes)
-        };
-        let signer = certificate_der(read(&self.signer_file)?)?;
+        let signer = certificate_der(pem_file(&self.signer_file)?)?;
         let anchors = self
             .anchors
             .iter()
-            .map(|path| certificate_der(read(path)?))
+            .map(|path| certificate_der(pem_file(path)?))
             .collect::<Result<Vec<_>, _>>()?;
-        let ca = self.tls_ca_file.as_ref().map(read).transpose()?;
+        let ca = self.tls_ca_file.as_deref().map(pem_file).transpose()?;
         brigalow_crypto::timestamp::Client::new(&self.url, ca.as_deref(), signer, anchors)
             .map_err(|_| ConfigError("invalid TSA configuration"))
     }
@@ -411,8 +412,16 @@ impl Config {
         };
         let text = lookup("BRIGALOW_CONFIG")?
             .map(|path| {
-                std::fs::read_to_string(path)
-                    .map_err(|_| ConfigError("cannot read configuration file"))
+                let file = std::fs::File::open(path)
+                    .map_err(|_| ConfigError("cannot read configuration file"))?;
+                let mut text = String::new();
+                file.take(1_048_577)
+                    .read_to_string(&mut text)
+                    .map_err(|_| ConfigError("cannot read configuration file"))?;
+                if text.len() > 1_048_576 {
+                    return Err(ConfigError("configuration file too large"));
+                }
+                Ok(text)
             })
             .transpose()?;
         Self::from_sources(text.as_deref().unwrap_or(""), lookup)

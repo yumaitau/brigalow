@@ -582,6 +582,21 @@ mod tests {
         assert!(l.text.contains("https://example.org/payload"));
     }
     #[test]
+    fn zero_sized_section_with_huge_raw_pointer_cannot_hide_pe_overlay() {
+        let mut exe = Program {
+            extra: 4096,
+            ..Default::default()
+        }
+        .build();
+        // Zero out the .text section's SizeOfRawData (offset +16) and set PointerToRawData (+20)
+        // past EOF; the appended overlay must still be reported.
+        let pos = exe.windows(5).position(|w| w == b".text").unwrap();
+        exe[pos + 16..pos + 20].copy_from_slice(&0u32.to_le_bytes());
+        exe[pos + 20..pos + 24].copy_from_slice(&0x7fff_0000u32.to_le_bytes());
+        let l = inspect("Tool.exe", &exe).unwrap();
+        assert!(rules(&l).contains(&"program-extra-data"), "{:?}", rules(&l));
+    }
+    #[test]
     fn refuses_what_it_cannot_sign_and_says_why() {
         let (exe, msi) = (Program::default().build(), Installer::default().build());
         let library = Program {

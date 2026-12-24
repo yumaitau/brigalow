@@ -284,7 +284,8 @@ pub fn script(lines: &[String]) -> Vec<Finding> {
 }
 /// A Windows setting an installer writes.
 pub fn setting(key: &str, name: &str, value: &str) -> Vec<Finding> {
-    let lower = format!("{}\\", key.to_lowercase());
+    let lower = format!("\\{}\\", key.trim_matches('\\').to_lowercase());
+    let name = name.trim();
     let mut out = vec![];
     if lower.contains("\\currentversion\\run\\") || lower.contains("\\currentversion\\runonce\\") {
         out.push(finding(
@@ -404,6 +405,12 @@ mod tests {
             "#1",
         );
         assert_eq!(rules(off), [("defender-tamper".into(), High)]);
+        let hijack = setting(
+            "Image File Execution Options\\sethc.exe",
+            " Debugger ",
+            "cmd.exe",
+        );
+        assert_eq!(rules(hijack), [("installer-hijack".into(), High)]);
         assert!(setting("Software\\Example\\App", "Path", "C:\\App").is_empty());
     }
     #[test]

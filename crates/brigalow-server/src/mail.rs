@@ -258,7 +258,7 @@ impl Mailer {
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(20));
         if let Some(path) = &c.tls_ca_file {
-            let bytes = std::fs::read(path).map_err(|_| "cannot read Graph TLS CA")?;
+            let bytes = crate::config::pem_file(path).map_err(|_| "cannot read Graph TLS CA")?;
             client = client.add_root_certificate(
                 reqwest::Certificate::from_pem(&bytes).map_err(|_| "invalid Graph TLS CA")?,
             );

@@ -109,7 +109,7 @@ fn client(ca: Option<&PathBuf>) -> Result<reqwest::Client, &'static str> {
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(20));
     if let Some(path) = ca {
-        let bytes = std::fs::read(path).map_err(|_| "cannot read SIEM TLS CA")?;
+        let bytes = crate::config::pem_file(path).map_err(|_| "cannot read SIEM TLS CA")?;
         builder = builder.add_root_certificate(
             reqwest::Certificate::from_pem(&bytes).map_err(|_| "invalid SIEM TLS CA")?,
         );
@@ -129,8 +129,9 @@ fn syslog_tls(ca: &std::path::Path) -> Result<tokio_rustls::TlsConnector, &'stat
         pki_types::{pem::PemObject, CertificateDer},
         ClientConfig, RootCertStore,
     };
+    let bytes = crate::config::pem_file(ca).map_err(|_| "cannot read SIEM TLS CA")?;
     let mut roots = RootCertStore::empty();
-    for cert in CertificateDer::pem_file_iter(ca).map_err(|_| "cannot read SIEM TLS CA")? {
+    for cert in CertificateDer::pem_slice_iter(&bytes) {
         roots
             .add(cert.map_err(|_| "invalid SIEM TLS CA")?)
             .map_err(|_| "invalid SIEM TLS CA")?;

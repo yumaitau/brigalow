@@ -180,10 +180,14 @@ impl<'a> Image<'a> {
     }
     /// What's at an address, once the program is loaded.
     fn at(&self, address: usize) -> Option<&'a [u8]> {
-        let s = self
-            .sections
-            .iter()
-            .find(|s| address >= s.address && address - s.address < s.size.min(s.room.max(1)))?;
+        let s = self.sections.iter().find(|s| {
+            let span = if s.room == 0 {
+                s.size
+            } else {
+                s.size.min(s.room)
+            };
+            address >= s.address && address - s.address < span
+        })?;
         self.file[s.start..s.start + s.size].get(address - s.address..)
     }
     /// The Windows functions it asks for, by library.
@@ -326,6 +330,7 @@ impl<'a> Image<'a> {
         let end = self
             .sections
             .iter()
+            .filter(|s| s.size > 0)
             .map(|s| s.start + s.size)
             .max()
             .unwrap_or(0);
@@ -346,13 +351,15 @@ impl<'a> Image<'a> {
                 names.contains(&f)
             })
         };
-        if uses(&["WriteProcessMemory"])
+        if uses(&["WriteProcessMemory", "NtWriteVirtualMemory"])
             && uses(&[
                 "CreateRemoteThread",
                 "CreateRemoteThreadEx",
                 "QueueUserAPC",
                 "SetThreadContext",
                 "NtMapViewOfSection",
+                "NtCreateThreadEx",
+                "RtlCreateUserThread",
             ])
         {
             add(

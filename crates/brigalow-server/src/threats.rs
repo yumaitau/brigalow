@@ -193,7 +193,7 @@ fn client(
         .connect_timeout(Duration::from_secs(10))
         .timeout(timeout);
     if let Some(path) = tls_ca_file {
-        let bytes = std::fs::read(path).map_err(|_| "cannot read threat feed TLS CA")?;
+        let bytes = crate::config::pem_file(path).map_err(|_| "cannot read threat feed TLS CA")?;
         client = client.add_root_certificate(
             reqwest::Certificate::from_pem(&bytes).map_err(|_| "invalid threat feed TLS CA")?,
         );
@@ -229,7 +229,10 @@ pub fn build(configs: &[Config]) -> Result<Vec<Arc<Feed>>, &'static str> {
                 (Some(url), None) => {
                     let (url, audience) = vault_address(url)
                         .ok_or("a threat feed secret URL must be one secret in Azure Key Vault")?;
-                    let id = c.client_id.ok_or("reading Key Vault needs a client_id")?;
+                    let id = c
+                        .client_id
+                        .filter(|id| !id.is_nil())
+                        .ok_or("reading Key Vault needs a client_id")?;
                     let identity = crate::config::managed_identity(id, &audience)
                         .map_err(|_| "reading Key Vault needs a managed identity")?;
                     Some(Secret::Vault(VaultSecret::new(url, identity, None)?))
@@ -259,20 +262,33 @@ impl Feed {
             return Err("invalid threat feed timing or confidence");
         }
         let url = url::Url::parse(&c.url).map_err(|_| "invalid threat feed URL")?;
+        let collection = url
+            .path()
+            .split_once("/collections/")
+            .map(|(_, rest)| rest.trim_end_matches('/'));
         if url.scheme() != "https"
             || url.host_str().is_none()
             || !url.username().is_empty()
             || url.password().is_some()
             || url.query().is_some()
             || url.fragment().is_some()
-            || !url.path().contains("/collections/")
+            || !collection.is_some_and(|id| !id.is_empty() && !id.contains('/'))
         {
             return Err(
                 "a threat feed URL must be an HTTPS address of one collection, without a password",
             );
         }
-        if c.username.is_some() && secret.is_none() {
-            return Err("a threat feed username needs a password");
+        if let Some(user) = &c.username {
+            if user.is_empty()
+                || user.len() > 256
+                || user.contains(':')
+                || user.chars().any(char::is_control)
+            {
+                return Err("invalid threat feed username");
+            }
+            if secret.is_none() {
+                return Err("a threat feed username needs a password");
+            }
         }
         let objects = format!("{}/objects/", url.as_str().trim_end_matches('/'));
         Ok(Self {
@@ -477,7 +493,7 @@ impl Feed {
             .await
             .map_err(|_| "The connection failed.")?
         {
-            if body.len() + chunk.len() > MAX_BODY {
+            if body.len().saturating_add(chunk.len()) > MAX_BODY {
                 return Err("It sent more in one page than Brigalow accepts.");
             }
             body.extend_from_slice(&chunk);
@@ -500,7 +516,9 @@ impl Feed {
             None => None,
         };
         let secret = secret.as_ref().map(|s| s.as_str());
-        let (mut next, mut latest, mut unused, mut changed) = (None::<String>, None, 0, false);
+        let (mut next, mut latest, mut unused, mut changed) = (None::<String>, None, 0i64, false);
+        let mut seen_cursors = std::collections::HashSet::new();
+        let mut finished = false;
         for _ in 0..MAX_PAGES {
             let (envelope, last) = self.page(secret, from.as_deref(), next.as_deref()).await?;
             let (min, kind) = (self.min_confidence, self.kind);
@@ -532,16 +550,23 @@ impl Feed {
                 }
                 .map_err(|_| STORE)?;
             }
-            unused += page.unused;
+            unused = unused.saturating_add(page.unused);
             latest = last.or(latest);
             if !more {
+                finished = true;
                 break;
             }
-            // Without somewhere to go next, the same page would come back for ever.
-            if after.is_none() || after == next {
+            // Without a new cursor, a loop or missing pointer could spin for ever.
+            let Some(cursor) = after else {
                 return Err("It said there was more, but not where to find it.");
+            };
+            if !seen_cursors.insert(cursor.clone()) {
+                return Err("It said there was more, but kept sending the same pages.");
             }
-            next = after;
+            next = Some(cursor);
+        }
+        if !finished {
+            return Err("It sent more pages than Brigalow accepts.");
         }
         tenant
             .threat_feed_checked(&self.name, Ok((latest.as_deref(), unused)))
@@ -768,7 +793,7 @@ pub async fn tick(tenant: &Tenant, feeds: &[Arc<Feed>]) -> Result<(), brigalow_s
         };
         let due = state
             .tried_at
-            .is_none_or(|t| t + wait <= crate::auth::now());
+            .is_none_or(|t| t.saturating_add(wait) <= crate::auth::now());
         if due {
             feed.refresh(tenant).await?;
         }
@@ -1017,6 +1042,8 @@ mod tests {
             "http://taxii.example/api/collections/1/",
             "https://user:pass@taxii.example/api/collections/1/",
             "https://taxii.example/taxii2/",
+            "https://taxii.example/api/collections/",
+            "https://taxii.example/api/collections/1/extra/",
             "https://taxii.example/api/collections/1/?a=b",
         ] {
             let bad = Config {
@@ -1024,6 +1051,16 @@ mod tests {
                 ..config()
             };
             assert!(build(&[bad]).is_err(), "{url}");
+        }
+        for bad_user in ["", "a:b", "user\nname"] {
+            let bad = Config {
+                username: Some(bad_user.into()),
+                ..config()
+            };
+            assert!(
+                Feed::new(&bad, Some(Secret::File(Zeroizing::new("secret".into())))).is_err(),
+                "{bad_user:?}"
+            );
         }
         let half = Config {
             username: Some("agency".into()),

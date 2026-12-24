@@ -72,7 +72,7 @@ impl Gates {
             if let Some(path) = &config.tls_ca_file {
                 builder = builder.add_root_certificate(
                     reqwest::Certificate::from_pem(
-                        &std::fs::read(path).map_err(|_| "cannot read gate TLS CA")?,
+                        &crate::config::pem_file(path).map_err(|_| "cannot read gate TLS CA")?,
                     )
                     .map_err(|_| "invalid gate TLS CA")?,
                 );

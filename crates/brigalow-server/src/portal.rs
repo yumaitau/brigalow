@@ -28,19 +28,32 @@ impl Support {
         plain(&self.name, 80)
             && self.email.as_deref().is_none_or(|v| {
                 plain(v, 200)
-                    && v.contains('@')
                     && v.bytes()
                         .all(|b| b.is_ascii_alphanumeric() || b"@.+-_".contains(&b))
+                    && v.split_once('@').is_some_and(|(local, domain)| {
+                        !local.is_empty()
+                            && !domain.is_empty()
+                            && !domain.contains('@')
+                            && domain.contains('.')
+                            && !domain.starts_with('.')
+                            && !domain.ends_with('.')
+                    })
             })
             && self.phone.as_deref().is_none_or(|v| {
                 plain(v, 30)
+                    && v.bytes().any(|b| b.is_ascii_digit())
                     && v.bytes()
                         .all(|b| b.is_ascii_digit() || b" +()-".contains(&b))
             })
-            && self
-                .url
-                .as_deref()
-                .is_none_or(|v| url::Url::parse(v).is_ok_and(|u| u.scheme() == "https"))
+            && self.url.as_deref().is_none_or(|v| {
+                plain(v, 500)
+                    && url::Url::parse(v).is_ok_and(|u| {
+                        u.scheme() == "https"
+                            && u.host_str().is_some()
+                            && u.username().is_empty()
+                            && u.password().is_none()
+                    })
+            })
     }
 }
 pub struct Logo {
@@ -117,10 +130,14 @@ mod tests {
         assert!(support(good.0, good.1, good.2).valid());
         for (email, phone, url) in [
             ("help", good.1, good.2),
+            ("@example.gov.au", good.1, good.2),
+            ("a@@example.gov.au", good.1, good.2),
             ("a@b?cc=x@y", good.1, good.2),
             (good.0, "call me", good.2),
+            (good.0, "---", good.2),
             (good.0, good.1, "javascript:alert(1)"),
             (good.0, good.1, "http://help.example"),
+            (good.0, good.1, "https://user:pass@help.example"),
         ] {
             assert!(!support(email, phone, url).valid(), "{email} {phone} {url}");
         }
