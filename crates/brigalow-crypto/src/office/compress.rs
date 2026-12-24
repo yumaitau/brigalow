@@ -20,6 +20,9 @@ pub fn decompress(data: &[u8], limit: usize) -> Option<Vec<u8>> {
             return None;
         }
         if head & 0x8000 == 0 {
+            if out.len().saturating_add(chunk.len()) > limit {
+                return None;
+            }
             out.extend_from_slice(chunk);
         } else {
             unpack(chunk, &mut out, start)?;
@@ -38,6 +41,9 @@ fn unpack(chunk: &[u8], out: &mut Vec<u8>, start: usize) -> Option<()> {
                 break;
             };
             if flags >> bit & 1 == 0 {
+                if out.len() - start >= CHUNK {
+                    return None;
+                }
                 out.push(first);
                 continue;
             }

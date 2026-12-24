@@ -293,7 +293,16 @@ fn listing(project: &Project, file: &str) -> (String, Vec<Module>) {
 fn remote(target: &str) -> bool {
     let target = target.trim().to_lowercase().replace('\\', "/");
     let target = target.strip_prefix("file:").unwrap_or(&target).trim();
-    let web = ["http:", "https:", "ftp:", "smb:", "mhtml:", "ms-"];
+    let web = [
+        "http:",
+        "https:",
+        "ftp:",
+        "smb:",
+        "dav:",
+        "mhtml:",
+        "ms-",
+        "search-ms:",
+    ];
     web.iter().any(|w| target.starts_with(w))
         // "//server/share" or "////server/share", but not "///C:/Users".
         || (target.starts_with("//") && !target.starts_with("///"))
@@ -301,9 +310,11 @@ fn remote(target: &str) -> bool {
 }
 fn findings(opened: &Opened) -> Vec<Finding> {
     let mut out: Vec<Finding> = vec![];
+    let mut seen: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
     let mut add = |rule: &str, severity, detail: String| {
         let detail: String = detail.chars().map(visible).take(300).collect();
-        if out.iter().any(|f| f.rule == rule && f.detail == detail) {
+        let key = (rule.to_owned(), detail.clone());
+        if seen.contains(&key) {
             return;
         }
         let finding = Finding {
@@ -313,11 +324,14 @@ fn findings(opened: &Opened) -> Vec<Finding> {
             line: None,
         };
         if out.len() < 200 {
+            seen.insert(key);
             out.push(finding);
         } else if let Some((at, existing)) =
             out.iter().enumerate().rev().min_by_key(|(_, f)| f.severity)
         {
             if severity > existing.severity {
+                seen.remove(&(existing.rule.clone(), existing.detail.clone()));
+                seen.insert(key);
                 out[at] = finding;
             }
         }
@@ -992,6 +1006,30 @@ mod tests {
             inspect("bad-types.xlsm", &bad_types),
             Err(OfficeError::Damaged)
         ));
+
+        let ctrl_id = package::Package::open(&base)
+            .unwrap()
+            .write(vec![(
+                "_rels/.rels".into(),
+                Some(
+                    br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1&#10;x" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>"#
+                        .to_vec(),
+                ),
+            )])
+            .unwrap();
+        assert!(matches!(
+            inspect("ctrl-id.xlsm", &ctrl_id),
+            Err(OfficeError::Damaged)
+        ));
+
+        assert!(remote("dav://evil.example/t.dotm"));
+        assert!(remote("search-ms:query=evil"));
+        assert!(remote("file://server/share/t.dotm"));
+        assert!(remote("file:////server/share/t.dotm"));
+        assert!(!remote("file:///C:/Users/example/template.dotm"));
     }
     /// For other people's files, which can't go in this repository: point this at a folder of them. It also
     /// writes our version of each, for `deploy/dev/office_macros/reference.py` to check separately.

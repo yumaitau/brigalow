@@ -101,13 +101,16 @@ impl Types {
         let mut out = Self::default();
         elements(xml, TYPES_NS, "Types", |name, values| {
             let kind = values.get("ContentType").ok_or(DAMAGED)?.clone();
-            if kind.is_empty() {
+            if kind.is_empty() || kind.chars().any(char::is_control) {
                 return Err(DAMAGED);
             }
             let twice = match name {
                 "Default" => {
                     let end = values.get("Extension").ok_or(DAMAGED)?.to_lowercase();
-                    if end.is_empty() || end.contains(['.', '/', '\\']) {
+                    if end.is_empty()
+                        || end.contains(['.', '/', '\\'])
+                        || end.chars().any(char::is_control)
+                    {
                         return Err(DAMAGED);
                     }
                     out.defaults.insert(end, kind).is_some()
@@ -117,6 +120,7 @@ impl Types {
                     let part = part.strip_prefix('/').ok_or(DAMAGED)?;
                     if part.is_empty()
                         || part.contains(['\\', '\0'])
+                        || part.chars().any(char::is_control)
                         || part.split('/').any(|s| matches!(s, "" | "." | ".."))
                     {
                         return Err(DAMAGED);
@@ -298,7 +302,13 @@ impl<'a> Package<'a> {
                 let id = get("Id")?;
                 let kind = get("Type")?;
                 let target = get("Target")?;
-                if id.is_empty() || kind.is_empty() || target.is_empty() || !ids.insert(id.clone())
+                if id.is_empty()
+                    || kind.is_empty()
+                    || target.is_empty()
+                    || id.chars().any(char::is_control)
+                    || kind.chars().any(char::is_control)
+                    || target.contains('\0')
+                    || !ids.insert(id.clone())
                 {
                     return Err(DAMAGED);
                 }

@@ -97,8 +97,12 @@ impl<'a> Image<'a> {
             let entry = file.get(at.saturating_add(8)..end).unwrap_or_default();
             return Err(ProgramError::AlreadySigned(signer(entry)));
         }
-        let table = start + size;
-        if count == 0 || count > MAX_SECTIONS || file.len() < table + count * 40 {
+        let table = start.checked_add(size).ok_or(DAMAGED)?;
+        let table_end = count
+            .checked_mul(40)
+            .and_then(|n| table.checked_add(n))
+            .ok_or(DAMAGED)?;
+        if count == 0 || count > MAX_SECTIONS || file.len() < table_end {
             return Err(DAMAGED);
         }
         let mut sections = vec![];
@@ -145,6 +149,9 @@ impl<'a> Image<'a> {
         hash.finalize().into()
     }
     pub fn signed(&self, signature: &[u8]) -> Read<Vec<u8>> {
+        if signature.is_empty() {
+            return Err(DAMAGED);
+        }
         let mut out = self.file.to_vec();
         out.resize(out.len() + padding(out.len()), 0);
         let length = 8 + signature.len() + padding(signature.len());
@@ -193,7 +200,8 @@ impl<'a> Image<'a> {
     /// The Windows functions it asks for, by library.
     fn imports(&self) -> BTreeMap<String, Vec<String>> {
         let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        let mut seen = 0;
+        let mut seen = 0usize;
+        let mut descriptors = 0usize;
         let Some(mut table) = self
             .at(self.directories[1].0)
             .filter(|_| self.directories[1].0 > 0)
@@ -203,7 +211,8 @@ impl<'a> Image<'a> {
         while let (Ok(names), Ok(name), Ok(first)) =
             (u32_at(table, 0), u32_at(table, 12), u32_at(table, 16))
         {
-            if name == 0 || out.len() >= 500 {
+            descriptors += 1;
+            if name == 0 || out.len() >= 500 || descriptors > 2048 {
                 break;
             }
             let library = self.at(name).and_then(|d| text_at(d, 0, 200));
@@ -238,10 +247,12 @@ impl<'a> Image<'a> {
             .at(self.directories[2].0)
             .filter(|_| self.directories[2].0 > 0)?;
         let entry = |at: usize, wanted: Option<usize>| -> Option<usize> {
-            let count = u16_at(root, at + 12).ok()? as usize + u16_at(root, at + 14).ok()? as usize;
+            let count = u16_at(root, at.checked_add(12)?).ok()? as usize
+                + u16_at(root, at.checked_add(14)?).ok()? as usize;
             (0..count.min(4096)).find_map(|i| {
-                let id = u32_at(root, at + 16 + i * 8).ok()?;
-                let to = u32_at(root, at + 20 + i * 8).ok()?;
+                let off = at.checked_add(16)?.checked_add(i.checked_mul(8)?)?;
+                let id = u32_at(root, off).ok()?;
+                let to = u32_at(root, off.checked_add(4)?).ok()?;
                 wanted.is_none_or(|w| w == id).then_some(to)
             })
         };
@@ -249,14 +260,17 @@ impl<'a> Image<'a> {
         let names = deeper(entry(0, Some(kind))?)?;
         let languages = deeper(entry(names, None)?)?;
         let leaf = entry(languages, None).filter(|at| at & 0x8000_0000 == 0)?;
-        let (address, size) = (u32_at(root, leaf).ok()?, u32_at(root, leaf + 4).ok()?);
+        let (address, size) = (
+            u32_at(root, leaf).ok()?,
+            u32_at(root, leaf.checked_add(4)?).ok()?,
+        );
         self.at(address)?.get(..size)
     }
     /// What it says about itself, such as ("CompanyName", "Example Pty Ltd").
     fn about(&self) -> BTreeMap<String, String> {
         let mut out = BTreeMap::new();
         if let Some(d) = self.resource(16) {
-            strings(d, 0, &mut out);
+            strings(&d[..d.len().min(256 * 1024)], 0, &mut out);
         }
         out
     }
@@ -395,7 +409,7 @@ impl<'a> Image<'a> {
         }
         let manifest = self
             .resource(24)
-            .map(|d| String::from_utf8_lossy(d).to_lowercase());
+            .map(|d| String::from_utf8_lossy(&d[..d.len().min(256 * 1024)]).to_lowercase());
         if manifest.is_some_and(|m| m.contains("requireadministrator")) {
             add(
                 "program-admin",

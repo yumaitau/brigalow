@@ -12,7 +12,10 @@ use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Read,
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use uuid::Uuid;
@@ -68,6 +71,7 @@ impl ManagedIdentity {
             || !local
             || !endpoint.username().is_empty()
             || endpoint.password().is_some()
+            || endpoint.query().is_some()
             || endpoint.fragment().is_some()
             || client_id.is_nil()
             || resource.is_empty()
@@ -151,6 +155,7 @@ pub struct KeyVault {
     records: BTreeMap<Uuid, Record>,
     disabled: Mutex<BTreeSet<Uuid>>,
     health: Mutex<Option<(Instant, bool)>>,
+    probing: AtomicBool,
 }
 /// Accepts only an enabled, non-exportable, HSM-protected RSA-3072 signing key.
 fn hsm_public_key(value: &Value) -> Result<Vec<u8>> {
@@ -222,6 +227,7 @@ impl KeyVault {
             records: BTreeMap::new(),
             disabled: Mutex::new(BTreeSet::new()),
             health: Mutex::new(None),
+            probing: AtomicBool::new(false),
         };
         let mut names = BTreeSet::new();
         for binding in bindings {
@@ -276,21 +282,41 @@ impl KeyVault {
 }
 impl KeyBackend for KeyVault {
     fn healthy(&self) -> bool {
-        // Probes are frequent; ask the vault at most once a minute and never queue on the lock.
-        let Ok(mut health) = self.health.try_lock() else {
-            return false;
-        };
-        if let Some((at, healthy)) = *health {
-            if at.elapsed() < Duration::from_secs(60) {
+        // Probes are frequent; cache healthy results for 60s, retry unhealthy results after 5s,
+        // and never block or flap concurrent probes while one refresh is in flight.
+        let cached = self.health.lock().ok().and_then(|g| *g);
+        if let Some((at, healthy)) = cached {
+            let ttl = if healthy {
+                Duration::from_secs(60)
+            } else {
+                Duration::from_secs(5)
+            };
+            if at.elapsed() < ttl {
                 return healthy;
             }
         }
+        if self
+            .probing
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return cached.is_some_and(|(at, ok)| ok && at.elapsed() < Duration::from_secs(90));
+        }
+        struct Reset<'a>(&'a AtomicBool);
+        impl Drop for Reset<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::Release);
+            }
+        }
+        let _reset = Reset(&self.probing);
         let healthy = self.records.values().next().is_some_and(|r| {
             self.describe(&r.binding)
                 .and_then(|v| hsm_public_key(&v))
                 .is_ok_and(|p| p == r.public)
         });
-        *health = Some((Instant::now(), healthy));
+        if let Ok(mut guard) = self.health.lock() {
+            *guard = Some((Instant::now(), healthy));
+        }
         healthy
     }
     fn generate(&self, _: Algorithm, _: Purpose) -> Result<Key> {
@@ -335,7 +361,10 @@ impl KeyBackend for KeyVault {
     }
     fn disable(&self, key: &Key) -> Result<()> {
         // Database authority is revoked first. The vault key itself stays under operator control.
-        self.records.get(&key.id).ok_or(Error::Unavailable)?;
+        self.records
+            .get(&key.id)
+            .filter(|r| r.binding.purpose == key.purpose && key.algorithm == Algorithm::Rsa3072)
+            .ok_or(Error::Unavailable)?;
         self.disabled
             .lock()
             .map_err(|_| Error::Backend)?
@@ -358,6 +387,7 @@ mod tests {
         assert!(!make("http://example.com/token"));
         assert!(!make("https://localhost.example.com/token"));
         assert!(!make("http://user:pass@127.0.0.1/token"));
+        assert!(!make("http://127.0.0.1/token?resource=evil"));
         assert!(ManagedIdentity::new(
             "http://127.0.0.1/token",
             "h\r\n".into(),

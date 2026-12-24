@@ -107,8 +107,8 @@ pub fn source(script: &[u8]) -> Option<String> {
 pub fn check(script: &[u8]) -> std::result::Result<(), ScriptError> {
     text(script).map(|_| ())
 }
-fn content(script: &[u8]) -> Result<IndirectData> {
-    let (Text::Bytes(body) | Text::Utf16(body)) = text(script).map_err(|_| Error::Algorithm)?;
+fn content_for(parsed: &Text) -> Result<IndirectData> {
+    let (Text::Bytes(body) | Text::Utf16(body)) = parsed;
     let mut hash = Sha256::new();
     for unit in body.encode_utf16() {
         hash.update(unit.to_le_bytes());
@@ -131,6 +131,9 @@ fn content(script: &[u8]) -> Result<IndirectData> {
             digest: OctetString::new(hash.finalize().to_vec()).map_err(|_| Error::Certificate)?,
         },
     })
+}
+fn content(script: &[u8]) -> Result<IndirectData> {
+    content_for(&text(script).map_err(|_| Error::Algorithm)?)
 }
 /// SpcSpOpusInfo: the name Windows shows when it asks an administrator to allow the file, if there is one.
 fn described(name: Option<&str>) -> der::Result<Any> {
@@ -198,9 +201,11 @@ pub(crate) fn signed_data(
         .subject_public_key_info
         .to_der()
         .map_err(error)?;
+    let attrs = attributes(&content, name)?;
+    let digest: [u8; 32] = Sha256::digest(attrs.to_der().map_err(error)?).into();
     rsa::PublicKey::from_public_key_der(&public)
         .map_err(|_| Error::Algorithm)?
-        .pkcs1v15_verify_prehash::<rsa::sha2::Sha256>(&to_sign(&content, name)?, signature)
+        .pkcs1v15_verify_prehash::<rsa::sha2::Sha256>(&digest, signature)
         .map_err(|_| Error::Backend)?;
     let signer = SignerInfo {
         version: CmsVersion::V1,
@@ -209,7 +214,7 @@ pub(crate) fn signed_data(
             serial_number: leaf.tbs_certificate.serial_number,
         }),
         digest_alg: sha256_algorithm(),
-        signed_attrs: Some(attributes(&content, name)?),
+        signed_attrs: Some(attrs),
         signature_algorithm: AlgorithmIdentifierOwned {
             oid: oid("1.2.840.113549.1.1.1"),
             parameters: Some(Any::null()),
@@ -268,7 +273,8 @@ pub fn embed(
     signature: &[u8],
     timestamp: Option<&[u8]>,
 ) -> Result<Vec<u8>> {
-    let content = Any::encode_from(&content(script)?).map_err(|_| Error::Certificate)?;
+    let parsed = text(script).map_err(|_| Error::Algorithm)?;
+    let content = Any::encode_from(&content_for(&parsed)?).map_err(|_| Error::Certificate)?;
     let der = signed_data(content, None, chain, signature, timestamp)?;
     let encoded = STANDARD.encode(der);
     let mut block = format!("\r\n{MARKER}\r\n");
@@ -279,7 +285,7 @@ pub fn embed(
     }
     block.push_str("# SIG # End signature block\r\n");
     let mut output = script.to_vec();
-    match text(script).map_err(|_| Error::Algorithm)? {
+    match parsed {
         Text::Bytes(_) => output.extend_from_slice(block.as_bytes()),
         Text::Utf16(_) => output.extend(block.encode_utf16().flat_map(u16::to_le_bytes)),
     }
