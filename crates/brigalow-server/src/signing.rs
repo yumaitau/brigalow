@@ -137,8 +137,14 @@ pub async fn submit(
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     // Intake keys sign only digests Brigalow derived from bytes it scanned itself.
-    if existing.is_some_and(|policy| policy.purpose == Purpose::Intake) {
-        return Err(WebError(StatusCode::FORBIDDEN));
+    // Check project and caller scope first so cross-project/out-of-scope intake policy IDs stay a uniform 404.
+    if let Some(policy) = existing.filter(|policy| policy.project == project) {
+        if !p.permits_scope(project, Some(policy.id)) {
+            return Err(WebError(StatusCode::NOT_FOUND));
+        }
+        if policy.purpose == Purpose::Intake {
+            return Err(WebError(StatusCode::FORBIDDEN));
+        }
     }
     let backend = state
         .keys
@@ -322,6 +328,11 @@ async fn produce(
         return Err(Error::Unavailable);
     }
     let managed = service.backend.managed(&key.key);
+    let now = u64::try_from(crate::auth::now()).map_err(|_| Error::Backend)?;
+    let need_trusted = policy.purpose == Purpose::Release
+        || (policy.purpose == Purpose::Intake
+            && state.mode == crate::config::Mode::Production
+            && !service.backend.is_lab());
     // Revalidate certificate expiry/path before producing each certificate-bearing signature.
     // Managed certificates arrive with the signature and are checked then.
     if managed {
@@ -329,18 +340,13 @@ async fn produce(
             return Err(Error::Certificate);
         }
     } else if key.chain.is_empty() {
-        if policy.purpose == Purpose::Release {
+        if need_trusted {
             return Err(Error::Certificate);
         }
     } else {
         let roots: Vec<_> = service.anchors.iter().map(|a| a.der.clone()).collect();
-        let trust = certificates::validate_chain(
-            &key.public_key,
-            &key.chain,
-            &roots,
-            crate::auth::now() as u64,
-        )?;
-        if policy.purpose == Purpose::Release && !certificates::release_allowed(trust) {
+        let trust = certificates::validate_chain(&key.public_key, &key.chain, &roots, now)?;
+        if need_trusted && !certificates::release_allowed(trust) {
             return Err(Error::Certificate);
         }
     }
@@ -405,7 +411,10 @@ async fn produce(
     let mut token = None;
     if policy.timestamp != Timestamp::Disabled {
         let result = match &state.tsa {
-            Some(tsa) => tsa.stamp(&signature, crate::auth::now() as u64).await,
+            Some(tsa) => {
+                let ts_now = u64::try_from(crate::auth::now()).map_err(|_| Error::Backend)?;
+                tsa.stamp(&signature, ts_now).await
+            }
             None => Err(Error::Unavailable),
         };
         match result {

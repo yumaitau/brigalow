@@ -551,6 +551,9 @@ pub async fn form(
     web::check_origin(&state, &headers)?;
     let session = web::session(&state, &headers, org).await?;
     web::csrf(&session, Some(&input.csrf))?;
+    if !session.principal.allows(Action::Approve) {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
     let reason = input.reason.as_deref();
     if brigalow_core::approvals::reason(input.decision, reason).is_err() {
         let back = crate::intake::page_for(&state, &session.principal, id).await;

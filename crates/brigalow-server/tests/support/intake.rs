@@ -329,6 +329,19 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
         .0,
         403
     );
+    // A cross-project submission naming an intake policy stays a uniform 404.
+    let wrong_project = json!({"request_id":Uuid::new_v4(),"policy":ids[0],"digest_alg":"sha256","digest":vec![7;32],"artifact_name":"x.ps1","format":"raw"});
+    assert_eq!(
+        json_as(
+            &f,
+            &format!("/v1/orgs/{org}/projects/{}/sign-requests", Uuid::new_v4()),
+            &author,
+            wrong_project
+        )
+        .await
+        .0,
+        404
+    );
 
     // AT-SCR-02: clean script is signed and the download still contains the exact upload.
     let clean = b"Write-Output 'hello'\r\n";

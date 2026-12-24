@@ -3,7 +3,7 @@ use brigalow_core::{
     keys::{Algorithm, KeyRecord},
     policy::{Format, Policy, RequestState, SignRequest, Submission},
 };
-use rsa::pkcs8::DecodePublicKey;
+use rsa::{pkcs8::DecodePublicKey, traits::PublicKeyParts};
 use serde::{de::DeserializeOwned, Deserialize};
 use std::{
     io::Read,
@@ -60,6 +60,9 @@ impl Remote {
         let config_text =
             String::from_utf8(read_bounded(Path::new(&config_path), 262_144)?).map_err(|_| ())?;
         let config: Config = toml::from_str(&config_text).map_err(|_| ())?;
+        if config.org.is_nil() || config.project.is_nil() || config.policy.is_nil() {
+            return Err(());
+        }
         let url = reqwest::Url::parse(&config.server).map_err(|_| ())?;
         if url.scheme() != "https"
             || url.host_str().is_none()
@@ -76,7 +79,7 @@ impl Remote {
             ..config
         };
         let token = Zeroizing::new(std::env::var("BRIGALOW_TOKEN").map_err(|_| ())?);
-        if token.is_empty() {
+        if token.is_empty() || token.chars().any(char::is_control) {
             return Err(());
         }
         let mut builder = reqwest::blocking::Client::builder()
@@ -116,6 +119,8 @@ impl Remote {
         if key.key.id != policy.key
             || key.project != policy.project
             || key.key.algorithm != Algorithm::Rsa3072
+            || !rsa::PublicKey::from_public_key_der(&key.public_key)
+                .is_ok_and(|k| k.n().bit_width() == 3072)
         {
             return Err(());
         }
