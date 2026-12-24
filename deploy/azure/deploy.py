@@ -16,6 +16,8 @@ import sys
 import time
 import uuid
 
+import pipelines
+
 p = argparse.ArgumentParser()
 for name in ("subscription", "group", "work", "entra"):
     p.add_argument("--" + name, required=True)
@@ -34,6 +36,7 @@ p.add_argument("--email-tenant", help="tenant ID the mailbox is in, if it isn't 
 p.add_argument("--email-app", help="client ID of the app that tenant approved; see docs/guides/email.md")
 p.add_argument("--time-zone", default="Australia/Sydney", help="time zone for the times in emails")
 p.add_argument("--threat-feeds", help="JSON list of TAXII 2.1 collections; see docs/guides/threat-lists.md")
+p.add_argument("--pipelines", help="JSON list of build systems that can upload with a short-lived identity; see docs/guides/pipelines.md")
 p.add_argument("--server", help="name of a restored database server, for the check-restore stage")
 p.add_argument("--feed", help="name of the threat feed, for the feed-password stage")
 p.add_argument("--stage", choices=["azure", "prepare", "database", "migrate", "passwords", "feed-password", "check-restore", "app"], required=True)
@@ -195,6 +198,8 @@ elif a.stage == "database":
     set_app_password()
 else:
     entra = json.loads(pathlib.Path(a.entra).read_text())
+    # Before anything changes, so a mistake in the file leaves the site as it was.
+    trusted = pipelines.authorities(json.loads(pathlib.Path(a.pipelines).read_text()), state["org"], state["project"]) if a.pipelines else []
     tenant = az("account", "show")["tenantId"]
     version = lambda key: in_vault("keys", key)["keyUriWithVersion"].rsplit("/", 1)[1]
     q = json.dumps
@@ -321,7 +326,7 @@ programs = {str(a.programs).lower()}
     identity = {"public_url": url, "authorities": [{
         "org_id": state["org"], "name": "entra", "issuer": login + "/v2.0", "jwks_url": login + "/discovery/v2.0/keys",
         "human": {"client_id": entra["client_id"], "scope": "openid profile", "subject_claim": "oid", **cli, "authorization_url": login + "/oauth2/v2.0/authorize", "token_url": login + "/oauth2/v2.0/token",
-                  "group_roles": {entra["admins"]: "org_admin", entra["custodians"]: "key_custodian", entra["submitters"]: "submitter", entra["approvers"]: "approver"}}}]}
+                  "group_roles": {entra["admins"]: "org_admin", entra["custodians"]: "key_custodian", entra["submitters"]: "submitter", entra["approvers"]: "approver"}}}, *trusted]}
     deploy("app.bicep", {"location": location, "image": digest("brigalow"), "registryServer": out["registryServer"], "allowedAddresses": a.allow, "config": config,
                          "identityConfig": json.dumps(identity), "certificates": certificates, "vaultName": out["vaultName"]}, "brigalow-app")
     print(url, "sign in at", f"{url}/auth/{state['org']}/entra/login")

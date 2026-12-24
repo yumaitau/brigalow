@@ -1,0 +1,49 @@
+"""Which build systems deploy.py lets an operator trust. Never contacts Azure or a build system."""
+import copy
+import unittest
+from pipelines import authorities
+
+ORG, PROJECT, POLICY = ("%s0000000-0000-4000-8000-000000000000" % n for n in "123")
+GITHUB = {"name": "github", "issuer": "https://token.actions.githubusercontent.com",
+          "jwks_url": "https://token.actions.githubusercontent.com/.well-known/jwks", "policy": POLICY,
+          "trust": [{"repository": "acme/scripts", "repository_id": "42", "ref": "refs/heads/main",
+                     "workflow_ref": "acme/scripts/.github/workflows/sign.yml@refs/heads/main"}]}
+
+
+class Pipelines(unittest.TestCase):
+    def refused(self, says, change):
+        systems = [copy.deepcopy(GITHUB)]
+        systems = change(systems) or systems
+        with self.assertRaises(SystemExit) as stopped:
+            authorities(systems, ORG, PROJECT)
+        self.assertIn(says, str(stopped.exception))
+
+    def test_an_exact_rule_becomes_one_authority_with_no_human_sign_in(self):
+        made = authorities([GITHUB], ORG, PROJECT)
+        self.assertEqual(made, [{"org_id": ORG, "name": "github", "issuer": GITHUB["issuer"], "jwks_url": GITHUB["jwks_url"], "human": None,
+                                 "workloads": [{"project": PROJECT, "policy": POLICY, "claims": GITHUB["trust"][0]}]}])
+
+    def test_a_github_rule_must_name_one_pipeline_exactly(self):
+        for claim in GITHUB["trust"][0]:
+            self.refused(claim, lambda s: s[0]["trust"][0].pop(claim) and None)
+        for claim, value in (("repository_id", "scripts"), ("ref", "main"), ("ref", "refs/pull/7/merge"), ("ref", "refs/heads/*"),
+                             ("repository", "someone/else"), ("workflow_ref", "acme/scripts/.github/workflows/sign.yml"), ("repository_id", 42)):
+            self.refused("github: ", lambda s: s[0]["trust"][0].update({claim: value}))
+        # An enterprise's own address on GitHub is held to the same rules.
+        for issuer in ("https://token.actions.githubusercontent.com/acme", "https://token.actions.acme.ghe.com"):
+            self.refused("workflow_ref", lambda s: s[0].update(issuer=issuer) or s[0]["trust"][0].pop("workflow_ref") and None)
+
+    def test_other_mistakes_stop_before_anything_changes(self):
+        self.refused("at least one build system", lambda s: s.clear())
+        self.refused("must list at least one pipeline", lambda s: s[0].update(trust=[]))
+        self.refused("at least one claim", lambda s: s[0].update(trust=[{}]))
+        self.refused("ID of your automatic policy", lambda s: s[0].update(policy="scripts-auto"))
+        self.refused("plain https", lambda s: s[0].update(issuer="http://token.actions.githubusercontent.com"))
+        self.refused("can't be \"entra\"", lambda s: s[0].update(name="entra"))
+        self.refused("doesn't know password", lambda s: s[0].update(password="x"))
+        # The server only reads the first authority for an issuer, so a second would never work.
+        self.refused("only be used once", lambda s: s.append({**GITHUB, "name": "github-2"}))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -27,6 +27,8 @@ jobs:
         run: python3 scripts/test_production.py
       - name: Release packaging tests
         run: python3 scripts/test_release.py
+      - name: Azure pipeline trust guards
+        run: python3 deploy/azure/test_pipelines.py
       - name: Test
         run: cargo test --locked --workspace
       - name: Independent script signature verification
