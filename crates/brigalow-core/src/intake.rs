@@ -161,7 +161,12 @@ impl Report {
             return Err("antivirus_incomplete");
         }
         if let Some(name) = &self.antivirus.infected {
-            add("antivirus", Severity::High, format!("Matched {name}"));
+            let label = if name.trim().is_empty() {
+                "unknown signature"
+            } else {
+                name.as_str()
+            };
+            add("antivirus", Severity::High, format!("Matched {label}"));
         }
         let run = &self.detonation;
         match kind(name) {
@@ -215,8 +220,8 @@ impl Verdict {
         reasons.sort_by_key(|r| (std::cmp::Reverse(r.severity), reminds(r)));
         let severity = reasons.first().map_or(Severity::Info, |r| r.severity);
         if severity == Severity::High {
-            // Nobody reviews a blocked file.
-            reasons.retain(|r| !reminds(r));
+            // Nobody reviews a blocked file. Never strip a High finding even if its rule name collides.
+            reasons.retain(|r| !(reminds(r) && r.severity < Severity::High));
         }
         Self {
             severity,
@@ -280,9 +285,14 @@ pub struct Intake {
     pub compared: Option<crate::intel::Compared>,
 }
 pub fn valid_name(name: &str) -> bool {
+    let stem = name.rsplit_once('.').map(|(s, _)| s).unwrap_or("");
     (5..=200).contains(&name.len())
         && file_type(name).is_some()
         && !name.starts_with('.')
+        && !name.starts_with(' ')
+        && !name.ends_with(' ')
+        && !name.contains("..")
+        && !stem.trim_matches(|c| matches!(c, ' ' | '.')).is_empty()
         && name
             .chars()
             .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '.' | '-' | '_' | '(' | ')'))
@@ -412,6 +422,11 @@ mod tests {
         for bad in [
             "a.exec",
             ".ps1",
+            "   .ps1",
+            " a.ps1",
+            "a.ps1 ",
+            "a..b.ps1",
+            "a..ps1",
             "../x.ps1",
             "a/b.ps1",
             "a\"b.ps1",
@@ -419,6 +434,31 @@ mod tests {
             "a\r\n.ps1",
         ] {
             assert!(!valid_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn verdict_with_is_monotone_and_high_collision_never_drops_reason() {
+        let base = report().verdict(Uuid::from_u128(1), "a.ps1", "aa").unwrap();
+        assert_eq!(base.severity, Severity::Info);
+        for extra in [
+            Severity::Info,
+            Severity::Low,
+            Severity::Medium,
+            Severity::High,
+        ] {
+            let next = base.clone().with(vec![Finding {
+                rule: "macro-review".into(),
+                severity: extra,
+                detail: "test".into(),
+                line: None,
+            }]);
+            assert!(next.severity >= base.severity);
+            assert_eq!(next.severity, extra);
+            if extra == Severity::High {
+                assert_eq!(next.route, Route::Block);
+                assert!(!next.reasons.is_empty());
+            }
         }
     }
 }

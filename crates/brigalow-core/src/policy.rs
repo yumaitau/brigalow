@@ -137,13 +137,16 @@ pub struct Submission {
 }
 impl Submission {
     pub fn valid(&self) -> bool {
-        !self.artifact_name.is_empty()
+        !self.artifact_name.trim().is_empty()
             && self.artifact_name.chars().count() <= 200
+            && !self.artifact_name.chars().any(char::is_control)
             && self.metadata.len() <= 16
-            && self
-                .metadata
-                .iter()
-                .all(|(k, v)| !k.is_empty() && k.len() <= 100 && v.len() <= 1024)
+            && self.metadata.iter().all(|(k, v)| {
+                !k.is_empty()
+                    && k.len() <= 100
+                    && !k.chars().any(char::is_control)
+                    && v.len() <= 1024
+            })
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -229,6 +232,15 @@ mod tests {
             format: Format::Raw,
             metadata: BTreeMap::from([("".into(), "v".into())]),
         };
+        assert!(!submission.valid());
+        submission.metadata = BTreeMap::from([("k".into(), "v".into())]);
+        assert!(submission.valid());
+        for bad_name in ["   ", "a\nb.bin", "a\rb.bin", "a\0b.bin"] {
+            submission.artifact_name = bad_name.into();
+            assert!(!submission.valid(), "{bad_name:?}");
+        }
+        submission.artifact_name = "artifact.bin".into();
+        submission.metadata = BTreeMap::from([("bad\nkey".into(), "v".into())]);
         assert!(!submission.valid());
         submission.metadata = BTreeMap::from([("k".into(), "v".into())]);
         assert!(submission.valid());

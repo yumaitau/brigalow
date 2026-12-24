@@ -98,7 +98,7 @@ impl KeyBackend for Software {
         digest: &[u8],
     ) -> Result<Vec<u8>> {
         check_digest(digest)?;
-        self.with(key, |s| match &s.material {
+        let signature = self.with(key, |s| match &s.material {
             Material::Rsa(k) => k
                 .pkcs1v15_sign_prehash::<rsa::sha2::Sha256>(digest)
                 .map_err(|_| Error::Backend),
@@ -107,7 +107,11 @@ impl KeyBackend for Software {
                 Ok(signature.to_der().as_bytes().to_vec())
             }
             Material::Ed(k) => Ok(k.sign(digest).to_bytes().to_vec()),
-        })
+        })?;
+        let public = self.public_key(key)?;
+        crate::audit::verify_digest(key.algorithm, &public, digest, &signature)
+            .map_err(|_| Error::Backend)?;
+        Ok(signature)
     }
     fn sign_message(&self, key: &Key, message: &[u8]) -> Result<Vec<u8>> {
         use sha2::Digest;
@@ -123,6 +127,9 @@ impl KeyBackend for Software {
     fn disable(&self, key: &Key) -> Result<()> {
         let mut keys = self.keys.lock().map_err(|_| Error::Backend)?;
         let stored = keys.get_mut(&key.id).ok_or(Error::Unavailable)?;
+        if stored.key.algorithm != key.algorithm || stored.key.purpose != key.purpose {
+            return Err(Error::Unavailable);
+        }
         stored.disabled = true;
         Ok(())
     }

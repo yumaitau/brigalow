@@ -127,4 +127,58 @@ mod tests {
         p.roles.clear();
         assert!(!p.allows(Action::Read));
     }
+
+    #[test]
+    fn custodian_separation_and_human_only_actions_hold_across_all_role_subsets() {
+        let actions = [
+            Action::Read,
+            Action::ManageProject,
+            Action::ManageIdentity,
+            Action::ManageKey,
+            Action::Submit,
+            Action::Approve,
+            Action::Audit,
+        ];
+        // Exhaustively check all 2^6 role subsets × human={false, true}.
+        for mask in 0u8..(1 << Role::EVERY.len()) {
+            let roles: Vec<Role> = Role::EVERY
+                .into_iter()
+                .enumerate()
+                .filter(|(i, _)| (mask & (1 << i)) != 0)
+                .map(|(_, r)| r)
+                .collect();
+            let has_custodian = roles.contains(&Role::KeyCustodian);
+            for human in [false, true] {
+                let p = Principal {
+                    org_id: Uuid::nil(),
+                    credential_owner: None,
+                    actor: "test".into(),
+                    roles: roles.clone(),
+                    scope: None,
+                    human,
+                    claims: Default::default(),
+                };
+                if roles.is_empty() {
+                    for action in actions {
+                        assert!(!p.allows(action));
+                    }
+                }
+                if has_custodian {
+                    assert!(!p.allows(Action::Submit));
+                    assert!(!p.allows(Action::Approve));
+                }
+                if !human {
+                    for action in [
+                        Action::ManageProject,
+                        Action::ManageIdentity,
+                        Action::ManageKey,
+                        Action::Approve,
+                        Action::Audit,
+                    ] {
+                        assert!(!p.allows(action));
+                    }
+                }
+            }
+        }
+    }
 }
