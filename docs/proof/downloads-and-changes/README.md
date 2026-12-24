@@ -25,7 +25,7 @@ Git was set up the way Git for Windows normally is (`core.autocrlf=true`).
 
 **To avoid it:**
 
-Brigalow now points out a script with Mac or Linux line endings when you upload it, and on its page.
+Brigalow now points out a script with Mac or Linux line endings when you upload it, on its page, and in its answer to a build pipeline.
 
 1. Save the script with Windows line endings before you upload it. In Visual Studio Code, if it says **LF** at the bottom right, choose it, then **CRLF**. Save it either way, because that also fixes any stray lines.
 2. Don't save the signed copy from an editor.
@@ -36,6 +36,17 @@ Brigalow now points out a script with Mac or Linux line endings when you upload 
    *.psm1 -text
    *.psd1 -text
    ```
+
+### Giving a pipeline Windows line endings
+
+Git on Linux hands over scripts with Linux line endings. We tried two settings for a repository of **originals**, with eight kinds of script, added with `core.autocrlf` on and off, and cloned the way Linux does:
+
+| In `.gitattributes` | What happened |
+| --- | --- |
+| `*.ps1 text=auto eol=crlf` | All arrived with Windows line endings, except a UTF-16 script with Linux ones, which wasn't changed |
+| `*.ps1 text eol=crlf` | **Both UTF-16 scripts were damaged.** The other six arrived with Windows line endings |
+
+So use `text=auto`. Signed copies still need the `-text` lines above.
 
 ## Changing a script
 
