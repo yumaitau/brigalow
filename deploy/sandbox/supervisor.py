@@ -104,6 +104,7 @@ def detonate(content, suffix):
         # Data files are parsed, never run.
         return {"completed": True, "timed_out": False, "exit_code": 0, "events": []}
     work = "/work"
+    shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work, mode=0o755, exist_ok=True)
     sample = f"{work}/sample{suffix}"
     with open(sample, "wb") as f:
@@ -145,16 +146,20 @@ def detonate(content, suffix):
 def scan(request):
     if request.get("version") != 1:
         raise ValueError("version")
+    name, nonce = request.get("name"), request.get("nonce")
+    if not isinstance(name, str) or not isinstance(nonce, str) or not isinstance(request.get("content"), str):
+        raise ValueError("input")
     content = base64.b64decode(request["content"], validate=True)
-    suffix = os.path.splitext(request["name"])[1].lower()
+    suffix = os.path.splitext(name)[1].lower()
     most = MAX_PROGRAM_BYTES if suffix in PROGRAMS else MAX_BYTES
     if suffix not in (".ps1", ".psm1", ".psd1", *MACROS, *PROGRAMS) or not 0 < len(content) <= most:
         raise ValueError("input")
+    shutil.rmtree("/evidence", ignore_errors=True)
     os.makedirs("/evidence", mode=0o700, exist_ok=True)
     path = "/evidence/sample" + suffix
     with open(path, "wb") as f:
         f.write(content)
-    report = {"version": 1, "nonce": request["nonce"], "sha256": hashlib.sha256(content).hexdigest(),
+    report = {"version": 1, "nonce": nonce, "sha256": hashlib.sha256(content).hexdigest(),
               "antivirus": antivirus(path)}
     if suffix in MACROS + PROGRAMS:
         report["findings"] = []
@@ -191,7 +196,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         given = self.headers.get("authorization", "")
         if self.path != "/scan" or not hmac.compare_digest(given.encode(), f"Bearer {TOKEN}".encode()):
             return self.reply(404, {})
-        size = int(self.headers.get("content-length", "0"))
+        try:
+            size = int(self.headers.get("content-length", "0"))
+        except ValueError:
+            return self.reply(400, {})
         if not 0 < size <= MAX_PROGRAM_BYTES * 4 // 3 + 4096:
             return self.reply(413, {})
         reusable = os.environ.get("SANDBOX_REUSABLE") == "1"

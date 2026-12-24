@@ -11,7 +11,6 @@ class Collector : System.Management.Automation.Language.AstVisitor {
     $Calls = [System.Collections.Generic.List[object]]::new()
     $Redirections = [System.Collections.Generic.List[object]]::new()
     $Drives = [System.Collections.Generic.List[object]]::new()
-    $Functions = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     [System.Management.Automation.Language.AstVisitAction] VisitCommand([System.Management.Automation.Language.CommandAst]$a) { $this.Commands.Add($a); return 'Continue' }
     [System.Management.Automation.Language.AstVisitAction] VisitInvokeMemberExpression([System.Management.Automation.Language.InvokeMemberExpressionAst]$a) { $this.Calls.Add($a); return 'Continue' }
     [System.Management.Automation.Language.AstVisitAction] VisitFileRedirection([System.Management.Automation.Language.FileRedirectionAst]$a) { $this.Redirections.Add($a); return 'Continue' }
@@ -19,10 +18,18 @@ class Collector : System.Management.Automation.Language.AstVisitor {
         if ($a.VariablePath.IsDriveQualified) { $this.Drives.Add($a) }
         return 'Continue'
     }
-    [System.Management.Automation.Language.AstVisitAction] VisitFunctionDefinition([System.Management.Automation.Language.FunctionDefinitionAst]$a) { [void]$this.Functions.Add($a.Name); return 'Continue' }
 }
 $seen = [Collector]::new()
 $ast.Visit($seen)
+# Only unconditional top-level functions (not inside an if/try/nested block) count as script-defined.
+$defined = [System.Collections.Generic.Dictionary[string, int]]::new([StringComparer]::OrdinalIgnoreCase)
+if ($null -ne $ast.EndBlock) {
+    foreach ($stmt in $ast.EndBlock.Statements) {
+        if ($stmt -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $stmt.Name -notmatch ':') {
+            if (-not $defined.ContainsKey($stmt.Name)) { $defined[$stmt.Name] = $stmt.Extent.EndOffset }
+        }
+    }
+}
 # Each finding is kept once, with a count. See the end of this file for why.
 $findings = [ordered]@{}
 function Add-Finding($Rule, $Severity, $Detail, $Line) {
@@ -42,7 +49,6 @@ Get-Alias | ForEach-Object { $aliases[$_.Name] = $_.Definition }
     sleep = 'Start-Sleep'; tee = 'Tee-Object'; write = 'Write-Output'; echo = 'Write-Output'; man = 'help'; mount = 'New-PSDrive'; clear = 'Clear-Host'
     diff = 'Compare-Object'; kill = 'Stop-Process'; rmdir = 'Remove-Item'; start = 'Start-Process'; ac = 'Add-Content'; compare = 'Compare-Object'; cpp = 'Copy-ItemProperty'
 }.GetEnumerator() | ForEach-Object { $aliases[$_.Key] = $_.Value }
-$defined = $seen.Functions
 $harmless = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 $exists = @{}
 $unknown = [System.Collections.Generic.List[string]]::new()
@@ -55,7 +61,8 @@ $riskyMembers = '^(Delete|Kill|Invoke.*|Start|Create.*|Write.*|Save.*|Copy.*|Mov
 
 foreach ($c in $seen.Commands) {
     $raw = $c.GetCommandName()
-    if ($raw -and $harmless.Contains($raw)) { continue }
+    $isDot = $c.InvocationOperator -eq [System.Management.Automation.Language.TokenKind]::Dot
+    if ($raw -and -not $isDot -and $harmless.Contains($raw)) { continue }
     $line = $c.Extent.StartLineNumber; $text = $c.Extent.Text
     if (-not $raw) {
         $first = $c.CommandElements[0]
@@ -64,30 +71,74 @@ foreach ($c in $seen.Commands) {
         }
         continue
     }
-    $name = if ($aliases.ContainsKey($raw)) { $aliases[$raw] } else { ($raw -split '\\')[-1] }
+    $hasPath = $raw -match '[\\/]'
+    $base = ($raw -split '[\\/]')[-1]
+    $name = if ($aliases.ContainsKey($raw)) { $aliases[$raw] } elseif ($aliases.ContainsKey($base)) { $aliases[$base] } else { $base }
     if (-not $exists.ContainsKey($name)) { $exists[$name] = [bool](Get-Command -Name $name -ErrorAction Ignore) }
-    if (-not $defined.Contains($raw) -and -not $defined.Contains($name) -and -not $exists[$name]) { $unknown.Add($name) }
+    $isLocal = (-not $hasPath) -and (-not $isDot) -and (-not $exists[$name]) -and (-not $aliases.ContainsKey($raw)) -and $defined.ContainsKey($raw) -and ($defined[$raw] -lt $c.Extent.StartOffset)
+    if (-not $isLocal -and -not $exists[$name]) { $unknown.Add($name) }
     # Nothing below can say anything about these, however they're used.
-    if ($exists[$name] -and $name -match $tame -and $name -notmatch $notTame -and $name -notin 'ForEach-Object', 'ConvertTo-SecureString') { [void]$harmless.Add($raw); continue }
-    if (-not $defined.Contains($raw) -and ($name -notmatch $tame -or $name -match $notTame)) {
-        if ($name -eq 'New-Object') {
-            $type = @($c.CommandElements | Select-Object -Skip 1 | Where-Object { $_ -isnot [System.Management.Automation.Language.CommandParameterAst] })[0]
-            if ($type -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $type.Value -match $safeTypes) { continue }
-            Add-Finding 'dotnet-object' 'medium' "Creates a .NET object: $($type.Extent.Text)" $line
+    if (-not $hasPath -and -not $isDot -and $exists[$name] -and $name -match $tame -and $name -notmatch $notTame -and $name -notin 'ForEach-Object', 'ConvertTo-SecureString') { [void]$harmless.Add($raw); continue }
+    if ($hasPath -or $isDot -or (-not $isLocal -and ($name -notmatch $tame -or $name -match $notTame))) {
+        if ($name -eq 'New-Object' -and -not $hasPath -and -not $isDot) {
+            $elems = @($c.CommandElements | Select-Object -Skip 1)
+            $type = $null; $badParam = $false
+            for ($i = 0; $i -lt $elems.Count; $i++) {
+                $el = $elems[$i]
+                if ($el -is [System.Management.Automation.Language.VariableExpressionAst] -and $el.Splatted) { $badParam = $true; break }
+                if ($el -is [System.Management.Automation.Language.CommandParameterAst]) {
+                    if ($el.ParameterName -match '^(?i)t(y(p(e(n(a(m(e)?)?)?)?)?)?)?$') {
+                        if ($null -ne $el.Argument) { $type = $el.Argument }
+                        elseif ($i + 1 -lt $elems.Count) { $i++; $type = $elems[$i] }
+                        else { $badParam = $true; break }
+                    } elseif ($el.ParameterName -match '^(?i)a(r(g(u(m(e(n(t(l(i(s(t)?)?)?)?)?)?)?)?)?)?)?$') {
+                        if ($null -eq $el.Argument -and $i + 1 -lt $elems.Count) { $i++ }
+                    } else { $badParam = $true; break }
+                } elseif ($null -eq $type -and $i -eq 0) {
+                    $type = $el
+                }
+            }
+            if (-not $badParam -and $type -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $type.Value -match $safeTypes) { continue }
+            $shown = if ($type) { $type.Extent.Text } else { $text }
+            Add-Finding 'dotnet-object' 'medium' "Creates a .NET object: $shown" $line
         } else { Add-Finding 'can-change-things' 'medium' "Runs $name, which isn't on the list of commands known to be harmless" $line }
     }
-    if ($name -eq 'ForEach-Object' -and @($c.CommandElements | Select-Object -Skip 1 | Where-Object { $_ -is [System.Management.Automation.Language.StringConstantExpressionAst] }).Count) {
-        Add-Finding 'method-by-name' 'medium' 'Calls a method by name on every item' $line
+    if ($name -eq 'ForEach-Object') {
+        $elems = @($c.CommandElements | Select-Object -Skip 1)
+        $callsByName = $false
+        for ($i = 0; $i -lt $elems.Count; $i++) {
+            $el = $elems[$i]
+            if ($el -is [System.Management.Automation.Language.ScriptBlockExpressionAst]) { continue }
+            if ($el -is [System.Management.Automation.Language.CommandParameterAst]) {
+                if ($el.ParameterName -match '^(?i)(Begin|Process|End|Parallel|RemainingScripts)$') {
+                    if ($null -ne $el.Argument) {
+                        if ($el.Argument -isnot [System.Management.Automation.Language.ScriptBlockExpressionAst]) { $callsByName = $true; break }
+                    } elseif ($i + 1 -lt $elems.Count -and $elems[$i + 1] -is [System.Management.Automation.Language.ScriptBlockExpressionAst]) {
+                        $i++
+                    } else { $callsByName = $true; break }
+                    continue
+                }
+                if ($el.ParameterName -match '^(?i)UseNewRunspace$' -and $null -eq $el.Argument) { continue }
+                if ($el.ParameterName -match '^(?i)ThrottleLimit$') {
+                    if ($null -eq $el.Argument -and $i + 1 -lt $elems.Count) { $i++ }
+                    continue
+                }
+            }
+            $callsByName = $true; break
+        }
+        if ($callsByName) {
+            Add-Finding 'method-by-name' 'medium' 'Calls a method by name on every item' $line
+        }
     }
     switch -Regex ($name) {
         '^Invoke-Expression$' { $execute = $line; Add-Finding 'dynamic-code' 'medium' 'Runs text as code with Invoke-Expression' $line }
         '^(Invoke-WebRequest|Invoke-RestMethod|Start-BitsTransfer)$' { $download = $line; Add-Finding 'network-command' 'medium' "Uses the network with $name" $line }
         '^(powershell|pwsh)(\.exe)?$' {
-            if ($text -match '(?i)\s-(e|ec|en|enc|enco[a-z]*)\s') { Add-Finding 'encoded-command' 'high' 'Starts PowerShell with a hidden, encoded command' $line }
+            if ($text -match '(?i)\s[-/\u2013\u2014\u2015](e|ec|en|enc|enco[a-z]*)(\s|:)') { Add-Finding 'encoded-command' 'high' 'Starts PowerShell with a hidden, encoded command' $line }
             else { Add-Finding 'child-powershell' 'medium' 'Starts another copy of PowerShell' $line }
         }
         '^(Set|Add)-MpPreference$' { Add-Finding 'defender-tamper' 'high' 'Changes Microsoft Defender settings' $line }
-        '^(certutil|bitsadmin|mshta|regsvr32|rundll32|wmic|cscript|wscript)(\.exe)?$' { Add-Finding 'system-tool-abuse' 'high' "Runs $name, which is often misused to load malware" $line }
+        '^(certutil|bitsadmin|mshta|regsvr32|rundll32|wmic|cscript|wscript|installutil|msbuild|cmstp)(\.exe)?$' { Add-Finding 'system-tool-abuse' 'high' "Runs $name, which is often misused to load malware" $line }
         '^Set-ExecutionPolicy$' { Add-Finding 'execution-policy' 'medium' 'Changes the script execution policy' $line }
         '^(Invoke-Command|Enter-PSSession|New-PSSession)$' { Add-Finding 'remote-command' 'medium' "Runs commands on other computers with $name" $line }
         '^(Register-ScheduledTask|New-Service|Set-Service|New-LocalUser|Add-LocalGroupMember)$' { Add-Finding 'system-change' 'medium' "Changes the system with $name" $line }
@@ -118,12 +169,20 @@ foreach ($v in $seen.Drives) {
 foreach ($u in $ast.UsingStatements) {
     if ($u.UsingStatementKind -ne 'Namespace') { Add-Finding 'loads-code' 'medium' "Loads other code: $($u.Extent.Text)" $u.Extent.StartLineNumber }
 }
+if ($null -ne $ast.ScriptRequirements) {
+    foreach ($mod in $ast.ScriptRequirements.RequiredModules) {
+        Add-Finding 'loads-code' 'medium' "Requires another module: $($mod.Name)" 1
+    }
+    foreach ($asm in $ast.ScriptRequirements.RequiredAssemblies) {
+        Add-Finding 'loads-code' 'medium' "Requires a .NET assembly: $asm" 1
+    }
+}
 $body = $ast.Extent.Text
 $patterns = @(
     @('amsi-bypass', 'high', '(?i)amsi(Utils|InitFailed|Context|ScanBuffer)', 'Tries to switch off antivirus script scanning'),
     @('native-injection', 'high', '(?i)\b(VirtualAlloc(Ex)?|WriteProcessMemory|CreateRemoteThread|QueueUserAPC|NtMapViewOfSection)\b', 'Uses Windows functions for injecting code into memory'),
     @('credential-theft', 'high', '(?i)(sekurlsa|mimikatz|lsass|comsvcs\.dll.*MiniDump)', 'Refers to password-stealing tools'),
-    @('reflective-load', 'high', '(?i)\[(System\.)?Reflection\.Assembly\]::Load\(', 'Loads a program straight from memory'),
+    @('reflective-load', 'high', '(?i)\[((System\.)?Reflection\.)?Assembly\]\s*::\s*Load\(', 'Loads a program straight from memory'),
     @('log-tamper', 'high', '(?i)(wevtutil(\.exe)?\s+cl|Clear-EventLog|Remove-EventLog)', 'Clears or removes event logs')
 )
 foreach ($p in $patterns) {
@@ -136,10 +195,15 @@ if ($web.Success) {
     if (-not $download) { Add-Finding 'network-command' 'medium' 'Downloads from the network' $at }
     $download = $at
 }
-if ($download -and ($execute -or $body -match '(?i)\[scriptblock\]::Create')) {
+$runsCode = $execute
+if (-not $runsCode) {
+    $dyn = [regex]::Match($body, '(?i)(\[(System\.Management\.Automation\.)?scriptblock\]\s*::\s*Create|InvokeScript\s*\()')
+    if ($dyn.Success) { $runsCode = $body.Substring(0, $dyn.Index).Split("`n").Count }
+}
+if ($download -and $runsCode) {
     Add-Finding 'download-and-run' 'high' 'Downloads code and runs it, so nobody can check what will really run' $download
 }
-if ($body -match '(?i)FromBase64String' -and $execute) { Add-Finding 'hidden-code' 'high' 'Decodes hidden text and runs it' $execute }
+if ($body -match '(?i)FromBase64String' -and $runsCode) { Add-Finding 'hidden-code' 'high' 'Decodes hidden text and runs it' $runsCode }
 # Brigalow accepts 200 findings. Put the worst first, so padding a script with small ones can't push a
 # serious one off the end, and say so when there were more.
 $order = @{ high = 0; medium = 1; low = 2; info = 3 }
