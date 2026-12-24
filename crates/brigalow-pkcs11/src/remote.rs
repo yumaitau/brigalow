@@ -2,7 +2,9 @@
 use brigalow_core::{
     keys::{Algorithm, KeyRecord},
     policy::{Format, Policy, RequestState, SignRequest, Submission},
+    Purpose,
 };
+use der::{Decode, Encode};
 use rsa::{pkcs8::DecodePublicKey, traits::PublicKeyParts};
 use serde::{de::DeserializeOwned, Deserialize};
 use std::{
@@ -88,9 +90,14 @@ impl Remote {
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(60));
         if let Some(path) = &config.ca_file {
-            builder = builder.add_root_certificate(
-                reqwest::Certificate::from_pem(&read_bounded(path, 262_144)?).map_err(|_| ())?,
-            );
+            let certs = reqwest::Certificate::from_pem_bundle(&read_bounded(path, 262_144)?)
+                .map_err(|_| ())?;
+            if certs.is_empty() {
+                return Err(());
+            }
+            for cert in certs {
+                builder = builder.add_root_certificate(cert);
+            }
         }
         let client = builder.build().map_err(|_| ())?;
         let policy: Policy = decode(
@@ -103,7 +110,12 @@ impl Remote {
                 .send()
                 .map_err(|_| ())?,
         )?;
-        if policy.id != config.policy || policy.project != config.project {
+        if policy.id != config.policy
+            || policy.project != config.project
+            || policy.key.is_nil()
+            || policy.purpose == Purpose::Intake
+            || !policy.algorithms.contains(&Algorithm::Rsa3072)
+        {
             return Err(());
         }
         let key: KeyRecord = decode(
@@ -119,10 +131,22 @@ impl Remote {
         if key.key.id != policy.key
             || key.project != policy.project
             || key.key.algorithm != Algorithm::Rsa3072
+            || key.chain.len() > 16
             || !rsa::PublicKey::from_public_key_der(&key.public_key)
                 .is_ok_and(|k| k.n().bit_width() == 3072)
         {
             return Err(());
+        }
+        if let Some(leaf_der) = key.chain.first() {
+            let cert = x509_cert::Certificate::from_der(leaf_der).map_err(|_| ())?;
+            let cert_spki = cert
+                .tbs_certificate
+                .subject_public_key_info
+                .to_der()
+                .map_err(|_| ())?;
+            if cert_spki != key.public_key {
+                return Err(());
+            }
         }
         Ok(Self {
             config,
@@ -194,5 +218,25 @@ impl Remote {
             .pkcs1v15_verify_prehash::<rsa::sha2::Sha256>(&digest, &signature)
             .map_err(|_| ())?;
         Ok(signature)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(key: KeyRecord) -> Self {
+        Self {
+            config: Config {
+                server: "https://test.invalid".into(),
+                org: Uuid::from_u128(1),
+                project: key.project,
+                policy: Uuid::from_u128(2),
+                ca_file: None,
+            },
+            token: Zeroizing::new("test-token".into()),
+            client: reqwest::blocking::Client::builder()
+                .https_only(true)
+                .no_proxy()
+                .build()
+                .expect("test client"),
+            key,
+        }
     }
 }
