@@ -345,6 +345,203 @@ async fn at_ten_01_store_isolation_and_atomic_audit() {
         }
     }
     assert_eq!(verifier.finish().unwrap(), 1000);
+
+    // Activity search treats '_' and '%' literally as prefixes and handles extreme timestamps.
+    let search_org = Uuid::new_v4();
+    sqlx::query("INSERT INTO brigalow.organisations VALUES ($1,'search-test')")
+        .bind(search_org)
+        .execute(&admin)
+        .await
+        .unwrap();
+    let search_tenant = store.tenant(search_org);
+    search_tenant
+        .record("alice", "a_b.one", "s1", serde_json::json!({}))
+        .await
+        .unwrap();
+    search_tenant
+        .record("alice", "axb.two", "s2", serde_json::json!({}))
+        .await
+        .unwrap();
+    let matched = search_tenant
+        .activity(
+            &brigalow_store::activity::Search {
+                actions: vec!["a_b".into()],
+                from: Some(i64::MIN),
+                to: Some(i64::MAX),
+                ..Default::default()
+            },
+            10,
+        )
+        .await
+        .unwrap();
+    assert_eq!(matched.len(), 1);
+    assert_eq!(matched[0].action, "a_b.one");
+
+    // set_access rejects unknown file types and deduplicates roles and file types canonically.
+    search_tenant
+        .remember_person("bob", "Bob", Some("bob@example.test"), &[])
+        .await
+        .unwrap();
+    assert!(matches!(
+        search_tenant
+            .set_access(
+                "alice",
+                "bob",
+                &brigalow_store::access::Access {
+                    roles: vec![brigalow_core::rbac::Role::Submitter],
+                    file_types: Some(vec!["not-a-type".into()]),
+                    blocked: false,
+                },
+            )
+            .await,
+        Err(brigalow_store::Error::Invalid)
+    ));
+    search_tenant
+        .set_access(
+            "alice",
+            "bob",
+            &brigalow_store::access::Access {
+                roles: vec![
+                    brigalow_core::rbac::Role::Submitter,
+                    brigalow_core::rbac::Role::Submitter,
+                ],
+                file_types: Some(vec!["psm1".into(), "ps1".into(), "psm1".into()]),
+                blocked: false,
+            },
+        )
+        .await
+        .unwrap();
+    let saved_access = search_tenant.access("bob").await.unwrap();
+    assert_eq!(
+        saved_access.roles,
+        vec![brigalow_core::rbac::Role::Submitter]
+    );
+    assert_eq!(
+        saved_access.file_types,
+        Some(vec!["ps1".into(), "psm1".into()])
+    );
+
+    // Idle expire_requests succeeds without taking unnecessary locks.
+    search_tenant.expire_requests().await.unwrap();
+
+    // Late threat-feed matching catches subdomains and ignores filtered matches without masking real ones.
+    let proj = search_tenant
+        .create_project("alice", "late-match-proj")
+        .await
+        .unwrap();
+    let script_id = Uuid::new_v4();
+    let intake = brigalow_core::intake::Intake {
+        id: script_id,
+        project: proj,
+        name: "Check.ps1".into(),
+        sha256: "a".repeat(64),
+        size: 10,
+        principal: brigalow_core::rbac::Principal {
+            org_id: search_org,
+            credential_owner: None,
+            actor: "alice".into(),
+            roles: vec![brigalow_core::rbac::Role::Submitter],
+            scope: None,
+            human: true,
+            claims: Default::default(),
+        },
+        state: brigalow_core::intake::State::Scanning,
+        report: None,
+        verdict: None,
+        failure: None,
+        reference: None,
+        origin: None,
+        compared: None,
+    };
+    search_tenant
+        .create_intake(&intake, b"Get-Date")
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO brigalow.signing_keys (org_id,id,project_id) VALUES ($1,$2,$3)")
+        .bind(search_org)
+        .bind(Uuid::new_v4())
+        .bind(proj)
+        .execute(&admin)
+        .await
+        .unwrap();
+    let key_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM brigalow.signing_keys WHERE org_id=$1 LIMIT 1")
+            .bind(search_org)
+            .fetch_one(&admin)
+            .await
+            .unwrap();
+    let pol_id = Uuid::new_v4();
+    sqlx::query("INSERT INTO brigalow.policies (org_id,id,project_id,key_id) VALUES ($1,$2,$3,$4)")
+        .bind(search_org)
+        .bind(pol_id)
+        .bind(proj)
+        .bind(key_id)
+        .execute(&admin)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO brigalow.sign_requests (org_id,id,project_id,policy_id,state) VALUES ($1,$2,$3,$4,'signed')",
+    )
+    .bind(search_org)
+    .bind(script_id)
+    .bind(proj)
+    .bind(pol_id)
+    .execute(&admin)
+    .await
+    .unwrap();
+    search_tenant
+        .save_observables(
+            script_id,
+            &[
+                brigalow_core::intel::Observable {
+                    kind: brigalow_core::intel::Kind::Domain,
+                    value: "ignored.example".into(),
+                    line: Some(1),
+                },
+                brigalow_core::intel::Observable {
+                    kind: brigalow_core::intel::Kind::Domain,
+                    value: "c2.evil-sub.example".into(),
+                    line: Some(2),
+                },
+            ],
+        )
+        .await
+        .unwrap();
+    search_tenant
+        .save_indicators(
+            "Feed",
+            &["ind-1".into(), "ind-2".into()],
+            &[
+                brigalow_store::intel::Indicator {
+                    id: "ind-1".into(),
+                    kind: brigalow_core::intel::Kind::Domain,
+                    value: "ignored.example".into(),
+                    name: "Noisy".into(),
+                    valid_from: None,
+                    valid_until: None,
+                },
+                brigalow_store::intel::Indicator {
+                    id: "ind-2".into(),
+                    kind: brigalow_core::intel::Kind::Domain,
+                    value: "evil-sub.example".into(),
+                    name: "Real".into(),
+                    valid_from: None,
+                    valid_until: None,
+                },
+            ],
+        )
+        .await
+        .unwrap();
+    let late = search_tenant
+        .find_late_matches(&["Feed".into()], |m| {
+            m.feed == "Feed" && m.found == "ignored.example"
+        })
+        .await
+        .unwrap();
+    assert_eq!(late.len(), 1);
+    assert_eq!(late[0].intake, script_id);
+    assert_eq!(late[0].found.found, "c2.evil-sub.example");
+
     store.close().await;
     app.close().await;
     admin.close().await;

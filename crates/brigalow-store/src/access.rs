@@ -125,6 +125,28 @@ impl Tenant {
         if access.roles.iter().any(|r| !r.can_be_given()) {
             return Err(Error::Invalid);
         }
+        let roles: Vec<Role> = Role::EVERY
+            .into_iter()
+            .filter(|r| access.roles.contains(r))
+            .collect();
+        let file_types = match &access.file_types {
+            Some(types) => {
+                if types
+                    .iter()
+                    .any(|t| !brigalow_core::intake::FILE_TYPES.contains(&t.as_str()))
+                {
+                    return Err(Error::Invalid);
+                }
+                Some(
+                    brigalow_core::intake::FILE_TYPES
+                        .into_iter()
+                        .filter(|t| types.iter().any(|chosen| chosen == t))
+                        .map(String::from)
+                        .collect::<Vec<_>>(),
+                )
+            }
+            None => None,
+        };
         let mut tx = self.begin().await?;
         self.lock_audit(&mut tx).await?;
         let was: Option<(Vec<String>, Option<Vec<String>>, bool)> = sqlx::query_as(
@@ -145,6 +167,7 @@ impl Tenant {
         if !known {
             return Err(Error::NotFound);
         }
+        let role_names = names(&roles);
         sqlx::query(
             "INSERT INTO brigalow.access (org_id,actor,roles,file_types,blocked,changed_by) VALUES ($1,$2,$3,$4,$5,$6)
              ON CONFLICT (org_id,actor) DO UPDATE SET roles=excluded.roles, file_types=excluded.file_types,
@@ -152,8 +175,8 @@ impl Tenant {
         )
         .bind(self.org_id)
         .bind(actor)
-        .bind(names(&access.roles))
-        .bind(&access.file_types)
+        .bind(&role_names)
+        .bind(&file_types)
         .bind(access.blocked)
         .bind(by)
         .execute(&mut *tx)
@@ -165,7 +188,7 @@ impl Tenant {
             "access.changed",
             actor,
             serde_json::json!({
-                "roles":names(&access.roles),"file_types":access.file_types,"blocked":access.blocked,
+                "roles":role_names,"file_types":file_types,"blocked":access.blocked,
                 "was":{"roles":old_roles,"file_types":old_types,"blocked":was_blocked},
                 "sessions_ended":ended
             }),

@@ -30,7 +30,7 @@ pub(crate) async fn old_files_are_deleted_and_nothing_else(
     assert_eq!(change(f, author, &path, &month).await, 403);
     let forged = (admin.0.clone(), "wrong".to_string());
     assert_eq!(change(f, &forged, &path, &month).await, 403);
-    for wrong in ["6", "soon", "-1", "36501"] {
+    for wrong in ["6", "soon", "-1", "+30", "36501"] {
         let fields = [("signed", wrong), ("other", "")];
         assert_eq!(change(f, admin, &path, &fields).await, 422, "{wrong}");
     }
@@ -140,7 +140,17 @@ pub(crate) async fn old_files_are_deleted_and_nothing_else(
         .await
         .unwrap();
     assert_eq!(tenant.stored().await.unwrap().due, 2);
-    assert_eq!(tenant.delete_expired_files().await.unwrap(), 2);
+    // Concurrent delete_expired_files calls across replicas must never error or duplicate audit entries.
+    let mut deleters = Vec::new();
+    for _ in 0..4 {
+        let t = tenant.clone();
+        deleters.push(tokio::spawn(async move { t.delete_expired_files().await }));
+    }
+    let mut total_deleted = 0usize;
+    for task in deleters {
+        total_deleted += task.await.unwrap().unwrap();
+    }
+    assert_eq!(total_deleted, 2);
     assert_eq!(tenant.delete_expired_files().await.unwrap(), 0);
     assert_eq!(tenant.stored().await.unwrap().deleted, 2);
     let gone: Vec<Uuid> = sqlx::query_scalar(

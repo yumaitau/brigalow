@@ -59,7 +59,7 @@ impl Tenant {
              ORDER BY created_at, id LIMIT 50",
         )
         .bind(self.org_id)
-        .bind(settle as f64)
+        .bind(settle.clamp(0, 86_400) as f64)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -77,6 +77,9 @@ impl Tenant {
     }
     /// `outcome` is "sent", or why it wasn't needed any more.
     pub async fn mail_done(&self, ids: &[Uuid], outcome: &str) -> Result<(), Error> {
+        if ids.is_empty() {
+            return Ok(());
+        }
         let mut tx = self.begin().await?;
         sqlx::query("UPDATE brigalow.outbox SET done_at=clock_timestamp(), outcome=$3, tries=tries+1 WHERE org_id=$1 AND id=ANY($2) AND done_at IS NULL")
             .bind(self.org_id)
@@ -88,11 +91,14 @@ impl Tenant {
         Ok(())
     }
     pub async fn mail_later(&self, ids: &[Uuid], seconds: i64) -> Result<(), Error> {
+        if ids.is_empty() {
+            return Ok(());
+        }
         let mut tx = self.begin().await?;
         sqlx::query("UPDATE brigalow.outbox SET next_try=clock_timestamp()+make_interval(secs=>$3), tries=tries+1 WHERE org_id=$1 AND id=ANY($2) AND done_at IS NULL")
             .bind(self.org_id)
             .bind(ids)
-            .bind(seconds as f64)
+            .bind(seconds.clamp(0, 86_400 * 30) as f64)
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
