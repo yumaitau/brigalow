@@ -248,7 +248,7 @@ We used the same version of Windows 11, with only signed scripts allowed to run.
 
 # What we tested in Azure
 
-These were done on 23 December 2026, in Azure Australia East.
+These were done on 23 and 24 December 2026, in Azure Australia East.
 
 | What we did | What happened |
 |---|---|
@@ -260,6 +260,7 @@ These were done on 23 December 2026, in Azure Australia East.
 | Had a script in the sandbox try to reach other systems | The first try could look up a name through Azure's own DNS. We blocked that, and nothing got through after |
 | Signed a script with Azure Artifact Signing | It worked. Its certificate changes about once a day, so it doesn't suit computers that rely on `AllSigned` |
 | Sent email from a shared mailbox in another tenant | It arrived, with no password stored anywhere |
+| Sent two scripts from a real GitHub Actions pipeline, running on Linux | Both were signed about 75 seconds later. The one with Linux line endings got a warning. The one with the settings in the *User Guide* didn't |
 
 # What the automated tests cover
 
@@ -303,6 +304,8 @@ While updating these documents, we also found that a file waiting more than 30 m
 | App Control sent out by Group Policy or Intune | Test it on a few computers in audit mode first |
 | App Control with your own rules | Ours was Microsoft's example. A real policy needs its own design |
 | Programs and installers from other makers, on Windows | We wrote ours for the test. `osslsigncode` also checked signatures we put on the real 7-Zip ones |
+| Build systems other than GitHub Actions | The commands are the same. Try them in yours |
+| Sending files from a pipeline with a short-lived identity instead of an API token | Use a token, or test it with your build system first |
 | Browsers other than Edge | Try yours. The warnings will differ |
 | Heavy use | One person made ten uploads. Try your own busiest day |
 
@@ -320,4 +323,5 @@ Everything here is in the repository, in `docs/proof`. Each folder has a `README
 | `app-control` | How we built the App Control policy |
 | `azure-australia-east` | Signed files you can check on your own computer |
 | `azure-artifact-signing` | The same, signed by Microsoft's service |
+| `pipeline` | A real build pipeline, with the signed copies it downloaded |
 | `operations` | The audit log, Sentinel, backups, passwords and email |
