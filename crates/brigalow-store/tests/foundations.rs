@@ -26,8 +26,11 @@ fn options(user: &str, variable: &str) -> PgConnectOptions {
         .disable_statement_logging()
 }
 
+static DB_SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[tokio::test]
 async fn at_ten_01_store_isolation_and_atomic_audit() {
+    let _guard = DB_SERIAL.lock().await;
     let admin_options = options("postgres", "BRIGALOW_TEST_ADMIN_PASSWORD_FILE");
     let admin = PgPool::connect_with(admin_options.clone()).await.unwrap();
     MIGRATOR.run(&admin).await.unwrap();
@@ -544,5 +547,366 @@ async fn at_ten_01_store_isolation_and_atomic_audit() {
 
     store.close().await;
     app.close().await;
+    admin.close().await;
+}
+
+#[tokio::test]
+async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
+    let _guard = DB_SERIAL.lock().await;
+    use brigalow_core::{
+        approvals::{Decision, Rule},
+        keys::{Algorithm, DigestAlgorithm, Key, KeyRecord, KeyState},
+        policy::{Format, Policy, RequestState, Submission, Timestamp},
+        rbac::{Principal, Role},
+        windows::ReleaseWindow,
+        Purpose, TrustTier,
+    };
+
+    let admin_options = options("postgres", "BRIGALOW_TEST_ADMIN_PASSWORD_FILE");
+    let admin = PgPool::connect_with(admin_options).await.unwrap();
+    MIGRATOR.run(&admin).await.unwrap();
+    let password =
+        std::fs::read_to_string(std::env::var("BRIGALOW_TEST_APP_PASSWORD_FILE").unwrap()).unwrap();
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='brigalow_runtime')",
+    )
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    if !exists {
+        let sql: String = sqlx::query_scalar("SELECT format('CREATE ROLE brigalow_runtime LOGIN IN ROLE brigalow_app PASSWORD %L', $1::text)")
+            .bind(&password)
+            .fetch_one(&admin)
+            .await
+            .unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(&admin)
+            .await
+            .unwrap();
+    }
+    let store = Store::connect(options(
+        "brigalow_runtime",
+        "BRIGALOW_TEST_APP_PASSWORD_FILE",
+    ))
+    .await
+    .unwrap();
+
+    let org = Uuid::new_v4();
+    sqlx::query("INSERT INTO brigalow.organisations VALUES ($1,'concurrency')")
+        .bind(org)
+        .execute(&admin)
+        .await
+        .unwrap();
+    let tenant = store.tenant(org);
+    let project = tenant.create_project("admin", "conc-proj").await.unwrap();
+
+    let now: i64 =
+        sqlx::query_scalar("SELECT floor(extract(epoch FROM clock_timestamp()))::bigint")
+            .fetch_one(&admin)
+            .await
+            .unwrap();
+
+    let make_key = |offline: bool| KeyRecord {
+        key: Key {
+            id: Uuid::new_v4(),
+            algorithm: Algorithm::P256,
+            purpose: Purpose::Test,
+        },
+        project,
+        backend: "test-backend".into(),
+        state: KeyState::Active,
+        offline,
+        trust: TrustTier::Lab,
+        public_key: vec![0x04; 65],
+        anchor: None,
+        chain: vec![],
+        profile_ekus: vec![],
+        revision: 0,
+    };
+
+    let online_key = make_key(false);
+    let offline_key = make_key(true);
+    let rev_key = make_key(false);
+    for k in [&online_key, &offline_key, &rev_key] {
+        tenant.insert_key("custodian", k, false).await.unwrap();
+    }
+
+    let online_policy = Policy {
+        id: Uuid::new_v4(),
+        name: "online-fast".into(),
+        project,
+        key: online_key.key.id,
+        purpose: Purpose::Test,
+        claims: Default::default(),
+        algorithms: vec![Algorithm::P256],
+        timestamp: Timestamp::Disabled,
+        approval: None,
+        gates: vec![],
+        attestation: false,
+        attestation_key: None,
+    };
+    let windowed_policy = Policy {
+        id: Uuid::new_v4(),
+        name: "offline-windowed".into(),
+        key: offline_key.key.id,
+        ..online_policy.clone()
+    };
+    let quorum2_policy = Policy {
+        id: Uuid::new_v4(),
+        name: "quorum-2".into(),
+        approval: Some(Rule {
+            approvers: vec!["rev1".into(), "rev2".into()],
+            required: 2,
+            ttl_seconds: 3600,
+        }),
+        ..online_policy.clone()
+    };
+    let quorum1_policy = Policy {
+        id: Uuid::new_v4(),
+        name: "quorum-1".into(),
+        approval: Some(Rule {
+            approvers: vec!["rev1".into(), "rev2".into()],
+            required: 1,
+            ttl_seconds: 3600,
+        }),
+        ..online_policy.clone()
+    };
+    for pol in [
+        &online_policy,
+        &windowed_policy,
+        &quorum2_policy,
+        &quorum1_policy,
+    ] {
+        tenant.create_policy("admin", pol, true).await.unwrap();
+    }
+
+    let principal = |actor: &str, roles: Vec<Role>| Principal {
+        org_id: org,
+        actor: actor.into(),
+        credential_owner: None,
+        roles,
+        scope: None,
+        human: true,
+        claims: Default::default(),
+    };
+    let submitter = principal("sub", vec![Role::Submitter]);
+    let submission = |policy: Uuid, request_id: Uuid| Submission {
+        request_id,
+        policy,
+        digest_alg: DigestAlgorithm::Sha256,
+        digest: [0xab; 32],
+        artifact_name: "app.ps1".into(),
+        format: Format::Raw,
+        metadata: Default::default(),
+    };
+
+    // 1. Concurrent prepare_sign with the SAME request_id: exactly 1 succeeds, 5 get Conflict.
+    let dup_id = Uuid::new_v4();
+    let mut tasks = Vec::new();
+    for _ in 0..6 {
+        let t = store.tenant(org);
+        let p = submitter.clone();
+        let sub = submission(online_policy.id, dup_id);
+        tasks.push(tokio::spawn(async move {
+            t.prepare_sign(&p, project, sub, true).await
+        }));
+    }
+    let mut ok = 0;
+    let mut conflicts = 0;
+    for task in tasks {
+        match task.await.unwrap() {
+            Ok(req) => {
+                assert_eq!(req.state, RequestState::Signing);
+                ok += 1;
+            }
+            Err(brigalow_store::Error::Conflict) => conflicts += 1,
+            Err(other) => panic!("unexpected error: {other:?}"),
+        }
+    }
+    assert_eq!((ok, conflicts), (1, 5));
+
+    // 2. Concurrent claim_signing_job on dup_id: exactly 1 worker wins, 5 get None.
+    let mut claim_tasks = Vec::new();
+    for _ in 0..6 {
+        let t = store.tenant(org);
+        claim_tasks.push(tokio::spawn(async move {
+            t.claim_signing_job(dup_id).await.unwrap()
+        }));
+    }
+    let mut claimed = 0;
+    for task in claim_tasks {
+        if task.await.unwrap().is_some() {
+            claimed += 1;
+        }
+    }
+    assert_eq!(claimed, 1);
+
+    // 3. Concurrent prepare_sign against an offline key with cap=3: exactly 3 reach Signing, 5 rejected.
+    let window = ReleaseWindow {
+        id: Uuid::new_v4(),
+        key: offline_key.key.id,
+        project,
+        name: "release-cap-3".into(),
+        starts_at: now - 60,
+        ends_at: now + 3600,
+        cap: Some(3),
+        used: 0,
+        closed: false,
+    };
+    tenant.create_window("custodian", &window).await.unwrap();
+    let mut win_tasks = Vec::new();
+    for _ in 0..8 {
+        let t = store.tenant(org);
+        let p = submitter.clone();
+        let sub = submission(windowed_policy.id, Uuid::new_v4());
+        win_tasks.push(tokio::spawn(async move {
+            t.prepare_sign(&p, project, sub, true).await.unwrap()
+        }));
+    }
+    let (mut win_signed, mut win_exhausted) = (0, 0);
+    for task in win_tasks {
+        let req = task.await.unwrap();
+        match req.state {
+            RequestState::Signing => win_signed += 1,
+            RequestState::Rejected => {
+                assert_eq!(
+                    req.failure.as_deref(),
+                    Some("release_window_required_or_exhausted")
+                );
+                win_exhausted += 1;
+            }
+            other => panic!("unexpected state: {other:?}"),
+        }
+    }
+    assert_eq!((win_signed, win_exhausted), (3, 5));
+    assert_eq!(tenant.window(window.id).await.unwrap().unwrap().used, 3);
+
+    // 4a. Concurrent duplicate decide by same reviewer: 1 Ok, 1 Conflict.
+    let req_dup = Uuid::new_v4();
+    tenant
+        .prepare_sign(
+            &submitter,
+            project,
+            submission(quorum2_policy.id, req_dup),
+            true,
+        )
+        .await
+        .unwrap();
+    let rev1 = principal("rev1", vec![Role::Approver]);
+    let rev2 = principal("rev2", vec![Role::Approver]);
+    let (r1, r2) = tokio::join!(
+        tenant.decide(&rev1, req_dup, Decision::Approve, None, true),
+        tenant.decide(&rev1, req_dup, Decision::Approve, None, true),
+    );
+    assert_eq!(
+        usize::from(r1.is_ok()) + usize::from(r2.is_ok()),
+        1,
+        "duplicate concurrent approval must succeed once"
+    );
+    assert_eq!(
+        usize::from(matches!(r1, Err(brigalow_store::Error::Conflict)))
+            + usize::from(matches!(r2, Err(brigalow_store::Error::Conflict))),
+        1
+    );
+
+    // 4b. Concurrent distinct reviewers on 2-of-2 quorum: both succeed, final state Signing.
+    let req_q2 = Uuid::new_v4();
+    tenant
+        .prepare_sign(
+            &submitter,
+            project,
+            submission(quorum2_policy.id, req_q2),
+            true,
+        )
+        .await
+        .unwrap();
+    let (a1, a2) = tokio::join!(
+        tenant.decide(&rev1, req_q2, Decision::Approve, None, true),
+        tenant.decide(&rev2, req_q2, Decision::Approve, None, true),
+    );
+    let states = [a1.unwrap().state, a2.unwrap().state];
+    assert!(states.contains(&RequestState::AwaitingApproval));
+    assert!(states.contains(&RequestState::Signing));
+    assert_eq!(
+        tenant.sign_request(req_q2).await.unwrap().unwrap().state,
+        RequestState::Signing
+    );
+
+    // 4c. Racing Approve vs Deny on 1-of-2: exactly 1 succeeds, 1 gets Conflict.
+    let req_race = Uuid::new_v4();
+    tenant
+        .prepare_sign(
+            &submitter,
+            project,
+            submission(quorum1_policy.id, req_race),
+            true,
+        )
+        .await
+        .unwrap();
+    let (ap, dn) = tokio::join!(
+        tenant.decide(&rev1, req_race, Decision::Approve, None, true),
+        tenant.decide(&rev2, req_race, Decision::Deny, Some("Too risky"), true),
+    );
+    match (ap, dn) {
+        (Ok(approved), Err(brigalow_store::Error::Conflict)) => {
+            assert_eq!(approved.state, RequestState::Signing);
+        }
+        (Err(brigalow_store::Error::Conflict), Ok(denied)) => {
+            assert_eq!(denied.state, RequestState::Rejected);
+            assert_eq!(denied.failure.as_deref(), Some("approval_denied"));
+        }
+        other => panic!("unexpected race outcome: {other:?}"),
+    }
+
+    // 5. Concurrent optimistic update_key at same revision: 1 succeeds, 3 get Conflict.
+    let mut key_tasks = Vec::new();
+    for _ in 0..4 {
+        let t = store.tenant(org);
+        let mut k = rev_key.clone();
+        k.state = KeyState::Disabled;
+        key_tasks.push(tokio::spawn(async move {
+            t.update_key("custodian", "key.disabled", &k).await
+        }));
+    }
+    let (mut key_ok, mut key_conflict) = (0, 0);
+    for task in key_tasks {
+        match task.await.unwrap() {
+            Ok(()) => key_ok += 1,
+            Err(brigalow_store::Error::Conflict) => key_conflict += 1,
+            Err(other) => panic!("unexpected key update error: {other:?}"),
+        }
+    }
+    assert_eq!((key_ok, key_conflict), (1, 3));
+
+    // 6. Concurrent take_rate_slot (limit=4, 10 callers): exactly 4 allowed, 6 denied, 1 audit entry.
+    let mut rl_tasks = Vec::new();
+    for _ in 0..10 {
+        let t = store.tenant(org);
+        rl_tasks.push(tokio::spawn(async move {
+            t.take_rate_slot("cred-conc", "sub", 4, 60).await.unwrap()
+        }));
+    }
+    let mut allowed = 0;
+    for task in rl_tasks {
+        if task.await.unwrap() {
+            allowed += 1;
+        }
+    }
+    assert_eq!(allowed, 4);
+
+    // 7. Entire org's audit chain remains strictly linear and hash-verified after all races.
+    let entries = tenant.audit_page(0, 1000).await.unwrap();
+    let mut verifier = Verifier::default();
+    for entry in &entries {
+        verifier.push(entry).unwrap();
+    }
+    assert_eq!(verifier.finish().unwrap(), entries.len() as u64);
+    let rate_limit_audits = entries
+        .iter()
+        .filter(|e| e.action == "credential.rate_limited")
+        .count();
+    assert_eq!(rate_limit_audits, 1);
+
+    store.close().await;
     admin.close().await;
 }

@@ -922,4 +922,69 @@ mod tests {
         m.kind = Kind::Sha256;
         assert_eq!(m.finding(OnMatch::Review).severity, Severity::High);
     }
+    #[test]
+    fn normalisation_idempotency_cidr_and_random_inputs_invariants() {
+        let samples = [
+            (Kind::Domain, "SUB.Evil.Example."),
+            (Kind::Url, "HTTPS://Evil.Example.:443/Path?q=1"),
+            (Kind::Url, "http://[2001:db8::0001]:80/a"),
+            (Kind::Ip, "203.0.113.42/32"),
+            (Kind::Ip, "2001:0db8:0000::0001/128"),
+            (Kind::Range, "198.51.100.77/24"),
+            (Kind::Range, "2001:db8:abcd::5/48"),
+            (Kind::Sha256, &"A".repeat(64)),
+            (Kind::Sha1, &"B".repeat(40)),
+            (Kind::Md5, &"C".repeat(32)),
+        ];
+        for (kind, raw) in samples {
+            let once = normalise(kind, raw).unwrap_or_else(|| panic!("expected valid {raw}"));
+            let twice = normalise(kind, &once).unwrap();
+            assert_eq!(once, twice, "normalise not idempotent for {raw}");
+        }
+        // CIDR boundaries: network + broadcast inside, neighbours outside.
+        assert!(within("198.51.100.0/24", "198.51.100.0"));
+        assert!(within("198.51.100.0/24", "198.51.100.255"));
+        assert!(!within("198.51.100.0/24", "198.51.99.255"));
+        assert!(!within("198.51.100.0/24", "198.51.101.0"));
+        assert!(within("2001:db8::/32", "2001:db8::"));
+        assert!(within(
+            "2001:db8::/32",
+            "2001:db8:ffff:ffff:ffff:ffff:ffff:ffff"
+        ));
+        assert!(!within("2001:db8::/32", "2001:db9::"));
+
+        // Pseudo-random inputs with URL/base64/STIX tokens never panic and stay bounded.
+        let mut seed = 0xfeed_face_cafe_beefu64;
+        let mut next = || {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 32) as usize
+        };
+        let pieces = [
+            "http://",
+            "https://",
+            "hxxps://",
+            "evil.example",
+            "[.]",
+            "203.0.113.1",
+            "[2001:db8::1]",
+            "'",
+            "\"",
+            "+",
+            " ",
+            "\n",
+            "[]",
+            "AND",
+            "OR",
+            "=",
+            "é",
+            "\0",
+        ];
+        for _ in 0..200 {
+            let len = (next() % 24) + 1;
+            let text: String = (0..len).map(|_| pieces[next() % pieces.len()]).collect();
+            let (obs, _) = observables(&text);
+            assert!(obs.len() <= MAX_OBSERVABLES);
+            let _ = pattern(&text);
+        }
+    }
 }

@@ -313,4 +313,30 @@ mod tests {
         assert_eq!(digest(utf8).unwrap(), digest(&utf16).unwrap());
         assert_ne!(digest(utf8).unwrap(), digest(b"a\n").unwrap());
     }
+    #[test]
+    fn utf8_bom_and_utf16le_digest_and_tamper_invariants() {
+        let mut seed = 0x1234_5678_9abc_def0u64;
+        let mut next = || {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 32) as usize
+        };
+        let alphabet = [
+            'a', 'Z', '0', ' ', '\r', '\n', '\t', '$', '"', '\'', 'é', '—', '中', '😀',
+        ];
+        for _ in 0..50 {
+            let len = (next() % 80) + 1;
+            let body: String = (0..len)
+                .map(|_| alphabet[next() % alphabet.len()])
+                .collect();
+            let with_bom = format!("\u{feff}{body}");
+            let utf8 = with_bom.as_bytes();
+            let utf16: Vec<u8> = with_bom.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            let d8 = digest(utf8).unwrap();
+            let d16 = digest(&utf16).unwrap();
+            assert_eq!(d8, d16);
+            // Appending a single character always changes the Authenticode digest.
+            let tampered = format!("{with_bom} ");
+            assert_ne!(d8, digest(tampered.as_bytes()).unwrap());
+        }
+    }
 }

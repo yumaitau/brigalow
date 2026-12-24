@@ -374,4 +374,66 @@ mod tests {
         }
         assert_eq!(approval.remaining().collect::<Vec<_>>(), ["c"]);
     }
+    #[test]
+    fn quorum_order_independence_deny_dominance_and_why_not_agreement() {
+        let approvers: Vec<String> = ["r1", "r2", "r3", "r4"].map(String::from).into();
+        for required in 1..=3 {
+            let rule = Rule {
+                approvers: approvers.clone(),
+                required,
+                ttl_seconds: 120,
+            };
+            let forward = ["r1", "r2", "r3"];
+            let reverse = ["r3", "r2", "r1"];
+            let run = |order: &[&str]| {
+                let mut a = Approval::new(rule.clone(), "sub".into(), 1000).unwrap();
+                let mut last = Status::Pending;
+                for (i, actor) in order.iter().enumerate() {
+                    let who = p(actor, vec![Role::Approver]);
+                    let now = 1001 + i as i64;
+                    let may = a.may_decide(&who, now);
+                    assert_eq!(may, last == Status::Pending && a.why_not(&who).is_none());
+                    match a.decide(&who, Decision::Approve, now) {
+                        Ok(s) => {
+                            assert!(may);
+                            last = s;
+                        }
+                        Err(Error::Closed) => assert!(!may),
+                        Err(e) => panic!("unexpected error: {e:?}"),
+                    }
+                }
+                last
+            };
+            assert_eq!(run(&forward), Status::Approved);
+            assert_eq!(run(&reverse), Status::Approved);
+
+            // Exact expiry boundary: now == expires_at is always Expired and closed.
+            let mut exp = Approval::new(rule.clone(), "sub".into(), 1000).unwrap();
+            assert_eq!(exp.status(1119), Status::Pending);
+            assert_eq!(exp.status(1120), Status::Expired);
+            assert!(!exp.may_decide(&p("r1", vec![Role::Approver]), 1120));
+            assert_eq!(
+                exp.decide(&p("r1", vec![Role::Approver]), Decision::Approve, 1120),
+                Err(Error::Closed)
+            );
+
+            // A single valid denial immediately closes the approval as Denied.
+            let mut denied = Approval::new(rule, "sub".into(), 1000).unwrap();
+            if required > 1 {
+                assert_eq!(
+                    denied.decide(&p("r1", vec![Role::Approver]), Decision::Approve, 1001),
+                    Ok(Status::Pending)
+                );
+            }
+            assert_eq!(
+                denied.decide(&p("r2", vec![Role::Approver]), Decision::Deny, 1002),
+                Ok(Status::Denied)
+            );
+            assert_eq!(denied.status(1003), Status::Denied);
+            assert_eq!(
+                denied.decide(&p("r3", vec![Role::Approver]), Decision::Approve, 1003),
+                Err(Error::Closed)
+            );
+        }
+    }
 }
