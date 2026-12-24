@@ -2,13 +2,13 @@
 name: Sign scripts
 on:
   push:
-    branches: [pipeline-live-test, pipeline-live-test-other]
+    branches: [pipeline-live-test]
 permissions:
   contents: read
   id-token: write
 jobs:
   sign:
-    runs-on: [brg-live-11b97dcd]
+    runs-on: [brg-live-b6690e6b]
     timeout-minutes: 15
     env:
       B: ${{ secrets.LIVE_TEST_URL }}

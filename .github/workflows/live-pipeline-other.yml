@@ -1,0 +1,33 @@
+# Temporary. Sends fingerprints to a test site from a branch it doesn't trust, to check what it records.
+name: Refused fingerprints
+on:
+  push:
+    branches: [pipeline-live-test-other]
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  refused:
+    runs-on: [brg-live-b6690e6b]
+    timeout-minutes: 5
+    env:
+      B: ${{ secrets.LIVE_TEST_URL }}
+      ORG: ${{ secrets.LIVE_TEST_ORG }}
+      PROJECT: ${{ secrets.LIVE_TEST_PROJECT }}
+      POLICY: ${{ secrets.LIVE_TEST_POLICY }}
+    steps:
+      - name: Send five fingerprints and one script
+        shell: bash
+        run: |
+          identity() {
+            curl --fail --silent --show-error -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=brigalow:$ORG" | jq -er .value
+          }
+          for try in 1 2 3 4 5; do
+            jq -n --arg id "$(cat /proc/sys/kernel/random/uuid)" --arg policy "$POLICY" \
+              '{request_id:$id,policy:$policy,digest_alg:"sha256",digest:[range(32)],artifact_name:"build.bin",format:"raw"}' |
+              curl --silent -o /dev/null -w "fingerprint $try: %{http_code}\n" -H "Authorization: Bearer $(identity)" \
+              -H 'Content-Type: application/json' --data-binary @- "$B/v1/orgs/$ORG/projects/$PROJECT/sign-requests"
+          done
+          echo "Write-Output 1" | curl --silent -o /dev/null -w "script: %{http_code}\n" -H "Authorization: Bearer $(identity)" \
+            --data-binary @- "$B/v1/orgs/$ORG/projects/$PROJECT/scripts?name=Refused.ps1"
