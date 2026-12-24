@@ -178,6 +178,7 @@ These need real Windows, Office or Azure, so no automated test covers them. Repe
 | Signed macros in Excel, Word and PowerPoint 2024, for all eight file types | 24 December 2026 | [Office macros](proof/office-macros/README.md) |
 | Macros in Microsoft 365 Apps on Windows 11: Excel files, and Excel and PowerPoint add-ins. The rest needs a licence | 24 December 2026 | [Microsoft 365 Apps](proof/microsoft-365-apps/README.md) |
 | Windows 11, with Windows PowerShell and PowerShell 7 | 24 December 2026 | [Windows 11](proof/windows-11/README.md) |
+| Settings sent to Windows 11 by Group Policy | 24 December 2026 | [Group Policy](proof/group-policy/README.md) |
 | Downloading signed files in Edge, saving them in editors, putting them in Git and changing them | 24 December 2026 | [Downloads and changes](proof/downloads-and-changes/README.md) |
 | GitHub Actions pipelines sending scripts to the Azure test site and downloading the signed copies, with a token and with a short-lived identity, and the line endings warning | 24 December 2026 | [Real pipelines](proof/pipeline/README.md) |
 | App Control with signed and unsigned scripts and programs | 24 December 2026 | [App Control](proof/app-control/README.md), then the Windows test above |

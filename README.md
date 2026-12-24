@@ -217,7 +217,11 @@ Get-AuthenticodeSignature .\Get-LargeFiles.ps1   # Status should be Valid
 .\Get-LargeFiles.ps1
 ```
 
-**5. Roll it out with Group Policy.** The certificates go under **Public Key Policies**. The setting is **Turn on Script Execution**, set to **Allow only signed scripts**. If anyone has PowerShell 7, [set that too](docs/proof/windows-11/README.md), because it ignores this one.
+![A signed script on Windows 11. Windows says its signature is valid, and it runs](docs/proof/group-policy/check-and-run.png)
+
+![Windows refuses a script that changed after it was signed, and one that was never signed](docs/proof/group-policy/check-broken.png)
+
+**5. Roll it out with Group Policy.** The certificates go under **Public Key Policies**. The setting is **Turn on Script Execution**, set to **Allow only signed scripts**. If anyone has PowerShell 7, [set that too](docs/proof/windows-11/README.md), because it ignores this one. [Pictures of each setting](docs/proof/group-policy/README.md)
 
 **6. Add App Control for Business.** You need it for two reasons:
 

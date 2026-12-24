@@ -1,0 +1,32 @@
+{
+  "tested": "2026-12-24 (Australian time)",
+  "computers": {
+    "KIM-PC": "Windows 11 Enterprise 25H2, 10.0.26200.10251, joined to the domain, used by an ordinary user",
+    "DC01": "Windows Server 2025 Datacenter, 10.0.26100, domain controller"
+  },
+  "script": {
+    "name": "Get-Total.ps1",
+    "signed by": "the Azure test site, HSM key",
+    "certificate thumbprint": "E2736DDE45C987965414E1AE5BCEB2DBE2D50E0E"
+  },
+  "certificate and AllSigned by Group Policy": {
+    "execution policy": { "MachinePolicy": "AllSigned" },
+    "signed": { "status": "Valid", "ran": true, "asked first": false },
+    "altered by one space": { "status": "HashMismatch", "ran": false },
+    "unsigned": { "status": "NotSigned", "ran": false }
+  },
+  "AllSigned, certificate not in Trusted Publishers": {
+    "signed": { "asked first": true, "question": "Do you want to run software from this untrusted publisher?" }
+  },
+  "certificate in Untrusted Certificates": {
+    "signed": { "status": "NotTrusted", "ran": false }
+  },
+  "App Control in audit mode, on DC01": {
+    "unsigned program": { "ran": true, "event": 3076 },
+    "unsigned script": { "ran": true, "event": 8028 }
+  },
+  "InstallPSCorePolicyDefinitions.ps1 from PowerShell 7.6.11": {
+    "in Windows PowerShell 5.1": "fails: Unable to find type [System.Management.Automation.Platform]",
+    "in PowerShell 7.6.11": "works"
+  }
+}
