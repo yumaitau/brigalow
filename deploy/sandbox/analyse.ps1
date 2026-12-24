@@ -9,13 +9,29 @@ $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$to
 class Collector : System.Management.Automation.Language.AstVisitor {
     $Commands = [System.Collections.Generic.List[object]]::new()
     $Calls = [System.Collections.Generic.List[object]]::new()
+    $Converts = [System.Collections.Generic.List[object]]::new()
+    $StaticWrites = [System.Collections.Generic.List[object]]::new()
+    $SpecialMembers = [System.Collections.Generic.List[object]]::new()
+    $SpecialVars = [System.Collections.Generic.List[object]]::new()
     $Redirections = [System.Collections.Generic.List[object]]::new()
     $Drives = [System.Collections.Generic.List[object]]::new()
     [System.Management.Automation.Language.AstVisitAction] VisitCommand([System.Management.Automation.Language.CommandAst]$a) { $this.Commands.Add($a); return 'Continue' }
     [System.Management.Automation.Language.AstVisitAction] VisitInvokeMemberExpression([System.Management.Automation.Language.InvokeMemberExpressionAst]$a) { $this.Calls.Add($a); return 'Continue' }
+    [System.Management.Automation.Language.AstVisitAction] VisitConvertExpression([System.Management.Automation.Language.ConvertExpressionAst]$a) { $this.Converts.Add($a); return 'Continue' }
+    [System.Management.Automation.Language.AstVisitAction] VisitAssignmentStatement([System.Management.Automation.Language.AssignmentStatementAst]$a) {
+        if ($a.Left -is [System.Management.Automation.Language.MemberExpressionAst] -and $a.Left.Static) { $this.StaticWrites.Add($a.Left) }
+        return 'Continue'
+    }
+    [System.Management.Automation.Language.AstVisitAction] VisitMemberExpression([System.Management.Automation.Language.MemberExpressionAst]$a) {
+        if ($a.Member -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $a.Member.Value -eq 'InvokeProvider') {
+            $this.SpecialMembers.Add($a)
+        }
+        return 'Continue'
+    }
     [System.Management.Automation.Language.AstVisitAction] VisitFileRedirection([System.Management.Automation.Language.FileRedirectionAst]$a) { $this.Redirections.Add($a); return 'Continue' }
     [System.Management.Automation.Language.AstVisitAction] VisitVariableExpression([System.Management.Automation.Language.VariableExpressionAst]$a) {
         if ($a.VariablePath.IsDriveQualified) { $this.Drives.Add($a) }
+        elseif (($a.VariablePath.UserPath -replace '^(?i)(global|local|script|private):', '') -eq 'ExecutionContext') { $this.SpecialVars.Add($a) }
         return 'Continue'
     }
 }
@@ -55,9 +71,9 @@ $unknown = [System.Collections.Generic.List[string]]::new()
 $download = $null; $execute = $null
 $tame = '^((Get|Select|Where|Sort|Group|Measure|Format|Write|ConvertTo|ConvertFrom|Compare|Join|Split|Test|Resolve)-[A-Za-z]+|ForEach-Object|Out-(String|Null|Host|Default)|New-TimeSpan|Start-Sleep|Import-Csv|Set-StrictMode|Set-Variable|New-Variable|Export-ModuleMember)$'
 # Allowlisted verbs, but these reach other computers or read secrets.
-$notTame = '^(Get-Credential|Test-(Connection|NetConnection|WSMan)|Get-(WmiObject|CimInstance|Clipboard|WinEvent|EventLog)|Write-EventLog|ConvertFrom-SecureString)$'
-$safeTypes = '^(System\.)?(math|string|char|int|int32|int64|long|double|decimal|bool|byte|datetime|datetimeoffset|timespan|guid|version|array|uri|regex|Text\.RegularExpressions\.Regex|convert|pscustomobject|psobject|ordered|hashtable|Management\.Automation\.PSObject|Collections\.(ArrayList|Hashtable)|Collections\.Generic\.[A-Za-z]+(`\d)?(\[.*\])?|Text\.StringBuilder|IO\.Path)$'
-$riskyMembers = '^(Delete|Kill|Invoke.*|Start|Create.*|Write.*|Save.*|Copy.*|Move.*|Set.*|Open.*|Load.*|Connect.*|Download.*|Upload.*|Send.*|Run.*|Exec.*|Change.*|Put|Terminate|Shutdown|Reboot|Encrypt|Decrypt|GetMethod.*|GetType|GetField.*|GetProperty.*|NewScriptBlock)$'
+$notTame = '^(Get-Credential|Get-PfxCertificate|Test-(Connection|NetConnection|WSMan)|Get-(WmiObject|CimInstance|Clipboard|WinEvent|EventLog)|Write-EventLog|ConvertFrom-SecureString)$'
+$safeTypes = '^(System\.)?(void|object|switch|math|string|char|int|int32|int64|long|double|decimal|bool|byte|datetime|datetimeoffset|timespan|guid|version|array|uri|regex|Text\.RegularExpressions\.Regex|convert|pscustomobject|psobject|ordered|hashtable|Management\.Automation\.PSObject|Collections\.(ArrayList|Hashtable)|Collections\.Generic\.[A-Za-z]+(`\d)?(\[.*\])?|Text\.StringBuilder|IO\.Path)(\[\])*$'
+$riskyMembers = '^(Delete|Kill|Invoke.*|DynamicInvoke|BeginInvoke|EndInvoke|Start|Create.*|Write.*|Save.*|Copy.*|Move.*|Set.*|Open.*|Load.*|Connect.*|Download.*|Upload.*|Send.*|Run.*|Exec.*|Change.*|Put|Terminate|Shutdown|Reboot|Encrypt|Decrypt|GetMethod.*|GetType|GetField.*|GetProperty.*|NewScriptBlock|ExpandString|AddScript|AddCommand|AppendText|AppendAll.*)$'
 
 foreach ($c in $seen.Commands) {
     $raw = $c.GetCommandName()
@@ -134,8 +150,22 @@ foreach ($c in $seen.Commands) {
         '^Invoke-Expression$' { $execute = $line; Add-Finding 'dynamic-code' 'medium' 'Runs text as code with Invoke-Expression' $line }
         '^(Invoke-WebRequest|Invoke-RestMethod|Start-BitsTransfer)$' { $download = $line; Add-Finding 'network-command' 'medium' "Uses the network with $name" $line }
         '^(powershell|pwsh)(\.exe)?$' {
-            if ($text -match '(?i)\s[-/\u2013\u2014\u2015](e|ec|en|enc|enco[a-z]*)(\s|:)') { Add-Finding 'encoded-command' 'high' 'Starts PowerShell with a hidden, encoded command' $line }
-            else { Add-Finding 'child-powershell' 'medium' 'Starts another copy of PowerShell' $line }
+            $encPattern = '^(?i)[-/\u2013\u2014\u2015](e|ec|en|enc|enco|encod|encode|encoded|encodedc|encodedco|encodedcom|encodedcomm|encodedcomma|encodedcomman|encodedcommand)$'
+            $isEncoded = $false
+            foreach ($el in $c.CommandElements | Select-Object -Skip 1) {
+                $arg = if ($el -is [System.Management.Automation.Language.CommandParameterAst]) {
+                    '-' + $el.ParameterName
+                } elseif ($el -is [System.Management.Automation.Language.StringConstantExpressionAst]) {
+                    $el.Value
+                } else {
+                    $el.Extent.Text
+                }
+                $flag = ($arg -split ':', 2)[0].Trim('"', "'")
+                if ($flag -match $encPattern) { $isEncoded = $true; break }
+            }
+            if ($isEncoded -or $text -match '(?i)(?:^|[\s''"])[-/\u2013\u2014\u2015](e|ec|en|enc|enco|encod|encode|encoded|encodedc|encodedco|encodedcom|encodedcomm|encodedcomma|encodedcomman|encodedcommand)(?:[\s:''"]|$)') {
+                Add-Finding 'encoded-command' 'high' 'Starts PowerShell with a hidden, encoded command' $line
+            } else { Add-Finding 'child-powershell' 'medium' 'Starts another copy of PowerShell' $line }
         }
         '^(Set|Add)-MpPreference$' { Add-Finding 'defender-tamper' 'high' 'Changes Microsoft Defender settings' $line }
         '^(certutil|bitsadmin|mshta|regsvr32|rundll32|wmic|cscript|wscript|installutil|msbuild|cmstp)(\.exe)?$' { Add-Finding 'system-tool-abuse' 'high' "Runs $name, which is often misused to load malware" $line }
@@ -158,6 +188,24 @@ foreach ($m in $seen.Calls) {
     } elseif ($m.Member.Value -match $riskyMembers) {
         Add-Finding 'dotnet-call' 'medium' "Calls the method $($m.Member.Value)" $line
     }
+}
+foreach ($c in $seen.Converts) {
+    $type = $c.Type.TypeName.FullName
+    if ($type -notmatch $safeTypes) {
+        Add-Finding 'dotnet-object' 'medium' "Creates a .NET object: $type" $c.Extent.StartLineNumber
+    }
+}
+foreach ($w in $seen.StaticWrites) {
+    $type = if ($w.Expression -is [System.Management.Automation.Language.TypeExpressionAst]) { $w.Expression.TypeName.FullName } else { '' }
+    if ($type -notmatch $safeTypes) {
+        Add-Finding 'dotnet-call' 'medium' "Changes .NET state: $($w.Extent.Text)" $w.Extent.StartLineNumber
+    }
+}
+foreach ($v in $seen.SpecialVars) {
+    Add-Finding 'dynamic-code' 'medium' 'Uses PowerShell runtime internals through $ExecutionContext' $v.Extent.StartLineNumber
+}
+foreach ($m in $seen.SpecialMembers) {
+    Add-Finding 'dynamic-code' 'medium' 'Uses PowerShell provider internals through InvokeProvider' $m.Extent.StartLineNumber
 }
 foreach ($r in $seen.Redirections) {
     if ($r.Location.Extent.Text -ne '$null') { Add-Finding 'writes-file' 'medium' "Writes output to a file: $($r.Location.Extent.Text)" $r.Extent.StartLineNumber }
@@ -182,8 +230,8 @@ $patterns = @(
     @('amsi-bypass', 'high', '(?i)amsi(Utils|InitFailed|Context|ScanBuffer)', 'Tries to switch off antivirus script scanning'),
     @('native-injection', 'high', '(?i)\b(VirtualAlloc(Ex)?|WriteProcessMemory|CreateRemoteThread|QueueUserAPC|NtMapViewOfSection)\b', 'Uses Windows functions for injecting code into memory'),
     @('credential-theft', 'high', '(?i)(sekurlsa|mimikatz|lsass|comsvcs\.dll.*MiniDump)', 'Refers to password-stealing tools'),
-    @('reflective-load', 'high', '(?i)\[((System\.)?Reflection\.)?Assembly\]\s*::\s*Load\(', 'Loads a program straight from memory'),
-    @('log-tamper', 'high', '(?i)(wevtutil(\.exe)?\s+cl|Clear-EventLog|Remove-EventLog)', 'Clears or removes event logs')
+    @('reflective-load', 'high', '(?i)(\[((System\.)?Reflection\.)?Assembly\]\s*::\s*Load\s*\(|CurrentDomain\s*\.\s*Load\s*\()', 'Loads a program straight from memory'),
+    @('log-tamper', 'high', '(?i)(wevtutil(\.exe)?\s+(cl|clear-log)\b|Clear-EventLog|Remove-EventLog)', 'Clears or removes event logs')
 )
 foreach ($p in $patterns) {
     $m = [regex]::Match($body, $p[2])
@@ -197,7 +245,7 @@ if ($web.Success) {
 }
 $runsCode = $execute
 if (-not $runsCode) {
-    $dyn = [regex]::Match($body, '(?i)(\[(System\.Management\.Automation\.)?scriptblock\]\s*::\s*Create|InvokeScript\s*\()')
+    $dyn = [regex]::Match($body, '(?i)(\[(System\.Management\.Automation\.)?scriptblock\]\s*::\s*Create|InvokeScript\s*\(|InvokeCommand\s*\.\s*ExpandString\s*\()')
     if ($dyn.Success) { $runsCode = $body.Substring(0, $dyn.Index).Split("`n").Count }
 }
 if ($download -and $runsCode) {

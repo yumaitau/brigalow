@@ -43,6 +43,12 @@ impl Link {
     }
     /// The part it points to, written the way `Package::part` expects.
     pub fn part(&self) -> String {
+        self.checked_part().unwrap_or_default()
+    }
+    fn checked_part(&self) -> Result<String> {
+        if self.target.is_empty() || self.target.contains(['\\', '\0']) {
+            return Err(DAMAGED);
+        }
         let base = self.from.rsplit_once('/').map_or("", |(folder, _)| folder);
         let mut path: Vec<&str> = match self.target.strip_prefix('/') {
             Some(_) => vec![],
@@ -52,12 +58,17 @@ impl Link {
             match step {
                 "" | "." => {}
                 ".." => {
-                    path.pop();
+                    if path.pop().is_none() {
+                        return Err(DAMAGED);
+                    }
                 }
                 _ => path.push(step),
             }
         }
-        path.join("/")
+        if path.is_empty() {
+            return Err(DAMAGED);
+        }
+        Ok(path.join("/"))
     }
 }
 #[derive(Debug, Default)]
@@ -90,14 +101,26 @@ impl Types {
         let mut out = Self::default();
         elements(xml, TYPES_NS, "Types", |name, values| {
             let kind = values.get("ContentType").ok_or(DAMAGED)?.clone();
+            if kind.is_empty() {
+                return Err(DAMAGED);
+            }
             let twice = match name {
                 "Default" => {
                     let end = values.get("Extension").ok_or(DAMAGED)?.to_lowercase();
+                    if end.is_empty() || end.contains(['.', '/', '\\']) {
+                        return Err(DAMAGED);
+                    }
                     out.defaults.insert(end, kind).is_some()
                 }
                 "Override" => {
                     let part = values.get("PartName").ok_or(DAMAGED)?;
                     let part = part.strip_prefix('/').ok_or(DAMAGED)?;
+                    if part.is_empty()
+                        || part.contains(['\\', '\0'])
+                        || part.split('/').any(|s| matches!(s, "" | "." | ".."))
+                    {
+                        return Err(DAMAGED);
+                    }
                     let entry = (part.to_owned(), kind);
                     out.parts.insert(part.to_lowercase(), entry).is_some()
                 }
@@ -194,7 +217,9 @@ fn attributes(e: &BytesStart) -> Result<BTreeMap<String, String>> {
             .normalized_value(XmlVersion::Implicit1_0)
             .map_err(|_| DAMAGED)?;
         let name: &str = a.key.as_ref();
-        out.insert(name.to_owned(), value.into_owned());
+        if out.insert(name.to_owned(), value.into_owned()).is_some() {
+            return Err(DAMAGED);
+        }
     }
     Ok(out)
 }
@@ -271,20 +296,28 @@ impl<'a> Package<'a> {
                     return Err(OfficeError::TooBig);
                 }
                 let id = get("Id")?;
-                if id.is_empty() || !ids.insert(id.clone()) {
+                let kind = get("Type")?;
+                let target = get("Target")?;
+                if id.is_empty() || kind.is_empty() || target.is_empty() || !ids.insert(id.clone())
+                {
                     return Err(DAMAGED);
                 }
-                links.push(Link {
+                let external = match values.get("TargetMode").map(String::as_str) {
+                    None | Some("Internal") => false,
+                    Some("External") => true,
+                    _ => return Err(DAMAGED),
+                };
+                let link = Link {
                     from: from.clone(),
                     id,
-                    kind: get("Type")?,
-                    target: get("Target")?,
-                    external: match values.get("TargetMode").map(String::as_str) {
-                        None | Some("Internal") => false,
-                        Some("External") => true,
-                        _ => return Err(DAMAGED),
-                    },
-                });
+                    kind,
+                    target,
+                    external,
+                };
+                if !link.external {
+                    link.checked_part()?;
+                }
+                links.push(link);
                 Ok(())
             })?;
         }

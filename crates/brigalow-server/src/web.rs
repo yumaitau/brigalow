@@ -207,12 +207,19 @@ pub async fn logo(State(state): State<AppState>) -> Result<Response> {
         .ok_or(WebError(StatusCode::NOT_FOUND))?;
     Ok(([(header::CONTENT_TYPE, logo.kind)], logo.bytes.clone()).into_response())
 }
+fn valid_provider(provider: &str) -> bool {
+    !provider.is_empty()
+        && provider.len() <= 64
+        && provider
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
 /// People get a page they can act on. API clients keep the JSON body and the same status.
 fn error_page(status: StatusCode, path: &str) -> Option<Response> {
     if let Some(rest) = path.strip_prefix("/auth/") {
         let mut parts = rest.split('/');
         let (org, provider) = (parts.next()?.parse::<Uuid>().ok()?, parts.next()?);
-        if !status.is_client_error() && !status.is_server_error() {
+        if (!status.is_client_error() && !status.is_server_error()) || !valid_provider(provider) {
             return None;
         }
         let view = ErrorTemplate {
@@ -816,12 +823,7 @@ pub async fn callback(
     Path((org, provider)): Path<(Uuid, String)>,
     Query(query): Query<Callback>,
 ) -> Result<Html<String>> {
-    if query.state.len() > 256
-        || query.code.len() > 4096
-        || !provider
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    {
+    if query.state.len() > 256 || query.code.len() > 4096 || !valid_provider(&provider) {
         return Err(WebError(StatusCode::BAD_REQUEST));
     }
     Ok(Html(

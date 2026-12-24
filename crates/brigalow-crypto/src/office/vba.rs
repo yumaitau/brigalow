@@ -308,7 +308,12 @@ fn reference(
             out.extend_from_slice(r.take(6)?);
             // "*\C" and "*\D" come before the path of a file.
             let path = page.decode(&absolute)?;
-            projects.push(path.get(3..).unwrap_or(&path).to_owned());
+            let stripped = if path.starts_with("*\\") {
+                path.get(3..).unwrap_or(&path)
+            } else {
+                &path
+            };
+            projects.push(stripped.to_owned());
         }
         _ => return Err(DAMAGED),
     }
@@ -659,9 +664,10 @@ impl Project {
                             covers.resize(covers.len() + 1023 - block.len(), 0);
                         }
                     }
+                    let lower = name.to_lowercase();
                     let owner = modules
                         .iter_mut()
-                        .find(|m| m.name.eq_ignore_ascii_case(name))
+                        .find(|m| m.name.to_lowercase() == lower)
                         .ok_or(DAMAGED)?;
                     owner.form = words(&items);
                     forms.push(items);

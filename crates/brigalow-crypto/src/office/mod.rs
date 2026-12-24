@@ -956,6 +956,42 @@ mod tests {
             inspect("empty-id.docm", &empty),
             Err(OfficeError::Damaged)
         ));
+
+        let traversal = package::Package::open(&base)
+            .unwrap()
+            .write(vec![(
+                "xl/_rels/workbook.xml.rels".into(),
+                Some(
+                    br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.microsoft.com/office/2006/relationships/vbaProject" Target="../../xl/vbaProject.bin"/>
+</Relationships>"#
+                        .to_vec(),
+                ),
+            )])
+            .unwrap();
+        assert!(matches!(
+            inspect("traversal.xlsm", &traversal),
+            Err(OfficeError::Damaged)
+        ));
+
+        let bad_types = package::Package::open(&base)
+            .unwrap()
+            .write(vec![(
+                TYPES.into(),
+                Some(
+                    br#"<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="" ContentType="application/xml"/>
+</Types>"#
+                        .to_vec(),
+                ),
+            )])
+            .unwrap();
+        assert!(matches!(
+            inspect("bad-types.xlsm", &bad_types),
+            Err(OfficeError::Damaged)
+        ));
     }
     /// For other people's files, which can't go in this repository: point this at a folder of them. It also
     /// writes our version of each, for `deploy/dev/office_macros/reference.py` to check separately.

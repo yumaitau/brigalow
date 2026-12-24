@@ -179,6 +179,7 @@ pub fn links(listing: &str) -> String {
 fn hidden_command(text: &str) -> bool {
     (names(text, "powershell") || names(text, "pwsh"))
         && text.split_whitespace().any(|w| {
+            let w = w.trim_matches(['"', '\'']);
             let w = w.split_once(':').map_or(w, |(flag, _)| flag);
             let Some(flag) = w.strip_prefix(['-', '/', '\u{2013}', '\u{2014}', '\u{2015}']) else {
                 return false;
@@ -375,6 +376,11 @@ mod tests {
             of("POWERSHELL -w hidden -Enc SQBFAFgA"),
             [("encoded-command".into(), High)]
         );
+        assert_eq!(
+            of("powershell \"-enc\" SQBFAFgA"),
+            [("encoded-command".into(), High)]
+        );
+        assert_eq!(of("pwsh '-e:SQBFAFgA'"), [("encoded-command".into(), High)]);
         assert_eq!(
             of("C:\\Windows\\certutil.exe -decode a b"),
             [("system-tool-abuse".into(), High)]

@@ -19,7 +19,7 @@ import threading
 import time
 
 PORT = 8088
-RUN_SECONDS = int(os.environ.get("SANDBOX_RUN_SECONDS", "45"))
+RUN_SECONDS = max(1, int(os.environ.get("SANDBOX_RUN_SECONDS", "45")))
 IDLE_SECONDS = 900
 SAMPLE_UID = 20001
 TOKEN = os.environ.pop("SANDBOX_TOKEN", "")
@@ -51,7 +51,9 @@ def antivirus(path):
     found = match.group(1)[:200] if match else None
     # Not malware, but not checked in full either. Say it didn't finish.
     skipped = bool(found and found.startswith("Heuristics.Limits.Exceeded"))
-    return {"engine": version[:120] or "ClamAV", "completed": result.returncode in (0, 1) and not skipped,
+    # Exit code 1 means malware was found; if output did not name a signature, fail closed as incomplete.
+    completed = not skipped and (result.returncode == 0 or (result.returncode == 1 and bool(found)))
+    return {"engine": version[:120] or "ClamAV", "completed": completed,
             "infected": None if skipped else found}
 
 
@@ -78,7 +80,7 @@ def events(trace):
         for line in lines:
             if "= -1 ENOENT" in line and "connect(" not in line:
                 continue
-            if match := re.search(r'execve\("([^"]+)", \[(.*?)\]', line):
+            if match := re.search(r'execve(?:at)?\((?:[^"]*, )?"([^"]+)", \[(.*?)\]', line):
                 # setpriv, prlimit and pwsh are our own launch chain; the sample starts after pwsh.
                 if started:
                     add("process", " ".join(re.findall(r'"((?:[^"\\]|\\.)*)"', match.group(2))) or match.group(1))
@@ -121,7 +123,7 @@ def detonate(content, suffix):
             "--inh-caps=-all", "--bounding-set=-all"]
     limits = ["prlimit", "--nproc=256", "--fsize=52428800", "--nofile=2048"]
     command = ["strace", "-f", "-qq", "-s", "300", "-o", trace,
-               "-e", "trace=execve,connect,openat,creat,unlink,unlinkat,rmdir,rename,renameat,renameat2",
+               "-e", "trace=execve,execveat,connect,openat,creat,unlink,unlinkat,rmdir,rename,renameat,renameat2",
                *drop, *limits, "pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", *run]
     process = subprocess.Popen(command, cwd=HOME, env=CLEAN_ENV, stdin=subprocess.DEVNULL,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -138,7 +140,13 @@ def detonate(content, suffix):
         except ProcessLookupError:
             pass
         process.wait(timeout=10)
-    found, started = events(trace)
+    try:
+        found, started = events(trace)
+    finally:
+        try:
+            os.unlink(trace)
+        except OSError:
+            pass
     return {"completed": started and not timed_out and code is not None and code >= 0,
             "timed_out": timed_out, "exit_code": code, "events": found}
 
@@ -166,8 +174,8 @@ def scan(request):
         report["detonation"] = {"completed": False, "timed_out": False, "exit_code": None, "events": [], "not_exercised": []}
         return report
     report["findings"], unknown = static(path)
-    if report["antivirus"]["infected"] or any(f["severity"] == "high" for f in report["findings"]):
-        # Already blocked. Running it would add risk and no new answer.
+    if not report["antivirus"]["completed"] or report["antivirus"]["infected"] or any(f["severity"] == "high" for f in report["findings"]):
+        # Already failed AV or blocked. Running it would add risk and no new answer.
         report["detonation"] = {"completed": False, "timed_out": False, "exit_code": None, "events": []}
     else:
         report["detonation"] = detonate(content, suffix)
@@ -206,7 +214,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not Handler.used.acquire(blocking=reusable):
             return self.reply(409, {})
         try:
-            self.reply(200, scan(json.loads(self.rfile.read(size))))
+            body = self.rfile.read(size)
+            if len(body) != size:
+                return self.reply(400, {})
+            self.reply(200, scan(json.loads(body)))
         except Exception as error:  # Any failure is reported as a failure, never as clean.
             print("scan failed:", type(error).__name__, flush=True)
             self.reply(500, {"error": "scan_failed"})
