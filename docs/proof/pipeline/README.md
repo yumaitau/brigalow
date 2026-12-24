@@ -36,6 +36,16 @@ The trusted pipeline still worked. All three entries also reached Microsoft Sent
 
 Nobody can clear the audit log, so refusals are limited to one an hour for each pipeline and reason, and 50 an hour in all. The automated tests check those limits.
 
+### Pipelines that send only a fingerprint
+
+These used to have a looser limit, of up to 600 entries a minute for each pipeline. Now all pipelines share the same one. We tried it on the test site:
+
+| What we sent | Answer | In the audit log |
+| --- | --- | --- |
+| Five fingerprints and one script, from a branch Brigalow doesn't trust | 401 each time | One entry, with the branch, the workflow file and GitHub's run number |
+| Three fingerprints, with an API token we'd turned off | 401 each time | One entry |
+| A fingerprint with a made-up token, and one with a forged GitHub identity | 401 | Nothing |
+
 ## With an API token, and two kinds of line endings
 
 This pipeline used the token commands in the *User Guide*. The token lasted an hour.
