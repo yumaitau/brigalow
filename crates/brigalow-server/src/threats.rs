@@ -162,7 +162,15 @@ impl VaultSecret {
             _ => return Err("Key Vault answered with an error."),
         }
         let odd = "The feed\u{2019}s password in Key Vault can\u{2019}t be used.";
-        let answer: Answer = response.json().await.map_err(|_| odd)?;
+        let mut response = response;
+        let mut body = vec![];
+        while let Some(chunk) = response.chunk().await.map_err(|_| odd)? {
+            if body.len().saturating_add(chunk.len()) > 64 * 1024 {
+                return Err(odd);
+            }
+            body.extend_from_slice(&chunk);
+        }
+        let answer: Answer = serde_json::from_slice(&body).map_err(|_| odd)?;
         usable(answer.value).ok_or(odd)
     }
 }
@@ -552,14 +560,27 @@ impl Feed {
         }
     }
     pub(crate) fn ignores(&self, m: &Match) -> bool {
+        let same = |value: &str, ignored: &str| {
+            let value = value
+                .strip_prefix('[')
+                .and_then(|v| v.strip_suffix(']'))
+                .unwrap_or(value)
+                .trim_end_matches('.')
+                .to_ascii_lowercase();
+            let ignored = ignored.trim_end_matches('.').to_ascii_lowercase();
+            value == ignored
+                || value
+                    .strip_suffix(ignored.as_str())
+                    .is_some_and(|prefix| prefix.ends_with('.'))
+        };
         self.ignore.iter().any(|i| {
-            [&m.found, &m.listed]
-                .into_iter()
-                .any(|v| v == i || v.strip_suffix(i.as_str()).is_some_and(|v| v.ends_with('.')))
-                || url::Url::parse(&m.found)
-                    .ok()
-                    .and_then(|u| u.host_str().map(|h| h == i))
-                    .unwrap_or_default()
+            [&m.found, &m.listed].into_iter().any(|v| {
+                same(v, i)
+                    || url::Url::parse(v)
+                        .ok()
+                        .and_then(|u| u.host_str().map(|h| same(h, i)))
+                        .unwrap_or_default()
+            })
         })
     }
 }
@@ -752,9 +773,14 @@ pub async fn tick(tenant: &Tenant, feeds: &[Arc<Feed>]) -> Result<(), brigalow_s
             feed.refresh(tenant).await?;
         }
     }
-    tenant
-        .find_late_matches(&names(feeds, FeedKind::Indicators))
-        .await?;
+    let indicator_feeds = names(feeds, FeedKind::Indicators);
+    if !indicator_feeds.is_empty() {
+        tenant
+            .find_late_matches(&indicator_feeds, |m| {
+                feeds.iter().any(|f| f.name == m.feed && f.ignores(m))
+            })
+            .await?;
+    }
     Ok(())
 }
 
@@ -899,8 +925,11 @@ pub(crate) fn how_often(minutes: u32) -> String {
     }
 }
 pub(crate) fn thousands(number: i64) -> String {
-    let digits = number.to_string();
+    let digits = number.unsigned_abs().to_string();
     let mut out = String::new();
+    if number < 0 {
+        out.push('-');
+    }
     for (i, digit) in digits.chars().enumerate() {
         if i > 0 && (digits.len() - i).is_multiple_of(3) {
             out.push(',');
@@ -1107,13 +1136,26 @@ mod tests {
         assert!(feed[0].ignores(&found("github.com")));
         assert!(feed[0].ignores(&found("api.github.com")));
         assert!(feed[0].ignores(&found("https://github.com/x")));
+        assert!(feed[0].ignores(&found("https://api.github.com/x")));
         assert!(!feed[0].ignores(&found("notgithub.com")));
+        assert!(!feed[0].ignores(&found("https://notgithub.com/x")));
+        let v6 = build(&[Config {
+            ignore: vec!["2001:db8::1".into()],
+            ..config()
+        }])
+        .unwrap();
+        assert!(v6[0].ignores(&found("https://[2001:db8::1]/a")));
     }
     #[test]
     fn numbers_and_times_read_naturally() {
         assert_eq!(
-            (thousands(7), thousands(48_213)),
-            ("7".into(), "48,213".into())
+            (
+                thousands(7),
+                thousands(48_213),
+                thousands(-100),
+                thousands(-1_234)
+            ),
+            ("7".into(), "48,213".into(), "-100".into(), "-1,234".into())
         );
         assert_eq!(how_often(60), "Every hour");
         assert_eq!(how_often(240), "Every 4 hours");

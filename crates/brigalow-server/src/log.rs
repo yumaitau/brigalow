@@ -323,16 +323,22 @@ impl Period {
         let midnight = || {
             let mut parts = date.split('-').map(|p| p.parse::<i32>().ok());
             let (year, month, day) = (parts.next()??, parts.next()??, parts.next()??);
+            if parts.next().is_some() {
+                return None;
+            }
             let month = time::Month::try_from(u8::try_from(month).ok()?).ok()?;
             let date = time::Date::from_calendar_date(year, month, u8::try_from(day).ok()?).ok()?;
-            Some(date.midnight().assume_utc().unix_timestamp() + days * 86400)
+            date.midnight()
+                .assume_utc()
+                .unix_timestamp()
+                .checked_add(days * 86400)
         };
         let utc = midnight()?;
         // No time zone is more than a day from UTC. Anything else isn't the same date.
         Some(
             at.parse()
                 .ok()
-                .filter(|at: &i64| (at - utc).abs() <= 86400)
+                .filter(|at: &i64| at.abs_diff(utc) <= 86400)
                 .unwrap_or(utc),
         )
     }
@@ -420,7 +426,10 @@ pub async fn page(
 }
 /// Quotes a value for CSV. A leading =, +, - or @ would run as a formula in Excel.
 fn cell(value: &str) -> String {
-    let guard = if value.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+    let trimmed = value.trim_start();
+    let guard = if value.starts_with(['=', '+', '-', '@', '\t', '\r', '\n'])
+        || trimmed.starts_with(['=', '+', '-', '@'])
+    {
         "'"
     } else {
         ""
@@ -548,7 +557,9 @@ mod tests {
         let sydney = utc - 11 * 3600;
         assert_eq!(period("2026-12-23", &sydney.to_string()).to(), Some(sydney));
         assert_eq!(period("2026-12-23", "0").to(), Some(utc));
-        for bad in ["", "yesterday", "2026-13-01", "2026-02-30"] {
+        assert_eq!(period("2026-12-23", &i64::MIN.to_string()).to(), Some(utc));
+        assert_eq!(period("2026-12-23", &i64::MAX.to_string()).to(), Some(utc));
+        for bad in ["", "yesterday", "2026-13-01", "2026-02-30", "2026-12-23-01"] {
             assert_eq!(period(bad, "").to(), None, "{bad}");
         }
     }
@@ -586,6 +597,8 @@ mod tests {
     #[test]
     fn spreadsheet_cells_cannot_run_formulas() {
         assert_eq!(cell("=cmd|' /C calc'!A0"), "\"'=cmd|' /C calc'!A0\"");
+        assert_eq!(cell("  =1+1"), "\"'  =1+1\"");
+        assert_eq!(cell("\n+1+1"), "\"'\n+1+1\"");
         assert_eq!(cell("say \"hi\", then go"), "\"say \"\"hi\"\", then go\"");
         assert_eq!(cell("Get-Thing.ps1"), "\"Get-Thing.ps1\"");
     }

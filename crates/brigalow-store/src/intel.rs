@@ -339,8 +339,16 @@ current!(),
         Ok(ids)
     }
     /// Finds signed scripts that a feed has listed since, and records each one once. A script whose
-    /// reviewer already saw a threat finding isn't news.
-    pub async fn find_late_matches(&self, feeds: &[String]) -> Result<Vec<LateMatch>, Error> {
+    /// reviewer already saw a threat finding isn't news. Ignored matches are skipped so they can't
+    /// mask a real match on the same script.
+    pub async fn find_late_matches(
+        &self,
+        feeds: &[String],
+        ignored: impl Fn(&Match) -> bool,
+    ) -> Result<Vec<LateMatch>, Error> {
+        if feeds.is_empty() {
+            return Ok(vec![]);
+        }
         let mut tx = self.begin().await?;
         self.lock_audit(&mut tx).await?;
         type Row = (
@@ -356,11 +364,16 @@ current!(),
             i64,
         );
         let rows: Vec<Row> = sqlx::query_as(concat!(
-"SELECT DISTINCT ON (o.intake_id) o.intake_id, s.record->>'name', i.feed, i.id, i.name, i.kind, i.value, o.value, o.line,
+"SELECT DISTINCT ON (o.intake_id, i.feed, i.kind, i.value, o.value)
+                    o.intake_id, s.record->>'name', i.feed, i.id, i.name, i.kind, i.value, o.value, o.line,
                     floor(extract(epoch FROM clock_timestamp()))::bigint
              FROM brigalow.indicators i
              JOIN brigalow.script_observables o ON o.org_id=i.org_id
-                  AND ((o.kind=i.kind AND o.value=i.value) OR (i.kind='range' AND o.kind='ip' AND o.value::inet<<=i.value::inet))
+                  AND (
+                      (o.kind=i.kind AND o.value=i.value)
+                      OR (i.kind='domain' AND o.kind='domain' AND right(o.value, length(i.value) + 1) = '.' || i.value)
+                      OR (i.kind='range' AND o.kind='ip' AND family(o.value::inet)=family(i.value::inet) AND o.value::inet<<=i.value::inet)
+                  )
              JOIN brigalow.sign_requests r ON r.org_id=o.org_id AND r.id=o.intake_id AND r.state='signed'
              JOIN brigalow.script_intakes s ON s.org_id=o.org_id AND s.id=o.intake_id
              WHERE i.org_id=$1 AND i.feed=ANY($2) AND ",
@@ -368,48 +381,70 @@ current!(),
 "
                AND NOT coalesce(s.record->'verdict'->'reasons', '[]'::jsonb) @> '[{\"rule\":\"threat-list\"}]'::jsonb
                AND NOT EXISTS (SELECT 1 FROM brigalow.late_matches l WHERE l.org_id=o.org_id AND l.intake_id=o.intake_id)
-             ORDER BY o.intake_id, i.feed, i.id LIMIT 100"
+             ORDER BY o.intake_id, i.feed, i.kind, i.value, o.value, i.id LIMIT 500"
 ))
         .bind(self.org_id)
         .bind(feeds)
         .fetch_all(&mut *tx)
         .await?;
+        let mut candidates: Vec<LateMatch> = rows
+            .into_iter()
+            .filter_map(
+                |(intake, script, feed, indicator, name, kind, listed, found, line, found_at)| {
+                    let kind = Kind::parse(&kind)?;
+                    let found = Match {
+                        feed,
+                        indicator,
+                        name,
+                        kind,
+                        listed,
+                        found,
+                        line: line.and_then(|l| u32::try_from(l).ok()),
+                    };
+                    (!ignored(&found)).then_some(LateMatch {
+                        intake,
+                        script,
+                        found_at,
+                        found,
+                    })
+                },
+            )
+            .collect();
+        candidates.sort_by(|a, b| {
+            a.intake
+                .cmp(&b.intake)
+                .then_with(|| {
+                    (a.found.listed != a.found.found).cmp(&(b.found.listed != b.found.found))
+                })
+                .then_with(|| a.found.feed.cmp(&b.found.feed))
+                .then_with(|| a.found.indicator.cmp(&b.found.indicator))
+        });
+        let mut seen = std::collections::HashSet::new();
         let mut out = vec![];
-        for (intake, script, feed, indicator, name, kind, listed, found, line, found_at) in rows {
-            let Some(kind) = Kind::parse(&kind) else {
+        for item in candidates {
+            if out.len() >= 100 {
+                break;
+            }
+            if !seen.insert(item.intake) {
                 continue;
-            };
-            let found = Match {
-                feed,
-                indicator,
-                name,
-                kind,
-                listed,
-                found,
-                line: line.and_then(|l| u32::try_from(l).ok()),
-            };
+            }
             sqlx::query(
                 "INSERT INTO brigalow.late_matches (org_id,intake_id,match) VALUES ($1,$2,$3)",
             )
             .bind(self.org_id)
-            .bind(intake)
-            .bind(Json(&found))
+            .bind(item.intake)
+            .bind(Json(&item.found))
             .execute(&mut *tx)
             .await?;
             self.append(
                 &mut tx,
                 "system",
                 "threat.found_later",
-                &intake.to_string(),
-                serde_json::json!({"feed":found.feed,"indicator":found.indicator,"listed":found.listed,"found":found.found}),
+                &item.intake.to_string(),
+                serde_json::json!({"feed":item.found.feed,"indicator":item.found.indicator,"listed":item.found.listed,"found":item.found.found}),
             )
             .await?;
-            out.push(LateMatch {
-                intake,
-                script,
-                found_at,
-                found,
-            });
+            out.push(item);
         }
         tx.commit().await?;
         Ok(out)

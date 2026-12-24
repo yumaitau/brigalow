@@ -525,11 +525,17 @@ async fn submit(
             }
         }
     }
+    let (name_for_digest, bytes_for_digest) = (record.name.clone(), content.to_vec());
+    let digest =
+        tokio::task::spawn_blocking(move || artifact::digest(&name_for_digest, &bytes_for_digest))
+            .await
+            .map_err(|_| "script_encoding")?
+            .map_err(|_| "script_encoding")?;
     let submission = Submission {
         request_id: record.id,
         policy: policy.id,
         digest_alg: DigestAlgorithm::Sha256,
-        digest: artifact::digest(&record.name, content).map_err(|_| "script_encoding")?,
+        digest,
         artifact_name: record.name.clone(),
         format: Format::Raw,
         metadata: [
@@ -1344,7 +1350,11 @@ async fn page(
             .map(Reading::program)
             .unwrap_or_default(),
         _ if listed.deleted_at.is_some() => Reading::default(),
-        _ => Reading::load(name, content(&state, p, id).await?).await,
+        _ => match content(&state, p, id).await {
+            Ok(bytes) => Reading::load(name, bytes).await,
+            Err(WebError(StatusCode::GONE)) => Reading::default(),
+            Err(other) => return Err(other),
+        },
     };
     let mut page = view(shell, p, now, &listed, &reading, query.page, &people);
     if page.can_download {
@@ -1636,6 +1646,8 @@ async fn original_page(
     if report.antivirus.infected.is_some() {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
+    let name = &listed.intake.name;
+    let content = content(&state, p, id).await?;
     state
         .store
         .tenant(org)
@@ -1646,8 +1658,6 @@ async fn original_page(
             serde_json::json!({"sha256":listed.intake.sha256}),
         )
         .await?;
-    let name = &listed.intake.name;
-    let content = content(&state, p, id).await?;
     Ok(attachment(match intake::kind(name) {
         Kind::Script => (format!("{name}.txt"), content),
         Kind::Macros => {

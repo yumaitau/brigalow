@@ -66,7 +66,15 @@ impl Portal {
         }
         let logo = logo
             .map(|path| {
-                let bytes = std::fs::read(path).map_err(|_| "cannot read logo file")?;
+                use std::io::Read as _;
+                let file = std::fs::File::open(path).map_err(|_| "cannot read logo file")?;
+                let mut bytes = Vec::new();
+                file.take(262_145)
+                    .read_to_end(&mut bytes)
+                    .map_err(|_| "cannot read logo file")?;
+                if bytes.len() > 262_144 {
+                    return Err("logo must be 256 KB or smaller");
+                }
                 let text = String::from_utf8_lossy(&bytes[..bytes.len().min(256)]);
                 let kind = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
                     "image/png"
@@ -77,9 +85,6 @@ impl Portal {
                 } else {
                     return Err("logo must be a PNG or SVG file");
                 };
-                if bytes.len() > 262_144 {
-                    return Err("logo must be 256 KB or smaller");
-                }
                 Ok(Arc::new(Logo { kind, bytes }))
             })
             .transpose()?;
