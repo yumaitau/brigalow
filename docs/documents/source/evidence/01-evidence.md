@@ -11,7 +11,7 @@
 | Does it work on Windows 11 and in PowerShell 7? | Yes, but PowerShell 7 needs its own setting, and 7.7.1 has a fault | Section 7 |
 | Do signed files survive being downloaded and saved? | Downloaded, yes. **Saving a signed script in some editors can break it** | Section 7 |
 | Does it run in Azure, in Australia, with the key in an HSM? | Yes | Section 9 |
-| Do the automated tests pass? | Yes, all 165 | Section 10 |
+| Do the automated tests pass? | Yes, all 167 | Section 10 |
 | Has an outside company tested its security? | **No** | Section 12 |
 
 ::: note
@@ -263,7 +263,7 @@ These were done on 23 December 2026, in Azure Australia East.
 
 # What the automated tests cover
 
-All 165 passed on 24 December 2026, on GitHub, which now runs them for every change. They run against a real database, a software HSM and a test sign-in service. The list is in `docs/acceptance-tests.md` in the repository.
+All 167 passed on 24 December 2026, on GitHub, which now runs them for every change. They run against a real database, a software HSM and a test sign-in service. The list is in `docs/acceptance-tests.md` in the repository.
 
 | Area | Examples |
 |---|---|
