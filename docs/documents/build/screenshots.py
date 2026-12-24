@@ -32,7 +32,9 @@ SHOTS = {
     "audit-log": ("audit-log", 820), "siem": ("siem", 820), "threats": ("threats", 860), "email": ("email", 760), "message": ("mail-review", 640),
     "siem-failing": ("siem-several", 1560, 232, 1040), "email-failing": ("email-failing", 520), "listed": ("script-listed", 760),
     "macro-scripts": ("scripts-with-macros", 590), "macro-review": ("macro-review", 860), "macro-findings": ("macro-review", 2000, 232, 922, 1800), "macro-code": ("macro-review", 2600, 232, 1806),
-    "macro-signed": ("macro-signed", 600), "macro-blocked": ("macro-blocked", 580), "user-types": ("user", 1520, 232, 1118, 1440),
+    "macro-signed": ("macro-signed", 600), "macro-blocked": ("macro-blocked", 580), "user-types": ("user", 1520, 232, 1118, 1490),
+    "program-upload": ("scripts-with-everything", 860), "program-review": ("installer-review", 860), "program-about": ("installer-review", 3000, 232, 560, 1108), "program-findings": ("installer-review", 3000, 232, 1436, 2652),
+    "program-signed": ("installer-signed", 600), "program-blocked": ("installer-blocked", 620),
 }
 # An email is narrower than a page.
 WIDTHS = {"message": 660}

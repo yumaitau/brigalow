@@ -1,0 +1,137 @@
+{
+  "tested": "2026-12-24 (Australian time)",
+  "brigalow": {
+    "commit": "7fe29a9 for the final round, 5473045 for the first",
+    "where": "the Azure test site, signing with its HSM key"
+  },
+  "computers": {
+    "DC01": "domain controller",
+    "FS01": "file server, App Control on",
+    "WS01": "author's workstation, Office 2024",
+    "WS02": "reviewer's workstation",
+    "WS03": "user's workstation, Office 2024, App Control on"
+  },
+  "windows": "Windows Server 2025 Datacenter, 10.0.26100, Windows PowerShell 5.1.26100.34029",
+  "office": "Office LTSC 2024, 16.0.17932.21222",
+  "browser": "Microsoft Edge 159.0.4402.78",
+  "people": {
+    "Priya": "administrator",
+    "Sam": "submitter",
+    "Alex": "approver",
+    "Morgan": "auditor",
+    "Kim": "no access to Brigalow; uses the files"
+  },
+  "portal": [
+    {
+      "file": "Get-LargeFiles.ps1",
+      "checks": "harmless",
+      "result": "signed by itself in about a minute"
+    },
+    {
+      "file": "Restart-PrintService.ps1",
+      "checks": "needs a person",
+      "result": "approved by Alex, signed"
+    },
+    {
+      "file": "Remove-OldLogs.ps1",
+      "checks": "needs a person",
+      "result": "rejected with a reason; fixed, approved and signed"
+    },
+    {
+      "file": "Get-Update.ps1",
+      "checks": "downloads code and runs it",
+      "result": "blocked"
+    },
+    {
+      "file": "Monthly-Figures.xlsm",
+      "checks": "needs a person",
+      "result": "approved, macros signed"
+    },
+    {
+      "file": "LabelPrinter.exe",
+      "checks": "needs a person",
+      "result": "approved, signed"
+    },
+    {
+      "file": "LabelPrinter-Setup.msi",
+      "checks": "needs a person",
+      "result": "approved, signed"
+    },
+    {
+      "file": "Printer-Helper.msi",
+      "checks": "starts PowerShell with a hidden command",
+      "result": "blocked"
+    }
+  ],
+  "roles": [
+    {
+      "who": "Sam",
+      "tried": "Users, Audit log, Sentinel, Threat lists",
+      "result": "403"
+    },
+    {
+      "who": "Morgan",
+      "tried": "decide on a file",
+      "result": "no button"
+    },
+    {
+      "who": "Morgan",
+      "tried": "Users",
+      "result": "403"
+    },
+    {
+      "who": "Kim",
+      "tried": "sign in",
+      "result": "no access"
+    },
+    {
+      "who": "Sam, after being blocked",
+      "tried": "sign in",
+      "result": "no access"
+    }
+  ],
+  "scripts": {
+    "AllSigned from Group Policy": {
+      "signed": "runs",
+      "unsigned": "refused",
+      "unsigned with -ExecutionPolicy Bypass": "refused",
+      "signed then changed by one character": "refused",
+      "unsigned text piped into PowerShell": "runs, FullLanguage"
+    },
+    "AllSigned and App Control": {
+      "signed": "runs",
+      "unsigned": "refused",
+      "unsigned with -ExecutionPolicy Bypass": "refused",
+      "signed then changed by one character": "refused",
+      "unsigned text piped into PowerShell": "runs, ConstrainedLanguage"
+    }
+  },
+  "programs": {
+    "without App Control": {
+      "signed": "runs",
+      "unsigned": "runs",
+      "signed then changed by one bit": "runs"
+    },
+    "with App Control": {
+      "signed": "runs",
+      "unsigned": "blocked, event 3077",
+      "signed then changed by one bit": "blocked, event 3077"
+    }
+  },
+  "installers with App Control, as an administrator": {
+    "signed": "exit 0, installed, its set-up step ran as SYSTEM",
+    "unsigned": "exit 1625, not installed",
+    "signed then changed by one byte": "exit 1625, not installed"
+  },
+  "workbook": {
+    "signed": "macro runs, form shows the right total, its button works",
+    "unsigned": "macro doesn't run",
+    "signed, first opened from Protected View": "macro runs; Excel gives error 1004 when it shows a form while leaving Protected View; the unsigned original does the same with macros allowed"
+  },
+  "audit": {
+    "entries in the exported log": 431,
+    "brig audit verify": "passes; fails when one ticket number is changed",
+    "entries in Microsoft Sentinel": 431,
+    "with the same hash": 431
+  }
+}

@@ -41,10 +41,12 @@ Microsoft's signing package for Office signed four of the same files, one with a
 
 **`signtool verify` can't check these files.** It says "No signature found" when a V3 signature is on its own, even one made by Microsoft's tool. When we gave it a file with a deliberately wrong V3 signature beside two older ones, it still said the file was fine. Use Office to check, not `signtool`.
 
+## Tested later the same day
+
+A workbook signed by the test site's HSM key ran in Excel 2024 on another computer. Its form was shown and used. See the [Windows test](../windows-lab/README.md#the-workbook).
+
 ## Not tested
 
-- Microsoft 365 Apps, older versions of Office, 32-bit Office and Office for Mac
-- a form being shown to someone and used
-- a file signed by the live site's HSM key. The code is the same, and only the key and certificate differ
+Microsoft 365 Apps, older versions of Office, 32-bit Office and Office for Mac.
 
 `results.json` has every result.

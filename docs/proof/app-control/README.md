@@ -9,7 +9,7 @@ Tested on 23 December 2026 (Australian time) on a temporary Windows Server 2025 
 | Altered or unsigned script, started with `-ExecutionPolicy Bypass` | **Runs, full freedom** | Runs, but restricted |
 | Unsigned program (`.exe`) | Runs | Doesn't run |
 
-- One extra word on the command line gets past `AllSigned` when it's set on the machine itself. Microsoft documents that Group Policy stops that flag; we didn't test that. App Control still applied its limits.
+- One extra word on the command line gets past `AllSigned` when it's set on the machine itself. When Group Policy sets `AllSigned`, [that flag doesn't work](../windows-lab/README.md#scripts). Piping the text into PowerShell still does. App Control applied its limits either way.
 - App Control doesn't stop an unsigned script outright. It restricts what the script can do. Use both settings.
 - **Artifact Signing works with App Control.** Windows accepted that script by the profile's permanent identity (event 8037), so daily certificate changes don't matter there. `AllSigned` still refused it.
 - **Control:** with the same rules naming a different publisher and profile, Windows trusted neither signed script (event 8029).
