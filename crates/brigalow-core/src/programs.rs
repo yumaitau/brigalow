@@ -1,7 +1,10 @@
 //! What to point out about a program or installer. Nobody can read a compiled program, so a person always
 //! decides, and most of this only explains. The few that block are things no installer has a reason to do.
 use crate::intake::{Finding, Severity};
-use std::{collections::BTreeSet, net::Ipv6Addr};
+use std::{
+    collections::{BTreeSet, HashMap},
+    net::Ipv6Addr,
+};
 use Severity::{High, Medium};
 
 fn finding(rule: &str, severity: Severity, detail: impl Into<String>) -> Finding {
@@ -171,9 +174,15 @@ fn contains_ascii_ci(haystack: &[u8], needle: &[u8]) -> bool {
 }
 /// Only the web addresses in a listing, each still on its own line.
 pub fn links(listing: &str) -> String {
-    let each = listing
-        .lines()
-        .map(|l| addresses(&[l.to_owned()]).join(" "));
+    let each = listing.lines().map(|l| {
+        if !l.contains("://") {
+            String::new()
+        } else {
+            let mut out = BTreeSet::new();
+            extract_addresses(l, &mut out);
+            out.into_iter().collect::<Vec<_>>().join(" ")
+        }
+    });
     each.collect::<Vec<_>>().join("\n")
 }
 fn hidden_command(text: &str) -> bool {
@@ -339,12 +348,15 @@ pub fn setting(key: &str, name: &str, value: &str) -> Vec<Finding> {
 }
 /// Each finding once, worst first, with how many times it was seen.
 pub fn once(found: Vec<Finding>) -> Vec<Finding> {
-    let mut out: Vec<(Finding, usize)> = vec![];
+    let mut out: Vec<(Finding, usize)> = Vec::with_capacity(found.len().min(500));
+    let mut index: HashMap<(String, String), usize> = HashMap::with_capacity(found.len().min(500));
     for f in found {
-        let same = |(o, _): &(Finding, usize)| o.rule == f.rule && o.detail == f.detail;
-        if let Some(at) = out.iter().position(same) {
-            out[at].1 += 1;
+        let key = (f.rule.clone(), f.detail.clone());
+        if let Some(&at) = index.get(&key) {
+            out[at].1 = out[at].1.saturating_add(1);
         } else if out.len() < 500 {
+            let at = out.len();
+            index.insert(key, at);
             out.push((f, 1));
         } else if let Some((at, (existing, _))) = out
             .iter()
@@ -353,6 +365,8 @@ pub fn once(found: Vec<Finding>) -> Vec<Finding> {
             .min_by_key(|(_, (o, _))| o.severity)
         {
             if f.severity > existing.severity {
+                index.remove(&(existing.rule.clone(), existing.detail.clone()));
+                index.insert(key, at);
                 out[at] = (f, 1);
             }
         }
@@ -501,6 +515,27 @@ mod tests {
         assert_eq!(kept.len(), 200);
         assert_eq!(kept[0].severity, High);
         assert_eq!(kept[0].rule, "encoded-command");
+
+        // Repeated large streams deduplicate linearly and preserve exact counts.
+        let mut many: Vec<Finding> = (0..50_000)
+            .map(|i| finding("installer-script", Medium, format!("note {}", i % 600)))
+            .collect();
+        many.push(finding(
+            "encoded-command",
+            High,
+            "Starts PowerShell with a hidden command",
+        ));
+        many.push(finding(
+            "encoded-command",
+            High,
+            "Starts PowerShell with a hidden command",
+        ));
+        let started = std::time::Instant::now();
+        let deduped = once(many);
+        assert!(started.elapsed().as_secs() < 2);
+        assert_eq!(deduped.len(), 200);
+        assert_eq!(deduped[0].severity, High);
+        assert!(deduped[0].detail.ends_with("(2 times)"));
     }
     #[test]
     fn a_borrowed_name_is_pointed_out() {

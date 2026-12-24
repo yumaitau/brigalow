@@ -71,7 +71,7 @@ impl Line {
         out
     }
     /// True when tokens ending at `end` are a string literal or parenthesized literal concatenation
-    /// (never a function call like `Format(x, "mm")`).
+    /// (never a function call like `Format(x, "mm")`). Bounded to 64 tokens so unmatched parens stay O(1).
     fn ends_with_literal(&self, end: usize) -> bool {
         if matches!(self.tokens[end], Token::Text(_)) {
             return true;
@@ -81,9 +81,15 @@ impl Line {
         }
         let mut depth = 0usize;
         let mut saw_text = false;
-        for idx in (0..=end).rev() {
+        let floor = end.saturating_sub(64);
+        for idx in (floor..=end).rev() {
             match &self.tokens[idx] {
-                Token::Mark(')') => depth += 1,
+                Token::Mark(')') => {
+                    depth += 1;
+                    if depth > 32 {
+                        return false;
+                    }
+                }
                 Token::Mark('(') => {
                     depth = depth.saturating_sub(1);
                     if depth == 0 {
@@ -373,17 +379,20 @@ pub fn review(source: &str) -> Vec<Finding> {
             );
         }
         let called = |names: &[&str]| {
-            line.words()
-                .chain(line.tokens.iter().filter_map(|t| match t {
-                    // Declare gives the real name in quotation marks after Alias.
-                    Token::Text(t) => Some(t.as_str()),
-                    _ => None,
-                }))
-                .any(|w| {
-                    let w = w.to_lowercase();
+            line.tokens.iter().any(|token| match token {
+                // Words are already lowercased during tokenization.
+                Token::Word(w) => {
+                    let w = w.strip_suffix(['a', 'w']).unwrap_or(w);
+                    names.contains(&w)
+                }
+                // Declare gives the real name in quotation marks after Alias.
+                Token::Text(t) => {
+                    let w = t.to_lowercase();
                     let w = w.strip_suffix(['a', 'w']).unwrap_or(&w);
                     names.contains(&w)
-                })
+                }
+                Token::Mark(_) => false,
+            })
         };
         if called(&INJECTION) {
             found.add(
@@ -431,9 +440,14 @@ pub fn review(source: &str) -> Vec<Finding> {
             let mut words = text.split_whitespace();
             let first = words.next().map(|w| w.trim_matches(['"', '\'']));
             let has_args = words.next().is_some();
-            if ["cmd", "cscript", "wscript", "schtasks"]
-                .iter()
-                .any(|t| names(&text, &format!("{t}.exe")) || (has_args && first == Some(*t)))
+            if [
+                ("cmd", "cmd.exe"),
+                ("cscript", "cscript.exe"),
+                ("wscript", "wscript.exe"),
+                ("schtasks", "schtasks.exe"),
+            ]
+            .iter()
+            .any(|(t, exe)| names(&text, exe) || (has_args && first == Some(*t)))
             {
                 run.get_or_insert(at);
                 found.add("macro-runs-program", Medium, "Starts a Windows command", at);
@@ -874,5 +888,18 @@ mod tests {
         assert!(!super::spoken("f = Format(x, \"mm\") & \".pdf\"").contains("mm.pdf"));
         // An object fetched from an address isn't a program's name.
         assert!(super::spoken("GetObject(\"script:evil.example\")").contains("evil.example"));
+    }
+
+    #[test]
+    fn unmatched_parens_and_long_concat_stay_linear() {
+        let hostile = "(\"a\") ) & ".repeat(5_000);
+        let started = std::time::Instant::now();
+        let _ = super::spoken(&hostile);
+        let _ = review(&hostile);
+        assert!(
+            started.elapsed().as_secs() < 2,
+            "hostile unmatched parens took {:?}",
+            started.elapsed()
+        );
     }
 }

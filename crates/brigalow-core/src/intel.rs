@@ -4,6 +4,7 @@ use crate::intake::{Finding, Severity};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
 };
@@ -398,19 +399,37 @@ pub fn observables(text: &str) -> (Vec<Observable>, bool) {
     let mut found: BTreeMap<(Kind, String), Option<u32>> = BTreeMap::new();
     let mut too_many = false;
     for (at, line) in text.lines().enumerate() {
+        if too_many && found.len() >= MAX_OBSERVABLES {
+            break;
+        }
         let at = u32::try_from(at + 1).ok();
-        let mut keep = |kind, value: Option<String>| {
-            let Some(value) = value else { return };
+        let mut keep = |kind, value: Option<String>| -> bool {
+            if too_many && found.len() >= MAX_OBSERVABLES {
+                return false;
+            }
+            let Some(value) = value else { return true };
             if found.len() >= MAX_OBSERVABLES {
-                too_many |= !found.contains_key(&(kind, value));
+                if !found.contains_key(&(kind, value)) {
+                    too_many = true;
+                    return false;
+                }
             } else {
                 found.entry((kind, value)).or_insert(at);
             }
+            true
         };
         let mut crowded = search(&joined(line), &mut keep);
-        for hidden in decoded(line) {
-            for line in hidden.lines() {
-                crowded |= search(&joined(line), &mut keep);
+        if !crowded {
+            for hidden in decoded(line) {
+                for line in hidden.lines() {
+                    crowded |= search(&joined(line), &mut keep);
+                    if crowded {
+                        break;
+                    }
+                }
+                if crowded {
+                    break;
+                }
             }
         }
         too_many |= crowded;
@@ -422,41 +441,74 @@ pub fn observables(text: &str) -> (Vec<Observable>, bool) {
     (list, too_many)
 }
 /// Undoes the simplest ways to hide an address: 'ev'+'il.example', evil[.]example and hxxp://.
-fn joined(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut rest = line;
-    while let Some(at) = rest.find(['\'', '"']) {
-        let quote = rest.as_bytes()[at];
-        let after = rest[at + 1..].trim_start();
-        let next = after
-            .strip_prefix(['+', '&'])
-            .map(str::trim_start)
-            .filter(|n| n.as_bytes().first() == Some(&quote));
-        match next {
-            Some(next) => {
-                out.push_str(&rest[..at]);
-                rest = &next[1..];
-            }
-            None => {
-                out.push_str(&rest[..=at]);
-                rest = &rest[at + 1..];
+fn joined(line: &str) -> Cow<'_, str> {
+    let mut cur: Cow<'_, str> = if line.contains(['\'', '"']) {
+        let mut out = String::new();
+        let mut changed = false;
+        let mut rest = line;
+        let mut scanned = 0usize;
+        while let Some(at) = rest.find(['\'', '"']) {
+            let quote = rest.as_bytes()[at];
+            let after = rest[at + 1..].trim_start();
+            let next = after
+                .strip_prefix(['+', '&'])
+                .map(str::trim_start)
+                .filter(|n| n.as_bytes().first() == Some(&quote));
+            match next {
+                Some(next) => {
+                    if !changed {
+                        out.reserve(line.len());
+                        out.push_str(&line[..scanned]);
+                        changed = true;
+                    }
+                    out.push_str(&rest[..at]);
+                    rest = &next[1..];
+                }
+                None => {
+                    if changed {
+                        out.push_str(&rest[..=at]);
+                    } else {
+                        scanned += at + 1;
+                    }
+                    rest = &rest[at + 1..];
+                }
             }
         }
+        if changed {
+            out.push_str(rest);
+            Cow::Owned(out)
+        } else {
+            Cow::Borrowed(line)
+        }
+    } else {
+        Cow::Borrowed(line)
+    };
+    if cur.contains("[.]") {
+        cur = Cow::Owned(cur.replace("[.]", "."));
     }
-    out.push_str(rest);
-    let out = out.replace("[.]", ".").replace("(.)", ".");
-    refang_scheme(&out)
+    if cur.contains("(.)") {
+        cur = Cow::Owned(cur.replace("(.)", "."));
+    }
+    match refang_scheme(&cur) {
+        Cow::Borrowed(_) => cur,
+        Cow::Owned(refanged) => Cow::Owned(refanged),
+    }
 }
 /// Turns defanged `hxxp://` / `hxxps://` (in any case) back into `http://` / `https://`.
-fn refang_scheme(text: &str) -> String {
-    let lower = text.to_ascii_lowercase();
-    if !lower.contains("hxxp") {
-        return text.to_owned();
+fn refang_scheme(text: &str) -> Cow<'_, str> {
+    if !text
+        .as_bytes()
+        .windows(4)
+        .any(|w| w.eq_ignore_ascii_case(b"hxxp"))
+    {
+        return Cow::Borrowed(text);
     }
+    let lower = text.to_ascii_lowercase();
     let mut out = String::with_capacity(text.len());
     let mut last = 0;
     let bytes = lower.as_bytes();
     let mut i = 0;
+    let mut changed = false;
     while i + 4 <= bytes.len() {
         if &bytes[i..i + 4] == b"hxxp"
             && (bytes[i + 4..].starts_with(b"://") || bytes[i + 4..].starts_with(b"s://"))
@@ -465,15 +517,19 @@ fn refang_scheme(text: &str) -> String {
             out.push_str("http");
             i += 4;
             last = i;
+            changed = true;
         } else {
             i += 1;
         }
     }
+    if !changed {
+        return Cow::Borrowed(text);
+    }
     out.push_str(&text[last..]);
-    out
+    Cow::Owned(out)
 }
 /// Text hidden as Base64, read both ways PowerShell writes it.
-fn decoded(line: &str) -> Vec<String> {
+fn decoded(line: &str) -> impl Iterator<Item = String> + '_ {
     line.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=')))
         .filter(|word| word.len() >= 16)
         .filter_map(|word| STANDARD.decode(word).ok())
@@ -493,34 +549,37 @@ fn decoded(line: &str) -> Vec<String> {
                 String::from_utf8(bytes).ok()
             }
         })
-        .collect()
 }
-/// Returns true if the line has more web addresses than anyone would write.
-fn search(line: &str, keep: &mut impl FnMut(Kind, Option<String>)) -> bool {
-    let lower = line.to_ascii_lowercase();
+/// Returns true if the line has more web addresses than anyone would write, or the caller hit cap.
+fn search(line: &str, keep: &mut impl FnMut(Kind, Option<String>) -> bool) -> bool {
     let mut left = MAX_OBSERVABLES;
-    for scheme in ["http://", "https://", "ftp://"] {
-        for (at, _) in lower.match_indices(scheme) {
-            if left == 0 {
-                break;
+    if line.contains("://") {
+        let lower = line.to_ascii_lowercase();
+        for scheme in ["http://", "https://", "ftp://"] {
+            for (at, _) in lower.match_indices(scheme) {
+                if left == 0 {
+                    break;
+                }
+                left -= 1;
+                // Longer than any address we'd compare. Without a limit, a huge line of nothing but
+                // "http://" would be read again from every one of them.
+                let mut limit = line.len().min(at + 2100);
+                while !line.is_char_boundary(limit) {
+                    limit -= 1;
+                }
+                let rest = &line[at..limit];
+                let end = rest
+                    .find(|c: char| {
+                        c.is_whitespace() || c.is_control() || "\"'`<>(){}|\\^,;".contains(c)
+                    })
+                    .unwrap_or(rest.len());
+                if !keep(
+                    Kind::Url,
+                    normalise(Kind::Url, rest[..end].trim_end_matches('.')),
+                ) {
+                    return true;
+                }
             }
-            left -= 1;
-            // Longer than any address we'd compare. Without a limit, a huge line of nothing but
-            // "http://" would be read again from every one of them.
-            let mut limit = line.len().min(at + 2100);
-            while !line.is_char_boundary(limit) {
-                limit -= 1;
-            }
-            let rest = &line[at..limit];
-            let end = rest
-                .find(|c: char| {
-                    c.is_whitespace() || c.is_control() || "\"'`<>(){}|\\^,;".contains(c)
-                })
-                .unwrap_or(rest.len());
-            keep(
-                Kind::Url,
-                normalise(Kind::Url, rest[..end].trim_end_matches('.')),
-            );
         }
     }
     let word = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
@@ -529,16 +588,22 @@ fn search(line: &str, keep: &mut impl FnMut(Kind, Option<String>)) -> bool {
         if !token.contains('.') {
             continue;
         }
-        if token.parse::<Ipv4Addr>().is_ok() {
-            keep(Kind::Ip, normalise(Kind::Ip, token));
+        let more = if token.parse::<Ipv4Addr>().is_ok() {
+            keep(Kind::Ip, normalise(Kind::Ip, token))
         } else {
-            keep(Kind::Domain, normalise(Kind::Domain, token));
+            keep(Kind::Domain, normalise(Kind::Domain, token))
+        };
+        if !more {
+            return true;
         }
     }
     for token in line.split(|c: char| !(c.is_ascii_hexdigit() || c == ':')) {
-        if token.matches(':').count() >= 2 && token.len() >= 6 && token.parse::<Ipv6Addr>().is_ok()
+        if token.matches(':').count() >= 2
+            && token.len() >= 6
+            && token.parse::<Ipv6Addr>().is_ok()
+            && !keep(Kind::Ip, normalise(Kind::Ip, token))
         {
-            keep(Kind::Ip, normalise(Kind::Ip, token));
+            return true;
         }
     }
     left == 0
@@ -800,7 +865,27 @@ mod tests {
     #[test]
     fn odd_length_base64_is_not_truncated_as_utf16() {
         let odd = STANDARD.encode(b"a\0b\0c\0d\0e\0f\0g");
-        assert!(decoded(&odd).is_empty() || decoded(&odd)[0].ends_with('g'));
+        let first = decoded(&odd).next();
+        assert!(first.is_none() || first.as_deref().is_some_and(|s| s.ends_with('g')));
+    }
+    #[test]
+    fn observable_flood_and_plain_lines_stay_fast() {
+        // Plain quoted lines take the zero-allocation Cow::Borrowed fast path.
+        assert!(matches!(joined("$x = \"plain string\""), Cow::Borrowed(_)));
+        assert!(matches!(joined("$x = 'ev' + 'il.example'"), Cow::Owned(_)));
+        assert_eq!(joined("$x = 'ev' + 'il.example'"), "$x = 'evil.example'");
+        assert_eq!(joined("''+'a'"), "'a'");
+
+        // Both multi-line and single-line floods stop as soon as MAX_OBSERVABLES is exceeded.
+        let multiline: String = (0..50_000).map(|i| format!("host{i}.example\n")).collect();
+        let single_line: String = (0..50_000).map(|i| format!("host{i}.example ")).collect();
+        let started = std::time::Instant::now();
+        let (obs1, too_many1) = observables(&multiline);
+        let (obs2, too_many2) = observables(&single_line);
+        assert!(started.elapsed().as_secs() < 2, "{:?}", started.elapsed());
+        assert_eq!(obs1.len(), MAX_OBSERVABLES);
+        assert_eq!(obs2.len(), MAX_OBSERVABLES);
+        assert!(too_many1 && too_many2);
     }
     #[test]
     fn says_when_there_are_too_many() {
