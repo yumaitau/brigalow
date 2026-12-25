@@ -1,3 +1,4 @@
+mod scan;
 mod sign;
 use brigalow_core::audit::{Entry, Verifier};
 use std::io::{BufRead, BufReader, Read};
@@ -56,6 +57,7 @@ fn verify(
 const USAGE: &str = "\
 usage:
   brig sign --server <https://origin> --org <uuid> --project <uuid> --policy <id|name> --output <file> [--format raw|cms] [--sbom <sbom.json>] [--ca-file <pem>] [--] <artifact>
+  brig scan [--format table|json|csv|sarif|html] [--output <file>] [--max-files <N>] [--submit --server <https://origin> --org <uuid> --project <uuid> [--ca-file <pem>] [--reference <ticket>] [--origin <source>]] [--] <directory-or-file>
   brig attestation verify --public-key <key.der> [--algorithm p256|rsa3072|ed25519] [--artifact <file>] [--] <envelope.dsse.json>
   brig audit verify [--checkpoint <checkpoint.json> --public-key <trusted.der>] [--] <export.jsonl>
   brig --version";
@@ -223,6 +225,15 @@ async fn main() -> std::process::ExitCode {
     }
     if args.first().is_some_and(|arg| arg == "sign") {
         return match sign::run(&args[1..]).await {
+            Ok(()) => std::process::ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::ExitCode::FAILURE
+            }
+        };
+    }
+    if args.first().is_some_and(|arg| arg == "scan") {
+        return match scan::run(&args[1..]).await {
             Ok(()) => std::process::ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("{error}");

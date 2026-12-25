@@ -421,19 +421,56 @@ fn findings(opened: &Opened) -> Vec<Finding> {
     out
 }
 
+/// Signature state of an Office macro-enabled file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignatureStatus {
+    Unsigned,
+    /// Legacy V1 or V2 VBA signature (needs upgrading to Office V3).
+    LegacyV1V2,
+    /// Office V3 agile VBA signature. `has_legacy` is true if a legacy V1/V2 part also remains.
+    SignedV3 {
+        has_legacy: bool,
+    },
+}
+
 /// Whether Brigalow could sign this file, and if not, what the person who uploaded it should do.
 pub fn check(name: &str, file: &[u8]) -> Result<(), OfficeError> {
     open(name, file).map(|_| ())
 }
 pub fn inspect(name: &str, file: &[u8]) -> Result<Listing, OfficeError> {
+    inspect_with_status(name, file).map(|(_, listing)| listing)
+}
+/// Reads the macro listing together with whether the file is unsigned, legacy V1/V2 signed, or V3 signed.
+pub fn inspect_with_status(
+    name: &str,
+    file: &[u8],
+) -> Result<(SignatureStatus, Listing), OfficeError> {
     let opened = open(name, file)?;
+    let has_v3 = opened
+        .package
+        .names()
+        .any(|n| opened.package.types.of(n).eq_ignore_ascii_case(V3_TYPE));
+    let has_legacy = opened.package.names().any(|n| {
+        let kind = opened.package.types.of(n);
+        old_signature(kind) && !kind.eq_ignore_ascii_case(V3_TYPE)
+    });
+    let status = if has_v3 {
+        SignatureStatus::SignedV3 { has_legacy }
+    } else if has_legacy {
+        SignatureStatus::LegacyV1V2
+    } else {
+        SignatureStatus::Unsigned
+    };
     let (text, modules) = listing(&opened.project, name);
-    Ok(Listing {
-        text,
-        modules,
-        findings: findings(&opened),
-        libraries: opened.project.libraries,
-    })
+    Ok((
+        status,
+        Listing {
+            text,
+            modules,
+            findings: findings(&opened),
+            libraries: opened.project.libraries,
+        },
+    ))
 }
 
 #[derive(Sequence)]
@@ -1030,6 +1067,26 @@ mod tests {
         assert!(remote("file://server/share/t.dotm"));
         assert!(remote("file:////server/share/t.dotm"));
         assert!(!remote("file:///C:/Users/example/template.dotm"));
+    }
+    #[test]
+    fn signature_status_distinguishes_unsigned_legacy_v1_v2_and_v3() {
+        let plain = sample().build();
+        assert_eq!(
+            inspect_with_status("budget.xlsm", &plain).unwrap().0,
+            SignatureStatus::Unsigned
+        );
+        let mut legacy = sample();
+        legacy.signed_before = true;
+        let legacy_bytes = legacy.build();
+        assert_eq!(
+            inspect_with_status("budget.xlsm", &legacy_bytes).unwrap().0,
+            SignatureStatus::LegacyV1V2
+        );
+        let v3_bytes = unsigned("budget.xlsm", &legacy_bytes).unwrap();
+        assert_eq!(
+            inspect_with_status("budget.xlsm", &v3_bytes).unwrap().0,
+            SignatureStatus::SignedV3 { has_legacy: false }
+        );
     }
     /// For other people's files, which can't go in this repository: point this at a folder of them. It also
     /// writes our version of each, for `deploy/dev/office_macros/reference.py` to check separately.

@@ -13,6 +13,7 @@ pub mod policy;
 pub mod programs;
 pub mod rbac;
 pub mod sbom;
+pub mod scripts;
 pub mod text;
 pub mod windows;
 

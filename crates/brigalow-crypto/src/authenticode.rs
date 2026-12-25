@@ -28,6 +28,117 @@ const POWERSHELL_SIP: [u8; 16] = [
     0x1f, 0xcc, 0x3b, 0x60, 0x59, 0x4b, 0x08, 0x4e, 0xb7, 0x24, 0xd2, 0xc6, 0x29, 0x7e, 0xf3, 0x51,
 ];
 const MARKER: &str = "# SIG # Begin signature block";
+const END_MARKER: &str = "# SIG # End signature block";
+
+/// Result of inspecting a PowerShell script for backlog/readiness scanning.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptInspection {
+    pub signed: bool,
+    pub signer: Option<String>,
+    pub source: String,
+}
+
+fn decode_text(script: &[u8]) -> std::result::Result<Text, ScriptError> {
+    let text = if script.starts_with(&[0xef, 0xbb, 0xbf]) {
+        Text::Bytes(String::from_utf8(script.to_vec()).map_err(|_| ScriptError::Encoding)?)
+    } else if script.starts_with(&[0xff, 0xfe]) {
+        if !script.len().is_multiple_of(2) {
+            return Err(ScriptError::Encoding);
+        }
+        let units: Vec<u16> = script
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
+            .collect();
+        Text::Utf16(String::from_utf16(&units).map_err(|_| ScriptError::Encoding)?)
+    } else if script.is_ascii() {
+        Text::Bytes(String::from_utf8(script.to_vec()).map_err(|_| ScriptError::Encoding)?)
+    } else {
+        return Err(ScriptError::Encoding);
+    };
+    let (Text::Bytes(body) | Text::Utf16(body)) = &text;
+    if body.contains('\0') {
+        return Err(ScriptError::Encoding);
+    }
+    Ok(text)
+}
+
+fn extract_script_signer(block: &str) -> Option<String> {
+    let mut b64 = String::new();
+    let mut ended = false;
+    for line in block.lines() {
+        let trimmed = line.trim();
+        if trimmed == END_MARKER {
+            ended = true;
+            break;
+        }
+        let chunk = trimmed.strip_prefix("# ")?;
+        if b64.len().saturating_add(chunk.len()) > 262_144 {
+            return None;
+        }
+        b64.push_str(chunk);
+    }
+    if !ended || b64.is_empty() {
+        return None;
+    }
+    let der = STANDARD.decode(&b64).ok()?;
+    let info = ContentInfo::from_der(&der).ok()?;
+    let data: SignedData = info.content.decode_as().ok()?;
+    let sid = &data.signer_infos.0.as_slice().first()?.sid;
+    let SignerIdentifier::IssuerAndSerialNumber(who) = sid else {
+        return None;
+    };
+    let certs = data.certificates?;
+    let leaf = certs
+        .0
+        .iter()
+        .filter_map(|c| match c {
+            CertificateChoices::Certificate(cert) => Some(cert),
+            _ => None,
+        })
+        .find(|c| {
+            c.tbs_certificate.serial_number == who.serial_number
+                && c.tbs_certificate.issuer == who.issuer
+        })?;
+    let cn_oid = ObjectIdentifier::new_unwrap("2.5.4.3");
+    let attr = leaf
+        .tbs_certificate
+        .subject
+        .0
+        .iter()
+        .flat_map(|rdn| rdn.0.iter())
+        .find(|a| a.oid == cn_oid)?;
+    let raw = String::from_utf8_lossy(attr.value.value());
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !c.is_control() && !brigalow_core::text::disguises(*c))
+        .take(100)
+        .collect();
+    let cleaned = cleaned.trim().to_string();
+    (!cleaned.is_empty()).then_some(cleaned)
+}
+
+/// Decodes a PowerShell script (whether unsigned or already signed), returning its body
+/// without the signature block plus the signer's Common Name if an embedded CMS block is present.
+pub fn inspect_script(script: &[u8]) -> std::result::Result<ScriptInspection, ScriptError> {
+    let (Text::Bytes(body) | Text::Utf16(body)) = decode_text(script)?;
+    let body = body.trim_start_matches('\u{feff}');
+    if let Some((head, tail)) = body.split_once(MARKER) {
+        let block = tail.trim_start_matches(['\r', '\n']);
+        Ok(ScriptInspection {
+            signed: true,
+            signer: extract_script_signer(block),
+            source: head.to_owned(),
+        })
+    } else {
+        Ok(ScriptInspection {
+            signed: false,
+            signer: None,
+            source: body.to_owned(),
+        })
+    }
+}
 
 #[derive(Sequence)]
 struct SipInfo {
@@ -72,28 +183,8 @@ enum Text {
 }
 // The byte-order mark stays in the text: PowerShell signatures cover it.
 fn text(script: &[u8]) -> std::result::Result<Text, ScriptError> {
-    let text = if script.starts_with(&[0xef, 0xbb, 0xbf]) {
-        Text::Bytes(String::from_utf8(script.to_vec()).map_err(|_| ScriptError::Encoding)?)
-    } else if script.starts_with(&[0xff, 0xfe]) {
-        if !script.len().is_multiple_of(2) {
-            return Err(ScriptError::Encoding);
-        }
-        let units: Vec<u16> = script
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| u16::from_le_bytes(*pair))
-            .collect();
-        Text::Utf16(String::from_utf16(&units).map_err(|_| ScriptError::Encoding)?)
-    } else if script.is_ascii() {
-        Text::Bytes(String::from_utf8(script.to_vec()).map_err(|_| ScriptError::Encoding)?)
-    } else {
-        return Err(ScriptError::Encoding);
-    };
+    let text = decode_text(script)?;
     let (Text::Bytes(body) | Text::Utf16(body)) = &text;
-    if body.contains('\0') {
-        return Err(ScriptError::Encoding);
-    }
     if body.contains(MARKER) {
         return Err(ScriptError::AlreadySigned);
     }
@@ -307,6 +398,18 @@ mod tests {
             check(format!("1\r\n{MARKER}\r\n").as_bytes()),
             Err(ScriptError::AlreadySigned)
         );
+        let unsigned = inspect_script(b"Write-Output 'hi'\r\n").unwrap();
+        assert!(!unsigned.signed);
+        assert_eq!(unsigned.signer, None);
+        assert_eq!(unsigned.source, "Write-Output 'hi'\r\n");
+
+        let fake_signed = inspect_script(
+            format!("Write-Output 'hi'\r\n{MARKER}\r\n# notbase64\r\n{END_MARKER}\r\n").as_bytes(),
+        )
+        .unwrap();
+        assert!(fake_signed.signed);
+        assert_eq!(fake_signed.signer, None);
+        assert_eq!(fake_signed.source, "Write-Output 'hi'\r\n");
     }
     #[test]
     fn digest_covers_every_byte_including_the_byte_order_mark() {
