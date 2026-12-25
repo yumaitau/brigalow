@@ -178,9 +178,18 @@ impl Service {
     }
     /// Room for work nobody is waiting for, if there's any right now. It never joins the queue, where it would hold up
     /// people's uploads.
-    pub(crate) fn spare(&self, size: usize) -> Option<tokio::sync::OwnedSemaphorePermit> {
+    pub(crate) fn spare(&self, size: usize) -> Option<[tokio::sync::OwnedSemaphorePermit; 2]> {
         let places = places(Kind::Script, size, self.checks_at_once);
-        self.slots.clone().try_acquire_many_owned(places).ok()
+        // As for a folder, this can't take the last places, which are kept for one person with one file.
+        let most = for_folders(self.checks_at_once);
+        let turn = self.folder_slots.clone();
+        let turn = turn.try_acquire_many_owned(places.min(most)).ok()?;
+        let slot = self.slots.clone().try_acquire_many_owned(places).ok()?;
+        Some([turn, slot])
+    }
+    pub(crate) fn projects(&self, org: Uuid) -> Vec<Uuid> {
+        let mine = self.bindings.iter().filter(|b| b.org == org);
+        mine.map(|b| b.project).collect()
     }
     pub(crate) fn review_policy(&self, org: Uuid, project: Uuid) -> Option<&str> {
         self.binding(org, project).map(|b| b.review_policy.as_str())

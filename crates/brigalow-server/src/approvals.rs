@@ -1,4 +1,5 @@
 use crate::{
+    intake::NOW_BLOCKED,
     outcome::{self, Outcome, Value, When},
     people::People,
     web::{self, Result, WebError},
@@ -286,7 +287,13 @@ pub async fn page(
     };
     let people = People::load(&tenant, &session.principal.actor, involved(&request)).await?;
     let progress = tenant.progress(id).await?;
-    let (status, tone) = status(request.state, request.failure.as_deref());
+    let (mut status, mut tone) = status(request.state, request.failure.as_deref());
+    if crate::again::blocked(&state, org, &[id])
+        .await?
+        .contains(&id)
+    {
+        (status, tone) = (NOW_BLOCKED.label, NOW_BLOCKED.tone);
+    }
     let view = RequestTemplate {
         shell: web::Shell::load(&state, org, &session, "requests").await?,
         id,
@@ -516,10 +523,18 @@ pub async fn queue(
         };
         format!("/orgs/{org}/{page}/{}", r.submission.request_id)
     };
+    let ids: Vec<_> = settled
+        .iter()
+        .map(|(r, _)| r.submission.request_id)
+        .collect();
+    let blocked = crate::again::blocked(&state, org, &ids).await?;
     let decided = settled
         .iter()
         .map(|(r, progress)| {
-            let (label, tone) = status(r.state, r.failure.as_deref());
+            let (label, tone) = match blocked.contains(&r.submission.request_id) {
+                true => (NOW_BLOCKED.label, NOW_BLOCKED.tone),
+                false => status(r.state, r.failure.as_deref()),
+            };
             Settled {
                 href: href(r),
                 name: r.submission.artifact_name.clone(),

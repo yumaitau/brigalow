@@ -519,7 +519,7 @@ async fn api_folder(
         "reference": folder.reference,
         "expected": folder.expected,
         "all_sent": folder.sent_at.is_some(),
-        "counts": {"files": c.files, "busy": c.busy, "review": c.review, "signed": c.signed, "stopped": c.stopped, "left_out": c.left_out},
+        "counts": {"files": c.files, "busy": c.busy, "review": c.review, "signed": c.signed, "blocked_since_signed": c.blocked_since, "stopped": c.stopped, "left_out": c.left_out},
         "files": each.collect::<Vec<_>>(),
     })))
 }

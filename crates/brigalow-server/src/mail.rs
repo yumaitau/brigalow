@@ -529,8 +529,11 @@ impl Mailer {
         let unread = tenant.found_later(Which::Unread).await?;
         if let Some(newest) = unread.first().map(|f| f.found_at) {
             let day = newest.div_euclid(24 * HOUR);
+            let projects: Vec<Uuid> = unread.iter().map(|f| f.project).collect();
             for (user, p) in &people {
-                if p.allows(Action::Approve) || p.allows(Action::ManageIdentity) {
+                if p.allows(Action::ManageIdentity)
+                    || crate::again::reviews_any(state, p, projects.clone()).await?
+                {
                     let reason = format!("unread:{day}:{}", user.actor);
                     tenant
                         .queue_mail(&reason, &user.actor, "unread", "signed", &none)
@@ -667,7 +670,11 @@ impl Mailer {
                 let path = format!("folders/{id}");
                 if mail.kind == "folder-done" {
                     let mut lines = vec![("Signed", format!("{} of {}", c.signed, c.files))];
-                    for (label, n) in [("Not signed", c.stopped), ("Left out", c.left_out)] {
+                    for (label, n) in [
+                        ("Now blocked", c.blocked_since),
+                        ("Not signed", c.stopped),
+                        ("Left out", c.left_out),
+                    ] {
                         if n > 0 {
                             lines.push((label, n.to_string()));
                         }
@@ -744,12 +751,14 @@ impl Mailer {
                 )
             }
             "unread" => {
-                let title = match tenant.looked_again().await?.unread {
+                let unread = tenant.found_later(Which::Unread).await?;
+                let title = match unread.len() {
                     0 => return Ok(None),
                     1 => "1 signed file needs a reviewer".to_string(),
                     n => format!("{n} signed files need a reviewer"),
                 };
-                let what = if person.allows(Action::Approve) {
+                let projects = unread.iter().map(|f| f.project);
+                let what = if crate::again::reviews_any(state, person, projects).await? {
                     "Open each one, read it, then say if it\u{2019}s fine. You can\u{2019}t do that for your own."
                 } else {
                     "Ask a reviewer who didn\u{2019}t upload them to read them."

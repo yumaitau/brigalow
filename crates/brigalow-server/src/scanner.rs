@@ -64,7 +64,7 @@ fn try_again<T>(mut check: impl FnMut() -> Result<T>) -> Result<T> {
         };
         let left = match why {
             "sandbox_start" | "sandbox_start_timeout" => &mut starts,
-            "sandbox_unavailable" | "sandbox_failed" => &mut checks,
+            "sandbox_unreachable" | "sandbox_unavailable" | "sandbox_failed" => &mut checks,
             _ => return Err(why),
         };
         *left -= 1;
@@ -239,7 +239,14 @@ impl Scanner {
             .bearer_auth(token)
             .json(body)
             .send()
-            .map_err(|_| "sandbox_unavailable")?;
+            .map_err(|e| match e.is_connect() {
+                true => "sandbox_unreachable",
+                false => "sandbox_unavailable",
+            })?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            // An older image, which doesn't know how to do this.
+            return Err("sandbox_too_old");
+        }
         if !response.status().is_success() {
             return Err("sandbox_failed");
         }

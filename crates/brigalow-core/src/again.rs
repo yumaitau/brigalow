@@ -2,7 +2,7 @@
 //! when something already signed wouldn't be today.
 use crate::intake::{kind, Finding, Kind, Severity, WithoutReview};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 /// What the sandbox says about a file it has only read, never run.
@@ -44,8 +44,15 @@ pub struct Later {
 impl Answer {
     /// Ties an answer to the files that were sent, and refuses one that doesn't fit.
     pub fn check(&self, nonce: Uuid, sent: &[(Uuid, String)]) -> Result<(), &'static str> {
+        // Some of this is kept for good in the audit log, so it can't be any length.
+        let short = |s: &String| s.len() <= 300;
         let fits = |a: &Again| {
-            a.findings.len() <= 200
+            a.infected.iter().all(short)
+                && a.not_exercised.iter().chain(&a.windows_reads).all(short)
+                && a.findings
+                    .iter()
+                    .all(|f| short(&f.rule) && f.detail.len() <= 2000)
+                && a.findings.len() <= 200
                 && a.not_exercised.len() <= 200
                 && a.windows_reads.len() <= 200
                 && sent
@@ -114,27 +121,29 @@ impl Again {
     }
 }
 impl Later {
-    /// Whether this says anything that wasn't already in the last one. Fewer of the same thing isn't news.
+    /// Whether this says anything that wasn't already in the last one. More of the same thing is news, and fewer isn't.
     pub fn adds_to(&self, before: &Later) -> bool {
-        let known: BTreeSet<_> = before.reasons.iter().flat_map(points).collect();
-        let now = self.reasons.iter().flat_map(points);
-        self.concern != before.concern || now.into_iter().any(|p| !known.contains(&p))
+        let known: BTreeMap<_, _> = before.reasons.iter().flat_map(points).collect();
+        let mut now = self.reasons.iter().flat_map(points);
+        self.concern != before.concern
+            || now.any(|(point, times)| known.get(&point).is_none_or(|was| times > *was))
     }
 }
 
-/// What a finding is about, without how many times it came up. One about several commands is several points.
-fn points(finding: &Finding) -> Vec<(&str, &str)> {
-    let mut detail = finding.detail.as_str();
+/// What a finding is about, and how many times it came up. One about several commands is several points.
+fn points(finding: &Finding) -> Vec<((&str, &str), u64)> {
+    let (mut detail, mut times) = (finding.detail.as_str(), 1);
     if let Some((start, count)) = detail.rsplit_once(" (") {
-        let times = count.strip_suffix(" times)");
-        if times.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) {
-            detail = start;
+        if let Some(Ok(n)) = count.strip_suffix(" times)").map(str::parse) {
+            (detail, times) = (start, n);
         }
     }
     let rule = finding.rule.as_str();
     match (rule, detail.split_once(": ")) {
-        ("not-exercised", Some((_, commands))) => commands.split(", ").map(|c| (rule, c)).collect(),
-        _ => vec![(rule, detail)],
+        ("not-exercised", Some((_, commands))) => {
+            commands.split(", ").map(|c| ((rule, c), 1)).collect()
+        }
+        _ => vec![((rule, detail), times)],
     }
 }
 
@@ -217,9 +226,8 @@ mod tests {
         );
         assert!(!one.adds_to(&one) && !one.adds_to(&two) && two.adds_to(&one));
         assert!(of(&[(Severity::High, "x")]).adds_to(&one));
-        // How many times it came up doesn't matter, but what it was does.
         let thrice = of(&[(Severity::Medium, "x (3 times)")]);
-        assert!(!thrice.adds_to(&one) && !one.adds_to(&thrice));
+        assert!(thrice.adds_to(&one) && !one.adds_to(&thrice) && !thrice.adds_to(&thrice));
         assert!(of(&[(Severity::Medium, "x (three times)")]).adds_to(&one));
         let commands = |names: &[&str]| {
             let mut f = file(&[]);
@@ -293,5 +301,14 @@ mod tests {
         for answer in wrong {
             assert!(answer.check(nonce, &sent).is_err(), "{answer:?}");
         }
+        // A long story could fill the audit log.
+        let long = "x".repeat(2001);
+        let mut told = good.clone();
+        told.files = vec![file(&[(Severity::Medium, &long)])];
+        assert!(told.check(nonce, &sent).is_err());
+        told.files = vec![file(&[(Severity::Medium, &long[..2000])])];
+        assert!(told.check(nonce, &sent).is_ok());
+        told.files[0].not_exercised = vec![long];
+        assert!(told.check(nonce, &sent).is_err());
     }
 }

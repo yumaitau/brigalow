@@ -512,7 +512,19 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
         let outside = &outside;
         tokio::task::block_in_place(|| outside.mailer(org))
     };
-    let state = sending(&f, &mailer);
+    let mut state = sending(&f, &mailer);
+    let project = f.objects[0][0];
+    state.intake = tokio::task::block_in_place(|| {
+        let target = brigalow_server::scanner::Target::Http {
+            url: "http://127.0.0.1:9/".parse().unwrap(),
+            token: String::new().into(),
+        };
+        let scanner = brigalow_server::scanner::Scanner::new(target).unwrap();
+        let binding =
+            json!({"org":org,"project":project,"auto_policy":"auto","review_policy":"review"});
+        let bindings = vec![serde_json::from_value(binding).unwrap()];
+        Some(Service::new(bindings, scanner, 3).unwrap())
+    });
     for (who, name, login, roles) in [
         ("priya", "Priya", "priya@example.test", vec![Role::OrgAdmin]),
         (
@@ -714,8 +726,29 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
                 .bind(org).bind(id).bind(later).bind(hours).execute(&admin).await.unwrap();
         }
     };
+    // Only the reviewers its policy names are asked. Jo has no address, and Sam uploaded it.
+    let policy = json!({"id":f.objects[0][2],"name":"review","project":project,"key":f.objects[0][1],"purpose":"intake","claims":{},
+        "algorithms":["rsa3072"],"timestamp":"disabled","approval":{"approvers":["alex","jo"],"required":1,"ttl_seconds":600}});
+    serde_json::from_value::<brigalow_core::policy::Policy>(policy.clone()).unwrap();
+    sqlx::query("UPDATE brigalow.policies SET name='review', record=$2 WHERE id=$1")
+        .bind(f.objects[0][2])
+        .bind(policy)
+        .execute(&f.admin)
+        .await
+        .unwrap();
     found(ids[0], "harmful", 0).await;
     found(ids[1], "unread", 0).await;
+    sqlx::query("UPDATE brigalow.sign_requests SET state='signed', record=jsonb_set(record,'{state}','\"signed\"') WHERE id=ANY($1)")
+        .bind(&ids[..2])
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    // A folder doesn't count a blocked file as signed either.
+    let counts = tenant.folder(folder).await.unwrap().unwrap().counts;
+    assert_eq!(
+        (counts.signed, counts.blocked_since, counts.stopped),
+        (1, 1, 28)
+    );
     look().await;
     let sent = look().await[3..].to_vec();
     let subjects = |sent: &[(String, String, String)]| {

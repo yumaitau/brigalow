@@ -1048,6 +1048,7 @@ fn folder(viewer: &str, kinds: &[Sample], show: &str) -> folders::FolderTemplate
         files: files.len() as i64,
         busy: count(&["scanning", "signing"]),
         review: count(&["awaiting_approval"]),
+        blocked_since: 0,
         signed: count(&["signed"]),
         stopped: count(&["blocked", "rejected", "expired", "failed"]),
         left_out: 2,
@@ -1095,6 +1096,7 @@ fn folder_list(viewer: &str, takes: Takes) -> folders::IndexTemplate {
         when: When(NOW - 86400),
         counts: Counts {
             files: counts.iter().sum(),
+            blocked_since: 0,
             signed: counts[0],
             review: counts[1],
             busy: counts[2],
@@ -2532,6 +2534,10 @@ fn a_signed_file_says_what_was_found_since() {
     assert!(
         own.contains("You read this after it was signed")
             && own.contains("You said it\u{2019}s fine")
+    );
+    // Whoever thinks better of it can still stop it.
+    assert!(
+        own.contains("Found something wrong?") && own.contains("Stop it") && !own.contains(fine)
     );
     let stopped = page("script-news-stopped");
     assert!(

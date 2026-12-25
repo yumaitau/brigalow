@@ -16,6 +16,9 @@ async fn look_again(headers: HeaderMap, Json(input): Json<Value>) -> (StatusCode
     assert_eq!(headers["authorization"], "Bearer sandbox-token");
     let (kit, news) = NEWS.lock().unwrap().clone();
     let files = input["files"].as_array().unwrap();
+    if news.contains(&("", "old")) {
+        return (StatusCode::NOT_FOUND, Json(json!({})));
+    }
     let crash = |f: &Value| news.iter().any(|(n, w)| f["name"] == *n && *w == "crash");
     if files.iter().any(crash) {
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({})));
@@ -1777,4 +1780,44 @@ async fn signed_files_are_looked_at_again(
         "{tries:?}"
     );
     assert_eq!(download(fine, "download").await, StatusCode::CONFLICT);
+    // An image that's too old to do this says nothing about the files, so it doesn't count against them.
+    age("rechecks", "checked_at", "intake_id").await;
+    NEWS.lock().unwrap().1 = vec![("", "old")];
+    assert_eq!(look().await, Err("sandbox_too_old"));
+    let most: Option<i32> = sqlx::query_scalar(
+        "SELECT max(unfinished) FROM brigalow.rechecks WHERE org_id=$1 AND intake_id=ANY($2)",
+    )
+    .bind(org)
+    .bind(&ids)
+    .fetch_one(&f.admin)
+    .await
+    .unwrap();
+    assert_eq!(most, Some(1));
+    // Two servers looked at the same file. The second to finish can't clear what the first found, but it can add to it.
+    use brigalow_core::again::{Concern, Later};
+    use brigalow_store::again::Look;
+    let tenant = f.store.tenant(org);
+    let due = tenant.due_again(100).await.unwrap();
+    let file = due.iter().find(|d| d.id == virus).unwrap();
+    let harm = Later {
+        concern: Concern::Harmful,
+        reasons: vec![brigalow_core::intake::Finding {
+            rule: "antivirus".into(),
+            severity: brigalow_core::intake::Severity::High,
+            detail: "Matched Something.New".into(),
+            line: None,
+        }],
+    };
+    let save = |later: Option<Later>| {
+        let tenant = &tenant;
+        async move {
+            let look = Look::Finished("rules 9");
+            tenant.save_again(file, look, later.as_ref()).await.unwrap()
+        }
+    };
+    assert!(!save(None).await);
+    assert!(save(Some(harm.clone())).await);
+    assert_eq!(download(virus, "download").await, StatusCode::CONFLICT);
+    assert!(!save(None).await && !save(Some(harm)).await);
+    assert_eq!(download(virus, "download").await, StatusCode::CONFLICT);
 }

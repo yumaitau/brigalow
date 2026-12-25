@@ -81,16 +81,23 @@ pub async fn look(state: &AppState, org: Uuid) -> std::result::Result<Turn, &'st
         .clone();
     let (tenant, scanner) = (state.store.tenant(org), service.scanner.clone());
     let most = scanner.at_once();
-    let due = tenant.due_again(most).await.map_err(|_| "database")?;
-    let due = together(due, most);
+    let all = tenant.due_again(most).await.map_err(|_| "database")?;
+    let size = |due: &[Due]| -> usize {
+        let sizes = due.iter().map(|f| usize::try_from(f.size).unwrap_or(0));
+        sizes.sum()
+    };
+    let mut due = together(all.clone(), most);
     if due.is_empty() {
         return Ok(Turn::Nothing);
     }
-    let total: usize = due
-        .iter()
-        .map(|f| usize::try_from(f.size).unwrap_or(0))
-        .sum();
-    let Some(_spare) = service.spare(total) else {
+    let mut spare = service.spare(size(&due));
+    if spare.is_none() {
+        // A big file needs the whole server. The small ones behind it don't have to wait for that.
+        let small = all.into_iter().filter(|f| f.size <= MOST_BYTES).collect();
+        due = together(small, most);
+        spare = service.spare(size(&due)).filter(|_| !due.is_empty());
+    }
+    let Some(_spare) = spare else {
         return Ok(Turn::Busy);
     };
     let mut files = vec![];
@@ -118,7 +125,11 @@ pub async fn look(state: &AppState, org: Uuid) -> std::result::Result<Turn, &'st
             if why.starts_with("sandbox_start")
                 || matches!(
                     why,
-                    "sandbox_refused" | "sandbox_identity" | "sandbox_address"
+                    "sandbox_refused"
+                        | "sandbox_identity"
+                        | "sandbox_address"
+                        | "sandbox_unreachable"
+                        | "sandbox_too_old"
                 ) =>
         {
             return Err(why)
@@ -160,16 +171,16 @@ pub(crate) struct News {
     pub read: Option<(String, bool, When)>,
     /// Why they said not to use it.
     pub stopped: Option<String>,
-    /// Whether the person looking can say it's fine, or stop it.
+    /// Whether the person looking can say it's fine. They can stop it even after someone else has said that.
     pub can_read: bool,
+    pub can_stop: bool,
     /// Goes back with their answer, so it only counts for what they were shown.
     pub found_at: i64,
-    /// How many more things were found than fit.
-    pub more: usize,
 }
 /// `reviews` is whether they're one of the project's reviewers.
 pub(crate) fn news(file: &LaterFile, p: &Principal, reviews: bool, people: &People) -> News {
-    let reasons = file.later.reasons.iter().take(SHOWN);
+    let reasons = file.later.reasons.iter();
+    let can_stop = !file.blocked() && reviews && file.independent_of(&p.actor);
     News {
         blocked: file.blocked(),
         reasons: reasons.map(|r| (r.line, r.detail.clone())).collect(),
@@ -179,16 +190,11 @@ pub(crate) fn news(file: &LaterFile, p: &Principal, reviews: bool, people: &Peop
             .as_ref()
             .map(|(who, at)| (people.full(who), *who == p.actor, When(*at))),
         stopped: file.stopped.clone(),
-        can_read: !file.blocked()
-            && file.read.is_none()
-            && reviews
-            && file.independent_of(&p.actor),
+        can_read: can_stop && file.read.is_none(),
+        can_stop,
         found_at: file.found_at,
-        more: file.later.reasons.len().saturating_sub(SHOWN),
     }
 }
-/// How many things to list on a page.
-const SHOWN: usize = 20;
 /// Whether this person can review files in a project: an approver, and one its policy names if it names any. One is
 /// enough, even where a new upload would need two, because the file is already signed.
 pub(crate) async fn reviews(
@@ -210,6 +216,19 @@ pub(crate) async fn reviews(
         .await?;
     let rule = policy.and_then(|policy| policy.approval);
     Ok(rule.is_some_and(|rule| rule.names(&p.actor)))
+}
+/// Whether this person reviews files in any of these projects.
+pub(crate) async fn reviews_any(
+    state: &AppState,
+    p: &Principal,
+    projects: impl IntoIterator<Item = Uuid>,
+) -> std::result::Result<bool, Error> {
+    for project in projects.into_iter().collect::<BTreeSet<_>>() {
+        if reviews(state, p, project).await? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 /// Which of these files were blocked after they were signed, by a threat list, a newer check or a reviewer.
 pub(crate) async fn blocked(

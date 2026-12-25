@@ -423,7 +423,7 @@ pub(crate) async fn a_token_can_send_one(f: &Fixture, tokens: [&str; 2], reviewe
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         all = look().await;
     }
-    let counts = json!({"files":5,"busy":0,"review":1,"signed":1,"stopped":0,"left_out":3});
+    let counts = json!({"files":5,"busy":0,"review":1,"signed":1,"blocked_since_signed":0,"stopped":0,"left_out":3});
     assert_eq!(all["counts"], counts, "{all}");
     let file = |all: &Value, path: &str| {
         let files = all["files"].as_array().unwrap();

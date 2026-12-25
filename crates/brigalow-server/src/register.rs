@@ -228,14 +228,21 @@ pub async fn page(
         read: read.map_or("all", |r| r.1),
         groups: Read::EVERY.map(group).into(),
         key: query.key,
-        reviews: p.allows(Action::Approve),
+        reviews: match state.intake.as_ref() {
+            Some(service) => crate::again::reviews_any(&state, p, service.projects(org)).await?,
+            None => false,
+        },
         carry: query.carry(),
         total,
         unread,
         entries: files.iter().map(|f| Entry::new(f, &people)).collect(),
         older: files.last().filter(|_| more).map(|f| f.listed.intake.id),
         first_page: query.after.is_none(),
-        overdue: looked.is_some_and(|at| at + 3 * 86_400 < crate::auth::now()),
+        overdue: match looked {
+            None => tenant.signed_since().await?,
+            looked => looked,
+        }
+        .is_some_and(|at| at + 3 * 86_400 < crate::auth::now()),
         looked: looked.map(When),
         from: find
             .from

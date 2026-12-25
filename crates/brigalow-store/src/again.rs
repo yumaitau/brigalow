@@ -3,6 +3,7 @@ use crate::*;
 use brigalow_core::again::{Concern, Later};
 
 /// A signed file to look at again.
+#[derive(Clone)]
 pub struct Due {
     pub id: Uuid,
     pub name: String,
@@ -136,8 +137,9 @@ impl Tenant {
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?;
-        if before.as_ref().map(|b| b.3) != file.seen {
-            // Another server has looked since, perhaps with newer rules.
+        // If another server has looked since, perhaps with newer rules, this only counts if it found something harmful.
+        let stale = before.as_ref().map(|b| b.3) != file.seen;
+        if stale && later.is_none_or(|l| l.concern != Concern::Harmful) {
             return Ok(false);
         }
         let (known, read_at, stopped, _) = before.unwrap_or_default();
@@ -146,17 +148,19 @@ impl Tenant {
             Look::Finished(kit) => (Some(kit), true),
             Look::Unfinished => (None, false),
         };
-        sqlx::query(
-            "INSERT INTO brigalow.rechecks AS c (org_id,intake_id,kit,unfinished) VALUES ($1,$2,$3,$4)
-             ON CONFLICT (org_id,intake_id) DO UPDATE SET kit=excluded.kit, checked_at=clock_timestamp(),
-                 unfinished=CASE WHEN excluded.unfinished=0 THEN 0 ELSE c.unfinished+1 END",
-        )
-        .bind(self.org_id)
-        .bind(id)
-        .bind(kit)
-        .bind(i32::from(!finished))
-        .execute(&mut *tx)
-        .await?;
+        if !stale {
+            sqlx::query(
+                "INSERT INTO brigalow.rechecks AS c (org_id,intake_id,kit,unfinished) VALUES ($1,$2,$3,$4)
+                 ON CONFLICT (org_id,intake_id) DO UPDATE SET kit=excluded.kit, checked_at=clock_timestamp(),
+                     unfinished=CASE WHEN excluded.unfinished=0 THEN 0 ELSE c.unfinished+1 END",
+            )
+            .bind(self.org_id)
+            .bind(id)
+            .bind(kit)
+            .bind(i32::from(!finished))
+            .execute(&mut *tx)
+            .await?;
+        }
         let new = match (later, &known) {
             // A person has said not to use it, and nothing found since changes that.
             _ if stopped => false,
@@ -299,6 +303,20 @@ impl Tenant {
             blocked,
             unread,
         })
+    }
+    /// When the oldest signed file that's still here was signed, for noticing that nothing has ever been looked at again.
+    pub async fn signed_since(&self) -> Result<Option<i64>, Error> {
+        let mut tx = self.begin().await?;
+        let at = sqlx::query_scalar(
+            "SELECT floor(extract(epoch FROM min(r.closed_at)))::bigint FROM brigalow.sign_requests r
+             JOIN brigalow.script_intakes i ON i.org_id=r.org_id AND i.id=r.id AND i.deleted_at IS NULL
+             WHERE r.org_id=$1 AND r.state='signed'",
+        )
+        .bind(self.org_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(at)
     }
     /// Someone has read a file that nobody read before it was signed. They say it's fine, or why nobody should use it.
     /// `found_at` is what they were shown, so they can't be taken to accept something found since. The caller checks

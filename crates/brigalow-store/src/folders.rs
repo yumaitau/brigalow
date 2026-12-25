@@ -29,7 +29,9 @@ pub struct Counts {
     pub files: i64,
     pub busy: i64,
     pub review: i64,
+    /// Without any that were blocked since.
     pub signed: i64,
+    pub blocked_since: i64,
     pub stopped: i64,
     /// Files nobody could sign, such as ones that are already signed.
     pub left_out: i64,
@@ -79,6 +81,7 @@ type FolderRow = (
     i64,
     i64,
     i64,
+    i64,
 );
 /// Each path counts once, and lands in the same group the website shows it in.
 const FOLDERS: &str =
@@ -86,13 +89,16 @@ const FOLDERS: &str =
             floor(extract(epoch FROM max(p.added_at)))::bigint, f.expected, floor(extract(epoch FROM f.sent_at))::bigint, count(p.path),
             count(*) FILTER (WHERE i.state='scanning' OR (i.state='submitted' AND (r.id IS NULL OR r.state NOT IN ('awaiting_approval','signed','rejected','expired','failed')))),
             count(*) FILTER (WHERE r.state='awaiting_approval'),
-            count(*) FILTER (WHERE r.state='signed'),
+            count(*) FILTER (WHERE r.state='signed' AND NOT b.blocked),
             count(*) FILTER (WHERE i.state IN ('blocked','failed') OR r.state IN ('rejected','expired','failed')),
-            count(p.problem)
+            count(p.problem), count(*) FILTER (WHERE r.state='signed' AND b.blocked)
      FROM brigalow.folders f
      LEFT JOIN brigalow.folder_files p ON p.org_id=f.org_id AND p.folder_id=f.id
      LEFT JOIN brigalow.script_intakes i ON i.org_id=p.org_id AND i.id=p.intake_id
      LEFT JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
+     CROSS JOIN LATERAL (SELECT EXISTS (SELECT 1 FROM brigalow.rechecks c WHERE c.org_id=i.org_id AND c.intake_id=i.id
+             AND c.found IS NOT NULL AND (c.found->>'concern'='harmful' OR c.stopped_reason IS NOT NULL))
+         OR EXISTS (SELECT 1 FROM brigalow.late_matches l WHERE l.org_id=i.org_id AND l.intake_id=i.id) AS blocked) b
      WHERE f.org_id=$1 AND ($2::uuid IS NULL OR f.id=$2) AND ($3::text IS NULL OR f.owner=$3)
        AND ($4::int IS NULL OR f.sent_at > clock_timestamp() - make_interval(days => $4))
      GROUP BY f.org_id, f.id ORDER BY coalesce(f.sent_at, f.created_at) DESC, f.id LIMIT 100";
@@ -228,6 +234,7 @@ impl Tenant {
                     signed: r.12,
                     stopped: r.13,
                     left_out: r.14,
+                    blocked_since: r.15,
                 },
             })
             .collect())
