@@ -22,6 +22,7 @@
 | `outbox`, `mail_status` | Emails waiting to go, and whether sending works | Yes, by the scheduler |
 | `threat_feeds`, `indicators`, `techniques` | Each list, and how far it has got | Yes, as each list says |
 | `script_observables` | The fingerprints of each file, and the addresses it mentions | Add only |
+| `fingerprints` | The hash Windows works out for each file, for the block list. It’s kept after the file is erased | Add only |
 | `late_matches` | Signed files that were listed later | Add only |
 | `rechecks` | When each signed file was last checked again, what was found, and who read it | Yes, by the scheduler and by reviewers |
 | `rate_limits` | Recent request counts | Yes, and old ones are cleared |

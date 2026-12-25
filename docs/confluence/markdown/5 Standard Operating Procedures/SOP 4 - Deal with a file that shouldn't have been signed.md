@@ -7,9 +7,9 @@
 | When | Straight away |
 | Time | Depends on how far it has spread |
 
-A signed file keeps working wherever it is, even if you block whoever uploaded it. You have to stop it on the computers. Brigalow can’t withdraw one signed file either, so tell people not to download it.
+A signed file keeps working wherever it is, even if you block whoever uploaded it. So stop it in Brigalow first, then on the computers.
 
-1.  Open the file’s page. Note its name, who uploaded it, who approved it and when. For a program or installer, note what **The uploader says** too.
+1.  Open the file’s page. At the bottom, choose **Stop it** and say why. Nobody can download it after that, and administrators and whoever uploaded it get an email. You can’t undo this, and Brigalow won’t sign the same file again. Note the file’s name, who uploaded it, who approved it and when. For a program or installer, note what **The uploader says** too.
 
     ![A signed script’s page](images/signed.png)
 
@@ -31,12 +31,31 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
     | Option | Stops | Side effects |
     |----|----|----|
     | Delete the file where it was shared | Honest use | Copies elsewhere still run |
-    | Add a deny rule for that file to App Control | That exact file, everywhere App Control is on. A script may still run, but restricted, so delete it as well. It doesn’t stop Office files | None for other files |
+    | Send out Brigalow’s block list, as below | Programs on the list don’t run. A script still runs, but restricted, so delete it as well. It doesn’t stop Office files | None, if only programs are on the list. If a script is, what people type into PowerShell is restricted too, unless App Control already does that |
     | Stop trusting the signing certificate (SOP 9) | Everything signed with that key. Programs and installers stop only where App Control is on | Every other signed file stops too |
 
-    **For an installer, add a deny rule for each program it installs as well.** Blocking the installer only stops new installs, so uninstall it wherever it’s already on.
+    **For an installer,** blocking it only stops new installs, so uninstall it wherever it’s already on. We haven’t tested the block list with an installer.
 
-    We haven’t tested deny rules with files Brigalow signed. Try yours on one computer first.
+    **To use the block list.** It needs Windows 10 version 1903, Windows Server 2022, or later. It works beside the App Control policy you already have.
+
+    1.  Open **Scripts**, choose **Signed files**, then **Now blocked**. Choose **Download the block list**. You need to be an administrator or auditor.
+
+    2.  On one test computer, open Windows PowerShell as an administrator, in the folder with the list, and run:
+
+        ``` powershell
+        [xml] $list = Get-Content .\brigalow-block-list.xml
+        $id = $list.SiPolicy.PolicyID
+        ConvertFrom-CIPolicy .\brigalow-block-list.xml ".\$id.cip"
+        CiTool --update-policy ".\$id.cip"
+        ```
+
+        `CiTool` comes with Windows 11 version 22H2, Windows Server 2025, and later. On older ones, copy the `.cip` file to `C:\Windows\System32\CodeIntegrity\CiPolicies\Active` and restart.
+
+    3.  Check that the file doesn’t run, or that a script is restricted, and that your other tools still work.
+
+    4.  Send the `.cip` file to the rest with Intune, or the tool you use for App Control. Group Policy can’t send a second policy.
+
+    Download and send a new list whenever something else is blocked. It replaces the old one. To take it away, run `CiTool --remove-policy $id`.
 
 6.  If a malicious program or installer has already run on a computer, treat that computer as compromised. Stopping the file doesn’t undo what it did.
 

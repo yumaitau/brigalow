@@ -107,16 +107,22 @@ Brigalow checks signed files again each day. When its rules change, a script it 
 4.  If it isn’t, choose **Stop it** and say why. Whoever uploaded it sees your reason.
 5.  Tell your IT security team about one you stopped. Copies already on computers still run.
 
-Nobody can download a file you’ve stopped, and you can’t undo it. If it turns out to be fine, ask for it to be uploaded again.
+Nobody can download a file you’ve stopped, and you can’t undo it. Brigalow won’t sign the same file again either, so check that you have the right one.
 
-## 5.9 If you can’t see the buttons
+## 5.9 If you find something wrong later
+
+You can stop a signed file even if you or someone else approved it. Open its page and choose **Stop it** at the bottom. You need to be a reviewer, an administrator, or the person who uploaded it. Say why. Nobody can download it after that, and you can’t undo it. It stops every signed copy of the same file, and Brigalow won’t sign that file again. If someone else has uploaded the same file, ask an administrator to stop it.
+
+Copies already on computers still run, so tell your IT security team as well.
+
+## 5.10 If you can’t see the buttons
 
 - It’s your own script. The page says who can decide.
 - Your organisation has named particular reviewers, and you aren’t one of them.
 - It was blocked. Nobody can approve a blocked script.
 - You’re a key custodian. Custodians can’t approve anything.
 
-## 5.10 If you make a mistake
+## 5.11 If you make a mistake
 
 You can’t change a decision after it’s made.
 

@@ -17,7 +17,7 @@ Brigalow has stopped anyone downloading it, but copies on computers still run.
 
     *Figure 1. A signed script that’s now on a threat list*
 
-2.  Treat it as real until you know otherwise. Follow SOP 4 to find and stop the copies.
+2.  Treat it as real until you know otherwise. Follow SOP 4 from step 2 to find and stop the copies.
 
 3.  Talk to whoever uploaded it. Did they write that part? Where did it come from? For a program or installer, the page shows what they said when they uploaded it.
 

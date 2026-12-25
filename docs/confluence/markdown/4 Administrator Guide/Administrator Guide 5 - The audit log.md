@@ -40,6 +40,12 @@ Files stay on the list after Brigalow deletes its copies. People who only upload
 | **Now blocked** | Something harmful was found after it was signed, a threat list named it, or a reviewer stopped it. Nobody can download it | SOP 17, straight away |
 | **Needs a reviewer** | Brigalow signed it by itself, and its rules have changed. Today it would go to a person. People can still download it | Ask a reviewer who didn’t upload it to read it. The *User Guide*, guide 5, has the steps |
 
+**You can stop any signed file yourself.** Open its page and choose **Stop it** at the bottom. Reviewers can too, and so can whoever uploaded it. It stops every signed copy of the same file, and Brigalow won’t sign that file again, so check that you have the right one. To stop copies that are already on computers, **Download the block list** and give it to your Windows team. It tells App Control to refuse exactly the files that are now blocked. SOP 4 has the steps, and what it can’t do.
+
+![Files that are now blocked, and the block list](images/signed-blocked.png)
+
+*Figure 4. Files that are now blocked, and the block list*
+
 New malware signatures arrive only when you rebuild the sandbox image (SOP 12). `docs/decisions/0011-checking-again.md` explains how it works.
 
 To see what one key signed, open **Keys**, choose the key, then **See the files it signed**. The list covers files people upload. Signatures your build system asked for are in **Approvals** and the audit log.
@@ -48,7 +54,7 @@ To see what one key signed, open **Keys**, choose the key, then **See the files 
 
 ![Giving an assessor evidence](images/guide-audit.png)
 
-*Figure 4. Giving an assessor evidence*
+*Figure 5. Giving an assessor evidence*
 
 1.  Choose **Download as evidence**. This is the whole log, exactly as stored.
 2.  Choose **Download for Excel** for a copy that’s easy to read.

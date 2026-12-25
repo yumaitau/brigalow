@@ -33,6 +33,7 @@ For an Office file, see guide 7. For a program or installer, see guide 9.
 | Clears or removes event logs | Take it out |
 | Loads a program straight from memory, or injects code | Take it out, or ask your IT team for another way to do the job |
 | This file matches known malware, or is on a threat list | Don’t run it or upload it again. Tell your IT security team now |
+| This same file was signed before, and then someone stopped it | Read the reason they gave. Fix what’s wrong, then upload the changed file. Brigalow won’t sign the old one again |
 | Mentions an address which is on a threat list | If you didn’t write that part, don’t run the script, and tell your IT security team. If you know the address is safe, ask them to have it left out, then upload the script again |
 
 ## 4.3 If a reviewer rejected it

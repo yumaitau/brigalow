@@ -418,7 +418,7 @@ Nobody can download a file you've stopped, and you can't undo it. Brigalow won't
 
 ## If you find something wrong later
 
-You can stop a signed file even if you or someone else approved it. Open its page and choose **Stop it** at the bottom. You need to be a reviewer, an administrator, or the person who uploaded it. Say why. Nobody can download it after that, and you can't undo it. It stops every signed copy of the same file, and Brigalow won't sign that file again. If someone else has had the same file signed, ask an administrator to stop it.
+You can stop a signed file even if you or someone else approved it. Open its page and choose **Stop it** at the bottom. You need to be a reviewer, an administrator, or the person who uploaded it. Say why. Nobody can download it after that, and you can't undo it. It stops every signed copy of the same file, and Brigalow won't sign that file again. If someone else has uploaded the same file, ask an administrator to stop it.
 
 Copies already on computers still run, so tell your IT security team as well.
 
