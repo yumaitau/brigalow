@@ -59,7 +59,16 @@ pub(crate) struct LogTemplate {
 const GROUPS: [(&str, &str, &[&str]); 5] = [
     ("all", "Everything", &[]),
     ("scripts", "Scripts", &["script.", "folder."]),
-    ("decisions", "Decisions", &["approval.", "request."]),
+    (
+        "decisions",
+        "Decisions",
+        &[
+            "approval.",
+            "request.",
+            "script.stopped",
+            "script.read_later",
+        ],
+    ),
     (
         "access",
         "Sign-ins and access",

@@ -11,10 +11,15 @@ use std::time::Duration;
 
 /// What the sandbox finds when it looks again, by the file's name, and which rules it has now.
 static NEWS: std::sync::Mutex<(u32, Vec<(&str, &str)>)> = std::sync::Mutex::new((1, vec![]));
-async fn look_again(headers: HeaderMap, Json(input): Json<Value>) -> Json<Value> {
+async fn look_again(headers: HeaderMap, Json(input): Json<Value>) -> (StatusCode, Json<Value>) {
     use base64::Engine;
     assert_eq!(headers["authorization"], "Bearer sandbox-token");
     let (kit, news) = NEWS.lock().unwrap().clone();
+    let files = input["files"].as_array().unwrap();
+    let crash = |f: &Value| news.iter().any(|(n, w)| f["name"] == *n && *w == "crash");
+    if files.iter().any(crash) {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({})));
+    }
     let look = |file: &Value| {
         let content = base64::engine::general_purpose::STANDARD
             .decode(file["content"].as_str().unwrap())
@@ -36,13 +41,10 @@ async fn look_again(headers: HeaderMap, Json(input): Json<Value>) -> Json<Value>
             "infected":found("virus").then_some("Later.Virus"),"findings":findings,"not_exercised":[],"windows_reads":[]
         })
     };
-    let files: Vec<Value> = input["files"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(look)
-        .collect();
-    Json(json!({"version":1,"nonce":input["nonce"],"kit":format!("rules {kit}"),"files":files}))
+    let files: Vec<Value> = files.iter().map(look).collect();
+    let answer =
+        json!({"version":1,"nonce":input["nonce"],"kit":format!("rules {kit}"),"files":files});
+    (StatusCode::OK, Json(answer))
 }
 /// Behaves according to markers in the uploaded script.
 async fn sandbox(headers: HeaderMap, Json(input): Json<Value>) -> (StatusCode, Json<Value>) {
@@ -1509,7 +1511,19 @@ async fn signed_files_are_looked_at_again(
         panic!()
     };
     let server = state(f, service.clone());
+    use brigalow_server::again::Turn;
     let look = || brigalow_server::again::look(&server, org);
+    let nothing = Ok(Turn::Nothing);
+    // One that didn't finish gets a turn by itself, so a day can take a few.
+    let look_at_all = || async {
+        assert_eq!(look().await, Ok(Turn::Looked));
+        for _ in 0..5 {
+            if look().await == Ok(Turn::Nothing) {
+                return;
+            }
+        }
+        panic!("it never ran out of files to look at");
+    };
     let age = |table: &'static str, column: &'static str, key: &'static str| {
         let ids = ids.clone();
         async move {
@@ -1556,7 +1570,7 @@ async fn signed_files_are_looked_at_again(
     let (to_read, blocked) = ("signed?read=review", "signed?read=blocked");
     const NONE: [bool; 5] = [false; 5];
     // They've only just been checked, so there's nothing to do.
-    assert_eq!(look().await, Ok(false));
+    assert_eq!(look().await, nothing);
     assert_eq!(
         (listed(to_read).await, listed(blocked).await),
         (NONE.into(), NONE.into())
@@ -1570,8 +1584,7 @@ async fn signed_files_are_looked_at_again(
         ("Later-Slow.ps1", "slow"),
         ("Later-Stop.ps1", "risky"),
     ];
-    assert_eq!(look().await, Ok(true));
-    assert_eq!(look().await, Ok(false));
+    look_at_all().await;
     assert_eq!(news().await, [3, 0, 0, 0]);
     assert_eq!(listed(to_read).await, [false, true, false, false, true]);
     assert_eq!(listed(blocked).await, [true, false, false, false, false]);
@@ -1595,28 +1608,73 @@ async fn signed_files_are_looked_at_again(
             .unwrap();
         async move { f.router.clone().oneshot(request).await.unwrap().status() }
     };
-    let fine_from = |who: &(String, String)| format!("csrf={}&do=fine", who.1);
+    // What the page sends back: when the thing it showed was found.
+    let shown_at = |id: Uuid| async move {
+        let page = page(reviewer, id).await;
+        let found = page.split("name=\"found\" value=\"").nth(1);
+        found.map_or(0, |f| f.split('"').next().unwrap().parse::<i64>().unwrap())
+    };
+    let answer = |who: &(String, String), found: i64, rest: &str| {
+        format!("csrf={}&found={found}&{rest}", who.1)
+    };
     let done = StatusCode::SEE_OTHER;
-    assert_eq!(press(reviewer, virus, fine_from(reviewer)).await, done);
+    let (refused, unsaid) = (StatusCode::FORBIDDEN, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(shown_at(virus).await, 0);
+    assert_eq!(
+        press(reviewer, virus, answer(reviewer, 0, "do=fine")).await,
+        unsaid
+    );
     assert_eq!(listed(blocked).await, [true, false, false, false, false]);
     // Somebody else has to read the risky one.
     let button = "I\u{2019}ve read it, and it\u{2019}s fine";
     let shown = page(author, risky).await;
     assert!(shown.contains("This signed script needs a reviewer") && !shown.contains(button));
     assert!(page(reviewer, risky).await.contains(button));
-    let refused = StatusCode::FORBIDDEN;
-    assert_eq!(press(author, risky, fine_from(author)).await, refused);
+    let found = shown_at(risky).await;
+    assert!(found > 0);
+    let is_fine = "do=fine";
     assert_eq!(
-        press(reviewer, risky, "csrf=wrong&do=fine".into()).await,
+        press(author, risky, answer(author, found, is_fine)).await,
         refused
     );
-    assert_eq!(press(reviewer, risky, fine_from(reviewer)).await, done);
+    assert_eq!(
+        press(reviewer, risky, format!("csrf=wrong&found={found}&do=fine")).await,
+        refused
+    );
+    // An approver the project's policy doesn't name can't do it either.
+    let stranger = role_session(f, "script-stranger", vec![Role::Approver]).await;
+    assert!(!page(&stranger, risky).await.contains(button));
+    assert_eq!(
+        press(&stranger, risky, answer(&stranger, found, is_fine)).await,
+        refused
+    );
+    // Nor can someone whose own token uploaded it.
+    let owner = |who: Value| async move {
+        sqlx::query("UPDATE brigalow.script_intakes SET record=jsonb_set(record,'{principal,credential_owner}',$3) WHERE org_id=$1 AND id=$2")
+            .bind(org).bind(risky).bind(who).execute(&f.admin).await.unwrap();
+    };
+    owner(json!("script-reviewer")).await;
+    assert!(!page(reviewer, risky).await.contains(button));
+    assert_eq!(
+        press(reviewer, risky, answer(reviewer, found, is_fine)).await,
+        refused
+    );
+    owner(Value::Null).await;
+    // An answer is only about what they were shown.
+    assert_eq!(
+        press(reviewer, risky, answer(reviewer, found - 9, is_fine)).await,
+        unsaid
+    );
+    assert_eq!(
+        press(reviewer, risky, answer(reviewer, found, is_fine)).await,
+        done
+    );
     assert!(page(author, risky)
         .await
         .contains("read this after it was signed"));
     // Stopping one needs a reason, which whoever uploaded it can see. Then nobody can download it.
-    let stop_for = |reason: &str| format!("csrf={}&do=stop&reason={reason}", reviewer.1);
-    let unsaid = StatusCode::UNPROCESSABLE_ENTITY;
+    let found = shown_at(stop).await;
+    let stop_for = |reason: &str| answer(reviewer, found, &format!("do=stop&reason={reason}"));
     assert_eq!(press(reviewer, stop, stop_for("+")).await, unsaid);
     assert_eq!(download(stop, "download").await, StatusCode::OK);
     assert_eq!(press(reviewer, stop, stop_for("Reads+payroll")).await, done);
@@ -1624,11 +1682,46 @@ async fn signed_files_are_looked_at_again(
     assert!(shown.contains("A reviewer has stopped this") && shown.contains("Reads payroll"));
     assert_eq!(download(stop, "download").await, StatusCode::CONFLICT);
     assert_eq!(download(stop, "original").await, StatusCode::FORBIDDEN);
-    // It can't be undone, by the same person or by saying it's fine.
-    assert_eq!(press(reviewer, stop, fine_from(reviewer)).await, done);
+    // It can't be undone by saying it's fine, and whoever tries is told.
+    assert_eq!(
+        press(reviewer, stop, answer(reviewer, found, is_fine)).await,
+        unsaid
+    );
     assert_eq!(listed(to_read).await, NONE);
     assert_eq!(listed(blocked).await, [true, false, false, false, true]);
     assert_eq!(news().await, [3, 0, 1, 1]);
+    // Someone who stops a file just after someone else said it's fine still stops it.
+    let undo = "UPDATE brigalow.rechecks SET stopped_reason=NULL WHERE org_id=$1 AND intake_id=$2";
+    sqlx::query(undo)
+        .bind(org)
+        .bind(stop)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    assert_eq!(download(stop, "download").await, StatusCode::OK);
+    assert_eq!(press(reviewer, stop, stop_for("Reads+payroll")).await, done);
+    assert_eq!(download(stop, "download").await, StatusCode::CONFLICT);
+    // Pipelines aren't told it's signed, and the signature itself isn't handed out either.
+    let (_, _, status) = fetch(f, author, &format!("/v1/orgs/{org}/scripts/{stop}")).await;
+    let status: Value = serde_json::from_slice(&status).unwrap();
+    assert_eq!(
+        (&status["status"], &status["blocked_since_signed"]),
+        (&json!("blocked"), &json!(true))
+    );
+    let request = |id: Uuid| async move {
+        let (_, _, body) = fetch(f, reviewer, &format!("/v1/orgs/{org}/requests/{id}")).await;
+        serde_json::from_slice::<Value>(&body).unwrap()["output"].is_null()
+    };
+    assert_eq!((request(stop).await, request(risky).await), (true, false));
+    // Whoever reviews it if it's uploaded again is told.
+    let (_, headers, _) = upload(f, author, &[("Later-Stop.ps1", b"RISKY again\r\n")]).await;
+    let again = id_from(&headers);
+    assert_eq!(
+        settle(f, author, again).await["status"],
+        "awaiting_approval"
+    );
+    let shown = page(reviewer, again).await;
+    assert!(shown.contains("That version is now blocked") && shown.contains("Reads payroll"));
     // One that couldn't be checked isn't called clean, or anything else.
     let kits: Vec<(Uuid, Option<String>)> = sqlx::query_as(
         "SELECT intake_id, kit FROM brigalow.rechecks WHERE org_id=$1 AND intake_id=ANY($2)",
@@ -1642,18 +1735,46 @@ async fn signed_files_are_looked_at_again(
 
     // The next day it looks again, to find out whether anything's newer. The same news isn't news twice.
     age("rechecks", "checked_at", "intake_id").await;
-    assert_eq!(look().await, Ok(true));
-    assert_eq!(look().await, Ok(false));
-    assert_eq!(news().await, [3, 0, 1, 1]);
+    look_at_all().await;
+    assert_eq!(news().await, [3, 0, 1, 2]);
     // Then the malware turns out to be a mistake, and the rules find something else in the one that was read. A file
     // that a person stopped stays stopped, whatever the rules say now.
     age("rechecks", "checked_at", "intake_id").await;
     *NEWS.lock().unwrap() = (2, vec![("Later-Risky.ps1", "riskier")]);
-    assert_eq!(look().await, Ok(true));
-    assert_eq!(look().await, Ok(false));
+    look_at_all().await;
     assert_eq!(download(virus, "download").await, StatusCode::OK);
     assert_eq!(download(stop, "download").await, StatusCode::CONFLICT);
     assert_eq!(listed(to_read).await, [false, true, false, false, false]);
     assert_eq!(listed(blocked).await, [false, false, false, false, true]);
-    assert_eq!(news().await, [4, 1, 1, 1]);
+    assert_eq!(news().await, [4, 1, 1, 2]);
+
+    // Malware counts even if the rest of the check didn't finish, and that never clears anything.
+    age("rechecks", "checked_at", "intake_id").await;
+    let both = ("Later-Fine.ps1", "virus");
+    NEWS.lock().unwrap().1 = vec![
+        both,
+        ("Later-Fine.ps1", "slow"),
+        ("Later-Risky.ps1", "slow"),
+    ];
+    look_at_all().await;
+    assert_eq!(download(fine, "download").await, StatusCode::CONFLICT);
+    assert_eq!(listed(to_read).await, [false, true, false, false, false]);
+    assert_eq!(listed(blocked).await, [false, false, false, true, true]);
+    // A sandbox that fails altogether holds nobody up: each file is tried again later, in smaller groups.
+    age("rechecks", "checked_at", "intake_id").await;
+    NEWS.lock().unwrap().1 = vec![("Later-Virus.ps1", "crash")];
+    assert_eq!(look().await, Err("sandbox_failed"));
+    let tries: Vec<(Uuid, i32)> = sqlx::query_as(
+        "SELECT intake_id, unfinished FROM brigalow.rechecks WHERE org_id=$1 AND intake_id=ANY($2)",
+    )
+    .bind(org)
+    .bind(&ids)
+    .fetch_all(&f.admin)
+    .await
+    .unwrap();
+    assert!(
+        tries.contains(&(virus, 1)) && tries.contains(&(fine, 1)),
+        "{tries:?}"
+    );
+    assert_eq!(download(fine, "download").await, StatusCode::CONFLICT);
 }

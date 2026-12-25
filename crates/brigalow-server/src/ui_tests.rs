@@ -693,6 +693,7 @@ fn sample(kind: Sample) -> (Listed, String) {
         checked_at: (kind != Checking).then_some(at + 120),
         request: request.filter(|_| kind != Blocked),
         deleted_at: None,
+        blocked_since: false,
     };
     (listed, content)
 }
@@ -718,7 +719,9 @@ fn later(
     let file = LaterFile {
         intake: page.id,
         name: page.name.clone(),
+        project: Uuid::from_u128(2),
         uploader: "sam".into(),
+        owner: None,
         found_at: NOW - 3600,
         later: Later {
             concern,
@@ -730,7 +733,7 @@ fn later(
         read: read.map(|r| (r.into(), NOW - 600)),
         stopped: stopped.map(Into::into),
     };
-    let news = crate::again::news(&file, &person(viewer), &people(viewer));
+    let news = crate::again::news(&file, &person(viewer), viewer == "alex", &people(viewer));
     page.tell(news);
     page
 }

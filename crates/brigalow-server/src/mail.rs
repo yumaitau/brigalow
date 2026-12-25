@@ -7,7 +7,7 @@ use brigalow_core::{
     policy::{RequestState, SignRequest},
     rbac::{Action, Principal, Role},
 };
-use brigalow_store::{access::User, mail::Mail, Tenant};
+use brigalow_store::{access::User, again::Which, mail::Mail, Tenant};
 use serde::Deserialize;
 use serde_json::json;
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
@@ -508,28 +508,26 @@ impl Mailer {
                 json!({"script":late.script,"feed":late.found.feed,"found":late.found.found}),
             ));
         }
-        let found = tenant.found_later(None).await?;
-        for file in &found {
-            if file.blocked() {
-                let id = file.intake.to_string();
-                // Whoever uploaded it probably has a copy.
-                let mut to = admins.clone();
-                if people.iter().any(|(u, _)| u.actor == file.uploader)
-                    && !to.contains(&file.uploader.as_str())
-                {
-                    to.push(&file.uploader);
-                }
-                for to in to {
-                    let reason = format!("blocked:{id}:{to}");
-                    tenant
-                        .queue_mail(&reason, to, "blocked", &id, &none)
-                        .await?;
-                }
+        for file in tenant.found_later(Which::Blocked).await? {
+            let id = file.intake.to_string();
+            let mut to = admins.clone();
+            // Whoever uploaded it probably has a copy. If a token did, that's whoever made the token.
+            for actor in [Some(file.uploader.as_str()), file.owner.as_deref()] {
+                let actor =
+                    actor.filter(|a| !to.contains(a) && people.iter().any(|(u, _)| u.actor == *a));
+                to.extend(actor);
+            }
+            for to in to {
+                // It can be blocked again after it's been cleared, and that's news too.
+                let reason = format!("blocked:{id}:{}:{to}", file.changed_at());
+                tenant
+                    .queue_mail(&reason, to, "blocked", &id, &none)
+                    .await?;
             }
         }
         // However many there are, that's one message a day.
-        let unread = found.iter().filter(|f| !f.blocked());
-        if let Some(newest) = unread.map(|f| f.found_at).max() {
+        let unread = tenant.found_later(Which::Unread).await?;
+        if let Some(newest) = unread.first().map(|f| f.found_at) {
             let day = newest.div_euclid(24 * HOUR);
             for (user, p) in &people {
                 if p.allows(Action::Approve) || p.allows(Action::ManageIdentity) {
@@ -730,7 +728,7 @@ impl Mailer {
             ),
             "blocked" => {
                 let file = mail.subject.parse().unwrap_or_default();
-                let now = tenant.found_later(Some(file)).await?.pop();
+                let now = tenant.found_later(Which::One(file)).await?.pop();
                 let Some(file) = now.filter(|f| f.blocked()) else {
                     return Ok(None);
                 };

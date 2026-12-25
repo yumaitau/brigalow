@@ -276,6 +276,7 @@ impl Tenant {
                                 checked_at,
                                 request: request.map(|r| r.0),
                                 deleted_at,
+                                blocked_since: false,
                             }),
                             None => Err(problem.unwrap_or_default()),
                         },

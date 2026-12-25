@@ -12,13 +12,15 @@ Threat lists already covered part of this. A signed file that a list names later
 
 Every day, Brigalow looks again at the signed files it still keeps, with the rules and malware list it has now.
 
-1. **It reads them, and never runs them.** One sandbox takes up to 100 files at once, so it costs little. Files that people are waiting for go first.
+1. **It reads them, and never runs them.** One sandbox takes up to 100 files at once, so it costs little. It only uses room that nobody's upload needs, and gives up if Azure is busy.
 2. **It only does the work when something's newer.** Once a day it checks a few files, and the sandbox says which rules and malware list it has. If those have changed, it checks the rest.
 3. **Two things can come up:**
    - **Now blocked.** The file matches malware, or a rule that always blocks. Nobody can download it, signed or not. Administrators and whoever uploaded it get an email. Nobody can override it. It clears only if a later check finds nothing.
-   - **Needs a reviewer.** Brigalow signed it by itself, and today it would go to a person. It can still be downloaded. A reviewer who didn't upload it reads it, then says it's fine or stops it.
-4. **Stopping one is for good.** It needs a reason, which the uploader can see. To use the file again, someone uploads it again.
-5. **A check that doesn't finish says nothing.** It never clears an earlier finding.
+   - **Needs a reviewer.** Brigalow signed it by itself, and today it would go to a person. It can still be downloaded. A reviewer reads it, then says it's fine or stops it. They have to be one the project's policy allows, and can't have uploaded it, or made the token that did. One is enough, even where a new upload needs two, because the file is already signed.
+4. **Stopping one is for good.** It needs a reason, which the uploader can see. To use the file again, someone uploads it again. If one reviewer says a file is fine and another stops it, it's stopped.
+5. **An answer only covers what the reviewer was shown.** If Brigalow finds something new while they're reading, they're asked again.
+6. **A check that doesn't finish never clears anything.** If it still found malware, that counts. The file is tried again within hours, with fewer others, and then alone, so one bad file can't hold up the rest.
+7. **Every page, report and answer says the same.** A blocked file isn't called signed in folders, lists or to a pipeline, and Brigalow won't hand out its signature.
 
 ## Why not more
 

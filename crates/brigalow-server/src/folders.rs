@@ -489,13 +489,18 @@ async fn api_folder(
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     let folder = visible(&state, &p, id).await?;
-    let files = state.store.tenant(org).folder_files(id).await?;
+    let files = files(&state, org, id).await?;
     let people = people_in(&state, &p, &folder, &files).await?;
     let now = crate::auth::now();
     let each = files.into_iter().map(|file| {
         let settled = file.settled;
         let listed = file.file.as_ref().ok();
-        let status = listed.map_or(LEFT_OUT, crate::outcome::state).to_string();
+        let status = match listed {
+            Some(l) if l.blocked_since => "blocked",
+            Some(l) => crate::outcome::state(l),
+            None => LEFT_OUT,
+        }
+        .to_string();
         let sha256 = listed.map(|l| l.intake.sha256.clone());
         let line = line(file, &p, now, &people);
         serde_json::json!({
@@ -665,7 +670,9 @@ struct Ready {
     at: Option<i64>,
 }
 fn ready(files: &[FolderFile]) -> Vec<Ready> {
-    let signed = |l: &&Listed| crate::outcome::state(l) == "signed" && l.deleted_at.is_none();
+    let signed = |l: &&Listed| {
+        crate::outcome::state(l) == "signed" && l.deleted_at.is_none() && !l.blocked_since
+    };
     let each = files.iter().filter_map(|f| {
         let listed = f.file.as_ref().ok().filter(signed)?;
         Some(Ready {
@@ -788,6 +795,13 @@ pub(crate) fn view(
         },
     }
 }
+/// A folder's files, with any that were blocked after they were signed marked as that.
+async fn files(state: &AppState, org: Uuid, folder: Uuid) -> Result<Vec<FolderFile>> {
+    let mut files = state.store.tenant(org).folder_files(folder).await?;
+    let sent = files.iter_mut().filter_map(|f| f.file.as_mut().ok());
+    crate::again::mark(state, org, sent).await?;
+    Ok(files)
+}
 /// Everyone whose name a folder may need.
 async fn people_in(
     state: &AppState,
@@ -811,7 +825,7 @@ async fn page(
     let session = viewer(&state, &headers, org).await?;
     let p = &session.principal;
     let folder = visible(&state, p, id).await?;
-    let files = state.store.tenant(org).folder_files(id).await?;
+    let files = files(&state, org, id).await?;
     let people = people_in(&state, p, &folder, &files).await?;
     let chooser = chooser(&state, p, Some(&folder)).await?;
     let shell = web::Shell::load(&state, org, &session, "scripts").await?;
@@ -887,7 +901,7 @@ async fn report(
     let session = viewer(&state, &headers, org).await?;
     let p = &session.principal;
     let folder = visible(&state, p, id).await?;
-    let files = state.store.tenant(org).folder_files(id).await?;
+    let files = files(&state, org, id).await?;
     let people = people_in(&state, p, &folder, &files).await?;
     let site = web::site(&state)?;
     let text = csv(files, p, crate::auth::now(), &people, site);
@@ -962,7 +976,7 @@ async fn signed(
     let session = viewer(&state, &headers, org).await?;
     let p = session.principal.clone();
     let folder = visible(&state, &p, id).await?;
-    let ready = ready(&state.store.tenant(org).folder_files(id).await?);
+    let ready = ready(&files(&state, org, id).await?);
     let at = |path: &str| ready.iter().position(|r| r.path == path);
     let (Some(first), Some(last)) = (at(&range.from), at(&range.to)) else {
         return Err(WebError(StatusCode::NOT_FOUND));

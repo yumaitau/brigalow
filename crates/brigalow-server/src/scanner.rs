@@ -4,7 +4,10 @@ use brigalow_core::{again, intake::Report};
 use brigalow_crypto::azure::{json_body, ManagedIdentity};
 use serde::de::DeserializeOwned;
 use serde_json::json;
-use std::time::{Duration, Instant};
+use std::{
+    io::Read,
+    time::{Duration, Instant},
+};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -13,6 +16,10 @@ const ARM: &str = "https://management.azure.com";
 const API: &str = "api-version=2023-05-01";
 const PORT: u16 = 8088;
 
+/// How long the sandbox has to answer. Its own limits add up to less.
+const ANSWER: Duration = Duration::from_secs(300);
+/// A hundred files can have a lot to say about them.
+const MOST_ANSWER: u64 = 16 * 1_048_576;
 /// How long a file can wait for Azure to allow another container.
 const PATIENCE: Duration = Duration::from_secs(3600);
 
@@ -181,21 +188,41 @@ impl Scanner {
         use base64::{engine::general_purpose::STANDARD, Engine};
         let body =
             json!({"version":1,"nonce":nonce,"name":name,"content":STANDARD.encode(content)});
-        self.ask("scan", &body)
+        self.ask("scan", &body, true)
     }
-    /// Blocking. Looks again at files that are already signed, all in one sandbox. It only reads them.
+    /// How many files to look at again in one sandbox. One that's shared is kept from people's uploads meanwhile.
+    pub fn at_once(&self) -> i64 {
+        match self.target {
+            Target::Azure(_) => 100,
+            Target::Http { .. } => 20,
+        }
+    }
+    /// Blocking. Looks again at files that are already signed, all in one sandbox. It only reads them. Nobody is waiting
+    /// for this, so if Azure is busy it gives up straight away.
     pub fn again(&self, nonce: Uuid, files: &[(Uuid, String, Vec<u8>)]) -> Result<again::Answer> {
         use base64::{engine::general_purpose::STANDARD, Engine};
         let files: Vec<_> = files
             .iter()
             .map(|(id, name, content)| json!({"id":id,"name":name,"content":STANDARD.encode(content)}))
             .collect();
-        self.ask("again", &json!({"version":1,"nonce":nonce,"files":files}))
+        self.ask(
+            "again",
+            &json!({"version":1,"nonce":nonce,"files":files}),
+            false,
+        )
     }
-    fn ask<T: DeserializeOwned>(&self, work: &str, body: &serde_json::Value) -> Result<T> {
+    fn ask<T: DeserializeOwned>(
+        &self,
+        work: &str,
+        body: &serde_json::Value,
+        waiting: bool,
+    ) -> Result<T> {
         match &self.target {
             Target::Http { url, token } => self.submit(url, token, work, body),
-            Target::Azure(azure) => try_again(|| self.ask_azure(azure, work, body)),
+            Target::Azure(azure) if waiting => {
+                try_again(|| self.ask_azure(azure, work, body, true))
+            }
+            Target::Azure(azure) => self.ask_azure(azure, work, body, false),
         }
     }
     fn submit<T: DeserializeOwned>(
@@ -208,18 +235,27 @@ impl Scanner {
         let response = self
             .client
             .post(url.join(work).map_err(|_| "sandbox_unavailable")?)
+            .timeout(ANSWER)
             .bearer_auth(token)
             .json(body)
             .send()
             .map_err(|_| "sandbox_unavailable")?;
-        serde_json::from_value(json_body(response).map_err(|_| "sandbox_failed")?)
-            .map_err(|_| "sandbox_report_invalid")
+        if !response.status().is_success() {
+            return Err("sandbox_failed");
+        }
+        let mut answer = vec![];
+        let read = response.take(MOST_ANSWER + 1).read_to_end(&mut answer);
+        if read.is_err() || answer.len() as u64 > MOST_ANSWER {
+            return Err("sandbox_failed");
+        }
+        serde_json::from_slice(&answer).map_err(|_| "sandbox_report_invalid")
     }
     fn ask_azure<T: DeserializeOwned>(
         &self,
         azure: &Azure,
         work: &str,
         request: &serde_json::Value,
+        waiting: bool,
     ) -> Result<T> {
         let token = Zeroizing::new(crate::auth::random_secret());
         let url = format!(
@@ -272,6 +308,9 @@ impl Scanner {
                 status.as_u16(),
                 &serde_json::from_slice(&answer).unwrap_or_default(),
             ) {
+                if !waiting {
+                    return Answer::Failed("sandbox_busy");
+                }
                 tracing::info!("Azure can't start another sandbox yet, so a file is waiting");
                 return Answer::Busy(after.map(Duration::from_secs));
             }

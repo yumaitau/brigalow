@@ -177,8 +177,9 @@ pub(crate) struct RegisterTemplate {
     pub entries: Vec<Entry>,
     pub older: Option<Uuid>,
     pub first_page: bool,
-    /// When Brigalow last looked at signed files again.
+    /// When Brigalow last looked at signed files again, and whether that's too long ago.
     pub looked: Option<When>,
+    pub overdue: bool,
 }
 impl RegisterTemplate {
     /// Whether anything narrows the list down.
@@ -219,6 +220,7 @@ pub async fn page(
         label,
         current: choice == query.read,
     };
+    let looked = tenant.looked_again().await?.at;
     let read = Read::EVERY.iter().find(|(r, ..)| *r == query.read);
     let page = RegisterTemplate {
         shell: Shell::load(&state, org, &session, "scripts").await?,
@@ -233,7 +235,8 @@ pub async fn page(
         entries: files.iter().map(|f| Entry::new(f, &people)).collect(),
         older: files.last().filter(|_| more).map(|f| f.listed.intake.id),
         first_page: query.after.is_none(),
-        looked: tenant.looked_again().await?.at.map(When),
+        overdue: looked.is_some_and(|at| at + 3 * 86_400 < crate::auth::now()),
+        looked: looked.map(When),
         from: find
             .from
             .map(|_| query.period.from.clone())
@@ -382,5 +385,6 @@ pub(crate) fn sample(shell: Shell, entries: Vec<Entry>, read: &'static str) -> R
         older: Some(Uuid::from_u128(9)),
         first_page: true,
         looked: Some(When(1_797_990_000)),
+        overdue: false,
     }
 }

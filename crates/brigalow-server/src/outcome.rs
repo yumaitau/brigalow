@@ -802,6 +802,7 @@ mod tests {
             created_at: 100,
             checked_at: Some(110),
             deleted_at: None,
+            blocked_since: false,
             request: Some(Progress {
                 state: "rejected".into(),
                 failure: Some("policy_changed".into()),

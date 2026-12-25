@@ -68,7 +68,7 @@ macro_rules! found {
          WHERE r.org_id=$1 AND r.state='signed' AND r.closed_at IS NOT NULL
            AND ($2::text IS NULL OR i.submitter=$2)
            AND ($3::text IS NULL OR strpos(lower(concat_ws(' ', i.record->>'name', i.record->>'reference', i.record->>'sha256')), lower($3)) > 0)
-           AND ($4::boolean IS NULL OR (coalesce(jsonb_typeof(r.record->'approval'),'null')='object')=$4)
+           AND ($4::boolean IS NULL OR r.by_a_person=$4)
            AND ($5::uuid IS NULL OR (r.record->'policy'->>'key')::uuid=$5)
            AND ($6::bigint IS NULL OR r.closed_at >= to_timestamp($6))
            AND ($7::bigint IS NULL OR r.closed_at < to_timestamp($7))
@@ -141,6 +141,7 @@ impl Tenant {
                     checked_at,
                     request,
                     deleted_at,
+                    blocked_since: since.as_deref() == Some("blocked"),
                 },
                 key,
                 path,
@@ -156,7 +157,7 @@ impl Tenant {
     pub async fn count_signed(&self, find: &Find) -> Result<(i64, i64), Error> {
         let mut tx = self.begin().await?;
         let counts = sqlx::query_as(concat!(
-            "SELECT count(*), count(*) FILTER (WHERE coalesce(jsonb_typeof(r.record->'approval'),'null')<>'object')",
+            "SELECT count(*), count(*) FILTER (WHERE NOT r.by_a_person)",
             found!()
         ))
         .bind(self.org_id)

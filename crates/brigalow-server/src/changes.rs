@@ -11,6 +11,7 @@ use crate::{
     AppState,
 };
 use brigalow_core::{intake::Finding, rbac::Principal};
+use brigalow_store::again::Which;
 use brigalow_store::intake::{Earlier, Listed};
 use similar::{Algorithm, ChangeTag, DiffTag, TextDiff};
 use std::time::Duration;
@@ -35,8 +36,8 @@ pub(crate) struct Changes {
     pub unread: bool,
     /// Where it came from, if it came in a folder.
     pub place: Option<String>,
-    /// A threat list has named it since it was signed.
-    pub listed: bool,
+    /// Why nobody should use that version any more, if they shouldn't.
+    pub blocked: Option<String>,
     pub found: Found,
 }
 /// A reviewer turned down an earlier version, and nothing has been signed since.
@@ -278,7 +279,7 @@ pub(crate) fn sample(old: &str, new: &Reading, unread: bool) -> Changes {
         },
         unread,
         place: unread.then(|| "Operations scripts/Printers/Restart-PrintSpooler.ps1".into()),
-        listed: false,
+        blocked: None,
         found: compare(old, new, 1),
     }
 }
@@ -338,6 +339,17 @@ pub(crate) async fn before(
         };
         let feeds = crate::threats::of(&state.portal.threats, p.org_id);
         let late = crate::threats::late(&feeds, &tenant, Some(old.intake.id)).await?;
+        let since = tenant.found_later(Which::One(old.intake.id)).await?.pop();
+        let blocked = match since.filter(|f| f.blocked()) {
+            Some(file) => match (file.stopped, file.read) {
+                (Some(reason), Some((who, _))) => {
+                    let by = People::load(&tenant, &p.actor, std::iter::once(who.as_str())).await?;
+                    Some(format!("{} stopped it, and said: {reason}", by.full(&who)))
+                }
+                _ => file.later.reasons.first().map(|r| r.detail.clone()),
+            },
+            None => (!late.is_empty()).then(|| "It\u{2019}s on a threat list".into()),
+        };
         let from = tenant.sources(&[old.intake.id]).await?;
         let from = from.into_values().next();
         let closed = old.request.as_ref().and_then(|r| r.closed_at);
@@ -355,7 +367,7 @@ pub(crate) async fn before(
                 format!("approved by {n}")
             }),
             place: from.map(|f| format!("{}/{}", f.name, f.path)),
-            listed: !late.is_empty(),
+            blocked,
             found,
         });
     }

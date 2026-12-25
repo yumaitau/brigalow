@@ -27,6 +27,7 @@ use brigalow_core::{
 };
 use brigalow_crypto::{artifact, office, program};
 use brigalow_store::{
+    again::Which,
     folders::{Place, Source},
     intake::{display_state, Listed},
 };
@@ -175,20 +176,14 @@ impl Service {
     pub fn working(&self) -> Vec<Uuid> {
         self.list().iter().copied().collect()
     }
-    /// A turn for work nobody is waiting for. People's own uploads come first.
-    pub(crate) async fn turn(
-        &self,
-        size: usize,
-    ) -> Option<(
-        tokio::sync::OwnedSemaphorePermit,
-        tokio::sync::OwnedSemaphorePermit,
-    )> {
+    /// Room for work nobody is waiting for, if there's any right now. It never joins the queue, where it would hold up
+    /// people's uploads.
+    pub(crate) fn spare(&self, size: usize) -> Option<tokio::sync::OwnedSemaphorePermit> {
         let places = places(Kind::Script, size, self.checks_at_once);
-        let most = for_folders(self.checks_at_once);
-        let folders = self.folder_slots.clone();
-        let folder = folders.acquire_many_owned(places.min(most)).await.ok()?;
-        let slot = self.slots.clone().acquire_many_owned(places).await.ok()?;
-        Some((folder, slot))
+        self.slots.clone().try_acquire_many_owned(places).ok()
+    }
+    pub(crate) fn review_policy(&self, org: Uuid, project: Uuid) -> Option<&str> {
+        self.binding(org, project).map(|b| b.review_policy.as_str())
     }
     fn binding(&self, org: Uuid, project: Uuid) -> Option<&Binding> {
         self.bindings
@@ -310,12 +305,13 @@ pub(crate) fn sees_all(p: &Principal) -> bool {
         })
 }
 async fn visible(state: &AppState, p: &Principal, id: Uuid) -> Result<Listed> {
-    let listed = state
+    let mut listed = state
         .store
         .tenant(p.org_id)
         .intake_only(id)
         .await?
         .ok_or(WebError(StatusCode::NOT_FOUND))?;
+    crate::again::mark(state, p.org_id, std::iter::once(&mut listed)).await?;
     if !p.permits_scope(listed.intake.project, None)
         || !(sees_all(p) || listed.intake.principal.actor == p.actor)
     {
@@ -791,17 +787,8 @@ pub(crate) async fn signed(state: &AppState, p: &Principal, id: Uuid) -> Result<
     {
         return Err(WebError(StatusCode::CONFLICT));
     }
-    // Nor once a threat list names it.
-    let feeds = crate::threats::of(&state.portal.threats, p.org_id);
-    if !crate::threats::late(&feeds, &tenant, Some(id))
-        .await?
-        .is_empty()
-    {
-        return Err(WebError(StatusCode::CONFLICT));
-    }
-    // Nor once a newer look at it found something that's always blocked.
-    let later = tenant.found_later(Some(id)).await?;
-    if later.iter().any(|l| l.blocked()) {
+    // Nor once a threat list names it, a newer check finds something harmful, or a reviewer stops it.
+    if listed.blocked_since {
         return Err(WebError(StatusCode::CONFLICT));
     }
     let output = request
@@ -862,27 +849,6 @@ pub(crate) struct Row {
     /// When that was settled.
     pub at: Option<When>,
 }
-/// A row for each file, with any that were blocked after they were signed marked as that.
-async fn rows(
-    state: &AppState,
-    p: &Principal,
-    listed: &[Listed],
-    now: i64,
-    people: &People,
-) -> Result<Vec<Row>> {
-    let ids: Vec<Uuid> = listed.iter().map(|l| l.intake.id).collect();
-    let blocked = crate::again::blocked(state, p.org_id, &ids).await?;
-    let row = |l: &Listed| {
-        let mut row = Row::new(l, p, now, people);
-        if blocked.contains(&row.id) {
-            row.status = NOW_BLOCKED;
-            row.note = "Don\u{2019}t use it. Open it to see why".into();
-            row.at = None;
-        }
-        row
-    };
-    Ok(listed.iter().map(row).collect())
-}
 impl Row {
     pub(crate) fn new(listed: &Listed, p: &Principal, now: i64, people: &People) -> Self {
         Self {
@@ -892,6 +858,7 @@ impl Row {
             who: people.short(&listed.intake.principal.actor),
             status: status(listed),
             note: match listed.deleted_at {
+                _ if listed.blocked_since => "Don\u{2019}t use it. Open it to see why".into(),
                 // Otherwise people would open it to download something that isn't there.
                 Some(_) if outcome::state(listed) == "signed" => {
                     "The signed copy is no longer kept here".into()
@@ -929,28 +896,26 @@ pub(crate) struct Summary {
 }
 pub(crate) async fn summary(state: &AppState, p: &Principal) -> Result<Summary> {
     let all = sees_all(p);
-    let listed = state
+    let mut listed = state
         .store
         .tenant(p.org_id)
         .intakes((!all).then_some(p.actor.as_str()), None)
         .await?;
+    crate::again::mark(state, p.org_id, listed.iter_mut()).await?;
     let people = people_in(state, p, &listed[..listed.len().min(5)]).await?;
     let count = |f: fn(&Status) -> bool| listed.iter().filter(|l| f(&status(l))).count();
     Ok(Summary {
         total: listed.len(),
         review: count(|s| s.tone == "warn"),
         busy: count(|s| s.busy),
-        signed: count(|s| s.tone == "ok"),
-        stopped: count(|s| s.tone == "bad"),
+        signed: count(|s| Show::Signed.includes(s)),
+        stopped: count(|s| Show::Stopped.includes(s)),
         all,
-        recent: rows(
-            state,
-            p,
-            &listed[..listed.len().min(5)],
-            crate::auth::now(),
-            &people,
-        )
-        .await?,
+        recent: listed
+            .iter()
+            .take(5)
+            .map(|l| Row::new(l, p, crate::auth::now(), &people))
+            .collect(),
     })
 }
 #[derive(Clone, Copy)]
@@ -966,6 +931,9 @@ pub(crate) const NOW_BLOCKED: Status = Status {
     busy: false,
 };
 fn status(listed: &Listed) -> Status {
+    if listed.blocked_since {
+        return NOW_BLOCKED;
+    }
     let (label, tone, busy) = match outcome::state(listed) {
         "scanning" => ("Checking", "", true),
         "signing" | "gating" => ("Signing", "", true),
@@ -1002,8 +970,9 @@ impl Show {
             Self::All => true,
             Self::Review => status.tone == "warn",
             Self::Busy => status.busy,
-            Self::Signed => status.tone == "ok",
-            Self::Stopped => status.tone == "bad",
+            // It was signed, so that's still where people look for it.
+            Self::Signed => status.tone == "ok" || status.label == NOW_BLOCKED.label,
+            Self::Stopped => status.tone == "bad" && status.label != NOW_BLOCKED.label,
         }
     }
 }
@@ -1099,12 +1068,13 @@ async fn render_list(
     let tenant = state.store.tenant(org);
     let projects = projects(state, org).await?;
     let all = sees_all(p);
-    let listed = tenant
+    let mut listed = tenant
         .intakes(
             (!all).then_some(p.actor.as_str()),
             (!search.is_empty()).then_some(search),
         )
         .await?;
+    crate::again::mark(state, org, listed.iter_mut()).await?;
     let people = people_in(state, p, &listed).await?;
     let now = crate::auth::now();
     // The address only says which uploads to name. It can't name someone else's, or anything that isn't a script.
@@ -1114,7 +1084,10 @@ async fn render_list(
             && intake::kind(&i.name) == Kind::Script
     });
     let endings = named.map(|i| i.name.clone()).collect();
-    let rows = rows(state, p, &listed, now, &people).await?;
+    let rows: Vec<Row> = listed
+        .iter()
+        .map(|l| Row::new(l, p, now, &people))
+        .collect();
     let busy = rows.iter().any(|r| r.status.busy);
     let (rows, filters) = filter(rows, show);
     let only = tenant.access(&p.actor).await?.file_types;
@@ -1662,11 +1635,17 @@ async fn page(
         });
         page.stop();
     }
-    if let Some(file) = tenant.found_later(Some(id)).await?.pop() {
+    if let Some(file) = tenant.found_later(Which::One(id)).await?.pop() {
         let by = file.read.iter().map(|(who, _)| who.as_str());
         let people = People::load(&tenant, &session.principal.actor, by).await?;
-        let news = crate::again::news(&file, &session.principal, &people);
-        page.tell(news);
+        let reviews = page.deleted.is_none()
+            && crate::again::reviews(&state, &session.principal, file.project).await?;
+        page.tell(crate::again::news(
+            &file,
+            &session.principal,
+            reviews,
+            &people,
+        ));
     }
     if session.principal.allows(Action::Audit) {
         page.hold = crate::retention::holds(&tenant, &session.principal.actor, Some(id))
@@ -2022,10 +2001,7 @@ async fn original_page(
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     // Whatever was found, and whenever, this doesn't hand out something harmful.
-    if crate::again::blocked(&state, org, &[id])
-        .await?
-        .contains(&id)
-    {
+    if listed.blocked_since {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     let name = &listed.intake.name;
@@ -2183,7 +2159,9 @@ async fn status_api(
         "sha256": listed.intake.sha256,
         "reference": listed.intake.reference,
         "origin": listed.intake.origin,
-        "status": display_state(&listed),
+        // A pipeline that sees "signed" goes on to download it, and that would be refused.
+        "status": if listed.blocked_since { "blocked" } else { display_state(&listed) },
+        "blocked_since_signed": listed.blocked_since,
         "verdict": listed.intake.verdict,
         "report": listed.intake.report,
         "failure": listed.intake.failure,

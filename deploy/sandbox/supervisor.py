@@ -271,7 +271,7 @@ def again(request):
         with open(f"{folder}/{name}", "wb") as f:
             f.write(content)
         kept[name] = (file["id"], hashlib.sha256(content).hexdigest(), suffix in (".ps1", ".psm1", ".psd1"))
-    scanned = subprocess.run(["clamscan", "--no-summary", "--stdout", *SCAN_LIMITS, folder], capture_output=True, text=True, timeout=100)
+    scanned = subprocess.run(["clamscan", "--no-summary", "--stdout", *SCAN_LIMITS, folder], capture_output=True, text=True, timeout=150)
     clean = verdicts(scanned.stdout)
     read = rules(folder) if any(script for _, _, script in kept.values()) else {}
     with open("/sandbox/analyse.ps1", "rb") as f:

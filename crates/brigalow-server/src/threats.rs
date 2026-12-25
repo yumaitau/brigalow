@@ -749,10 +749,20 @@ pub(crate) async fn late(
     tenant: &Tenant,
     intake: Option<Uuid>,
 ) -> Result<Vec<brigalow_store::intel::LateMatch>, brigalow_store::Error> {
+    let one = intake.as_ref().map(std::slice::from_ref);
+    late_among(feeds, tenant, one, 100).await
+}
+/// The same, for some files, or for all of them.
+pub(crate) async fn late_among(
+    feeds: &[Arc<Feed>],
+    tenant: &Tenant,
+    files: Option<&[Uuid]>,
+    most: i64,
+) -> Result<Vec<brigalow_store::intel::LateMatch>, brigalow_store::Error> {
     if feeds.is_empty() {
         return Ok(vec![]);
     }
-    let mut all = tenant.late_matches(intake).await?;
+    let mut all = tenant.late_matches(files, most).await?;
     all.retain(|l| {
         feeds
             .iter()

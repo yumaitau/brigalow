@@ -483,16 +483,21 @@ current!(),
         tx.commit().await?;
         Ok(out)
     }
-    /// The newest first. With `intake`, only that script's.
-    pub async fn late_matches(&self, intake: Option<Uuid>) -> Result<Vec<LateMatch>, Error> {
+    /// The newest first, up to `most`. With `files`, only theirs.
+    pub async fn late_matches(
+        &self,
+        files: Option<&[Uuid]>,
+        most: i64,
+    ) -> Result<Vec<LateMatch>, Error> {
         let mut tx = self.begin().await?;
         let rows: Vec<(Uuid, String, i64, Json<Match>)> = sqlx::query_as(
             "SELECT l.intake_id, s.record->>'name', floor(extract(epoch FROM l.found_at))::bigint, l.match
              FROM brigalow.late_matches l JOIN brigalow.script_intakes s ON s.org_id=l.org_id AND s.id=l.intake_id
-             WHERE l.org_id=$1 AND ($2::uuid IS NULL OR l.intake_id=$2) ORDER BY l.found_at DESC, l.intake_id LIMIT 100",
+             WHERE l.org_id=$1 AND ($2::uuid[] IS NULL OR l.intake_id=ANY($2)) ORDER BY l.found_at DESC, l.intake_id LIMIT $3",
         )
         .bind(self.org_id)
-        .bind(intake)
+        .bind(files)
+        .bind(most)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;

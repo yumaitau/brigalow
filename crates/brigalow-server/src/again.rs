@@ -14,62 +14,85 @@ use axum::{
     Form,
 };
 use brigalow_core::rbac::{Action, Principal};
-use brigalow_store::{again::LaterFile, Error};
+use brigalow_store::{
+    again::{Due, LaterFile, Look, Which},
+    intake::Listed,
+    Error,
+};
 use serde::Deserialize;
 use std::{collections::BTreeSet, time::Duration};
 use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, WebError>;
-/// How many files go in one sandbox, and how big they can be together. A bigger one goes by itself.
-const MOST_FILES: i64 = 100;
+/// How big the files in one sandbox can be together. A bigger one goes by itself.
 const MOST_BYTES: i64 = 8 * 1_048_576;
 
+/// How a turn at looking ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Turn {
+    Nothing,
+    /// There may be more.
+    Looked,
+    /// People are waiting for the same sandboxes.
+    Busy,
+}
 /// Runs until the server stops.
 pub async fn run(state: AppState, org: Uuid) {
     loop {
         // New rules arrive with a new sandbox image, and that restarts the server. So this is soon enough.
         let wait = match look(&state, org).await {
-            Ok(true) => Duration::from_secs(5),
-            Ok(false) => Duration::from_secs(600),
+            Ok(Turn::Looked) => Duration::from_secs(5),
+            Ok(Turn::Busy) => Duration::from_secs(60),
+            Ok(Turn::Nothing) => Duration::from_secs(600),
             Err(why) => {
-                tracing::warn!(
-                    why,
-                    "couldn't look at signed files again; will retry in an hour"
-                );
-                Duration::from_secs(3600)
+                tracing::warn!(why, "couldn't look at signed files again; will retry");
+                Duration::from_secs(900)
             }
         };
         tokio::time::sleep(wait).await;
     }
 }
-/// Looks at one sandbox's worth of files. Says whether there may be more.
-pub async fn look(state: &AppState, org: Uuid) -> std::result::Result<bool, &'static str> {
+/// Which of the files that are due to look at together. Ones that didn't finish last time go in smaller groups, and
+/// then alone, so one bad file can't keep the others from ever being looked at.
+fn together(due: Vec<Due>, most: i64) -> Vec<Due> {
+    let tries = due.first().map_or(0, |f| f.unfinished);
+    let most = match tries {
+        0 => most,
+        1 => most.min(10),
+        _ => 1,
+    };
+    let mut size = 0;
+    let fits = |(n, file): &(i64, Due)| {
+        size += file.size;
+        file.unfinished == tries && *n < most && (*n == 0 || size <= MOST_BYTES)
+    };
+    (0..)
+        .zip(due)
+        .take_while(fits)
+        .map(|(_, file)| file)
+        .collect()
+}
+/// Looks at one sandbox's worth of files.
+pub async fn look(state: &AppState, org: Uuid) -> std::result::Result<Turn, &'static str> {
     let service = state
         .intake
         .as_ref()
         .ok_or("intake_not_configured")?
         .clone();
-    let tenant = state.store.tenant(org);
-    let due = tenant.due_again(MOST_FILES).await.map_err(|_| "database")?;
-    let mut size = 0;
-    let due: Vec<_> = due
-        .into_iter()
-        .enumerate()
-        .take_while(|(n, file)| {
-            size += file.size;
-            *n == 0 || size <= MOST_BYTES
-        })
-        .map(|(_, file)| file)
-        .collect();
+    let (tenant, scanner) = (state.store.tenant(org), service.scanner.clone());
+    let most = scanner.at_once();
+    let due = tenant.due_again(most).await.map_err(|_| "database")?;
+    let due = together(due, most);
     if due.is_empty() {
-        return Ok(false);
+        return Ok(Turn::Nothing);
     }
-    // People waiting for an upload come first, so this queues where files from folders do.
     let total: usize = due
         .iter()
         .map(|f| usize::try_from(f.size).unwrap_or(0))
         .sum();
-    let _turn = service.turn(total).await.ok_or("stopping")?;
+    let Some(_spare) = service.spare(total) else {
+        return Ok(Turn::Busy);
+    };
     let mut files = vec![];
     for file in &due {
         let found = tenant.intake(file.id).await.map_err(|_| "database")?;
@@ -79,39 +102,52 @@ pub async fn look(state: &AppState, org: Uuid) -> std::result::Result<bool, &'st
         }
     }
     if files.is_empty() {
-        return Ok(true);
+        return Ok(Turn::Looked);
     }
     let sent: Vec<(Uuid, String)> = due.iter().map(|f| (f.id, f.sha256.clone())).collect();
     let nonce = Uuid::new_v4();
-    let scanner = service.scanner.clone();
     let answer = tokio::task::spawn_blocking(move || scanner.again(nonce, &files))
         .await
-        .map_err(|_| "sandbox_failed")??;
-    answer.check(nonce, &sent)?;
+        .unwrap_or(Err("sandbox_failed"))
+        .and_then(|answer| answer.check(nonce, &sent).map(|()| answer));
+    let answer = match answer {
+        Ok(answer) => answer,
+        Err("sandbox_busy") => return Ok(Turn::Busy),
+        // The sandbox never got as far as the files, so this says nothing about them.
+        Err(why)
+            if why.starts_with("sandbox_start")
+                || matches!(
+                    why,
+                    "sandbox_refused" | "sandbox_identity" | "sandbox_address"
+                ) =>
+        {
+            return Err(why)
+        }
+        // One of them may be why. They go in smaller groups next time.
+        Err(why) => {
+            for file in &due {
+                let saved = tenant.save_again(file, Look::Unfinished, None).await;
+                saved.map_err(|_| "database")?;
+            }
+            return Err(why);
+        }
+    };
     let mut new = 0;
     for file in &due {
-        let said = answer.files.iter().find(|a| a.id == file.id && a.completed);
-        let (kit, later) = match said {
-            Some(said) => {
-                let project = tenant.intake_only(file.id).await.map_err(|_| "database")?;
-                let Some(project) = project.map(|l| l.intake.project) else {
-                    continue;
-                };
-                let choice = takes_in(state, org, project).without_review;
-                (
-                    Some(answer.kit.as_str()),
-                    said.later(&file.name, file.read, choice),
-                )
-            }
-            None => (None, None),
+        let said = answer.files.iter().find(|a| a.id == file.id);
+        let look = match said {
+            Some(said) if said.completed => Look::Finished(&answer.kit),
+            _ => Look::Unfinished,
         };
-        let saved = tenant.save_again(file.id, kit, later.as_ref()).await;
+        let choice = takes_in(state, org, file.project).without_review;
+        let later = said.and_then(|s| s.later(&file.name, file.read, choice));
+        let saved = tenant.save_again(file, look, later.as_ref()).await;
         new += usize::from(saved.map_err(|_| "database")?);
     }
     if new > 0 {
         tracing::warn!(new, "signed files need another look");
     }
-    Ok(true)
+    Ok(Turn::Looked)
 }
 /// What a file's page says about something found since it was signed.
 pub(crate) struct News {
@@ -126,9 +162,14 @@ pub(crate) struct News {
     pub stopped: Option<String>,
     /// Whether the person looking can say it's fine, or stop it.
     pub can_read: bool,
+    /// Goes back with their answer, so it only counts for what they were shown.
+    pub found_at: i64,
+    /// How many more things were found than fit.
+    pub more: usize,
 }
-pub(crate) fn news(file: &LaterFile, p: &Principal, people: &People) -> News {
-    let reasons = file.later.reasons.iter();
+/// `reviews` is whether they're one of the project's reviewers.
+pub(crate) fn news(file: &LaterFile, p: &Principal, reviews: bool, people: &People) -> News {
+    let reasons = file.later.reasons.iter().take(SHOWN);
     News {
         blocked: file.blocked(),
         reasons: reasons.map(|r| (r.line, r.detail.clone())).collect(),
@@ -140,9 +181,35 @@ pub(crate) fn news(file: &LaterFile, p: &Principal, people: &People) -> News {
         stopped: file.stopped.clone(),
         can_read: !file.blocked()
             && file.read.is_none()
-            && p.allows(Action::Approve)
-            && file.uploader != p.actor,
+            && reviews
+            && file.independent_of(&p.actor),
+        found_at: file.found_at,
+        more: file.later.reasons.len().saturating_sub(SHOWN),
     }
+}
+/// How many things to list on a page.
+const SHOWN: usize = 20;
+/// Whether this person can review files in a project: an approver, and one its policy names if it names any. One is
+/// enough, even where a new upload would need two, because the file is already signed.
+pub(crate) async fn reviews(
+    state: &AppState,
+    p: &Principal,
+    project: Uuid,
+) -> std::result::Result<bool, Error> {
+    if !p.human || !p.allows(Action::Approve) {
+        return Ok(false);
+    }
+    let service = state.intake.as_ref();
+    let Some(policy) = service.and_then(|s| s.review_policy(p.org_id, project)) else {
+        return Ok(false);
+    };
+    let policy = state
+        .store
+        .tenant(p.org_id)
+        .policy_named(project, policy)
+        .await?;
+    let rule = policy.and_then(|policy| policy.approval);
+    Ok(rule.is_some_and(|rule| rule.names(&p.actor)))
 }
 /// Which of these files were blocked after they were signed, by a threat list, a newer check or a reviewer.
 pub(crate) async fn blocked(
@@ -151,14 +218,38 @@ pub(crate) async fn blocked(
     files: &[Uuid],
 ) -> std::result::Result<BTreeSet<Uuid>, Error> {
     let tenant = state.store.tenant(org);
+    let feeds = crate::threats::of(&state.portal.threats, org);
+    let most = i64::try_from(files.len()).unwrap_or(i64::MAX);
+    let late = crate::threats::late_among(&feeds, &tenant, Some(files), most).await?;
     let mut blocked: BTreeSet<Uuid> = tenant.blocked_since(files).await?.into_iter().collect();
-    blocked.extend(listed(state, org).await?);
+    blocked.extend(late.into_iter().map(|l| l.intake));
     Ok(blocked)
 }
-/// Signed files that a threat list has named since.
+/// Marks files that were blocked after they were signed. Anything that loads files to show them goes through this, so
+/// every page, report and answer says the same.
+pub(crate) async fn mark<'a>(
+    state: &AppState,
+    org: Uuid,
+    files: impl Iterator<Item = &'a mut Listed>,
+) -> std::result::Result<(), Error> {
+    let mut signed: Vec<&mut Listed> = files
+        .filter(|l| crate::outcome::state(l) == "signed")
+        .collect();
+    if signed.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<Uuid> = signed.iter().map(|l| l.intake.id).collect();
+    let blocked = blocked(state, org, &ids).await?;
+    for file in &mut signed {
+        file.blocked_since = blocked.contains(&file.intake.id);
+    }
+    Ok(())
+}
+/// Every signed file that a threat list has named since.
 pub(crate) async fn listed(state: &AppState, org: Uuid) -> std::result::Result<Vec<Uuid>, Error> {
     let feeds = crate::threats::of(&state.portal.threats, org);
-    let late = crate::threats::late(&feeds, &state.store.tenant(org), None).await?;
+    let tenant = state.store.tenant(org);
+    let late = crate::threats::late_among(&feeds, &tenant, None, 100_000).await?;
     Ok(late.into_iter().map(|l| l.intake).collect())
 }
 /// How many files need a reviewer, and how many were blocked lately, for people who can see everyone's.
@@ -177,6 +268,8 @@ pub struct ReadForm {
     csrf: String,
     #[serde(rename = "do")]
     action: String,
+    /// When what they were shown was found.
+    found: i64,
     #[serde(default)]
     reason: String,
 }
@@ -194,30 +287,77 @@ pub async fn read(
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     let page = format!("/orgs/{org}/scripts/{id}");
+    let refuse = |heading: &'static str, advice: &'static str| {
+        let page = web::ErrorTemplate {
+            heading,
+            advice: advice.into(),
+            support: None,
+            actions: vec![(page.clone(), "Go back to the file")],
+        };
+        let page = page.render().map(Html);
+        let page = page.map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
+        Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response())
+    };
     let reason = match form.action.as_str() {
         "fine" => None,
         // Kept for good in the audit log, so nothing that could disguise what it says.
         "stop" => match crate::people::clean(&form.reason, 1000) {
             Some(reason) => Some(reason),
             None => {
-                let page = web::ErrorTemplate {
-                    heading: "Say why",
-                    advice: "Nothing was changed. Whoever uploaded it needs to know what\u{2019}s wrong, and the reason goes in the audit log.".into(),
-                    support: None,
-                    actions: vec![(page, "Go back to the file")],
-                };
-                let page = page.render().map(Html);
-                let page = page.map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
-                return Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response());
+                return refuse(
+                    "Say why",
+                    "Nothing was changed. Whoever uploaded it needs to know what\u{2019}s wrong, and the reason goes in the audit log.",
+                )
             }
         },
         _ => return Err(WebError(StatusCode::BAD_REQUEST)),
     };
-    let tenant = state.store.tenant(org);
-    let read = tenant.read_later(&session.principal.actor, id, reason.as_deref());
+    let (tenant, p) = (state.store.tenant(org), &session.principal);
+    let file = tenant.found_later(Which::One(id)).await?.pop();
+    let file = file.ok_or(WebError(StatusCode::NOT_FOUND))?;
+    // As for any other decision: never someone's own upload, and only the project's reviewers.
+    if !reviews(&state, p, file.project).await? || !file.independent_of(&p.actor) {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    let read = tenant.read_later(&p.actor, id, form.found, reason.as_deref());
     match read.await {
-        // Someone else may have got there first. Either way, the page shows how it is now.
-        Ok(()) | Err(Error::Conflict) => Ok(Redirect::to(&page).into_response()),
+        Ok(()) => Ok(Redirect::to(&page).into_response()),
+        Err(Error::Conflict) => refuse(
+            "Your answer wasn\u{2019}t saved",
+            "Someone else has already decided about this file, Brigalow has found something new in it, or its copy has been deleted. Go back to see how it is now.",
+        ),
         Err(other) => Err(other.into()),
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn due(files: &[(i64, i32)]) -> Vec<Due> {
+        let file = |(size, unfinished): &(i64, i32)| Due {
+            id: Uuid::new_v4(),
+            name: "a.ps1".into(),
+            project: Uuid::nil(),
+            sha256: String::new(),
+            size: *size,
+            read: false,
+            unfinished: *unfinished,
+            seen: None,
+        };
+        files.iter().map(file).collect()
+    }
+    #[test]
+    fn one_bad_file_cant_hold_up_the_rest() {
+        let of = |files: &[(i64, i32)]| together(due(files), 100).len();
+        assert_eq!(of(&[]), 0);
+        assert_eq!(of(&[(1, 0); 150]), 100);
+        // After a failure they go in smaller groups, and then alone. They never go with ones that haven't failed.
+        assert_eq!(of(&[(1, 1); 150]), 10);
+        assert_eq!(of(&[(1, 2); 150]), 1);
+        assert_eq!(of(&[(1, 0), (1, 0), (1, 1), (1, 0)]), 2);
+        // A big one goes by itself, and nothing is ever too big to be looked at.
+        assert_eq!(of(&[(50 << 20, 0), (1, 0)]), 1);
+        assert_eq!(of(&[(1, 0), (50 << 20, 0)]), 1);
+        assert_eq!(together(due(&[(1, 0); 150]), 20).len(), 20);
+        assert_eq!(together(due(&[(1, 1); 150]), 5).len(), 5);
     }
 }

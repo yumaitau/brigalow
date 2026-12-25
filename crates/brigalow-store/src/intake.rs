@@ -17,6 +17,9 @@ pub struct Listed {
     pub request: Option<Progress>,
     /// When the file itself was deleted, because it was older than the organisation keeps them.
     pub deleted_at: Option<i64>,
+    /// It was signed, but nobody should use it any more. Only whoever loads it can say, because it depends on which
+    /// threat lists are in use.
+    pub blocked_since: bool,
 }
 /// Which earlier version of a file to look for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +44,7 @@ fn listed(row: Stored) -> (Listed, Option<Vec<u8>>) {
         checked_at,
         request: request.map(|r| r.0),
         deleted_at,
+        blocked_since: false,
     };
     (listed, content)
 }
@@ -246,6 +250,7 @@ impl Tenant {
                     checked_at,
                     request: request.map(|r| r.0),
                     deleted_at,
+                    blocked_since: false,
                 },
             )
             .collect())

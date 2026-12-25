@@ -2,6 +2,7 @@
 //! when something already signed wouldn't be today.
 use crate::intake::{kind, Finding, Kind, Severity, WithoutReview};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use uuid::Uuid;
 
 /// What the sandbox says about a file it has only read, never run.
@@ -40,9 +41,6 @@ pub struct Later {
     pub concern: Concern,
     pub reasons: Vec<Finding>,
 }
-/// Enough to say why. The rest are on the file's page after someone uploads it again.
-const MOST_REASONS: usize = 20;
-
 impl Answer {
     /// Ties an answer to the files that were sent, and refuses one that doesn't fit.
     pub fn check(&self, nonce: Uuid, sent: &[(Uuid, String)]) -> Result<(), &'static str> {
@@ -70,7 +68,8 @@ impl Answer {
     }
 }
 impl Again {
-    /// What someone should know now. `read` is whether a person approved it, and `choice` is what the organisation lets
+    /// What someone should know now. If a check didn't finish, only something harmful counts, because the rest might be
+    /// about the part that was missed. `read` is whether a person approved it, and `choice` is what the organisation lets
     /// through without one.
     pub fn later(&self, name: &str, read: bool, choice: WithoutReview) -> Option<Later> {
         let finding = |rule: &str, severity, detail| Finding {
@@ -107,22 +106,35 @@ impl Again {
         let (concern, least) = match worst {
             Severity::High => (Concern::Harmful, Severity::High),
             // Whoever approved it was asked about these, or about others like them.
-            Severity::Medium if !read => (Concern::Unread, Severity::Medium),
+            Severity::Medium if !read && self.completed => (Concern::Unread, Severity::Medium),
             _ => return None,
         };
         reasons.retain(|r| r.severity >= least);
-        reasons.truncate(MOST_REASONS);
         Some(Later { concern, reasons })
     }
 }
 impl Later {
-    /// Whether this says anything that wasn't already in the last one.
+    /// Whether this says anything that wasn't already in the last one. Fewer of the same thing isn't news.
     pub fn adds_to(&self, before: &Later) -> bool {
-        let known = |r: &Finding| {
-            let same = |b: &Finding| b.rule == r.rule && b.detail == r.detail;
-            before.reasons.iter().any(same)
-        };
-        self.concern != before.concern || !self.reasons.iter().all(known)
+        let known: BTreeSet<_> = before.reasons.iter().flat_map(points).collect();
+        let now = self.reasons.iter().flat_map(points);
+        self.concern != before.concern || now.into_iter().any(|p| !known.contains(&p))
+    }
+}
+
+/// What a finding is about, without how many times it came up. One about several commands is several points.
+fn points(finding: &Finding) -> Vec<(&str, &str)> {
+    let mut detail = finding.detail.as_str();
+    if let Some((start, count)) = detail.rsplit_once(" (") {
+        let times = count.strip_suffix(" times)");
+        if times.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) {
+            detail = start;
+        }
+    }
+    let rule = finding.rule.as_str();
+    match (rule, detail.split_once(": ")) {
+        ("not-exercised", Some((_, commands))) => commands.split(", ").map(|c| (rule, c)).collect(),
+        _ => vec![(rule, detail)],
     }
 }
 
@@ -205,6 +217,36 @@ mod tests {
         );
         assert!(!one.adds_to(&one) && !one.adds_to(&two) && two.adds_to(&one));
         assert!(of(&[(Severity::High, "x")]).adds_to(&one));
+        // How many times it came up doesn't matter, but what it was does.
+        let thrice = of(&[(Severity::Medium, "x (3 times)")]);
+        assert!(!thrice.adds_to(&one) && !one.adds_to(&thrice));
+        assert!(of(&[(Severity::Medium, "x (three times)")]).adds_to(&one));
+        let commands = |names: &[&str]| {
+            let mut f = file(&[]);
+            f.not_exercised = names.iter().map(|n| n.to_string()).collect();
+            f.later("a.ps1", false, WithoutReview::Plain).unwrap()
+        };
+        let (few, many) = (commands(&["Get-A"]), commands(&["Get-A", "Get-B"]));
+        assert!(!few.adds_to(&many) && many.adds_to(&few));
+        // Nothing is left out, however many there are.
+        let every: Vec<String> = (0..40).map(|n| format!("thing {n}")).collect();
+        let every: Vec<(Severity, &str)> = every
+            .iter()
+            .map(|e| (Severity::Medium, e.as_str()))
+            .collect();
+        assert!(of(&every).adds_to(&of(&every[..39])));
+    }
+    #[test]
+    fn a_check_that_didnt_finish_can_only_find_harm() {
+        let mut partly = file(&[(Severity::Medium, "x")]);
+        partly.completed = false;
+        assert_eq!(partly.later("a.ps1", false, WithoutReview::Plain), None);
+        partly.infected = Some("Win.Trojan.Example".into());
+        let later = partly.later("a.ps1", true, WithoutReview::Plain).unwrap();
+        assert_eq!(later.concern, Concern::Harmful);
+        let mut blocked = file(&[(Severity::High, "x")]);
+        blocked.completed = false;
+        assert!(blocked.later("a.ps1", true, WithoutReview::Plain).is_some());
     }
     #[test]
     fn an_answer_has_to_be_about_what_was_sent() {

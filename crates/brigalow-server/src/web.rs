@@ -587,6 +587,15 @@ pub async fn object(
             if due {
                 crate::signing::wake_due_job(&state, org, id);
             }
+            // The signature on its own is enough to sign the original again.
+            let mut request = request;
+            if request.state == brigalow_core::policy::RequestState::Signed
+                && crate::again::blocked(&state, org, &[id])
+                    .await?
+                    .contains(&id)
+            {
+                (request.output, request.timestamp) = (None, None);
+            }
             return Ok(Json(
                 serde_json::to_value(request)
                     .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?,

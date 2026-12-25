@@ -702,6 +702,50 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
         ("sam@example.test", "Finance <scripts> is finished")
     );
     assert!(sent[2].2.contains("0 of 30"));
+
+    // AT-AGN-02: a file that's blocked after it was signed is news for administrators and whoever uploaded it, and the
+    // subject says so whatever else is in the message. One that needs a reviewer goes to reviewers, once a day.
+    let found = |id: Uuid, concern: &'static str, hours: i32| {
+        let admin = f.admin.clone();
+        async move {
+            let later = json!({"concern":concern,"reasons":[{"rule":"r","severity":"high","detail":"Matched <Example>","line":null}]});
+            sqlx::query("INSERT INTO brigalow.rechecks (org_id,intake_id,kit,found,found_at) VALUES ($1,$2,'k',$3,clock_timestamp()-make_interval(hours=>$4))
+                         ON CONFLICT (org_id,intake_id) DO UPDATE SET found_at=excluded.found_at")
+                .bind(org).bind(id).bind(later).bind(hours).execute(&admin).await.unwrap();
+        }
+    };
+    found(ids[0], "harmful", 0).await;
+    found(ids[1], "unread", 0).await;
+    look().await;
+    let sent = look().await[3..].to_vec();
+    let subjects = |sent: &[(String, String, String)]| {
+        let mut all: Vec<_> = sent.iter().map(|s| (s.0.clone(), s.1.clone())).collect();
+        all.sort();
+        all
+    };
+    let blocked = "Don\u{2019}t run Many.ps1: it\u{2019}s now blocked".to_string();
+    let to = |who: &str, subject: &str| (format!("{who}@example.test"), subject.to_string());
+    let expected = [
+        to("alex", "1 signed file needs a reviewer"),
+        to("priya", &blocked),
+        to("sam", &blocked),
+    ];
+    assert_eq!(subjects(&sent), expected);
+    let priya = sent.iter().find(|s| s.0.starts_with("priya")).unwrap();
+    assert!(priya.2.contains(&format!("scripts/{}", ids[0])) && !priya.2.contains("<Example>"));
+    assert!(priya
+        .2
+        .contains("Ask a reviewer who didn\u{2019}t upload them"));
+    let alex = sent.iter().find(|s| s.0.starts_with("alex")).unwrap();
+    assert!(alex.2.contains("signed?read=review") && alex.2.contains("say if it\u{2019}s fine"));
+    // If it's cleared and then blocked again, that's news again. The rest isn't.
+    found(ids[0], "harmful", 1).await;
+    look().await;
+    let sent = look().await[6..].to_vec();
+    assert_eq!(
+        subjects(&sent),
+        [to("priya", &blocked), to("sam", &blocked)]
+    );
     f.store.close().await;
     f.admin.close().await;
 }
