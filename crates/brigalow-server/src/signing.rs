@@ -162,6 +162,9 @@ pub async fn submit(
         )
         .await?;
     if request.state == RequestState::Rejected {
+        if request.policy.is_some() {
+            let _ = state.notifications.finished(&tenant, &request).await;
+        }
         return Err(WebError(
             if matches!(
                 request.failure.as_deref(),
@@ -287,6 +290,7 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
             )
             .await?;
         if next.state == RequestState::Rejected {
+            let _ = state.notifications.finished(&tenant, &next).await;
             return Ok(Some(next));
         }
     };
@@ -312,6 +316,7 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
         }
     }
     tenant.finish_sign(&request).await?;
+    let _ = state.notifications.finished(&tenant, &request).await;
     Ok(Some(request))
 }
 type Produced = (

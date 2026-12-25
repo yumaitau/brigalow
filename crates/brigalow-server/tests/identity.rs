@@ -2059,6 +2059,7 @@ async fn at_apr_01_03_and_rel_01_02_individual_decisions_and_atomic_caps() {
         url: format!("https://127.0.0.1:{}/notify", port.trim()),
         secret_file,
         tls_ca_file: Some(std::env::var("BRIGALOW_TEST_DB_CA_FILE").unwrap().into()),
+        events: vec![],
     };
     let notifications = brigalow_server::notifications::Notifications::new(&[config]).unwrap();
     f.router = application(AppState {
@@ -4237,6 +4238,243 @@ async fn at_id_06_gitlab_ci_oidc_protected_ref_and_pipeline_source() {
             && e.details["run_id"] == "77412"
             && e.details["claims"]["pipeline_source"] == "merge_request_event"
     }));
+
+    f.store.close().await;
+    f.admin.close().await;
+}
+
+#[tokio::test]
+async fn at_apr_05_lifecycle_webhooks_hmac_filter_and_audit() {
+    use brigalow_core::{
+        keys::KeyRecord,
+        policy::{Policy, RequestState, SignRequest},
+    };
+    use std::io::BufRead;
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut f = fixture().await;
+    let notification_dir = tempfile::tempdir().unwrap();
+    let secret_file = notification_dir.path().join("secret");
+    std::fs::write(&secret_file, auth::random_secret()).unwrap();
+    std::fs::set_permissions(&secret_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let status_file = notification_dir.path().join("status");
+    std::fs::write(&status_file, "204").unwrap();
+    let mut receiver = ChildGuard(
+        std::process::Command::new("python3")
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../deploy/dev/test_notifications.py"
+            ))
+            .arg(std::env::var("BRIGALOW_TEST_TLS_CERT_FILE").unwrap())
+            .arg(std::env::var("BRIGALOW_TEST_TLS_KEY_FILE").unwrap())
+            .arg(notification_dir.path())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut port = String::new();
+    std::io::BufReader::new(receiver.0.stdout.take().unwrap())
+        .read_line(&mut port)
+        .unwrap();
+
+    let config = brigalow_server::notifications::Config {
+        org: f.orgs[0],
+        url: format!("https://127.0.0.1:{}/notify", port.trim()),
+        secret_file,
+        tls_ca_file: Some(std::env::var("BRIGALOW_TEST_DB_CA_FILE").unwrap().into()),
+        events: vec!["all".into()],
+    };
+    let notifications = brigalow_server::notifications::Notifications::new(&[config]).unwrap();
+    f.router = application(AppState {
+        intake: None,
+        portal: Default::default(),
+        workers: Default::default(),
+        rate_limit: Default::default(),
+        gates: Default::default(),
+        notifications,
+        store: f.store.clone(),
+        identity: Some(f.identity.clone()),
+        mode: Mode::Lab,
+        keys: Some(f.keys.clone()),
+        tsa: Some(f.tsa.clone()),
+    });
+
+    let org = f.orgs[0];
+    let project = f.objects[0][0];
+    let requester = role_session(&f, "submitter-w", vec![Role::Submitter]).await;
+    let reviewer = role_session(&f, "reviewer-w", vec![Role::Approver]).await;
+    let custodian = role_session(&f, "custodian-w", vec![Role::KeyCustodian]).await;
+    let admin = login(&f, org).await;
+
+    let (st, _, key_body) = json_as(
+        &f,
+        &format!("/v1/orgs/{org}/projects/{project}/keys"),
+        &custodian,
+        json!({"algorithm":"p256","purpose":"test","offline":false}),
+    )
+    .await;
+    assert_eq!(st, 201);
+    let key: KeyRecord = serde_json::from_str(&key_body).unwrap();
+    assert_eq!(
+        json_as(
+            &f,
+            &format!("/v1/orgs/{org}/keys/{}/activate", key.key.id),
+            &custodian,
+            json!({})
+        )
+        .await
+        .0,
+        200
+    );
+
+    let (st, _, pol_body) = json_as(
+        &f,
+        &format!("/v1/orgs/{org}/projects/{project}/policies"),
+        &admin,
+        json!({
+            "name": "webhook-lifecycle",
+            "key": key.key.id,
+            "purpose": "test",
+            "claims": {},
+            "algorithms": ["p256"],
+            "timestamp": "disabled",
+            "approval": {
+                "approvers": ["reviewer-w"],
+                "required": 1,
+                "ttl_seconds": 120
+            }
+        }),
+    )
+    .await;
+    assert_eq!(st, 201);
+    let policy: Policy = serde_json::from_str(&pol_body).unwrap();
+    let submit_path = format!("/v1/orgs/{org}/projects/{project}/sign-requests");
+
+    // 1. Submit -> approval.requested; approve -> approval.decided + request.signed.
+    let req1_id = Uuid::new_v4();
+    let (st, _, _) = json_as(
+        &f,
+        &submit_path,
+        &requester,
+        json!({
+            "request_id": req1_id,
+            "policy": policy.id,
+            "digest_alg": "sha256",
+            "digest": vec![11; 32],
+            "artifact_name": "app-approved.bin",
+            "format": "raw"
+        }),
+    )
+    .await;
+    assert_eq!(st, 202);
+
+    let (st, _, dec1_body) = json_as(
+        &f,
+        &format!("/v1/orgs/{org}/requests/{req1_id}/decisions"),
+        &reviewer,
+        json!({"decision": "approve"}),
+    )
+    .await;
+    assert_eq!(st, 201);
+    let signed: SignRequest = serde_json::from_str(&dec1_body).unwrap();
+    assert_eq!(signed.state, RequestState::Signed);
+
+    // 2. Submit -> approval.requested; deny -> approval.decided + request.rejected.
+    let req2_id = Uuid::new_v4();
+    let (st, _, _) = json_as(
+        &f,
+        &submit_path,
+        &requester,
+        json!({
+            "request_id": req2_id,
+            "policy": policy.id,
+            "digest_alg": "sha256",
+            "digest": vec![12; 32],
+            "artifact_name": "app-denied.bin",
+            "format": "raw"
+        }),
+    )
+    .await;
+    assert_eq!(st, 202);
+    let (st, _, dec2_body) = json_as(
+        &f,
+        &format!("/v1/orgs/{org}/requests/{req2_id}/decisions"),
+        &reviewer,
+        json!({"decision": "deny", "reason": "Unsigned third-party dependency detected."}),
+    )
+    .await;
+    assert_eq!(st, 200);
+    let rejected: SignRequest = serde_json::from_str(&dec2_body).unwrap();
+    assert_eq!(rejected.state, RequestState::Rejected);
+
+    // 3. Receiver returns 500 -> signing STILL succeeds and audit logs notification.failed.
+    std::fs::write(&status_file, "500").unwrap();
+    let req3_id = Uuid::new_v4();
+    assert_eq!(
+        json_as(
+            &f,
+            &submit_path,
+            &requester,
+            json!({
+                "request_id": req3_id,
+                "policy": policy.id,
+                "digest_alg": "sha256",
+                "digest": vec![13; 32],
+                "artifact_name": "app-webhook-down.bin",
+                "format": "raw"
+            }),
+        )
+        .await
+        .0,
+        202
+    );
+    let (st, _, dec3_body) = json_as(
+        &f,
+        &format!("/v1/orgs/{org}/requests/{req3_id}/decisions"),
+        &reviewer,
+        json!({"decision": "approve"}),
+    )
+    .await;
+    assert_eq!(st, 201);
+    let signed3: SignRequest = serde_json::from_str(&dec3_body).unwrap();
+    assert_eq!(signed3.state, RequestState::Signed);
+
+    // Verify independent Python HMAC verifier accepted every single lifecycle event with minimal 7-field envelope!
+    let events_file = notification_dir.path().join("events.jsonl");
+    let raw = std::fs::read_to_string(&events_file).unwrap();
+    let events: Vec<Value> = raw
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    for ev in &events {
+        assert_eq!(ev.as_object().unwrap().len(), 7, "minimal disclosure: {ev}");
+        assert_eq!(ev["org"], json!(org));
+        assert_eq!(ev["project"], json!(project));
+        assert!(!ev.to_string().contains("Unsigned third-party"));
+    }
+    let pairs: Vec<(&str, &str)> = events
+        .iter()
+        .map(|e| (e["request"].as_str().unwrap(), e["event"].as_str().unwrap()))
+        .collect();
+    let r1 = req1_id.to_string();
+    let r2 = req2_id.to_string();
+    assert!(pairs.contains(&(&r1, "approval.requested")));
+    assert!(pairs.contains(&(&r1, "approval.decided")));
+    assert!(pairs.contains(&(&r1, "request.signed")));
+    assert!(pairs.contains(&(&r2, "approval.requested")));
+    assert!(pairs.contains(&(&r2, "approval.decided")));
+    assert!(pairs.contains(&(&r2, "request.rejected")));
+
+    let audit = f.store.tenant(org).audit_page(0, 1000).await.unwrap();
+    assert!(audit
+        .iter()
+        .any(|e| e.action == "notification.delivered" && e.details["event"] == "request.signed"));
+    assert!(audit
+        .iter()
+        .any(|e| e.action == "notification.delivered" && e.details["event"] == "request.rejected"));
+    assert!(audit
+        .iter()
+        .any(|e| e.action == "notification.failed" && e.details["event"] == "request.signed"));
 
     f.store.close().await;
     f.admin.close().await;
