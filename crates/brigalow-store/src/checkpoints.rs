@@ -8,6 +8,17 @@ impl Tenant {
     pub async fn checkpoint_head(&self, key: &Key) -> Result<Checkpoint, Error> {
         let mut tx = self.begin().await?;
         self.lock_audit(&mut tx).await?;
+        // Never allow a signing-policy key to be reused as the audit checkpoint key.
+        let registered_for_signing: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM brigalow.signing_keys WHERE org_id=$1 AND id=$2)",
+        )
+        .bind(self.org_id)
+        .bind(key.id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if registered_for_signing {
+            return Err(Error::Forbidden);
+        }
         let (seq,hash):(i64,String)=sqlx::query_as("SELECT seq,entry->>'entry_hash' FROM brigalow.audit_entries WHERE org_id=$1 ORDER BY seq DESC LIMIT 1").bind(self.org_id).fetch_optional(&mut *tx).await?.ok_or(Error::NotFound)?;
         let at: i64 =
             sqlx::query_scalar("SELECT floor(extract(epoch FROM clock_timestamp()))::bigint")

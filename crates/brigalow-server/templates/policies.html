@@ -6,7 +6,7 @@
 {% if let Some(msg) = &error %}<section class="panel" data-tone="bad"><div class="panel-header" role="alert"><h2>That didn’t work</h2><p>{{ msg }}</p></div></section>{% endif %}
 <section class="panel" aria-labelledby="policies-heading">
 <div class="panel-header"><h2 id="policies-heading">Signing policies</h2><p>Every signing request is checked against its policy before the key backend is ever called.</p></div>
-{% if policies.is_empty() %}<p class="empty">No signing policies yet.{% if can_manage_projects %} Create one below once a key is active.{% else %} Ask a project or organisation administrator to create one.{% endif %}</p>{% else %}<table class="table">
+{% if policies.is_empty() %}<p class="empty">No signing policies yet.{% if can_manage_projects %} Create one below once a key is active.{% else %} Ask a project or organisation administrator to create one.{% endif %}</p>{% else %}<table class="table" data-auto>
 <thead><tr><th scope="col">Policy</th><th scope="col">Purpose</th><th scope="col">Key</th><th scope="col">Approvals</th><th scope="col">Claims and checks</th></tr></thead>
 <tbody>{% for p in policies %}<tr>
 <td data-label="Policy"><span class="note"><strong>{{ p.name }}</strong><small>{{ p.project }}</small></span></td>
@@ -19,7 +19,7 @@
 </section>
 <section class="panel" aria-labelledby="windows-heading">
 <div class="panel-header"><h2 id="windows-heading">Release windows</h2><p>Offline keys only sign while a release window is open and below its signature cap.</p></div>
-{% if windows.is_empty() %}<p class="empty">No release windows yet.</p>{% else %}<table class="table">
+{% if windows.is_empty() %}<p class="empty">No release windows yet.</p>{% else %}<table class="table" data-auto>
 <thead><tr><th scope="col">Window</th><th scope="col">Project</th><th scope="col">Key</th><th scope="col">Status</th><th scope="col">Active between</th><th scope="col">Signatures</th><th scope="col">Action</th></tr></thead>
 <tbody>{% for w in windows %}<tr>
 <td data-label="Window">{{ w.name }}</td>

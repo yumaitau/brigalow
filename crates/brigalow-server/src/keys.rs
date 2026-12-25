@@ -123,7 +123,7 @@ pub async fn generate(
     if state.mode == crate::config::Mode::Lab && input.purpose == Purpose::Release {
         return Err(WebError(StatusCode::UNPROCESSABLE_ENTITY));
     }
-    if input.purpose == Purpose::Attestation && (input.offline || input.remote_key.is_some()) {
+    if input.purpose == Purpose::Attestation && input.offline {
         return Err(WebError(StatusCode::UNPROCESSABLE_ENTITY));
     }
     let backend = service.backend.clone();
@@ -131,7 +131,10 @@ pub async fn generate(
     let (key, public_key) = tokio::task::spawn_blocking(move || {
         let key = if let Some(id) = input.remote_key {
             let key = backend.remote_key(id, org, project)?;
-            if key.algorithm != input.algorithm || key.purpose != input.purpose {
+            if key.algorithm != input.algorithm
+                || key.purpose != input.purpose
+                || (input.purpose == Purpose::Attestation && backend.managed(&key))
+            {
                 return Err(brigalow_crypto::Error::Unavailable);
             }
             key

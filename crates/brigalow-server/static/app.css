@@ -984,6 +984,23 @@ a.tile:hover {
   white-space: nowrap;
 }
 
+.table[data-auto] {
+  table-layout: auto;
+}
+
+.table[data-auto] :is(th, td):first-child {
+  width: auto;
+}
+
+.table[data-auto] :is(th, td) {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.table[data-auto] code {
+  overflow-wrap: anywhere;
+}
+
 /* A button in a row must not make the row taller than its neighbours. */
 .table td [data-slot="button"] {
   margin-block: calc(var(--space-2) * -1);

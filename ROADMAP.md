@@ -1,6 +1,6 @@
 # Roadmap
 
-What's done, what isn't, and what comes next. Checked against the code and tests on 24 December 2026. Test IDs refer to the [acceptance tests](docs/acceptance-tests.md).
+What's done, what isn't, and what comes next. Checked against the code and tests on 25 December 2026. Test IDs refer to the [acceptance tests](docs/acceptance-tests.md).
 
 Two rules for everything here: security controls ship with the feature they protect, and nothing is done until its tests are automated and pass.
 
@@ -42,6 +42,12 @@ None of this was in the original phases.
 | **Office macros** | AT-MAC-01 to 04 | [Office 2024](docs/proof/office-macros/README.md), and [Excel in Microsoft 365 Apps](docs/proof/microsoft-365-apps/README.md) |
 | **Programs and installers** | AT-PRG-01 to 04 | [Windows Server 2025](docs/proof/windows-lab/README.md) and [Windows 11](docs/proof/windows-11/README.md) |
 | **Deleting old files** after a period an administrator chooses | AT-RET-01 to 03 | Not yet. It deletes nothing until someone chooses |
+| **AWS KMS asymmetric HSM backend** (`RSA_3072`, `ECC_NIST_P256`, regional & FIPS) | Unit + mock KMS tests | Live temporary AWS KMS (`ap-southeast-2`) CSR + CMS verification |
+| **Keys, certificate expiry, policies & release windows web UI** | UI + Postgres integration tests | Live AWS KMS & Azure Key Vault HSM runs |
+| **Signed CycloneDX & SPDX SBOMs in DSSE envelopes** (`brig sign --sbom`, `brig attestation verify`) | AT-ATT-02 | Local Postgres + CLI offline verification |
+| **GitLab CI OIDC workload identity** (protected refs, `ref_type`, `pipeline_source`) | AT-ID-06 | Mock GitLab OIDC + Postgres integration |
+| **Backlog folder scanner & readiness reporter** (`brig scan`: table, JSON, CSV, SARIF, HTML, safe `--submit`) | Unit + CLI integration tests | Multi-format corpus (`.ps1`, `.xlsm`/`.docm` V1/V2 vs V3, `.exe`, `.msi`) |
+| **Cloud HSM signed audit checkpoints** (Azure Key Vault HSM & AWS KMS alongside PKCS#11) | Store + CLI tests | Live temporary AWS KMS P-256 checkpoint + offline verification |
 
 We also wrote the [PDF and Word documents](docs/documents/README.md), pages for [Confluence](docs/confluence/README.md), and notes on [ASD Essentials](docs/compliance/asd-essentials.md) and the [Essential Eight](docs/compliance/essential-eight.md).
 
@@ -50,8 +56,6 @@ We also wrote the [PDF and Word documents](docs/documents/README.md), pages for 
 | Gap | What it means for now |
 | --- | --- |
 | No outside company has tested the security | Arrange your own test before you rely on it. [The checklist](docs/security-review-checklist.md) is a place to start |
-| Audit checkpoints need a PKCS#11 HSM | With Azure Key Vault, compare the last entry with your SIEM's copy |
-| No page for keys or policies | Custodians and administrators use the API |
 | One server only | Upgrades interrupt people for a moment |
 | The recommended Azure production design hasn't been built | The templates make the test design |
 | Not tested: Word and PowerPoint presentations in Microsoft 365 Apps, 32-bit or older Office, App Control sent by Group Policy or Intune, a vendor's PKCS#11 HSM, a real Kubernetes cluster, heavy use | Test with what you use |
@@ -62,14 +66,12 @@ First, in the [recommended order](docs/research/macrosine.md#recommended-order):
 
 1. Finish [testing macros in Microsoft 365 Apps](docs/proof/microsoft-365-apps/README.md). Excel works. Word, presentations, and editing or downloading a signed file need a computer with a licence.
 2. A Windows sandbox, so fewer ordinary scripts need a reviewer. It could also give reviewers more to go on for programs.
-3. Scan folders and sign in bulk, with a report of what's unsigned or risky. Every risky file would still need its own decision.
-4. A ServiceNow app.
+3. A ServiceNow app.
 
 Also planned, in no order:
 
 - More file types: `.msix`, `.appx`, `.cab`, `.ocx` and `.msp` ([decision 0007](docs/decisions/0007-programs.md)), and signing the files inside a package.
-- GitLab build identities, and other cloud key services.
-- A signed software bill of materials for what people sign.
+- GCP Cloud KMS and other cloud HSM backends.
 - Remote signing with a real CA service. It needs an outside account, and the project owner's explicit approval first.
 - More than one server at a time.
 - Builds of Brigalow that anyone can reproduce and compare.
