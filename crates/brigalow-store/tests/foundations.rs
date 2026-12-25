@@ -1045,6 +1045,22 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
         .count();
     assert_eq!(rate_limit_audits, 1);
 
+    // 10. Audit checkpoint_head refuses any signing key registered in signing_keys,
+    // and accepts a separate dedicated audit key.
+    let registered_key = tenant.keys().await.unwrap().into_iter().next().unwrap();
+    assert!(matches!(
+        tenant.checkpoint_head(&registered_key.key).await,
+        Err(brigalow_store::Error::Forbidden)
+    ));
+    let dedicated_audit_key = brigalow_core::keys::Key {
+        id: Uuid::new_v4(),
+        algorithm: Algorithm::P256,
+        purpose: Purpose::Release,
+    };
+    let head = tenant.checkpoint_head(&dedicated_audit_key).await.unwrap();
+    assert_eq!(head.seq, entries.len() as u64);
+    assert_eq!(head.key_id, dedicated_audit_key.id);
+
     store.close().await;
     admin.close().await;
 }

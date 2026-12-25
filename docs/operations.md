@@ -26,13 +26,18 @@ Postgres updates one budget row per credential. The first rejection in each wind
 
 ## Signed audit checkpoints
 
-This needs `backend = "pkcs11"`. It isn't available with Azure Key Vault yet, so there, compare the last entry with your SIEM's copy.
+Signed audit checkpoints work with `backend = "pkcs11"`, `backend = "azure_key_vault"`, and `backend = "aws_kms"`. Software and mock backends are refused.
 
-Use a dedicated HSM audit key and operator configuration, separate from policy and CA issuer keys. The operator command uses the restricted normal application DB role and appends checkpoint records; it never updates/deletes audit entries. Do not register the audit key as a signing-policy key.
+Use a dedicated HSM audit key and operator configuration, separate from policy and CA issuer keys. The operator command uses the restricted normal application DB role and appends checkpoint records; it never updates/deletes audit entries. Both `brigalow-audit` and PostgreSQL refuse any key UUID that is already registered in `brigalow.signing_keys`.
 
 ```sh
+# PKCS#11 HSM (generates a dedicated P-256 audit key on the token):
 brigalow-audit init --output audit-key
-brigalow-audit checkpoint --org <UUID> --key audit-key/audit-key.json --output checkpoint-001
+
+# Azure Key Vault HSM or AWS KMS (binds a pre-provisioned dedicated audit key UUID):
+brigalow-audit init --output audit-key --remote-key <KEY_UUID> --org <ORG_UUID> --project <PROJECT_UUID>
+
+brigalow-audit checkpoint --org <ORG_UUID> --key audit-key/audit-key.json --output checkpoint-001
 brig audit verify checkpoint-001/audit.jsonl \
   --checkpoint checkpoint-001/checkpoint.json --public-key audit-key/audit-public.der
 ```
@@ -59,7 +64,7 @@ Recovery sequence:
 
 ## Single-instance deployment and readiness
 
-Use the [production reference](../deploy/production/README.md) for the container image, TLS Compose configuration, Helm chart, separate migration command and organisation bootstrap. Production startup requires a PKCS#11 or Azure Key Vault backend, configured identity and the exact applied migration set/checksums. The runtime cannot apply migrations or rewrite their history. `brigalow-admin` is a separate owner-only process; its credentials must never reach the server.
+Use the [production reference](../deploy/production/README.md) for the container image, TLS Compose configuration, Helm chart, separate migration command and organisation bootstrap. Production startup requires a PKCS#11, Azure Key Vault, or AWS KMS HSM backend, configured identity and the exact applied migration set/checksums. The runtime cannot apply migrations or rewrite their history. `brigalow-admin` is a separate owner-only process; its credentials must never reach the server.
 
 Only one server replica is supported. Pending OIDC state is process-local, so restart invalidates unfinished logins; authenticated sessions and signing intents remain in Postgres. Helm rejects additional replicas. A shared database alone does not provide login coordination or qualify vendor HSM failover. There is no exactly-once hardware-signature guarantee across crashes.
 

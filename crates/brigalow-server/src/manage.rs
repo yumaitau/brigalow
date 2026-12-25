@@ -762,11 +762,8 @@ pub async fn create_key_form(
     if state.mode == crate::config::Mode::Lab && purpose == Purpose::Release {
         return render_err("Release keys are not available in lab mode.".into()).await;
     }
-    if purpose == Purpose::Attestation && (offline || remote_key.is_some()) {
-        return render_err(
-            "Attestation keys must be online and generated on the local backend.".into(),
-        )
-        .await;
+    if purpose == Purpose::Attestation && offline {
+        return render_err("Attestation keys must be online.".into()).await;
     }
     let Some(service) = state.keys.as_ref() else {
         return render_err("No signing key backend is configured on this server.".into()).await;
@@ -777,7 +774,10 @@ pub async fn create_key_form(
     let generated = tokio::task::spawn_blocking(move || {
         let key = if let Some(id) = remote_key {
             let key = backend.remote_key(id, org, project)?;
-            if key.algorithm != algorithm || key.purpose != purpose {
+            if key.algorithm != algorithm
+                || key.purpose != purpose
+                || (purpose == Purpose::Attestation && backend.managed(&key))
+            {
                 return Err(brigalow_crypto::Error::Unavailable);
             }
             key

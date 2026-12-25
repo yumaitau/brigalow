@@ -38,7 +38,7 @@ Based on [evidence-register.md](evidence-register.md). Cell codes: **D** = vendo
 
 ## Patterns worth adopting (as ideas, not copies)
 
-As at 24 December 2026, Brigalow has its own version of all eight. The [roadmap](../../ROADMAP.md) says how each was tested.
+As at 25 December 2026, Brigalow has its own version of all eight, plus AWS KMS asymmetric HSM custody, GitLab CI OIDC workload identity, signed CycloneDX/SPDX SBOMs in DSSE envelopes, a Keys/Policies/Release Windows web governance UI, cloud HSM audit checkpoints, and `brig scan` folder backlog scanning. The [roadmap](../../ROADMAP.md) says how each was tested.
 
 1. **Hash-only signing with native shims** (DigiCert, Venafi, EC, Azure; GaraTrust claims it). Small network payload; the artifact stays with the build. Not universal: SignPath uploads artifacts so it can deep-sign and inspect them.
 2. **Purpose-typed policies** so release keys can't be used by test policies (SignPath S3).
