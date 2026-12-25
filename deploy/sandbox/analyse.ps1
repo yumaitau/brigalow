@@ -250,6 +250,65 @@ $careful = '^(ForEach-Object|Where-Object|ConvertTo-SecureString|(Set|New|Get)-V
 $reaches = '^(Resolve-DnsName|Test-(Connection|NetConnection|WSMan)|Get-(Credential|WmiObject|CimInstance|Clipboard|WinEvent|EventLog|PSSession|Package.*|PSRepository|PSResource.*|Installed.*|CredsFrom.*)|Write-EventLog)$'
 # Commands this computer doesn't have, but whose names say they only read. They're listed apart from ones that change things.
 $sounds = '^(Get|Select|Where|Sort|Group|Measure|Format|Write|ConvertTo|ConvertFrom|Compare|Join|Split|Test|Resolve)-[A-Za-z]+$'
+# Windows commands that only read, which this sandbox doesn't have, and the options that can't reach another computer, use
+# another account or write a file. Brigalow sends these to a person unless the organisation has chosen to trust them. From
+# Microsoft's reference pages for Windows Server 2025 and PowerShell 5.1, on 25 December 2026.
+$windowsReads = @{
+    'Get-ADComputer' = 'Filter Identity Properties ResultPageSize ResultSetSize SearchBase SearchScope'
+    'Get-ADDefaultDomainPasswordPolicy' = ''
+    'Get-ADDomain' = ''
+    'Get-ADDomainController' = 'Filter'
+    'Get-ADForest' = ''
+    'Get-ADGroup' = 'Filter Identity Properties ResultPageSize ResultSetSize SearchBase SearchScope'
+    'Get-ADGroupMember' = 'Identity Recursive'
+    'Get-ADOrganizationalUnit' = 'Filter Identity Properties ResultPageSize ResultSetSize SearchBase SearchScope'
+    'Get-ADPrincipalGroupMembership' = 'Identity'
+    'Get-ADUser' = 'Filter Identity Properties ResultPageSize ResultSetSize SearchBase SearchScope'
+    'Get-Acl' = 'Audit Exclude Filter Include LiteralPath Path'
+    'Get-AuthenticodeSignature' = 'FilePath LiteralPath'
+    'Get-ComputerInfo' = 'Property'
+    'Get-Disk' = 'FriendlyName Number SerialNumber'
+    'Get-DnsClientCache' = 'Entry Name Section Status Type'
+    'Get-DnsClientServerAddress' = 'AddressFamily InterfaceAlias InterfaceIndex'
+    'Get-HotFix' = 'Description Id'
+    'Get-LocalGroup' = 'Name SID'
+    'Get-LocalGroupMember' = 'Group Member Name SID'
+    'Get-LocalUser' = 'Name SID'
+    'Get-MpComputerStatus' = ''
+    'Get-NetAdapter' = 'IncludeHidden InterfaceDescription InterfaceIndex Name Physical'
+    'Get-NetFirewallProfile' = 'All Name'
+    'Get-NetFirewallRule' = 'Action All Description Direction DisplayGroup DisplayName Enabled Group Name'
+    'Get-NetIPAddress' = 'AddressFamily AddressState IPAddress InterfaceAlias InterfaceIndex PrefixLength Type'
+    'Get-NetIPConfiguration' = 'All Detailed InterfaceAlias InterfaceIndex'
+    'Get-NetRoute' = 'AddressFamily DestinationPrefix InterfaceAlias InterfaceIndex NextHop'
+    'Get-NetTCPConnection' = 'LocalAddress LocalPort OwningProcess RemoteAddress RemotePort State'
+    'Get-NetUDPEndpoint' = 'LocalAddress LocalPort OwningProcess'
+    'Get-Partition' = 'DiskNumber DriveLetter PartitionNumber'
+    'Get-PhysicalDisk' = 'FriendlyName HealthStatus Manufacturer Model SerialNumber'
+    'Get-PnpDevice' = 'Class FriendlyName InstanceId PresentOnly Status'
+    'Get-Printer' = 'Full Name'
+    'Get-Service' = 'DependentServices DisplayName Exclude Include Name RequiredServices'
+    'Get-SmbMapping' = ''
+    'Get-SmbShare' = 'IncludeHidden Name Special'
+    'Get-SmbShareAccess' = 'Name'
+    'Get-Volume' = 'DriveLetter FileSystemLabel'
+    'Get-WindowsFeature' = 'Name'
+    'Search-ADAccount' = 'AccountDisabled AccountExpired AccountExpiring AccountInactive ComputersOnly DateTime LockedOut PasswordExpired PasswordNeverExpires ResultPageSize ResultSetSize SearchBase SearchScope TimeSpan UsersOnly'
+}
+# Options that don't take a value. Any other option does.
+$readSwitches = 'Recursive', 'Audit', 'IncludeHidden', 'Physical', 'All', 'Detailed', 'PresentOnly', 'Full', 'DependentServices', 'RequiredServices', 'AccountDisabled', 'AccountExpired', 'AccountExpiring', 'AccountInactive', 'ComputersOnly', 'LockedOut', 'PasswordExpired', 'PasswordNeverExpires', 'UsersOnly'
+# The one thing each can be given without saying which option it's for. The rest have to say.
+$readFirst = @{
+    'Get-ADComputer' = 'Identity'; 'Get-ADGroup' = 'Identity'; 'Get-ADGroupMember' = 'Identity'; 'Get-ADOrganizationalUnit' = 'Identity'; 'Get-ADPrincipalGroupMembership' = 'Identity'; 'Get-ADUser' = 'Identity'
+    'Get-Acl' = 'Path'; 'Get-AuthenticodeSignature' = 'FilePath'; 'Get-HotFix' = 'Id'; 'Get-LocalGroup' = 'Name'; 'Get-LocalGroupMember' = 'Group'; 'Get-LocalUser' = 'Name'; 'Get-NetAdapter' = 'Name'
+    'Get-Service' = 'Name'; 'Get-SmbShare' = 'Name'; 'Get-SmbShareAccess' = 'Name'; 'Get-Volume' = 'DriveLetter'; 'Get-WindowsFeature' = 'Name'
+}
+# Directory fields anyone in the organisation can usually see. Others can hold passwords, or let a script guess one.
+$readFields = 'AccountExpirationDate BadLogonCount CanonicalName City CN Company Country Created createTimeStamp DNSHostName Department Description DisplayName DistinguishedName Division EmailAddress EmployeeID EmployeeNumber Enabled Fax GivenName GroupCategory GroupScope HomeDirectory HomeDrive Initials IPv4Address IPv6Address isDeleted LastBadPasswordAttempt LastLogonDate lastLogonTimestamp LockedOut LogonWorkstations mail Manager ManagedBy Member MemberOf Members MobilePhone Modified modifyTimeStamp Name ObjectClass ObjectGUID Office OfficePhone OperatingSystem OperatingSystemVersion Organization PasswordExpired PasswordLastSet PasswordNeverExpires PasswordNotRequired PostalCode PrimaryGroup ProfilePath ProtectedFromAccidentalDeletion SamAccountName ScriptPath servicePrincipalName SID State StreetAddress Surname telephoneNumber Title userAccountControl UserPrincipalName whenChanged whenCreated' -split ' '
+$windowsModules = 'ActiveDirectory', 'Defender', 'DnsClient', 'Microsoft.PowerShell.LocalAccounts', 'NetAdapter', 'NetSecurity', 'NetTCPIP', 'PnpDevice', 'PrintManagement', 'ServerManager', 'SmbShare', 'Storage'
+$reads = [System.Collections.Generic.List[string]]::new()
+# Directory searches written as a block. PowerShell passes them on as text and never runs them.
+$searches = [System.Collections.Generic.List[object]]::new()
 $safeLeafTypes = '^(System\.)?(void|object|switch|math|string|char|int|int16|int32|int64|short|long|sbyte|ushort|uint|uint16|uint32|uint64|ulong|single|float|bigint|Numerics\.BigInteger|double|decimal|bool|byte|datetime|datetimeoffset|timespan|guid|version|array|uri|regex|Text\.RegularExpressions\.Regex|convert|pscustomobject|psobject|ordered|hashtable|Management\.Automation\.PSObject|Collections\.(ArrayList|Hashtable|Specialized\.OrderedDictionary)|Text\.StringBuilder|IO\.(Path|FileInfo|DirectoryInfo)|ConsoleColor|DayOfWeek|StringComparison|ipaddress|Net\.IPAddress|cultureinfo|Globalization\.CultureInfo)$'
 # Making one of these from a path on another computer reaches for it as soon as anyone asks if it's there.
 $fileTypes = '(?i)\b(File|Directory)Info\b'
@@ -407,7 +466,7 @@ function Test-Untouched([string]$Name) {
         if ($by -is [System.Management.Automation.Language.InvokeMemberExpressionAst]) { return $false }
         if (($by -is [System.Management.Automation.Language.MemberExpressionAst] -and $by.Expression -eq $use) -or ($by -is [System.Management.Automation.Language.IndexExpressionAst] -and $by.Target -eq $use)) { continue }
         if ($by -is [System.Management.Automation.Language.BinaryExpressionAst] -or $by -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) { continue }
-        if ($by -is [System.Management.Automation.Language.CommandAst] -and $allowed.Contains([string](Get-CommandNamed $by)) -and (Get-CommandNamed $by) -notmatch '^(Write-Output|Set-Variable|New-Variable)$') {
+        if ($by -is [System.Management.Automation.Language.CommandAst] -and ($allowed.Contains([string](Get-CommandNamed $by)) -or $windowsReads.ContainsKey([string](Get-CommandNamed $by))) -and (Get-CommandNamed $by) -notmatch '^(Write-Output|Set-Variable|New-Variable)$') {
             # "Select-Object -InputObject $x" hands on the very same thing. As the names of some fields, it's only read.
             $at = $by.CommandElements.IndexOf($use)
             if ((Get-CommandNamed $by) -ne 'Select-Object' -or $at -eq 1 -or ($by.CommandElements[$at - 1] -is [System.Management.Automation.Language.CommandParameterAst] -and $by.CommandElements[$at - 1].ParameterName -eq 'Property')) { continue }
@@ -937,6 +996,49 @@ function Test-Names($Node, [bool]$Wild, [int]$Depth = 0) {
     }
     return $false
 }
+# A directory search that's written out, and only asks about ordinary fields.
+function Test-Search($Node) {
+    if ($Node -is [System.Management.Automation.Language.ScriptBlockExpressionAst]) { $text = $Node.Extent.Text -replace '^\{|\}$', '' }
+    elseif ($Node -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $text = $Node.Value } else { return $false }
+    if ($text.Trim() -eq '*') { return $true }
+    # Take away the text it compares with, then see that every word left is a field, a comparison or a joining word.
+    $left = $text -replace "'[^']*'", ' x ' -replace '"[^"]*"', ' x '
+    foreach ($part in [regex]::Split($left, '(?i)\s-(?:and|or)\s')) {
+        if ($part -notmatch '^(?i)[\s(]*(?:-not\s*|!\s*)?[\s(]*([\w-]+)\s+-(eq|ne|like|notlike|lt|le|gt|ge)\s+(x|\d+|\$true|\$false)[\s)]*$' -or $Matches[1] -notin $readFields) { return $false }
+    }
+    return $true
+}
+# Whether a Windows command that only reads is used in a way that's plain, and can't do more.
+function Test-WindowsRead($Command, [string]$Name) {
+    $parts = $Command.CommandElements
+    if ($Name -eq 'Import-Module') { return $parts.Count -eq 2 -and $parts[1] -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $parts[1].Value -in $windowsModules }
+    if (-not $windowsReads.ContainsKey($Name) -or $Command.Parent -isnot [System.Management.Automation.Language.PipelineAst]) { return $false }
+    # Things from the pipeline can name another computer. Files are the exception, for the two that take them.
+    if ($Command.Parent.PipelineElements[0] -ne $Command -and ($Name -notin 'Get-Acl', 'Get-AuthenticodeSignature' -or (Test-Piped $Command $true))) { return $false }
+    $options = $windowsReads[$Name] -split ' '; $given = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    for ($i = 1; $i -lt $parts.Count; $i++) {
+        $option = $null; $value = $parts[$i]
+        if ($value -is [System.Management.Automation.Language.CommandParameterAst]) {
+            # Only whole names. PowerShell accepts short ones, but -S could be -Server.
+            $option = $value.ParameterName; $value = $value.Argument
+            if ($option -notin $options -and $option -ne 'ErrorAction') { return $false }
+            if ($option -in $readSwitches) { if ($null -ne $value -and $value.Extent.Text -notin '$true', '$false') { return $false }; continue }
+            if ($null -eq $value) { $i++; if ($i -ge $parts.Count) { return $false }; $value = $parts[$i] }
+        } else { $option = $readFirst[$Name] }
+        if (-not $option -or $value -is [System.Management.Automation.Language.CommandParameterAst] -or -not $given.Add($option) -or ($value -is [System.Management.Automation.Language.VariableExpressionAst] -and $value.Splatted)) { return $false }
+        if ($option -eq 'Filter' -and $Name -like 'Get-AD*') { if (-not (Test-Search $value)) { return $false }; $searches.Add($value.Extent); continue }
+        if ($option -eq 'Properties') {
+            foreach ($s in @(Get-Starts $value 0 @())) { if ($s.rest -ne 'none' -or $s.text -notin $readFields) { return $false } }
+            continue
+        }
+        if ($option -in 'TimeSpan', 'DateTime') { if ($value -isnot [System.Management.Automation.Language.ConstantExpressionAst] -and $value -isnot [System.Management.Automation.Language.ParenExpressionAst]) { return $false }; continue }
+        # Everything else is a name, a number or a path that's there to read, or that whoever runs the script gives.
+        $starts = @(Get-Starts $value 0 @())
+        if (Test-Start $starts) { return $false }
+        if ($option -notin 'Path', 'LiteralPath', 'FilePath' -and ($starts | Where-Object { $_.text -match '^\s*[\\/]' })) { return $false }
+    }
+    return $true
+}
 # What's wrong with how a command is used, if anything: the rule, and what to say.
 function Test-Use($Command, [string]$Name) {
     $options = Get-Options $Command
@@ -1004,11 +1106,12 @@ function Test-Text($Node) {
 }
 
 # A function with the name of one of PowerShell's own commands would be used instead of it.
-foreach ($f in $seen.Functions) { if ($allowed.Contains($f) -or $aliases.ContainsKey($f)) { Add-Finding 'not-plain' 'medium' "This script replaces PowerShell's own $f with a function" 1 } }
+foreach ($f in $seen.Functions) { if ($allowed.Contains($f) -or $aliases.ContainsKey($f) -or $windowsReads.ContainsKey($f)) { Add-Finding 'not-plain' 'medium' "This script replaces PowerShell's own $f with a function" 1 } }
 foreach ($c in $seen.Commands) {
     $raw = $c.GetCommandName()
     $isDot = $c.InvocationOperator -eq [System.Management.Automation.Language.TokenKind]::Dot
     if ($raw -and -not $isDot -and $harmless.Contains($raw) -and -not $c.CommandElements[0].Extent.Text.Contains('`')) { continue }
+    if ($searches.Count -and ($searches | Where-Object { $_.StartOffset -le $c.Extent.StartOffset -and $_.EndOffset -ge $c.Extent.EndOffset })) { continue }
     $line = $c.Extent.StartLineNumber; $text = $c.Extent.Text
     if (-not $raw) {
         $first = $c.CommandElements[0]
@@ -1023,6 +1126,10 @@ foreach ($c in $seen.Commands) {
     $name = if ($aliases.ContainsKey($raw)) { $aliases[$raw] } elseif ($aliases.ContainsKey($base)) { $aliases[$base] } else { $base }
     if (-not $exists.ContainsKey($name)) { $exists[$name] = [bool](Get-Command -Name $name -ErrorAction Ignore) }
     $isLocal = (-not $hasPath) -and (-not $isDot) -and (-not $exists[$name]) -and (-not $aliases.ContainsKey($raw)) -and $defined.ContainsKey($raw) -and ($defined[$raw] -lt $c.Extent.StartOffset)
+    if (-not $hasPath -and -not $isDot -and -not $isLocal -and -not $raw.Contains('`') -and (Test-WindowsRead $c $name)) {
+        $reads.Add($(if ($name -eq 'Import-Module') { "Import-Module $($c.CommandElements[1].Value)" } else { $name }))
+        continue
+    }
     if (-not $isLocal -and -not $exists[$name]) { $unknown.Add($name) }
     # Nothing below can say anything about these, however they're used.
     $plain = -not $hasPath -and -not $isDot -and -not $isLocal -and $exists[$name] -and $allowed.Contains($name)
@@ -1295,6 +1402,7 @@ $patterns = @(
     @('amsi-bypass', 'high', '(?i)amsi(Utils|InitFailed|Context|ScanBuffer)', 'Tries to switch off antivirus script scanning'),
     @('native-injection', 'high', '(?i)\b(VirtualAlloc(Ex)?|VirtualProtect|WriteProcessMemory|CreateRemoteThread|QueueUserAPC|NtMapViewOfSection|NtAllocateVirtualMemory|NtProtectVirtualMemory|NtWriteVirtualMemory|NtCreateThreadEx|RtlCreateUserThread)\b', 'Uses Windows functions for injecting code into memory'),
     @('credential-theft', 'high', '(?i)(sekurlsa|mimikatz|lsass|comsvcs\.dll.*MiniDump)', 'Refers to password-stealing tools'),
+    @('reads-passwords', 'medium', '(?i)\b(ms-Mcs-AdmPwd\w*|msLAPS-\w*Password\w*|msDS-(Group)?ManagedPassword\w*|unicodePwd|unixUserPassword|userPassword)\b', 'Names a directory field that can hold a password'),
     @('reflective-load', 'high', '(?i)(\[((System\.)?Reflection\.)?Assembly\]\s*::\s*Load\s*\(|CurrentDomain\s*\.\s*Load\s*\()', 'Loads a program straight from memory'),
     @('dynamic-code', 'medium', '(?i)\b(get_)?(InvokeProvider|InvokeCommand|SessionState|SessionStateProxy|ExecutionContext|PSDefaultParameterValues)\b|\bExpandP\w*\s+["'']?ScriptBlock\b', "Mentions PowerShell's own controls, which can change files or run other code"),
     @('control-codes', 'medium', '(?i)\[char\]\s*["''(]*(27|0x0*1b|0x0*9[0-9a-f]|14[4-9]|15[0-9])\b', 'Sends control codes to the window, which can do more than change colours'),
@@ -1341,4 +1449,4 @@ $kept = @($sorted | Select-Object -First 190 | ForEach-Object {
     [ordered]@{ rule = $_.rule; severity = $_.severity; detail = $detail; line = $_.line }
 })
 if ($sorted.Count -gt 190) { $kept += [ordered]@{ rule = 'more-findings'; severity = 'medium'; detail = "There are $($sorted.Count - 190) more things to review than fit in this list"; line = $null } }
-[ordered]@{ findings = $kept; unknown = @($unknown | Sort-Object -Unique) } | ConvertTo-Json -Depth 5 -Compress
+[ordered]@{ findings = $kept; unknown = @($unknown | Sort-Object -Unique); reads = @($reads | Sort-Object -Unique) } | ConvertTo-Json -Depth 5 -Compress

@@ -13,7 +13,7 @@ pub const FILE_TYPES: [&str; 5] = ["ps1", "psm1", "psd1", MACROS, PROGRAMS];
 pub const MACROS: &str = "office";
 pub const PROGRAMS: &str = "program";
 /// Reminders that a person has to decide. The checks didn't find them.
-const REMINDERS: [&str; 2] = ["macro-review", "program-review"];
+const REMINDERS: [&str; 3] = ["macro-review", "program-review", "script-review"];
 pub const MACRO_ENDINGS: [&str; 8] = [
     "docm", "dotm", "xlsm", "xltm", "xlam", "pptm", "potm", "ppam",
 ];
@@ -112,6 +112,9 @@ pub struct Detonation {
     pub events: Vec<Event>,
     /// Commands the sandbox does not have, so their behaviour was never observed.
     pub not_exercised: Vec<String>,
+    /// Windows commands it doesn't have either, but which only read, and were used in a way that can't do more.
+    #[serde(default)]
+    pub windows_reads: Vec<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -136,15 +139,34 @@ pub struct Verdict {
     pub route: Route,
     pub reasons: Vec<Finding>,
 }
+/// Which scripts an organisation lets Brigalow sign with no person reading them, from the fewest to the most.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WithoutReview {
+    /// A person reads every script.
+    Nothing,
+    /// Scripts that only read, calculate or print, with commands the sandbox could try.
+    #[default]
+    Plain,
+    /// Those, and ones that only read Windows details, which the sandbox can't try.
+    Reports,
+}
 impl Report {
     /// Binds evidence to one upload, bounds it, and fails closed on anything incomplete.
-    pub fn verdict(&self, nonce: Uuid, name: &str, sha256: &str) -> Result<Verdict, &'static str> {
+    pub fn verdict(
+        &self,
+        nonce: Uuid,
+        name: &str,
+        sha256: &str,
+        without_review: WithoutReview,
+    ) -> Result<Verdict, &'static str> {
         if self.version != 1 || self.nonce != nonce || self.sha256 != sha256 {
             return Err("scan_report_binding");
         }
         if self.findings.len() > 200
             || self.detonation.events.len() > 500
             || self.detonation.not_exercised.len() > 200
+            || self.detonation.windows_reads.len() > 200
         {
             return Err("scan_report_size");
         }
@@ -188,13 +210,35 @@ impl Report {
             ),
             Kind::Script => {}
         }
-        if !run.not_exercised.is_empty() {
+        if kind(name) == Kind::Script && without_review == WithoutReview::Nothing {
+            add(
+                REMINDERS[2],
+                Severity::Medium,
+                "Your organisation has a person read every script".into(),
+            );
+        }
+        let mut untested: Vec<&str> = run.not_exercised.iter().map(String::as_str).collect();
+        if without_review != WithoutReview::Reports {
+            untested.extend(run.windows_reads.iter().map(String::as_str));
+            untested.sort_unstable();
+            untested.dedup();
+        } else if !run.windows_reads.is_empty() {
+            add(
+                "windows-reads",
+                Severity::Info,
+                format!(
+                    "Only reads Windows details with {}. The sandbox can\u{2019}t try that, so only the code review rules checked it",
+                    run.windows_reads.join(", ")
+                ),
+            );
+        }
+        if !untested.is_empty() {
             add(
                 "not-exercised",
                 Severity::Medium,
                 format!(
                     "These commands couldn\u{2019}t be tested in the sandbox: {}",
-                    run.not_exercised.join(", ")
+                    untested.join(", ")
                 ),
             );
         }
@@ -236,6 +280,11 @@ impl Verdict {
     /// What to show a reader. That a person has to decide isn't something the checks found.
     pub fn found(&self) -> impl Iterator<Item = &Finding> {
         self.reasons.iter().filter(|r| !reminds(r))
+    }
+    /// Whether a person is only reading this because the organisation has them read every script.
+    pub fn only_by_choice(&self) -> bool {
+        self.reasons.iter().any(|r| r.rule == REMINDERS[2])
+            && self.found().all(|r| r.severity < Severity::Medium)
     }
     /// Adds findings from outside the sandbox. They can only make the result stricter.
     pub fn with(mut self, more: Vec<Finding>) -> Self {
@@ -371,16 +420,93 @@ mod tests {
                 exit_code: Some(0),
                 events: vec![],
                 not_exercised: vec![],
+                windows_reads: vec![],
             },
         }
     }
     fn route(r: &Report) -> Route {
-        r.verdict(Uuid::from_u128(1), "a.ps1", "aa").unwrap().route
+        r.verdict(Uuid::from_u128(1), "a.ps1", "aa", WithoutReview::Plain)
+            .unwrap()
+            .route
+    }
+    #[test]
+    fn windows_details_are_only_read_unseen_by_choice() {
+        let mut r = report();
+        r.detonation.windows_reads = vec!["Get-Service".into(), "Get-ADUser".into()];
+        let of = |r: &Report, trust| {
+            let choice = if trust {
+                WithoutReview::Reports
+            } else {
+                WithoutReview::Plain
+            };
+            r.verdict(Uuid::from_u128(1), "a.ps1", "aa", choice)
+                .unwrap()
+        };
+        // Off unless chosen, and then it looks the same as any other command the sandbox doesn't have.
+        let v = of(&r, false);
+        assert_eq!((v.route, v.reasons.len()), (Route::Review, 1));
+        assert!(v.reasons[0]
+            .detail
+            .ends_with("in the sandbox: Get-ADUser, Get-Service"));
+        let v = of(&r, true);
+        assert_eq!((v.route, v.severity), (Route::Sign, Severity::Info));
+        assert!(v.reasons[0].detail.contains("Get-Service, Get-ADUser"));
+        // The choice only covers those. Anything else still needs a person, or is blocked.
+        r.detonation.not_exercised = vec!["Get-Mystery".into()];
+        assert_eq!(of(&r, true).route, Route::Review);
+        r.antivirus.infected = Some("Eicar".into());
+        assert_eq!(of(&r, true).route, Route::Block);
+        // It never lets a macro or a program through.
+        let mut r = report();
+        r.detonation.windows_reads = vec!["Get-Service".into()];
+        for name in ["a.docm", "a.exe"] {
+            let v = r
+                .verdict(Uuid::from_u128(1), name, "aa", WithoutReview::Reports)
+                .unwrap();
+            assert_eq!(v.route, Route::Review, "{name}");
+        }
+    }
+    #[test]
+    fn a_person_can_read_every_script() {
+        let of = |r: &Report, choice| {
+            r.verdict(Uuid::from_u128(1), "a.ps1", "aa", choice)
+                .unwrap()
+        };
+        let v = of(&report(), WithoutReview::Nothing);
+        assert_eq!((v.route, v.reasons.len()), (Route::Review, 1));
+        // That's a choice, not something the checks found.
+        assert_eq!(v.found().count(), 0);
+        assert!(v.only_by_choice());
+        assert_eq!(of(&report(), WithoutReview::Plain).route, Route::Sign);
+        // A dangerous one is still blocked, and nobody is told a person will read it.
+        let mut r = report();
+        r.antivirus.infected = Some("Eicar".into());
+        let v = of(&r, WithoutReview::Nothing);
+        assert_eq!((v.route, v.reasons.len()), (Route::Block, 1));
+        // The setting's names are what people type.
+        for (name, choice) in [
+            ("nothing", WithoutReview::Nothing),
+            ("plain", WithoutReview::Plain),
+            ("reports", WithoutReview::Reports),
+        ] {
+            assert_eq!(serde_json::to_value(choice).unwrap(), name);
+        }
+        assert!(
+            WithoutReview::Nothing < WithoutReview::Plain
+                && WithoutReview::Plain < WithoutReview::Reports
+        );
     }
     #[test]
     fn a_macro_always_goes_to_a_person() {
         let of = |r: &Report| {
-            let v = r.verdict(Uuid::from_u128(1), "Budget.XLSM", "aa").unwrap();
+            let v = r
+                .verdict(
+                    Uuid::from_u128(1),
+                    "Budget.XLSM",
+                    "aa",
+                    WithoutReview::Plain,
+                )
+                .unwrap();
             (v.route, v.reasons.len())
         };
         // Even if the sandbox claims it ran perfectly, and with one clear reason when it didn't.
@@ -392,7 +518,7 @@ mod tests {
         assert_eq!(of(&r), (Route::Block, 1));
         // The reminder comes after anything that was really found.
         let v = report()
-            .verdict(Uuid::from_u128(1), "a.docm", "aa")
+            .verdict(Uuid::from_u128(1), "a.docm", "aa", WithoutReview::Plain)
             .unwrap();
         let more = Finding {
             rule: "macro-email".into(),
@@ -409,13 +535,17 @@ mod tests {
     #[test]
     fn a_program_always_goes_to_a_person() {
         for name in ["Setup.msi", "Tool.EXE", "Helper.dll", "Control.ocx"] {
-            let v = report().verdict(Uuid::from_u128(1), name, "aa").unwrap();
+            let v = report()
+                .verdict(Uuid::from_u128(1), name, "aa", WithoutReview::Plain)
+                .unwrap();
             assert_eq!((v.route, v.reasons.len()), (Route::Review, 1));
             assert_eq!(v.found().count(), 0);
         }
         let mut r = report();
         r.antivirus.infected = Some("Eicar".into());
-        let v = r.verdict(Uuid::from_u128(1), "Setup.msi", "aa").unwrap();
+        let v = r
+            .verdict(Uuid::from_u128(1), "Setup.msi", "aa", WithoutReview::Plain)
+            .unwrap();
         assert_eq!((v.route, v.reasons.len()), (Route::Block, 1));
     }
     #[test]
@@ -460,11 +590,17 @@ mod tests {
     }
     #[test]
     fn unbound_or_incomplete_reports_fail_closed() {
-        assert!(report().verdict(Uuid::from_u128(2), "a.ps1", "aa").is_err());
-        assert!(report().verdict(Uuid::from_u128(1), "a.ps1", "bb").is_err());
+        assert!(report()
+            .verdict(Uuid::from_u128(2), "a.ps1", "aa", WithoutReview::Plain)
+            .is_err());
+        assert!(report()
+            .verdict(Uuid::from_u128(1), "a.ps1", "bb", WithoutReview::Plain)
+            .is_err());
         let mut r = report();
         r.antivirus.completed = false;
-        assert!(r.verdict(Uuid::from_u128(1), "a.ps1", "aa").is_err());
+        assert!(r
+            .verdict(Uuid::from_u128(1), "a.ps1", "aa", WithoutReview::Plain)
+            .is_err());
     }
     #[test]
     fn names_cannot_carry_paths_or_markup() {
@@ -538,7 +674,9 @@ mod tests {
     }
     #[test]
     fn verdict_with_is_monotone_and_high_collision_never_drops_reason() {
-        let base = report().verdict(Uuid::from_u128(1), "a.ps1", "aa").unwrap();
+        let base = report()
+            .verdict(Uuid::from_u128(1), "a.ps1", "aa", WithoutReview::Plain)
+            .unwrap();
         assert_eq!(base.severity, Severity::Info);
         for extra in [
             Severity::Info,

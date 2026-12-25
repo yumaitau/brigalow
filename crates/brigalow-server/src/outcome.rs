@@ -318,7 +318,15 @@ pub(crate) fn script(
                 approval: Some(approval),
                 ..
             }),
-        ) => waiting(approval, p, now, people, (kind, words.0)),
+        ) => {
+            let mut outcome = waiting(approval, p, now, people, (kind, words.0));
+            let verdict = listed.intake.verdict.as_ref();
+            if verdict.is_some_and(|v| v.only_by_choice()) {
+                let why = "Your organisation has a person read every script. The checks found nothing risky in this one.";
+                outcome.rows.insert(0, ("Why", text(why)));
+            }
+            outcome
+        }
         ("blocked", _) => blocked(listed, page, reading),
         (state, Some(progress)) => {
             let mut outcome = ended(state, progress, uploader, people, words)

@@ -53,6 +53,7 @@ None of this was in the original phases.
 | **Replacing the signing key** without anyone having to stop | AT-KEY-05 | [Azure](docs/proof/key-change/README.md) |
 | **What changed since a file was last signed,** for reviewers | AT-SCR-16 | Not yet |
 | **Plain PowerShell only** for scripts signed without a person | AT-SCR-13, AT-SCR-18 and AT-SCR-19 | Not yet |
+| **Choosing what's signed without a person:** nothing, plain scripts, or everyday Windows reports too | AT-SCR-17, against real Windows Server commands | Not yet |
 | **Audit checkpoints** with a key in Azure Key Vault | Unit tests | Not yet |
 
 We also wrote the [PDF and Word documents](docs/documents/README.md), pages for [Confluence](docs/confluence/README.md), and notes on [ASD Essentials](docs/compliance/asd-essentials.md) and the [Essential Eight](docs/compliance/essential-eight.md).

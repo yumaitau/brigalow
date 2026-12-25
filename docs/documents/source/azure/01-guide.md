@@ -253,11 +253,14 @@ These need Entra ID P1. Temporary access and access reviews need P2 or Entra ID 
 | `--pipelines <file>` | Lets build pipelines you name sign in without a password (*Administrator Guide*, section 12) |
 | `--macros` | Accepts Word, Excel and PowerPoint files with macros (section 10.7) |
 | `--programs` | Accepts programs and installers: `.exe`, `.dll` and `.msi` files (section 10.8) |
+| `--without-review <choice>` | What can be signed with no person reading it: `nothing`, `plain` or `reports`. A new site starts with `plain` (SOP 22) |
 | `--support-name`, `--support-email`, `--support-phone`, `--support-url` | Shows people where to get help, on every page |
 | `--artifact-signing <file>` | Adds Azure Artifact Signing |
 
 ::: danger
 Every run of the `app` stage starts from nothing. An option you leave out is turned off. Leave out `--macros` or `--programs`, for example, and people can't upload those files any more. Keep the full command in the `app-command` file, change it there, and always run it from there.
+
+`--without-review` is the exception. It stays as it was until you choose again, so a missing option can't start signing scripts that people were meant to read.
 :::
 
 # Give the key a certificate

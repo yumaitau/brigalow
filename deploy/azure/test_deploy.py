@@ -98,6 +98,13 @@ class DeployHelpersTest(unittest.TestCase):
         again = deploy.finish_new_key(deploy.start_new_key(after, "script-signing-2028-02"))
         self.assertEqual(again["old_script_key_names"], ["script-signing", "script-signing-2027-02"])
 
+    def test_leaving_the_option_out_never_signs_more_without_review(self):
+        self.assertEqual(deploy.choose_without_review({"org": "o"}, None), {"org": "o", "without_review": "plain"})
+        for choice in deploy.WITHOUT_REVIEW:
+            state = deploy.choose_without_review({"org": "o"}, choice)
+            self.assertEqual(deploy.choose_without_review(state, None), state)
+        self.assertEqual(deploy.choose_without_review({"without_review": "nothing"}, "plain")["without_review"], "plain")
+
 
 if __name__ == "__main__":
     unittest.main()

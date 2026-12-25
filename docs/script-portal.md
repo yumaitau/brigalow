@@ -25,6 +25,8 @@ It can also sign [Office macros](#office-files-with-macros) and [programs and in
 
 Automatic signing is deliberately narrow: only scripts made of commands known to read, calculate or print. Deleting a file, calling .NET directly or starting a program always needs a reviewer. The sandbox is Linux, so Windows-only commands can't be observed there and are sent for review too.
 
+You can change that for each project with `without_review` (`--without-review` on Azure). `nothing` has a person read every script. `reports` also signs everyday Windows reports that use commands such as `Get-Service` and `Get-ADUser`. [What each one allows, and what it costs](decisions/0010-without-review.md)
+
 ## Office files with macros
 
 Set `macros = true` for a project (`--macros` on Azure) to accept `.docm`, `.dotm`, `.xlsm`, `.xltm`, `.xlam`, `.pptm`, `.potm` and `.ppam` files too. They go through the same page, malware scan, threat lists, approvals and audit log, with these differences:
@@ -125,6 +127,7 @@ auto_policy = "scripts-auto"
 review_policy = "scripts-review"
 macros = false                     # true also accepts Office files with macros
 programs = false                   # true also accepts .exe, .dll and .msi files
+without_review = "plain"           # "nothing" has a person read every script; "reports" also signs everyday Windows reports
 ```
 
 On Azure, use `kind = "azure_container_instances"`, which creates and deletes one container per upload. See [the Azure deployment](../deploy/azure/README.md).

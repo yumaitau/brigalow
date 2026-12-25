@@ -16,6 +16,7 @@ Its [case study](https://docs.fujitsu/documents/apac-adauntingtaskofofficemacrom
 | Office macros (VBA) | Yes | Yes, off by default. Checked, read by a person and signed. Tested in [Office 2024](../proof/office-macros/README.md) and [Excel in Microsoft 365 Apps](../proof/microsoft-365-apps/README.md) |
 | Programs and installers (`.exe`, `.dll`, `.ocx`, `.msi`) | Not stated. Its features page names only macros and PowerShell scripts, with "a range of scripting files" | Yes, off by default. A person approves every one. [Tested on Windows Server 2025](../proof/windows-lab/README.md) |
 | Sandbox | FortiSandbox or Trellix IVX, bought separately (shown in screenshots) | Built in; Linux only, so Windows-only behaviour goes to a reviewer |
+| Everyday Windows reports | Not stated | Reviewed by a person, unless you choose to trust [40 commands that only read](../decisions/0010-without-review.md) |
 | Risk levels | Clean, Low, Medium, High | Same levels, each with a plain reason and, where there is one, a line number |
 | Risky result | An administrator can override the rating | Someone other than the author must approve. High risk can't be overridden |
 | Finding what isn't signed | Not stated | [A report](../guides/signing-report.md) on any folder or file share, tested on Windows |
@@ -57,6 +58,6 @@ Its [case study](https://docs.fujitsu/documents/apac-adauntingtaskofofficemacrom
 ## Recommended order
 
 1. **Finish testing macros in Microsoft 365 Apps**, which most customers use. [Excel works](../proof/microsoft-365-apps/README.md). Word and PowerPoint presentations need a computer with a licence.
-2. **A Windows sandbox**, so fewer ordinary admin scripts need a reviewer.
+2. **A Windows sandbox**, so fewer ordinary admin scripts need a reviewer. [Trusting commands that only read](../decisions/0010-without-review.md) helps with reports, but not with scripts that change something.
 3. **A ServiceNow app.**
 4. **A faster sandbox** than Azure's containers, for very large backlogs.

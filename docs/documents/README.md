@@ -9,7 +9,7 @@ Each one comes as a PDF to read and a Word file to edit. They describe Brigalow 
 | **How Script Signing Works.** What a signature is, what Windows does with it, and how to explain it | Everyone | [PDF](Brigalow-How-Script-Signing-Works.pdf) | [Word](Brigalow-How-Script-Signing-Works.docx) |
 | **User Guide.** Get a script, Office macros, a program or an installer signed. Fix, review and use one | Authors and reviewers | [PDF](Brigalow-User-Guide.pdf) | [Word](Brigalow-User-Guide.docx) |
 | **Administrator Guide.** People, policies, keys, the audit log, Sentinel, email, threat lists, Office macros, programs, and rolling out to Windows | Administrators and auditors | [PDF](Brigalow-Administrator-Guide.pdf) | [Word](Brigalow-Administrator-Guide.docx) |
-| **Standard Operating Procedures.** 21 numbered procedures, including emergencies and restoring a backup | Administrators and operators | [PDF](Brigalow-Standard-Operating-Procedures.pdf) | [Word](Brigalow-Standard-Operating-Procedures.docx) |
+| **Standard Operating Procedures.** 22 numbered procedures, including emergencies and restoring a backup | Administrators and operators | [PDF](Brigalow-Standard-Operating-Procedures.pdf) | [Word](Brigalow-Standard-Operating-Procedures.docx) |
 | **Azure Deployment Guide.** Plan, install, check, harden and upgrade | Azure and identity teams | [PDF](Brigalow-Azure-Deployment-Guide.pdf) | [Word](Brigalow-Azure-Deployment-Guide.docx) |
 | **Solution Design.** How it's built, and why | Architects and assessors | [PDF](Brigalow-Solution-Design.pdf) | [Word](Brigalow-Solution-Design.docx) |
 | **Security.** What could go wrong, how it's controlled, and what's left | Security teams and assessors | [PDF](Brigalow-Security.pdf) | [Word](Brigalow-Security.docx) |

@@ -18,7 +18,7 @@ use axum::{
     Json, Router,
 };
 use brigalow_core::{
-    intake::{self, Intake, Kind, Route, Verdict, MAX_PROGRAM_BYTES},
+    intake::{self, Intake, Kind, Route, Verdict, WithoutReview, MAX_PROGRAM_BYTES},
     keys::{DigestAlgorithm, KeyState},
     policy::{Format, Policy, RequestState, Submission},
     rbac::{Action, Principal, Role, Scope},
@@ -63,14 +63,26 @@ pub struct Binding {
     /// Whether programs and installers can be uploaded here. They always use the review policy too.
     #[serde(default)]
     pub programs: bool,
+    /// Which scripts can be signed without a person reading them.
+    #[serde(default)]
+    pub without_review: WithoutReview,
 }
-/// What can be uploaded, besides scripts.
+/// What can be uploaded, besides scripts, and what can be signed without a person.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Takes {
     pub macros: bool,
     pub programs: bool,
+    pub without_review: WithoutReview,
 }
 impl Takes {
+    /// Whether a person reads every script.
+    pub(crate) fn reads_all(self) -> bool {
+        self.without_review == WithoutReview::Nothing
+    }
+    /// Whether everyday Windows reports can be signed without a person.
+    pub(crate) fn reports(self) -> bool {
+        self.without_review == WithoutReview::Reports
+    }
     pub(crate) fn kind(self, kind: Kind) -> bool {
         match kind {
             Kind::Script => true,
@@ -181,9 +193,14 @@ pub fn enabled(state: &AppState, org: Uuid) -> bool {
 pub(crate) fn takes(state: &AppState, org: Uuid) -> Takes {
     let bindings = state.intake.iter().flat_map(|s| s.bindings.iter());
     let mine = bindings.filter(|b| b.org == org);
-    mine.fold(Takes::default(), |t, b| Takes {
+    let none = Takes {
+        without_review: WithoutReview::Nothing,
+        ..Takes::default()
+    };
+    mine.fold(none, |t, b| Takes {
         macros: t.macros || b.macros,
         programs: t.programs || b.programs,
+        without_review: t.without_review.max(b.without_review),
     })
 }
 /// What one project takes, besides scripts.
@@ -193,6 +210,7 @@ pub(crate) fn takes_in(state: &AppState, org: Uuid, project: Uuid) -> Takes {
     binding.map_or(Takes::default(), |b| Takes {
         macros: b.macros,
         programs: b.programs,
+        without_review: b.without_review,
     })
 }
 pub(crate) fn takes_uploads(state: &AppState, org: Uuid, project: Uuid) -> bool {
@@ -580,6 +598,7 @@ async fn process(
     let (_, content) = tenant.intake(record.id).await?.ok_or(Error::NotFound)?;
     let content = content.ok_or(Error::NotFound)?;
     let nonce = Uuid::new_v4();
+    let choice = takes_in(state, record.principal.org_id, record.project).without_review;
     let (scanner, name, bytes) = (
         service.scanner.clone(),
         record.name.clone(),
@@ -592,7 +611,7 @@ async fn process(
     .await
     .unwrap_or(Err("sandbox_failed"))
     .and_then(|(report, (more, reading))| {
-        let verdict = report.verdict(nonce, &record.name, &record.sha256)?;
+        let verdict = report.verdict(nonce, &record.name, &record.sha256, choice)?;
         Ok((report, verdict.with(more), reading))
     });
     let outcome = match outcome {
@@ -996,6 +1015,7 @@ pub(crate) fn choices(on: Takes, only: Option<&[String]>) -> (Takes, String) {
     let takes = Takes {
         macros: on.macros && allowed(intake::MACROS),
         programs: on.programs && allowed(intake::PROGRAMS),
+        without_review: on.without_review,
     };
     let mut endings: Vec<&str> = intake::FILE_TYPES
         .into_iter()
@@ -2101,7 +2121,11 @@ mod tests {
     }
     #[test]
     fn a_refused_name_says_what_to_do() {
-        let takes = |macros, programs| Takes { macros, programs };
+        let takes = |macros, programs| Takes {
+            macros,
+            programs,
+            without_review: WithoutReview::Plain,
+        };
         let of = |name: &str, macros| refusal(name, takes(macros, false)).unwrap_or_default();
         assert_eq!(of("Get-Report.ps1", false), "");
         assert_eq!(of("Budget 2027.XLSM", true), "");
@@ -2127,6 +2151,7 @@ mod tests {
         let all = Takes {
             macros: true,
             programs: true,
+            without_review: WithoutReview::Plain,
         };
         assert!(choices(none, None) == (none, ".ps1,.psm1,.psd1".into()));
         let every = choices(all, None).1;

@@ -198,7 +198,7 @@ A reviewer can download a copy to test on a spare computer. Its name ends in `.u
 | Evidence | Result |
 |---|---|
 | Malware, a match with a threat list, or any other high finding | **Block** |
-| Any medium finding, any recorded behaviour, a run that didn't finish, or a command the sandbox doesn't have | **Review** |
+| Any medium finding, any recorded behaviour, a run that didn't finish, or a command the sandbox doesn't have | **Review**. You can choose to trust 40 Windows commands that only read, or to have a person read every script |
 | An Office file, program or installer with no high finding | **Review**, always |
 | A script with only low findings, or none | **Sign** |
 | The report is missing, late, too large, or doesn't match this file | **Fail.** Nothing is signed |

@@ -91,7 +91,7 @@ try:
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         reports = dict(zip(SAMPLES, pool.map(scan, SAMPLES)))
     run = {name: report["detonation"] for name, report in reports.items()}
-    assert run["clean"] == {"completed": True, "timed_out": False, "exit_code": 0, "events": [], "not_exercised": []}, run["clean"]
+    assert run["clean"] == {"completed": True, "timed_out": False, "exit_code": 0, "events": [], "not_exercised": [], "windows_reads": []}, run["clean"]
     kinds = {(e["kind"], e["detail"]) for e in run["behaviour"]["events"]}
     assert {("file_write", "/tmp/dropped.txt"), ("file_delete", "/tmp/dropped.txt"), ("process", "/bin/uname -a")} <= kinds, kinds
     assert any(k == "network" and "203.0.113.9" in d for k, d in kinds), kinds

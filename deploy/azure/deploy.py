@@ -91,6 +91,14 @@ def finish_new_key(state):
     return {**rest, "script_key": state["next_script_key"]["id"], "script_key_name": state["next_script_key"]["name"], "old_script_key_names": old}
 
 
+WITHOUT_REVIEW = {"nothing": "nothing", "plain": "plain scripts that only read, calculate or print", "reports": "plain scripts, and reports that only read Windows details"}
+
+
+def choose_without_review(state, asked):
+    """Remembers the choice. A run without the option must never start signing scripts that people were meant to read."""
+    return {**state, "without_review": asked or state.get("without_review", "plain")}
+
+
 def key_bindings(state):
     """The keys Brigalow can use: its ID for each, what it's for, and its name in the vault."""
     keys = [(state["script_key"], "intake", state.get("script_key_name", "script-signing"))]
@@ -107,6 +115,7 @@ def main():
     p.add_argument("--organisation", help="name shown on every page; needed once, for the database stage")
     p.add_argument("--policies", default="scripts-auto,scripts-review", help="automatic and review policy names")
     p.add_argument("--macros", action="store_true", help="let people upload Office files with macros; a person approves every one")
+    p.add_argument("--without-review", choices=["nothing", "plain", "reports"], help="which scripts can be signed with no person reading them: nothing, plain ones that only read or calculate, or also reports that use commands such as Get-Service. It stays as it was until you choose again. A new site starts with plain")
     p.add_argument("--programs", action="store_true", help="let people upload .exe, .dll and .msi files; a person approves every one")
     p.add_argument("--checks-at-once", type=int, choices=range(1, 21), default=6, metavar="1-20", help="how many files to check at once. Azure allows about 300 checks an hour unless Microsoft raises your limit, and 6 is enough to reach that")
     p.add_argument("--tsa", help="folder with url, signer.pem and root.pem for an HTTPS RFC 3161 service")
@@ -368,6 +377,8 @@ time_zone = {q(a.time_zone)}
                 secret_url = f"{out['vaultUrl'].rstrip('/')}/secrets/{name}"
                 client_id = out["identityClientId"]
             extra += render_threat_feed(state["org"], feed, secret_url, client_id)
+        state = choose_without_review(state, a.without_review)
+        state_file.write_text(json.dumps(state))
         config = f"""mode = "production"
 bind = "0.0.0.0:8080"
 db_host = {q(out["databaseHost"])}
@@ -413,6 +424,7 @@ auto_policy = {q(auto)}
 review_policy = {q(review)}
 macros = {str(a.macros).lower()}
 programs = {str(a.programs).lower()}
+without_review = {q(state["without_review"])}
 """ + extra
         url = f"https://brigalow.{out['domain']}"
         login = f"https://login.microsoftonline.com/{tenant}"
@@ -425,6 +437,7 @@ programs = {str(a.programs).lower()}
         deploy("app.bicep", {"location": location, "image": digest("brigalow"), "registryServer": out["registryServer"], "allowedAddresses": a.allow, "config": config,
                              "identityConfig": json.dumps(identity), "certificates": certificates, "vaultName": out["vaultName"]}, "brigalow-app")
         print(url, "sign in at", f"{url}/auth/{state['org']}/entra/login")
+        print("Signed with no person reading them:", WITHOUT_REVIEW[state["without_review"]])
 
 
 if __name__ == "__main__":

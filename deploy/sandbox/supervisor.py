@@ -63,7 +63,7 @@ def static(path):
     if result.returncode:
         raise RuntimeError("static analysis failed")
     value = json.loads(result.stdout)
-    return value["findings"][:200], sorted(set(value["unknown"]))[:200]
+    return value["findings"][:200], sorted(set(value["unknown"]))[:200], sorted(set(value["reads"]))[:200]
 
 
 def events(trace):
@@ -190,13 +190,14 @@ def scan(request):
         report["findings"] = []
         report["detonation"] = {"completed": False, "timed_out": False, "exit_code": None, "events": [], "not_exercised": []}
         return report
-    report["findings"], unknown = static(path)
+    report["findings"], unknown, reads = static(path)
     if not report["antivirus"]["completed"] or report["antivirus"]["infected"] or any(f["severity"] == "high" for f in report["findings"]):
         # Already failed AV or blocked. Running it would add risk and no new answer.
         report["detonation"] = {"completed": False, "timed_out": False, "exit_code": None, "events": []}
     else:
         report["detonation"] = detonate(content, suffix)
     report["detonation"]["not_exercised"] = unknown
+    report["detonation"]["windows_reads"] = reads
     return report
 
 

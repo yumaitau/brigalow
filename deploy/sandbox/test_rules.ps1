@@ -354,12 +354,45 @@ $loads = @(
 $plain = @(
     '@{ RootModule = "sub/My.psm1"; ModuleVersion = "1.0" }',
 "@{ ModuleVersion = '1.0'; RootModule = 'My.psm1'; FunctionsToExport = @('Get-Total') }", "@{ ModuleVersion = '1.0'; RootModule = ''; RequiredModules = @() }")
+# Windows commands that only read. An organisation can choose to trust these, so each has to be used in a way that can't
+# do anything else.
+$reads = @(
+    'Get-Service | Where-Object Status -eq "Stopped" | Select-Object Name, DisplayName', 'gsv Spooler', 'Get-Service -Name Spooler, W32Time -ErrorAction SilentlyContinue',
+    'Import-Module ActiveDirectory; Get-ADUser -Filter "Enabled -eq ''True''" -Properties LastLogonDate, Department | Select-Object Name, LastLogonDate | Sort-Object Name',
+    'Get-ADUser -Filter { Enabled -eq $true -and Department -like "Fin*" } -SearchBase "OU=Staff,DC=example,DC=com"', '$fields = "Title", "Office"; Get-ADUser -Filter * -Properties $fields', 'param([string]$User) Get-ADUser $User -Properties MemberOf',
+    'Search-ADAccount -LockedOut | Select-Object Name', 'Search-ADAccount -AccountInactive -TimeSpan 90 -UsersOnly', 'Get-ADGroupMember -Identity "Finance" -Recursive | Measure-Object', 'Get-ADUser jsmith', '(Get-ADDomain).DNSRoot', 'Get-ADDomainController -Filter * | Select-Object Name',
+    'Get-Volume | Select-Object DriveLetter, @{ n = "GB"; e = { [math]::Round($_.SizeRemaining / 1GB) } }', 'Get-NetIPAddress -AddressFamily IPv4 | Format-Table', 'Get-SmbShareAccess Finance', 'Get-LocalGroupMember -Group Administrators',
+    'Get-Acl C:\Shares | Format-List', 'Get-ChildItem *.ps1 | Get-AuthenticodeSignature | Group-Object Status', 'Get-WindowsFeature | Where-Object Installed', 'Get-HotFix | Sort-Object InstalledOn', 'foreach ($s in "Spooler", "W32Time") { Get-Service $s }'
+)
+# The same commands, used in ways that could reach another computer, use another account, show a password or hide something.
+$notJustReads = @(
+    'Get-Service -ComputerName server1', 'Get-Service -Comp server1', 'Get-ADUser -Filter * -Server evil.example.com', 'Get-ADUser -Filter * -S evil.example.com', '$p = @{ Server = "evil.example.com" }; Get-ADUser jsmith @p',
+    'Get-ADUser -Filter * -Credential $c', 'Get-ADComputer pc1 -Properties *', 'Get-ADComputer pc1 -Properties Name, *', '$all = "*"; Get-ADComputer pc1 -Properties $all', 'Get-ADComputer pc1 -Properties ms-Mcs-AdmPwd', 'Get-ADComputer pc1 -Prop *',
+    'Get-ADDomain evil.example.com', 'Get-ADForest -Identity evil.example.com', 'Get-Volume -CimSession server1', 'Get-NetFirewallRule -PolicyStore evil.example.com\gpo', 'Get-WindowsFeature -LogPath C:\a.txt', 'Get-WindowsFeature -Vhd C:\a.vhd',
+    'Get-Acl \\evil.example.com\share', 'ActiveDirectory\Get-ADUser jsmith', '. Get-Service', '& "Get-Serv`ice"', 'Import-Module ActiveDirectory -Prefix x', 'Import-Module .\ActiveDirectory', 'Import-Module ActiveDirectory, Evil', 'Import-Module Evil',
+    'Get-Service | Stop-Service', 'Get-ADUser -Filter * | Set-ADUser -Enabled $false', 'Get-Service -Name $(Remove-Item C:\a)', 'Get-BitLockerVolume', 'Get-LapsADPassword pc1', "#Requires -Modules ActiveDirectory`nGet-ADUser jsmith",
+    'Set-Alias Get-Service calc.exe; Get-Service', 'function Get-Service { Remove-Item C:\a }; Get-Service', 'if ($true) { function Get-Service { Remove-Item C:\a } }; Get-Service', '(Get-Service Spooler).Stop()', '(Get-Acl C:\a).SetOwner($x)',
+    'Get-Service Spooler -ErrorAction:SilentlyContinue server1', '"evil.example.com" | Get-ADDomain', 'Get-ADDefaultDomainPasswordPolicy evil.example.com', '[pscustomobject]@{ ComputerName = "evil.example.com" } | Get-Service', '[pscustomobject]@{ ComputerName = "evil.example.com" } | Get-HotFix',
+    '$p = @{ Server = "evil.example.com" }; function F { param($p) Get-ADUser jsmith @using:p }; F $p', '$f = "ms-Mcs-" + "AdmPwd"; Get-ADComputer pc1 -Properties $f', 'Get-ADComputer pc1 -Properties ("ms-Mcs-Adm" + "Pwd")', 'Get-ADComputer pc1 -Properties unixHomeDirectory, extensionAttribute1',
+    'Get-ADComputer -LDAPFilter "(ms-Mcs-AdmPwd=a*)"', 'Get-ADComputer -LDAPFilter "(1.2.840.113556.1.8000.2554.1=a*)"', '$f = "a"; Get-ADUser -Filter "$f -like ''a*''"', 'Get-ADUser -Filter "info -like ''p*''"', 'Get-ADUser -Filter ("userPass" + "word -like ''a*''")', 'Get-ADUser -Filter { Enabled -eq $x }',
+    'Get-ScheduledTask', 'Get-PrinterPort', 'Get-PrintJob -PrinterName "\\evil.example.com\p"', 'Get-Printer -Name ("\" + "\evil.example.com\p")', 'Get-Printer \\evil.example.com\p', '"\\evil.example.com\a" | Get-Acl', 'Get-Service -Name (Get-Content C:\a.txt)', 'Get-Service a -Name b', '$s = Get-Service; $s.MachineName = "evil.example.com"; $s.Status', '(Get-Service a).MachineName += "x"'
+)
 $rank = @{ info = 0; low = 1; medium = 2; high = 3 }
 $failed = 0
 # More of each, kept as text because they're full of quotes.
 function Read-Samples($Name) { [regex]::Split([IO.File]::ReadAllText("$PSScriptRoot/samples/$Name.txt"), '(?m)^=== \d+\n') | Select-Object -Skip 1 | ForEach-Object { $_.TrimEnd("`n") } }
 $clean += Read-Samples ordinary
 $tricks = Read-Samples tricks
+foreach ($set in @(@('reads', $reads, $true), @('not just reads', $notJustReads, $false))) {
+    foreach ($code in $set[1]) {
+        $path = Join-Path ([IO.Path]::GetTempPath()) 'rule.ps1'
+        [IO.File]::WriteAllText($path, $code)
+        $result = & "$PSScriptRoot/analyse.ps1" $path | ConvertFrom-Json
+        $worst = ($result.findings | ForEach-Object { $rank[$_.severity] } | Measure-Object -Maximum).Maximum ?? 0
+        $free = $worst -lt 2 -and -not $result.unknown.Count
+        if ($free -ne $set[2]) { $failed++; Write-Output "WRONG ($($set[0])): $code :: $($result.findings.rule -join ',') unknown: $($result.unknown -join ',')" }
+    }
+}
 foreach ($set in @(@('clean', $clean, 0, 1, 'ps1'), @('review', $review, 2, 2, 'ps1'), @('tricks', $tricks, 2, 3, 'ps1'), @('block', $block, 3, 3, 'ps1'), @('loads', $loads, 2, 2, 'psd1'), @('plain', $plain, 0, 1, 'psd1'))) {
     foreach ($code in $set[1]) {
         $path = Join-Path ([IO.Path]::GetTempPath()) "rule.$($set[4])"
@@ -369,6 +402,6 @@ foreach ($set in @(@('clean', $clean, 0, 1, 'ps1'), @('review', $review, 2, 2, '
         if ($worst -lt $set[2] -or $worst -gt $set[3]) { $failed++; Write-Output "WRONG ($($set[0]) got $worst): $code :: $($result.findings.rule -join ',')" }
     }
 }
-$total = $clean.Count + $review.Count + $tricks.Count + $block.Count + $loads.Count + $plain.Count
+$total = $reads.Count + $notJustReads.Count + $clean.Count + $review.Count + $tricks.Count + $block.Count + $loads.Count + $plain.Count
 Write-Output "$($total - $failed) of $total script rules correct"
 exit [int]($failed -gt 0)

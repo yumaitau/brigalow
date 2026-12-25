@@ -269,6 +269,17 @@ We then opened the `.zip` on Windows 11, with only signed scripts allowed. All f
 
 ![Every signature is valid, and a signed script runs](../proof/folders/zip-check-and-run.png)
 
+## A bigger folder
+
+| What we tested | What happened |
+|---|---|
+| 120 small scripts at once | 115 were signed in 32 minutes. Azure or the timestamp service let the other five down |
+| 120 more, after we'd fixed that | **All 120 were signed,** in 28 minutes |
+| Restarting Brigalow while it checked 12 files | All 12 were signed. It started eight interrupted checks again by itself |
+| Sending a folder from PowerShell on Windows 11, with no browser | It saved the signed copies in the same places. Windows said they were all `Valid` |
+
+![The script on Windows. We've covered our address and IDs](../proof/folders/send-console.png)
+
 # What the audit log showed
 
 | What we did | What happened |
@@ -293,6 +304,7 @@ These were done from 23 to 25 December 2026, in Azure Australia East.
 | Tried to read the password vault from the internet, as the Azure Owner | Refused, and recorded |
 | Restored the database to a new server | Ready in 8 minutes, with every audit entry |
 | Had a script in the sandbox try to reach other systems | The first try could look up a name through Azure's own DNS. We blocked that, and nothing got through after |
+| Replaced the signing key, with scripts uploaded the whole time | None was refused, and the new key took over within minutes. Two of 27 were being checked when Brigalow restarted, and were never signed. We've fixed that since |
 | Signed a script with Azure Artifact Signing | It worked. Its certificate changes about once a day, so it doesn't suit computers that rely on `AllSigned` |
 | Sent email from a shared mailbox in another tenant | It arrived, with no password stored anywhere |
 | Sent two scripts from a real GitHub Actions pipeline, running on Linux | Both were signed about 75 seconds later. The one with Linux line endings got a warning. The one with the settings in the *User Guide* didn't |
@@ -311,13 +323,15 @@ All 240 passed on 25 December 2026, on GitHub, which now runs them for every cha
 
 | Area | Examples |
 |---|---|
-| Checking scripts | 437 short scripts with known answers, including ones that hide what they do |
+| Checking scripts | 742 short scripts with known answers, including ones that hide what they do |
 | Deciding | Nobody approves their own file. A block can't be overridden. A rejection needs a reason |
 | Signing | Signed scripts, programs and installers pass an independent checker, `osslsigncode`. Altered ones fail |
 | Macros | Brigalow works out the same hash as Microsoft's own tool for four files made in Office 2024 |
 | Keys and policies | Only a custodian can change a key. Only an administrator can create a policy. A form with a mistake saves nothing |
 | Checking signatures | `brig verify` refuses a file with code added after its signature, or hidden beside it |
 | Build pipelines | Another project, branch, merge request or organisation is refused, for GitHub, GitLab and Azure DevOps |
+| Reviewing | What changed since the last signed version is shown, down to one letter that looks the same. An earlier rejection is shown first |
+| Restarts | Checks that were interrupted start again from the beginning. A file cut off three times fails |
 | Folders | Each file has its own decision. A file being reviewed can't be swapped. A folder that stopped part way never looks finished |
 | Separation | One organisation can't see or change another's records |
 | Deleting old files | Nothing goes before its period ends, and the website's own login can't change a file or erase one early |
@@ -341,12 +355,15 @@ All 240 passed on 25 December 2026, on GitHub, which now runs them for every cha
 | The audit log didn't mention pipelines that were refused | It does now, with the reason |
 | A refused pipeline that sent only a fingerprint could add up to 600 entries a minute | It now has the same limits as the others: once an hour for each reason, and 50 an hour in all |
 | **A risky script could be signed without a reviewer.** Our check listed dangerous methods, so it missed others, and it could mistake a real Windows command for a function in the script | Fixed on 25 December 2026. Only commands, methods and changes known to be harmless pass now. Short scripts with known answers test it in every build. On the live site, two harmless copies of the tricks went to a reviewer. We rechecked the 27 scripts it had signed by itself. One would now need a reviewer, and it was our own test. On Windows 11 we confirmed that PowerShell runs its own command even when a script defines one with the same name |
-| **A script could hide where a path led, or bring in other code.** Three separate attempts found about 28 ways to get a script signed that should have gone to a person. Most made a computer contact another one, which gives away proof of someone's password | Fixed on 25 and 26 December 2026. We turned the check around, so it only accepts plain PowerShell and sends the rest to a person. 659 short scripts test it in every build, including every trick we were shown. All 252 scripts from our load tests are still signed without a person |
+| **A script could hide where a path led, or bring in other code.** Three separate attempts found about 28 ways to get a script signed that should have gone to a person. Most made a computer contact another one, which gives away proof of someone's password | Fixed on 25 and 26 December 2026. We turned the check around, so it only accepts plain PowerShell and sends the rest to a person. 742 short scripts test it in every build, including every trick we were shown. All 252 scripts from our load tests are still signed without a person |
 | **Some hidden or harmful content wasn't blocked, or wasn't compared with threat lists.** Hundreds of small findings could turn "Blocked" into "Needs review", and some hidden PowerShell commands and disguised addresses were missed. Macros and programs always went to a person | Fixed on 25 December 2026, with a test for each. Two reviewers checked the changes first and found ten mistakes in them, which we also fixed |
 | An installer signed on the first day couldn't be downloaded later, because we'd changed what its signature covers | Only that one test file was affected. Upload it again. Tests now fail if what gets signed ever changes, for any kind of file |
 | The signing report lost a share's name, and followed links inside a share in PowerShell 7 | We found both by using a real share. Both are fixed, and tested on Windows with every change |
 | Our first version of folders could make a half-sent folder look finished, and could lose a "Signed" result when someone sent the folder again | Two reviewers found these before release. Both are fixed, with tests |
 | Three steps in our Windows guides were wrong or incomplete. PowerShell 7's policy script fails in Windows PowerShell, Edge's setting has to be on one line, and `NotTrusted` wasn't explained | We fixed them, and added pictures of each setting |
+| A big folder could lose files because a container never started, or a timestamp service didn't answer once | Brigalow now tries again. A failed check still never counts as a clean one |
+| A restart lost every file being checked. They stayed at **Checking** and then failed | The checks now start again by themselves |
+| Our first version of *What changed* could mislead a reviewer. It didn't say when nobody had read the earlier version, or that cells in a workbook weren't compared | A reviewer of our own found this before release. It now says so |
 
 While updating these documents, we also found that a file waiting more than 30 minutes behind others was given up on. Brigalow now lets it wait.
 
@@ -375,6 +392,7 @@ Everything here is in the repository, in `docs/proof`. Each folder has a `README
 |---|---|
 | `windows-lab` | The five computers, with 26 pictures |
 | `folders` | Sending a whole folder |
+| `key-change` | Replacing the signing key without stopping |
 | `windows-11` | Windows 11 and PowerShell 7 |
 | `downloads-and-changes` | Downloading, saving and changing signed files |
 | `office-macros` | Every macro test in Office 2024, with pictures |

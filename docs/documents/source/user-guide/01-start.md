@@ -221,6 +221,8 @@ A number such as **T1059.001 PowerShell** is a technique from MITRE ATT&CK, a pu
 
 ## What gets signed straight away
 
+Your organisation may have a person read every script. If so, the page says that while it waits, and the rest of this section doesn't apply.
+
 Scripts that only read files, calculate or print, in ways Brigalow recognises. These always need a reviewer:
 
 - changing, creating or deleting files, settings, services or users
@@ -228,7 +230,7 @@ Scripts that only read files, calculate or print, in ways Brigalow recognises. T
 - starting programs, or using .NET beyond simple things like text, dates and lists
 - changing a property of something the script looked up, such as a file
 - reading event logs or Windows system details, with commands such as `Get-WinEvent` and `Get-CimInstance`
-- commands the sandbox doesn't have, such as `Get-ADUser`
+- commands the sandbox doesn't have, such as `Get-ADUser`. Your organisation may have chosen to trust common ones that only read. Brigalow's **Help** says which applies to you
 - anything that isn't plain to read, such as a path the script works out as it runs, a class, or a command it finds with `Get-Command`
 - handling passwords. `Get-Credential` is safer than writing one in the script, but it still needs a reviewer
 
@@ -351,12 +353,14 @@ If the answer to any of these is no, reject it or talk to the author first.
 
 Brigalow compares the new script with the last version that was signed. The two need to have the same name. If both came in folders, they also need to have been in the same place.
 
-![What changed, and why an earlier version was rejected](images/review-changes.png)
+![What changed, and which finding is new](images/review-changes.png)
 
 - **What changed since it was last signed** shows every line that was added or removed. The part of a line that's different is underlined, even if it's only a space or a letter that looks the same.
 - **Nobody has read that version** means it was signed automatically. Read the whole script, not only what changed.
 - **New** beside a finding means the last version didn't have it. Read the other findings too, because the code they're about may have changed.
 - **A reviewer rejected an earlier version** says who and why. Check that it's been fixed. If it hasn't, reject this one too.
+
+![An earlier version was rejected, and why](images/review-refused.png)
 
 ::: warning
 **A small change can use something that was already there.** A new line that deletes `$folder` looks harmless until you see what `$folder` is. The whole script is always further down the page.

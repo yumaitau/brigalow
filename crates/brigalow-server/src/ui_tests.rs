@@ -23,7 +23,7 @@ use brigalow_core::{
     audit::{Entry as AuditEntry, Event, GENESIS},
     intake::{
         Antivirus, Detonation, Event as SandboxEvent, EventKind, Finding, Intake, Report, Route,
-        Severity, State, Verdict,
+        Severity, State, Verdict, WithoutReview,
     },
     intel::{Compared, Kind, ListUsed, Match, Mentioned},
     keys::{KeyRecord, KeyState},
@@ -45,10 +45,12 @@ const ENTRA: &str = "Microsoft Entra ID";
 const MACROS: Takes = Takes {
     macros: true,
     programs: false,
+    without_review: WithoutReview::Plain,
 };
 const EVERYTHING: Takes = Takes {
     macros: true,
     programs: true,
+    without_review: WithoutReview::Plain,
 };
 const DIGEST: &str = "95193a6ecf24230e2cd96955f15a381c8a5b08e7a493b8480bfbec46da1bebd0";
 const NOW: i64 = 1_798_000_500;
@@ -670,6 +672,7 @@ fn sample(kind: Sample) -> (Listed, String) {
                     exit_code: Some(0),
                     events: vec![],
                     not_exercised: vec![],
+                    windows_reads: vec![],
                 },
             }),
             verdict: checked.then_some(Verdict {
@@ -758,7 +761,12 @@ fn macros(kind: Sample, viewer: &str) -> PageTemplate {
     if let Some(report) = listed.intake.report.as_mut() {
         report.detonation.completed = false;
         let more = brigalow_core::macros::review(&reading.text);
-        let verdict = report.verdict(Uuid::nil(), &listed.intake.name, DIGEST);
+        let verdict = report.verdict(
+            Uuid::nil(),
+            &listed.intake.name,
+            DIGEST,
+            WithoutReview::Plain,
+        );
         listed.intake.verdict = Some(verdict.unwrap().with(more));
         let (all, _) =
             brigalow_core::intel::observables(&brigalow_core::macros::spoken(&reading.text));
@@ -852,7 +860,7 @@ fn program(name: &str, kind: Sample, viewer: &str) -> PageTemplate {
     let found = std::mem::take(&mut listing.findings);
     if let Some(report) = listed.intake.report.as_mut() {
         report.detonation.completed = false;
-        let verdict = report.verdict(Uuid::nil(), name, DIGEST);
+        let verdict = report.verdict(Uuid::nil(), name, DIGEST, WithoutReview::Plain);
         listed.intake.verdict = Some(verdict.unwrap().with(found));
         let (all, _) =
             brigalow_core::intel::observables(&brigalow_core::programs::links(&listing.text));
@@ -1324,6 +1332,18 @@ fn pages() -> Vec<(&'static str, String)> {
             "script-review",
             render(script(Sample::Waiting, "alex").render()),
         ),
+        // Nothing risky was found, but this organisation has a person read everything.
+        ("script-review-by-choice", {
+            let (mut listed, _) = sample(Sample::Waiting);
+            let (clean, content) = sample(Sample::Signed);
+            listed.intake.name = clean.intake.name;
+            listed.intake.reference = None;
+            if let Some(report) = &listed.intake.report {
+                let verdict = report.verdict(Uuid::nil(), "a.ps1", DIGEST, WithoutReview::Nothing);
+                listed.intake.verdict = verdict.ok();
+            }
+            render(shown(&listed, &content, "sam").render())
+        }),
         ("script-review-changes", {
             let (listed, content) = sample(Sample::Waiting);
             let mut page = shown(&listed, &content, "alex");
@@ -2383,6 +2403,37 @@ fn macros_are_shown_for_what_they_are() {
     };
     let index = help::index(off, &person("sam")).render().unwrap();
     assert!(!index.contains("Office macros") && !index.contains("programs and installers"));
+}
+#[test]
+fn no_page_promises_a_quick_signature_when_a_person_reads_everything() {
+    let nothing = Takes {
+        without_review: WithoutReview::Nothing,
+        ..EVERYTHING
+    };
+    let reads_all = |at| Shell {
+        takes: nothing,
+        ..developer(at)
+    };
+    for topic in help::TOPICS.iter() {
+        let Some(page) = help::topic(reads_all("help"), &person("sam"), topic.slug, ENTRA) else {
+            continue;
+        };
+        let text = page.render().unwrap();
+        for wrong in [
+            "is signed straight away",
+            "are signed straight away",
+            "signed automatically don",
+            "It passed every check, or",
+        ] {
+            assert!(!text.contains(wrong), "{}: {wrong}", topic.slug);
+        }
+    }
+    let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+    let waiting = page("script-review-by-choice");
+    assert!(waiting.contains("Your organisation has a person read every script. The checks found nothing risky in this one."));
+    assert!(waiting.contains("Nothing risky found"));
+    // Nobody is told that where the checks did find something.
+    assert!(!page("script-review").contains("a person read every script"));
 }
 #[test]
 fn programs_are_shown_for_what_they_are() {

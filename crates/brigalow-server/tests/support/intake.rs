@@ -1,7 +1,7 @@
 //! AT-SCR-02..05 against real Postgres, sessions and signing, with a scripted sandbox.
 use super::*;
 use axum::{routing::post, Json};
-use brigalow_core::keys::KeyRecord;
+use brigalow_core::{intake::WithoutReview, keys::KeyRecord};
 use brigalow_server::{
     intake::{Binding, Service},
     scanner::{Scanner, Target},
@@ -39,7 +39,8 @@ async fn sandbox(headers: HeaderMap, Json(input): Json<Value>) -> (StatusCode, J
             "version":1,"nonce":nonce,"sha256":format!("{:x}",Sha256::digest(&content)),
             "antivirus":{"engine":"stub","completed":true,"infected":text.contains("VIRUS").then_some("Test.Virus")},
             "findings":findings,
-            "detonation":{"completed":true,"timed_out":false,"exit_code":0,"events":[],"not_exercised":[]}
+            "detonation":{"completed":true,"timed_out":false,"exit_code":0,"events":[],"not_exercised":[],
+                "windows_reads":if text.contains("READS") { json!(["Get-Service"]) } else { json!([]) }}
         })),
     )
 }
@@ -287,6 +288,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
             review_policy: "scripts-review".into(),
             macros: true,
             programs: true,
+            without_review: WithoutReview::Plain,
         }],
         scanner,
         3,
@@ -945,6 +947,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
         assert!(entries.iter().any(|e| e.action == action), "{action}");
     }
     reviewers_see_what_changed(&f, &author, &other, &reviewer).await;
+    the_organisation_chooses_what_people_read(&f, &service, &author).await;
     a_restart_loses_nothing(&f, &service, &author).await;
     folders::a_folder_is_only_a_list(&f, &author, &other, &reviewer, &admin).await;
     macros::office_files_need_a_person(&mut f, &service, &author, &reviewer).await;
@@ -1236,4 +1239,79 @@ async fn reviewers_see_what_changed(
     assert!(page(reviewer.clone(), fourth).await.contains(&to(first)));
     place(first, "Weekly/Get-Backups.ps1").await;
     assert!(page(reviewer.clone(), fourth).await.contains(&to(third)));
+}
+
+/// AT-SCR-17: the organisation chooses what's signed without a person: nothing, plain scripts, or Windows reports too.
+async fn the_organisation_chooses_what_people_read(
+    f: &Fixture,
+    service: &Service,
+    author: &(String, String),
+) {
+    let report = b"READS Get-Service\r\n";
+    let (_, headers, _) = upload(f, author, &[("Get-Stopped.ps1", report)]).await;
+    let asked = settle(f, author, id_from(&headers)).await;
+    assert_eq!(asked["status"], "awaiting_approval");
+    let signed = decided(f, service, author, report, WithoutReview::Reports).await;
+    assert_eq!(signed["status"], "signed");
+    assert!(signed["verdict"]["reasons"][0]["detail"]
+        .as_str()
+        .unwrap()
+        .contains("Only reads Windows details with Get-Service"));
+    // With nothing signed unread, even the plainest script waits, and its page says why.
+    let read = decided(f, service, author, b"Get-Date\r\n", WithoutReview::Nothing).await;
+    assert_eq!(read["status"], "awaiting_approval");
+    let path = format!(
+        "/orgs/{}/scripts/{}",
+        f.orgs[0],
+        read["id"].as_str().unwrap()
+    );
+    let page = String::from_utf8(fetch(f, author, &path).await.2).unwrap();
+    assert!(page.contains("Your organisation has a person read every script"));
+    // A dangerous one is still blocked, whatever was chosen.
+    let blocked = decided(f, service, author, b"VIRUS", WithoutReview::Nothing).await;
+    assert_eq!(blocked["status"], "blocked");
+}
+/// Uploads a script, and has it checked by a server with this choice made.
+async fn decided(
+    f: &Fixture,
+    service: &Service,
+    author: &(String, String),
+    script: &[u8],
+    choice: WithoutReview,
+) -> Value {
+    let bindings = service.bindings.iter().cloned().map(|b| Binding {
+        without_review: choice,
+        ..b
+    });
+    // The usual server is too busy to start on it.
+    let every = service.checks_at_once;
+    let stuck = service.slots.clone().acquire_many_owned(every).await;
+    let (_, headers, _) = upload(f, author, &[("Get-Running.ps1", script)]).await;
+    let id = id_from(&headers);
+    sqlx::query("UPDATE brigalow.script_intakes SET seen_at=clock_timestamp()-interval '3 minutes' WHERE org_id=$1 AND id=$2")
+        .bind(f.orgs[0]).bind(id).execute(&f.admin).await.unwrap();
+    let chosen = AppState {
+        intake: Some(Service {
+            bindings: std::sync::Arc::new(bindings.collect()),
+            slots: std::sync::Arc::new(tokio::sync::Semaphore::new(3)),
+            working: Default::default(),
+            ..service.clone()
+        }),
+        portal: Default::default(),
+        workers: Default::default(),
+        rate_limit: Default::default(),
+        gates: Default::default(),
+        notifications: Default::default(),
+        tsa: None,
+        keys: Some(f.keys.clone()),
+        store: f.store.clone(),
+        mode: Mode::Lab,
+        identity: Some(f.identity.clone()),
+    };
+    brigalow_server::intake::resume(&chosen, f.orgs[0])
+        .await
+        .unwrap();
+    let result = settle(f, author, id).await;
+    drop(stuck);
+    result
 }
