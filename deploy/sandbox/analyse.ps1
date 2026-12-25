@@ -19,21 +19,37 @@ class Collector : System.Management.Automation.Language.AstVisitor2 {
     $DynamicMembers = [System.Collections.Generic.List[object]]::new()
     $TypeTests = [System.Collections.Generic.List[object]]::new()
     $Texts = [System.Collections.Generic.List[object]]::new()
-    $Named = [System.Collections.Generic.List[object]]::new()
+    $SetsVariable = [System.Collections.Generic.List[object]]::new()
     # What each variable is ever set to, to tell a script's own data from a file or a program it looked up.
     $Values = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
     # Whether anything can run before a function is defined, or somewhere that doesn't have it.
     [bool]$OutOfOrder = $false
-    # Whether anything inside a list or a table is changed after it's made.
-    [bool]$Rewrites = $false
     # The same, for following a path back to where it starts. Text from outside the script is $null.
     $Sources = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
+    # Where each variable is used, the names of the script's own functions, and anything outside plain PowerShell.
+    $Uses = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
+    $Functions = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $Bodies = [System.Collections.Generic.List[object]]::new()
+    $Odd = [System.Collections.Generic.List[object]]::new()
+    $Defaults = [System.Collections.Generic.List[object]]::new()
+    [string]$Own = ''
+    [void] Strange($node, [string]$what) { $this.Odd.Add(@{ node = $node; what = $what }) }
+    [void] Named([System.Management.Automation.Language.VariableExpressionAst]$node) {
+        $name = $node.VariablePath.UserPath -replace '^(?i)(global|local|script|private):', ''
+        if ($name -match $this.Own -and $name -ne 'null') { $this.Strange($node, "sets PowerShell's own variable $($node.Extent.Text)") }
+    }
+    # Changing part of what a variable holds.
+    [void] Part($node, $value) {
+        while ($node -is [System.Management.Automation.Language.IndexExpressionAst] -or $node -is [System.Management.Automation.Language.MemberExpressionAst]) { $node = if ($node -is [System.Management.Automation.Language.IndexExpressionAst]) { $node.Target } else { $node.Expression } }
+        if ($node -is [System.Management.Automation.Language.VariableExpressionAst]) { $this.From($node.VariablePath.UserPath, $value) }
+    }
     [void] From([string]$name, $value) {
         $name = $name -replace '^(?i)(global|local|script|private):', ''
         if (-not $this.Sources.ContainsKey($name)) { $this.Sources[$name] = [System.Collections.Generic.List[object]]::new() }
         $this.Sources[$name].Add($value)
     }
     [void] Note([string]$name, $value) {
+        $name = $name -replace '^(?i)(global|local|script|private):', ''
         if (-not $this.Values.ContainsKey($name)) { $this.Values[$name] = [System.Collections.Generic.List[object]]::new() }
         $this.Values[$name].Add($value)
     }
@@ -79,7 +95,6 @@ class Collector : System.Management.Automation.Language.AstVisitor2 {
     [System.Management.Automation.Language.AstVisitAction] VisitCommand([System.Management.Automation.Language.CommandAst]$a) { $this.Commands.Add($a); return 'Continue' }
     [System.Management.Automation.Language.AstVisitAction] VisitInvokeMemberExpression([System.Management.Automation.Language.InvokeMemberExpressionAst]$a) {
         $this.Calls.Add($a)
-        if ($a.Member -isnot [System.Management.Automation.Language.StringConstantExpressionAst] -or $a.Member.Value -match '^(Add|Insert|Set|Push|Enqueue|Copy|Reverse|Fill)') { $this.Rewrites = $true }
         return 'Continue'
     }
     [System.Management.Automation.Language.AstVisitAction] VisitConvertExpression([System.Management.Automation.Language.ConvertExpressionAst]$a) { $this.Converts.Add($a); return 'Continue' }
@@ -91,24 +106,67 @@ class Collector : System.Management.Automation.Language.AstVisitor2 {
         $to = $a.Left
         while ($to -is [System.Management.Automation.Language.AttributedExpressionAst]) { $to = $to.Child }
         if ($to -is [System.Management.Automation.Language.VariableExpressionAst]) {
+            $this.Named($to)
             $this.Note($to.VariablePath.UserPath, $a.Right)
             $this.From($to.VariablePath.UserPath, $(if ($a.Operator -eq [System.Management.Automation.Language.TokenKind]::Equals) { $a.Right } else { $a }))
-        }
-        elseif ($to -is [System.Management.Automation.Language.IndexExpressionAst] -or $to -is [System.Management.Automation.Language.MemberExpressionAst]) { $this.Rewrites = $true }
-        elseif ($to -is [System.Management.Automation.Language.ArrayLiteralAst]) { foreach ($one in $to.Elements) { if ($one -is [System.Management.Automation.Language.VariableExpressionAst]) { $this.Note($one.VariablePath.UserPath, $null); $this.From($one.VariablePath.UserPath, $a) } } }
+        } elseif ($to -is [System.Management.Automation.Language.IndexExpressionAst] -or $to -is [System.Management.Automation.Language.MemberExpressionAst]) { $this.Part($to, $a) }
+        elseif ($to -is [System.Management.Automation.Language.ArrayLiteralAst]) {
+            foreach ($each in $to.Elements) {
+                $one = $each
+                while ($one -is [System.Management.Automation.Language.AttributedExpressionAst]) { $one = $one.Child }
+                if ($one -is [System.Management.Automation.Language.VariableExpressionAst]) { $this.Named($one); $this.Note($one.VariablePath.UserPath, $null); $this.From($one.VariablePath.UserPath, $a) }
+                else { $this.Part($one, $a); if ($one -isnot [System.Management.Automation.Language.IndexExpressionAst] -and $one -isnot [System.Management.Automation.Language.MemberExpressionAst]) { $this.Strange($a, 'sets a variable in an unusual way') } }
+            }
+        } else { $this.Strange($a, 'sets a variable in an unusual way') }
         return 'Continue'
     }
-    [System.Management.Automation.Language.AstVisitAction] VisitForEachStatement([System.Management.Automation.Language.ForEachStatementAst]$a) { $this.Note($a.Variable.VariablePath.UserPath, $null); $this.From($a.Variable.VariablePath.UserPath, $a.Condition); return 'Continue' }
-    [System.Management.Automation.Language.AstVisitAction] VisitParameter([System.Management.Automation.Language.ParameterAst]$a) { $this.Note($a.Name.VariablePath.UserPath, $null); $this.From($a.Name.VariablePath.UserPath, $a.DefaultValue); return 'Continue' }
-    [System.Management.Automation.Language.AstVisitAction] VisitTrap([System.Management.Automation.Language.TrapStatementAst]$a) { $this.OutOfOrder = $true; return 'Continue' }
+    [System.Management.Automation.Language.AstVisitAction] VisitForEachStatement([System.Management.Automation.Language.ForEachStatementAst]$a) { $this.Named($a.Variable); $this.Note($a.Variable.VariablePath.UserPath, $null); $this.From($a.Variable.VariablePath.UserPath, $a.Condition); return 'Continue' }
+    [System.Management.Automation.Language.AstVisitAction] VisitParameter([System.Management.Automation.Language.ParameterAst]$a) {
+        $this.Named($a.Name); $this.Note($a.Name.VariablePath.UserPath, $null); $this.From($a.Name.VariablePath.UserPath, $a)
+        if ($a.DefaultValue) { $this.Defaults.Add($a) }
+        return 'Continue'
+    }
+    [System.Management.Automation.Language.AstVisitAction] VisitVariableExpression([System.Management.Automation.Language.VariableExpressionAst]$a) {
+        $name = $a.VariablePath.UserPath -replace '^(?i)(global|local|script|private):', ''
+        if (-not $this.Uses.ContainsKey($name)) { $this.Uses[$name] = [System.Collections.Generic.List[object]]::new() }
+        $this.Uses[$name].Add($a)
+        if ($a.VariablePath.IsDriveQualified) { $this.Drives.Add($a) }
+        elseif (($a.VariablePath.UserPath -replace '^(?i)(global|local|script|private):', '') -in 'ExecutionContext', 'PSDefaultParameterValues') { $this.SpecialVars.Add($a) }
+        elseif ($a.VariablePath.UserPath -eq 'PSCmdlet') {
+            $by = $a.Parent
+            if (-not ($by -is [System.Management.Automation.Language.MemberExpressionAst] -and $by.Expression -eq $a -and $by.Member.Extent.Text -match '^(ParameterSetName|ShouldProcess|ShouldContinue|ThrowTerminatingError|WriteVerbose|WriteWarning|WriteDebug|WriteError|WriteObject)$')) { $this.Strange($a, "uses PowerShell's internals through `$PSCmdlet") }
+        }
+        return 'Continue'
+    }
+    [System.Management.Automation.Language.AstVisitAction] VisitParamBlock([System.Management.Automation.Language.ParamBlockAst]$a) {
+        foreach ($one in $a.Attributes) { if ($one.TypeName.FullName -notmatch '^(?i)(CmdletBinding|OutputType)(Attribute)?$') { $this.Strange($one, "gives a function another name or purpose with $($one.Extent.Text)") } }
+        return 'Continue'
+    }
+    [System.Management.Automation.Language.AstVisitAction] VisitFunctionDefinition([System.Management.Automation.Language.FunctionDefinitionAst]$a) {
+        [void]$this.Functions.Add($a.Name); $this.Bodies.Add($a)
+        if ($a.IsWorkflow -or $a.Name -match '[:\\/]') { $this.Strange($a, "defines $($a.Name) in an unusual way") }
+        return 'Continue'
+    }
+    [System.Management.Automation.Language.AstVisitAction] VisitScriptBlock([System.Management.Automation.Language.ScriptBlockAst]$a) { if ($null -ne $a.DynamicParamBlock) { $this.Strange($a.DynamicParamBlock, 'works out its options as it runs') }; return 'Continue' }
+    [System.Management.Automation.Language.AstVisitAction] VisitSwitchStatement([System.Management.Automation.Language.SwitchStatementAst]$a) { if ($a.Flags.HasFlag([System.Management.Automation.Language.SwitchFlags]::File)) { $this.Strange($a, 'reads a file with switch') }; return 'Continue' }
+    [System.Management.Automation.Language.AstVisitAction] VisitTypeDefinition([System.Management.Automation.Language.TypeDefinitionAst]$a) { $this.Strange($a, "defines its own type, $($a.Name)"); return 'Continue' }
+    [System.Management.Automation.Language.AstVisitAction] VisitDataStatement([System.Management.Automation.Language.DataStatementAst]$a) { $this.Strange($a, 'has a data section'); return 'Continue' }
+    [System.Management.Automation.Language.AstVisitAction] VisitUsingExpression([System.Management.Automation.Language.UsingExpressionAst]$a) { $this.Strange($a, "uses $($a.Extent.Text) in another thread"); return 'Continue' }
+    [System.Management.Automation.Language.AstVisitAction] VisitConfigurationDefinition([System.Management.Automation.Language.ConfigurationDefinitionAst]$a) { $this.Strange($a, 'sets up computers with a configuration'); return 'Continue' }
+    [System.Management.Automation.Language.AstVisitAction] VisitDynamicKeywordStatement([System.Management.Automation.Language.DynamicKeywordStatementAst]$a) { $this.Strange($a, 'uses a word that a module can define'); return 'Continue' }
+    [System.Management.Automation.Language.AstVisitAction] VisitBlockStatement([System.Management.Automation.Language.BlockStatementAst]$a) { $this.Strange($a, "runs a $($a.Kind.Text) block"); return 'Continue' }
+    [System.Management.Automation.Language.AstVisitAction] VisitTrap([System.Management.Automation.Language.TrapStatementAst]$a) { $this.OutOfOrder = $true; $this.Strange($a, 'has a trap'); return 'Continue' }
     [System.Management.Automation.Language.AstVisitAction] VisitPipeline([System.Management.Automation.Language.PipelineAst]$a) { if ($a.Background) { $this.OutOfOrder = $true }; return 'Continue' }
     [System.Management.Automation.Language.AstVisitAction] VisitPipelineChain([System.Management.Automation.Language.PipelineChainAst]$a) { if ($a.Background) { $this.OutOfOrder = $true }; return 'Continue' }
     [System.Management.Automation.Language.AstVisitAction] VisitCommandParameter([System.Management.Automation.Language.CommandParameterAst]$a) {
         if ($a.ParameterName -match '^(?i)para') { $this.OutOfOrder = $true }
-        if ($a.ParameterName -match '^(?i)(ov|ev|wv|iv|pv|pi\w*|(out|error|warning|information)v\w*)$') { $this.Named.Add($a) }
+        if ($a.ParameterName -match '^(?i)(ov|ev|wv|iv|pv|pi\w*|(out|error|warning|information)v\w*)$') { $this.SetsVariable.Add($a) }
         return 'Continue'
     }
-    [System.Management.Automation.Language.AstVisitAction] VisitStringConstantExpression([System.Management.Automation.Language.StringConstantExpressionAst]$a) { if ($a.Value -match '[\\/:]') { $this.Texts.Add($a) }; return 'Continue' }
+    [System.Management.Automation.Language.AstVisitAction] VisitStringConstantExpression([System.Management.Automation.Language.StringConstantExpressionAst]$a) {
+        if ($a.StringConstantType -eq 'BareWord' -and $a.Extent.Text -cne $a.Value) { $this.Strange($a, "hides a name inside quotes: $($a.Extent.Text)") }
+        if ($a.Value -match '^(?i)(InvokeProvider|InvokeCommand|SessionState|SessionStateProxy|LanguageMode|Runspace|ScriptBlock|ResolvedCommand|PSTypeName)$' -and $a.Parent -isnot [System.Management.Automation.Language.MemberExpressionAst]) { $this.Strange($a, "names PowerShell's own controls: $($a.Value)") }
+        if ($a.Value -match '[\\/:]') { $this.Texts.Add($a) }; return 'Continue' }
     [System.Management.Automation.Language.AstVisitAction] VisitExpandableStringExpression([System.Management.Automation.Language.ExpandableStringExpressionAst]$a) { if ($a.Value -match '[\\/:]') { $this.Texts.Add($a) }; return 'Continue' }
     [System.Management.Automation.Language.AstVisitAction] VisitMemberExpression([System.Management.Automation.Language.MemberExpressionAst]$a) {
         if ($a.Member -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $a.Member.Value -in 'InvokeProvider', 'InvokeCommand', 'SessionState', 'LanguageMode', 'Runspace', 'SessionStateProxy', 'ScriptBlock', 'PSObject', 'ResolvedCommand') {
@@ -122,13 +180,11 @@ class Collector : System.Management.Automation.Language.AstVisitor2 {
         return 'Continue'
     }
     [System.Management.Automation.Language.AstVisitAction] VisitFileRedirection([System.Management.Automation.Language.FileRedirectionAst]$a) { $this.Redirections.Add($a); return 'Continue' }
-    [System.Management.Automation.Language.AstVisitAction] VisitVariableExpression([System.Management.Automation.Language.VariableExpressionAst]$a) {
-        if ($a.VariablePath.IsDriveQualified) { $this.Drives.Add($a) }
-        elseif (($a.VariablePath.UserPath -replace '^(?i)(global|local|script|private):', '') -in 'ExecutionContext', 'PSDefaultParameterValues') { $this.SpecialVars.Add($a) }
-        return 'Continue'
-    }
 }
 $seen = [Collector]::new()
+# Variables that PowerShell itself fills in or obeys. A script that sets one isn't a plain script.
+$ownVariables = '^(?i)(_|PSItem|this|args|input|Matches|foreach|switch|PSCmdlet|PSBoundParameters|ExecutionContext|Error|Host|HOME|PROFILE|PSHOME|PWD|PID|ShellId|StackTrace|PSScriptRoot|PSCommandPath|MyInvocation|PSVersionTable|PSCulture|PSUICulture|NestedPromptLevel|ConsoleFileName|true|false|null|OFS|PSDefaultParameterValues|EnabledExperimentalFeatures|PSSenderInfo|LASTEXITCODE|\?|\^|\$)$'
+$seen.Own = $ownVariables
 $ast.Visit($seen)
 # Only unconditional top-level functions (not inside an if/try/nested block) count as script-defined, and only from
 # where they're defined. Before that, the same name could be a Windows command this sandbox doesn't have. Named blocks
@@ -171,10 +227,25 @@ $harmless = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::
 $exists = @{}
 $unknown = [System.Collections.Generic.List[string]]::new()
 $download = $null; $execute = $null
-$tame = '^((Get|Select|Where|Sort|Group|Measure|Format|Write|ConvertTo|ConvertFrom|Compare|Join|Split|Test|Resolve)-[A-Za-z]+|ForEach-Object|Out-(String|Null|Host|Default)|New-TimeSpan|Start-Sleep|Import-Csv|Set-StrictMode|Set-Variable|New-Variable|Export-ModuleMember)$'
-# Allowlisted verbs, but these reach other computers or package sites, inspect runspaces, deserialize, or read secrets.
-$notTame = '^(Get-Credential|Get-PfxCertificate|Get-Runspace|Get-PSHostProcessInfo|Test-ModuleManifest|ConvertFrom-CliXml|Resolve-DnsName|Test-(Connection|NetConnection|WSMan|Json)|Get-(PSCallStack|PSBreakpoint|EventSubscriber|Event|Job|WmiObject|CimInstance|Clipboard|WinEvent|EventLog|PSSession|Package.*|PSRepository|PSResource.*|Installed.*|CredsFrom.*)|Write-EventLog|ConvertFrom-SecureString)$'
+# The only commands a script can use and still be signed without a person. Each one just reads, calculates or prints.
+$allowed = [System.Collections.Generic.HashSet[string]]::new([string[]](@(
+    'Compare-Object ConvertFrom-Csv ConvertFrom-Json ConvertFrom-StringData ConvertTo-Csv ConvertTo-Html ConvertTo-Json ConvertTo-SecureString ConvertTo-Xml'
+    'Export-ModuleMember ForEach-Object Format-Custom Format-Hex Format-List Format-Table Format-Wide Get-Alias Get-ChildItem Get-Command Get-Content Get-Culture'
+    'Get-Date Get-Error Get-ExecutionPolicy Get-ExperimentalFeature Get-FileHash Get-Help Get-History Get-Host Get-Item Get-ItemProperty Get-ItemPropertyValue'
+    'Get-Location Get-Member Get-Module Get-Process Get-PSDrive Get-PSProvider Get-Random Get-SecureRandom Get-TimeZone Get-UICulture Get-Unique Get-Uptime'
+    'Get-Variable Get-Verb Group-Object Import-Csv Join-Path Join-String Measure-Command Measure-Object New-TimeSpan New-Variable Out-Default Out-Host Out-Null'
+    'Out-String Resolve-Path Select-Object Select-String Set-StrictMode Set-Variable Sort-Object Split-Path Start-Sleep Test-Path Where-Object Write-Debug'
+    'Write-Error Write-Host Write-Information Write-Output Write-Progress Write-Verbose Write-Warning'
+) -join ' ').Split(' '), [StringComparer]::OrdinalIgnoreCase)
+# The ones where it also matters what they're given.
+$careful = '^(ForEach-Object|Where-Object|ConvertTo-SecureString|(Set|New|Get)-Variable|Get-(Command|Module|Alias|Help|Process|ChildItem|Content|Item|ItemProperty|ItemPropertyValue|FileHash)|Format-Hex|Import-Csv|Select-(Object|String)|(Join|Split|Resolve|Test)-Path|(Compare|Group|Measure)-Object|Measure-Command)$'
+# These sound as if they only read, but reach other computers or package sites, or read secrets.
+$reaches = '^(Resolve-DnsName|Test-(Connection|NetConnection|WSMan)|Get-(Credential|WmiObject|CimInstance|Clipboard|WinEvent|EventLog|PSSession|Package.*|PSRepository|PSResource.*|Installed.*|CredsFrom.*)|Write-EventLog)$'
+# Commands this computer doesn't have, but whose names say they only read. They're listed apart from ones that change things.
+$sounds = '^(Get|Select|Where|Sort|Group|Measure|Format|Write|ConvertTo|ConvertFrom|Compare|Join|Split|Test|Resolve)-[A-Za-z]+$'
 $safeLeafTypes = '^(System\.)?(void|object|switch|math|string|char|int|int16|int32|int64|short|long|sbyte|ushort|uint|uint16|uint32|uint64|ulong|single|float|bigint|Numerics\.BigInteger|double|decimal|bool|byte|datetime|datetimeoffset|timespan|guid|version|array|uri|regex|Text\.RegularExpressions\.Regex|convert|pscustomobject|psobject|ordered|hashtable|Management\.Automation\.PSObject|Collections\.(ArrayList|Hashtable|Specialized\.OrderedDictionary)|Text\.StringBuilder|IO\.(Path|FileInfo|DirectoryInfo)|ConsoleColor|DayOfWeek|StringComparison|ipaddress|Net\.IPAddress|cultureinfo|Globalization\.CultureInfo)$'
+# Making one of these from a path on another computer reaches for it as soon as anyone asks if it's there.
+$fileTypes = '(?i)\b(File|Directory)Info\b'
 $safeGenericPattern = '^(System\.)?(Nullable|Collections\.Generic\.(List|Dictionary|HashSet|Queue|Stack|SortedSet|SortedList|SortedDictionary|KeyValuePair|IEnumerable|IList|ICollection|IDictionary|IReadOnlyList|IReadOnlyCollection|IReadOnlyDictionary))(`\d)?\[(.+)\]$'
 function Test-SafeType([string]$Name, [int]$Depth = 0) {
     if ($Depth -gt 6 -or [string]::IsNullOrWhiteSpace($Name)) { return $false }
@@ -224,20 +295,39 @@ $ownData = '^(System\.)?(Management\.Automation\.)?(pscustomobject|psobject|orde
 # --- Where a path leads -------------------------------------------------------------------------------------------
 # A script can only be signed without a person if it's plain where each path starts: on this computer, on one with an
 # ordinary name, or wherever whoever runs the script chose. "Get-Starts" follows a value back and gives every way it can
-# begin: the text it starts with, and what comes next. That's "none" if that's all of it, "given" if the rest comes from
-# outside the script, "made" if the script works it out in a way this can't follow, and "object" for something the script
-# built, whose fields could be anything.
-$setsByName = $ast.Extent.Text -match '(?i)\b(Set-Variable|sv|New-Variable|nv)\b|\s-(ov|ev|wv|iv|pv|(Out|Error|Warning|Information|Pipeline)V\w*)\b'
-$fromOutside = '^(PSScriptRoot|PSCommandPath|PWD|HOME|PROFILE|PSHOME|MyInvocation|args|input|Host|PID|true|false|null|PSVersionTable|PSCulture|PSUICulture|IsWindows|IsLinux|IsMacOS|LASTEXITCODE|\?)$'
+# begin: the text it starts with, and what comes next. That's "none" if that's all of it, "given" if a whole path comes
+# from outside the script, "made" if it's text the script works out in a way this can't follow, and "object" for anything
+# else, whose fields could be anything. Whatever this doesn't know is an "object", and needs a person.
+$setsByName = $seen.SetsVariable.Count -gt 0 -or [bool]($seen.Commands | Where-Object { $_.GetCommandName() -match '(^|[\\/])(Set-Variable|sv|set|New-Variable|nv)$' } | Select-Object -First 1)
+# How much following it's done. A script that needs more than this isn't plain, whatever's in it.
+$script:steps = 0; $most = 20000 + 20 * $seen.Commands.Count
+$givenVariables = '^(PSScriptRoot|PSCommandPath|PWD|HOME|PROFILE|PSHOME)$'
+$givenEnv = '^(TEMP|TMP|USERPROFILE|HOMEDRIVE|PUBLIC|ProgramFiles|ProgramFiles\(x86\)|ProgramW6432|CommonProgramFiles|ProgramData|ALLUSERSPROFILE|SystemRoot|windir|SystemDrive|APPDATA|LOCALAPPDATA|OneDrive|OneDriveCommercial)$'
+$sureEnv = '^(TEMP|TMP|USERPROFILE|PUBLIC|ProgramFiles|CommonProgramFiles|ProgramData|ALLUSERSPROFILE|SystemRoot|windir|SystemDrive|APPDATA|LOCALAPPDATA)$'
+$bitEnv = '^(USERNAME|COMPUTERNAME|USERDOMAIN|USERDNSDOMAIN|PROCESSOR_ARCHITECTURE|NUMBER_OF_PROCESSORS|OS|SESSIONNAME)$'
 $dateOnly = '^[yMdHhmsft\-_. ]+$'
-function New-Start([string]$Text, [string]$Rest) { return [pscustomobject]@{ text = $Text; rest = $Rest } }
+# Stands for a number, a date, a file's name and so on: something short, with no slash or colon in it.
+$bit = [string][char]0xE000
+# "Sure" means it can't turn out to be empty.
+function New-Start([string]$Text, [string]$Rest, [string]$Tail, [bool]$Sure) { return [pscustomobject]@{ text = $Text; rest = $Rest; tail = $Tail; sure = $Sure } }
 function Join-Starts($Before, $After) {
     $all = foreach ($b in $Before) {
-        if ($b.rest -ne 'none') { $b }
-        # What comes from outside could be empty, and then whatever's next is where it starts.
-        if ($b.rest -in 'none', 'given') { foreach ($a in $After) { New-Start ($b.text + $a.text) $a.rest } }
+        if ($b.rest -in 'made', 'object') { New-Start $b.text 'made'; continue }
+        foreach ($a in $After) {
+            $rest = if ($a.rest -eq 'object') { 'made' } else { $a.rest }
+            # The name of one of this computer's drives.
+            if ($b.tail -eq 'drive') { New-Start '' $(if ($a.rest -eq 'none' -and $a.text -match '^:?([\\/].*)?$') { 'given' } else { 'made' }); continue }
+            if ($b.rest -eq 'none') { New-Start ($b.text + $a.text) $rest $a.tail; continue }
+            # After a whole path, more of its last part or something below it. "\\server" could come in, though, and turn
+            # into another name.
+            $tail = $b.tail + $a.text
+            if ($tail -match '^[^\\/]*[.@:][^\\/]*[\\/]') { New-Start '' 'made' } else { New-Start $b.text 'given' $(if ($rest -eq 'none') { $tail } else { $tail + $bit }) $b.sure }
+            # It could also be empty, and then whatever's next is where it starts.
+            if ($b.sure) { continue }
+            New-Start ($b.text + $a.text) $rest $a.tail
+        }
     }
-    if (@($all).Count -gt 32) { return New-Start '' 'made' }
+    if (@($all).Count -gt 64 -or -not @($all).Count) { return New-Start '' 'made' }
     return $all
 }
 function Get-CommandNamed($Command) {
@@ -245,254 +335,557 @@ function Get-CommandNamed($Command) {
     if ($raw -and $aliases.ContainsKey($raw)) { return $aliases[$raw] }
     return $raw
 }
-# The value given to one of a command's options, written out in full, or the first plain one.
-function Get-Given($Command, [string]$Option, [switch]$OrFirst) {
-    $parts = @($Command.CommandElements | Select-Object -Skip 1)
-    for ($i = 0; $i -lt $parts.Count; $i++) {
-        if ($parts[$i] -is [System.Management.Automation.Language.CommandParameterAst]) {
-            if ($Option.StartsWith($parts[$i].ParameterName, [StringComparison]::OrdinalIgnoreCase)) { return $parts[$i].Argument ?? $parts[$i + 1] }
-        } elseif ($OrFirst -and $i -eq 0) { return $parts[$i] }
+# A command's options and what each is given, with a table of options (@options) opened up. Nothing if any can't be read.
+function Get-Options($Command) {
+    $parts = $Command.CommandElements; $loose = $false
+    $info = Get-Info (Get-CommandNamed $Command)
+    $out = [System.Collections.Generic.List[object]]::new()
+    for ($i = 1; $i -lt $parts.Count; $i++) {
+        $part = $parts[$i]
+        if ($part -is [System.Management.Automation.Language.CommandParameterAst]) {
+            $option = if ($info) { $info.names[$part.ParameterName] }
+            if (-not $option) { return $null }
+            $value = $part.Argument
+            if ($null -eq $value -and -not $info.switches.Contains($option)) { $i++; if ($i -ge $parts.Count) { return $null }; $value = $parts[$i] }
+            $out.Add(@{ name = $option; value = $value })
+        } elseif ($part -is [System.Management.Automation.Language.VariableExpressionAst] -and $part.Splatted) {
+            $table = Find-Table $part.VariablePath.UserPath
+            if (-not $info -or $null -eq $table) { return $null }
+            foreach ($pair in $table.KeyValuePairs) {
+                $option = if ($pair.Item1 -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $info.names[$pair.Item1.Value] }
+                if (-not $option) { return $null }
+                $out.Add(@{ name = $option; value = $pair.Item2 })
+            }
+        } else { $loose = $true; $out.Add(@{ name = ''; value = $part }) }
     }
+    if (-not $loose) { return , $out }
+    # Give the rest their names, in order.
+    $named = foreach ($o in $out) { if ($o.name) { $o.name } }
+    $free = @(if ($info) { foreach ($n in $info.order) { if ($n -notin $named) { $n } } }); $at = 0
+    foreach ($o in $out) { if (-not $o.name) { $o.name = if ($at -lt $free.Count) { $free[$at] } else { '?' }; $at++ } }
+    return , $out
+}
+$infos = @{}
+function Get-Info($Name) {
+    if (-not $Name) { return }
+    if (-not $infos.ContainsKey($Name)) {
+        $infos[$Name] = $null
+        $found = if ($allowed.Contains($Name)) { Get-Command $Name -CommandType Cmdlet -ErrorAction Ignore }
+        if ($found) {
+            $names = @{}; $switches = [System.Collections.Generic.HashSet[string]]::new()
+            # Windows has these for certificates.
+            if ($Name -eq 'Get-ChildItem') { foreach ($n in 'DnsName', 'EKU', 'ExpiringInDays', 'CodeSigningCert', 'SSLServerAuthentication', 'DocumentEncryptionCert') { $names[$n] = $n; if ($n -match 'Cert$|Authentication$') { [void]$switches.Add($n) } } }
+            foreach ($p in $found.Parameters.Values) { $names[$p.Name] = $p.Name; foreach ($a in $p.Aliases) { $names[$a] = $p.Name }; if ($p.SwitchParameter) { [void]$switches.Add($p.Name) } }
+            $set = @($found.ParameterSets | Where-Object Name -eq 'AllCommandSet') + @($found.ParameterSets | Sort-Object IsDefault -Descending) | Select-Object -First 1
+            $paths = @($found.Parameters.Values | Where-Object Name -match '^(Literal|File|PS)?Path$')
+            $infos[$Name] = @{
+                names = $names; switches = $switches
+                order = @($set.Parameters | Where-Object Position -ge 0 | Sort-Object Position | ForEach-Object Name)
+                takesPath = $paths.Count -and $Name -notin 'Join-Path', 'Split-Path'
+                byValue = [bool]($paths.Attributes | Where-Object ValueFromPipeline)
+            }
+        }
+    }
+    return $infos[$Name]
+}
+# Whether a variable is only ever read, so what it was given at the start is still what's in it.
+function Test-Untouched([string]$Name) {
+    if ($setsByName) { return $false }
+    foreach ($use in $seen.Uses[$Name]) {
+        if ($use.Splatted) { continue }
+        $by = $use.Parent
+        while ($by -is [System.Management.Automation.Language.AttributedExpressionAst]) { $by = $by.Parent }
+        if ($by -is [System.Management.Automation.Language.AssignmentStatementAst] -or ($by -is [System.Management.Automation.Language.ForEachStatementAst] -and $by.Variable -eq $use)) { continue }
+        if ($by -is [System.Management.Automation.Language.InvokeMemberExpressionAst]) { return $false }
+        if (($by -is [System.Management.Automation.Language.MemberExpressionAst] -and $by.Expression -eq $use) -or ($by -is [System.Management.Automation.Language.IndexExpressionAst] -and $by.Target -eq $use)) { continue }
+        if ($by -is [System.Management.Automation.Language.BinaryExpressionAst] -or $by -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) { continue }
+        if ($by -is [System.Management.Automation.Language.CommandAst] -and $allowed.Contains([string](Get-CommandNamed $by)) -and (Get-CommandNamed $by) -notmatch '^(Write-Output|Set-Variable|New-Variable)$') {
+            # "Select-Object -InputObject $x" hands on the very same thing. As the names of some fields, it's only read.
+            $at = $by.CommandElements.IndexOf($use)
+            if ((Get-CommandNamed $by) -ne 'Select-Object' -or $at -eq 1 -or ($by.CommandElements[$at - 1] -is [System.Management.Automation.Language.CommandParameterAst] -and $by.CommandElements[$at - 1].ParameterName -eq 'Property')) { continue }
+        }
+        if ($by -is [System.Management.Automation.Language.CommandExpressionAst] -and ($by.Parent.Parent -is [System.Management.Automation.Language.ForEachStatementAst] -or $by.Parent.PipelineElements.Count -gt 1)) { continue }
+        return $false
+    }
+    return $true
+}
+# The table a variable holds, if it's written out in the script, set once and never changed.
+function Find-Table([string]$Name) {
+    $Name = $Name -replace '^(?i)(global|local|script|private):', ''
+    $from = $seen.Sources[$Name]
+    if (-not $from -or $from.Count -ne 1 -or -not (Test-Untouched $Name)) { return $null }
+    $at = $from[0]
+    while ($at -and $at -isnot [System.Management.Automation.Language.HashtableAst]) {
+        $at = switch ($at.GetType().Name) {
+            'CommandExpressionAst' { $at.Expression }
+            'ConvertExpressionAst' { if ($at.Type.TypeName.FullName -match '^(pscustomobject|ordered|hashtable)$') { $at.Child } }
+            'PipelineAst' { if ($at.PipelineElements.Count -eq 1) { $at.PipelineElements[0] } }
+        }
+    }
+    return $at
+}
+function Find-Field($Table, [string]$Field, [int]$Depth, $Chain) {
+    $pair = @($Table.KeyValuePairs | Where-Object { $_.Item1 -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $_.Item1.Value -eq $Field })
+    if ($pair.Count -eq 1) { return Get-Starts $pair[0].Item2 $Depth $Chain }
+    return New-Start '' 'object'
 }
 function Get-BlockStarts($Block, [int]$Depth, $Chain) {
-    $said = @($Block.Statements | Where-Object { $_ -isnot [System.Management.Automation.Language.AssignmentStatementAst] })
-    if (-not $said.Count) { return New-Start '' 'given' }
+    $said = @($Block.Statements | Where-Object { $_ -isnot [System.Management.Automation.Language.AssignmentStatementAst] -and -not ($_ -is [System.Management.Automation.Language.PipelineAst] -and $_.PipelineElements[-1] -is [System.Management.Automation.Language.CommandAst] -and $_.PipelineElements[-1].GetCommandName() -match '^(Write-(Host|Verbose|Warning|Information|Debug|Progress)|Out-Null)$') })
+    if (-not $said.Count) { return New-Start '' 'none' }
     foreach ($one in $said) { Get-Starts $one $Depth $Chain }
 }
+function Get-Bound($Command, [string]$Names) {
+    $options = Get-Options $Command
+    if ($null -eq $options) { return $null }
+    $hits = @($options | Where-Object { $_.name -match $Names })
+    if ($hits.Count -eq 1) { return $hits[0].value }
+}
+# The folder something is in. Taking the last part off can leave nothing, or just a slash.
+function Get-Above($Starts) {
+    foreach ($s in $Starts) {
+        if ($s.rest -eq 'given' -and -not $s.text) { New-Start '' 'given' }
+        elseif ($s.rest -eq 'none' -and -not $s.text.Contains($bit)) {
+            $text = $s.text.Replace('/', '\').TrimEnd('\'); $cut = $text.LastIndexOf('\')
+            New-Start $(if ($cut -lt 0) { '' } else { $text.Substring(0, $cut + 1) }) 'none'
+            if ($cut -gt 0) { New-Start $text.Substring(0, $cut) 'none' }
+        } elseif ($s.text -match '^[A-Za-z]:[\\/]') { New-Start 'C:\' 'given' }
+        else { New-Start '' 'made' }
+    }
+}
+# The last part of a path: a name, unless the script wrote something else there.
+function Get-Last($Starts, [bool]$Whole) {
+    foreach ($s in $Starts) {
+        $end = if ($s.rest -eq 'given' -and -not $s.text) { $s.tail } elseif ($s.rest -eq 'none') { $s.text } else { ':' }
+        $end = $end.Replace('/', '\').TrimEnd('\'); $cut = $end.LastIndexOf('\')
+        if ($cut -ge 0) { $end = $end.Substring($cut + 1) } elseif ($s.rest -eq 'given') { $end = $bit + $end }
+        if ($end.Contains(':')) { New-Start '' 'made' } elseif ($Whole -and $s.rest -eq 'none') { New-Start $end 'none' } else { New-Start $bit 'none' }
+    }
+}
 function Get-PipedStarts($Elements, [int]$Depth, $Chain) {
-    $starts = @(New-Start '' 'made')
+    $starts = @(New-Start '' 'object')
     foreach ($e in $Elements) {
         if ($e -is [System.Management.Automation.Language.CommandExpressionAst]) { $starts = @(Get-Starts $e.Expression $Depth $Chain); continue }
         $name = Get-CommandNamed $e
-        $hasTable = [bool]($e.CommandElements | Where-Object { $_.Find({ param($n) $n -is [System.Management.Automation.Language.HashtableAst] -or ($n -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.Splatted) }, $true) })
         $first = $e -eq $Elements[0]
+        # A function in the script wins over a command with the same name, wherever it's defined.
+        if ($name -and $seen.Functions.Contains($name)) {
+            $body = @($seen.Bodies | Where-Object { $_.Name -eq $name })
+            $starts = @(if ($first -and $body.Count -eq 1 -and $defined.ContainsKey($name) -and $body[0].Body.EndBlock -and $body[0].Body.EndBlock.Unnamed -and -not $body[0].Body.ProcessBlock -and -not $body[0].Body.BeginBlock -and "f:$name" -notin $Chain) { Get-BlockStarts $body[0].Body.EndBlock $Depth (@($Chain) + "f:$name") } else { New-Start '' 'object' })
+            continue
+        }
+        if (-not $name) { $starts = @(New-Start '' 'object'); continue }
+        $options = Get-Options $e
+        if ($null -eq $options) { $starts = @(New-Start '' 'object'); continue }
         $starts = @(switch -Regex ($name) {
-            '^(Where-Object|Sort-Object|Get-Unique)$' { if ($first) { New-Start '' 'made' } else { $starts }; break }
-            '^Select-Object$' { if ($hasTable) { New-Start '' 'object' } elseif ($first) { New-Start '' 'made' } else { $starts }; break }
-            '^ForEach-Object$' {
-                $blocks = @($e.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.ScriptBlockExpressionAst] })
-                if ($blocks.Count -eq 1 -and $blocks[0].ScriptBlock.EndBlock) { Get-BlockStarts $blocks[0].ScriptBlock.EndBlock $Depth $Chain } else { New-Start '' 'made' }
+            '^(Where-Object|Sort-Object|Get-Unique)$' { if ($first) { New-Start '' 'object' } else { $starts }; break }
+            '^Select-Object$' {
+                $picks = @($options | Where-Object { $_.name -in 'Property', 'InputObject', 'ExcludeProperty' })
+                $field = $options | Where-Object { $_.name -eq 'ExpandProperty' }
+                if ($first -or $picks.Count) { New-Start '' 'object' }
+                elseif ($field) { if ($field.value -is [System.Management.Automation.Language.StringConstantExpressionAst]) { Get-Field $starts $field.value.Value } else { New-Start '' 'object' } }
+                else { $starts }
                 break
             }
-            '^Write-Output$' { foreach ($part in $e.CommandElements | Select-Object -Skip 1) { if ($part -is [System.Management.Automation.Language.CommandParameterAst]) { New-Start '' 'made' } else { Get-Starts $part $Depth $Chain } }; break }
-            '^Join-Path$' { Join-Starts (Get-Starts (Get-Given $e 'Path' -OrFirst) $Depth $Chain) (New-Start '\' 'given'); break }
-            '^(Split-Path|Resolve-Path)$' { if ($e.Extent.Text -match '(?i)\s-(leaf|ext|q|n)') { New-Start '' 'made' } elseif ($first) { Get-Starts (Get-Given $e 'Path' -OrFirst) $Depth $Chain } else { $starts }; break }
-            '^Get-Date$' {
-                $format = Get-Given $e 'Format'; $other = Get-Given $e 'UFormat'
-                $plain = ($null -eq $format -or ($format -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $format.Value -cmatch $dateOnly)) -and ($null -eq $other -or ($other -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $other.Value -match '^(%[A-Za-z]|[-_. ])+$'))
-                New-Start '' $(if ($plain) { 'given' } else { 'made' }); break
+            '^ForEach-Object$' {
+                if ($options.Count -eq 1 -and $options[0].value -is [System.Management.Automation.Language.ScriptBlockExpressionAst] -and $options[0].value.ScriptBlock.EndBlock -and $options[0].value.ScriptBlock.EndBlock.Unnamed -and -not $options[0].value.ScriptBlock.ProcessBlock -and -not $options[0].value.ScriptBlock.BeginBlock) { Get-BlockStarts $options[0].value.ScriptBlock.EndBlock $Depth $Chain } else { New-Start '' 'object' }
+                break
             }
-            # What's in a file is up to whoever keeps it.
-            '^ConvertFrom-(Json|Csv|StringData)$' { if ($first -or ($starts | Where-Object { $_.rest -ne 'given' })) { New-Start '' 'made' } else { $starts }; break }
-            # These hand back what the script gave them, or worked out.
-            '^(Get-Random|Get-Variable|Get-Command|Get-Alias)$' { New-Start '' 'made'; break }
-            '^(Get-[A-Za-z]+|Import-Csv|Read-Host|Test-[A-Za-z]+|Measure-Object|New-TimeSpan)$' { New-Start '' $(if ($defined.ContainsKey($e.GetCommandName())) { 'made' } else { 'given' }); break }
-            default { New-Start '' 'made' }
+            '^Write-Output$' { foreach ($o in $options) { if ($o.name -eq 'InputObject' -or $o.name -eq '?') { Get-Starts $o.value $Depth $Chain } else { New-Start '' 'object' } }; break }
+            '^Join-Path$' {
+                $path = Get-Bound $e '^Path$'; $child = Get-Bound $e '^ChildPath$'
+                if ($path -and $child) { Join-Starts @(Join-Starts @(Get-Starts $path $Depth $Chain) (New-Start '\' 'none')) @(Get-Starts $child $Depth $Chain) } else { New-Start '' 'object' }
+                break
+            }
+            '^Split-Path$' {
+                $path = Get-Bound $e '^(Path|LiteralPath)$'; $how = @($options.name | Where-Object { $_ -notin 'Path', 'LiteralPath', 'Parent' })
+                if (-not $path) { New-Start '' 'object' } elseif (-not $how.Count) { Get-Above @(Get-Starts $path $Depth $Chain) } elseif ($how.Count -eq 1 -and $how[0] -in 'Leaf', 'LeafBase', 'Extension') { Get-Last @(Get-Starts $path $Depth $Chain) ($how[0] -eq 'Leaf') } else { New-Start '' 'object' }
+                break
+            }
+            # Each of these checks its own path, and gives back real files or folders.
+            '^(Get-ChildItem|Get-Item|Resolve-Path|Get-Location)$' { New-Start '' 'given'; break }
+            '^Get-PSDrive$' { if ($options | Where-Object { $_.name -eq 'PSProvider' -and $_.value -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $_.value.Value -eq 'FileSystem' }) { New-Start '' 'given' 'drive' } else { New-Start '' 'object' }; break }
+            '^Get-Date$' {
+                $plain = -not ($options | Where-Object { ($_.name -eq 'Format' -and -not ($_.value -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $_.value.Value -cmatch $dateOnly)) -or ($_.name -eq 'UFormat' -and -not ($_.value -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $_.value.Value -match '^(%[A-Za-z]|[-_. ])+$')) })
+                if ($plain) { New-Start $bit 'none' } else { New-Start '' 'made' }; break
+            }
+            '^(Get-Process|Get-Uptime|Get-TimeZone|Get-Culture|Get-UICulture|New-TimeSpan|Measure-Object|Test-Path)$' { New-Start $bit 'none'; break }
+            '^(Out-String|Join-String|Get-Content|ConvertTo-(Csv|Html|Json))$' { New-Start '' 'made'; break }
+            # What's in a file, and anything else, could be whatever its owner likes.
+            default { New-Start '' 'object' }
         })
     }
     return $starts
 }
+$shortFields = '^(Name|BaseName|Extension|PSChildName|ProcessName|Length|Count|Id|Date|Year|Month|Day|Hour|Minute|Second|Millisecond|Ticks|DayOfWeek|DayOfYear|(Total)?(Days|Hours|Minutes|Seconds)|(LastWrite|Creation|LastAccess)Time(Utc)?)$'
+# A field of something: a file's own path, or a short piece of text.
+function Get-Field($Base, [string]$Field) {
+    foreach ($b in $Base) {
+        if ($b.rest -eq 'none' -and -not $b.text) { New-Start '' 'none'; continue }
+        if ($b.rest -eq 'none' -and $b.text -eq $bit) { New-Start $(if ($Field -match $shortFields) { $bit } else { '' }) $(if ($Field -match $shortFields) { 'none' } else { 'object' }); continue }
+        if ($b.rest -ne 'given' -or $b.text) { New-Start '' 'object'; continue }
+        if ($b.tail -eq 'drive') { if ($Field -match '^(Name|Root)$') { New-Start '' 'given' 'drive' } else { New-Start '' 'object' } }
+        elseif ($Field -match '^(FullName|DirectoryName|Directory|Parent|PSPath|PSParentPath|Path|ProviderPath)$') { New-Start '' 'given' }
+        elseif ($Field -match $shortFields) { New-Start $bit 'none' }
+        else { New-Start '' 'object' }
+    }
+}
+# A parameter that whoever runs the script has to fill in, or that has a value already.
+function Test-Sure($Parameter) {
+    return [bool]($Parameter.DefaultValue -or ($Parameter.StaticType -eq [string] -and $Parameter.Extent.Text -notmatch '(?i)AllowEmpty|AllowNull' -and ($Parameter.Attributes | Where-Object { $_ -is [System.Management.Automation.Language.AttributeAst] -and $_.TypeName.FullName -match '^(?i)Parameter$' -and ($_.NamedArguments | Where-Object { $_.ArgumentName -eq 'Mandatory' -and ($_.ExpressionOmitted -or $_.Argument.Extent.Text -eq '$true') }) })))
+}
+# What a function's parameter is given, everywhere the script calls it.
+function Get-ArgumentStarts($Function, $Parameter, [int]$Depth, $Chain) {
+    $all = @($Function.Parameters; $Function.Body.ParamBlock.Parameters) | Where-Object { $_ }
+    $name = $Parameter.Name.VariablePath.UserPath
+    if ($Parameter.Attributes | Where-Object { $_.Extent.Text -match '(?i)pipeline|remaining' }) { return New-Start '' 'object' }
+    $calls = @($seen.Commands | Where-Object { $_.GetCommandName() -eq $Function.Name })
+    # Nothing here calls it, so whoever does is outside.
+    if (-not $calls.Count) { return New-Start '' 'given' '' (Test-Sure $Parameter) }
+    $isSwitch = @($all | Where-Object { $_.StaticType -eq [switch] } | ForEach-Object { $_.Name.VariablePath.UserPath })
+    foreach ($call in $calls) {
+        $named = @{}; $rest = [System.Collections.Generic.Queue[object]]::new(); $parts = @($call.CommandElements | Select-Object -Skip 1)
+        for ($i = 0; $i -lt $parts.Count; $i++) {
+            if ($parts[$i] -is [System.Management.Automation.Language.CommandParameterAst]) {
+                $which = @($all | Where-Object { $_.Name.VariablePath.UserPath -eq $parts[$i].ParameterName } | ForEach-Object { $_.Name.VariablePath.UserPath })[0]
+                if (-not $which) { return New-Start '' 'object' }
+                $value = $parts[$i].Argument
+                if ($null -eq $value -and $which -notin $isSwitch) { $i++; $value = if ($i -lt $parts.Count) { $parts[$i] } }
+                $named[$which] = $value
+            } elseif ($parts[$i] -is [System.Management.Automation.Language.VariableExpressionAst] -and $parts[$i].Splatted) { return New-Start '' 'object' }
+            else { $rest.Enqueue($parts[$i]) }
+        }
+        foreach ($p in $all) { $n = $p.Name.VariablePath.UserPath; if (-not $named.ContainsKey($n) -and $n -notin $isSwitch -and $rest.Count) { $named[$n] = $rest.Dequeue() } }
+        if ($named.ContainsKey($name)) { Get-Starts $named[$name] $Depth $Chain } elseif (-not $Parameter.DefaultValue) { New-Start '' 'none' }
+    }
+    if ($Parameter.DefaultValue) { Get-Starts $Parameter.DefaultValue $Depth $Chain }
+}
+function Get-VariableStarts($Node, [int]$Depth, $Chain) {
+    $name = $Node.VariablePath.UserPath -replace '^(?i)(global|local|script|private):', ''
+    if ($Node.Splatted) { return New-Start '' 'object' }
+    if ($Node.VariablePath.IsDriveQualified) {
+        $field = $Node.VariablePath.UserPath.Substring($Node.VariablePath.DriveName.Length + 1)
+        if ($Node.VariablePath.DriveName -ne 'env') { return New-Start '' 'object' }
+        if ($field -match $givenEnv) { return New-Start '' 'given' '' ($field -match $sureEnv) }
+        return New-Start $(if ($field -match $bitEnv) { $bit } else { '' }) $(if ($field -match $bitEnv) { 'none' } else { 'made' })
+    }
+    if ($name -in '_', 'PSItem') {
+        # Whatever came down the pipeline to the block this is in.
+        for ($up = $Node.Parent; $up; $up = $up.Parent) {
+            if ($up -is [System.Management.Automation.Language.SwitchStatementAst] -or $up -is [System.Management.Automation.Language.CatchClauseAst] -or $up -is [System.Management.Automation.Language.FunctionDefinitionAst]) { return New-Start '' 'object' }
+            if ($up -isnot [System.Management.Automation.Language.ScriptBlockExpressionAst]) { continue }
+            for ($command = $up.Parent; $command -and $command -isnot [System.Management.Automation.Language.CommandAst] -and $command -isnot [System.Management.Automation.Language.InvokeMemberExpressionAst]; $command = $command.Parent) { }
+            if ($command -isnot [System.Management.Automation.Language.CommandAst] -or $command.Parent -isnot [System.Management.Automation.Language.PipelineAst] -or (Get-CommandNamed $command) -notmatch '^(ForEach|Where|Select|Sort|Group|Measure)-Object$|^Format-(Table|List|Wide)$') { return New-Start '' 'object' }
+            $before = @(foreach ($e in $command.Parent.PipelineElements) { if ($e -eq $command) { break }; $e })
+            if (-not $before.Count) { return New-Start '' 'object' }
+            return Get-PipedStarts $before $Depth $Chain
+        }
+        return New-Start '' 'object'
+    }
+    if ($name -match $givenVariables) { return New-Start '' 'given' '' ($name -match '^PS') }
+    if ($name -eq 'PID') { return New-Start $bit 'none' }
+    if ($name -match $ownVariables) { return New-Start '' 'object' }
+    if ($setsByName) { return New-Start '' 'object' }
+    if (-not $seen.Sources.ContainsKey($name)) { return New-Start '' 'none' }
+    if ($name -in $Chain) { return New-Start '' 'object' }
+    $chain2 = @($Chain) + $name
+    foreach ($source in $seen.Sources[$name]) {
+        if ($source -is [System.Management.Automation.Language.ParameterAst]) {
+            $block = $source.Parent
+            if ($block -is [System.Management.Automation.Language.FunctionDefinitionAst]) { Get-ArgumentStarts $block $source $Depth $chain2 }
+            elseif ($null -eq $block.Parent.Parent) { New-Start '' 'given' '' (Test-Sure $source); if ($source.DefaultValue) { Get-Starts $source.DefaultValue $Depth $chain2 } }
+            elseif ($block.Parent.Parent -is [System.Management.Automation.Language.FunctionDefinitionAst]) { Get-ArgumentStarts $block.Parent.Parent $source $Depth $chain2 }
+            else { New-Start '' 'object' }
+        } elseif ($source -is [System.Management.Automation.Language.AssignmentStatementAst]) {
+            # "+=" leaves the start alone if there's a whole one there already, and what's added goes below it. Adding files
+            # to an empty list is fine too.
+            $added = @(if ($source.Operator -eq [System.Management.Automation.Language.TokenKind]::PlusEquals -and $source.Left -is [System.Management.Automation.Language.VariableExpressionAst]) { Get-Starts $source.Right $Depth $chain2 })
+            $already = @($seen.Sources[$name] | Where-Object { $_ -isnot [System.Management.Automation.Language.AssignmentStatementAst] } | ForEach-Object { if ($_ -is [System.Management.Automation.Language.ParameterAst]) { New-Start '' 'object' } else { Get-Starts $_ $Depth $chain2 } } | Where-Object { $_.rest -ne 'none' -or $_.text })
+            if (-not $added.Count) { New-Start '' 'object' }
+            elseif (-not $already.Count -and -not ($added | Where-Object { $_.rest -ne 'given' -or $_.text })) { New-Start '' 'given' }
+            elseif ($already.Count -and -not ($already | Where-Object { $_.rest -ne 'none' -or $_.text -notmatch '^([A-Za-z]:|\\\\[A-Za-z][\w-]*|\.)\\.*[^\\/:]$' }) -and -not ($added | Where-Object { $_.text -notmatch '^[\\/][^\\/]' })) { New-Start 'C:\' 'given' }
+            else { New-Start '' 'object' }
+        } elseif ((Test-One $source 0) -or (Test-Untouched $name)) { Get-Starts $source $Depth $chain2 }
+        else { Get-Starts $source $Depth $chain2 | ForEach-Object { if ($_.rest -eq 'none' -and $_.text -and $_.text -ne $bit) { New-Start '' 'object' } else { $_ } } }
+    }
+}
+# Whether something is one piece of text, not a list. Adding to a list makes another item, which starts somewhere else.
+function Test-One($Node, [int]$Depth) {
+    if ($Depth -gt 12) { return $false }
+    switch ($Node.GetType().Name) {
+        { $_ -in 'StringConstantExpressionAst', 'ExpandableStringExpressionAst' } { return $true }
+        'CommandExpressionAst' { return Test-One $Node.Expression ($Depth + 1) }
+        'PipelineAst' { return $Node.PipelineElements.Count -eq 1 -and (Test-One $Node.PipelineElements[0] ($Depth + 1)) }
+        'ParenExpressionAst' { return Test-One $Node.Pipeline ($Depth + 1) }
+        'ConvertExpressionAst' { return $Node.Type.TypeName.FullName -match '^(System\.)?string$' }
+        'BinaryExpressionAst' { return $Node.Operator -eq [System.Management.Automation.Language.TokenKind]::Format -or ($Node.Operator -eq [System.Management.Automation.Language.TokenKind]::Plus -and (Test-One $Node.Left ($Depth + 1))) }
+        'VariableExpressionAst' {
+            $name = $Node.VariablePath.UserPath -replace '^(?i)(global|local|script|private):', ''
+            if ($Node.VariablePath.IsDriveQualified) { return $Node.VariablePath.DriveName -eq 'env' }
+            if ($name -match '^PS(ScriptRoot|CommandPath|HOME)$|^HOME$') { return $true }
+            if ($setsByName -or $name -match $ownVariables -or -not $seen.Sources.ContainsKey($name)) { return $false }
+            foreach ($source in $seen.Sources[$name]) {
+                if ($source -is [System.Management.Automation.Language.ParameterAst]) { if ($source.StaticType -ne [string]) { return $false } }
+                elseif ($source -is [System.Management.Automation.Language.AssignmentStatementAst] -or -not (Test-One $source ($Depth + 1))) { return $false }
+            }
+            return $true
+        }
+    }
+    return $false
+}
 function Get-Starts($Node, [int]$Depth, $Chain) {
-    if ($null -eq $Node) { return New-Start '' 'given' }
-    if ($Depth -gt 14) { return New-Start '' 'made' }
+    if (++$script:steps -gt $most) { return New-Start '' 'object' }
+    $all = @(Read-Starts $Node $Depth $Chain)
+    if (-not $all.Count -or $all.Count -gt 256) { return New-Start '' 'object' }
+    return $all
+}
+function Read-Starts($Node, [int]$Depth, $Chain) {
+    if ($null -eq $Node -or $Depth -gt 24) { return New-Start '' 'object' }
     $next = $Depth + 1
     switch ($Node.GetType().Name) {
         'StringConstantExpressionAst' { return New-Start $Node.Value 'none' }
-        'ConstantExpressionAst' { return New-Start ([string]$Node.Value) 'none' }
+        'ConstantExpressionAst' { return New-Start $bit 'none' }
         'CommandExpressionAst' { return Get-Starts $Node.Expression $next $Chain }
         'PipelineAst' { return Get-PipedStarts $Node.PipelineElements $next $Chain }
         'ParenExpressionAst' { return Get-Starts $Node.Pipeline $next $Chain }
+        'ReturnStatementAst' { if ($Node.Pipeline) { return Get-Starts $Node.Pipeline $next $Chain } else { return New-Start '' 'none' } }
         'SubExpressionAst' { return Get-BlockStarts $Node.SubExpression $next $Chain }
-        'ArrayExpressionAst' { if ($Chain.Count -and $seen.Rewrites) { return New-Start '' 'made' }; return Get-BlockStarts $Node.SubExpression $next $Chain }
-        'ArrayLiteralAst' { if ($Chain.Count -and $seen.Rewrites) { return New-Start '' 'made' }; return $Node.Elements | ForEach-Object { Get-Starts $_ $next $Chain } }
-        'TernaryExpressionAst' { return @(Get-Starts $Node.IfTrue $next $Chain) + @(Get-Starts $Node.IfFalse $next $Chain) }
-        'IfStatementAst' {
-            $bodies = @($Node.Clauses | ForEach-Object { $_.Item2 }) + @($Node.ElseClause | Where-Object { $_ })
-            return $bodies | ForEach-Object { Get-BlockStarts $_ $next $Chain }
-        }
+        'ArrayExpressionAst' { return Get-BlockStarts $Node.SubExpression $next $Chain }
+        'ArrayLiteralAst' { return $Node.Elements | ForEach-Object { Get-Starts $_ $next $Chain } }
+        'TernaryExpressionAst' { Get-Starts $Node.IfTrue $next $Chain; Get-Starts $Node.IfFalse $next $Chain; return }
+        'IfStatementAst' { foreach ($body in @($Node.Clauses | ForEach-Object { $_.Item2 }) + @($Node.ElseClause | Where-Object { $_ })) { Get-BlockStarts $body $next $Chain }; if (-not $Node.ElseClause) { New-Start '' 'none' }; return }
+        'VariableExpressionAst' { return Get-VariableStarts $Node $next $Chain }
         'ConvertExpressionAst' {
-            if ($Node.Type.TypeName.FullName -match '^(System\.)?(string|IO\.(File|Directory)Info)(\[\])?$' -and -not $seen.Sources.ContainsKey('OFS')) { return Get-Starts $Node.Child $next $Chain }
-            if ($Node.Type.TypeName.FullName -match '^(System\.)?(int|int32|int64|long|double|decimal|bool|datetime|timespan|version|guid)$') { return New-Start '' 'given' }
-            return New-Start '' $(if ($Node.Type.TypeName.FullName -match '(?i)custom|psobject|hash|ordered') { 'object' } else { 'made' })
+            $type = $Node.Type.TypeName.FullName
+            if ($type -match '^(System\.)?(string|IO\.(File|Directory)Info)(\[\])?$') { return Get-Starts $Node.Child $next $Chain }
+            if ($type -match '^(System\.)?(int|int32|int64|long|double|decimal|bool|datetime|timespan|version|guid)$') { return New-Start $bit 'none' }
+            return New-Start '' 'object'
         }
-        'HashtableAst' { return New-Start '' 'object' }
         'BinaryExpressionAst' {
-            $what = $Node.Operator.ToString()
-            if ($what -eq 'Plus') { return Join-Starts (Get-Starts $Node.Left $next $Chain) (Get-Starts $Node.Right $next $Chain) }
-            if ($what -eq 'QuestionQuestion') { return @(Get-Starts $Node.Left $next $Chain) + @(Get-Starts $Node.Right $next $Chain) }
-            if ($what -eq 'Format' -and $Node.Left -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $Node.Left.Value -notmatch '\{\{|\}\}|\{\d+[^}]') {
-                $values = @(if ($Node.Right -is [System.Management.Automation.Language.ArrayLiteralAst]) { $Node.Right.Elements } else { $Node.Right })
+            if ($Node.Operator -eq [System.Management.Automation.Language.TokenKind]::Plus) {
+                $right = @(Get-Starts $Node.Right $next $Chain)
+                Join-Starts @(Get-Starts $Node.Left $next $Chain) $right
+                if (-not (Test-One $Node.Left 0)) { $right }
+                return
+            }
+            if ($Node.Operator -eq [System.Management.Automation.Language.TokenKind]::QuestionQuestion) { Get-Starts $Node.Left $next $Chain; Get-Starts $Node.Right $next $Chain; return }
+            if ($Node.Operator -eq [System.Management.Automation.Language.TokenKind]::Format -and $Node.Left -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $Node.Left.Value -notmatch '\{\{|\}\}') {
+                $right = $Node.Right; while ($right -is [System.Management.Automation.Language.ParenExpressionAst] -and $right.Pipeline.PipelineElements.Count -eq 1 -and $right.Pipeline.PipelineElements[0].Expression -is [System.Management.Automation.Language.ArrayLiteralAst]) { $right = $right.Pipeline.PipelineElements[0].Expression }
+                $values = @(if ($right -is [System.Management.Automation.Language.ArrayLiteralAst]) { $right.Elements } else { $right })
                 $all = @(New-Start '' 'none')
-                foreach ($piece in [regex]::Split($Node.Left.Value, '(\{\d+\})')) {
-                    $all = @(Join-Starts $all $(if ($piece -match '^\{(\d+)\}$') { if ([int]$Matches[1] -lt $values.Count) { Get-Starts $values[[int]$Matches[1]] $next $Chain } else { New-Start '' 'made' } } else { New-Start $piece 'none' }))
+                foreach ($piece in [regex]::Split($Node.Left.Value, '(\{\d+[^}]*\})')) {
+                    $value = if ($piece -match '^\{(\d+)(?::([yMdHhmsft\-_. ]+|[DNFPXdnfpx]\d*))?\}$') {
+                        $which = [int]$Matches[1]; $shaped = [bool]$Matches[2]
+                        if ($which -ge $values.Count) { New-Start '' 'made' } elseif ($shaped) { New-Start $bit 'none' } else { Get-Starts $values[$which] $next $Chain }
+                    } elseif ($piece -match '^\{') { New-Start '' 'made' } else { New-Start $piece 'none' }
+                    $all = @(Join-Starts $all @($value))
                 }
                 return $all
             }
-            if ($what -match '^(I|C)?(eq|ne|gt|lt|ge|le|like|notlike|match|notmatch|contains|notcontains|in|notin)$|^(And|Or|Xor|Is|IsNot|Minus|Multiply|Divide|Rem)$') { return New-Start '' 'given' }
-            return New-Start '' 'made'
+            if ($Node.Operator -eq [System.Management.Automation.Language.TokenKind]::Format) {
+                foreach ($s in @(Get-Starts $Node.Left $next $Chain)) {
+                    $gap = $s.text.IndexOf('{')
+                    if ($gap -ge 0) { New-Start $s.text.Substring(0, $gap) 'made' }
+                    elseif ($s.rest -eq 'given') { $gap = $s.tail.IndexOf('{'); if ($gap -ge 0) { Join-Starts (New-Start $s.text 'given' $s.tail.Substring(0, $gap) $s.sure) (New-Start '' 'made') } else { $s } }
+                    else { $s }
+                }
+                return
+            }
+            if ($Node.Operator.ToString() -in 'Ireplace', 'Creplace') {
+                $swap = @(if ($Node.Right -is [System.Management.Automation.Language.ArrayLiteralAst]) { $Node.Right.Elements } else { $Node.Right })
+                foreach ($s in @(Get-Starts $Node.Left $next $Chain)) {
+                    if ($s.rest -ne 'none' -or $s.text.Contains($bit) -or ($swap | Where-Object { $_ -isnot [System.Management.Automation.Language.StringConstantExpressionAst] }) -or $swap.Count -gt 2) { New-Start '' 'made'; continue }
+                    try { New-Start ([regex]::Replace($s.text, $swap[0].Value, [string]$(if ($swap.Count -eq 2) { $swap[1].Value }), $(if ($Node.Operator.ToString() -eq 'Ireplace') { 'IgnoreCase' } else { 'None' }), [timespan]::FromSeconds(1))) 'none' } catch { New-Start '' 'made' }
+                }
+                return
+            }
+            return New-Start '' $(if ($Node.Operator.ToString() -match 'join|replace') { 'made' } else { 'object' })
         }
         'ExpandableStringExpressionAst' {
-            # A list in some text is joined up with this.
-            if ($seen.Sources.ContainsKey('OFS')) { return New-Start '' 'made' }
+            if ($Node.StringConstantType -eq 'BareWord' -and $Node.Extent.Text -match '["''\u2018-\u201f]') { return New-Start '' 'made' }
             $raw = $Node.Extent.Text; $from = $Node.Extent.StartOffset
+            if ($raw -cmatch '`[0abefnrtuv]') { return New-Start '' 'made' }
             $quote = switch ($Node.StringConstantType) { 'DoubleQuoted' { 1 } 'BareWord' { 0 } default { return New-Start '' 'made' } }
             $all = @(New-Start '' 'none'); $at = $quote
             foreach ($inner in $Node.NestedExpressions) {
                 $to = $inner.Extent.StartOffset - $from
-                $all = @(Join-Starts $all (New-Start ($raw.Substring($at, $to - $at) -replace '`(.)', '$1') 'none'))
-                $all = @(Join-Starts $all (Get-Starts $inner $next $Chain))
+                $all = @(Join-Starts $all @(New-Start ($raw.Substring($at, $to - $at) -replace '`(.)', '$1') 'none'))
+                $all = @(Join-Starts $all @(Get-Starts $inner $next $Chain))
                 $at = $inner.Extent.EndOffset - $from
             }
-            return Join-Starts $all (New-Start ($raw.Substring($at, $raw.Length - $quote - $at) -replace '`(.)', '$1') 'none')
+            return Join-Starts $all @(New-Start ($raw.Substring($at, $raw.Length - $quote - $at) -replace '`(.)', '$1') 'none')
         }
-        'VariableExpressionAst' {
-            if ($Node.Splatted) { return New-Start '' 'made' }
-            $name = $Node.VariablePath.UserPath -replace '^(?i)(global|local|script|private|using):', ''
-            if ($Node.VariablePath.IsDriveQualified) { return New-Start '' $(if ($Node.VariablePath.DriveName -eq 'env') { 'given' } else { 'made' }) }
-            if ($name -in '_', 'PSItem') {
-                # Whatever came down the pipeline to the block this is in.
-                for ($up = $Node.Parent; $up; $up = $up.Parent) {
-                    if ($up -isnot [System.Management.Automation.Language.ScriptBlockExpressionAst]) { continue }
-                    if ($up.Parent -is [System.Management.Automation.Language.InvokeMemberExpressionAst]) { return Get-Starts $up.Parent.Expression $next $Chain }
-                    for ($command = $up.Parent; $command -and $command -isnot [System.Management.Automation.Language.CommandAst]; $command = $command.Parent) { }
-                    if (-not $command -or $command.Parent -isnot [System.Management.Automation.Language.PipelineAst]) { return New-Start '' 'made' }
-                    $before = @(foreach ($e in $command.Parent.PipelineElements) { if ($e -eq $command) { break }; $e })
-                    if (-not $before.Count) { return New-Start '' 'made' }
-                    return Get-PipedStarts $before $next $Chain
-                }
-                return New-Start '' 'made'
+        'IndexExpressionAst' {
+            if ($Node.Target -is [System.Management.Automation.Language.VariableExpressionAst] -and $Node.Index -is [System.Management.Automation.Language.StringConstantExpressionAst]) {
+                $table = Find-Table $Node.Target.VariablePath.UserPath
+                if ($table) { return Find-Field $table $Node.Index.Value $next $Chain }
+            } elseif ($Node.Target -is [System.Management.Automation.Language.VariableExpressionAst]) {
+                $table = Find-Table $Node.Target.VariablePath.UserPath
+                if ($table) { New-Start '' 'none'; foreach ($pair in $table.KeyValuePairs) { Get-Starts $pair.Item2 $next $Chain }; return }
             }
-            if (-not $seen.Sources.ContainsKey($name)) { return New-Start '' $(if ($setsByName -and $name -notmatch $fromOutside) { 'made' } else { 'given' }) }
-            if ($setsByName -or $name -in $Chain) { return New-Start '' 'made' }
-            return $seen.Sources[$name] | ForEach-Object {
-                if ($null -eq $_) { New-Start '' 'given' }
-                elseif ($_ -is [System.Management.Automation.Language.AssignmentStatementAst]) {
-                    # "+=" leaves the start alone if there's a whole one there already, and what's added goes below it.
-                    $added = if ($_.Operator -eq 'PlusEquals') { @(Get-Starts $_.Right $next (@($Chain) + $name)) }
-                    $already = @($seen.Sources[$name] | Where-Object { $_ -isnot [System.Management.Automation.Language.AssignmentStatementAst] } | ForEach-Object { Get-Starts $_ $next (@($Chain) + $name) })
-                    $whole = $already.Count -and -not ($already | Where-Object { $_.text -notmatch '^([A-Za-z]:|\\\\[A-Za-z][\w-]*\\|\.).*[^\\/:]$' })
-                    if ($whole -and $added.Count -and -not ($added | Where-Object { $_.text -notmatch '^[\\/]' })) { New-Start 'C:\' 'given' } else { New-Start '' 'made' }
-                } else { Get-Starts $_ $next (@($Chain) + $name) }
-            }
+            # One of some files is still a file. One letter of some text could be anything.
+            $base = @(Get-Starts $Node.Target $next $Chain)
+            return New-Start '' $(if ($base.Count -and -not ($base | Where-Object { $_.rest -ne 'given' -or $_.text -or $_.tail }) -and $Node.Target -is [System.Management.Automation.Language.VariableExpressionAst] -and -not $Node.Target.VariablePath.IsDriveQualified -and $Node.Target.VariablePath.UserPath -notmatch $givenVariables) { 'given' } else { 'object' })
         }
         'MemberExpressionAst' {
-            if ($Node.Static) { return New-Start '' 'given' }
-            $base = @(Get-Starts $Node.Expression $next $Chain)
-            # A field of something this script wrote out: find what it was set to.
-            if ($Node.Expression -is [System.Management.Automation.Language.VariableExpressionAst] -and $Node.Member -is [System.Management.Automation.Language.StringConstantExpressionAst] -and ($base | Where-Object { $_.rest -eq 'object' }) -and $seen.Sources.ContainsKey($Node.Expression.VariablePath.UserPath)) {
-                $found = foreach ($source in $seen.Sources[$Node.Expression.VariablePath.UserPath]) {
-                    $table = $source; while ($table -and $table -isnot [System.Management.Automation.Language.HashtableAst]) { $table = switch ($table.GetType().Name) { 'CommandExpressionAst' { $table.Expression } 'ConvertExpressionAst' { $table.Child } 'PipelineAst' { if ($table.PipelineElements.Count -eq 1) { $table.PipelineElements[0] } } } }
-                    $pair = if ($table) { $table.KeyValuePairs | Where-Object { $_.Item1 -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $_.Item1.Value -eq $Node.Member.Value } | Select-Object -First 1 }
-                    if ($pair) { Get-Starts $pair.Item2 $next $Chain } else { New-Start '' 'made' }
-                }
-                if (-not $seen.Rewrites) { return $found }
+            $field = if ($Node.Member -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $Node.Member.Value }
+            if (-not $field) { return New-Start '' 'object' }
+            if ($Node.Static) {
+                $what = "$($Node.Expression.Extent.Text)::$field"
+                if ($what -match '^\[(System\.)?Environment\]::(MachineName|UserName|UserDomainName)$|^\[(System\.)?datetime\]::(Now|UtcNow|Today)$') { return New-Start $bit 'none' }
+                if ($what -match '^\[(System\.)?Environment\]::SystemDirectory$') { return New-Start '' 'given' }
+                if ($what -match '^\[(System\.)?IO\.Path\]::(Alt)?DirectorySeparatorChar$') { return New-Start '\' 'none' }
+                return New-Start '' 'object'
             }
-            return New-Start '' $(if ($base | Where-Object { $_.rest -in 'made', 'object' }) { 'made' } else { 'given' })
+            if ($Node.Expression -is [System.Management.Automation.Language.VariableExpressionAst]) {
+                $table = Find-Table $Node.Expression.VariablePath.UserPath
+                if ($table) { return Find-Field $table $field $next $Chain }
+            }
+            return Get-Field @(Get-Starts $Node.Expression $next $Chain) $field
         }
         'InvokeMemberExpressionAst' {
             $method = if ($Node.Member -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $Node.Member.Value }
             $given = @($Node.Arguments | Where-Object { $null -ne $_ })
             if ($Node.Static) {
-                if ($Node.Expression.Extent.Text -match '^\[(System\.)?IO\.Path\]$') { return $given | ForEach-Object { Get-Starts $_ $next $Chain } }
-                return New-Start '' $(if ($Node.Expression.Extent.Text -match '^\[(System\.)?(Environment|Math|Guid|DateTime|IO\.(File|Directory))\]$') { 'given' } else { 'made' })
+                $type = $Node.Expression.Extent.Text
+                if ($type -match '^\[(System\.)?IO\.Path\]$') {
+                    if ($method -eq 'Combine') { foreach ($g in $given) { Get-Starts $g $next $Chain }; return }
+                    if ($method -eq 'GetFullPath' -and $given.Count -eq 1) { return Get-Starts $given[0] $next $Chain }
+                    if ($method -eq 'GetDirectoryName' -and $given.Count -eq 1) { return Get-Above @(Get-Starts $given[0] $next $Chain) }
+                    if ($method -eq 'GetRandomFileName') { return New-Start $bit 'none' }
+                    if ($method -match '^Get(FileName|FileNameWithoutExtension|Extension)$' -and $given.Count -eq 1) { return Get-Last @(Get-Starts $given[0] $next $Chain) $false }
+                    if ($method -eq 'GetTempPath') { return New-Start '' 'given' }
+                } elseif ($type -match '^\[(System\.)?Environment\]$' -and $method -eq 'GetFolderPath') { return New-Start '' 'given' }
+                elseif ($type -match '^\[(System\.)?guid\]$') { return New-Start $bit 'none' }
+                return New-Start '' 'object'
             }
-            if ($method -match '^(Trim|TrimEnd|ToLower|ToUpper|ToLowerInvariant|ToUpperInvariant|ToString|AddDays|AddMonths|AddHours|AddMinutes|AddYears|ToLocalTime|ToUniversalTime|GetEnumerator)$' -and ($method -notmatch '^(Trim|TrimEnd|ToString)$' -or -not $given.Count -or ($given.Count -eq 1 -and $given[0] -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $(if ($method -eq 'ToString') { $given[0].Value -cmatch $dateOnly } else { $given[0].Value -match '^[\\/ .]+$' })))) { return Get-Starts $Node.Expression $next $Chain }
-            return New-Start '' 'made'
+            $plain = if (-not $given.Count) { $method -match '^(Trim|TrimEnd|ToLower|ToUpper|ToLowerInvariant|ToUpperInvariant|ToString|ToLocalTime|ToUniversalTime)$' }
+            elseif ($given.Count -eq 1 -and $method -match '^Add(Days|Months|Hours|Minutes|Years)$') { $true }
+            elseif ($given.Count -eq 1 -and $given[0] -is [System.Management.Automation.Language.StringConstantExpressionAst]) { if ($method -eq 'ToString') { $given[0].Value -cmatch $dateOnly } else { $method -eq 'TrimEnd' -and $given[0].Value -match '^[\\/ ]+$' } }
+            if ($plain) {
+                $trims = $method -match '^Trim'; $edge = [char[]]$(if ($given.Count -and $trims) { $given[0].Value } else { '' })
+                foreach ($s in @(Get-Starts $Node.Expression $next $Chain)) {
+                    if (-not $trims -or -not $s.text) { $s } elseif ($s.rest -eq 'none') { New-Start $(if ($edge.Count) { $s.text.TrimEnd($edge) } elseif ($method -eq 'Trim') { $s.text.Trim() } else { $s.text.TrimEnd() }) 'none' } else { New-Start '' 'made' }
+                }
+                return
+            }
+            if ($method -eq 'Replace' -and $given.Count -eq 2 -and -not ($given | Where-Object { $_ -isnot [System.Management.Automation.Language.StringConstantExpressionAst] }) -and $given[0].Value) {
+                foreach ($s in @(Get-Starts $Node.Expression $next $Chain)) { if ($s.rest -eq 'none') { New-Start $s.text.Replace($given[0].Value, $given[1].Value) 'none' } else { New-Start '' 'made' } }
+                return
+            }
+            return New-Start '' $(if ($method -match '^(Trim|TrimStart|TrimEnd|Replace|Substring|Insert|Remove|PadLeft|PadRight|ToString|Split)$') { 'made' } else { 'object' })
         }
-        'UsingExpressionAst' { return Get-Starts $Node.SubExpression $next $Chain }
-        'IndexExpressionAst' { return New-Start '' $(if (@(Get-Starts $Node.Target $next $Chain) | Where-Object { $_.rest -ne 'given' -or $_.text }) { 'made' } else { 'given' }) }
-        'UnaryExpressionAst' { return New-Start '' 'given' }
-        'TypeExpressionAst' { return New-Start '' 'given' }
     }
-    return New-Start '' 'made'
+    return New-Start '' 'object'
 }
-# Nothing if it's plain where a path starts, or what's wrong with it.
+# Nothing if it's plain where a path starts, or what's wrong with it. No starts at all means there's nothing to open.
+$whole = '^([A-Za-z]:\\|(env|hklm|hkcu|cert|temp):|~\\|\.{1,2}\\|\\[^\\?:]+\\|\\\\[A-Za-z][\w-]*\\)'
 function Test-Start($Starts) {
+    if (-not @($Starts).Count) { return "Works out a path as it runs, so nobody can see where it leads" }
     foreach ($s in $Starts) {
+        if ($s.rest -eq 'given' -and -not $s.text) { continue }
+        # A name or a number could turn out to be empty, which can turn one slash into two.
+        if ($s.text.Contains($bit) -and $s.text -notmatch '^\s*[\\/]{2}' -and $s.text.Replace($bit, '').TrimStart() -match '^(.*::)?[\\/]{2}') { return 'Reaches another computer' }
         $where = $s.text.TrimStart().Replace('/', '\')
-        if ($s.rest -ne 'none' -and $where -notmatch '[\\:]') {
-            if ($s.rest -eq 'given') { continue }
-            return "Works out a path as it runs, so nobody can see where it leads"
+        $cut = $where.IndexOf('::')
+        if ($cut -ge 0) {
+            if ($where.Substring(0, $cut) -notmatch '^(Microsoft\.PowerShell\.(Core|Security)\\)?(FileSystem|Registry|Certificate)$') { return 'Reaches something other than files' }
+            $where = $where.Substring($cut + 2)
         }
-        if ($where -match '^(?<provider>[^:]*)::(?<rest>.*)$') {
-            $where = $Matches.rest
-            if ($Matches.provider -notmatch '^(Microsoft\.PowerShell\.(Core|Security)\\)?(FileSystem|Registry|Certificate)$') { return 'Reaches something other than files' }
-        }
-        if ($where.StartsWith('\\')) {
+        if ($where.StartsWith('\\') -or $where.StartsWith('\?')) {
             # A full address, a number or a port could be outside your network. A plain name, such as \\files, can't be.
-            if ($where -match '^\\\\[A-Za-z][\w-]*(\\|$)' -and ($Matches[1] -or $s.rest -eq 'none')) { continue }
+            if ($where -match '^\\\\[A-Za-z][\w-]*\\' -or ($s.rest -eq 'given' -and $where -eq '\\' -and $s.tail -match '^([\\/]|$)') -or ($s.rest -eq 'none' -and $where -match '^\\\\[A-Za-z][\w-]*$')) { continue }
             return 'Reaches another computer'
         }
-        if ($where -match '^(?<drive>[^\\:]+):' -and $Matches.drive -notmatch '^([A-Za-z]|env|hklm|hkcu|cert|temp)$') { return 'Reaches something other than files' }
+        $colon = $where.IndexOf(':')
+        if ($colon -gt 0 -and $where.IndexOf('\') -notin 0..$colon -and $where.Substring(0, $colon) -notmatch '^([A-Za-z]|env|hklm|hkcu|cert|temp)$') { return 'Reaches something other than files' }
+        if ($s.rest -ne 'none' -and $where -notmatch $whole) { return "Works out a path as it runs, so nobody can see where it leads" }
     }
 }
 # Options that take text, a number or a choice, and never a path.
-$notPaths = '^(Filter|Include|Exclude|Pattern|Encoding|Delimiter|Property|Name|TotalCount|Head|First|Tail|Last|ReadCount|Depth|Header|Algorithm|Context|XPath|Namespace|Culture|UICulture|Attributes|Stream|PathType|OlderThan|NewerThan|ChildPath|AdditionalChildPath|(Error|Warning|Information|Progress)Action|(Out|Error|Warning|Information|Pipeline)Variable|OutBuffer|Count|Offset)$'
-$pathTakers = @{}
-function Get-PathTaker($Name) {
-    if (-not $pathTakers.ContainsKey($Name)) {
-        $info = Get-Command $Name -CommandType Cmdlet -ErrorAction Ignore
-        $mine = @($info.Parameters.Values | Where-Object Name -match '^(Literal|File|PS)?Path$')
-        $pathTakers[$Name] = if ($mine.Count -and $Name -notin 'Join-Path', 'Split-Path') {
-            $set = @($info.ParameterSets | Sort-Object IsDefault -Descending)[0]
-            @{ info = $info; order = @($set.Parameters | Where-Object Position -ge 0 | Sort-Object Position | ForEach-Object Name)
-                byValue = [bool]($mine.Attributes | Where-Object ValueFromPipeline) }
-        }
-    }
-    return $pathTakers[$Name]
-}
-function Test-Paths($Command, $Taker) {
-    $parts = @($Command.CommandElements | Select-Object -Skip 1); $plain = 0
-    for ($i = 0; $i -lt $parts.Count; $i++) {
-        $value = $parts[$i]; $option = ''
-        if ($value -is [System.Management.Automation.Language.CommandParameterAst]) {
-            $short = $value.ParameterName
-            $fits = @($Taker.info.Parameters.Values | Where-Object { $_.Name -eq $short -or $_.Aliases -contains $short })
-            if (-not $fits.Count) { $fits = @($Taker.info.Parameters.Values | Where-Object { $_.Name.StartsWith($short, [StringComparison]::OrdinalIgnoreCase) }) }
-            if ($fits.Count -and -not ($fits | Where-Object { -not $_.SwitchParameter })) { continue }
-            if ($fits.Count -eq 1) { $option = $fits[0].Name }
-            if ($null -ne $value.Argument) { $value = $value.Argument } else { $i++; if ($i -ge $parts.Count) { break }; $value = $parts[$i] }
-        } else { $option = $Taker.order[$plain]; $plain++ }
-        if ($option -match $notPaths) { continue }
-        $why = Test-Start (Get-Starts $value 0 @())
+$notPaths = '^(Filter|Include|Exclude|Pattern|Encoding|Delimiter|Property|Name|TotalCount|Tail|ReadCount|Depth|Header|Algorithm|Context|Culture|Attributes|Stream|PathType|OlderThan|NewerThan|(Error|Warning|Information|Progress)Action|(Out|Error|Warning|Information|Pipeline)Variable|OutBuffer|Count|Offset|Credential)$'
+function Test-Paths($Command, $Info, $Options) {
+    foreach ($o in $Options) {
+        if ($null -eq $o.value -or $Info.switches.Contains($o.name) -or $o.name -match $notPaths) { continue }
+        $why = Test-Start @(Get-Starts $o.value 0 @())
         if ($why) { return $why }
     }
-    return Test-Piped $Command $Taker.byValue
+    return Test-Piped $Command $Info.byValue
 }
 # What comes down the pipeline can be a path too, or an object with one in it.
 function Test-Piped($Command, [bool]$ByValue) {
     if ($Command.Parent -isnot [System.Management.Automation.Language.PipelineAst] -or $Command.Parent.PipelineElements[0] -eq $Command) { return }
     $before = @(foreach ($e in $Command.Parent.PipelineElements) { if ($e -eq $Command) { break }; $e })
     $starts = @(Get-PipedStarts $before 0 @())
-    if ($starts | Where-Object rest -eq 'object') { return "Works out a path as it runs, so nobody can see where it leads" }
+    if ($starts | Where-Object rest -eq 'object') { return "Uses something from the pipeline that could hold a path or a computer's name" }
     if ($ByValue) { return Test-Start $starts }
 }
-# Get-Command and the like hand back other files' code, which a script could then run. Asking whether something is there
-# is fine.
+# Get-Command and Get-Module hand back other files' code, which a script could then run. Asking whether something is
+# there, or for its name and version, is fine.
 function Test-OnlyAsked($Command) {
     $line = $Command.Parent
-    if ($line -isnot [System.Management.Automation.Language.PipelineAst]) { return $false }
-    if ($line.PipelineElements.Count -eq 2 -and $line.PipelineElements[0] -eq $Command) { return $line.PipelineElements[1] -is [System.Management.Automation.Language.CommandAst] -and (Get-CommandNamed $line.PipelineElements[1]) -eq 'Out-Null' }
-    if ($line.PipelineElements.Count -ne 1) { return $false }
+    if ($line -isnot [System.Management.Automation.Language.PipelineAst] -or $line.PipelineElements[0] -ne $Command) { return $false }
+    if ($line.PipelineElements.Count -gt 1) {
+        foreach ($then in $line.PipelineElements | Select-Object -Skip 1) {
+            if ($then -isnot [System.Management.Automation.Language.CommandAst]) { return $false }
+            $which = Get-CommandNamed $then
+            if ($which -eq 'Out-Null') { return $true }
+            $options = if ($which -match '^(Select|Sort|Where)-Object$|^Format-(Table|List|Wide)$') { Get-Options $then }
+            if (-not $options) { return $false }
+            foreach ($o in $options) {
+                if ($null -eq $o.value -or $o.name -in 'First', 'Last') { continue }
+                if ($o.name -notin 'Property', 'ExpandProperty', 'Value') { return $false }
+                foreach ($n in $(if ($o.value -is [System.Management.Automation.Language.ArrayLiteralAst]) { $o.value.Elements } else { $o.value })) {
+                    if ($o.name -eq 'Value') { if ($n -isnot [System.Management.Automation.Language.ConstantExpressionAst]) { return $false } }
+                    elseif ($n -isnot [System.Management.Automation.Language.StringConstantExpressionAst] -or $n.Value -notin 'Name', 'Version', 'Source', 'CommandType', 'ModuleType', 'ModuleBase', 'Path', 'Description') { return $false }
+                }
+            }
+            # From here on there's only text.
+            if ($which -match '^Format-' -or ($which -eq 'Select-Object' -and ($options | Where-Object { $_.name -in 'Property', 'ExpandProperty' }))) { return $true }
+        }
+        return $false
+    }
     if ($line.Parent -is [System.Management.Automation.Language.IfStatementAst]) { return $true }
+    if ($line.Parent -is [System.Management.Automation.Language.AssignmentStatementAst]) {
+        # Kept, and then only asked about.
+        $to = $line.Parent.Left
+        if ($to -isnot [System.Management.Automation.Language.VariableExpressionAst] -or $line.Parent.Operator -ne [System.Management.Automation.Language.TokenKind]::Equals) { return $false }
+        foreach ($use in $seen.Uses[($to.VariablePath.UserPath -replace '^(?i)(global|local|script|private):', '')]) {
+            if ($use -eq $to) { continue }
+            $by = $use.Parent
+            if ($by -is [System.Management.Automation.Language.MemberExpressionAst] -and $by -isnot [System.Management.Automation.Language.InvokeMemberExpressionAst] -and $by.Expression -eq $use -and $by.Member.Extent.Text -in 'Name', 'Version', 'Source', 'Path') { continue }
+            if ($by -is [System.Management.Automation.Language.CommandExpressionAst] -and $by.Parent.Parent -is [System.Management.Automation.Language.IfStatementAst] -and $by.Parent.PipelineElements.Count -eq 1) { continue }
+            if (Test-Truth $by $use) { continue }
+            return $false
+        }
+        return $true
+    }
     if ($line.Parent -isnot [System.Management.Automation.Language.ParenExpressionAst]) { return $false }
-    $use = $line.Parent.Parent
-    if ($use -is [System.Management.Automation.Language.UnaryExpressionAst]) { return $use.TokenKind -in 'Not', 'Exclaim' }
-    if ($use -is [System.Management.Automation.Language.ConvertExpressionAst]) { return $use.Type.TypeName.FullName -match '^(System\.)?bool(ean)?$' }
-    if ($use -is [System.Management.Automation.Language.BinaryExpressionAst]) { return $use.Operator.ToString() -match '^(And|Or|Xor)$' -or $use.Left.Extent.Text -eq '$null' -or $use.Right.Extent.Text -eq '$null' }
+    return Test-Truth $line.Parent.Parent $line.Parent
+}
+# Whether something is only used to answer yes or no.
+function Test-Truth($By, $Of) {
+    if ($By -is [System.Management.Automation.Language.UnaryExpressionAst]) { return $By.TokenKind -in 'Not', 'Exclaim' }
+    if ($By -is [System.Management.Automation.Language.ConvertExpressionAst]) { return $By.Type.TypeName.FullName -match '^(System\.)?bool(ean)?$' }
+    if ($By -is [System.Management.Automation.Language.BinaryExpressionAst]) { return ($By.Operator.ToString() -match '^(And|Or|Xor)$') -or ($By.Left.Extent.Text -eq '$null' -and $By.Right -eq $Of) }
     return $false
 }
 function Test-OwnData($Node) {
     if ($Node -isnot [System.Management.Automation.Language.VariableExpressionAst]) { return $false }
-    $name = $Node.VariablePath.UserPath
-    if ($name -eq 'this') { return $true }
-    if (-not $seen.Values.ContainsKey($name) -or $setsByName) { return $false }
+    $name = $Node.VariablePath.UserPath -replace '^(?i)(global|local|script|private):', ''
+    if ($name -match $ownVariables -or -not $seen.Values.ContainsKey($name) -or $setsByName) { return $false }
     foreach ($value in $seen.Values[$name]) {
         if ($value -is [System.Management.Automation.Language.CommandExpressionAst]) { $value = $value.Expression }
         elseif ($value -is [System.Management.Automation.Language.PipelineAst]) {
             $last = $value.PipelineElements[-1]
             if ($last -is [System.Management.Automation.Language.CommandAst]) {
-                if ($last.GetCommandName() -in 'Select-Object', 'select', 'ConvertFrom-Json', 'ConvertFrom-Csv', 'Import-Csv' -and $last.Extent.Text -notmatch '(?i)\s-(e|la|f|sk|u|i)') { continue }
+                $made = Get-CommandNamed $last
+                if ($seen.Functions.Contains([string]$made)) { return $false }
+                if ($made -in 'ConvertFrom-Json', 'ConvertFrom-Csv', 'Import-Csv') { continue }
+                # Naming the fields makes a new object. Without any, it hands on the one it was given.
+                if ($made -eq 'Select-Object') {
+                    $options = Get-Options $last
+                    if ($null -ne $options -and ($options | Where-Object { $_.name -eq 'Property' -and (Test-Names $_.value $true) }) -and -not ($options | Where-Object { $_.name -eq 'ExpandProperty' })) { continue }
+                }
                 if ($last.GetCommandName() -eq 'New-Object' -and $last.Extent.Text -match '(?i)^New-Object\s+(-TypeName\s+)?(System\.Management\.Automation\.)?PS(Custom)?Object\b') { continue }
                 return $false
             }
@@ -504,6 +897,92 @@ function Test-OwnData($Node) {
     }
     return $true
 }
+# Whether the fields a command is asked for are written out, so nobody can hide which ones they are.
+function Test-Names($Node, [bool]$Wild, [int]$Depth = 0) {
+    if ($null -eq $Node -or $Depth -gt 8) { return $false }
+    $more = $Depth + 1
+    switch ($Node.GetType().Name) {
+        'StringConstantExpressionAst' { return $Wild -or $Node.Value -notmatch '[*?\[\]]' }
+        'ConstantExpressionAst' { return $true }
+        'ScriptBlockExpressionAst' { return $true }
+        'CommandExpressionAst' { return Test-Names $Node.Expression $Wild $more }
+        'ParenExpressionAst' { return Test-Names $Node.Pipeline $Wild $more }
+        'PipelineAst' { return $Node.PipelineElements.Count -eq 1 -and (Test-Names $Node.PipelineElements[0] $Wild $more) }
+        'ArrayLiteralAst' { foreach ($e in $Node.Elements) { if (-not (Test-Names $e $Wild $more)) { return $false } }; return $true }
+        'ArrayExpressionAst' { foreach ($s in $Node.SubExpression.Statements) { if (-not (Test-Names $s $Wild $more)) { return $false } }; return $true }
+        'HashtableAst' {
+            foreach ($pair in $Node.KeyValuePairs) {
+                if ($pair.Item1 -isnot [System.Management.Automation.Language.StringConstantExpressionAst]) { return $false }
+                if ($pair.Item1.Value -match '^(?i)(e|ex|exp|expr|expre|expres|express|expressi|expressio|expression)$' -and -not (Test-Names $pair.Item2 $Wild $more)) { return $false }
+            }
+            return $true
+        }
+        'VariableExpressionAst' {
+            $name = $Node.VariablePath.UserPath -replace '^(?i)(global|local|script|private):', ''
+            $from = $seen.Sources[$name]
+            if (-not $from -or $setsByName -or $name -match $ownVariables -or -not (Test-Untouched $name)) { return $false }
+            foreach ($source in $from) { if ($source -is [System.Management.Automation.Language.AssignmentStatementAst] -or $source -is [System.Management.Automation.Language.ParameterAst] -or -not (Test-Names $source $Wild $more)) { return $false } }
+            return $true
+        }
+    }
+    return $false
+}
+# What's wrong with how a command is used, if anything: the rule, and what to say.
+function Test-Use($Command, [string]$Name) {
+    $options = Get-Options $Command
+    if ($null -eq $options) { return @('unclear-option', "Gives $Name an option that's shortened or worked out as it runs, so this can't tell what it does") }
+    $info = Get-Info $Name
+    if ($info.takesPath) {
+        $why = Test-Paths $Command $info $options
+        if ($why) { return @('network-command', $why) }
+    }
+    switch -Regex ($Name) {
+        '^(Join|Split)-Path$' {
+            if ($options | Where-Object { $_.name -eq 'Resolve' }) {
+                $why = Test-Start @(Get-PipedStarts @($Command) 0 @())
+                if ($why) { return @('network-command', $why) }
+            }
+            return
+        }
+        '^Get-Process$' {
+            $why = Test-Piped $Command $false
+            if ($why) { return @('remote-command', 'May ask another computer for its processes') }
+            return
+        }
+        '^Get-(Command|Module|Alias|Help)$' {
+            if ($Command.Parent -isnot [System.Management.Automation.Language.PipelineAst] -or $Command.Parent.PipelineElements[0] -ne $Command) { return @('dynamic-code', "Looks up other code with $Name, using something from the pipeline") }
+            $fine = if ($Name -eq 'Get-Help') { 'Name', 'Full', 'Detailed', 'Examples', 'Parameter', 'Category', 'ErrorAction' } else { 'Name', 'ErrorAction', 'CommandType', 'ListAvailable', 'All', 'Scope' }
+            foreach ($o in $options) {
+                if ($o.name -notin $fine) { return @('dynamic-code', "Looks up other code with $Name $($o.name)") }
+                if ($o.name -ne 'Name') { continue }
+                foreach ($s in @(Get-Starts $o.value 0 @())) {
+                    if ($Name -eq 'Get-Help' -and $s.rest -eq 'given' -and -not $s.text -and -not $s.tail) { continue }
+                    if ($s.rest -ne 'none' -or $s.text -notmatch '^[\w.*-]+$') { return @('dynamic-code', "Looks up other code with $Name, by a name that isn't plain to see") }
+                }
+            }
+            if ($Name -ne 'Get-Help' -and -not (Test-OnlyAsked $Command)) { return @('dynamic-code', "Looks up other code with $Name, which it could then run") }
+            return
+        }
+        '^(Select|Group|Measure|Compare)-Object$' {
+            foreach ($o in $options) {
+                if ($o.name -eq 'Property' -and -not (Test-Names $o.value ($Name -eq 'Select-Object'))) { return @('dynamic-code', "Picks out fields with $Name that aren't plain to see") }
+                if ($o.name -eq 'ExpandProperty' -and ($o.value -isnot [System.Management.Automation.Language.StringConstantExpressionAst] -or $o.value.Value -match '[*?\[]')) { return @('dynamic-code', 'Opens up a property in a way that could be other code') }
+            }
+            return
+        }
+        '^Measure-Command$' {
+            foreach ($o in $options) { if ($o.name -eq 'Expression' -and $o.value -isnot [System.Management.Automation.Language.ScriptBlockExpressionAst]) { return @('dynamic-code', 'Runs a script block from somewhere else') } }
+            return
+        }
+        '^(Set|New|Get)-Variable$' {
+            # A variable can only be set by name if the name is there to read, and isn't one PowerShell itself obeys.
+            $target = @($options | Where-Object { $_.name -eq 'Name' })
+            $which = [string]$(if ($target.Count -eq 1 -and $target[0].value -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $target[0].value.Value -replace '^(?i)(global|local|script|private):', '' })
+            if ($which -notmatch '^\w+$' -or $which -match '^(?i)(PSDefaultParameterValues|ExecutionContext|PSCmdlet)$' -or ($Name -ne 'Get-Variable' -and $which -match $ownVariables)) { return @('dynamic-code', "Uses $Name in a way that can't be checked") }
+            return
+        }
+    }
+}
 # Text has a Replace method, and so does a file. The file's one overwrites another file.
 $readsFiles = $ast.Extent.Text -match '(?i)\b(Get-Item|gi|Get-ChildItem|gci|dir|ls|Get-ItemProperty|gp|Get-Command|gcm|Get-Variable|gv|(File|Directory)Info|(Get|Enumerate)File\w*)\b'
 $textMethods = '^(ToString|Trim.*|ToLower.*|ToUpper.*|Substring|Replace|Pad(Left|Right)|Insert|Remove|Normalize|Join|Format|Concat)$'
@@ -514,6 +993,8 @@ function Test-Text($Node) {
     return $false
 }
 
+# A function with the name of one of PowerShell's own commands would be used instead of it.
+foreach ($f in $seen.Functions) { if ($allowed.Contains($f) -or $aliases.ContainsKey($f)) { Add-Finding 'not-plain' 'medium' "This script replaces PowerShell's own $f with a function" 1 } }
 foreach ($c in $seen.Commands) {
     $raw = $c.GetCommandName()
     $isDot = $c.InvocationOperator -eq [System.Management.Automation.Language.TokenKind]::Dot
@@ -534,8 +1015,9 @@ foreach ($c in $seen.Commands) {
     $isLocal = (-not $hasPath) -and (-not $isDot) -and (-not $exists[$name]) -and (-not $aliases.ContainsKey($raw)) -and $defined.ContainsKey($raw) -and ($defined[$raw] -lt $c.Extent.StartOffset)
     if (-not $isLocal -and -not $exists[$name]) { $unknown.Add($name) }
     # Nothing below can say anything about these, however they're used.
-    if (-not $hasPath -and -not $isDot -and $exists[$name] -and $name -match $tame -and $name -notmatch $notTame -and $name -notin 'ForEach-Object', 'ConvertTo-SecureString', 'Set-Variable', 'New-Variable', 'Get-Variable', 'Get-Help', 'Get-Process', 'Where-Object', 'Get-Command', 'Get-Module', 'Get-Alias', 'Select-Object' -and -not (Get-PathTaker $name)) { [void]$harmless.Add($raw); continue }
-    if ($hasPath -or $isDot -or (-not $isLocal -and ($name -notmatch $tame -or $name -match $notTame))) {
+    $plain = -not $hasPath -and -not $isDot -and -not $isLocal -and $exists[$name] -and $allowed.Contains($name)
+    if ($plain -and $name -notmatch $careful) { [void]$harmless.Add($raw); continue }
+    if (-not $isLocal -and -not $plain) {
         if ($name -eq 'New-Object' -and -not $hasPath -and -not $isDot) {
             $elems = @($c.CommandElements | Select-Object -Skip 1)
             $type = $null; $badParam = $false; $hasProperty = $false
@@ -557,24 +1039,14 @@ foreach ($c in $seen.Commands) {
                 }
             }
             if ($hasProperty -and ($type -isnot [System.Management.Automation.Language.StringConstantExpressionAst] -or $type.Value -notmatch '^(?i)(System\.)?(Management\.Automation\.)?(PSObject|PSCustomObject)$')) { $badParam = $true }
-            if (-not $badParam -and $type -is [System.Management.Automation.Language.StringConstantExpressionAst] -and (Test-SafeType $type.Value)) { continue }
+            if (-not $badParam -and $type -is [System.Management.Automation.Language.StringConstantExpressionAst] -and (Test-SafeType $type.Value) -and $type.Value -notmatch $fileTypes) { continue }
             $shown = if ($type) { $type.Extent.Text } else { $text }
             Add-Finding 'dotnet-object' 'medium' "Creates a .NET object: $shown" $line
-        } else { Add-Finding 'can-change-things' 'medium' "Runs $name, which isn't on the list of commands known to be harmless" $line }
+        } elseif ($hasPath -or $isDot -or $exists[$name] -or $name -notmatch $sounds -or $name -match $reaches) { Add-Finding 'can-change-things' 'medium' "Runs $name, which isn't on the list of commands known to be harmless" $line }
     }
-    if (-not $hasPath -and -not $isDot -and -not $isLocal) {
-        $taker = Get-PathTaker $name
-        $why = if ($taker) { Test-Paths $c $taker } elseif ($name -eq 'Get-Process') { Test-Piped $c $false } elseif ($name -in 'Get-Command', 'Get-Module') { Test-Start (Get-Starts ($c.CommandElements | Select-Object -Skip 1 | Where-Object { $_ -isnot [System.Management.Automation.Language.CommandParameterAst] } | Select-Object -First 1) 0 @()) }
-        if ($why) { Add-Finding 'network-command' 'medium' "$why`: $(($text -split "`n")[0])" $line }
-        if ($name -in 'Get-Command', 'Get-Module', 'Get-Alias' -and -not (Test-OnlyAsked $c)) { Add-Finding 'dynamic-code' 'medium' "Looks up other code with $name, which it could then run" $line }
-    }
-    if ($name -eq 'Select-Object') {
-        $parts = @($c.CommandElements)
-        for ($i = 1; $i -lt $parts.Count; $i++) {
-            if ($parts[$i] -isnot [System.Management.Automation.Language.CommandParameterAst] -or $parts[$i].ParameterName -notmatch '^(?i)exp') { continue }
-            $given = $parts[$i].Argument ?? $parts[$i + 1]
-            if ($given -isnot [System.Management.Automation.Language.StringConstantExpressionAst] -or $given.Value -match '[*?\[]|^(?i)(ScriptBlock|ResolvedCommand)$') { Add-Finding 'dynamic-code' 'medium' 'Opens up a property in a way that could be other code' $line }
-        }
+    if ($plain) {
+        $wrong = Test-Use $c $name
+        if ($wrong) { Add-Finding $wrong[0] 'medium' "$($wrong[1]): $(($text -split "`n")[0])" $line }
     }
     if ($name -eq 'ForEach-Object') {
         $elems = @($c.CommandElements | Select-Object -Skip 1)
@@ -605,20 +1077,6 @@ foreach ($c in $seen.Commands) {
         }
     }
     switch -Regex ($name) {
-        '^(Set|New|Get)-Variable$' {
-            # A variable can only be set by name if the name is there to read, and isn't one PowerShell itself obeys.
-            $target = $null; $elems = @($c.CommandElements | Select-Object -Skip 1)
-            for ($i = 0; $i -lt $elems.Count -and $null -eq $target; $i++) {
-                if ($elems[$i] -isnot [System.Management.Automation.Language.CommandParameterAst]) { if ($i -eq 0) { $target = $elems[$i] } }
-                elseif ($elems[$i].ParameterName -match '^(?i)n(a(m(e)?)?)?$') { $target = $elems[$i].Argument ?? $elems[$i + 1] }
-            }
-            if ($target -isnot [System.Management.Automation.Language.StringConstantExpressionAst] -or $target.Value -match '(?i)(PSDefaultParameterValues|ExecutionContext|PSCmdlet)$|[*?\[]') {
-                Add-Finding 'dynamic-code' 'medium' "Uses $name in a way that can't be checked" $line
-            }
-        }
-        '^Get-Process$' {
-            if ($c.CommandElements | Where-Object { ($_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -match '^(?i)c') -or ($_ -is [System.Management.Automation.Language.VariableExpressionAst] -and $_.Splatted) }) { Add-Finding 'remote-command' 'medium' 'May ask another computer for its processes' $line }
-        }
         '^Where-Object$' {
             # A script block that's written here has been read. One from anywhere else hasn't.
             $elems = @($c.CommandElements | Select-Object -Skip 1)
@@ -626,9 +1084,6 @@ foreach ($c in $seen.Commands) {
                 $given = if ($elems[$i] -is [System.Management.Automation.Language.CommandParameterAst]) { if ($elems[$i].ParameterName -match '^(?i)f') { $elems[$i].Argument ?? $elems[$i + 1] } } elseif ($i -eq 0) { $elems[$i] }
                 if ($given -and $given -isnot [System.Management.Automation.Language.ScriptBlockExpressionAst] -and $given -isnot [System.Management.Automation.Language.StringConstantExpressionAst]) { Add-Finding 'dynamic-code' 'medium' 'Runs a script block from somewhere else' $line }
             }
-        }
-        '^Get-Help$' {
-            if ($c.CommandElements | Where-Object { ($_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -match '^(?i)(o|sh)') -or ($_ -is [System.Management.Automation.Language.VariableExpressionAst] -and $_.Splatted) }) { Add-Finding 'can-change-things' 'medium' 'Opens help in another window or on the internet' $line }
         }
         '^Invoke-Expression$' { $execute = $line; Add-Finding 'dynamic-code' 'medium' 'Runs text as code with Invoke-Expression' $line }
         '^(Invoke-WebRequest|Invoke-RestMethod|Start-BitsTransfer)$' { $download = $line; Add-Finding 'network-command' 'medium' "Uses the network with $name" $line }
@@ -662,10 +1117,10 @@ foreach ($c in $seen.Commands) {
     }
 }
 # "-OutVariable" and the like set a variable. PowerShell obeys some of them itself, so the name has to be there to read.
-foreach ($n in $seen.Named) {
+foreach ($n in $seen.SetsVariable) {
     $name = $n.Argument
     if ($null -eq $name) { $parts = @($n.Parent.CommandElements); $at = [array]::IndexOf($parts, $n); $name = if ($at -ge 0 -and $at + 1 -lt $parts.Count) { $parts[$at + 1] } }
-    if ($name -isnot [System.Management.Automation.Language.StringConstantExpressionAst] -or $name.Value -notmatch '^\+?((global|script|local|private):)?\w+$' -or $name.Value -match '(?i)(PSDefaultParameterValues|ExecutionContext|PSCmdlet)$') { Add-Finding 'dynamic-code' 'medium' "Sets a variable in a way that can't be checked: $($n.Extent.Text)" $n.Extent.StartLineNumber }
+    if ($name -isnot [System.Management.Automation.Language.StringConstantExpressionAst] -or $name.Value -notmatch '^\+?((global|script|local|private):)?\w+$' -or ($name.Value -replace '^\+?((?i)(global|script|local|private):)?', '') -match $ownVariables) { Add-Finding 'dynamic-code' 'medium' "Sets a variable in a way that can't be checked: $($n.Extent.Text)" $n.Extent.StartLineNumber }
 }
 foreach ($m in $seen.Calls) {
     $line = $m.Extent.StartLineNumber
@@ -675,6 +1130,8 @@ foreach ($m in $seen.Calls) {
         $type = if ($m.Expression -is [System.Management.Automation.Language.TypeExpressionAst]) { $m.Expression.TypeName.FullName } else { '' }
         if ($type -match '^(System\.)?IO\.Path$' -and $m.Member.Value -eq 'GetTempFileName') {
             Add-Finding 'writes-file' 'medium' 'Creates a temporary file with [IO.Path]::GetTempFileName' $line
+        } elseif ($type -match $fileTypes) {
+            Add-Finding 'dotnet-object' 'medium' "Creates a .NET object: $type" $line
         } elseif (-not (Test-SafeType $type) -and "${type}::$($m.Member.Value)" -notmatch $safeStatics) {
             Add-Finding 'dotnet-call' 'medium' "Calls .NET directly: $($m.Expression.Extent.Text)::$($m.Member.Value)" $line
         } elseif ($type -match '^(System\.)?IO\.(File|Directory)$') {
@@ -697,6 +1154,15 @@ foreach ($m in $seen.Calls) {
         if (-not $ok) { Add-Finding 'dotnet-call' 'medium' "Calls the method $method, which isn't on the list of ones known to be harmless" $line }
     }
 }
+# "@options" can hold any option at all, so what's in it has to be there to read.
+foreach ($uses in $seen.Uses.Values) {
+    foreach ($use in $uses) {
+        if (-not $use.Splatted) { continue }
+        $table = if ($use.VariablePath.UserPath -ne 'PSBoundParameters') { Find-Table $use.VariablePath.UserPath }
+        if ($null -eq $table -or ($table.KeyValuePairs | Where-Object { $_.Item1 -isnot [System.Management.Automation.Language.StringConstantExpressionAst] -or $_.Item1.Value -match '^(?i)([a-z]v|pi\w*|(out|error|warning|information)v\w*)$' })) { Add-Finding 'unclear-option' 'medium' "Uses options that aren't plain to see: $($use.Extent.Text)" $use.Extent.StartLineNumber }
+    }
+}
+foreach ($o in $seen.Odd) { Add-Finding 'not-plain' 'medium' "This script $($o.what), which this check can't follow" $o.node.Extent.StartLineNumber }
 foreach ($m in $seen.DynamicMembers) {
     Add-Finding 'dynamic-method' 'medium' 'Uses a property whose name is worked out at run time' $m.Extent.StartLineNumber
 }
@@ -717,6 +1183,16 @@ foreach ($c in $seen.Constraints) {
     $type = $c.TypeName.FullName
     if (-not (Test-SafeType $type)) {
         Add-Finding 'dotnet-object' 'medium' "Creates a .NET object: $type" $c.Extent.StartLineNumber
+    } elseif ($type -match $fileTypes) {
+        $from = if ($type -notmatch '^(System\.)?IO\.(File|Directory)Info(\[\])?$') { @(New-Start '' 'object') }
+        elseif ($c.Parent -is [System.Management.Automation.Language.ParameterAst]) { @(Get-VariableStarts $c.Parent.Name 0 @()) }
+        else {
+            $child = $c.Parent.Child; while ($child -is [System.Management.Automation.Language.AttributedExpressionAst]) { $child = $child.Child }
+            $up = $c.Parent; while ($up -is [System.Management.Automation.Language.AttributedExpressionAst]) { $up = $up.Parent }
+            if ($up -is [System.Management.Automation.Language.AssignmentStatementAst] -and $up.Left.Extent.StartOffset -le $c.Extent.StartOffset -and $up.Left.Extent.EndOffset -ge $c.Extent.EndOffset -and $child -is [System.Management.Automation.Language.VariableExpressionAst]) { @(Get-VariableStarts $child 0 @()) } else { @(Get-Starts $child 0 @()) }
+        }
+        $why = Test-Start $from
+        if ($why) { Add-Finding 'network-command' 'medium' "$why`: $($c.Parent.Extent.Text)" $c.Extent.StartLineNumber }
     }
 }
 foreach ($t in $seen.Types) {
@@ -730,9 +1206,9 @@ foreach ($t in $seen.Types) {
 }
 # "-as 'adsi'" makes the same object as [adsi], but the type is only text.
 foreach ($b in $seen.TypeTests) {
-    if ($b.Right -is [System.Management.Automation.Language.TypeExpressionAst]) { continue }
+    if ($b.Right -is [System.Management.Automation.Language.TypeExpressionAst] -and ($b.Operator -ne [System.Management.Automation.Language.TokenKind]::As -or $b.Right.TypeName.FullName -notmatch $fileTypes)) { continue }
     $type = if ($b.Right -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $b.Right.Value } else { $b.Right.Extent.Text }
-    if (-not ($b.Right -is [System.Management.Automation.Language.StringConstantExpressionAst] -and (Test-SafeType $type))) {
+    if (-not ($b.Right -is [System.Management.Automation.Language.StringConstantExpressionAst] -and (Test-SafeType $type)) -or ($b.Operator -eq [System.Management.Automation.Language.TokenKind]::As -and $type -match $fileTypes)) {
         Add-Finding 'dotnet-object' 'medium' "Uses .NET type: $type" $b.Extent.StartLineNumber
     }
 }
@@ -792,6 +1268,18 @@ if ([IO.Path]::GetExtension($Path) -eq '.psd1') {
         }
     }
 }
+# Windows PowerShell reads a file with no marker at the front in the computer's own character set. A dash or a curly quote
+# can turn into a quote mark there, and what follows is no longer text but a command.
+$bytes = [IO.File]::ReadAllBytes($Path)
+$marked = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) -or ($bytes.Length -ge 2 -and (($bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) -or ($bytes[0] -eq 0xFE -and $bytes[1] -eq 0xFF)))
+if (-not $marked -and [Text.Encoding]::Latin1.GetString($bytes) -match '[\x80-\xff]') {
+    $other = $null; $ignored = $null
+    # A very long file would take too much memory to read twice.
+    if ($bytes.Length -lt 5MB) { [void][System.Management.Automation.Language.Parser]::ParseInput([Text.Encoding]::GetEncoding(1252).GetString($bytes), [ref]$other, [ref]$ignored) }
+    $same = $other.Count -eq $tokens.Count
+    for ($i = 0; $same -and $i -lt $tokens.Count; $i++) { $same = $other[$i].Kind -eq $tokens[$i].Kind }
+    if (-not $same) { Add-Finding 'read-differently' 'medium' 'Windows PowerShell 5.1 reads this file differently from PowerShell 7, because of a dash, a curly quote or an accent in it. Save it as "UTF-8 with BOM"' 1 }
+}
 $body = $ast.Extent.Text
 # Strip harmless PowerShell backtick identity escapes (backtick before non-escape characters) so
 # patterns still match obfuscated tokens like "Amsi`Utils" or "Virtual`Alloc" without altering line numbers.
@@ -802,6 +1290,8 @@ $patterns = @(
     @('credential-theft', 'high', '(?i)(sekurlsa|mimikatz|lsass|comsvcs\.dll.*MiniDump)', 'Refers to password-stealing tools'),
     @('reflective-load', 'high', '(?i)(\[((System\.)?Reflection\.)?Assembly\]\s*::\s*Load\s*\(|CurrentDomain\s*\.\s*Load\s*\()', 'Loads a program straight from memory'),
     @('dynamic-code', 'medium', '(?i)\b(get_)?(InvokeProvider|InvokeCommand|SessionState|SessionStateProxy|ExecutionContext|PSDefaultParameterValues)\b|\bExpandP\w*\s+["'']?ScriptBlock\b', "Mentions PowerShell's own controls, which can change files or run other code"),
+    @('control-codes', 'medium', '(?i)\[char\]\s*["''(]*(27|0x0*1b|0x0*9[0-9a-f]|14[4-9]|15[0-9])\b', 'Sends control codes to the window, which can do more than change colours'),
+    @('dynamic-code', 'medium', '(?i)\.(EXTERNALHELP|FORWARDHELP|REMOTEHELPRUNSPACE)', 'Gets its help from another file or command'),
     @('dynamic-code', 'medium', '`(e|u\{)', 'Uses a backtick code that Windows PowerShell reads as something else'),
     @('drive-variable', 'medium', '(?i)\s-(ov|ev|wv|iv|pv|(Out|Error|Warning|Information|Pipeline)V\w*)[:\s]+["''(]*\+?(?!(global|script|local|private):\w+\b(?!:))[^\s;|)]*[:\\$(]', 'Saves output to something other than an ordinary variable'),
     @('log-tamper', 'high', '(?i)(wevtutil(\.exe)?\s+[''"]?(cl|clear-log)[''"]?\b|Clear-EventLog|Remove-EventLog)', 'Clears or removes event logs')

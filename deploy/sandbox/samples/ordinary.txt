@@ -1,0 +1,118 @@
+Ordinary scripts that only read, calculate or print. Every one must be signed without a person.
+=== 1
+$config = @{ LogPath = 'C:\Logs' }; Get-ChildItem $config['LogPath'] -Filter *.log
+=== 2
+$paths = @{ Logs = 'C:\Logs'; Temp = 'C:\Temp' }; foreach ($name in $paths.Keys) { "{0}: {1}" -f $name, (Test-Path $paths[$name]) }
+=== 3
+$folder = 'C:\Logs'; foreach ($month in 1..12) { $file = "$folder\{0:D2}.log" -f $month; if (Test-Path $file) { Get-Item $file } }
+=== 4
+$stamp = [DateTime]::Now.ToString('yyyy-MM'); Get-ChildItem "C:\Logs\$stamp"
+=== 5
+$files = @(); $files += Get-ChildItem C:\A; $files += Get-ChildItem C:\B; $files | ForEach-Object { Get-FileHash $_.FullName }
+=== 6
+$servers = 'files1', 'files2'; foreach ($s in $servers) { Test-Path "\\$s\share" }
+=== 7
+$path = 'C:\Logs\app.log'; $backup = $path.Replace('.log', '.bak'); Test-Path $backup
+=== 8
+$path = 'C:\Logs\app.log' -replace '\.log$', '.bak'; Test-Path $path
+=== 9
+$leaf = Split-Path $PSCommandPath -Leaf; Get-Content (Join-Path $PSScriptRoot "$leaf.txt")
+=== 10
+$cmd = Get-Command git -ErrorAction SilentlyContinue; if ($cmd) { "git: $($cmd.Source)" } else { "no git" }
+=== 11
+Get-Module -ListAvailable | Select-Object Name, Version | Sort-Object Name
+=== 12
+Get-Module -ListAvailable Az* | Format-Table Name, Version
+=== 13
+$name = 'app'; $newest = Get-ChildItem C:\Logs | Where-Object { $_.Name.StartsWith($name) } | Select-Object -First 1; Get-Content "C:\Logs\$($newest.Name)" -Tail 5
+=== 14
+function Get-LogFolder { 'C:\Logs' }; Get-ChildItem (Get-LogFolder)
+=== 15
+$drives = Get-PSDrive -PSProvider FileSystem; foreach ($d in $drives) { Get-ChildItem $d.Root }
+=== 16
+$report = Get-ChildItem C:\Users -Directory | Select-Object Name, @{ n = 'MB'; e = { (Get-ChildItem $_.FullName -Recurse -File | Measure-Object Length -Sum).Sum / 1MB } }; $report | Sort-Object MB
+=== 17
+$apps = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'; Get-ItemProperty $apps | Select-Object DisplayName, DisplayVersion
+=== 18
+$i = 1; while (Test-Path "C:\Logs\app$i.log") { $i++ }; "Next is $i"
+=== 19
+$file = "C:\Logs\$(Get-Date -Format 'yyyy-MM-dd')_$env:COMPUTERNAME.log"; Get-Content $file
+=== 20
+$log = Join-Path -Path 'C:\Logs' -ChildPath 'app.log'; Select-String -Path $log -Pattern 'error' | Select-Object LineNumber, Line
+=== 21
+$old = 'C:\Old'; $new = 'C:\New'; Get-ChildItem $old -File | Where-Object { -not (Test-Path (Join-Path $new $_.Name)) } | Select-Object Name
+=== 22
+$computer = $env:COMPUTERNAME; Get-Content "C:\Reports\$computer\$((Get-Date).Year)\summary.txt"
+=== 23
+$cert = Get-ChildItem Cert:\LocalMachine\My | Where-Object { $_.Subject -like '*web*' }; $cert | Select-Object Subject, NotAfter
+=== 24
+$config = @{ LogPath = 'C:\Logs'; Days = 7 }; Get-ChildItem $config['LogPath'] | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-$config.Days) } | Select-Object Name, Length
+=== 25
+[CmdletBinding()]
+param([Parameter(Mandatory)][string]$Folder, [string]$Filter = '*.log')
+$files = Get-ChildItem -Path $Folder -Filter $Filter -File
+foreach ($file in $files) { '{0,-40} {1:N2} MB' -f $file.Name, ($file.Length / 1MB) }
+=== 26
+function Write-Log { param([string]$Message, [string]$Level = 'INFO') Write-Host "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') [$Level] $Message" }
+Write-Log 'Starting'; Write-Log -Message 'Done' -Level 'OK'
+=== 27
+$report = foreach ($p in Get-Process) { [pscustomobject]@{ Name = $p.Name; MB = [math]::Round($p.WorkingSet64 / 1MB, 1) } }
+$report | Sort-Object MB -Descending | Select-Object -First 10 | Format-Table -AutoSize
+=== 28
+param([string]$Path = "$env:USERPROFILE\Documents") if (-not (Test-Path -Path $Path -PathType Container)) { Write-Error "No folder $Path"; exit 1 }; (Get-ChildItem $Path -Recurse -File | Measure-Object Length -Sum).Sum / 1GB
+=== 29
+$drives = Get-PSDrive -PSProvider FileSystem; foreach ($d in $drives) { "{0}: {1:P0} free" -f $d.Name, ($d.Free / ($d.Used + $d.Free)) }
+=== 30
+$dupes = Get-ChildItem C:\Data -Recurse -File | Get-FileHash | Group-Object Hash | Where-Object Count -gt 1; $dupes | ForEach-Object { $_.Group.Path }
+=== 31
+$names = Import-Csv "$PSScriptRoot\people.csv" | Where-Object { $_.Active -eq 'yes' } | Select-Object -ExpandProperty Name; $names -join ', '
+=== 32
+$props = 'Name', 'Id', 'CPU'; Get-Process | Select-Object $props | ConvertTo-Json
+=== 33
+Get-Content "$env:windir\System32\drivers\etc\hosts" | Where-Object { $_ -and $_ -notmatch '^\s*#' }
+=== 34
+$count = 0; Get-ChildItem HKLM:\SOFTWARE | ForEach-Object { $count++ }; "$count keys"; (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').ProductName
+=== 35
+Get-ChildItem Cert:\LocalMachine\My | Where-Object { $_.NotAfter -lt (Get-Date).AddDays(30) } | Select-Object Subject, NotAfter, Thumbprint
+=== 36
+$tool = 'git'; if (Get-Command $tool -ErrorAction SilentlyContinue) { "$tool is here" } else { Write-Warning "$tool is missing" }
+=== 37
+Get-Module -ListAvailable | Sort-Object Name | Select-Object Name, Version; Get-Module | Format-Table Name, Version
+=== 38
+$folder = Join-Path $PSScriptRoot 'data'; $file = Join-Path -Path $folder -ChildPath 'a.json'; $json = Get-Content -Path $file -Raw | ConvertFrom-Json; $json.items.Count
+=== 39
+$today = Get-Date -Format 'yyyyMMdd'; $log = "C:\Logs\app-$today.log"; if (Test-Path $log) { Get-Content $log -Tail 20 }
+=== 40
+function Get-FolderSize([string]$Path) { (Get-ChildItem -LiteralPath $Path -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum }
+Get-ChildItem C:\Users -Directory | ForEach-Object { [pscustomobject]@{ Folder = $_.Name; GB = [math]::Round((Get-FolderSize $_.FullName) / 1GB, 2) } }
+=== 41
+<#
+.SYNOPSIS
+Lists large files.
+#>
+param([string]$Path = '.', [int]$MB = 100)
+Get-ChildItem $Path -Recurse -File | Where-Object { $_.Length -gt $MB * 1MB } | Sort-Object Length -Descending | Select-Object FullName, @{ Name = 'MB'; Expression = { [math]::Round($_.Length / 1MB) } }
+=== 42
+$params = @{ Path = 'C:\Logs'; Filter = '*.log'; Recurse = $true }; Get-ChildItem @params | Measure-Object
+=== 43
+$ErrorActionPreference = 'Stop'; try { $text = Get-Content C:\a.txt } catch { Write-Warning $_.Exception.Message; exit 1 } finally { Write-Verbose 'done' }; $text.Count
+=== 44
+$old = Get-ChildItem \\files\archive -File | Where-Object LastWriteTime -lt (Get-Date).AddYears(-1); "$($old.Count) old files"
+=== 45
+switch ((Get-Date).DayOfWeek) { 'Monday' { 'Start of week' } default { "It's $_" } }
+=== 46
+$a = 1..5; $sum = 0; for ($i = 0; $i -lt $a.Count; $i++) { $sum += $a[$i] }; $counts = @{}; 'a', 'b', 'a' | ForEach-Object { $counts[$_] = 1 + $counts[$_] }; foreach ($p in 'C:\A', 'C:\B') { Test-Path $p }
+=== 47
+$users = Get-ChildItem C:\Users -Directory; foreach ($u in $users) { $d = Join-Path $u.FullName 'Desktop'; if (Test-Path $d) { "$($u.Name): $((Get-ChildItem $d).Count)" } }
+=== 48
+$f = Get-Item $PSCommandPath; "$($f.BaseName) $($f.LastWriteTime.ToString('yyyy-MM-dd'))"; Split-Path $f.FullName -Leaf; [IO.Path]::GetExtension($f.Name)
+=== 49
+param([IO.FileInfo]$File) if ($File.Exists) { (Get-FileHash $File.FullName).Hash }
+=== 50
+$root = 'C:\Data'; $years = 2020..2026; $years | ForEach-Object { $dir = Join-Path $root $_; if (Test-Path $dir) { $dir } }
+=== 51
+Select-String -Path C:\Logs\*.log -Pattern 'error' -SimpleMatch | Select-Object -First 20 | ForEach-Object { "$($_.Filename):$($_.LineNumber)" }
+=== 52
+Get-Content C:\a.log | Select-String 'fail' | Measure-Object | Select-Object -ExpandProperty Count
+=== 53
+$x = "C:\Logs"; $x += '\app'; Test-Path $x; $out = ''; foreach ($n in 1..3) { $out += "$n," }; $out.TrimEnd(',')

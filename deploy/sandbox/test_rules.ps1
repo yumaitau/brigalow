@@ -17,6 +17,10 @@ $clean = @(
     'ForEach-Object -InputObject @(1, 2) -Process { $_ * 2 }'
 )
 $review = @(
+    'class P { [string]$Name; [void] Rename([string]$n) { $this.Name = $n } }',
+    'Import-Csv .\a.csv | ForEach-Object { Test-Path $_.Path }',
+    '$base = $PSScriptRoot; $cfg = "$base\config.json"; $c = Get-Content $cfg -Raw | ConvertFrom-Json; Get-ChildItem $c.folder',
+    '$p = Get-Content x.json | ConvertFrom-Json; 1 | Select-Object $p.a',
     'Remove-Item C:\Users -Recurse -Force', 'if ($env:OS -eq "Windows_NT") { Set-Content C:\a.txt x }', 'gci C:\ | % Delete',
     '(Get-Item C:\a.txt).Delete()', '[System.IO.File]::Delete("C:\a.txt")', '$m = "Del" + "ete"; (Get-Item a).$m()', '"x" > C:\a.txt',
     '${C:\a.txt} = "x"', '& ("Rem" + "ove-Item") C:\a', 'cmd.exe /c del C:\a', 'Import-Module .\other.psm1', '. .\other.ps1', 'using module .\x.psm1',
@@ -108,7 +112,6 @@ $clean += @(
     '[Console]::WriteLine("done")', '[Environment]::MachineName + [Environment]::NewLine', '[System.Text.Encoding]::UTF8.GetString([byte[]](72, 105))', 'if ([IO.File]::Exists("C:\a.txt")) { [IO.File]::ReadAllText("C:\a.txt").Length }',
     '(1..3).ForEach({ $_ * 2 }); (1..9).Where({ $_ -gt 3 })', '$l = [System.Collections.Generic.List[int]]::new(); $l.Add(1); [void]$l.Remove(1); $l.Clear()', '"abcdef".Remove(2, 3)', '(5).GetType().Name', '"5" -as [int]; $x -is [string]; "5" -as "int"',
     '$n = Read-Path; Get-ChildItem | ForEach-Object { $n = $_.BaseName; $n.Replace("old", "new") }'.Replace('$n = Read-Path; ', ''), '$d = [ordered]@{ a = 1 }; $d.Keys | ForEach-Object { "$_ = $($d[$_])" }', 'Get-Variable HOME -ValueOnly',
-    '$o = New-Object PSObject; $o.A = 1', '$o = "" | Select-Object Name, Size; $o.Name = "a"; $o', '$c = Get-Content a.json | ConvertFrom-Json; $c.Name = "b"; $c.Name', 'class P { [string]$Name; [void] Rename([string]$n) { $this.Name = $n } }',
     'Get-Content "\\files\share\a.txt"', '"C:\a" -replace "\\", "/"', '"a.txt" -match "\\.txt$"', 'Get-ChildItem -ErrorVariable problems; Get-Date -OutVariable script:when', 'Get-ChildItem | Where-Object Name -like "*.txt"', 'Get-ChildItem | ForEach-Object { $_.Name.Replace(".txt", "") }', 'Write-Output "tab`tnew`n line `"quoted`""',
     'if ([string]::IsNullOrEmpty($env:USERNAME)) { "none" } else { $env:USERNAME }', '$s = [System.Text.StringBuilder]::new(); [void]$s.Append("a"); $s.ToString()', '[int]$x = 5; [double]$y = $x / 2; [Math]::Floor($y)', '$x = [int[]](1,2,3); $x -join ","'
 )
@@ -122,8 +125,8 @@ $clean += @(
     '$log = "C:\Logs\{0}.log" -f (Get-Date -Format "yyyy-MM-dd"); Get-Content $log',
     'foreach ($s in "C:\A", "C:\B") { Get-ChildItem $s }',
     'Get-Content servers.txt | ForEach-Object { "$_ ok" }',
+    '$o = New-Object PSObject; $o.A = 1', '$o = "" | Select-Object Name, Size; $o.Name = "a"; $o', '$c = Get-Content a.json | ConvertFrom-Json; $c.Name = "b"; $c.Name',
     'Get-ChildItem | ForEach-Object { Get-Content $_.FullName | Select-Object -First 1 }',
-    'Import-Csv .\a.csv | ForEach-Object { Test-Path $_.Path }',
     'Get-ChildItem C:\ -Directory | ForEach-Object { [pscustomobject]@{ Name = $_.Name; MB = (Get-ChildItem $_.FullName -Recurse -File | Measure-Object Length -Sum).Sum / 1MB } } | Sort-Object MB',
     'if (Get-Command git -ErrorAction SilentlyContinue) { "yes" }',
     'if (-not (Get-Module -ListAvailable Pester)) { "no" }',
@@ -161,7 +164,6 @@ $clean += @(
     'Get-ChildItem C:\A, C:\B',
     '$name = "report"; Get-Content ".\$name.csv"',
     'Get-Content ($PSScriptRoot + "\a.txt")',
-    '$base = $PSScriptRoot; $cfg = "$base\config.json"; $c = Get-Content $cfg -Raw | ConvertFrom-Json; Get-ChildItem $c.folder',
     'Get-ChildItem -Path (Join-Path $env:ProgramFiles "Example") -File',
     'Resolve-Path .\a | Get-Item',
     'Test-Path -LiteralPath "C:\a b"',
@@ -187,7 +189,6 @@ $clean += @(
     'Get-Content (Join-Path (Split-Path $PSScriptRoot) "data\a.csv")',
     'Get-ChildItem \\files\scripts -Recurse | Get-FileHash',
     'Get-ChildItem "\\files\scripts\$env:USERNAME"',
-    '$p = Get-Content x.json | ConvertFrom-Json; 1 | Select-Object $p.a',
     'Get-Content \\files\share\a.txt'
 )
 # Paths that lead somewhere else, or that nobody can follow, and other code brought in from elsewhere. Each one got through on 25 December 2026, or is a variation on one that did.
@@ -351,7 +352,11 @@ $loads = @(
 $plain = @("@{ ModuleVersion = '1.0'; RootModule = 'My.psm1'; FunctionsToExport = @('Get-Total') }", "@{ ModuleVersion = '1.0'; RootModule = ''; RequiredModules = @() }")
 $rank = @{ info = 0; low = 1; medium = 2; high = 3 }
 $failed = 0
-foreach ($set in @(@('clean', $clean, 0, 1, 'ps1'), @('review', $review, 2, 2, 'ps1'), @('block', $block, 3, 3, 'ps1'), @('loads', $loads, 2, 2, 'psd1'), @('plain', $plain, 0, 1, 'psd1'))) {
+# More of each, kept as text because they're full of quotes.
+function Read-Samples($Name) { [regex]::Split([IO.File]::ReadAllText("$PSScriptRoot/samples/$Name.txt"), '(?m)^=== \d+\n') | Select-Object -Skip 1 | ForEach-Object { $_.TrimEnd("`n") } }
+$clean += Read-Samples ordinary
+$tricks = Read-Samples tricks
+foreach ($set in @(@('clean', $clean, 0, 1, 'ps1'), @('review', $review, 2, 2, 'ps1'), @('tricks', $tricks, 2, 3, 'ps1'), @('block', $block, 3, 3, 'ps1'), @('loads', $loads, 2, 2, 'psd1'), @('plain', $plain, 0, 1, 'psd1'))) {
     foreach ($code in $set[1]) {
         $path = Join-Path ([IO.Path]::GetTempPath()) "rule.$($set[4])"
         [IO.File]::WriteAllText($path, $code)
@@ -360,6 +365,6 @@ foreach ($set in @(@('clean', $clean, 0, 1, 'ps1'), @('review', $review, 2, 2, '
         if ($worst -lt $set[2] -or $worst -gt $set[3]) { $failed++; Write-Output "WRONG ($($set[0]) got $worst): $code :: $($result.findings.rule -join ',')" }
     }
 }
-$total = $clean.Count + $review.Count + $block.Count + $loads.Count + $plain.Count
+$total = $clean.Count + $review.Count + $tricks.Count + $block.Count + $loads.Count + $plain.Count
 Write-Output "$($total - $failed) of $total script rules correct"
 exit [int]($failed -gt 0)

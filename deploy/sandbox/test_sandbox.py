@@ -8,6 +8,7 @@ import json
 import pathlib
 import secrets
 import subprocess
+import tarfile
 import uuid
 import zipfile
 
@@ -80,8 +81,12 @@ def scan(name):
 
 docker("build", "-t", tag, str(here))
 try:
-    rules = docker("run", "--rm", "-i", "--network", "none", "--entrypoint", "sh", tag, "-c", "cat > /sandbox/test_rules.ps1 && pwsh -NoLogo -NoProfile -File /sandbox/test_rules.ps1",
-                   input=(here / "test_rules.ps1").read_bytes()).decode()
+    kit = io.BytesIO()
+    with tarfile.open(fileobj=kit, mode="w") as files:
+        for part in ("test_rules.ps1", "samples"):
+            files.add(here / part, part)
+    rules = docker("run", "--rm", "-i", "--network", "none", "--entrypoint", "sh", tag, "-c", "tar -x -C /sandbox && pwsh -NoLogo -NoProfile -File /sandbox/test_rules.ps1",
+                   input=kit.getvalue()).decode()
     print(rules.strip())
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         reports = dict(zip(SAMPLES, pool.map(scan, SAMPLES)))
