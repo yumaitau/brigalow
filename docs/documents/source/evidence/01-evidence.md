@@ -11,7 +11,7 @@
 | Does it work on Windows 11 and in PowerShell 7? | Yes, but PowerShell 7 needs its own setting, and 7.7.1 has a fault | Section 7 |
 | Do signed files survive being downloaded and saved? | Downloaded, yes. **Saving a signed script in some editors can break it** | Section 7 |
 | Does it run in Azure, in Australia, with the key in an HSM? | Yes | Section 9 |
-| Do the automated tests pass? | Yes, all 264 | Section 10 |
+| Do the automated tests pass? | Yes, all 265 | Section 10 |
 | Has an outside company tested its security? | **No** | Section 12 |
 
 ::: note
@@ -314,13 +314,14 @@ These were done from 23 to 26 December 2026, in Azure Australia East.
 | Ran four pipelines on a real GitLab server, made for the test, with no password | The one on the trusted branch had its script signed in 63 seconds. Another branch, a merge request and a tag were refused |
 | Ran the signing report on a file share with 15 files, on Windows 11 | Every result was right. 20,000 files took under 4 minutes on the computer's own disk, and 10 over the network |
 | Let Brigalow check its signed files again by itself, for the first time | Of 304 files, one now needs a reviewer: the same script we'd found by checking them ourselves. None was harmful |
+| Stopped one of two identical signed scripts | Both were blocked, and the same script was refused when we uploaded it again. The block list had the hash that `osslsigncode` works out from the signed copy |
 | Checked signed files from the site with `brig verify`, without Windows | It accepted all 15: 12 scripts, an installer, a program and a workbook. It refused every script, program and installer once we'd changed its contents or added to its end |
 
 ![Four pipelines on a real GitLab server. Two of them pass because they check that Brigalow refuses them](../proof/gitlab/pipelines.png)
 
 # What the automated tests cover
 
-All 264 passed on 26 December 2026, on GitHub, which now runs them for every change. They run against a real database, a software HSM and a test sign-in service. The list is in `docs/acceptance-tests.md` in the repository.
+All 265 passed on 26 December 2026, on GitHub, which now runs them for every change. They run against a real database, a software HSM and a test sign-in service. The list is in `docs/acceptance-tests.md` in the repository.
 
 | Area | Examples |
 |---|---|

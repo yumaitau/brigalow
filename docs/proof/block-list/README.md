@@ -22,6 +22,25 @@ App Control can refuse a file by its hash. Windows leaves the signature out when
 
 **Our first version was wrong.** It used the value the signing key signs, which covers the hash and a few other things. The list looked right, but Windows would have ignored it. Our Windows test missed that, because it read the right value from inside each signature instead of asking Brigalow. A reviewer of our own found it before release. The test now asks Brigalow.
 
+## On the test site
+
+The same morning we stopped a signed file on our test site in Azure Australia East. We'd uploaded one harmless script twice, under two names.
+
+| What we did | What happened |
+|---|---|
+| Stopped the first one without a reason | Refused |
+| Stopped it with a reason | Both copies were blocked. Neither the signed file nor the original could be downloaded |
+| Uploaded the same script again, under a third name | Blocked, with the reason |
+| Downloaded the block list | It named both copies and nothing else. The hash was the one `osslsigncode` works out from the signed copy we'd downloaded earlier |
+
+![The file that was stopped, and why](stopped.png)
+
+![Both copies are now blocked](blocked.png)
+
+![The same file isn't signed again](again.png)
+
+We didn't load this list on a Windows computer. The Windows test above uses the same code with its own files.
+
 ## Not tested
 
 - **Installers.** They're on the list, and Windows should refuse them, but our test couldn't sign one small enough to use.
