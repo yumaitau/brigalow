@@ -271,10 +271,15 @@ function Send-File {
 }
 
 function Say { param([string] $Text) [Console]::Out.WriteLine($Text) }
+$marked = @{}
 function Write-Finding {
-    # Each has to stay on one line, because Visual Studio Code turns a line into a mark in the script.
+    # Each has to stay on one line, because Visual Studio Code turns a line into a mark in the script. It also keeps only
+    # one for each place, so findings about the same line start a letter apart.
     param([string] $Path, $Line, [string] $Kind, [string] $Text)
-    Say "${Path}($([Math]::Max(1, [int] $Line))): ${Kind}: $(($Text -replace '\s+', ' ').Trim())"
+    $at = [Math]::Max(1, [int] $Line)
+    $code = if ($at -le $written.Count) { $written[$at - 1] } else { '' }
+    $marked[$at] = 1 + $marked[$at]
+    Say "${Path}($at,$($code.Length - $code.TrimStart().Length + $marked[$at])): ${Kind}: $(($Text -replace '\s+', ' ').Trim())"
 }
 function Send-OneFile {
     # Sends one file, or picks up where the last run left it. Gives back the exit code.
@@ -285,6 +290,9 @@ function Send-OneFile {
     if ((New-Object IO.FileInfo($Path)).Length -gt $biggest) { throw [StopSending] "$called is too big. The most is $($biggest / 1MB) MB." }
     $bytes = [IO.File]::ReadAllBytes($Path)
     $sha256 = Get-Sha256 $bytes
+    # Its lines, to put each mark where the code starts. An Office file's lines are in its macros, not here.
+    $isScript = [IO.Path]::GetExtension($Path) -in '.ps1', '.psm1', '.psd1'
+    $written = @(if ($isScript) { [IO.File]::ReadAllLines($Path) })
     # What was sent from here before, so that running this again collects a file a reviewer has approved. Each file has a
     # record of its own, because several can be sent at once.
     $record = [IO.Path]::Combine($target, '.sent', "$called.json")
@@ -334,16 +342,14 @@ function Send-OneFile {
         # That a person has to decide isn't something the checks found.
         $kind = if ($one.rule -in 'macro-review', 'program-review', 'script-review') { 'info' } else { @{ high = 'error'; medium = 'warning' }[$one.severity] }
         if ($said.status -eq 'signed' -and $kind) { $kind = 'info' }
-        # An Office file's lines are in its macros, not in the file on this computer.
-        $line = if ([IO.Path]::GetExtension($Path) -in '.ps1', '.psm1', '.psd1') { $one.line } else { 1 }
-        Write-Finding $Path $line $(if ($kind) { $kind } else { 'info' }) $one.detail
+        Write-Finding $Path $(if ($isScript) { $one.line }) $(if ($kind) { $kind } else { 'info' }) $one.detail
     }
     if ($said.status -eq 'signed') {
         $copy = Invoke-Brigalow GET "scripts/$id/signed" -Expect 409, 410
         if ($copy.Status -ne 200) { throw [StopSending] "It was signed, but the copy can't be downloaded. See $page" }
         [IO.File]::WriteAllBytes($place, $copy.Bytes)
         Say "Signed. Use this copy, and keep changing your own: $place"
-        if ([IO.Path]::GetExtension($Path) -in '.ps1', '.psm1', '.psd1' -and (Get-Command Get-AuthenticodeSignature -ErrorAction Ignore)) {
+        if ($isScript -and (Get-Command Get-AuthenticodeSignature -ErrorAction Ignore)) {
             Say "Windows says the signature is: $((Get-AuthenticodeSignature -LiteralPath $place).Status)"
         }
         return 0

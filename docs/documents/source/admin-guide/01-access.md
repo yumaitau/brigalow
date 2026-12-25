@@ -978,7 +978,7 @@ A token can upload the same types of file as the person who made it. For a progr
 
 `Send-ForSigning.ps1` sends a folder of any size from PowerShell, and saves the signed copies. Give the person who runs it:
 
-- the script, from `scripts/windows` in the Brigalow source. If their computer only runs signed scripts, get it signed in Brigalow first. A reviewer has to approve it, because it saves files
+- the script. **Help** in Brigalow has it, under **Get a script signed from Visual Studio Code**, and so does `scripts/windows` in the source. If their computer only runs signed scripts, get it signed in Brigalow first. A reviewer has to approve it, because it saves files
 - three IDs: `$ORG`, `$PROJECT` and `$APP`, which is Brigalow's app in Microsoft Entra
 
 They need the Submitter role and the Azure CLI, and then sign in as themselves. The *User Guide*, guide 12, shows them how. If they can't use the Azure CLI, make them a token that lasts only as long as the work, and turn it off afterwards. Anyone who has it can send files as you until then, but can't approve anything.
@@ -991,6 +991,18 @@ To run it every night, use a scheduled task with its own service account and a t
 | 1 | It had to stop. The message says why, and running it again carries on |
 | 2 | Some files are waiting for a reviewer |
 | 3 | Some files were blocked or rejected, or couldn't be finished |
+
+## Let developers sign from Visual Studio Code
+
+The same script lets people get one script signed while they're writing it. **Help** in Brigalow has the steps for them, under **Get a script signed from Visual Studio Code**. It shows only if people can sign in with the Azure CLI, which the *Azure Deployment Guide* sets up.
+
+You can save each of them some work:
+
+1. In that guide, choose **download the script**. Upload it to Brigalow, and have a reviewer approve it.
+2. Put the signed copy on everyone's computer, as `Brigalow\Send-ForSigning.ps1` in their own user folder.
+3. Turn on `AllSigned` with Group Policy, if you haven't. Without it, a program on someone's computer could swap the script for another.
+
+Do this again when a new version of Brigalow comes with a new script.
 
 ## Turn a token off
 

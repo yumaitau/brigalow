@@ -136,7 +136,7 @@ try {
     $code = Join-Path $work 'Code [1]'
     [void] [IO.Directory]::CreateDirectory($code)
     $put = { param($Name, $Text) [IO.File]::WriteAllText((Join-Path $code $Name), $Text) }
-    $marks = { param($Run, $Name) @($Run.Said | ForEach-Object { if ($_ -match '^(.+?)\((\d+)\): (error|warning|info): (.+)$' -and $Matches[1] -eq (Join-Path $code $Name)) { "$($Matches[2]) $($Matches[3]) $($Matches[4])" } }) }
+    $marks = { param($Run, $Name) @($Run.Said | ForEach-Object { if ($_ -match '^(.+?)\((\d+),(\d+)\): (error|warning|info): (.+)$' -and $Matches[1] -eq (Join-Path $code $Name)) { "$($Matches[2]) $($Matches[4]) $($Matches[5])" } }) }
     [void] (& $log)
     & $put 'Plain.ps1' "Get-Date`r`n"
     $plain = & $one 'Code [1]/Plain.ps1' '-Ticket', 'CHG0031338'
@@ -163,6 +163,11 @@ try {
     & $put 'Bad.ps1' "Get-Date`nVIRUS`n"
     $bad = & $one 'Code [1]/Bad.ps1'
     Check 'what blocks a file is an error on its line, however it was written' ($bad.Code -eq 3 -and ((& $marks $bad 'Bad.ps1') -join '|') -eq '1 info This script has Mac or Linux line endings.|2 error Downloads code and runs it' -and -not [IO.File]::Exists((Join-Path $code 'Signed/Bad.ps1')))
+    # Visual Studio Code drops all but one of the marks in the same place.
+    & $put 'Same.ps1' "Get-Date`r`n    RISKY VIRUS`r`n"
+    $same = & $one 'Code [1]/Same.ps1'
+    $places = @($same.Said | ForEach-Object { if ($_ -match '\((\d+,\d+)\): (error|warning): ') { $Matches[1] } })
+    Check 'two things on one line are in two places, where the code starts' (($places -join '|') -eq '2,5|2,6')
     & $put 'Done.ps1' "Get-Date`r`n# SIG # Begin signature block`r`n"
     $done = & $one 'Code [1]/Done.ps1'
     Check 'a file Brigalow won''t take says why' ($done.Code -eq 3 -and ((& $marks $done 'Done.ps1') -join '|') -like '1 error *already has a signature block*')

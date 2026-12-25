@@ -112,6 +112,8 @@ Anyone with the **Submitter** role.
 
 **Got more than 20?** Guide 12 shows how to send a whole folder.
 
+**Do you write in Visual Studio Code?** You can do all this without leaving it. See the end of this guide.
+
 If a file isn't accepted, the page says which one and what to fix. The others carry on.
 
 ![One script is being checked, and two files weren't accepted. This site takes only scripts](images/scripts-errors.png)
@@ -158,6 +160,32 @@ Never edit the signed copy, or save it from an editor. Even one extra space brea
 :::
 
 If you've lost your original, open the script's page and choose **Download the original**. It's saved with `.txt` on the end so it can't run by accident. Take that off the name before you use it.
+
+## From Visual Studio Code
+
+Press **Ctrl+Shift+B** while you're writing a script, and Brigalow checks it. What it finds is underlined on the line itself.
+
+![A warning on the line that restarts a service, and in the list below](../proof/vs-code/needs-review.png)
+
+**Set it up once.** In Brigalow, choose **Help**, then **Get a script signed from Visual Studio Code**. It has six steps, and a task to paste that already has your organisation's details. If you can't see that guide, ask your administrator to turn on sign-in from the Azure CLI.
+
+**Then, for each script:**
+
+1. Open it and press **Ctrl+Shift+B**. It takes about a minute.
+2. If it's signed, use the copy in the folder called **Signed**, next to your script. Keep changing your own.
+3. If something is underlined, press **Ctrl+Shift+M** to list everything.
+
+| Mark | What it means | What to do |
+|---|---|---|
+| Red | Brigalow won't sign the script while this is in it, or a reviewer said no | Fix it, then press **Ctrl+Shift+B** again |
+| Yellow | A reviewer has to read the script because of this | Wait for them, or change it if you don't need it. Once they've approved it, press **Ctrl+Shift+B** again to get the signed copy |
+| Blue | It's worth knowing | Usually nothing |
+
+A mark on the first line can be about the whole script.
+
+![Red and yellow marks on a script that downloads code and runs it](../proof/vs-code/blocked.png)
+
+If you use Git, add `Signed/` to your `.gitignore` file.
 
 ## What's recorded
 

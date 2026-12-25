@@ -30,6 +30,7 @@ Its [case study](https://docs.fujitsu/documents/apac-adauntingtaskofofficemacrom
 | Why a script was rejected, by whom and when | Not stated | Yes. Reviewers must give a reason |
 | What changed since a script was last signed | Not stated | Yes. The reviewer sees each changed line, who approved the last version, and any version that was rejected since |
 | User management | "Configurable user permissions based on roles and file types" | Yes, by role and file type |
+| Signing without leaving the editor | Not stated | [Visual Studio Code](../decisions/0013-editor.md), with what was found underlined on each line |
 | CI/CD signing | Not stated | Yes, with no stored password, from [GitHub](../proof/pipeline/README.md) and [GitLab](../proof/gitlab/README.md). Azure DevOps too, tested with a stand-in only |
 | Splunk, Sentinel and other SIEMs | Splunk | Splunk, Microsoft Sentinel, syslog and HTTPS |
 | Service management tools | ServiceNow | Ticket number on every upload, sent with each event. [Webhooks](../guides/webhooks.md) for each step. No ready-made ServiceNow app |

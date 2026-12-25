@@ -225,8 +225,8 @@ struct Matcher {
     file_location: &'static str,
     pattern: serde_json::Value,
 }
-/// How `Send-ForSigning.ps1` writes each finding: the file, the line, how bad it is and what it says.
-const FINDING: &str = r"^(.+?)\((\d+)\): (error|warning|info): (.+)$";
+/// How `Send-ForSigning.ps1` writes each finding: the file, the line, the column, how bad it is and what it says.
+const FINDING: &str = r"^(.+?)\((\d+),(\d+)\): (error|warning|info): (.+)$";
 /// What Visual Studio Code needs to send a script here, as the person using it.
 pub(crate) struct Editor {
     /// What to type to sign in to the Azure CLI.
@@ -289,7 +289,7 @@ impl Editor {
                     owner: "brigalow",
                     source: "Brigalow",
                     file_location: "absolute",
-                    pattern: json!({ "regexp": FINDING, "file": 1, "line": 2, "severity": 3, "message": 4 }),
+                    pattern: json!({ "regexp": FINDING, "file": 1, "line": 2, "column": 3, "severity": 4, "message": 5 }),
                 },
             }
         };
