@@ -24,6 +24,7 @@ Its [case study](https://docs.fujitsu/documents/apac-adauntingtaskofofficemacrom
 | Signing key | "Public and private digital certificate support"; HSM use not stated | HSM only in production; keys can't be exported. Pages for keys, certificates that are ending, and policies |
 | Stops the signing key being used on unscanned files | Not stated | Yes, enforced by key purpose |
 | A list of everything signed, and what nobody read | Not stated | Yes, for any period or key, with a spreadsheet for assessors |
+| Stopping one bad signed file without stopping the rest | Not stated | [Yes](../decisions/0012-stopping-one-file.md), with a block list for App Control |
 | Signed files checked again when rules or malware lists change | Not stated | [Every day](../decisions/0011-checking-again.md) |
 | Tamper-evident audit you can verify offline | "Detailed logging and auditing" | Yes, with search and download in the browser |
 | Why a script was rejected, by whom and when | Not stated | Yes. Reviewers must give a reason |

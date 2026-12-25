@@ -34,6 +34,8 @@ pub enum Concern {
     Harmful,
     /// Nobody has read it, and today somebody would have to.
     Unread,
+    /// Nothing was found. A person stopped it.
+    Stopped,
 }
 /// Something nobody knew when the file was signed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -121,6 +121,10 @@ jobs:
           $added = Install-WindowsFeature RSAT-AD-PowerShell
           if (-not $added.Success) { throw 'The Active Directory commands could not be added.' }
           scripts/windows/test_reads.ps1
+      - name: Refusing blocked files, with App Control
+        if: always()
+        shell: powershell
+        run: scripts/windows/test_block_list.ps1
       - name: Sending a folder, in Windows PowerShell 5.1
         if: always()
         shell: powershell

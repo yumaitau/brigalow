@@ -9,11 +9,14 @@ use crate::{
 use askama::Template;
 use axum::{
     extract::{Path, State},
-    http::{HeaderMap, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     response::{Html, IntoResponse, Redirect, Response},
     Form,
 };
-use brigalow_core::rbac::{Action, Principal};
+use brigalow_core::{
+    block_list::Refused,
+    rbac::{Action, Principal},
+};
 use brigalow_store::{
     again::{Due, LaterFile, Look, Which},
     intake::Listed,
@@ -282,6 +285,105 @@ pub(crate) async fn counts(
     let looked = state.store.tenant(p.org_id).looked_again().await?;
     Ok((looked.unread, looked.blocked))
 }
+/// Whether this person can stop a signed file: an administrator, one of the project's reviewers, or whoever uploaded it.
+/// Stopping only ever takes something away, so it can be their own.
+pub(crate) async fn may_stop(
+    state: &AppState,
+    p: &Principal,
+    listed: &Listed,
+) -> std::result::Result<bool, Error> {
+    Ok(p.human
+        && (p.allows(Action::ManageIdentity)
+            || listed.intake.principal.actor == p.actor
+            || listed.intake.principal.credential_owner.as_deref() == Some(&p.actor)
+            || reviews(state, p, listed.intake.project).await?))
+}
+#[derive(Deserialize)]
+pub struct StopForm {
+    csrf: String,
+    #[serde(default)]
+    reason: String,
+}
+/// Stops one signed file, whoever approved it.
+pub async fn stop(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    Form(form): Form<StopForm>,
+) -> Result<Response> {
+    web::check_origin(&state, &headers)?;
+    let session = web::session(&state, &headers, org).await?;
+    web::csrf(&session, Some(&form.csrf))?;
+    let p = &session.principal;
+    let listed = crate::intake::visible(&state, p, id).await?;
+    if !may_stop(&state, p, &listed).await? {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    let page = format!("/orgs/{org}/scripts/{id}");
+    // Kept for good in the audit log, so nothing that could disguise what it says.
+    let Some(reason) = crate::people::clean(&form.reason, 1000) else {
+        return refuse(page, "Say why", SAY_WHY);
+    };
+    let tenant = state.store.tenant(org);
+    match tenant.stop_signed(&p.actor, id, &reason).await {
+        Ok(()) => Ok(Redirect::to(&page).into_response()),
+        Err(Error::Conflict) => refuse(
+            page,
+            "Nothing was changed",
+            "This file is already blocked, or it was never signed. Go back to see how it is now.",
+        ),
+        Err(other) => Err(other.into()),
+    }
+}
+const SAY_WHY: &str = "Nothing was changed. Whoever uploaded it needs to know what\u{2019}s wrong, and the reason goes in the audit log.";
+fn refuse(page: String, heading: &'static str, advice: &'static str) -> Result<Response> {
+    let page = web::ErrorTemplate {
+        heading,
+        advice: advice.into(),
+        support: None,
+        actions: vec![(page, "Go back to the file")],
+    };
+    let page = page.render().map(Html);
+    let page = page.map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
+    Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response())
+}
+/// Every file nobody should use any more, as a policy that makes Windows refuse them. See `brigalow_core::block_list`.
+pub async fn block_list(
+    State(state): State<AppState>,
+    Path(org): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let session = web::session(&state, &headers, org).await?;
+    let p = &session.principal;
+    if !crate::intake::enabled(&state, org) {
+        return Err(WebError(StatusCode::NOT_FOUND));
+    }
+    if !p.allows(Action::Audit) {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    let tenant = state.store.tenant(org);
+    let files = tenant.blocked_digests(&listed(&state, org).await?).await?;
+    let refused: Vec<_> = files
+        .iter()
+        .filter_map(|(name, digest)| {
+            let digest = digest.as_slice().try_into().ok()?;
+            Some(Refused { name, digest })
+        })
+        .collect();
+    let details = serde_json::json!({ "files": refused.len() });
+    tenant
+        .record(&p.actor, "script.block_list", &org.to_string(), details)
+        .await?;
+    let policy = brigalow_core::block_list::policy(org, crate::auth::now(), &refused);
+    let headers = [
+        (header::CONTENT_TYPE, "application/xml; charset=utf-8"),
+        (
+            header::CONTENT_DISPOSITION,
+            "attachment; filename=\"brigalow-block-list.xml\"",
+        ),
+    ];
+    Ok((headers, policy).into_response())
+}
 #[derive(Deserialize)]
 pub struct ReadForm {
     csrf: String,
@@ -306,28 +408,12 @@ pub async fn read(
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     let page = format!("/orgs/{org}/scripts/{id}");
-    let refuse = |heading: &'static str, advice: &'static str| {
-        let page = web::ErrorTemplate {
-            heading,
-            advice: advice.into(),
-            support: None,
-            actions: vec![(page.clone(), "Go back to the file")],
-        };
-        let page = page.render().map(Html);
-        let page = page.map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
-        Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response())
-    };
     let reason = match form.action.as_str() {
         "fine" => None,
         // Kept for good in the audit log, so nothing that could disguise what it says.
         "stop" => match crate::people::clean(&form.reason, 1000) {
             Some(reason) => Some(reason),
-            None => {
-                return refuse(
-                    "Say why",
-                    "Nothing was changed. Whoever uploaded it needs to know what\u{2019}s wrong, and the reason goes in the audit log.",
-                )
-            }
+            None => return refuse(page, "Say why", SAY_WHY),
         },
         _ => return Err(WebError(StatusCode::BAD_REQUEST)),
     };
@@ -342,6 +428,7 @@ pub async fn read(
     match read.await {
         Ok(()) => Ok(Redirect::to(&page).into_response()),
         Err(Error::Conflict) => refuse(
+            page,
             "Your answer wasn\u{2019}t saved",
             "Someone else has already decided about this file, Brigalow has found something new in it, or its copy has been deleted. Go back to see how it is now.",
         ),

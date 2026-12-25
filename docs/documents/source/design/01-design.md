@@ -213,9 +213,12 @@ Brigalow keeps a note of what each file mentions. When a threat list changes, it
 
 Each day, Brigalow also checks the signed files it still keeps against its newest rules and list of malware. One sandbox reads up to 100 at once, and never runs them.
 
+Brigalow can't reach copies on computers, but it can make a **block list** for App Control for Business. That names exactly the files that are now blocked, so nobody has to stop trusting the certificate and everything else signed with it.
+
 | What it finds | What happens |
 |---|---|
 | Malware, or something that's always blocked | **Now blocked.** Nobody can download it. Administrators and whoever uploaded it get an email |
+| Nothing, but a person decides nobody should use it | **Now blocked,** with their reason. They can be an administrator, a reviewer or whoever uploaded it |
 | A script it signed by itself, which would now go to a person | **Needs a reviewer.** It can still be downloaded. A reviewer reads it, then says it's fine or stops it |
 
 ## Rejections and other explanations

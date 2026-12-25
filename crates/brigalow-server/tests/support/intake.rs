@@ -1682,7 +1682,9 @@ async fn signed_files_are_looked_at_again(
     assert_eq!(download(stop, "download").await, StatusCode::OK);
     assert_eq!(press(reviewer, stop, stop_for("Reads+payroll")).await, done);
     let shown = page(author, stop).await;
-    assert!(shown.contains("A reviewer has stopped this") && shown.contains("Reads payroll"));
+    assert!(
+        shown.contains("This signed script has been stopped") && shown.contains("Reads payroll")
+    );
     assert_eq!(download(stop, "download").await, StatusCode::CONFLICT);
     assert_eq!(download(stop, "original").await, StatusCode::FORBIDDEN);
     // It can't be undone by saying it's fine, and whoever tries is told.
@@ -1820,4 +1822,84 @@ async fn signed_files_are_looked_at_again(
     assert_eq!(download(virus, "download").await, StatusCode::CONFLICT);
     assert!(!save(None).await && !save(Some(harm)).await);
     assert_eq!(download(virus, "download").await, StatusCode::CONFLICT);
+
+    // AT-AGN-03: any signed file can be stopped, whoever approved it, and then Windows can be told to refuse it.
+    let halt = |who: &(String, String), id: Uuid, reason: &str| {
+        let request = Request::builder()
+            .method("POST")
+            .uri(format!("/orgs/{org}/scripts/{id}/stop"))
+            .header("origin", "https://brigalow.test")
+            .header("cookie", &who.0)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(format!("csrf={}&reason={reason}", who.1)))
+            .unwrap();
+        async move { f.router.clone().oneshot(request).await.unwrap().status() }
+    };
+    let (_, headers, _) = upload(f, author, &[("Later-Approved.ps1", b"RISKY twice\r\n")]).await;
+    let approved = id_from(&headers);
+    assert_eq!(
+        settle(f, author, approved).await["status"],
+        "awaiting_approval"
+    );
+    let path = format!("/orgs/{org}/requests/{approved}/decisions");
+    // Nothing to stop until it's signed.
+    assert_eq!(halt(reviewer, approved, "Early").await, unsaid);
+    let approve = Request::builder()
+        .method("POST")
+        .uri(path)
+        .header("origin", "https://brigalow.test")
+        .header("cookie", &reviewer.0)
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(Body::from(format!("csrf={}&decision=approve", reviewer.1)))
+        .unwrap();
+    f.router.clone().oneshot(approve).await.unwrap();
+    assert_eq!(settle(f, author, approved).await["status"], "signed");
+    assert!(page(author, approved).await.contains("Stop this file"));
+    assert_eq!(halt(author, approved, "+").await, unsaid);
+    assert_eq!(download(approved, "download").await, StatusCode::OK);
+    // Somebody who can't see it can't stop it. Its own author can, because that only takes something away.
+    let other = role_session(f, "script-other", vec![Role::Submitter]).await;
+    assert_eq!(
+        halt(&other, approved, "Mine+now").await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(halt(author, approved, "Wrong+server").await, done);
+    assert_eq!(halt(author, approved, "Again").await, unsaid);
+    assert_eq!(download(approved, "download").await, StatusCode::CONFLICT);
+    let shown = page(reviewer, approved).await;
+    assert!(shown.contains("has been stopped") && shown.contains("Wrong server"));
+    assert!(!shown.contains("What we found") && !shown.contains("Stop this file"));
+    // The list has every blocked file's fingerprint, and nobody else's.
+    let auditor = role_session(f, "script-auditor", vec![Role::Auditor]).await;
+    let list = format!("/orgs/{org}/signed/block-list");
+    assert_eq!(fetch(f, author, &list).await.0, StatusCode::FORBIDDEN);
+    let (status, headers, body) = fetch(f, &auditor, &list).await;
+    assert_eq!(
+        (status, &headers["content-type"]),
+        (
+            StatusCode::OK,
+            &"application/xml; charset=utf-8".parse().unwrap()
+        )
+    );
+    let body = String::from_utf8(body).unwrap();
+    let digests: Vec<(Uuid, String, Value)> = sqlx::query_as(
+        "SELECT i.id, i.record->>'name', r.record->'submission'->'digest' FROM brigalow.script_intakes i
+         JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id WHERE i.org_id=$1 AND r.state='signed'",
+    )
+    .bind(org)
+    .fetch_all(&f.admin)
+    .await
+    .unwrap();
+    let blocked: Vec<Uuid> = tenant
+        .blocked_since(&digests.iter().map(|d| d.0).collect::<Vec<_>>())
+        .await
+        .unwrap();
+    assert!(blocked.contains(&approved) && blocked.contains(&virus) && !blocked.contains(&risky));
+    for (id, name, digest) in &digests {
+        let bytes: Vec<u8> = serde_json::from_value(digest.clone()).unwrap();
+        let hash: String = bytes.iter().map(|b| format!("{b:02X}")).collect();
+        assert_eq!(body.contains(&hash), blocked.contains(id), "{name}");
+    }
+    assert_eq!(body.matches("<Deny ").count(), blocked.len());
+    assert!(body.contains(&format!("<PolicyID>{{{}}}", org.to_string().to_uppercase())));
 }

@@ -415,6 +415,12 @@ Brigalow checks signed files again each day. When its rules change, a script it 
 
 Nobody can download a file you've stopped, and you can't undo it. If it turns out to be fine, ask for it to be uploaded again.
 
+## If you find something wrong later
+
+You can stop a signed file even if you or someone else approved it. Open its page and choose **Stop it** at the bottom. You need to be a reviewer, an administrator, or the person who uploaded it. Say why. Nobody can download it after that, and you can't undo it.
+
+Copies already on computers still run, so tell your IT security team as well.
+
 ## If you can't see the buttons
 
 - It's your own script. The page says who can decide.

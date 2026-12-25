@@ -290,10 +290,11 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
             strings(&d["reasons"]).join(". "),
         ),
         "script.cleared_later" => said("looked again at a signed file, and found nothing"),
-        "script.stopped" => ("read a signed file, and stopped it".into(), text("reason")),
+        "script.stopped" => ("stopped a signed file".into(), text("reason")),
         "script.read_later" => {
             said("read a signed file that nobody had read, and said it\u{2019}s fine")
         }
+        "script.block_list" => said("downloaded the list of blocked files for App Control"),
         "script.register_exported" => said("downloaded the list of signed files"),
         "siem.tested" => said("sent a test entry to your SIEM"),
         "email.sent" => said("sent an email"),

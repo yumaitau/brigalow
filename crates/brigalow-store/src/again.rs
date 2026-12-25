@@ -304,6 +304,62 @@ impl Tenant {
             unread,
         })
     }
+    /// Someone has said nobody should use a signed file any more, whoever approved it. The caller checks that they can.
+    /// It works after Brigalow has deleted its copy too, because the file may still be on computers.
+    pub async fn stop_signed(&self, actor: &str, id: Uuid, reason: &str) -> Result<(), Error> {
+        let mut tx = self.begin().await?;
+        self.lock_audit(&mut tx).await?;
+        let done = sqlx::query(
+            "INSERT INTO brigalow.rechecks AS c (org_id,intake_id,found,found_at,read_by,read_at,stopped_reason)
+             SELECT r.org_id, r.id, $5, clock_timestamp(), $3, clock_timestamp(), $4
+             FROM brigalow.sign_requests r JOIN brigalow.script_intakes i ON i.org_id=r.org_id AND i.id=r.id
+             WHERE r.org_id=$1 AND r.id=$2 AND r.state='signed'
+             ON CONFLICT (org_id,intake_id) DO UPDATE SET found=coalesce(c.found,excluded.found),
+                 found_at=coalesce(c.found_at,excluded.found_at), read_by=excluded.read_by, read_at=excluded.read_at,
+                 stopped_reason=excluded.stopped_reason
+             WHERE c.stopped_reason IS NULL AND c.found->>'concern' IS DISTINCT FROM 'harmful'",
+        )
+        .bind(self.org_id)
+        .bind(id)
+        .bind(actor)
+        .bind(reason)
+        .bind(Json(Later {
+            concern: Concern::Stopped,
+            reasons: vec![],
+        }))
+        .execute(&mut *tx)
+        .await?;
+        if done.rows_affected() != 1 {
+            return Err(Error::Conflict);
+        }
+        let details = serde_json::json!({ "reason": reason });
+        self.append(&mut tx, actor, "script.stopped", &id.to_string(), details)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    /// The name and signed fingerprint of every file nobody should use any more. `listed` are ones a threat list names.
+    pub async fn blocked_digests(&self, listed: &[Uuid]) -> Result<Vec<(String, Vec<u8>)>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<(String, Json<Vec<u8>>)> = sqlx::query_as(
+            "SELECT i.record->>'name', r.record->'submission'->'digest'
+             FROM brigalow.sign_requests r JOIN brigalow.script_intakes i ON i.org_id=r.org_id AND i.id=r.id
+             WHERE r.org_id=$1 AND r.state='signed' AND r.id IN (
+                 SELECT c.intake_id FROM brigalow.rechecks c WHERE c.org_id=$1 AND c.found IS NOT NULL
+                     AND (c.found->>'concern'='harmful' OR c.stopped_reason IS NOT NULL)
+                 UNION ALL SELECT unnest($2::uuid[]))
+             ORDER BY r.closed_at DESC, r.id",
+        )
+        .bind(self.org_id)
+        .bind(listed)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows
+            .into_iter()
+            .map(|(name, digest)| (name, digest.0))
+            .collect())
+    }
     /// When the oldest signed file that's still here was signed, for noticing that nothing has ever been looked at again.
     pub async fn signed_since(&self) -> Result<Option<i64>, Error> {
         let mut tx = self.begin().await?;

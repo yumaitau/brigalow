@@ -134,6 +134,7 @@ pub fn application(state: AppState) -> Router {
         .route("/orgs/{org}/audit/export", get(log::export))
         .route("/orgs/{org}/signed", get(register::page))
         .route("/orgs/{org}/signed/export", get(register::export))
+        .route("/orgs/{org}/signed/block-list", get(again::block_list))
         .route("/orgs/{org}/help", get(help::index_page))
         .route("/orgs/{org}/help/{topic}", get(help::topic_page))
         .route("/orgs/{org}/siem", get(siem::page))

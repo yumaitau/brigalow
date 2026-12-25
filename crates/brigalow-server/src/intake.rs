@@ -293,6 +293,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/orgs/{org}/scripts/{id}", get(page))
         .route("/orgs/{org}/scripts/{id}/read", post(crate::again::read))
+        .route("/orgs/{org}/scripts/{id}/stop", post(crate::again::stop))
         .route(
             "/orgs/{org}/scripts/{id}/hold",
             post(crate::retention::hold),
@@ -313,7 +314,7 @@ pub(crate) fn sees_all(p: &Principal) -> bool {
             )
         })
 }
-async fn visible(state: &AppState, p: &Principal, id: Uuid) -> Result<Listed> {
+pub(crate) async fn visible(state: &AppState, p: &Principal, id: Uuid) -> Result<Listed> {
     let mut listed = state
         .store
         .tenant(p.org_id)
@@ -1296,6 +1297,8 @@ pub(crate) struct PageTemplate {
     pub listed_since: Option<ListedSince>,
     /// Something found since it was signed.
     pub news: Option<News>,
+    /// It's signed, and this person can say nobody should use it any more.
+    pub can_stop: bool,
     /// Only for administrators and auditors. Whoever uploaded it may be the one being investigated.
     pub hold: Option<crate::retention::HoldRow>,
     pub can_hold: bool,
@@ -1656,6 +1659,11 @@ async fn page(
             &people,
         ));
     }
+    // The question a reviewer is asked has its own button.
+    let asked = page.news.as_ref().is_some_and(|n| n.can_stop);
+    page.can_stop = shown_signed(&listed)
+        && !asked
+        && crate::again::may_stop(&state, &session.principal, &listed).await?;
     if session.principal.allows(Action::Audit) {
         page.hold = crate::retention::holds(&tenant, &session.principal.actor, Some(id))
             .await?
@@ -1676,6 +1684,10 @@ async fn page(
     page.render()
         .map(Html)
         .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))
+}
+/// Whether it's signed, and nothing has stopped it since.
+fn shown_signed(listed: &Listed) -> bool {
+    outcome::state(listed) == "signed" && !listed.blocked_since
 }
 impl PageTemplate {
     /// Shows something found since it was signed.
@@ -1842,6 +1854,7 @@ pub(crate) fn view(
         steps: outcome::steps(listed, people),
         listed_since: None,
         news: None,
+        can_stop: false,
         hold: None,
         can_hold: false,
         folder: None,

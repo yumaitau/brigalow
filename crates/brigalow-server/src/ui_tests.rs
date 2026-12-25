@@ -710,6 +710,7 @@ fn later(
 ) -> PageTemplate {
     let mut page = script(Sample::Signed, viewer);
     let (severity, detail) = match concern {
+        Concern::Stopped => (Severity::Info, ""),
         Concern::Harmful => (Severity::High, "Matched Win.Trojan.Example-1"),
         Concern::Unread => (
             Severity::Medium,
@@ -1342,6 +1343,24 @@ fn pages() -> Vec<(&'static str, String)> {
             };
             render(crate::register::sample(shell, entries, "all").render())
         }),
+        ("signed-blocked", {
+            let entry = |n: u128, name: &str, by: Option<&str>| crate::register::Entry {
+                id: Uuid::from_u128(n),
+                name: name.into(),
+                path: None,
+                signed: Some(When(NOW - 90_000 * n as i64)),
+                approved_by: by.map(Into::into),
+                who: "Sam Riley".into(),
+                reference: None,
+                deleted: false,
+                since: Some(crate::intake::NOW_BLOCKED),
+                read_since: None,
+            };
+            let entries = vec![entry(1, "Restart-IIS.ps1", Some("Jo Nguyen")), entry(2, "ToolSetup.exe", Some("Alex Chen"))];
+            let mut page = crate::register::sample(administrator("scripts"), entries, "blocked");
+            (page.total, page.unread, page.older) = (2, 0, None);
+            render(page.render())
+        }),
         ("scripts-latest", {
             let page = list("alex", Show::All, rows("alex"));
             render(ListTemplate { latest_only: true, ..page }.render())
@@ -1434,6 +1453,11 @@ fn pages() -> Vec<(&'static str, String)> {
         ("script-news-read", render(later(Concern::Unread, "sam", Some("alex"), None).render())),
         ("script-news-own", render(later(Concern::Unread, "alex", Some("alex"), None).render())),
         ("script-news-stopped", render(later(Concern::Unread, "sam", Some("alex"), Some("It reads the payroll share. Nobody outside Finance should run it.")).render())),
+        ("script-can-stop", {
+            let mut page = script(Sample::Approved, "alex");
+            page.can_stop = true;
+            render(page.render())
+        }),
         ("script-news-harmful", render(later(Concern::Harmful, "sam", None, None).render())),
         // Nothing risky was found, but this organisation has a person read everything.
         ("script-review-by-choice", {
@@ -2541,7 +2565,7 @@ fn a_signed_file_says_what_was_found_since() {
     );
     let stopped = page("script-news-stopped");
     assert!(
-        stopped.contains("A reviewer has stopped this")
+        stopped.contains("This signed script has been stopped")
             && stopped.contains("reads the payroll share")
     );
     // Nothing on the page may say it's fine when it isn't.

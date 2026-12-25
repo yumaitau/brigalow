@@ -55,7 +55,8 @@ None of this was in the original phases.
 | **Plain PowerShell only** for scripts signed without a person | AT-SCR-13, AT-SCR-18 and AT-SCR-19 | Not yet |
 | **Choosing what's signed without a person:** nothing, plain scripts, or everyday Windows reports too | AT-SCR-17, against real Windows Server commands | Not yet |
 | **Signed files:** every one, who approved it, and what's happened to it since, with a spreadsheet | AT-REG-01 | Not yet |
-| **Checking signed files again** each day, with the newest rules and list of malware | AT-AGN-01 | Not yet |
+| **Checking signed files again** each day, with the newest rules and list of malware | AT-AGN-01 | [Azure](docs/proof/checking-again/README.md) |
+| **Stopping one signed file,** in Brigalow and on computers with App Control | AT-AGN-03 | [Windows Server 2025](docs/proof/block-list/README.md) |
 | **Audit checkpoints** with a key in Azure Key Vault | Unit tests | Not yet |
 
 We also wrote the [PDF and Word documents](docs/documents/README.md), pages for [Confluence](docs/confluence/README.md), and notes on [ASD Essentials](docs/compliance/asd-essentials.md) and the [Essential Eight](docs/compliance/essential-eight.md).

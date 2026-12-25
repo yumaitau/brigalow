@@ -5,6 +5,7 @@ pub mod again;
 pub mod approvals;
 pub mod attack;
 pub mod audit;
+pub mod block_list;
 pub mod gates;
 pub mod intake;
 pub mod intel;
