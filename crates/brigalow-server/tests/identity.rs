@@ -2250,13 +2250,7 @@ async fn at_apr_01_03_and_rel_01_02_individual_decisions_and_atomic_caps() {
     let denied: SignRequest = serde_json::from_str(&result.2).unwrap();
     assert_eq!(denied.state, RequestState::Rejected);
     assert!(denied.output.is_none());
-    assert_eq!(
-        std::fs::read_to_string(&events_file)
-            .unwrap()
-            .lines()
-            .count(),
-        2
-    );
+    assert_eq!(webhook_events(&events_file, 2).await.lines().count(), 2);
     std::fs::write(&status_file, "204").unwrap();
     let result = json_as(&f, &submit, &requester, input(policy.id)).await;
     let form_request: SignRequest = serde_json::from_str(&result.2).unwrap();

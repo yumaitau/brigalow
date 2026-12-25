@@ -259,7 +259,7 @@ fn brig_verify_verifies_detached_cms_and_powershell_and_rejects_tampering_or_wro
     );
     std::fs::write(
         d.join("tsa.cnf"),
-        "[ tsa ]\ndefault_tsa = tsa_config\n[ tsa_config ]\nserial = tsa.serial\ncrypto_device = builtin\nsigner_cert = tsa.pem\ncerts = tsa-ca.pem\nsigner_key = tsa.key\ndefault_policy = 1.2.3.4.1\ndigests = sha256\naccuracy = secs:1\nclock_precision_digits = 0\nordering = no\ntsa_name = yes\ness_cert_id_chain = no\n",
+        "[ tsa ]\ndefault_tsa = tsa_config\n[ tsa_config ]\nserial = tsa.serial\ncrypto_device = builtin\nsigner_cert = tsa.pem\ncerts = tsa-ca.pem\nsigner_key = tsa.key\ndefault_policy = 1.2.3.4.1\ndigests = sha256\nsigner_digest = sha256\ness_cert_id_alg = sha256\naccuracy = secs:1\nclock_precision_digits = 0\nordering = no\ntsa_name = yes\ness_cert_id_chain = no\n",
     )
     .unwrap();
     std::fs::write(d.join("tsa.serial"), "01\n").unwrap();
