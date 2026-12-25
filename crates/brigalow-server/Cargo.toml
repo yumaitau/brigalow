@@ -19,6 +19,8 @@ brigalow-crypto = { path = "../brigalow-crypto" }
 brigalow-core = { path = "../brigalow-core" }
 brigalow-store = { path = "../brigalow-store" }
 axum = { version = "0.8", features = ["multipart"] }
+# The signed copies in a folder, as one download. The same version and settings as brigalow-crypto.
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
 tokio.workspace = true
 sqlx.workspace = true
 serde.workspace = true

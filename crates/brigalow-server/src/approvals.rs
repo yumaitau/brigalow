@@ -17,7 +17,9 @@ use brigalow_core::{
     rbac::{Action, Principal},
     windows::ReleaseWindow,
 };
+use brigalow_store::folders::Source;
 use serde::Deserialize;
+use std::collections::HashMap;
 use uuid::Uuid;
 #[derive(Clone, Copy)]
 pub enum Route {
@@ -399,6 +401,31 @@ pub(crate) struct Pending {
     pub who: String,
     pub closes: Option<When>,
     pub why_not: Option<String>,
+    /// How many files, when this is a folder with several waiting.
+    pub files: Option<usize>,
+}
+/// Puts files from one folder together, where the first one was, so a big folder can't push everything else out
+/// of sight. Each file still needs its own decision.
+pub(crate) fn group(rows: Vec<(Pending, Option<&Source>)>, org: Uuid) -> Vec<Pending> {
+    let mut sizes = HashMap::<Uuid, usize>::new();
+    for source in rows.iter().filter_map(|(_, s)| *s) {
+        *sizes.entry(source.folder).or_default() += 1;
+    }
+    let mut out = vec![];
+    for (mut row, source) in rows {
+        let several = |s: &&Source| sizes.get(&s.folder).is_none_or(|n| *n > 1);
+        if let Some(source) = source.filter(several) {
+            // Only the first of them finds the size still there.
+            let Some(files) = sizes.remove(&source.folder) else {
+                continue;
+            };
+            row.files = Some(files);
+            row.name = source.name.clone();
+            row.href = format!("/orgs/{org}/folders/{}?show=review#files", source.folder);
+        }
+        out.push(row);
+    }
+    out
 }
 /// How many requests are waiting for this person, and how many they can see in total.
 pub(crate) async fn waiting(state: &AppState, p: &Principal) -> Result<(usize, usize)> {
@@ -500,27 +527,31 @@ pub async fn queue(
             }
         })
         .collect();
+    let ids: Vec<_> = requests.iter().map(|r| r.submission.request_id).collect();
+    let sources = state.store.tenant(org).sources(&ids).await?;
     let (mut mine, mut others) = (vec![], vec![]);
     for r in requests {
+        let source = sources.get(&r.submission.request_id);
         let row = Pending {
             href: href(&r),
             who: people.short(&r.requester),
             why_not: r.approval.as_ref().and_then(|a| why_not(a, p, &people)),
             closes: r.approval.as_ref().map(|a| When(a.expires_at)),
             name: r.submission.artifact_name,
+            files: None,
         };
         if row.why_not.is_none() {
-            mine.push(row);
+            mine.push((row, source));
         } else {
-            others.push(row);
+            others.push((row, source));
         }
     }
     Ok(Html(
         QueueTemplate {
             shell: web::Shell::load(&state, org, &session, "requests").await?,
             is_approver: p.allows(Action::Approve),
-            mine,
-            others,
+            mine: group(mine, org),
+            others: group(others, org),
             decided,
         }
         .render()

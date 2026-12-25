@@ -2,6 +2,7 @@ pub mod approvals;
 pub mod auth;
 pub mod config;
 pub mod feeds;
+mod folders;
 pub mod gates;
 mod help;
 pub mod intake;
@@ -159,6 +160,7 @@ pub fn application(state: AppState) -> Router {
         .route("/orgs/{org}/logout", post(web::logout))
         .layer(DefaultBodyLimit::max(65536))
         .merge(intake::routes())
+        .merge(folders::routes())
         .layer(middleware::from_fn(web::security))
         .with_state(state)
 }

@@ -24,7 +24,10 @@ use brigalow_core::{
     Purpose,
 };
 use brigalow_crypto::{artifact, office, program};
-use brigalow_store::intake::{display_state, Listed};
+use brigalow_store::{
+    folders::{Place, Source},
+    intake::{display_state, Listed},
+};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -77,11 +80,17 @@ impl Takes {
 }
 /// How many files are checked at once.
 const SLOTS: u32 = 3;
+/// How many of those files from folders can use, so one person's folder never holds up everyone else.
+const FOLDER_SLOTS: usize = 2;
 #[derive(Clone)]
 pub struct Service {
     pub bindings: Arc<Vec<Binding>>,
     pub scanner: Arc<Scanner>,
     pub slots: Arc<Semaphore>,
+    /// Files from folders need one of these before they can wait for a slot.
+    pub folder_slots: Arc<Semaphore>,
+    /// Downloads of a folder's signed copies. Each one keeps the database busy for a while.
+    pub zips: Arc<Semaphore>,
     /// Uploads being read. Each can hold 100 MB, so the rest wait their turn.
     pub uploads: Arc<Semaphore>,
     /// Files being checked or waiting for a slot.
@@ -111,6 +120,8 @@ impl Service {
             bindings: Arc::new(bindings),
             scanner: Arc::new(scanner),
             slots: Arc::new(Semaphore::new(SLOTS as usize)),
+            folder_slots: Arc::new(Semaphore::new(FOLDER_SLOTS)),
+            zips: Arc::new(Semaphore::new(2)),
             uploads: Arc::new(Semaphore::new(2)),
             working: Default::default(),
         })
@@ -149,6 +160,39 @@ pub(crate) fn takes(state: &AppState, org: Uuid) -> Takes {
         macros: t.macros || b.macros,
         programs: t.programs || b.programs,
     })
+}
+/// What one project takes, besides scripts.
+pub(crate) fn takes_in(state: &AppState, org: Uuid, project: Uuid) -> Takes {
+    let service = state.intake.as_ref();
+    let binding = service.and_then(|s| s.binding(org, project));
+    binding.map_or(Takes::default(), |b| Takes {
+        macros: b.macros,
+        programs: b.programs,
+    })
+}
+pub(crate) fn takes_uploads(state: &AppState, org: Uuid, project: Uuid) -> bool {
+    service(state).is_ok_and(|s| s.binding(org, project).is_some())
+}
+/// Every project here that files can be uploaded to, with its name.
+pub(crate) async fn projects(state: &AppState, org: Uuid) -> Result<Vec<(Uuid, String)>> {
+    let tenant = state.store.tenant(org);
+    let mut projects = vec![];
+    for b in service(state)?.bindings.iter().filter(|b| b.org == org) {
+        if let Some(name) = tenant.project_name(b.project).await? {
+            projects.push((b.project, name));
+        }
+    }
+    Ok(projects)
+}
+/// Uploads hold a lot of memory while they're read, so they take turns.
+pub(crate) async fn turn(state: &AppState) -> Result<tokio::sync::SemaphorePermit<'_>> {
+    let turn = service(state)?.uploads.acquire().await;
+    turn.map_err(|_| WebError(StatusCode::SERVICE_UNAVAILABLE))
+}
+/// A turn at downloading a folder, for as long as the download lasts.
+pub(crate) async fn zip_turn(state: &AppState) -> Result<tokio::sync::OwnedSemaphorePermit> {
+    let turn = service(state)?.zips.clone().acquire_owned().await;
+    turn.map_err(|_| WebError(StatusCode::SERVICE_UNAVAILABLE))
 }
 /// Whether risky scripts go to particular people instead of anyone with the Approver role.
 pub(crate) async fn names_reviewers(state: &AppState, org: Uuid) -> Result<bool> {
@@ -218,7 +262,7 @@ pub(crate) async fn page_for(state: &AppState, p: &Principal, id: Uuid) -> Strin
     format!("/orgs/{}/{page}/{id}", p.org_id)
 }
 /// Why a file with this name can't be uploaded, and what to do about it.
-fn refusal(name: &str, takes: Takes) -> Option<String> {
+pub(crate) fn refusal(name: &str, takes: Takes) -> Option<String> {
     let end = name.rsplit_once('.').map_or("", |(_, end)| end);
     let end = end.to_lowercase();
     if !takes.kind(intake::kind(name)) {
@@ -277,22 +321,47 @@ fn refusal(name: &str, takes: Takes) -> Option<String> {
 }
 /// What the uploader says about a file.
 #[derive(Clone, Default)]
-struct Said {
+pub(crate) struct Said {
     reference: Option<String>,
     origin: Option<String>,
 }
 impl Said {
-    fn new(reference: Option<&str>, origin: Option<&str>) -> Self {
+    pub(crate) fn new(reference: Option<&str>, origin: Option<&str>) -> Self {
         Self {
             reference: reference.and_then(|r| crate::people::clean(r, 100)),
             origin: origin.and_then(|o| crate::people::clean(o, 500)),
         }
     }
 }
-struct Accepted {
+pub(crate) struct Accepted {
     id: Uuid,
     /// See [`unix_line_ends`].
     unix: bool,
+}
+/// Why a file wasn't taken.
+pub(crate) enum Refused {
+    /// Something about the file, in words for whoever sent it.
+    Because(String),
+    /// They have too many waiting. The same file will be fine later.
+    Full,
+    /// The last version of it in this folder is still being checked or reviewed.
+    Undecided,
+    /// It isn't their fault, and trying again might work.
+    Broken,
+}
+impl From<String> for Refused {
+    fn from(why: String) -> Self {
+        Self::Because(why)
+    }
+}
+impl Refused {
+    fn message(self) -> String {
+        match self {
+            Self::Because(why) => why,
+            Self::Full => "You have 50 files waiting. Try again when some have finished.".into(),
+            Self::Broken | Self::Undecided => "The upload could not be saved. Try again.".into(),
+        }
+    }
 }
 /// Whether any line ends the way Mac and Linux files do. A signature always uses Windows line endings, so the
 /// signed copy of such a script has both kinds. Notepad, Visual Studio Code and Git can make them all the same,
@@ -302,46 +371,41 @@ fn unix_line_ends(text: &str) -> bool {
     let mut each = bytes.iter().enumerate();
     each.any(|(i, b)| *b == b'\n' && (i == 0 || bytes[i - 1] != b'\r'))
 }
-async fn accept(
+/// `place` is where it goes in this person's folder, if it came with one.
+pub(crate) async fn accept(
     state: &AppState,
     p: &Principal,
     project: Uuid,
     name: &str,
     said: Said,
     content: Vec<u8>,
-) -> std::result::Result<Accepted, String> {
-    let binding = state
-        .intake
-        .as_ref()
-        .and_then(|s| s.binding(p.org_id, project));
-    let takes = binding.map_or(Takes::default(), |b| Takes {
-        macros: b.macros,
-        programs: b.programs,
-    });
-    if let Some(reason) = refusal(name, takes) {
-        return Err(reason);
+    place: Option<Place<'_>>,
+) -> std::result::Result<Accepted, Refused> {
+    if let Some(reason) = refusal(name, takes_in(state, p.org_id, project)) {
+        return Err(reason.into());
     }
     let most = intake::most_bytes(name);
     if content.is_empty() || content.len() > most {
         return Err(format!(
             "Files like this must have something in them and be {} MB or smaller.",
             most / 1_048_576
-        ));
+        )
+        .into());
     }
     let program = intake::kind(name) == Kind::Program;
     if program && said.origin.is_none() {
-        return Err("Say where this came from, then upload it again. Reviewers can\u{2019}t read a program, so they need to know.".into());
+        return Err("Say where this came from, then upload it again. Reviewers can\u{2019}t read a program, so they need to know.".to_string().into());
     }
     let access = state
         .store
         .tenant(p.org_id)
         .access(p.credential_owner.as_ref().unwrap_or(&p.actor))
         .await
-        .map_err(|_| "The upload could not be saved. Try again.")?;
+        .map_err(|_| Refused::Broken)?;
     if let (Some(allowed), Some(kind)) = (access.file_types, intake::file_type(name)) {
         if !allowed.iter().any(|a| a == kind) {
             let kind = crate::users::endings(&[kind.to_string()]);
-            return Err(format!("You aren\u{2019}t allowed to upload {kind} files. Ask your administrator if you need to."));
+            return Err(format!("You aren\u{2019}t allowed to upload {kind} files. Ask your administrator if you need to.").into());
         }
     }
     // Unpacking a large Office file takes a moment, so it mustn't hold up everyone else.
@@ -374,20 +438,19 @@ async fn accept(
     state
         .store
         .tenant(p.org_id)
-        .create_intake(&record, &content)
+        .create_intake(&record, &content, place)
         .await
         .map_err(|e| match e {
-            brigalow_store::Error::Conflict => {
-                "You have 50 files waiting. Try again when some have finished.".to_string()
-            }
-            _ => "The upload could not be saved. Try again.".to_string(),
+            brigalow_store::Error::Conflict => Refused::Full,
+            brigalow_store::Error::Kept => Refused::Undecided,
+            _ => Refused::Broken,
         })?;
-    let id = record.id;
+    let (id, folder) = (record.id, place.is_some());
     let state = state.clone();
     tokio::spawn(async move {
         // The database has the content now. Waiting uploads don't hold it in memory as well.
         drop(content);
-        if process(&state, record).await.is_err() {
+        if process(&state, record, folder).await.is_err() {
             tracing::warn!(%id, "script intake interrupted");
         }
     });
@@ -396,11 +459,16 @@ async fn accept(
 async fn process(
     state: &AppState,
     record: Intake,
+    folder: bool,
 ) -> std::result::Result<(), brigalow_store::Error> {
     use brigalow_store::Error;
     let service = state.intake.as_ref().ok_or(Error::Invalid)?.clone();
     let _working = service.start(record.id);
     let tenant = state.store.tenant(record.principal.org_id);
+    let _folder_slot = match folder {
+        true => Some(service.folder_slots.clone().acquire_owned().await),
+        false => None,
+    };
     // A program can be 50 MB, and checking one holds a few copies, so it gets every slot to itself.
     let alone = intake::kind(&record.name) == Kind::Program;
     let _slot = service
@@ -559,7 +627,7 @@ async fn submit(
     Ok(())
 }
 /// Rebuilds the signed file from stored bytes and the recorded signature, verifying both.
-async fn signed(state: &AppState, p: &Principal, id: Uuid) -> Result<(String, Vec<u8>)> {
+pub(crate) async fn signed(state: &AppState, p: &Principal, id: Uuid) -> Result<(String, Vec<u8>)> {
     let listed = visible(state, p, id).await?;
     let tenant = state.store.tenant(p.org_id);
     let request = tenant
@@ -609,7 +677,7 @@ async fn signed(state: &AppState, p: &Principal, id: Uuid) -> Result<(String, Ve
         .await?;
     Ok((listed.intake.name, bytes))
 }
-fn attachment((name, bytes): (String, Vec<u8>)) -> Response {
+pub(crate) fn attachment((name, bytes): (String, Vec<u8>)) -> Response {
     let encoded: String = name
         .bytes()
         .map(|b| {
@@ -664,22 +732,19 @@ impl Row {
     }
 }
 /// Everyone whose name these scripts may need: uploaders, reviewers and whoever decided.
-fn involved(listed: &[Listed]) -> Vec<&str> {
-    let mut actors = vec![];
-    for l in listed {
-        actors.push(l.intake.principal.actor.as_str());
-        if let Some(request) = &l.request {
-            if let Some(approval) = &request.approval {
-                actors.extend(approval.rule.approvers.iter().map(String::as_str));
-            }
-            actors.extend(request.decisions.iter().map(|d| d.actor.as_str()));
+pub(crate) fn involved(listed: &Listed) -> Vec<&str> {
+    let mut actors = vec![listed.intake.principal.actor.as_str()];
+    if let Some(request) = &listed.request {
+        if let Some(approval) = &request.approval {
+            actors.extend(approval.rule.approvers.iter().map(String::as_str));
         }
+        actors.extend(request.decisions.iter().map(|d| d.actor.as_str()));
     }
     actors
 }
 async fn people_in(state: &AppState, p: &Principal, listed: &[Listed]) -> Result<People> {
-    let actors = involved(listed);
-    Ok(People::load(&state.store.tenant(p.org_id), &p.actor, actors.into_iter()).await?)
+    let actors = listed.iter().flat_map(involved);
+    Ok(People::load(&state.store.tenant(p.org_id), &p.actor, actors).await?)
 }
 /// Counts for the overview, over the same uploads the scripts page lists for this person.
 pub(crate) struct Summary {
@@ -849,12 +914,7 @@ async fn render_list(
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     let tenant = state.store.tenant(org);
-    let mut projects = vec![];
-    for b in service(state)?.bindings.iter().filter(|b| b.org == org) {
-        if let Some(name) = tenant.project_name(b.project).await? {
-            projects.push((b.project, name));
-        }
-    }
+    let projects = projects(state, org).await?;
     let all = sees_all(p);
     let listed = tenant
         .intakes(
@@ -933,11 +993,7 @@ async fn upload_form(
     if !session.principal.allows(Action::Submit) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
-    let _turn = service(&state)?
-        .uploads
-        .acquire()
-        .await
-        .map_err(|_| WebError(StatusCode::SERVICE_UNAVAILABLE))?;
+    let _turn = turn(&state).await?;
     let (mut csrf, mut project, mut files, mut too_many) = (None, None, vec![], false);
     let (mut reference, mut origin) = (None, None);
     while let Some(field) = form.next_field().await.map_err(bad)? {
@@ -991,6 +1047,7 @@ async fn upload_form(
             &name,
             said.clone(),
             content,
+            None,
         )
         .await
         {
@@ -999,7 +1056,7 @@ async fn upload_form(
                 accepted += 1;
                 endings.extend(unix.then_some(id));
             }
-            Err(message) => errors.push((name, message)),
+            Err(refused) => errors.push((name, refused.message())),
         }
     }
     if !errors.is_empty() {
@@ -1045,6 +1102,10 @@ pub(crate) struct PageTemplate {
     pub deleted: Option<When>,
     /// A threat list has named this script since it was signed.
     pub listed_since: Option<ListedSince>,
+    /// The folder it came from, if it came with one.
+    pub folder: Option<Source>,
+    /// The next file from there that's waiting for this person.
+    pub next: Option<Uuid>,
     pub indicators: Option<crate::threats::Indicators>,
     pub kind: Kind,
     /// "script", "installer" and so on, or "file" for an Office file with macros.
@@ -1347,6 +1408,10 @@ async fn page(
         _ => Reading::load(name, content(&state, p, id).await?).await,
     };
     let mut page = view(shell, p, now, &listed, &reading, query.page, &people);
+    page.folder = tenant.sources(&[id]).await?.remove(&id);
+    if let Some(folder) = page.folder.as_ref().filter(|_| page.decided) {
+        page.next = crate::folders::next(&state, p, folder.folder).await?;
+    }
     if page.can_download {
         // Worth knowing before it's too late to download it.
         if let Some(until) = tenant
@@ -1488,6 +1553,8 @@ pub(crate) fn view(
         outcome,
         steps: outcome::steps(listed, people),
         listed_since: None,
+        folder: None,
+        next: None,
         indicators: crate::threats::indicators(&listed.intake, reading),
         kind,
         noun,
@@ -1711,6 +1778,7 @@ async fn upload_api(
             &query.name,
             Said::new(query.reference.as_deref(), query.origin.as_deref()),
             body.into(),
+            None,
         )
         .await
         {
@@ -1720,9 +1788,9 @@ async fn upload_api(
                 let answer = serde_json::json!({"id":id,"warnings":warnings});
                 (StatusCode::ACCEPTED, Json(answer)).into_response()
             }
-            Err(message) => (
+            Err(refused) => (
                 StatusCode::UNPROCESSABLE_ENTITY,
-                Json(serde_json::json!({"error":message})),
+                Json(serde_json::json!({"error":refused.message()})),
             )
                 .into_response(),
         },

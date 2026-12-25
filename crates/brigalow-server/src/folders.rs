@@ -1,0 +1,957 @@
+//! A whole folder at once. The browser sends its files one at a time, and each one is checked, decided and
+//! signed like any other upload. Nothing here can approve anything.
+use crate::{
+    intake::{self, Filter, Refused, Row, Said, Show, Status, Takes},
+    outcome::When,
+    people::{clean, People},
+    web::{self, Result, WebError},
+    AppState,
+};
+use askama::Template;
+use axum::{
+    body::{Body, Bytes},
+    extract::{DefaultBodyLimit, Multipart, Path, Query, State},
+    http::{header, HeaderMap, StatusCode},
+    response::{Html, IntoResponse, Response},
+    routing::{get, post},
+    Form, Json, Router,
+};
+use brigalow_core::{
+    intake::{
+        kind, safe_path, valid_path, Kind, State as Checked, MAX_FOLDER_FILES, MAX_SCRIPT_BYTES,
+    },
+    rbac::{Action, Principal},
+};
+use brigalow_crypto::authenticode::ScriptError;
+use brigalow_store::{
+    folders::{Counts, Folder, FolderFile, Place, Placed},
+    identity::Credential,
+    intake::Listed,
+};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::{
+    io::Write,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use uuid::Uuid;
+
+/// Files on one page of a folder.
+const PAGE: usize = 200;
+/// Signed copies in one .zip file, so a download can't outlast the network's patience.
+const ZIP_FILES: usize = 250;
+const ZIP_BYTES: usize = 100 * 1_048_576;
+/// Files that can run things on Windows, but that Brigalow can't sign. The report lists them, so nobody thinks
+/// a clean result covers them.
+const NOTED: [&str; 23] = [
+    "bat", "cmd", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "reg", "ps1xml", "scr", "com",
+    "doc", "dot", "xls", "xlt", "xla", "xlsb", "ppt", "pot", "pps", "ppa",
+];
+/// How long to wait for someone to read more of a download.
+const STALLED: Duration = Duration::from_secs(60);
+const ALREADY_SIGNED: &str =
+    "It already has a signature. Check in Windows that it\u{2019}s one you trust.";
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/orgs/{org}/folders", get(index).post(create))
+        .route("/orgs/{org}/folders/{id}", get(page).post(progress))
+        .route("/orgs/{org}/folders/{id}/sent", get(sent))
+        .route(
+            "/orgs/{org}/folders/{id}/files",
+            post(add).layer(DefaultBodyLimit::max(MAX_SCRIPT_BYTES + 65536)),
+        )
+        .route("/orgs/{org}/folders/{id}/report", get(report))
+        .route("/orgs/{org}/folders/{id}/signed", get(signed))
+        .route("/static/folder.js", get(script))
+}
+async fn script() -> impl IntoResponse {
+    (
+        [("content-type", "text/javascript; charset=utf-8")],
+        include_str!("../static/folder.js"),
+    )
+}
+
+/// What the form for choosing a folder needs. `id` is the folder to carry on with.
+pub(crate) struct Chooser {
+    pub id: Option<Uuid>,
+    pub name: String,
+    pub projects: Vec<(Uuid, String)>,
+    /// Endings the browser sends, and ones it only mentions.
+    pub endings: String,
+    pub noted: String,
+    pub max: usize,
+    /// The same, for people.
+    pub most: String,
+    pub takes: Takes,
+}
+async fn chooser(
+    state: &AppState,
+    p: &Principal,
+    folder: Option<&Folder>,
+) -> Result<Option<Chooser>> {
+    if !p.allows(Action::Submit) || folder.is_some_and(|f| f.owner != p.actor) {
+        return Ok(None);
+    }
+    let mut projects = intake::projects(state, p.org_id).await?;
+    projects.retain(|(id, _)| folder.is_none_or(|f| f.project == *id));
+    if projects.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(Chooser::new(
+        folder.map(|f| (f.id, f.name.clone())),
+        projects,
+        intake::takes(state, p.org_id),
+    )))
+}
+impl Chooser {
+    /// `folder` is the one to carry on with, if there is one.
+    pub(crate) fn new(
+        folder: Option<(Uuid, String)>,
+        projects: Vec<(Uuid, String)>,
+        takes: Takes,
+    ) -> Self {
+        let list = |all: &[&str]| all.join(",");
+        let mut endings = vec!["ps1", "psm1", "psd1"];
+        let mut noted = NOTED.to_vec();
+        noted.extend(brigalow_core::intake::PROGRAM_ENDINGS);
+        match takes.macros {
+            true => &mut endings,
+            false => &mut noted,
+        }
+        .extend(brigalow_core::intake::MACRO_ENDINGS);
+        let (id, name) = folder.map_or((None, String::new()), |(id, name)| (Some(id), name));
+        Self {
+            id,
+            name,
+            projects,
+            endings: list(&endings),
+            noted: list(&noted),
+            max: MAX_FOLDER_FILES,
+            most: crate::threats::thousands(MAX_FOLDER_FILES as i64),
+            takes,
+        }
+    }
+}
+pub(crate) struct FolderRow {
+    pub id: Uuid,
+    pub name: String,
+    pub who: String,
+    pub when: When,
+    pub counts: Counts,
+}
+#[derive(Template)]
+#[template(path = "folders.html")]
+pub(crate) struct IndexTemplate {
+    pub shell: web::Shell,
+    pub chooser: Option<Chooser>,
+    pub all: bool,
+    pub folders: Vec<FolderRow>,
+}
+async fn viewer(state: &AppState, headers: &HeaderMap, org: Uuid) -> Result<Credential> {
+    if !intake::enabled(state, org) {
+        return Err(WebError(StatusCode::NOT_FOUND));
+    }
+    let session = web::session(state, headers, org).await?;
+    if !session.principal.allows(Action::Read) {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    Ok(session)
+}
+async fn index(
+    State(state): State<AppState>,
+    Path(org): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Html<String>> {
+    let session = viewer(&state, &headers, org).await?;
+    let p = &session.principal;
+    let all = intake::sees_all(p);
+    let tenant = state.store.tenant(org);
+    let mut folders = tenant
+        .folders((!all).then_some(p.actor.as_str()), None)
+        .await?;
+    folders.retain(|f| p.permits_scope(f.project, None));
+    let owners = folders.iter().map(|f| f.owner.as_str());
+    let people = People::load(&tenant, &p.actor, owners).await?;
+    let row = |f: &Folder| FolderRow {
+        id: f.id,
+        name: f.name.clone(),
+        who: people.short(&f.owner),
+        when: When(f.created_at),
+        counts: f.counts,
+    };
+    html(IndexTemplate {
+        chooser: chooser(&state, p, None).await?,
+        shell: web::Shell::load(&state, org, &session, "scripts").await?,
+        all,
+        folders: folders.iter().map(row).collect(),
+    })
+}
+fn html(page: impl Template) -> Result<Html<String>> {
+    page.render()
+        .map(Html)
+        .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))
+}
+#[derive(Deserialize)]
+struct CreateForm {
+    csrf: String,
+    project: Uuid,
+    name: String,
+    /// How many files there are to send.
+    files: i32,
+    #[serde(default)]
+    reference: String,
+}
+fn fits(files: i32) -> Result<i32> {
+    match (1..=MAX_FOLDER_FILES as i32).contains(&files) {
+        true => Ok(files),
+        false => Err(WebError(StatusCode::UNPROCESSABLE_ENTITY)),
+    }
+}
+/// A name for the folder that's safe to use for a file too.
+fn named(name: &str) -> String {
+    let name = clean(name, 200).unwrap_or_default();
+    let name = name.trim_end_matches(['.', ' ']);
+    match !name.contains('/') && valid_path(name) {
+        true => name.into(),
+        false => "Folder".into(),
+    }
+}
+async fn create(
+    State(state): State<AppState>,
+    Path(org): Path<Uuid>,
+    headers: HeaderMap,
+    Form(form): Form<CreateForm>,
+) -> Result<Response> {
+    web::check_origin(&state, &headers)?;
+    let session = viewer(&state, &headers, org).await?;
+    web::csrf(&session, Some(&form.csrf))?;
+    let p = &session.principal;
+    if !p.allows(Action::Submit) {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    if !intake::takes_uploads(&state, org, form.project) || !p.permits_scope(form.project, None) {
+        return Err(WebError(StatusCode::NOT_FOUND));
+    }
+    let id = state
+        .store
+        .tenant(org)
+        .create_folder(
+            &p.actor,
+            form.project,
+            &named(&form.name),
+            clean(&form.reference, 100).as_deref(),
+            fits(form.files)?,
+        )
+        .await?;
+    Ok((StatusCode::CREATED, Json(serde_json::json!({ "id": id }))).into_response())
+}
+/// A folder this person may see. Everyone else is told it doesn't exist.
+async fn visible(state: &AppState, p: &Principal, id: Uuid) -> Result<Folder> {
+    let folder = state.store.tenant(p.org_id).folder(id).await?;
+    folder
+        .filter(|f| p.permits_scope(f.project, None) && (intake::sees_all(p) || f.owner == p.actor))
+        .ok_or(WebError(StatusCode::NOT_FOUND))
+}
+#[derive(Deserialize)]
+struct ProgressForm {
+    csrf: String,
+    /// How many files there are to send this time. Left out at the end.
+    files: Option<i32>,
+}
+/// The browser says when it starts sending a folder again, and when it gets to the end.
+async fn progress(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    Form(form): Form<ProgressForm>,
+) -> Result<Json<serde_json::Value>> {
+    web::check_origin(&state, &headers)?;
+    let session = viewer(&state, &headers, org).await?;
+    web::csrf(&session, Some(&form.csrf))?;
+    let p = &session.principal;
+    let folder = visible(&state, p, id).await?;
+    if !p.allows(Action::Submit) || folder.owner != p.actor {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    let tenant = state.store.tenant(org);
+    match form.files {
+        Some(files) => tenant.resume_folder(&p.actor, id, fits(files)?).await?,
+        None => tenant.finish_folder(&p.actor, id).await?,
+    }
+    Ok(Json(serde_json::json!({})))
+}
+/// What's already here, so carrying on sends only what's new, changed or didn't finish.
+async fn sent(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>> {
+    let session = viewer(&state, &headers, org).await?;
+    let folder = visible(&state, &session.principal, id).await?;
+    let files = state.store.tenant(org).folder_files(folder.id).await?;
+    let done = files.into_iter().filter_map(|f| match f.file {
+        Ok(listed) if f.settled => Some((f.path, listed.intake.sha256.into())),
+        _ => None,
+    });
+    Ok(Json(serde_json::Value::Object(done.collect())))
+}
+#[derive(Default)]
+struct Part {
+    csrf: Option<String>,
+    path: Option<String>,
+    skipped: Option<String>,
+    content: Option<Vec<u8>>,
+}
+async fn add(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    mut form: Multipart,
+) -> Result<Response> {
+    let bad = |e: axum::extract::multipart::MultipartError| WebError(e.status());
+    web::check_origin(&state, &headers)?;
+    let session = viewer(&state, &headers, org).await?;
+    let p = &session.principal;
+    let folder = visible(&state, p, id).await?;
+    if !p.allows(Action::Submit) || folder.owner != p.actor {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    let _turn = intake::turn(&state).await?;
+    let mut part = Part::default();
+    while let Some(field) = form.next_field().await.map_err(bad)? {
+        match field.name() {
+            Some("csrf") => part.csrf = Some(field.text().await.map_err(bad)?),
+            Some("path") => part.path = Some(field.text().await.map_err(bad)?),
+            Some("skipped") => part.skipped = Some(field.text().await.map_err(bad)?),
+            Some("file") => {
+                // The token comes first, so nothing is buffered for a forged request.
+                web::csrf(&session, part.csrf.as_deref())?;
+                part.content = Some(Vec::from(field.bytes().await.map_err(bad)?));
+            }
+            _ => return Err(WebError(StatusCode::BAD_REQUEST)),
+        }
+    }
+    web::csrf(&session, part.csrf.as_deref())?;
+    let path = part.path.ok_or(WebError(StatusCode::BAD_REQUEST))?;
+    let answer = |result: &str, message: &str| {
+        let body = serde_json::json!({ "result": result, "message": message });
+        Ok(Json(body).into_response())
+    };
+    let odd = !valid_path(&path);
+    let path = if odd { safe_path(&path) } else { path };
+    let place = Place {
+        folder: folder.id,
+        path: &path,
+    };
+    let tenant = state.store.tenant(org);
+    let sent = match odd {
+        true => Err(Refused::Because("Its name, or a folder\u{2019}s name, has something in it that Windows doesn\u{2019}t allow. It\u{2019}s shown here with _ instead. Rename it, then choose the folder again.".into())),
+        false => one(&state, p, &folder, place, part.skipped, part.content).await,
+    };
+    match sent {
+        Ok(true) => answer("sent", ""),
+        Ok(false) => answer("same", ""),
+        Err(Refused::Because(why)) => {
+            let signed = why == ScriptError::AlreadySigned.to_string();
+            let why = if signed { ALREADY_SIGNED } else { &why };
+            let placed = tenant.leave_out(&p.actor, place, why).await;
+            match placed {
+                Ok(Placed::Done) => answer("left_out", why),
+                // Someone who put the signed copies back in their folder has nothing to fix.
+                Ok(Placed::Kept) if signed => answer("same", ""),
+                Ok(Placed::Kept) => answer("kept", why),
+                // Every place in the folder is taken.
+                Err(brigalow_store::Error::Invalid) => answer("full", ""),
+                Err(e) => Err(e.into()),
+            }
+        }
+        Err(Refused::Undecided) => answer("kept", "The version you sent before is still being checked or reviewed. Send this one once that\u{2019}s decided."),
+        Err(Refused::Full) => Err(WebError(StatusCode::TOO_MANY_REQUESTS)),
+        Err(Refused::Broken) => Err(WebError(StatusCode::SERVICE_UNAVAILABLE)),
+    }
+}
+/// Sends one file for checking. False if an identical one is already in the folder.
+async fn one(
+    state: &AppState,
+    p: &Principal,
+    folder: &Folder,
+    place: Place<'_>,
+    skipped: Option<String>,
+    content: Option<Vec<u8>>,
+) -> std::result::Result<bool, Refused> {
+    let name = place.path.rsplit('/').next().unwrap_or_default();
+    if let Some(why) = intake::refusal(name, intake::takes_in(state, p.org_id, folder.project)) {
+        return Err(Refused::Because(why));
+    }
+    if kind(name) == Kind::Program {
+        return Err(Refused::Because("Upload programs and installers on the Scripts page, so you can say where each one came from.".into()));
+    }
+    let content = match (skipped.as_deref(), content) {
+        (Some("big"), _) => {
+            let most = brigalow_core::intake::most_bytes(name) / 1_048_576;
+            return Err(Refused::Because(format!(
+                "It\u{2019}s bigger than {most} MB, which is the most Brigalow can check."
+            )));
+        }
+        (Some(_), _) | (None, None) => {
+            return Err(Refused::Because("Your computer couldn\u{2019}t read it. Close it if it\u{2019}s open, then choose the folder again.".into()));
+        }
+        (None, Some(content)) => content,
+    };
+    let sha256 = format!("{:x}", Sha256::digest(&content));
+    let tenant = state.store.tenant(p.org_id);
+    let same = tenant.same_file(&p.actor, place, name, &sha256).await;
+    match same.map_err(|_| Refused::Broken)? {
+        Some(Placed::Done) => return Ok(false),
+        Some(Placed::Kept) => return Err(Refused::Undecided),
+        None => {}
+    }
+    let said = Said::new(folder.reference.as_deref(), None);
+    intake::accept(state, p, folder.project, name, said, content, Some(place)).await?;
+    Ok(true)
+}
+
+/// The next file in a folder that's waiting for this person.
+pub(crate) async fn next(state: &AppState, p: &Principal, folder: Uuid) -> Result<Option<Uuid>> {
+    let now = crate::auth::now();
+    let files = state.store.tenant(p.org_id).folder_files(folder).await?;
+    let next = files.iter().find(|f| waits_for(f, p, now));
+    Ok(next.and_then(|f| f.file.as_ref().ok().map(|l| l.intake.id)))
+}
+fn waits_for(file: &FolderFile, p: &Principal, now: i64) -> bool {
+    let request = file.file.as_ref().ok().and_then(|l| l.request.as_ref());
+    request.is_some_and(|r| {
+        let approval = r.approval.as_ref();
+        r.state == "awaiting_approval" && approval.is_some_and(|a| a.may_decide(p, now))
+    })
+}
+/// Some of the signed copies, as one download.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Zip {
+    pub label: String,
+    /// The first and last file in it. Their places in the folder never change, but numbers would.
+    pub from: String,
+    pub to: String,
+}
+pub(crate) struct Line {
+    pub path: String,
+    /// `None` if it was never sent for checking.
+    pub id: Option<Uuid>,
+    pub status: Status,
+    pub note: String,
+    pub at: Option<When>,
+}
+#[derive(Template)]
+#[template(path = "folder.html")]
+pub(crate) struct FolderTemplate {
+    pub shell: web::Shell,
+    pub id: Uuid,
+    pub name: String,
+    pub who: String,
+    pub mine: bool,
+    pub when: When,
+    pub reference: Option<String>,
+    pub counts: Counts,
+    /// How many the browser set out to send.
+    pub expected: i32,
+    /// It hasn't got to the end. It may still be sending, or have stopped.
+    pub sending: bool,
+    pub stopped_early: bool,
+    /// Files waiting for this person's decision, and the first of them.
+    pub yours: usize,
+    pub next: Option<Uuid>,
+    /// When Brigalow starts deleting the signed copies.
+    pub keep_until: Option<When>,
+    /// What just happened, after choosing the folder again.
+    pub said: Option<String>,
+    pub chooser: Option<Chooser>,
+    pub zips: Vec<Zip>,
+    pub filters: Vec<Filter>,
+    pub show: &'static str,
+    pub lines: Vec<Line>,
+    pub pages: Vec<(usize, bool)>,
+}
+fn left_out(problem: &str) -> Status {
+    Status {
+        label: match problem == ALREADY_SIGNED {
+            true => "Already signed",
+            false => "Left out",
+        },
+        tone: "",
+        busy: false,
+    }
+}
+fn line(file: FolderFile, p: &Principal, now: i64, people: &People) -> Line {
+    match file.file {
+        Ok(listed) => {
+            let row = Row::new(&listed, p, now, people);
+            // With this many files, most of them aren't being checked yet.
+            let queued = listed.intake.state == Checked::Scanning;
+            Line {
+                path: file.path,
+                id: Some(row.id),
+                status: row.status,
+                note: if queued {
+                    "Waiting its turn".into()
+                } else {
+                    row.note
+                },
+                at: row.at,
+            }
+        }
+        Err(problem) => Line {
+            path: file.path,
+            id: None,
+            status: left_out(&problem),
+            note: problem,
+            at: None,
+        },
+    }
+}
+/// Signed copies that can still be downloaded: where each one goes, its upload, its size and when it was signed.
+struct Ready {
+    path: String,
+    id: Uuid,
+    size: usize,
+    at: Option<i64>,
+}
+fn ready(files: &[FolderFile]) -> Vec<Ready> {
+    let signed = |l: &&Listed| crate::outcome::state(l) == "signed" && l.deleted_at.is_none();
+    let each = files.iter().filter_map(|f| {
+        let listed = f.file.as_ref().ok().filter(signed)?;
+        Some(Ready {
+            path: f.path.clone(),
+            id: listed.intake.id,
+            size: listed.intake.size,
+            at: listed.request.as_ref().and_then(|r| r.closed_at),
+        })
+    });
+    each.collect()
+}
+fn zips(ready: &[Ready]) -> Vec<Zip> {
+    let mut parts: Vec<(usize, usize)> = vec![];
+    let (mut start, mut size) = (0, 0);
+    for (i, file) in ready.iter().enumerate() {
+        if i > start && (i - start >= ZIP_FILES || size + file.size > ZIP_BYTES) {
+            parts.push((start, i));
+            (start, size) = (i, 0);
+        }
+        size += file.size;
+    }
+    if start < ready.len() {
+        parts.push((start, ready.len()));
+    }
+    let only = parts.len() == 1;
+    let zip = |(start, end): (usize, usize)| Zip {
+        label: match (only, end - start) {
+            (true, 1) => "Download the signed copy (.zip)".into(),
+            (true, n) => format!("Download {n} signed copies (.zip)"),
+            _ => format!("Download signed copies {} to {end} (.zip)", start + 1),
+        },
+        from: ready[start].path.clone(),
+        to: ready[end - 1].path.clone(),
+    };
+    parts.into_iter().map(zip).collect()
+}
+#[derive(Default, Deserialize)]
+struct PageQuery {
+    #[serde(default)]
+    show: Option<String>,
+    #[serde(default)]
+    page: usize,
+    /// How many files were just sent, and how many hadn't changed.
+    sent: Option<u32>,
+    same: Option<u32>,
+}
+const LEFT_OUT: &str = "left_out";
+/// A browser that has sent nothing for this many seconds has stopped. Waiting for a turn sends nothing either, so
+/// it's long enough for the slowest checks.
+const SENDING: i64 = 10 * 60;
+/// Builds the page from what's stored, so tests can draw any folder.
+pub(crate) fn view(
+    shell: web::Shell,
+    p: &Principal,
+    now: i64,
+    (folder, files): (Folder, Vec<FolderFile>),
+    people: &People,
+    (show, page): (&str, usize),
+    chooser: Option<Chooser>,
+) -> FolderTemplate {
+    let zips = zips(&ready(&files));
+    let mut yours = files.iter().filter(|f| waits_for(f, p, now));
+    let next = yours
+        .next()
+        .and_then(|f| f.file.as_ref().ok().map(|l| l.intake.id));
+    let yours = usize::from(next.is_some()) + yours.count();
+    let short = folder.sent_at.is_none();
+    let recent = folder.added_at.unwrap_or(folder.created_at) + SENDING > now;
+    let lines: Vec<Line> = files.into_iter().map(|f| line(f, p, now, people)).collect();
+    let groups = Show::EVERY
+        .into_iter()
+        .map(|(group, name, label)| (Some(group), name, label));
+    let groups: Vec<_> = groups.chain([(None, LEFT_OUT, "Left out")]).collect();
+    let within = |group: Option<Show>, line: &Line| match group {
+        Some(Show::All) => true,
+        Some(group) => line.id.is_some() && group.includes(&line.status),
+        None => line.id.is_none(),
+    };
+    let current = groups.iter().find(|(_, name, _)| *name == show);
+    let (group, show, _) = *current.unwrap_or(&groups[0]);
+    let filters = groups.iter().map(|(group, name, label)| Filter {
+        name,
+        label,
+        count: lines.iter().filter(|l| within(*group, l)).count(),
+        current: *name == show,
+    });
+    let filters = filters.collect();
+    let mut lines: Vec<Line> = lines.into_iter().filter(|l| within(group, l)).collect();
+    let last = lines.len().div_ceil(PAGE).max(1);
+    let page = page.clamp(1, last);
+    lines = lines
+        .into_iter()
+        .skip((page - 1) * PAGE)
+        .take(PAGE)
+        .collect();
+    FolderTemplate {
+        shell,
+        id: folder.id,
+        who: people.short(&folder.owner),
+        mine: folder.owner == p.actor,
+        name: folder.name,
+        when: When(folder.created_at),
+        reference: folder.reference,
+        counts: folder.counts,
+        expected: folder.expected,
+        sending: short && recent,
+        stopped_early: short && !recent,
+        yours,
+        next,
+        keep_until: None,
+        said: None,
+        chooser,
+        zips,
+        filters,
+        show,
+        lines,
+        pages: match last {
+            1 => vec![],
+            _ => (1..=last).map(|n| (n, n == page)).collect(),
+        },
+    }
+}
+/// Everyone whose name a folder may need.
+async fn people_in(
+    state: &AppState,
+    p: &Principal,
+    folder: &Folder,
+    files: &[FolderFile],
+) -> Result<People> {
+    let listed = files.iter().filter_map(|f| f.file.as_ref().ok());
+    let mut actors: Vec<&str> = listed.flat_map(intake::involved).collect();
+    actors.push(&folder.owner);
+    actors.sort_unstable();
+    actors.dedup();
+    Ok(People::load(&state.store.tenant(p.org_id), &p.actor, actors.into_iter()).await?)
+}
+async fn page(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(Uuid, Uuid)>,
+    Query(query): Query<PageQuery>,
+    headers: HeaderMap,
+) -> Result<Html<String>> {
+    let session = viewer(&state, &headers, org).await?;
+    let p = &session.principal;
+    let folder = visible(&state, p, id).await?;
+    let files = state.store.tenant(org).folder_files(id).await?;
+    let people = people_in(&state, p, &folder, &files).await?;
+    let chooser = chooser(&state, p, Some(&folder)).await?;
+    let shell = web::Shell::load(&state, org, &session, "scripts").await?;
+    let first = ready(&files).iter().filter_map(|r| r.at).min();
+    let mut page = view(
+        shell,
+        p,
+        crate::auth::now(),
+        (folder, files),
+        &people,
+        (query.show.as_deref().unwrap_or_default(), query.page),
+        chooser,
+    );
+    let kept = state.store.tenant(org).retention().await?.zip(first);
+    page.keep_until = kept.and_then(|(r, signed)| r.until(true, signed)).map(When);
+    page.said = query.sent.zip(query.same).map(|(sent, same)| {
+        let files = if sent == 1 { "file" } else { "files" };
+        format!("{sent} {files} sent. {same} hadn\u{2019}t changed.")
+    });
+    html(page)
+}
+/// One value for a spreadsheet. A name that starts like a formula mustn't become one.
+fn cell(value: &str) -> String {
+    let formula = value.starts_with(['=', '+', '-', '@', '\t', '\r']);
+    let quote = if formula { "'" } else { "" };
+    format!("\"{quote}{}\"", value.replace('"', "\"\""))
+}
+/// The report, for a spreadsheet or an assessor.
+fn csv(files: Vec<FolderFile>, p: &Principal, now: i64, people: &People, site: &str) -> String {
+    // Excel needs the mark at the start to read names that aren't in English.
+    let mut out = String::from("\u{feff}\"File\",\"Status\",\"Details\",\"Risk\",\"What the checks found\",\"Finished (UTC)\",\"SHA-256 of the original\",\"Link\"\r\n");
+    for file in files {
+        let about = file.file.as_ref().ok().map(|listed| {
+            let verdict = listed.intake.verdict.as_ref();
+            let found: Vec<String> = verdict
+                .into_iter()
+                .flat_map(|v| v.found())
+                .map(|f| match f.line {
+                    Some(n) => format!("Line {n}: {}", f.detail),
+                    None => f.detail.clone(),
+                })
+                .collect();
+            (
+                verdict.map_or("", |v| v.severity.as_str()),
+                found.join("; "),
+                listed.intake.sha256.clone(),
+                format!("{site}/orgs/{}/scripts/{}", p.org_id, listed.intake.id),
+            )
+        });
+        let (risk, found, sha256, link) = about.unwrap_or_default();
+        let line = line(file, p, now, people);
+        let at = line.at.map(|w| w.plain()).unwrap_or_default();
+        let cells = [
+            &line.path,
+            line.status.label,
+            &line.note,
+            risk,
+            &found,
+            &at,
+            &sha256,
+            &link,
+        ];
+        out += &cells.map(cell).join(",");
+        out += "\r\n";
+    }
+    out
+}
+async fn report(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let session = viewer(&state, &headers, org).await?;
+    let p = &session.principal;
+    let folder = visible(&state, p, id).await?;
+    let files = state.store.tenant(org).folder_files(id).await?;
+    let people = people_in(&state, p, &folder, &files).await?;
+    let site = web::site(&state)?;
+    let text = csv(files, p, crate::auth::now(), &people, site);
+    let name = format!("{} - report.csv", folder.name);
+    let mut response = intake::attachment((name, text.into_bytes()));
+    let csv = header::HeaderValue::from_static("text/csv; charset=utf-8");
+    response.headers_mut().insert(header::CONTENT_TYPE, csv);
+    Ok(response)
+}
+/// What the .zip writer has written and nobody has sent yet.
+#[derive(Clone, Default)]
+struct Written(Arc<Mutex<Vec<u8>>>);
+impl Written {
+    fn take(&self) -> Vec<u8> {
+        std::mem::take(&mut self.0.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+}
+impl Write for Written {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        all.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+type Writer = zip::ZipWriter<zip::write::StreamWriter<Written>>;
+fn stamp(at: Option<i64>) -> zip::DateTime {
+    let at = at.and_then(|at| time::OffsetDateTime::from_unix_timestamp(at).ok());
+    at.and_then(|t| {
+        let (date, time) = (t.date(), t.time());
+        zip::DateTime::from_date_and_time(
+            u16::try_from(date.year()).ok()?,
+            date.month().into(),
+            date.day(),
+            time.hour(),
+            time.minute(),
+            time.second(),
+        )
+        .ok()
+    })
+    .unwrap_or_default()
+}
+async fn write(
+    mut zip: Writer,
+    path: String,
+    at: Option<i64>,
+    bytes: Vec<u8>,
+) -> std::io::Result<Writer> {
+    let work = tokio::task::spawn_blocking(move || {
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated)
+            .last_modified_time(stamp(at));
+        zip.start_file(path, options)?;
+        zip.write_all(&bytes)?;
+        Ok(zip)
+    });
+    work.await.map_err(std::io::Error::other)?
+}
+#[derive(Deserialize)]
+struct Range {
+    from: String,
+    to: String,
+}
+async fn signed(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(Uuid, Uuid)>,
+    Query(range): Query<Range>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let session = viewer(&state, &headers, org).await?;
+    let p = session.principal.clone();
+    let folder = visible(&state, &p, id).await?;
+    let ready = ready(&state.store.tenant(org).folder_files(id).await?);
+    let at = |path: &str| ready.iter().position(|r| r.path == path);
+    let (Some(first), Some(last)) = (at(&range.from), at(&range.to)) else {
+        return Err(WebError(StatusCode::NOT_FOUND));
+    };
+    if first > last {
+        return Err(WebError(StatusCode::BAD_REQUEST));
+    }
+    let files: Vec<Ready> = ready
+        .into_iter()
+        .skip(first)
+        .take(last - first + 1)
+        .collect();
+    let turn = intake::zip_turn(&state).await?;
+    let (send, receive) = tokio::sync::mpsc::channel::<std::io::Result<Bytes>>(2);
+    let top = folder.name.clone();
+    // One file is in memory at a time, however many there are.
+    tokio::spawn(async move {
+        let _turn = turn;
+        let written = Written::default();
+        let done = async {
+            let mut zip = zip::ZipWriter::new_stream(written.clone());
+            let mut missing = vec![];
+            for file in files {
+                match intake::signed(&state, &p, file.id).await {
+                    Ok((_, bytes)) => {
+                        let path = format!("{top}/{}", file.path);
+                        zip = write(zip, path, file.at, bytes).await?;
+                    }
+                    Err(_) => missing.push(file.path),
+                }
+                let bytes = written.take();
+                // Nobody's listening any more, or they've stopped reading.
+                let sent = send.send_timeout(Ok(bytes.into()), STALLED);
+                if sent.await.is_err() {
+                    return Err(std::io::ErrorKind::TimedOut.into());
+                }
+            }
+            if !missing.is_empty() {
+                let text = format!("These files are signed, but Brigalow couldn\u{2019}t include them. Open each one in Brigalow to see why.\r\n\r\n{}\r\n", missing.join("\r\n"));
+                let path = format!("{top}/NOT INCLUDED.txt");
+                zip = write(zip, path, None, text.into_bytes()).await?;
+            }
+            zip.finish()?;
+            let _ = send.send_timeout(Ok(written.take().into()), STALLED).await;
+            Ok::<_, std::io::Error>(())
+        };
+        if let Err(e) = done.await {
+            // Ends the download early, so the browser says it failed instead of saving half a file.
+            let _ = send.send_timeout(Err(e), STALLED).await;
+        }
+    });
+    let stream = futures_util::stream::unfold(receive, |mut receive| async move {
+        receive.recv().await.map(|next| (next, receive))
+    });
+    let mut response = intake::attachment((format!("{} - signed.zip", folder.name), vec![]));
+    let zip = header::HeaderValue::from_static("application/zip");
+    response.headers_mut().insert(header::CONTENT_TYPE, zip);
+    response.headers_mut().remove(header::CONTENT_LENGTH);
+    *response.body_mut() = Body::from_stream(stream);
+    Ok(response)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn file(path: &str, size: usize) -> Ready {
+        Ready {
+            path: path.into(),
+            id: Uuid::nil(),
+            size,
+            at: None,
+        }
+    }
+    #[test]
+    fn downloads_are_split_by_number_and_by_size() {
+        assert_eq!(zips(&[]), []);
+        let one = zips(&[file("a.ps1", 1)]);
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0].label, "Download the signed copy (.zip)");
+        let many: Vec<_> = (0..600).map(|i| file(&format!("{i:03}.ps1"), 1)).collect();
+        let parts = zips(&many);
+        let ends: Vec<_> = parts.iter().map(|z| (&*z.from, &*z.to)).collect();
+        assert_eq!(
+            ends,
+            [
+                ("000.ps1", "249.ps1"),
+                ("250.ps1", "499.ps1"),
+                ("500.ps1", "599.ps1")
+            ]
+        );
+        assert_eq!(parts[1].label, "Download signed copies 251 to 500 (.zip)");
+        // A file as big as the limit still goes somewhere.
+        let big = [file("a", ZIP_BYTES), file("b", 1), file("c", ZIP_BYTES)];
+        assert_eq!(zips(&big).len(), 3);
+    }
+    #[test]
+    fn a_spreadsheet_never_runs_a_file_name() {
+        assert_eq!(cell("=cmd|' /C calc'!A0"), "\"'=cmd|' /C calc'!A0\"");
+        assert_eq!(cell("@SUM(1)"), "\"'@SUM(1)\"");
+        assert_eq!(cell("Say \"hi\", twice"), "\"Say \"\"hi\"\", twice\"");
+        assert_eq!(cell("Finance/a.ps1"), "\"Finance/a.ps1\"");
+    }
+    #[test]
+    fn a_folder_name_is_always_safe_to_use_for_a_file() {
+        assert_eq!(named("Finance scripts"), "Finance scripts");
+        assert_eq!(named("  Finance\tscripts.  "), "Finance scripts");
+        for odd in ["", "..", "a/b", "C:", "nul", "a\\b"] {
+            assert_eq!(named(odd), "Folder", "{odd:?}");
+        }
+    }
+    #[tokio::test]
+    async fn the_zip_opens_and_keeps_its_folders() {
+        let written = Written::default();
+        let zip = zip::ZipWriter::new_stream(written.clone());
+        let zip = write(
+            zip,
+            "Top/a/One.ps1".into(),
+            Some(1_798_156_800),
+            b"one".to_vec(),
+        )
+        .await;
+        let zip = write(
+            zip.unwrap(),
+            "Top/B\u{fc}cher/Two.ps1".into(),
+            None,
+            b"two".to_vec(),
+        );
+        zip.await.unwrap().finish().unwrap();
+        let mut read = zip::ZipArchive::new(std::io::Cursor::new(written.take())).unwrap();
+        let names: Vec<_> = (0..read.len())
+            .map(|i| read.by_index(i).unwrap().name().unwrap().to_string())
+            .collect();
+        assert_eq!(names, ["Top/a/One.ps1", "Top/B\u{fc}cher/Two.ps1"]);
+        let mut one = read.by_index(0).unwrap();
+        assert_eq!(one.last_modified().unwrap().year(), 2026);
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut one, &mut text).unwrap();
+        assert_eq!(text, "one");
+    }
+}

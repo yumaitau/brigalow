@@ -3449,6 +3449,8 @@ mod alerts;
 #[cfg(feature = "tool-tests")]
 #[path = "support/csc.rs"]
 mod csc;
+#[path = "support/folders.rs"]
+mod folders;
 #[path = "support/intake.rs"]
 mod intake;
 #[path = "support/macros.rs"]

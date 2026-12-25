@@ -1,8 +1,8 @@
 //! Renders every page with sample data. Set BRIGALOW_UI_DIR to also write the pages to a folder,
 //! so they can be opened in a browser without a database or sign-in.
 use crate::{
-    approvals::{Entry, Pending, QueueTemplate, RequestTemplate, Settled},
-    help,
+    approvals::{group, Entry, Pending, QueueTemplate, RequestTemplate, Settled},
+    folders, help,
     intake::{
         choices, filter, view, ListTemplate, ListedSince, PageTemplate, Reading, Row, Show,
         Summary, Takes,
@@ -32,6 +32,7 @@ use brigalow_crypto::office;
 use brigalow_store::{
     access::{Access, User},
     approvals::{Decided, Progress},
+    folders::{Counts, Folder, FolderFile, Source},
     intake::Listed,
     intel::Technique,
 };
@@ -935,6 +936,118 @@ fn list(viewer: &str, show: Show, rows: Vec<Row>) -> ListTemplate {
         max_files: 20,
     }
 }
+/// A folder of old scripts, as its owner or a reviewer sees it.
+fn folder(viewer: &str, kinds: &[Sample], show: &str) -> folders::FolderTemplate {
+    let signed = [
+        "Month end/Get-LargeFiles.ps1",
+        "Month end/Archive/Get-LargeFiles.ps1",
+        "Print servers/Restart-PrintSpooler.ps1",
+        "Profiles/Remove-StaleProfiles.ps1",
+        "Updates/Install-Updates.ps1",
+        "Updates/Old/Get-Status.ps1",
+    ];
+    let mut files: Vec<_> = kinds
+        .iter()
+        .zip(signed)
+        .map(|(kind, path)| FolderFile {
+            path: path.into(),
+            file: Ok(sample(*kind).0),
+            settled: true,
+        })
+        .collect();
+    let old = "Brigalow can\u{2019}t sign macros in .xls files. In Office, use Save As to save it as .xlsm, then upload that.";
+    for (path, why) in [
+        ("Budget/Forecast.xls", old),
+        (
+            "Vendor/Setup.ps1",
+            "It already has a signature. Check in Windows that it\u{2019}s one you trust.",
+        ),
+    ] {
+        files.push(FolderFile {
+            path: path.into(),
+            file: Err(why.into()),
+            settled: false,
+        });
+    }
+    let states: Vec<_> = kinds.iter().map(|k| sample(*k).0).collect();
+    let count = |names: &[&str]| {
+        let mine = states.iter().filter(|l| names.contains(&outcome::state(l)));
+        mine.count() as i64
+    };
+    let counts = Counts {
+        files: files.len() as i64,
+        busy: count(&["scanning", "signing"]),
+        review: count(&["awaiting_approval"]),
+        signed: count(&["signed"]),
+        stopped: count(&["blocked", "rejected", "expired", "failed"]),
+        left_out: 2,
+    };
+    let project = (Uuid::from_u128(2), "Internal scripts".to_string());
+    let about = Folder {
+        id: Uuid::from_u128(21),
+        project: project.0,
+        owner: "sam".into(),
+        name: "Finance scripts".into(),
+        reference: Some("CHG0031337".into()),
+        created_at: NOW - 86400,
+        added_at: Some(NOW - 80000),
+        expected: counts.files as i32,
+        sent_at: Some(NOW - 79000),
+        counts,
+    };
+    let (shell, chooser) = match viewer {
+        "sam" => (
+            developer("scripts"),
+            Some(folders::Chooser::new(
+                Some((about.id, about.name.clone())),
+                vec![project],
+                Takes::default(),
+            )),
+        ),
+        _ => (shell("scripts"), None),
+    };
+    let viewed = (about, files);
+    folders::view(
+        shell,
+        &person(viewer),
+        NOW,
+        viewed,
+        &people(viewer),
+        (show, 1),
+        chooser,
+    )
+}
+fn folder_list(viewer: &str, takes: Takes) -> folders::IndexTemplate {
+    let row = |name: &str, counts: [i64; 5]| folders::FolderRow {
+        id: Uuid::from_u128(21),
+        name: name.into(),
+        who: if viewer == "sam" { "You" } else { "Sam Riley" }.into(),
+        when: When(NOW - 86400),
+        counts: Counts {
+            files: counts.iter().sum(),
+            signed: counts[0],
+            review: counts[1],
+            busy: counts[2],
+            stopped: counts[3],
+            left_out: counts[4],
+        },
+    };
+    folders::IndexTemplate {
+        shell: match viewer {
+            "sam" => developer("scripts"),
+            _ => shell("scripts"),
+        },
+        chooser: (viewer == "sam").then(|| {
+            let project = (Uuid::from_u128(2), "Internal scripts".into());
+            folders::Chooser::new(None, vec![project], takes)
+        }),
+        all: viewer != "sam",
+        folders: vec![
+            row("Finance scripts", [212, 34, 18, 7, 11]),
+            row("Login scripts", [41, 0, 0, 2, 0]),
+        ],
+    }
+}
 fn overview(viewer: &str) -> HomeTemplate {
     let all = rows(viewer);
     let count = |show: Show| all.iter().filter(|r| show.includes(&r.status)).count();
@@ -966,6 +1079,7 @@ fn waiting(name: &str, who: &str, why_not: Option<&str>) -> Pending {
         who: who.into(),
         closes: Some(When(NOW + 86400 * 7 - 3600)),
         why_not: why_not.map(Into::into),
+        files: None,
     }
 }
 fn settled(name: &str, kind: Sample) -> Settled {
@@ -1107,6 +1221,69 @@ fn pages() -> Vec<(&'static str, String)> {
                 .render(),
             ),
         ),
+        ("folders", render(folder_list("sam", Takes::default()).render())),
+        ("folders-with-macros", render(folder_list("sam", MACROS).render())),
+        ("folders-all", render(folder_list("alex", MACROS).render())),
+        (
+            "folder",
+            render(folder("sam", &EVERY[..6], "all").render()),
+        ),
+        (
+            "folder-review",
+            render(folder("alex", &[Sample::Signed, Sample::Waiting, Sample::Waiting], "review").render()),
+        ),
+        (
+            "folder-finished",
+            render(folder("sam", &[Sample::Signed, Sample::Signed, Sample::Approved], "all").render()),
+        ),
+        (
+            "folder-stopped",
+            render({
+                let mut page = folder("sam", &EVERY[..6], "all");
+                (page.expected, page.stopped_early, page.counts.busy) = (120, true, 0);
+                page.render()
+            }),
+        ),
+        (
+            "folder-sending",
+            render({
+                let mut page = folder("sam", &EVERY[..6], "all");
+                (page.expected, page.sending) = (120, true);
+                page.render()
+            }),
+        ),
+        (
+            "script-from-folder-decided",
+            render({
+                let mut page = script(Sample::Approved, "alex");
+                page.folder = Some(Source {
+                    folder: Uuid::from_u128(21),
+                    name: "Finance scripts".into(),
+                    path: "Updates/Old/Get-Status.ps1".into(),
+                    created_at: NOW - 86400,
+                });
+                (page.decided, page.can_download) = (true, false);
+                page.next = Some(Uuid::from_u128(12));
+                page.render()
+            }),
+        ),
+        (
+            "folder-left-out",
+            render(folder("sam", &[Sample::Signed], "left_out").render()),
+        ),
+        (
+            "script-from-folder",
+            render({
+                let mut page = script(Sample::Waiting, "alex");
+                page.folder = Some(Source {
+                    folder: Uuid::from_u128(21),
+                    name: "Finance scripts".into(),
+                    path: "Print servers/Restart-PrintSpooler.ps1".into(),
+                    created_at: NOW - 86400,
+                });
+                page.render()
+            }),
+        ),
         (
             "script-line-endings",
             render(unix(Sample::Checking, "alex").render()),
@@ -1183,6 +1360,44 @@ fn pages() -> Vec<(&'static str, String)> {
                 }
                 .render(),
             ),
+        ),
+        (
+            "approvals-folder",
+            render({
+                let source = |path: &str| Source {
+                    folder: Uuid::from_u128(21),
+                    name: "Finance scripts".into(),
+                    path: path.into(),
+                    created_at: NOW - 86400,
+                };
+                let many: Vec<_> = (0..34).map(|i| source(&format!("{i}.ps1"))).collect();
+                let alone = Source {
+                    folder: Uuid::from_u128(22),
+                    ..source("Get-Status.ps1")
+                };
+                let mut rows = vec![(waiting("Restart-IIS.ps1", "Jo Nguyen", None), None)];
+                rows.extend(many.iter().map(|s| (waiting(&s.path, "Sam Riley", None), Some(s))));
+                rows.push((waiting("Get-Status.ps1", "Sam Riley", None), Some(&alone)));
+                let mine = group(rows, Uuid::from_u128(1));
+                // The one file from another folder is easier to open directly.
+                let names: Vec<_> = mine.iter().map(|r| (r.name.as_str(), r.files)).collect();
+                assert_eq!(
+                    names,
+                    [
+                        ("Restart-IIS.ps1", None),
+                        ("Finance scripts", Some(34)),
+                        ("Get-Status.ps1", None)
+                    ]
+                );
+                QueueTemplate {
+                    shell: shell("requests"),
+                    is_approver: true,
+                    mine,
+                    others: vec![],
+                    decided: vec![],
+                }
+                .render()
+            }),
         ),
         (
             "approvals-empty",
@@ -1736,6 +1951,7 @@ fn guides_name_only_buttons_links_and_messages_that_exist() {
                 None => [
                     "",
                     "/scripts",
+                    "/folders",
                     "/requests",
                     "/users",
                     "/audit",
@@ -1946,6 +2162,75 @@ fn programs_are_shown_for_what_they_are() {
     }
 }
 #[test]
+fn folders_say_what_happened_and_never_decide() {
+    let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+    let mine = page("folder");
+    for text in [
+        "1 still being checked",
+        ">2 of 8<",
+        "Month end/Archive/Get-LargeFiles.ps1",
+        "Download 2 signed copies (.zip)",
+        "Download the report (.csv)",
+        "Changed something, or didn\u{2019}t finish sending?",
+        "Already signed",
+        "Brigalow can\u{2019}t sign macros in .xls files",
+    ] {
+        assert!(mine.contains(text), "{text}");
+    }
+    // The files' own places in the folder are in the link, so it never gives out different ones later.
+    assert!(mine.contains("signed?from=Profiles%2FRemove-StaleProfiles.ps1&to="));
+    let review = page("folder-review");
+    assert!(review.contains("They\u{2019}re all waiting for you"));
+    assert!(!review.contains(">Month end/Get-LargeFiles.ps1<") && !review.contains("Send what"));
+    // The script that sends files is only there with its form.
+    for name in ["folders", "folders-all", "folder", "folder-review"] {
+        let html = page(name);
+        assert_eq!(
+            html.contains("folder.js"),
+            html.contains("data-folder="),
+            "{name}"
+        );
+    }
+    // A list has nothing to approve with: that's only on each file's own page.
+    for name in ["folder", "folder-review", "folders-all", "approvals-folder"] {
+        let html = page(name);
+        assert!(
+            !html.contains("name=\"decision\"") && !html.contains("/decisions"),
+            "{name}"
+        );
+    }
+    let finished = page("folder-finished");
+    assert!(finished.contains(">Finished: 3 signed, 0 not signed, 2 not checked<"));
+    assert!(!finished.contains("hx-get"));
+    // One that stopped part way never looks finished.
+    let stopped = page("folder-stopped");
+    assert!(stopped.contains("Only 8 of 120 files were sent") && !stopped.contains(">Finished"));
+    assert!(page("folder-sending").contains("Sending: 8 of 120 so far"));
+    assert!(page("script-from-folder-decided").contains("Review the next file in Finance scripts"));
+    assert!(review.contains(">Review the next file</a>"));
+    for name in ["folders", "folder"] {
+        assert!(page(name).contains("Take out passwords"), "{name}");
+    }
+    let left_out = page("folder-left-out");
+    assert!(
+        left_out.contains("Vendor/Setup.ps1")
+            && !left_out.contains(">Month end/Get-LargeFiles.ps1<")
+    );
+    let file = page("script-from-folder");
+    assert!(file.contains("From Finance scripts/Print servers/Restart-PrintSpooler.ps1"));
+    let queue = page("approvals-folder");
+    assert!(queue.contains("folder, 34 files") && queue.contains(">Open folder</a>"));
+    // Office files are only offered where they're turned on. Otherwise the report just mentions them.
+    let endings = |name: &str| {
+        let html = page(name);
+        let list = html.split("data-endings=\"").nth(1).unwrap().to_string();
+        list.split('"').next().unwrap().to_string()
+    };
+    assert!(
+        !endings("folders").contains("xlsm") && endings("folders-with-macros").contains("xlsm")
+    );
+}
+#[test]
 fn every_guide_has_something_in_it() {
     for topic in help::TOPICS.iter() {
         let page = help::topic(shell("help"), &person("alex"), topic.slug, ENTRA).unwrap();
@@ -1967,6 +2252,7 @@ fn help_puts_your_own_guides_first() {
             "start",
             "sign-script",
             "not-signed",
+            "folders",
             "macros",
             "programs",
             "email",

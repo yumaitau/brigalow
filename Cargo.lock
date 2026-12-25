@@ -390,6 +390,7 @@ dependencies = [
  "uuid",
  "x509-cert",
  "zeroize",
+ "zip",
 ]
 
 [[package]]

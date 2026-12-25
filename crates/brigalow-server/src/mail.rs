@@ -15,6 +15,10 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 const HOUR: i64 = 3600;
+/// Folders sent longer ago than this have nothing left to say. No request stays open for more than a week.
+const FOLDER_DAYS: i32 = 40;
+/// How long a file from a folder waits before its reviewers hear about it, in case more are on the way.
+const FOLDER_SETTLES: i64 = 10 * 60;
 /// Travels inside each message, so it shows without anyone's mail system fetching a picture. It's
 /// `templates/_logo.html` on the header's own colour, for mail programs that change colours at night.
 const LOGO: &[u8] = include_bytes!("../static/mail-logo.png");
@@ -324,11 +328,32 @@ impl Mailer {
             .map(|(u, _)| u.actor.as_str())
             .collect();
         let none = json!({});
-        for request in tenant.pending_requests().await? {
+        let pending = tenant.pending_requests().await?;
+        let ids: Vec<_> = pending.iter().map(|r| r.submission.request_id).collect();
+        let sources = tenant.sources(&ids).await?;
+        // A folder can have hundreds of files, so it's one message a day for each person, not one for each file.
+        for folder in tenant.folders(None, Some(FOLDER_DAYS)).await? {
+            let c = folder.counts;
+            let done = c.files > 0 && c.busy == 0 && c.review == 0;
+            if done && users.iter().any(|u| u.actor == folder.owner) {
+                let at = folder.added_at.unwrap_or_default();
+                let subject = folder.id.to_string();
+                let reason = format!("folder-done:{subject}:{at}");
+                tenant
+                    .queue_mail(&reason, &folder.owner, "folder-done", &subject, &none)
+                    .await?;
+            }
+        }
+        let mut told = std::collections::BTreeSet::new();
+        for request in &pending {
             let Some(approval) = &request.approval else {
                 continue;
             };
             let id = request.submission.request_id;
+            // For a file from a folder, everything below is about the folder, at most once a day.
+            let folder = sources.get(&id);
+            let about = folder.map_or(id, |f| f.folder);
+            let day = folder.map(|f| (now - f.created_at).div_euclid(24 * HOUR));
             let allowed = i64::from(approval.rule.ttl_seconds);
             let left = approval.expires_at - now;
             let waited = allowed - left;
@@ -339,6 +364,21 @@ impl Mailer {
                 }
                 anyone = true;
                 let to = &user.actor;
+                if let Some(day) = day {
+                    // The first message waits a little, so it can count more than one file.
+                    let closing = due_before(&self.before, left, allowed);
+                    let first =
+                        (waited >= FOLDER_SETTLES).then(|| format!("folder:{about}:{day}:{to}"));
+                    let last = closing.map(|h| format!("folder-closing:{about}:{h}:{day}:{to}"));
+                    for reason in first.into_iter().chain(last) {
+                        if told.insert(reason.clone()) {
+                            tenant
+                                .queue_mail(&reason, to, "folder", &about.to_string(), &none)
+                                .await?;
+                        }
+                    }
+                    continue;
+                }
                 let mut queue = vec![(format!("review:{id}:{to}"), "review")];
                 if let Some(h) = due_after(&self.after, waited) {
                     queue.push((format!("remind:{id}:{h}:{to}"), "remind"));
@@ -356,7 +396,10 @@ impl Mailer {
                 for to in &admins {
                     tenant
                         .queue_mail(
-                            &format!("nobody:{id}:{to}"),
+                            &match day {
+                                Some(day) => format!("nobody:{about}:{day}:{to}"),
+                                None => format!("nobody:{id}:{to}"),
+                            },
                             to,
                             "nobody",
                             &id.to_string(),
@@ -538,6 +581,53 @@ impl Mailer {
                     }
                 }
                 Some(item)
+            }
+            "folder" | "folder-done" => {
+                let Ok(id) = mail.subject.parse::<Uuid>() else {
+                    return Ok(None);
+                };
+                let Some(folder) = tenant.folder(id).await? else {
+                    return Ok(None);
+                };
+                let c = folder.counts;
+                let path = format!("folders/{id}");
+                if mail.kind == "folder-done" {
+                    let mut lines = vec![("Signed", format!("{} of {}", c.signed, c.files))];
+                    for (label, n) in [("Not signed", c.stopped), ("Left out", c.left_out)] {
+                        if n > 0 {
+                            lines.push((label, n.to_string()));
+                        }
+                    }
+                    let next = "Download the signed copies and the report.";
+                    lines.push(("What to do next", next.into()));
+                    return Ok(item(folder.name, &path, lines));
+                }
+                let now = crate::auth::now();
+                let pending = tenant.pending_requests().await?;
+                let ids: Vec<_> = pending.iter().map(|r| r.submission.request_id).collect();
+                let sources = tenant.sources(&ids).await?;
+                let theirs = pending.iter().filter(|r| {
+                    let source = sources.get(&r.submission.request_id);
+                    source.is_some_and(|s| s.folder == id)
+                });
+                let closes: Vec<_> = theirs
+                    .filter_map(|r| r.approval.as_ref())
+                    .filter(|a| a.may_decide(person, now))
+                    .map(|a| a.expires_at)
+                    .collect();
+                let Some(soonest) = closes.iter().min() else {
+                    return Ok(None);
+                };
+                let waiting = match closes.len() {
+                    1 => "1 file".into(),
+                    n => format!("{n} files"),
+                };
+                let lines = vec![
+                    ("Waiting for you", waiting),
+                    ("Sent by", name(&folder.owner)),
+                    ("Decide by", self.time(tenant, *soonest).await),
+                ];
+                item(folder.name, &format!("{path}?show=review"), lines)
             }
             "certificate" => item(
                 "The signing certificate is about to expire".into(),
@@ -737,7 +827,7 @@ impl Mailer {
     }
 }
 /// Every kind of message, in the order they appear, with its heading and button.
-const KINDS: [(&str, &str, &str); 12] = [
+const KINDS: [(&str, &str, &str); 14] = [
     (
         "threat",
         "Signed files now on a threat list",
@@ -747,8 +837,10 @@ const KINDS: [(&str, &str, &str); 12] = [
     ("closing", "Closing soon", "Read and decide"),
     ("review", "Needs your review", "Read and decide"),
     ("remind", "Still waiting for you", "Read and decide"),
+    ("folder", "Folders that need your review", "Open the folder"),
     ("nobody", "Nobody can approve this", "Open the request"),
     ("outcome", "Your upload", "See the details"),
+    ("folder-done", "Your folder", "Open the folder"),
     ("certificate", "Signing certificate", "Open Brigalow"),
     ("siem", "Audit log", "Open the page"),
     ("feed", "Threat lists", "Open the page"),
@@ -775,6 +867,8 @@ fn subject(sections: &[Section]) -> String {
             format!("{} needs your review", item.title)
         }
         "Closing soon" => format!("{} closes soon and needs your review", item.title),
+        "Folders that need your review" => format!("Files in {} need your review", item.title),
+        "Your folder" => format!("{} is finished", item.title),
         "Your upload" => item.lines.first().map_or_else(
             || item.title.clone(),
             |(_, result)| format!("{}: {}", item.title, result.to_lowercase()),

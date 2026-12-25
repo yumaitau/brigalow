@@ -41,7 +41,7 @@ impl From<brigalow_store::Error> for WebError {
         Self(match e {
             brigalow_store::Error::Forbidden => StatusCode::FORBIDDEN,
             brigalow_store::Error::Invalid => StatusCode::UNPROCESSABLE_ENTITY,
-            brigalow_store::Error::Conflict => StatusCode::CONFLICT,
+            brigalow_store::Error::Conflict | brigalow_store::Error::Kept => StatusCode::CONFLICT,
             brigalow_store::Error::NotFound => StatusCode::NOT_FOUND,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         })
@@ -386,8 +386,12 @@ pub(crate) fn csrf(credential: &Credential, value: Option<&str>) -> Result<()> {
     }
     Ok(())
 }
+/// Brigalow's own address, for links that leave it.
+pub(crate) fn site(state: &AppState) -> Result<&str> {
+    Ok(identity(state)?.config.public_url.trim_end_matches('/'))
+}
 pub(crate) fn check_origin(state: &AppState, headers: &HeaderMap) -> Result<()> {
-    let expected = identity(state)?.config.public_url.trim_end_matches('/');
+    let expected = site(state)?;
     if headers.get(header::ORIGIN).and_then(|h| h.to_str().ok()) != Some(expected) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }

@@ -20,6 +20,9 @@ async fn sandbox(headers: HeaderMap, Json(input): Json<Value>) -> (StatusCode, J
     if text.contains("CRASH") {
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({})));
     }
+    if text.contains("SLOW") {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
     let nonce = if text.contains("REPLAY") {
         json!(Uuid::new_v4())
     } else {
@@ -925,6 +928,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     ] {
         assert!(entries.iter().any(|e| e.action == action), "{action}");
     }
+    folders::a_folder_is_only_a_list(&f, &author, &other, &reviewer, &admin).await;
     macros::office_files_need_a_person(&mut f, &service, &author, &reviewer).await;
     programs::programs_need_a_person(&mut f, &service, &author, &reviewer).await;
     retention::old_files_are_deleted_and_nothing_else(&f, &author, &admin).await;

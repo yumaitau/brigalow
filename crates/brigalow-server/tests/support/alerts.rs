@@ -628,6 +628,78 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
     assert!(!reminder.2.contains("Two.ps1"));
     let outcome = later.iter().find(|m| m.0 == "sam@example.test").unwrap();
     assert_eq!(outcome.1, "Two.ps1: not reviewed in time");
+
+    // AT-FLD-06: a folder is one message for each person, however many files it has, and not before it settles.
+    let already = outside.sent().len();
+    let folder = tenant
+        .create_folder("sam", f.objects[0][0], "Finance <scripts>", None, 30)
+        .await
+        .unwrap();
+    let ids: Vec<_> = (0..30).map(|_| Uuid::new_v4()).collect();
+    for (n, id) in ids.iter().enumerate() {
+        let record = json!({"id":id,"project":f.objects[0][0],"name":"Many.ps1","sha256":"00","size":1,"state":"submitted",
+            "principal":{"org_id":org,"actor":"sam","credential_owner":null,"roles":["submitter"],"scope":null,"human":true,"claims":{}},
+            "report":null,"verdict":null,"failure":null});
+        serde_json::from_value::<brigalow_core::intake::Intake>(record.clone()).unwrap();
+        sqlx::query("INSERT INTO brigalow.script_intakes (org_id,id,project_id,submitter,content,state,record,folder_id) VALUES ($1,$2,$3,'sam','x','submitted',$4,$5)")
+            .bind(org).bind(id).bind(f.objects[0][0]).bind(record).bind(folder).execute(&f.admin).await.unwrap();
+        sqlx::query("INSERT INTO brigalow.folder_files (org_id,folder_id,path,intake_id) VALUES ($1,$2,$3,$4)")
+            .bind(org).bind(folder).bind(format!("{n}/Many.ps1")).bind(id).execute(&f.admin).await.unwrap();
+        put(*id, "Many.ps1", week - 60).await;
+    }
+    tenant.finish_folder("sam", folder).await.unwrap();
+    let look = || async {
+        mailer.plan(&state, &tenant).await.unwrap();
+        mailer.deliver(&state, &tenant, 0).await.unwrap();
+        outside.sent()[already..].to_vec()
+    };
+    assert_eq!(look().await.len(), 0, "more files may still be on the way");
+    let later = |hours: i32| {
+        let admin = f.admin.clone();
+        async move {
+            for (table, column) in [("folders", "created_at"), ("folder_files", "added_at")] {
+                let sql = format!(
+                    "UPDATE brigalow.{table} SET {column}={column}-make_interval(hours=>{hours})"
+                );
+                sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .execute(&admin)
+                    .await
+                    .unwrap();
+            }
+        }
+    };
+    sqlx::query("UPDATE brigalow.sign_requests SET record=jsonb_set(record,'{approval,expires_at}',to_jsonb($2::bigint)) WHERE id=ANY($1)")
+        .bind(&ids).bind(auth::now() + week - 3600).execute(&f.admin).await.unwrap();
+    later(1).await;
+    look().await;
+    let sent = look().await;
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(
+        (&*sent[0].0, &*sent[0].1),
+        (
+            "alex@example.test",
+            "Files in Finance <scripts> need your review"
+        )
+    );
+    assert!(
+        sent[0].2.contains("30 files")
+            && sent[0].2.contains(&format!("folders/{folder}?show=review"))
+    );
+    assert!(!sent[0].2.contains("<scripts>") && !sent[0].2.contains("Many.ps1"));
+    // A day later there's one more, and once everything's decided its owner hears that instead.
+    later(24).await;
+    look().await;
+    assert_eq!(look().await.len(), 2);
+    sqlx::query("UPDATE brigalow.sign_requests SET state='expired', closed_at=clock_timestamp(), record=jsonb_set(record,'{state}','\"expired\"') WHERE id=ANY($1)")
+        .bind(&ids).execute(&f.admin).await.unwrap();
+    look().await;
+    let sent = look().await;
+    assert_eq!(sent.len(), 3, "{sent:?}");
+    assert_eq!(
+        (&*sent[2].0, &*sent[2].1),
+        ("sam@example.test", "Finance <scripts> is finished")
+    );
+    assert!(sent[2].2.contains("0 of 30"));
     f.store.close().await;
     f.admin.close().await;
 }

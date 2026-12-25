@@ -58,7 +58,7 @@ pub(crate) struct LogTemplate {
 }
 const GROUPS: [(&str, &str, &[&str]); 5] = [
     ("all", "Everything", &[]),
-    ("scripts", "Scripts", &["script."]),
+    ("scripts", "Scripts", &["script.", "folder."]),
     ("decisions", "Decisions", &["approval.", "request."]),
     (
         "access",
@@ -157,13 +157,13 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
     let text = |name: &str| d[name].as_str().unwrap_or_default().to_string();
     let said = |v: &str| (v.to_string(), String::new());
     match entry.action.as_str() {
-        "script.uploaded" => (
-            "uploaded a file".into(),
-            d["reference"]
-                .as_str()
-                .map(|r| format!("Ticket {r}"))
-                .unwrap_or_default(),
-        ),
+        "script.uploaded" => {
+            let ticket = d["reference"].as_str().map(|r| format!("Ticket {r}"));
+            let path = d["path"].as_str().map(|p| format!("From a folder: {p}"));
+            let more: Vec<_> = ticket.into_iter().chain(path).collect();
+            ("uploaded a file".into(), more.join(". "))
+        }
+        "folder.created" => ("started sending a folder".into(), text("name")),
         "script.scanned" => match d["route"].as_str() {
             Some("block") => said("blocked a file after checking it"),
             Some("review") => said("checked a file and sent it to a reviewer"),

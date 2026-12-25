@@ -33,6 +33,16 @@ impl fmt::Display for When {
         )
     }
 }
+impl When {
+    /// For a spreadsheet, which can't use our tag.
+    pub(crate) fn plain(&self) -> String {
+        let Ok(t) = time::OffsetDateTime::from_unix_timestamp(self.0) else {
+            return String::new();
+        };
+        let (date, time) = (t.date(), t.time());
+        format!("{date} {:02}:{:02}", time.hour(), time.minute())
+    }
+}
 // Only digits, month names and our own tag.
 impl askama::filters::HtmlSafe for When {}
 

@@ -964,6 +964,27 @@ a.tile:hover {
   width: 14rem;
 }
 
+.table[data-folders] :is(th, td):first-child {
+  width: 26%;
+}
+
+.table[data-folders] td {
+  white-space: nowrap;
+}
+
+.table[data-folders] td:first-child {
+  white-space: normal;
+}
+
+/* A path in a folder is longer than a name. */
+.table[data-files] :is(th, td):first-child {
+  width: 46%;
+}
+
+.table[data-files] td:nth-child(3) {
+  width: 38%;
+}
+
 .table[data-log] td:nth-child(2) {
   white-space: nowrap;
 }
@@ -1040,6 +1061,54 @@ a.tile:hover {
 
 .file:hover {
   border-color: var(--ui-ring);
+}
+
+[data-slot="button"]:disabled {
+  border-color: var(--ui-border);
+  background: var(--canvas);
+  color: var(--ui-muted-foreground);
+  cursor: not-allowed;
+}
+
+/* The real control covers the whole box, so clicking and dropping both work. Browsers won't let us change its words. */
+.file-folder {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.file-folder input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.file-folder:focus-within {
+  outline: 2px solid var(--ui-ring);
+  outline-offset: 2px;
+}
+
+.sending {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.sending progress {
+  width: 100%;
+  height: 0.5rem;
+  accent-color: var(--ui-ring);
+}
+
+.sending[data-tone="bad"] {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--bad-line);
+  border-radius: var(--ui-radius);
+  background: var(--bad-bg);
 }
 
 .file::file-selector-button {
@@ -1282,7 +1351,10 @@ body:has(.gate) {
   .table[data-even] :is(th, td):first-child,
   .table[data-log] :is(th, td):first-child,
   .table[data-notes] :is(th, td):first-child,
-  .table[data-notes] td:nth-child(3) {
+  .table[data-notes] td:nth-child(3),
+  .table[data-folders] :is(th, td):first-child,
+  .table[data-files] :is(th, td):first-child,
+  .table[data-files] td:nth-child(3) {
     display: grid;
     grid-template-columns: 7rem minmax(0, 1fr);
     align-items: baseline;

@@ -26,12 +26,12 @@ impl Topic {
         match self.slug {
             "macros" => shell.takes.macros,
             "programs" => shell.takes.programs,
-            "retention" => shell.scripts,
+            "retention" | "folders" => shell.scripts,
             _ => true,
         }
     }
 }
-pub(crate) const TOPICS: [Topic; 14] = [
+pub(crate) const TOPICS: [Topic; 15] = [
     Topic {
         slug: "start",
         title: "How Brigalow works",
@@ -48,6 +48,12 @@ pub(crate) const TOPICS: [Topic; 14] = [
         slug: "not-signed",
         title: "Fix a script that wasn\u{2019}t signed",
         summary: "Why it was blocked or rejected, and how to fix the common causes.",
+        needs: Action::Submit,
+    },
+    Topic {
+        slug: "folders",
+        title: "Get a folder of scripts signed",
+        summary: "Send a whole folder at once, see what\u{2019}s risky and get signed copies back.",
         needs: Action::Submit,
     },
     Topic {
