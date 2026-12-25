@@ -304,6 +304,7 @@ All 175 passed on 25 December 2026, on GitHub, which now runs them for every cha
 
 | Area | Examples |
 |---|---|
+| Checking scripts | 242 short scripts with known answers, including ones that hide what they do |
 | Deciding | Nobody approves their own file. A block can't be overridden. A rejection needs a reason |
 | Signing | Signed scripts, programs and installers pass an independent checker, `osslsigncode`. Altered ones fail |
 | Macros | Brigalow works out the same hash as Microsoft's own tool for four files made in Office 2024 |
@@ -329,6 +330,7 @@ All 175 passed on 25 December 2026, on GitHub, which now runs them for every cha
 | Reviewers couldn't tell two pipelines from the same organisation apart | Brigalow now shows a GitHub pipeline's repository |
 | The audit log didn't mention pipelines that were refused | It does now, with the reason |
 | A refused pipeline that sent only a fingerprint could add up to 600 entries a minute | It now has the same limits as the others: once an hour for each reason, and 50 an hour in all |
+| **A risky script could be signed without a reviewer.** Our check listed dangerous methods, so it missed others, and it could mistake a real Windows command for a function in the script | Fixed on 25 December 2026. Only commands, methods and changes known to be harmless pass now. 242 short scripts test it in every build. On the live site, two harmless copies of the tricks went to a reviewer. We rechecked the 27 scripts it had signed by itself. One would now need a reviewer, and it was our own test |
 | Our first version of folders could make a half-sent folder look finished, and could lose a "Signed" result when someone sent the folder again | Two reviewers found these before release. Both are fixed, with tests |
 | Three steps in our Windows guides were wrong or incomplete. PowerShell 7's policy script fails in Windows PowerShell, Edge's setting has to be on one line, and `NotTrusted` wasn't explained | We fixed them, and added pictures of each setting |
 

@@ -59,11 +59,12 @@ A number such as **T1059.001 PowerShell** is a technique from MITRE ATT&CK, a pu
 
 ## 3.5 What gets signed straight away
 
-Scripts that only read files, calculate or print. These always need a reviewer:
+Scripts that only read files, calculate or print, in ways Brigalow recognises. These always need a reviewer:
 
 - changing, creating or deleting files, settings, services or users
 - using the network or other computers
-- starting programs, or calling .NET directly
+- starting programs, or using .NET beyond simple things like text, dates and lists
+- changing a property of something the script looked up, such as a file
 - reading event logs or Windows system details, with commands such as `Get-WinEvent` and `Get-CimInstance`
 - commands the sandbox doesn’t have, such as `Get-ADUser`
 - handling passwords. `Get-Credential` is safer than writing one in the script, but it still needs a reviewer
