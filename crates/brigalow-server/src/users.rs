@@ -160,7 +160,7 @@ pub(crate) fn type_name(kind: &str) -> &'static str {
         "ps1" => "Scripts (.ps1)",
         "psm1" => "Modules (.psm1)",
         MACROS => "Office files with macros (.docm, .xlsm, .pptm and others)",
-        PROGRAMS => "Programs and installers (.exe, .dll and .msi)",
+        PROGRAMS => "Programs and installers (.exe, .dll, .ocx and .msi)",
         _ => "Module manifests (.psd1)",
     }
 }

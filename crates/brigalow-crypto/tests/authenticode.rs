@@ -164,6 +164,7 @@ fn at_prg_01_signed_programs_verify_independently_and_tampering_fails() {
         ("Tool.exe", Program::default().build()),
         ("Odd.exe", odd.build()),
         ("Tool.dll", library.build()),
+        ("Control.ocx", library.build()),
         ("Setup.msi", installer.build()),
     ] {
         let digest = artifact::digest(name, &file).unwrap();

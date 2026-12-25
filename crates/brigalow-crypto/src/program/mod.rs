@@ -1,4 +1,4 @@
-//! Windows programs (.exe), libraries (.dll) and installers (.msi): says what can be read about one, and signs it
+//! Windows programs (.exe), libraries (.dll), ActiveX controls (.ocx) and installers (.msi): says what can be read about one, and signs it
 //! the way Windows expects. As with PowerShell, the hash is SHA-256 from RustCrypto and the signature always comes
 //! from a KeyBackend. See docs/decisions/0007-programs.md.
 //!
@@ -141,9 +141,9 @@ fn open<'a>(name: &str, file: &'a [u8]) -> Read<File<'a>> {
     let is_msi = file.starts_with(&[0xd0, 0xcf, 0x11, 0xe0]);
     match end.as_str() {
         "msi" if is_msi => msi::Installer::open(file).map(File::Msi),
-        "exe" | "dll" if file.starts_with(b"MZ") => {
+        "exe" | "dll" | "ocx" if file.starts_with(b"MZ") => {
             let image = pe::Image::open(file)?;
-            if image.library != (end == "dll") {
+            if image.library != matches!(end.as_str(), "dll" | "ocx") {
                 return Err(ProgramError::WrongName);
             }
             Ok(File::Pe(image))
@@ -165,9 +165,10 @@ pub(crate) fn extract_signed(name: &str, file: &[u8]) -> crate::Result<(bool, [u
                 msi::Installer::extract_signed(file).map_err(|_| Error::Certificate)?;
             Ok((true, hash, der))
         }
-        "exe" | "dll" if file.starts_with(b"MZ") => {
+        "exe" | "dll" | "ocx" if file.starts_with(b"MZ") => {
             let (hash, der) =
-                pe::Image::extract_signed(file, end == "dll").map_err(|_| Error::Certificate)?;
+                pe::Image::extract_signed(file, matches!(end.as_str(), "dll" | "ocx"))
+                    .map_err(|_| Error::Certificate)?;
             Ok((false, hash, der))
         }
         _ => Err(Error::Certificate),
@@ -647,9 +648,11 @@ mod tests {
         .build();
         assert_eq!(check("a.exe", &exe), Ok(()));
         assert_eq!(check("a.dll", &library), Ok(()));
+        assert_eq!(check("a.ocx", &library), Ok(()));
         assert_eq!(check("a.MSI", &msi), Ok(()));
         for (name, file) in [
             ("a.dll", &exe),
+            ("a.ocx", &exe),
             ("a.exe", &library),
             ("a.exe", &msi),
             ("a.msi", &exe),

@@ -72,7 +72,7 @@ pub(crate) const TOPICS: [Topic; 17] = [
     Topic {
         slug: "programs",
         title: "Sign programs and installers",
-        summary: "Upload an .exe, .dll or .msi file, review it and use the signed copy.",
+        summary: "Upload an .exe, .dll, .ocx or .msi file, review it and use the signed copy.",
         needs: Action::Read,
     },
     Topic {

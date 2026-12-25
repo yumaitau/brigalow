@@ -17,7 +17,7 @@ const REMINDERS: [&str; 2] = ["macro-review", "program-review"];
 pub const MACRO_ENDINGS: [&str; 8] = [
     "docm", "dotm", "xlsm", "xltm", "xlam", "pptm", "potm", "ppam",
 ];
-pub const PROGRAM_ENDINGS: [&str; 3] = ["exe", "dll", "msi"];
+pub const PROGRAM_ENDINGS: [&str; 4] = ["exe", "dll", "ocx", "msi"];
 /// The type in a file's name: "ps1" for "Get-Thing.PS1", and "office" for "Budget.xlsm".
 pub fn file_type(name: &str) -> Option<&'static str> {
     let (_, end) = name.rsplit_once('.')?;
@@ -408,7 +408,7 @@ mod tests {
     }
     #[test]
     fn a_program_always_goes_to_a_person() {
-        for name in ["Setup.msi", "Tool.EXE", "Helper.dll"] {
+        for name in ["Setup.msi", "Tool.EXE", "Helper.dll", "Control.ocx"] {
             let v = report().verdict(Uuid::from_u128(1), name, "aa").unwrap();
             assert_eq!((v.route, v.reasons.len()), (Route::Review, 1));
             assert_eq!(v.found().count(), 0);

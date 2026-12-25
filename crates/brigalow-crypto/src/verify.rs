@@ -1,5 +1,5 @@
 //! Cross-platform offline cryptographic signature verification for Brigalow artifacts.
-//! Supports detached CMS, PowerShell Authenticode, Office Macro V3, PE (.exe/.dll) Authenticode,
+//! Supports detached CMS, PowerShell Authenticode, Office Macro V3, PE (.exe/.dll/.ocx) Authenticode,
 //! and MSI Authenticode using vetted RustCrypto primitives and RFC 5280 webpki chain validation.
 use crate::{authenticode, certificates, cms::oid, office, program, Algorithm, Error, Result};
 use ::cms::{
@@ -460,7 +460,7 @@ pub fn verify_office_macro_with(
     )
 }
 
-/// Cryptographically verifies an embedded Windows PE (.exe/.dll) or MSI Authenticode signature.
+/// Cryptographically verifies an embedded Windows PE (.exe/.dll/.ocx) or MSI Authenticode signature.
 pub fn verify_program(
     name: &str,
     file: &[u8],
@@ -662,6 +662,22 @@ mod tests {
         tampered_pe.push(0x41);
         assert!(verify_program("tool.exe", &tampered_pe, &anchors, now).is_err());
         assert!(verify_program("tool.exe", &signed_pe, &wrong_anchors, now).is_err());
+
+        // 4b. Windows ActiveX control (.ocx) Authenticode (PE DLL; rejects .exe mismatch)
+        let ocx_raw = Program {
+            library: true,
+            ..Default::default()
+        }
+        .build();
+        let ocx_digest = program::digest("control.ocx", &ocx_raw).unwrap();
+        let ocx_sig = backend
+            .sign_digest(&key, DigestAlgorithm::Sha256, &ocx_digest)
+            .unwrap();
+        let signed_ocx = program::embed("control.ocx", &ocx_raw, &chain, &ocx_sig, None).unwrap();
+        let v = verify_program("control.ocx", &signed_ocx, &anchors, now).unwrap();
+        assert_eq!(v.kind, VerifiedKind::PeAuthenticode);
+        assert!(verify_program("control.exe", &signed_ocx, &anchors, now).is_err());
+        assert!(verify_program("tool.ocx", &signed_pe, &anchors, now).is_err());
 
         // 5. Windows MSI Authenticode
         let msi_raw = Installer::default().build();

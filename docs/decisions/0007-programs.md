@@ -4,7 +4,7 @@ Status: accepted. Built, and off unless a project turns it on. [Tested on Window
 
 ## Decision
 
-People can upload `.exe`, `.dll` and `.msi` files, the same way they upload PowerShell scripts.
+People can upload `.exe`, `.dll`, `.ocx` (ActiveX controls) and `.msi` files, the same way they upload PowerShell scripts.
 
 1. **A person approves every one.** Nobody can read a finished program, and the sandbox runs Linux, so it can't run one either. The checks explain what they can see. They never lead to a signature by themselves.
 2. **The uploader has to say where it came from.** That's the main thing a reviewer has to go on, so an upload without it is refused. The answer is kept with the file and in the audit log.
@@ -12,7 +12,7 @@ People can upload `.exe`, `.dll` and `.msi` files, the same way they upload Powe
 4. **The same key, policies, approvals and audit log as scripts.** The signing key still refuses anything that didn't come through the portal.
 5. **At most 50 MB each.** Uploads are kept in the database and checked in memory. For bigger files, a build system can send a fingerprint instead and sign with `osslsigncode` or `jsign` through the [PKCS#11 module](../integrations/pkcs11.md), on Linux. Brigalow doesn't see the file then, so the portal's checks don't apply.
 
-Drivers are refused, because Windows needs Microsoft's signature on them. `.msix`, `.appx`, `.cab`, `.ocx` and `.msp` aren't supported yet.
+Drivers are refused, because Windows needs Microsoft's signature on them. `.msix`, `.appx`, `.cab` and `.msp` aren't supported yet.
 
 ## What a reviewer sees
 

@@ -1946,7 +1946,7 @@ mod tests {
         };
         assert!(choices(none, None) == (none, ".ps1,.psm1,.psd1".into()));
         let every = choices(all, None).1;
-        assert!(every.contains(".psd1,.docm,") && every.ends_with(".exe,.dll,.msi"));
+        assert!(every.contains(".psd1,.docm,") && every.ends_with(".exe,.dll,.ocx,.msi"));
         assert!(choices(all, Some(&only(&["psm1"]))) == (none, ".psm1".into()));
         assert!(choices(all, Some(&only(&["office"])))
             .1
