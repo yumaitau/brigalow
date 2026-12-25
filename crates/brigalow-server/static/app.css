@@ -1042,6 +1042,10 @@ a.tile:hover {
   white-space: nowrap;
 }
 
+.table[data-policies] td:is(:first-child, :last-child) {
+  overflow-wrap: anywhere;
+}
+
 .table[data-policies] th:last-child {
   width: 34%;
 }
@@ -1275,6 +1279,49 @@ body:has(.gate) {
 
   .page {
     padding: var(--space-6) var(--space-4) var(--space-12);
+  }
+}
+
+/* Tables with the most columns turn into cards sooner, or their last columns would be cut off. */
+@media (min-width: 48.01rem) and (max-width: 72rem) {
+  .table:is([data-keys], [data-folders]) thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .table:is([data-keys], [data-folders]),
+  .table:is([data-keys], [data-folders]) :is(tbody, tr) {
+    display: block;
+  }
+
+  .table:is([data-keys], [data-folders]) tr {
+    padding: var(--space-3) var(--space-5);
+  }
+
+  .table:is([data-keys], [data-folders]) tr + tr {
+    border-top: 1px solid var(--ui-border);
+  }
+
+  .table:is([data-keys], [data-folders]) td,
+  .table:is([data-keys], [data-folders]) td:first-child {
+    display: grid;
+    grid-template-columns: 7rem minmax(0, 1fr);
+    align-items: baseline;
+    justify-items: start;
+    gap: var(--space-2);
+    width: auto;
+    padding: var(--space-1) 0;
+    border: 0;
+    white-space: normal;
+  }
+
+  .table:is([data-keys], [data-folders]) td::before {
+    content: attr(data-label);
+    color: var(--ui-muted-foreground);
+    font-size: var(--text-label);
   }
 }
 

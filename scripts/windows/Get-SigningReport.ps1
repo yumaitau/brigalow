@@ -126,7 +126,7 @@ Add-Type -AssemblyName System.IO.Compression
 $roots = @(foreach ($item in $Path) {
     $folder = Get-Item -LiteralPath $item -Force
     if (-not $folder.PSIsContainer) { throw "$item is a file. Give the folder it's in." }
-    $folder.FullName
+    if ($folder.FullName.StartsWith('\\')) { $folder.FullName.TrimEnd('\') } else { $folder.FullName }
 })
 $reportFile = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Report)
 if (Test-Path -LiteralPath $reportFile) { throw "$reportFile is already there. Choose another name with -Report." }
@@ -146,7 +146,8 @@ if ($BatchFolder) {
 # What each starting folder is called inside a batch. Two with the same name get a number.
 $called = @{}
 foreach ($root in $roots) {
-    $name = (Split-Path $root -Leaf) -replace '[\\:]', ''
+    # Windows' own ways of doing this give nothing for a whole share, in one version of PowerShell or the other.
+    $name = ($root.TrimEnd('\') -split '\\')[-1].Replace(':', '')
     $number = 1
     while ($called.Values -contains $(if ($number -eq 1) { $name } else { "$name $number" })) { $number++ }
     $called[$root] = if ($number -eq 1) { $name } else { "$name $number" }
@@ -179,10 +180,11 @@ try {
     }
 
     foreach ($root in $roots) {
-        $waiting = New-Object Collections.Generic.Stack[string]
-        $waiting.Push($root)
+        # Each folder, and where it is under the one we started from.
+        $waiting = New-Object Collections.Generic.Stack[object]
+        $waiting.Push(@($root, ''))
         while ($waiting.Count) {
-            $folder = $waiting.Pop()
+            $folder, $under = $waiting.Pop()
             $folders++
             $now = [int] $clock.Elapsed.TotalSeconds
             if ($now -ne $shown) {
@@ -198,12 +200,12 @@ try {
             }
             foreach ($item in $inside | Sort-Object Name -Descending) {
                 if ($item.PSIsContainer) {
-                    $link = $item.PSObject.Properties['LinkType']
-                    if ($link -and $link.Value -in 'Junction', 'SymbolicLink') {
-                        # A link can lead back to where it started, and whatever it points to may not be yours.
+                    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                        # A link can lead back to where it started, and whatever it points to may not be yours. Over a
+                        # network, PowerShell 7 can't say what kind of link it is, so this doesn't depend on that.
                         & $write 'Not followed' 'Link to a folder' $item.Name $folder '' '' '' '' 'Add the folder it points to if you want it checked'
                     } else {
-                        $waiting.Push($item.FullName)
+                        $waiting.Push(@($item.FullName, [IO.Path]::Combine($under, $item.Name)))
                     }
                     continue
                 }
@@ -231,7 +233,6 @@ try {
                 # Programs each need a note about where they came from, so they're sent one at a time.
                 if ($batches -and $result.State -in $unsigned, $outdated -and $kind -in 'Script', 'Office file') {
                     $batch = 'Batch {0:000}' -f ([int] [Math]::Floor($copied / $BatchSize) + 1)
-                    $under = $folder.Substring($root.Length).Trim('\')
                     $place = [IO.Path]::Combine($batches, $batch, $called[$root], $under)
                     try {
                         [void] [IO.Directory]::CreateDirectory($place)

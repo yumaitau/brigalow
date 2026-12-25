@@ -108,6 +108,20 @@ try {
     [void] (& $tool -Path $share -Programs -Report "$work\programs.csv")
     Check 'programs are checked when asked for' ((Import-Csv "$work\programs.csv" | Where-Object File -eq 'tool.exe').Result -in 'Signed', 'Not signed')
 
+    # A whole share, and two folders with one name.
+    $name = 'report-' + (Get-Random)
+    [void] (New-SmbShare -Name $name -Path "$share\Finance" -ReadAccess Everyone)
+    try {
+        [void] (New-Item -ItemType Directory "$work\again\$name")
+        & $write "$work\again\$name\plain.ps1"
+        $said = & $tool -Path "\\localhost\$name", "$work\again\$name" -Report "$work\shares.csv" -BatchFolder "$work\Shares" | Out-String
+        $copies = @(Get-ChildItem -LiteralPath "$work\Shares" -Recurse -File | ForEach-Object { $_.FullName -replace '^.*\\Shares\\' })
+        Check 'a link inside a share isn''t followed' (@(Import-Csv "$work\shares.csv" | Where-Object { $_.Result -eq 'Not followed' -and $_.File -eq 'back' }).Count -eq 1)
+        Check 'a whole share, and two folders with one name' ($copies.Count -eq 2 -and $copies -contains "Batch 001\$name 2\plain.ps1" -and $copies -contains "Batch 001\$name\Month end\plain.ps1")
+    } finally {
+        Remove-SmbShare -Name $name -Force
+    }
+
     # Enough files to show that it keeps going, and roughly how fast.
     $many = Join-Path $work 'many'
     foreach ($n in 0..39) { [void] (New-Item -ItemType Directory "$many\$n"); foreach ($m in 0..49) { [IO.File]::WriteAllText("$many\$n\s$m.ps1", "Get-Date # $n $m`r`n") } }
