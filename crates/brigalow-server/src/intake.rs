@@ -697,7 +697,7 @@ async fn stopped_before(
 /// What stands out in an Office file or a program, and what to show of a program later. Nothing for a script:
 /// the sandbox reads those.
 type Looked = (Vec<intake::Finding>, Option<serde_json::Value>);
-fn looked(name: &str, content: &[u8]) -> std::result::Result<Looked, &'static str> {
+pub(crate) fn looked(name: &str, content: &[u8]) -> std::result::Result<Looked, &'static str> {
     match intake::kind(name) {
         Kind::Script => Ok((vec![], None)),
         Kind::Macros => {

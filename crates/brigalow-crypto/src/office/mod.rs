@@ -66,6 +66,13 @@ const MAIN_TYPES: [(&str, &str); 8] = [
     ),
 ];
 
+/// How macros are found and the rules here, so anyone can tell when they've changed.
+pub const RULES: [&str; 4] = [
+    include_str!("mod.rs"),
+    include_str!("package.rs"),
+    include_str!("vba.rs"),
+    include_str!("compress.rs"),
+];
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum OfficeError {
     #[error("Brigalow can\u{2019}t read this file. It may be damaged, or changed by something other than Office. Open it in Office, save it again and upload the new copy.")]

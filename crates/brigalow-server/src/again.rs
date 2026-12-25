@@ -17,20 +17,34 @@ use brigalow_core::{
     block_list::{covers, Refused},
     rbac::{Action, Principal},
 };
-use brigalow_crypto::artifact;
+use brigalow_crypto::{artifact, office, program};
 use brigalow_store::{
     again::{Due, LaterFile, Look, Which},
     intake::Listed,
     Error, Tenant,
 };
 use serde::Deserialize;
-use std::{collections::BTreeSet, time::Duration};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::LazyLock,
+    time::Duration,
+};
 use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, WebError>;
 /// How big the files in one sandbox can be together. A bigger one goes by itself.
 const MOST_BYTES: i64 = 8 * 1_048_576;
 
+/// Which rules for Office files and programs this server has. Files are looked at again whenever they change.
+static RULES: LazyLock<String> = LazyLock::new(|| {
+    let mut hash = Sha256::new();
+    hash.update(brigalow_core::macros::RULES);
+    for part in office::RULES.iter().chain(&program::RULES) {
+        hash.update(part);
+    }
+    format!("{:x}", hash.finalize())[..12].into()
+});
 /// How a turn at looking ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Turn {
@@ -146,11 +160,20 @@ pub async fn look(state: &AppState, org: Uuid) -> std::result::Result<Turn, &'st
     }
     let sent: Vec<(Uuid, String)> = due.iter().map(|f| (f.id, f.sha256.clone())).collect();
     let nonce = Uuid::new_v4();
-    let answer = tokio::task::spawn_blocking(move || scanner.again(nonce, &files))
+    let answer = tokio::task::spawn_blocking(move || {
+        let answer = scanner.again(nonce, &files)?;
+        // The sandbox reads scripts. Brigalow reads Office files and programs itself, as it did when they arrived.
+        let ours = files.iter().map(|(id, name, content)| {
+            let read = crate::intake::looked(name, content);
+            (*id, read.map(|(found, _)| found))
+        });
+        Ok((answer, ours.collect::<HashMap<_, _>>()))
+    });
+    let answer = answer
         .await
         .unwrap_or(Err("sandbox_failed"))
-        .and_then(|answer| answer.check(nonce, &sent).map(|()| answer));
-    let answer = match answer {
+        .and_then(|(answer, ours)| answer.check(nonce, &sent).map(|()| (answer, ours)));
+    let (answer, ours) = match answer {
         Ok(answer) => answer,
         Err("sandbox_busy") => return Ok(Turn::Busy),
         // The sandbox never got as far as the files, so this says nothing about them.
@@ -176,15 +199,18 @@ pub async fn look(state: &AppState, org: Uuid) -> std::result::Result<Turn, &'st
             return Err(why);
         }
     };
+    let kit = format!("{}, Brigalow {}", answer.kit, *RULES);
     let mut new = 0;
     for file in &due {
         let said = answer.files.iter().find(|a| a.id == file.id);
+        let ours = ours.get(&file.id).and_then(|o| o.as_ref().ok());
         let look = match said {
-            Some(said) if said.completed => Look::Finished(&answer.kit),
+            Some(said) if said.completed && ours.is_some() => Look::Finished(&kit),
             _ => Look::Unfinished,
         };
         let choice = takes_in(state, org, file.project).without_review;
-        let later = said.and_then(|s| s.later(&file.name, file.read, choice));
+        let ours = ours.map_or(&[][..], Vec::as_slice);
+        let later = said.and_then(|s| s.later(&file.name, file.read, choice, ours));
         let saved = tenant.save_again(file, look, later.as_ref()).await;
         new += usize::from(saved.map_err(|_| "database")?);
     }

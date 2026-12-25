@@ -211,7 +211,7 @@ The report must carry the random number Brigalow made for this scan and the file
 
 Brigalow keeps a note of what each file mentions. When a threat list changes, it compares signed files again. A match stops downloads, adds an audit entry and emails administrators. It can't reach copies that are already on computers.
 
-Each day, Brigalow also checks the signed files it still keeps against its newest rules and list of malware. One sandbox reads up to 100 at once, and never runs them.
+Each day, Brigalow also checks the signed files it still keeps against its newest rules and list of malware. One sandbox scans up to 100 at once and reads the scripts. It never runs them. Brigalow reads the macros and programs itself.
 
 Brigalow can't reach copies on computers, but it can make a **block list** for App Control for Business. That names exactly the files that are now blocked, so nobody has to stop trusting the certificate and everything else signed with it. Stopping a file covers every signed copy of it, and Brigalow won't sign the same file again.
 

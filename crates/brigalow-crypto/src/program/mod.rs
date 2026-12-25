@@ -20,6 +20,12 @@ use der::{
 };
 use x509_cert::Certificate;
 
+/// The rules here, so anyone can tell when they've changed.
+pub const RULES: [&str; 3] = [
+    include_str!("mod.rs"),
+    include_str!("msi.rs"),
+    include_str!("pe.rs"),
+];
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProgramError {
     #[error("Brigalow can\u{2019}t read this file. It may be damaged, or not what its name says.")]

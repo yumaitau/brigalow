@@ -3,6 +3,7 @@ use super::intake::{fetch, id_from, settle, upload};
 use super::*;
 use brigalow_crypto::office::{self, sample::Sample, Kind};
 use brigalow_server::intake::{Binding, Service};
+use sha2::{Digest, Sha256};
 
 const CODE: &str =
     "Sub Total()\r\n    Range(\"A1\").Value = Range(\"A2\").Value + 1\r\nEnd Sub\r\n";
@@ -96,6 +97,59 @@ pub(crate) async fn office_files_need_a_person(
     ] {
         assert!(html.contains(text), "{text}");
     }
+
+    // AT-AGN-01: Brigalow reads signed Office files again too. This one has something in it that's always blocked, as if the
+    // rules had only just learned about it. It counts even though a person approved it.
+    let signed: Uuid = path.rsplit('/').next().unwrap().parse().unwrap();
+    let swap = |content: Vec<u8>| {
+        let admin = &f.admin;
+        async move {
+            let mut tx = admin.begin().await.unwrap();
+            for sql in [
+                "SET LOCAL session_replication_role=replica",
+                "UPDATE brigalow.sign_requests SET closed_at=closed_at-interval '1 day' WHERE state='signed'",
+                "UPDATE brigalow.rechecks SET checked_at=checked_at-interval '2 days', kit=regexp_replace(kit,'Brigalow .*','Brigalow older')",
+            ] {
+                sqlx::query(sql).execute(&mut *tx).await.unwrap();
+            }
+            sqlx::query("UPDATE brigalow.script_intakes SET content=$2, record=jsonb_set(record,'{sha256}',to_jsonb($3::text)) WHERE id=$1")
+                .bind(signed)
+                .bind(&content)
+                .bind(format!("{:x}", Sha256::digest(&content)))
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+    };
+    let look = || async {
+        let server = super::intake::state(f, service.clone());
+        for _ in 0..60 {
+            let turn = brigalow_server::again::look(&server, org).await;
+            if turn.unwrap() == brigalow_server::again::Turn::Nothing {
+                return;
+            }
+        }
+        panic!("it never ran out of files to look at");
+    };
+    super::intake::NEWS.lock().unwrap().1.clear();
+    let download = || async { fetch(f, author, &format!("{path}/download")).await.0 };
+    swap(file.clone()).await;
+    look().await;
+    assert_eq!(download().await, 200);
+    swap(bad.clone()).await;
+    look().await;
+    assert_eq!(download().await, 409);
+    let html = page(author, path.clone()).await;
+    assert!(html.contains("is now blocked") && html.contains("What we found"));
+    // One it can't read any more isn't called clean.
+    swap(b"PK".to_vec()).await;
+    look().await;
+    assert_eq!(download().await, 409);
+    // The rules were wrong after all.
+    swap(file.clone()).await;
+    look().await;
+    assert_eq!(download().await, 200);
 
     // AT-MAC-03: an administrator can say who may upload them, and they're off unless turned on.
     let access = brigalow_store::access::Access {

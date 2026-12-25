@@ -3,6 +3,9 @@
 //! macro has no reason to do.
 use crate::intake::{Finding, Severity};
 
+/// These rules, so anyone can tell when they've changed.
+pub const RULES: &str = include_str!("macros.rs");
+
 #[derive(Debug, Clone, PartialEq)]
 enum Token {
     /// Lowercase. VBA doesn't care about case.

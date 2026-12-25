@@ -19,7 +19,7 @@ Each file is on the list by its own hash, which Windows works out without the si
 
 ## Limits
 
-- **Scripts are restricted, not stopped.** That's all App Control does to a script. Delete the copies too.
+- **Scripts are restricted, not stopped.** That's all App Control does to a script. Delete the copies too. Programs and installers are refused.
 - **A list with a script on it also restricts what people type into PowerShell.** Computers that already use App Control for scripts usually do that now. A list with only programs on it doesn't.
 - **It can't stop Office files.** App Control doesn't look at them.
 - **A file stopped by mistake stays stopped.** Changing a script, even a comment, makes it a new file. Nobody can do that to a supplier's program, so read the warning before you stop one.

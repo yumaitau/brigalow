@@ -127,8 +127,11 @@ mod tests {
     fn windows_is_tested_with_the_list_we_make() {
         let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/windows/samples");
         for (file, names) in [
-            ("block-list.xml", vec!["Script.ps1", "Tool.exe"]),
-            ("block-list-programs.xml", vec!["Tool.exe"]),
+            (
+                "block-list.xml",
+                vec!["Script.ps1", "Tool.exe", "Setup.msi"],
+            ),
+            ("block-list-programs.xml", vec!["Tool.exe", "Setup.msi"]),
         ] {
             let path = format!("{folder}/{file}");
             if std::env::var_os("BRIGALOW_WRITE_SAMPLES").is_some() {

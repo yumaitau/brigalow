@@ -10,7 +10,8 @@ use sha2::{Digest, Sha256};
 use std::time::Duration;
 
 /// What the sandbox finds when it looks again, by the file's name, and which rules it has now.
-static NEWS: std::sync::Mutex<(u32, Vec<(&str, &str)>)> = std::sync::Mutex::new((1, vec![]));
+pub(crate) static NEWS: std::sync::Mutex<(u32, Vec<(&str, &str)>)> =
+    std::sync::Mutex::new((1, vec![]));
 async fn look_again(headers: HeaderMap, Json(input): Json<Value>) -> (StatusCode, Json<Value>) {
     use base64::Engine;
     assert_eq!(headers["authorization"], "Bearer sandbox-token");
@@ -1317,7 +1318,7 @@ async fn the_organisation_chooses_what_people_read(
     assert_eq!(blocked["status"], "blocked");
 }
 /// Another server for the same database.
-fn state(f: &Fixture, service: Service) -> AppState {
+pub(crate) fn state(f: &Fixture, service: Service) -> AppState {
     AppState {
         intake: Some(service),
         portal: Default::default(),
@@ -1736,7 +1737,12 @@ async fn signed_files_are_looked_at_again(
     .fetch_all(&f.admin)
     .await
     .unwrap();
-    assert!(kits.contains(&(slow, None)) && kits.contains(&(fine, Some("rules 1".into()))));
+    let rules = kits.iter().find_map(|k| k.1.clone()).unwrap();
+    assert!(
+        rules.starts_with("rules 1, Brigalow ") && rules.len() == 30,
+        "{rules}"
+    );
+    assert!(kits.contains(&(slow, None)) && kits.contains(&(fine, Some(rules))));
 
     // The next day it looks again, to find out whether anything's newer. The same news isn't news twice.
     age("rechecks", "checked_at", "intake_id").await;

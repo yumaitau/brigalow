@@ -12,8 +12,8 @@ Threat lists already covered part of this. A signed file that a list names later
 
 Every day, Brigalow looks again at the signed files it still keeps, with the rules and malware list it has now.
 
-1. **It reads them, and never runs them.** One sandbox takes up to 100 files at once, so it costs little. It only uses room that nobody's upload needs, and gives up if Azure is busy.
-2. **It only does the work when something's newer.** Once a day it checks a few files, and the sandbox says which rules and malware list it has. If those have changed, it checks the rest.
+1. **It reads them, and never runs them.** One sandbox takes up to 100 files at once, so it costs little. It scans them all for malware, and reads the scripts. Brigalow reads Office files and programs itself, with the same rules as for a new upload. It only uses room that nobody's upload needs, and gives up if Azure is busy.
+2. **It only does the work when something's newer.** Once a day it checks a few files, and finds out which rules and malware list it has now: the sandbox's, and its own rules for macros and programs. If any have changed, it checks the rest.
 3. **Two things can come up:**
    - **Now blocked.** The file matches malware, or a rule that always blocks. Nobody can download it, signed or not. Administrators and whoever uploaded it get an email. Nobody can override it. It clears only if a later check finds nothing.
    - **Needs a reviewer.** Brigalow signed it by itself, and today it would go to a person. It can still be downloaded. A reviewer reads it, then says it's fine or stops it. They have to be one the project's policy allows, and can't have uploaded it, or made the token that did. One is enough, even where a new upload needs two, because the file is already signed.
@@ -33,4 +33,4 @@ Every day, Brigalow looks again at the signed files it still keeps, with the rul
 - It can't reach copies already on computers. A [block list](0012-stopping-one-file.md) can stop those, one file at a time, where computers use App Control. Otherwise, take the certificate out of *Trusted Publishers*. That stops everything signed with it.
 - It can't check files Brigalow has deleted.
 - New malware signatures arrive only when you rebuild the sandbox image.
-- The rules for macros and programs run in Brigalow itself, and aren't run again yet. The malware scan is.
+- A person approves every macro and program, so for those only something that's always blocked counts.

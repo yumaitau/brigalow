@@ -1,16 +1,18 @@
 # Refusing one signed file: evidence
 
-Tested on 26 December 2026 on real Windows Server 2025 (build 26100), with Windows PowerShell 5.1 and PowerShell 7. GitHub runs [the test](../../../scripts/windows/test_block_list.ps1) again on every change. It uses the lists Brigalow makes, with a signed script and a signed program made for the test. Brigalow's own code works out what goes on the list, from the unsigned files.
+Tested on 26 December 2026 on real Windows Server 2025 (build 26100), with Windows PowerShell 5.1 and PowerShell 7. GitHub runs [the test](../../../scripts/windows/test_block_list.ps1) again on every change. It uses the lists Brigalow makes, with a signed script, program and installer made for the test. Brigalow's own code works out what goes on the list, from the unsigned files.
 
-| | Before | A list with only the program | A list with the script too | After taking it away |
+| | Before | A list with the program and installer | A list with the script too | After taking it away |
 |---|---|---|---|---|
 | The program on the list | Runs | **Doesn't run** | **Doesn't run** | Runs |
+| The installer on the list | Installs | **Refused** | **Refused** | Installs |
 | The script on the list | Full freedom | Full freedom | **Runs, but restricted** | Full freedom |
 | Another signed program | Runs | Runs | Runs | Runs |
+| Another signed installer | Installs | Installs | Installs | Installs |
 | Another signed script | Full freedom | Full freedom | Full freedom | Full freedom |
 | What's typed into PowerShell | Full freedom | Full freedom | **Restricted** | Full freedom |
 
-A fresh copy of the program with another name doesn't run either. "Restricted" is PowerShell's `ConstrainedLanguage`, and full freedom is `FullLanguage`.
+A fresh copy with another name is refused too. Windows Installer's own code for the refusal is 1625, which means that policy forbids it. Nothing was installed. "Restricted" is PowerShell's `ConstrainedLanguage`, and full freedom is `FullLanguage`.
 
 ## Why this works
 
@@ -43,6 +45,5 @@ We didn't load this list on a Windows computer. The Windows test above uses the 
 
 ## Not tested
 
-- **Installers.** They're on the list, and Windows should refuse them, but our test couldn't sign one small enough to use.
 - **Sending the list out** with Intune or another tool. We loaded it on the computer itself.
 - **AppLocker.** We tried it, and it didn't stop the script or the program on the test computer. We didn't find out why, so we don't offer it.

@@ -64,7 +64,8 @@ impl Answer {
         let mut ids: Vec<Uuid> = self.files.iter().map(|f| f.id).collect();
         ids.sort_unstable();
         ids.dedup();
-        let kit = (1..=200).contains(&self.kit.len()) && !self.kit.chars().any(char::is_control);
+        // Brigalow adds its own rules to this before keeping it.
+        let kit = (1..=150).contains(&self.kit.len()) && !self.kit.chars().any(char::is_control);
         if self.version != 1
             || self.nonce != nonce
             || !kit
@@ -79,8 +80,15 @@ impl Answer {
 impl Again {
     /// What someone should know now. If a check didn't finish, only something harmful counts, because the rest might be
     /// about the part that was missed. `read` is whether a person approved it, and `choice` is what the organisation lets
-    /// through without one.
-    pub fn later(&self, name: &str, read: bool, choice: WithoutReview) -> Option<Later> {
+    /// through without one. `ours` is what Brigalow's own rules say about an Office file or a program. The sandbox reads
+    /// scripts itself.
+    pub fn later(
+        &self,
+        name: &str,
+        read: bool,
+        choice: WithoutReview,
+        ours: &[Finding],
+    ) -> Option<Later> {
         let finding = |rule: &str, severity, detail| Finding {
             rule: rule.into(),
             severity,
@@ -110,6 +118,8 @@ impl Again {
                 );
                 reasons.push(finding("not-exercised", Severity::Medium, detail));
             }
+        } else {
+            reasons.extend(ours.iter().cloned());
         }
         let worst = reasons.iter().map(|r| r.severity).max()?;
         let (concern, least) = match worst {
@@ -176,52 +186,66 @@ mod tests {
             (Severity::Medium, "Runs Remove-Item"),
             (Severity::Info, "A note"),
         ]);
-        assert_eq!(file(&[]).later("a.ps1", false, plain), None);
+        assert_eq!(file(&[]).later("a.ps1", false, plain, &[]), None);
         // Nobody read it, so somebody should now. Only the reason for that is shown.
-        let later = risky.later("a.ps1", false, plain).unwrap();
+        let later = risky.later("a.ps1", false, plain, &[]).unwrap();
         assert_eq!((later.concern, later.reasons.len()), (Concern::Unread, 1));
         // A person already read it and said yes.
-        assert_eq!(risky.later("a.ps1", true, plain), None);
+        assert_eq!(risky.later("a.ps1", true, plain, &[]), None);
         // Malware, or something that's always blocked, matters whoever approved it.
         let blocked = file(&[
             (Severity::High, "Downloads and runs"),
             (Severity::Medium, "x"),
         ]);
         for read in [true, false] {
-            let later = blocked.later("a.ps1", read, plain).unwrap();
+            let later = blocked.later("a.ps1", read, plain, &[]).unwrap();
             assert_eq!((later.concern, later.reasons.len()), (Concern::Harmful, 1));
         }
         let mut infected = file(&[]);
         infected.infected = Some("Win.Trojan.Example".into());
         for name in ["a.ps1", "a.xlsm", "Setup.msi"] {
-            let later = infected.later(name, true, plain).unwrap();
+            let later = infected.later(name, true, plain, &[]).unwrap();
             assert!(
                 later.reasons[0].detail.contains("Win.Trojan.Example"),
                 "{name}"
             );
         }
-        // Script rules say nothing about other kinds of file.
-        assert_eq!(risky.later("a.exe", false, plain), None);
+        // What the sandbox says about scripts says nothing about other kinds of file. Brigalow's own rules do.
+        assert_eq!(risky.later("a.exe", false, plain, &[]), None);
+        let ours = &blocked.findings;
+        for name in ["a.exe", "a.xlsm", "Setup.msi"] {
+            let later = file(&[]).later(name, true, plain, ours).unwrap();
+            assert_eq!((later.concern, later.reasons.len()), (Concern::Harmful, 1));
+            // Whoever approved it was asked about anything less.
+            assert_eq!(file(&[]).later(name, true, plain, &risky.findings), None);
+        }
+        assert_eq!(file(&[]).later("a.ps1", true, plain, ours), None);
     }
     #[test]
     fn windows_reports_follow_the_organisations_choice() {
         let mut report = file(&[]);
         report.windows_reads = vec!["Get-Service".into()];
-        assert_eq!(report.later("a.ps1", false, WithoutReview::Reports), None);
+        assert_eq!(
+            report.later("a.ps1", false, WithoutReview::Reports, &[]),
+            None
+        );
         for choice in [WithoutReview::Plain, WithoutReview::Nothing] {
-            let later = report.later("a.ps1", false, choice).unwrap();
+            let later = report.later("a.ps1", false, choice, &[]).unwrap();
             assert_eq!(later.concern, Concern::Unread);
         }
         // Having people read everything from now on doesn't make every old script news.
         assert_eq!(
-            file(&[]).later("a.ps1", false, WithoutReview::Nothing),
+            file(&[]).later("a.ps1", false, WithoutReview::Nothing, &[]),
             None
         );
     }
     #[test]
     fn the_same_news_isnt_news_twice() {
-        let of =
-            |f: &[(Severity, &str)]| file(f).later("a.ps1", false, WithoutReview::Plain).unwrap();
+        let of = |f: &[(Severity, &str)]| {
+            file(f)
+                .later("a.ps1", false, WithoutReview::Plain, &[])
+                .unwrap()
+        };
         let (one, two) = (
             of(&[(Severity::Medium, "x")]),
             of(&[(Severity::Medium, "x"), (Severity::Medium, "y")]),
@@ -234,7 +258,7 @@ mod tests {
         let commands = |names: &[&str]| {
             let mut f = file(&[]);
             f.not_exercised = names.iter().map(|n| n.to_string()).collect();
-            f.later("a.ps1", false, WithoutReview::Plain).unwrap()
+            f.later("a.ps1", false, WithoutReview::Plain, &[]).unwrap()
         };
         let (few, many) = (commands(&["Get-A"]), commands(&["Get-A", "Get-B"]));
         assert!(!few.adds_to(&many) && many.adds_to(&few));
@@ -250,13 +274,20 @@ mod tests {
     fn a_check_that_didnt_finish_can_only_find_harm() {
         let mut partly = file(&[(Severity::Medium, "x")]);
         partly.completed = false;
-        assert_eq!(partly.later("a.ps1", false, WithoutReview::Plain), None);
+        assert_eq!(
+            partly.later("a.ps1", false, WithoutReview::Plain, &[]),
+            None
+        );
         partly.infected = Some("Win.Trojan.Example".into());
-        let later = partly.later("a.ps1", true, WithoutReview::Plain).unwrap();
+        let later = partly
+            .later("a.ps1", true, WithoutReview::Plain, &[])
+            .unwrap();
         assert_eq!(later.concern, Concern::Harmful);
         let mut blocked = file(&[(Severity::High, "x")]);
         blocked.completed = false;
-        assert!(blocked.later("a.ps1", true, WithoutReview::Plain).is_some());
+        assert!(blocked
+            .later("a.ps1", true, WithoutReview::Plain, &[])
+            .is_some());
     }
     #[test]
     fn an_answer_has_to_be_about_what_was_sent() {
