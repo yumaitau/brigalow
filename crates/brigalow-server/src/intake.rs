@@ -657,6 +657,12 @@ async fn process(
                 .map_err(|_| "threat_check_failed")
         }
     };
+    let outcome = match outcome {
+        Err(reason) => Err(reason),
+        Ok((report, verdict, compared)) => stopped_before(&tenant, &record, &content)
+            .await
+            .map(|found| (report, verdict.with(found), compared)),
+    };
     let done = tenant.finish_scan(record.id, outcome).await?;
     let Some(verdict) = done.verdict.filter(|v| v.route != Route::Block) else {
         return Ok(());
@@ -665,6 +671,28 @@ async fn process(
         tenant.fail_intake(record.id, reason).await?;
     }
     Ok(())
+}
+/// Whether someone has stopped a file that's the same as this one. Brigalow doesn't sign it again, because it can't tell
+/// Windows to refuse one copy and allow another.
+async fn stopped_before(
+    tenant: &brigalow_store::Tenant,
+    record: &Intake,
+    content: &[u8],
+) -> std::result::Result<Vec<intake::Finding>, &'static str> {
+    let failed = |_| "stopped_check_failed";
+    crate::again::fingerprint(tenant, record.id, record.name.clone(), content.to_vec())
+        .await
+        .map_err(failed)?;
+    let reason = tenant.stopped_before(record.id).await.map_err(failed)?;
+    let found = reason.map(|reason| intake::Finding {
+        rule: "stopped-before".into(),
+        severity: intake::Severity::High,
+        detail: format!(
+            "This same file was signed before, and then someone stopped it. They said: {reason}"
+        ),
+        line: None,
+    });
+    Ok(found.into_iter().collect())
 }
 /// What stands out in an Office file or a program, and what to show of a program later. Nothing for a script:
 /// the sandbox reads those.
@@ -1663,7 +1691,14 @@ async fn page(
     let asked = page.news.as_ref().is_some_and(|n| n.can_stop);
     page.can_stop = shown_signed(&listed)
         && !asked
-        && crate::again::may_stop(&state, &session.principal, &listed).await?;
+        && crate::again::may_stop(
+            &state,
+            &session.principal,
+            listed.intake.project,
+            &listed.intake.principal.actor,
+            listed.intake.principal.credential_owner.as_deref(),
+        )
+        .await?;
     if session.principal.allows(Action::Audit) {
         page.hold = crate::retention::holds(&tenant, &session.principal.actor, Some(id))
             .await?

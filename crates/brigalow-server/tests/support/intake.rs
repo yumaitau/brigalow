@@ -1820,7 +1820,7 @@ async fn signed_files_are_looked_at_again(
     assert!(!save(None).await);
     assert!(save(Some(harm.clone())).await);
     assert_eq!(download(virus, "download").await, StatusCode::CONFLICT);
-    assert!(!save(None).await && !save(Some(harm)).await);
+    assert!(!save(None).await && !save(Some(harm.clone())).await);
     assert_eq!(download(virus, "download").await, StatusCode::CONFLICT);
 
     // AT-AGN-03: any signed file can be stopped, whoever approved it, and then Windows can be told to refuse it.
@@ -1841,18 +1841,20 @@ async fn signed_files_are_looked_at_again(
         settle(f, author, approved).await["status"],
         "awaiting_approval"
     );
-    let path = format!("/orgs/{org}/requests/{approved}/decisions");
     // Nothing to stop until it's signed.
     assert_eq!(halt(reviewer, approved, "Early").await, unsaid);
-    let approve = Request::builder()
-        .method("POST")
-        .uri(path)
-        .header("origin", "https://brigalow.test")
-        .header("cookie", &reviewer.0)
-        .header("content-type", "application/x-www-form-urlencoded")
-        .body(Body::from(format!("csrf={}&decision=approve", reviewer.1)))
-        .unwrap();
-    f.router.clone().oneshot(approve).await.unwrap();
+    let agree = |id: Uuid| {
+        let request = Request::builder()
+            .method("POST")
+            .uri(format!("/orgs/{org}/requests/{id}/decisions"))
+            .header("origin", "https://brigalow.test")
+            .header("cookie", &reviewer.0)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(format!("csrf={}&decision=approve", reviewer.1)))
+            .unwrap();
+        async move { f.router.clone().oneshot(request).await.unwrap() }
+    };
+    agree(approved).await;
     assert_eq!(settle(f, author, approved).await["status"], "signed");
     assert!(page(author, approved).await.contains("Stop this file"));
     assert_eq!(halt(author, approved, "+").await, unsaid);
@@ -1882,24 +1884,156 @@ async fn signed_files_are_looked_at_again(
         )
     );
     let body = String::from_utf8(body).unwrap();
-    let digests: Vec<(Uuid, String, Value)> = sqlx::query_as(
-        "SELECT i.id, i.record->>'name', r.record->'submission'->'digest' FROM brigalow.script_intakes i
-         JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id WHERE i.org_id=$1 AND r.state='signed'",
+    let files: Vec<(Uuid, String, Vec<u8>)> = sqlx::query_as(
+        "SELECT i.id, i.record->>'name', i.content FROM brigalow.script_intakes i
+         JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id WHERE i.org_id=$1 AND r.state='signed' AND i.content IS NOT NULL",
     )
     .bind(org)
     .fetch_all(&f.admin)
     .await
     .unwrap();
     let blocked: Vec<Uuid> = tenant
-        .blocked_since(&digests.iter().map(|d| d.0).collect::<Vec<_>>())
+        .blocked_since(&files.iter().map(|d| d.0).collect::<Vec<_>>())
         .await
         .unwrap();
     assert!(blocked.contains(&approved) && blocked.contains(&virus) && !blocked.contains(&risky));
-    for (id, name, digest) in &digests {
-        let bytes: Vec<u8> = serde_json::from_value(digest.clone()).unwrap();
-        let hash: String = bytes.iter().map(|b| format!("{b:02X}")).collect();
+    let mut compared = 0;
+    for (id, name, content) in &files {
+        // What Windows works out for a script: a hash of its text, two bytes to a letter.
+        let Some(text) = std::str::from_utf8(content)
+            .ok()
+            .filter(|_| name.ends_with(".ps1"))
+        else {
+            assert!(!blocked.contains(id), "{name}");
+            continue;
+        };
+        let wide: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let hash = format!("{:X}", Sha256::digest(wide));
         assert_eq!(body.contains(&hash), blocked.contains(id), "{name}");
+        compared += 1;
     }
+    assert!(compared > blocked.len());
     assert_eq!(body.matches("<Deny ").count(), blocked.len());
     assert!(body.contains(&format!("<PolicyID>{{{}}}", org.to_string().to_uppercase())));
+    // Files from before Brigalow kept what Windows knows them by are still on it.
+    sqlx::query("DELETE FROM brigalow.fingerprints WHERE org_id=$1")
+        .bind(org)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    let deny = |list: &[u8]| -> Vec<String> {
+        let list = String::from_utf8(list.to_vec()).unwrap();
+        let lines = list.lines().filter(|l| l.contains("<Deny "));
+        lines.map(Into::into).collect()
+    };
+    let again = fetch(f, &auditor, &list).await.2;
+    assert_eq!(deny(&again), deny(body.as_bytes()));
+
+    // Stopping a file stops every signed copy of it, so somebody who uploaded one can't stop someone else's.
+    let send = |who: &(String, String), name: &'static str, text: &'static [u8]| {
+        let who = who.clone();
+        async move { id_from(&upload(f, &who, &[(name, text)]).await.1) }
+    };
+    let same = b"Write-Output 'the same'\r\n";
+    let (mine, theirs) = (
+        send(author, "Same-A.ps1", same).await,
+        send(&other, "Same-B.ps1", same).await,
+    );
+    assert_eq!(settle(f, author, mine).await["status"], "signed");
+    assert_eq!(settle(f, &other, theirs).await["status"], "signed");
+    assert_eq!(halt(author, mine, "Mine").await, unsaid);
+    assert_eq!(download(mine, "download").await, StatusCode::OK);
+    assert_eq!(halt(reviewer, mine, "Leaks+names").await, done);
+    for id in [mine, theirs] {
+        assert_eq!(tenant.blocked_since(&[id]).await.unwrap(), [id]);
+        assert!(page(reviewer, id).await.contains("Leaks names"));
+    }
+    // Nor will Brigalow sign it again, whatever it's called.
+    let third = send(author, "Same-C.psm1", same).await;
+    assert_eq!(settle(f, author, third).await["status"], "blocked");
+    let shown = page(author, third).await;
+    assert!(shown.contains("This same file was signed before") && shown.contains("Leaks names"));
+    // One that was already waiting for a reviewer is stopped as soon as it's signed.
+    let risky = b"RISKY three times\r\n";
+    let (first, second) = (
+        send(author, "Wait-A.ps1", risky).await,
+        send(author, "Wait-B.ps1", risky).await,
+    );
+    for id in [first, second] {
+        assert_eq!(settle(f, author, id).await["status"], "awaiting_approval");
+    }
+    let theirs = send(&other, "Wait-C.ps1", risky).await;
+    assert_eq!(
+        settle(f, &other, theirs).await["status"],
+        "awaiting_approval"
+    );
+    agree(first).await;
+    assert_eq!(settle(f, author, first).await["status"], "signed");
+    // That would hold up someone else's, so it isn't up to whoever uploaded this one.
+    assert_eq!(halt(author, first, "Not+yet").await, unsaid);
+    assert_eq!(halt(reviewer, first, "Not+yet").await, done);
+    agree(second).await;
+    assert_eq!(settle(f, author, second).await["status"], "blocked");
+    assert_eq!(download(second, "download").await, StatusCode::CONFLICT);
+    let both = fetch(f, &auditor, &list).await.2;
+    assert_eq!(deny(&both).len(), blocked.len() + 4);
+
+    // Copies from before Brigalow kept what Windows knows them by are stopped as soon as it works that out.
+    let old = b"Write-Output 'older'\r\n";
+    let (one, two) = (
+        send(author, "Old-A.ps1", old).await,
+        send(author, "Old-B.ps1", old).await,
+    );
+    for id in [one, two] {
+        assert_eq!(settle(f, author, id).await["status"], "signed");
+    }
+    sqlx::query("DELETE FROM brigalow.fingerprints WHERE org_id=$1 AND intake_id=ANY($2)")
+        .bind(org)
+        .bind([one, two])
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    assert_eq!(halt(author, one, "Too+old").await, done);
+    assert_eq!(download(two, "download").await, StatusCode::OK);
+    let both = fetch(f, &auditor, &list).await.2;
+    assert_eq!(deny(&both).len(), blocked.len() + 6);
+    assert_eq!(download(two, "download").await, StatusCode::CONFLICT);
+
+    // Malware found in a file after a person stopped it is still news, and it's still stopped.
+    let found = |of: Vec<brigalow_store::again::LaterFile>| {
+        let file = of.into_iter().next().unwrap();
+        (
+            file.later.concern,
+            file.stopped.is_some(),
+            file.read.is_some(),
+        )
+    };
+    let due = brigalow_store::again::Due {
+        id: first,
+        ..file.clone()
+    };
+    let at = |id| tenant.found_later(brigalow_store::again::Which::One(id));
+    assert_eq!(
+        found(at(first).await.unwrap()),
+        (Concern::Stopped, true, true)
+    );
+    let unread = Later {
+        concern: Concern::Unread,
+        ..harm.clone()
+    };
+    let look = || Look::Finished("rules 9");
+    assert!(!tenant
+        .save_again(&due, look(), Some(&unread))
+        .await
+        .unwrap());
+    assert!(tenant.save_again(&due, look(), Some(&harm)).await.unwrap());
+    assert_eq!(
+        found(at(first).await.unwrap()),
+        (Concern::Harmful, true, true)
+    );
+    assert!(!tenant.save_again(&due, look(), None).await.unwrap());
+    assert_eq!(
+        found(at(first).await.unwrap()),
+        (Concern::Harmful, true, true)
+    );
 }

@@ -151,6 +151,10 @@ fn fault(code: &str) -> (&'static str, bool) {
         "macros_unreadable" => ("The macros couldn\u{2019}t be read.", true),
         "program_unreadable" => ("The file couldn\u{2019}t be read.", true),
         "threat_check_failed" => ("The threat list check didn\u{2019}t finish.", true),
+        "stopped_check_failed" => (
+            "Brigalow couldn\u{2019}t find out whether this file was stopped before.",
+            true,
+        ),
         "policy_changed" => ("The signing policy changed while this was waiting.", true),
         "gate_failed" => ("A required automatic check failed.", false),
         "release_window_required_or_exhausted" => ("No release window was open.", false),

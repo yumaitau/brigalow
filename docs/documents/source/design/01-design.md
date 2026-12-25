@@ -213,7 +213,7 @@ Brigalow keeps a note of what each file mentions. When a threat list changes, it
 
 Each day, Brigalow also checks the signed files it still keeps against its newest rules and list of malware. One sandbox reads up to 100 at once, and never runs them.
 
-Brigalow can't reach copies on computers, but it can make a **block list** for App Control for Business. That names exactly the files that are now blocked, so nobody has to stop trusting the certificate and everything else signed with it.
+Brigalow can't reach copies on computers, but it can make a **block list** for App Control for Business. That names exactly the files that are now blocked, so nobody has to stop trusting the certificate and everything else signed with it. Stopping a file covers every signed copy of it, and Brigalow won't sign the same file again.
 
 | What it finds | What happens |
 |---|---|
@@ -318,6 +318,7 @@ This is also how to sign a program bigger than 50 MB, using `signtool`, `osslsig
 | `outbox`, `mail_status` | Emails waiting to go, and whether sending works | Yes, by the scheduler |
 | `threat_feeds`, `indicators`, `techniques` | Each list, and how far it has got | Yes, as each list says |
 | `script_observables` | The fingerprints of each file, and the addresses it mentions | Add only |
+| `fingerprints` | The hash Windows works out for each file, for the block list. It's kept after the file is erased | Add only |
 | `late_matches` | Signed files that were listed later | Add only |
 | `rechecks` | When each signed file was last checked again, what was found, and who read it | Yes, by the scheduler and by reviewers |
 | `rate_limits` | Recent request counts | Yes, and old ones are cleared |

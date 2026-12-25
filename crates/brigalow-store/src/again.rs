@@ -2,6 +2,11 @@
 use crate::*;
 use brigalow_core::again::{Concern, Later};
 
+/// What's kept about a file that a person stopped, when nothing else was found.
+const STOPPED: Later = Later {
+    concern: Concern::Stopped,
+    reasons: vec![],
+};
 /// A signed file to look at again.
 #[derive(Clone)]
 pub struct Due {
@@ -27,6 +32,7 @@ pub enum Look<'a> {
 pub struct LaterFile {
     pub intake: Uuid,
     pub name: String,
+    pub sha256: String,
     pub project: Uuid,
     pub uploader: String,
     /// Who the uploader was working for, if it was a token.
@@ -45,7 +51,8 @@ impl LaterFile {
     }
     /// When it got to be how it is now.
     pub fn changed_at(&self) -> i64 {
-        self.read.as_ref().map_or(self.found_at, |(_, at)| *at)
+        let read = self.read.as_ref().map(|(_, at)| *at);
+        read.map_or(self.found_at, |at| at.max(self.found_at))
     }
     /// Whether this person had nothing to do with uploading it. As for approving a request, a token acts for whoever
     /// made it.
@@ -162,8 +169,8 @@ impl Tenant {
             .await?;
         }
         let new = match (later, &known) {
-            // A person has said not to use it, and nothing found since changes that.
-            _ if stopped => false,
+            // A person has said not to use it. Something harmful is still news, because people may have copies.
+            _ if stopped && later.is_none_or(|l| l.concern != Concern::Harmful) => false,
             (None, None) => false,
             (None, Some(_)) if !finished => false,
             (None, Some(_)) => {
@@ -189,7 +196,10 @@ impl Tenant {
                 let new = known.as_ref().is_none_or(|k| later.adds_to(k));
                 if new {
                     sqlx::query(
-                        "UPDATE brigalow.rechecks SET found=$3, found_at=clock_timestamp(), read_by=NULL, read_at=NULL WHERE org_id=$1 AND intake_id=$2",
+                        "UPDATE brigalow.rechecks SET found=$3, found_at=clock_timestamp(),
+                             read_by=CASE WHEN stopped_reason IS NOT NULL THEN read_by END,
+                             read_at=CASE WHEN stopped_reason IS NOT NULL THEN read_at END
+                         WHERE org_id=$1 AND intake_id=$2",
                     )
                     .bind(self.org_id)
                     .bind(id)
@@ -219,6 +229,7 @@ impl Tenant {
         type Row = (
             Uuid,
             String,
+            String,
             Uuid,
             String,
             Option<String>,
@@ -235,14 +246,14 @@ impl Tenant {
         };
         let mut tx = self.begin().await?;
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT c.intake_id, i.record->>'name', i.project_id, i.submitter, i.record->'principal'->>'credential_owner',
+            "SELECT c.intake_id, i.record->>'name', i.record->>'sha256', i.project_id, i.submitter, i.record->'principal'->>'credential_owner',
                     floor(extract(epoch FROM c.found_at))::bigint, c.found,
                     c.read_by, floor(extract(epoch FROM c.read_at))::bigint, c.stopped_reason
              FROM brigalow.rechecks c JOIN brigalow.script_intakes i ON i.org_id=c.org_id AND i.id=c.intake_id
              WHERE c.org_id=$1 AND c.found IS NOT NULL AND CASE $3
                  WHEN 'one' THEN c.intake_id=$2
                  WHEN 'blocked' THEN (c.found->>'concern'='harmful' OR c.stopped_reason IS NOT NULL)
-                     AND coalesce(c.read_at, c.found_at) > clock_timestamp() - interval '14 days'
+                     AND greatest(c.read_at, c.found_at) > clock_timestamp() - interval '14 days'
                  ELSE c.found->>'concern'='unread' AND c.read_at IS NULL AND i.deleted_at IS NULL END
              ORDER BY c.found_at DESC, c.intake_id LIMIT 1000",
         )
@@ -252,20 +263,32 @@ impl Tenant {
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
-        let file =
-            |(intake, name, project, uploader, owner, found_at, later, by, at, stopped): Row| {
-                LaterFile {
-                    intake,
-                    name,
-                    project,
-                    uploader,
-                    owner,
-                    found_at,
-                    later: later.0,
-                    read: by.zip(at),
-                    stopped,
-                }
-            };
+        let file = |(
+            intake,
+            name,
+            sha256,
+            project,
+            uploader,
+            owner,
+            found_at,
+            later,
+            by,
+            at,
+            stopped,
+        ): Row| {
+            LaterFile {
+                intake,
+                name,
+                sha256,
+                project,
+                uploader,
+                owner,
+                found_at,
+                later: later.0,
+                read: by.zip(at),
+                stopped,
+            }
+        };
         Ok(rows.into_iter().map(file).collect())
     }
     /// Which of these files were blocked after they were signed.
@@ -289,7 +312,7 @@ impl Tenant {
             "SELECT (SELECT floor(extract(epoch FROM checked_at))::bigint FROM brigalow.rechecks
                      WHERE org_id=$1 AND kit IS NOT NULL ORDER BY checked_at DESC LIMIT 1),
                     count(*) FILTER (WHERE (c.found->>'concern'='harmful' OR c.stopped_reason IS NOT NULL)
-                                       AND coalesce(c.read_at, c.found_at) > clock_timestamp() - interval '14 days'),
+                                       AND greatest(c.read_at, c.found_at) > clock_timestamp() - interval '14 days'),
                     count(*) FILTER (WHERE c.found->>'concern'='unread' AND c.read_at IS NULL AND i.deleted_at IS NULL)
              FROM brigalow.rechecks c JOIN brigalow.script_intakes i ON i.org_id=c.org_id AND i.id=c.intake_id
              WHERE c.org_id=$1 AND c.found IS NOT NULL",
@@ -304,14 +327,76 @@ impl Tenant {
             unread,
         })
     }
-    /// Someone has said nobody should use a signed file any more, whoever approved it. The caller checks that they can.
-    /// It works after Brigalow has deleted its copy too, because the file may still be on computers.
+    /// Keeps what a file is known by after it's signed.
+    pub async fn save_fingerprint(&self, id: Uuid, value: [u8; 32]) -> Result<(), Error> {
+        let mut tx = self.begin().await?;
+        sqlx::query("INSERT INTO brigalow.fingerprints (org_id,intake_id,value) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING")
+            .bind(self.org_id)
+            .bind(id)
+            .bind(value.as_slice())
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    /// Files that passed their checks before Brigalow kept fingerprints. It needs the file itself to work one out.
+    pub async fn without_fingerprints(&self) -> Result<Vec<Uuid>, Error> {
+        let mut tx = self.begin().await?;
+        let ids = sqlx::query_scalar(
+            "SELECT i.id FROM brigalow.script_intakes i
+             WHERE i.org_id=$1 AND i.state='submitted' AND i.content IS NOT NULL AND NOT EXISTS (
+                 SELECT 1 FROM brigalow.fingerprints f WHERE f.org_id=i.org_id AND f.intake_id=i.id)",
+        )
+        .bind(self.org_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(ids)
+    }
+    /// Why someone stopped a file that's the same as this one, if anyone has.
+    pub async fn stopped_before(&self, id: Uuid) -> Result<Option<String>, Error> {
+        let mut tx = self.begin().await?;
+        let reason = sqlx::query_scalar(
+            "SELECT c.stopped_reason FROM brigalow.fingerprints a
+             JOIN brigalow.fingerprints b ON b.org_id=a.org_id AND b.value=a.value AND b.intake_id<>a.intake_id
+             JOIN brigalow.rechecks c ON c.org_id=b.org_id AND c.intake_id=b.intake_id AND c.stopped_reason IS NOT NULL
+             WHERE a.org_id=$1 AND a.intake_id=$2 ORDER BY c.read_at DESC LIMIT 1",
+        )
+        .bind(self.org_id)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(reason)
+    }
+    /// The project, uploader and token's owner of this file, and of every other one that's the same and is signed, or
+    /// still could be.
+    pub async fn copies(&self, id: Uuid) -> Result<Vec<(Uuid, String, Option<String>)>, Error> {
+        let mut tx = self.begin().await?;
+        let copies = sqlx::query_as(
+            "SELECT DISTINCT i.project_id, i.submitter, i.record->'principal'->>'credential_owner'
+             FROM brigalow.sign_requests r JOIN brigalow.script_intakes i ON i.org_id=r.org_id AND i.id=r.id
+             WHERE r.org_id=$1 AND r.state NOT IN ('rejected','failed','expired') AND (r.id=$2 OR r.id IN (
+                 SELECT b.intake_id FROM brigalow.fingerprints a
+                 JOIN brigalow.fingerprints b ON b.org_id=a.org_id AND b.value=a.value
+                 WHERE a.org_id=$1 AND a.intake_id=$2))",
+        )
+        .bind(self.org_id)
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(copies)
+    }
+    /// Someone has said nobody should use a signed file any more, whoever approved it. That goes for every signed copy of
+    /// it. The caller checks that they can stop them all. It works after Brigalow has deleted its copy too, because the
+    /// file may still be on computers.
     pub async fn stop_signed(&self, actor: &str, id: Uuid, reason: &str) -> Result<(), Error> {
         let mut tx = self.begin().await?;
         self.lock_audit(&mut tx).await?;
         let done = sqlx::query(
             "INSERT INTO brigalow.rechecks AS c (org_id,intake_id,found,found_at,read_by,read_at,stopped_reason)
-             SELECT r.org_id, r.id, $5, clock_timestamp(), $3, clock_timestamp(), $4
+             SELECT r.org_id, r.id, $5, now(), $3, now(), $4
              FROM brigalow.sign_requests r JOIN brigalow.script_intakes i ON i.org_id=r.org_id AND i.id=r.id
              WHERE r.org_id=$1 AND r.id=$2 AND r.state='signed'
              ON CONFLICT (org_id,intake_id) DO UPDATE SET found=coalesce(c.found,excluded.found),
@@ -323,10 +408,7 @@ impl Tenant {
         .bind(id)
         .bind(actor)
         .bind(reason)
-        .bind(Json(Later {
-            concern: Concern::Stopped,
-            reasons: vec![],
-        }))
+        .bind(Json(STOPPED))
         .execute(&mut *tx)
         .await?;
         if done.rows_affected() != 1 {
@@ -335,15 +417,63 @@ impl Tenant {
         let details = serde_json::json!({ "reason": reason });
         self.append(&mut tx, actor, "script.stopped", &id.to_string(), details)
             .await?;
+        self.stop_the_same(&mut tx, actor, None).await?;
         tx.commit().await?;
         Ok(())
     }
-    /// The name and signed fingerprint of every file nobody should use any more. `listed` are ones a threat list names.
-    pub async fn blocked_digests(&self, listed: &[Uuid]) -> Result<Vec<(String, Vec<u8>)>, Error> {
+    /// Stops every signed file that's the same as one a person has stopped, or only `one` of them.
+    pub(crate) async fn stop_the_same(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        actor: &str,
+        one: Option<Uuid>,
+    ) -> Result<(), Error> {
+        let stopped: Vec<(Uuid, String)> = sqlx::query_as(
+            "INSERT INTO brigalow.rechecks AS c (org_id,intake_id,found,found_at,read_by,read_at,stopped_reason)
+             SELECT DISTINCT ON (r.id) r.org_id, r.id, $3, now(), s.read_by, now(), s.stopped_reason
+             FROM brigalow.rechecks s
+             JOIN brigalow.fingerprints a ON a.org_id=s.org_id AND a.intake_id=s.intake_id
+             JOIN brigalow.fingerprints b ON b.org_id=a.org_id AND b.value=a.value AND b.intake_id<>a.intake_id
+             JOIN brigalow.sign_requests r ON r.org_id=b.org_id AND r.id=b.intake_id AND r.state='signed'
+             WHERE s.org_id=$1 AND s.stopped_reason IS NOT NULL AND ($2::uuid IS NULL OR r.id=$2)
+             ORDER BY r.id, s.read_at DESC
+             ON CONFLICT (org_id,intake_id) DO UPDATE SET found=coalesce(c.found,excluded.found),
+                 found_at=coalesce(c.found_at,excluded.found_at), read_by=excluded.read_by, read_at=excluded.read_at,
+                 stopped_reason=excluded.stopped_reason
+             WHERE c.stopped_reason IS NULL
+             RETURNING c.intake_id, c.stopped_reason",
+        )
+        .bind(self.org_id)
+        .bind(one)
+        .bind(Json(STOPPED))
+        .fetch_all(&mut **tx)
+        .await?;
+        for (id, reason) in stopped {
+            let details = serde_json::json!({ "reason": reason, "same_file": true });
+            self.append(tx, actor, "script.stopped", &id.to_string(), details)
+                .await?;
+        }
+        Ok(())
+    }
+    /// The same, after fingerprints have been filled in for files that didn't have one.
+    pub async fn stop_copies(&self) -> Result<(), Error> {
         let mut tx = self.begin().await?;
-        let rows: Vec<(String, Json<Vec<u8>>)> = sqlx::query_as(
-            "SELECT i.record->>'name', r.record->'submission'->'digest'
+        self.lock_audit(&mut tx).await?;
+        self.stop_the_same(&mut tx, "system", None).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    /// The name of every signed file nobody should use any more, and what it's known by, if Brigalow could work that out
+    /// before it deleted the file. `listed` are ones a threat list names.
+    pub async fn blocked_files(
+        &self,
+        listed: &[Uuid],
+    ) -> Result<Vec<(String, Option<Vec<u8>>)>, Error> {
+        let mut tx = self.begin().await?;
+        let files = sqlx::query_as(
+            "SELECT i.record->>'name', f.value
              FROM brigalow.sign_requests r JOIN brigalow.script_intakes i ON i.org_id=r.org_id AND i.id=r.id
+             LEFT JOIN brigalow.fingerprints f ON f.org_id=r.org_id AND f.intake_id=r.id
              WHERE r.org_id=$1 AND r.state='signed' AND r.id IN (
                  SELECT c.intake_id FROM brigalow.rechecks c WHERE c.org_id=$1 AND c.found IS NOT NULL
                      AND (c.found->>'concern'='harmful' OR c.stopped_reason IS NOT NULL)
@@ -355,10 +485,7 @@ impl Tenant {
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(rows
-            .into_iter()
-            .map(|(name, digest)| (name, digest.0))
-            .collect())
+        Ok(files)
     }
     /// When the oldest signed file that's still here was signed, for noticing that nothing has ever been looked at again.
     pub async fn signed_since(&self) -> Result<Option<i64>, Error> {
@@ -374,42 +501,37 @@ impl Tenant {
         tx.commit().await?;
         Ok(at)
     }
-    /// Someone has read a file that nobody read before it was signed. They say it's fine, or why nobody should use it.
-    /// `found_at` is what they were shown, so they can't be taken to accept something found since. The caller checks
-    /// that they're a reviewer who had nothing to do with uploading it. A stop still counts after someone else has said
-    /// it's fine, but not the other way round.
-    pub async fn read_later(
-        &self,
-        actor: &str,
-        id: Uuid,
-        found_at: i64,
-        stop: Option<&str>,
-    ) -> Result<(), Error> {
+    /// Someone has read a file that nobody read before it was signed, and says it's fine. `found_at` is what they were
+    /// shown, so they can't be taken to accept something found since. The caller checks that they're a reviewer who had
+    /// nothing to do with uploading it.
+    pub async fn read_later(&self, actor: &str, id: Uuid, found_at: i64) -> Result<(), Error> {
         let mut tx = self.begin().await?;
         self.lock_audit(&mut tx).await?;
         let done = sqlx::query(
-            "UPDATE brigalow.rechecks c SET read_by=$3, read_at=clock_timestamp(), stopped_reason=$4
+            "UPDATE brigalow.rechecks c SET read_by=$3, read_at=clock_timestamp()
              FROM brigalow.script_intakes i
              WHERE c.org_id=$1 AND c.intake_id=$2 AND i.org_id=c.org_id AND i.id=c.intake_id
                AND i.deleted_at IS NULL AND c.found->>'concern'='unread' AND c.stopped_reason IS NULL
-               AND floor(extract(epoch FROM c.found_at))::bigint=$5 AND (c.read_at IS NULL OR $4::text IS NOT NULL)",
+               AND floor(extract(epoch FROM c.found_at))::bigint=$4 AND c.read_at IS NULL",
         )
         .bind(self.org_id)
         .bind(id)
         .bind(actor)
-        .bind(stop)
         .bind(found_at)
         .execute(&mut *tx)
         .await?;
         if done.rows_affected() != 1 {
             return Err(Error::Conflict);
         }
-        let (action, details) = match stop {
-            Some(reason) => ("script.stopped", serde_json::json!({ "reason": reason })),
-            None => ("script.read_later", serde_json::json!({})),
-        };
-        self.append(&mut tx, actor, action, &id.to_string(), details)
-            .await?;
+        let details = serde_json::json!({});
+        self.append(
+            &mut tx,
+            actor,
+            "script.read_later",
+            &id.to_string(),
+            details,
+        )
+        .await?;
         tx.commit().await?;
         Ok(())
     }

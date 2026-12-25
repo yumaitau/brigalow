@@ -330,6 +330,11 @@ impl Tenant {
             serde_json::json!({"reason":request.failure}),
         )
         .await?;
+        if request.state == RequestState::Signed {
+            // Someone may have stopped the same file while this one was waiting.
+            let id = request.submission.request_id;
+            self.stop_the_same(&mut tx, "system", Some(id)).await?;
+        }
         tx.commit().await?;
         Ok(())
     }

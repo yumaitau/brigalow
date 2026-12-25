@@ -124,7 +124,10 @@ jobs:
       - name: Refusing blocked files, with App Control
         if: always()
         shell: powershell
-        run: scripts/windows/test_block_list.ps1
+        run: |
+          cargo build --locked -p brigalow-crypto --example fingerprint
+          if ($LASTEXITCODE) { throw "Brigalow didn't build." }
+          scripts/windows/test_block_list.ps1
       - name: Sending a folder, in Windows PowerShell 5.1
         if: always()
         shell: powershell

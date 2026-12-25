@@ -17,7 +17,7 @@ Every day, Brigalow looks again at the signed files it still keeps, with the rul
 3. **Two things can come up:**
    - **Now blocked.** The file matches malware, or a rule that always blocks. Nobody can download it, signed or not. Administrators and whoever uploaded it get an email. Nobody can override it. It clears only if a later check finds nothing.
    - **Needs a reviewer.** Brigalow signed it by itself, and today it would go to a person. It can still be downloaded. A reviewer reads it, then says it's fine or stops it. They have to be one the project's policy allows, and can't have uploaded it, or made the token that did. One is enough, even where a new upload needs two, because the file is already signed.
-4. **Stopping one is for good.** It needs a reason, which the uploader can see. To use the file again, someone uploads it again. If one reviewer says a file is fine and another stops it, it's stopped.
+4. **Stopping one is for good.** It needs a reason, which the uploader can see. Brigalow won't sign the same file again either ([decision 0012](0012-stopping-one-file.md)). If one reviewer says a file is fine and another stops it, it's stopped.
 5. **An answer only covers what the reviewer was shown.** If Brigalow finds something new while they're reading, they're asked again.
 6. **A check that doesn't finish never clears anything.** If it still found malware, that counts. The file is tried again within hours, with fewer others, and then alone, so one bad file can't hold up the rest.
 7. **Every page, report and answer says the same.** A blocked file isn't called signed in folders, lists or to a pipeline, and Brigalow won't hand out its signature.
@@ -30,7 +30,7 @@ Every day, Brigalow looks again at the signed files it still keeps, with the rul
 
 ## Limits
 
-- It can't reach copies already on computers. Take the certificate out of *Trusted Publishers* if you have to stop those. That stops everything signed with it.
+- It can't reach copies already on computers. A [block list](0012-stopping-one-file.md) can stop those, one file at a time, where computers use App Control. Otherwise, take the certificate out of *Trusted Publishers*. That stops everything signed with it.
 - It can't check files Brigalow has deleted.
 - New malware signatures arrive only when you rebuild the sandbox image.
 - The rules for macros and programs run in Brigalow itself, and aren't run again yet. The malware scan is.

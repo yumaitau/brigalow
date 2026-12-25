@@ -1,6 +1,7 @@
 //! One way in for everything the portal signs. The file's name says which kind it is.
 use crate::{authenticode, office, program, Result};
 use brigalow_core::intake::{kind, Kind};
+use sha2::{Digest, Sha256};
 
 /// Whether this file could be signed, and if not, what the person who uploaded it should do.
 pub fn check(name: &str, content: &[u8]) -> std::result::Result<(), String> {
@@ -26,6 +27,16 @@ pub fn digest(name: &str, content: &[u8]) -> Result<[u8; 32]> {
         Kind::Program => program::digest(name, content),
     }
 }
+/// What a file is known by after it's signed. For a script, program or installer, it's the hash Windows works out, which
+/// is the same with or without a signature. App Control calls it the file's hash. It isn't what the key signs: that
+/// covers this and more. Windows has nothing like it for an Office file, so that's the hash of the whole file.
+pub fn fingerprint(name: &str, content: &[u8]) -> Result<[u8; 32]> {
+    match kind(name) {
+        Kind::Script => authenticode::fingerprint(content),
+        Kind::Macros => Ok(Sha256::digest(content).into()),
+        Kind::Program => program::fingerprint(name, content),
+    }
+}
 /// The signed file. Refuses any signature that doesn't verify for this one.
 pub fn embed(
     name: &str,
@@ -48,6 +59,21 @@ mod tests {
         office::sample::Sample,
         program::sample::{Installer, Program},
     };
+    #[test]
+    fn what_a_file_is_known_by_isnt_what_gets_signed() {
+        let wide: Vec<u8> = "Get-Date\r\n"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let known = fingerprint("a.ps1", b"Get-Date\r\n").unwrap();
+        assert_eq!(known, <[u8; 32]>::from(Sha256::digest(wide)));
+        assert_ne!(known, digest("a.ps1", b"Get-Date\r\n").unwrap());
+        let program = Program::default().build();
+        assert_ne!(
+            fingerprint("a.exe", &program).unwrap(),
+            digest("a.exe", &program).unwrap()
+        );
+    }
     /// Brigalow keeps the signature and puts the signed file together again for each download. If what gets signed
     /// ever changes, nobody can download files that were signed before. If one of these fails, keep the old way of
     /// working it out as well, and use it for files signed with it.

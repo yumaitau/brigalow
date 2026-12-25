@@ -14,13 +14,14 @@ use axum::{
     Form,
 };
 use brigalow_core::{
-    block_list::Refused,
+    block_list::{covers, Refused},
     rbac::{Action, Principal},
 };
+use brigalow_crypto::artifact;
 use brigalow_store::{
     again::{Due, LaterFile, Look, Which},
     intake::Listed,
-    Error,
+    Error, Tenant,
 };
 use serde::Deserialize;
 use std::{collections::BTreeSet, time::Duration};
@@ -39,9 +40,38 @@ pub enum Turn {
     /// People are waiting for the same sandboxes.
     Busy,
 }
+/// Works out what a file is known by after it's signed, and keeps it.
+pub(crate) async fn fingerprint(
+    tenant: &Tenant,
+    id: Uuid,
+    name: String,
+    content: Vec<u8>,
+) -> std::result::Result<(), Error> {
+    let value = tokio::task::spawn_blocking(move || artifact::fingerprint(&name, &content));
+    let value = value.await.map_err(|_| Error::Invalid)?;
+    let value = value.map_err(|_| Error::Invalid)?;
+    tenant.save_fingerprint(id, value).await
+}
+/// Does that for files that an older version of Brigalow took in, and stops any that turn out to be the same as one a
+/// person has stopped. An older server can still be finishing some while this one starts.
+async fn fingerprints(state: &AppState, org: Uuid) -> std::result::Result<(), Error> {
+    let tenant = state.store.tenant(org);
+    for id in tenant.without_fingerprints().await? {
+        if let Some((file, Some(content))) = tenant.intake(id).await? {
+            match fingerprint(&tenant, id, file.intake.name, content).await {
+                Err(Error::Invalid) => tracing::warn!(%id, "this file can't go on a block list"),
+                done => done?,
+            }
+        }
+    }
+    tenant.stop_copies().await
+}
 /// Runs until the server stops.
 pub async fn run(state: AppState, org: Uuid) {
     loop {
+        if fingerprints(&state, org).await.is_err() {
+            tracing::warn!("couldn't work out what some signed files are known by; will retry");
+        }
         // New rules arrive with a new sandbox image, and that restarts the server. So this is soon enough.
         let wait = match look(&state, org).await {
             Ok(Turn::Looked) => Duration::from_secs(5),
@@ -290,13 +320,39 @@ pub(crate) async fn counts(
 pub(crate) async fn may_stop(
     state: &AppState,
     p: &Principal,
-    listed: &Listed,
+    project: Uuid,
+    uploader: &str,
+    owner: Option<&str>,
 ) -> std::result::Result<bool, Error> {
     Ok(p.human
         && (p.allows(Action::ManageIdentity)
-            || listed.intake.principal.actor == p.actor
-            || listed.intake.principal.credential_owner.as_deref() == Some(&p.actor)
-            || reviews(state, p, listed.intake.project).await?))
+            || uploader == p.actor
+            || owner == Some(&p.actor)
+            || reviews(state, p, project).await?))
+}
+/// Stops a signed file, and every signed copy of it, for someone who can stop them all. That includes ones still waiting
+/// for a reviewer, so nobody can use this to hold up someone else's.
+async fn halt(state: &AppState, p: &Principal, id: Uuid, reason: &str) -> Result<Response> {
+    let page = format!("/orgs/{}/scripts/{id}", p.org_id);
+    let tenant = state.store.tenant(p.org_id);
+    for (project, uploader, owner) in tenant.copies(id).await? {
+        if !may_stop(state, p, project, &uploader, owner.as_deref()).await? {
+            return refuse(
+                page,
+                "Ask an administrator to stop it",
+                "Nothing was changed. Someone else has uploaded the same file, and stopping it would stop theirs too.",
+            );
+        }
+    }
+    match tenant.stop_signed(&p.actor, id, reason).await {
+        Ok(()) => Ok(Redirect::to(&page).into_response()),
+        Err(Error::Conflict) => refuse(
+            page,
+            "Nothing was changed",
+            "This file is already blocked, or it was never signed. Go back to see how it is now.",
+        ),
+        Err(other) => Err(other.into()),
+    }
 }
 #[derive(Deserialize)]
 pub struct StopForm {
@@ -316,7 +372,9 @@ pub async fn stop(
     web::csrf(&session, Some(&form.csrf))?;
     let p = &session.principal;
     let listed = crate::intake::visible(&state, p, id).await?;
-    if !may_stop(&state, p, &listed).await? {
+    let from = &listed.intake.principal;
+    let owner = from.credential_owner.as_deref();
+    if !may_stop(&state, p, listed.intake.project, &from.actor, owner).await? {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     let page = format!("/orgs/{org}/scripts/{id}");
@@ -324,16 +382,7 @@ pub async fn stop(
     let Some(reason) = crate::people::clean(&form.reason, 1000) else {
         return refuse(page, "Say why", SAY_WHY);
     };
-    let tenant = state.store.tenant(org);
-    match tenant.stop_signed(&p.actor, id, &reason).await {
-        Ok(()) => Ok(Redirect::to(&page).into_response()),
-        Err(Error::Conflict) => refuse(
-            page,
-            "Nothing was changed",
-            "This file is already blocked, or it was never signed. Go back to see how it is now.",
-        ),
-        Err(other) => Err(other.into()),
-    }
+    halt(&state, p, id, &reason).await
 }
 const SAY_WHY: &str = "Nothing was changed. Whoever uploaded it needs to know what\u{2019}s wrong, and the reason goes in the audit log.";
 fn refuse(page: String, heading: &'static str, advice: &'static str) -> Result<Response> {
@@ -346,6 +395,15 @@ fn refuse(page: String, heading: &'static str, advice: &'static str) -> Result<R
     let page = page.render().map(Html);
     let page = page.map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
     Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response())
+}
+/// The ones that a block list can name.
+pub(crate) fn refused(files: &[(String, Option<Vec<u8>>)]) -> Vec<Refused> {
+    let on = |(name, hash): &(String, Option<Vec<u8>>)| {
+        let hash = hash.as_deref()?.try_into().ok()?;
+        let name = name.clone();
+        covers(&name).then_some(Refused { name, hash })
+    };
+    files.iter().filter_map(on).collect()
 }
 /// Every file nobody should use any more, as a policy that makes Windows refuse them. See `brigalow_core::block_list`.
 pub async fn block_list(
@@ -362,15 +420,11 @@ pub async fn block_list(
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     let tenant = state.store.tenant(org);
-    let files = tenant.blocked_digests(&listed(&state, org).await?).await?;
-    let refused: Vec<_> = files
-        .iter()
-        .filter_map(|(name, digest)| {
-            let digest = digest.as_slice().try_into().ok()?;
-            Some(Refused { name, digest })
-        })
-        .collect();
-    let details = serde_json::json!({ "files": refused.len() });
+    fingerprints(&state, org).await?;
+    let files = tenant.blocked_files(&listed(&state, org).await?).await?;
+    let refused = refused(&files);
+    let details =
+        serde_json::json!({ "files": refused.len(), "left_out": files.len() - refused.len() });
     tenant
         .record(&p.actor, "script.block_list", &org.to_string(), details)
         .await?;
@@ -424,8 +478,10 @@ pub async fn read(
     if !reviews(&state, p, file.project).await? || !file.independent_of(&p.actor) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
-    let read = tenant.read_later(&p.actor, id, form.found, reason.as_deref());
-    match read.await {
+    if let Some(reason) = reason {
+        return halt(&state, p, id, &reason).await;
+    }
+    match tenant.read_later(&p.actor, id, form.found).await {
         Ok(()) => Ok(Redirect::to(&page).into_response()),
         Err(Error::Conflict) => refuse(
             page,

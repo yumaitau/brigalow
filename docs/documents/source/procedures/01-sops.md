@@ -104,7 +104,7 @@ You can't change your own access. Ask another administrator.
 
 A signed file keeps working wherever it is, even if you block whoever uploaded it. So stop it in Brigalow first, then on the computers.
 
-1. Open the file's page. At the bottom, choose **Stop it** and say why. Nobody can download it after that, and administrators and whoever uploaded it get an email. You can't undo this. Note the file's name, who uploaded it, who approved it and when. For a program or installer, note what **The uploader says** too.
+1. Open the file's page. At the bottom, choose **Stop it** and say why. Nobody can download it after that, and administrators and whoever uploaded it get an email. You can't undo this, and Brigalow won't sign the same file again. Note the file's name, who uploaded it, who approved it and when. For a program or installer, note what **The uploader says** too.
 
    ![A signed script's page](images/signed.png){.part}
 

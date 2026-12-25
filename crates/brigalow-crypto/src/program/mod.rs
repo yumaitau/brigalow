@@ -242,6 +242,13 @@ impl File<'_> {
 fn described(name: &str, file: &File) -> Option<String> {
     matches!(file, File::Msi(_)).then(|| tidy(name, 200))
 }
+/// The file's own hash, as Windows works it out: without any signature.
+pub(crate) fn fingerprint(name: &str, file: &[u8]) -> crate::Result<[u8; 32]> {
+    match open(name, file).map_err(|_| Error::Algorithm)? {
+        File::Pe(image) => Ok(image.hash()),
+        File::Msi(mut installer) => installer.hash().map_err(|_| Error::Algorithm),
+    }
+}
 /// The only value the signing key ever sees for this file.
 pub fn digest(name: &str, file: &[u8]) -> crate::Result<[u8; 32]> {
     let mut opened = open(name, file).map_err(|_| Error::Algorithm)?;

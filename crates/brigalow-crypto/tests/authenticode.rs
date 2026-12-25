@@ -29,6 +29,21 @@ fn verify(dir: &Path, name: &str, bytes: &[u8]) -> std::process::Output {
         .output()
         .expect("osslsigncode is required")
 }
+/// The file's hash, as `osslsigncode` works it out.
+fn hash_of(dir: &Path, name: &str, bytes: &[u8]) -> String {
+    let out = verify(dir, name, bytes);
+    let said = String::from_utf8_lossy(&out.stdout).to_lowercase();
+    // It has another name for an installer's.
+    let line = said.lines().find(|l| {
+        l.starts_with("calculated message digest") || l.starts_with("calculated digitalsignature")
+    });
+    let line = line.unwrap_or_else(|| panic!("{said}"));
+    line.rsplit(':').next().unwrap().trim().to_string()
+}
+fn fingerprint(name: &str, content: &[u8]) -> String {
+    let hash = artifact::fingerprint(name, content).unwrap();
+    hash.map(|b| format!("{b:02x}")).concat()
+}
 fn verifies(dir: &Path, name: &str, bytes: &[u8]) -> bool {
     verify(dir, name, bytes).status.success()
 }
@@ -127,6 +142,12 @@ fn at_scr_01_signed_scripts_verify_independently_and_tampering_fails() {
             verifies(dir, "signed.ps1", &signed),
             "{name}: independent verification"
         );
+        // The block list names it by this, so that Windows recognises it.
+        assert_eq!(
+            fingerprint("signed.ps1", &script),
+            hash_of(dir, "signed.ps1", &signed),
+            "{name}"
+        );
         let mut tampered = signed.clone();
         let at = script.len() - 2 - script.len() % 2;
         tampered[at] ^= 1;
@@ -175,6 +196,11 @@ fn at_prg_01_signed_programs_verify_independently_and_tampering_fails() {
         assert!(
             verifies(dir, name, &signed),
             "{name}: independent verification"
+        );
+        assert_eq!(
+            fingerprint(name, &file),
+            hash_of(dir, name, &signed),
+            "{name}"
         );
         // Windows shows an administrator the name in an installer's signature, not the file's own.
         let said = String::from_utf8_lossy(&verify(dir, name, &signed).stdout).into_owned();

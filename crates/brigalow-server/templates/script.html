@@ -84,12 +84,12 @@
 {% include "_pages.html" %}
 </section>
 {% endif %}
-{% if can_stop %}<section class="panel" aria-labelledby="stop-heading"><div class="panel-header"><h2 id="stop-heading">Stop this file</h2><p>If nobody should use it any more, stop it. Nobody can download it after that, and administrators are told. Other signed files aren’t affected.</p></div>
+{% if can_stop %}<section class="panel" aria-labelledby="stop-heading"><div class="panel-header"><h2 id="stop-heading">Stop this file</h2><p>If nobody should use it any more, stop it. Nobody can download it after that, and Brigalow won’t sign the same file again. Other signed files aren’t affected.</p></div>
 <div class="panel-body actions"><button data-slot="button" data-variant="destructive" type="button" popovertarget="stop-it">Stop it</button></div></section>
 <div class="dialog" id="stop-it" popover role="dialog" aria-labelledby="stop-it-heading">
 <form class="form" method="post" action="/orgs/{{ shell.org }}/scripts/{{ id }}/stop"><input type="hidden" name="csrf" value="{{ shell.csrf }}">
 <h2 id="stop-it-heading">Why shouldn’t anyone use this {{ noun }}?</h2>
-<div data-slot="field"><label data-slot="field-label" for="stop-reason">Reason</label><textarea data-slot="textarea" id="stop-reason" name="reason" rows="5" required maxlength="1000" autofocus aria-describedby="stop-reason-hint"></textarea><p data-slot="field-description" id="stop-reason-hint">{{ who }} will see this, with your name and the time. You can’t undo it. Copies already on computers still run, so tell your IT security team too.</p></div>
+<div data-slot="field"><label data-slot="field-label" for="stop-reason">Reason</label><textarea data-slot="textarea" id="stop-reason" name="reason" rows="5" required maxlength="1000" autofocus aria-describedby="stop-reason-hint"></textarea><p data-slot="field-description" id="stop-reason-hint">{{ who }} will see this, with your name and the time. So will anyone else who uploads the same file. You can’t undo it, and it stops every signed copy of this exact file. Ones already on computers still run, so tell your IT security team too.</p></div>
 <div class="actions"><button data-slot="button" data-variant="destructive" type="submit">Stop it</button><button data-slot="button" type="button" popovertarget="stop-it" popovertargetaction="hide">Cancel</button></div>
 </form>
 </div>{% endif %}
@@ -113,7 +113,7 @@
 <div class="dialog" id="stop-it" popover role="dialog" aria-labelledby="stop-it-heading">
 <form class="form" method="post" action="/orgs/{{ shell.org }}/scripts/{{ id }}/read"><input type="hidden" name="csrf" value="{{ shell.csrf }}"><input type="hidden" name="found" value="{{ found_at }}">
 <h2 id="stop-it-heading">Why shouldn’t anyone use this {{ noun }}?</h2>
-<div data-slot="field"><label data-slot="field-label" for="stop-reason">Reason</label><textarea data-slot="textarea" id="stop-reason" name="reason" rows="5" required maxlength="1000" autofocus aria-describedby="stop-reason-hint"></textarea><p data-slot="field-description" id="stop-reason-hint">{{ who }} will see this, with your name and the time. You can’t undo it. Copies already on computers still run, so tell your IT security team too.</p></div>
+<div data-slot="field"><label data-slot="field-label" for="stop-reason">Reason</label><textarea data-slot="textarea" id="stop-reason" name="reason" rows="5" required maxlength="1000" autofocus aria-describedby="stop-reason-hint"></textarea><p data-slot="field-description" id="stop-reason-hint">{{ who }} will see this, with your name and the time. So will anyone else who uploads the same file. You can’t undo it, and it stops every signed copy of this exact file. Ones already on computers still run, so tell your IT security team too.</p></div>
 <div class="actions"><button data-slot="button" data-variant="destructive" name="do" value="stop" type="submit">Stop it</button><button data-slot="button" type="button" popovertarget="stop-it" popovertargetaction="hide">Cancel</button></div>
 </form>
 </div>{% endif %}

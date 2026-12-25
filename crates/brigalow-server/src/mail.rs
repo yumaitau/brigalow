@@ -4,6 +4,7 @@ use crate::{outcome::When, portal::Support, web::WebError, AppState};
 use askama::Template;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use brigalow_core::{
+    again::Concern,
     policy::{RequestState, SignRequest},
     rbac::{Action, Principal, Role},
 };
@@ -519,7 +520,9 @@ impl Mailer {
             }
             for to in to {
                 // It can be blocked again after it's been cleared, and that's news too.
-                let reason = format!("blocked:{id}:{}:{to}", file.changed_at());
+                // Copies of the same file are stopped together, and that's one message.
+                let what = file.stopped.as_ref().map_or(&id, |_| &file.sha256);
+                let reason = format!("blocked:{what}:{}:{to}", file.changed_at());
                 tenant
                     .queue_mail(&reason, to, "blocked", &id, &none)
                     .await?;
@@ -739,15 +742,20 @@ impl Mailer {
                 let Some(file) = now.filter(|f| f.blocked()) else {
                     return Ok(None);
                 };
-                let why = match (&file.stopped, &file.read) {
-                    (Some(reason), Some((who, _))) => ("Stopped by", format!("{}: {reason}", name(who))),
-                    _ => ("What we found", file.later.reasons.first().map(|r| r.detail.clone()).unwrap_or_default()),
-                };
+                let mut why = vec![];
+                if let (Some(reason), Some((who, _))) = (&file.stopped, &file.read) {
+                    why.push(("Stopped by", format!("{}: {reason}", name(who))));
+                }
+                // Something harmful is news even if a person had already stopped it.
+                if file.stopped.is_none() || file.later.concern == Concern::Harmful {
+                    let found = file.later.reasons.first();
+                    why.push(("What we found", found.map(|r| r.detail.clone()).unwrap_or_default()));
+                }
+                why.push(("What to do", "Don\u{2019}t run it. Tell your IT security team now. Nobody can download it from Brigalow, but copies already on computers still run.".into()));
                 item(
                     file.name,
                     &format!("scripts/{}", mail.subject),
-                    vec![why,
-                         ("What to do", "Don\u{2019}t run it. Tell your IT security team now. Nobody can download it from Brigalow, but copies already on computers still run.".into())],
+                    why,
                 )
             }
             "unread" => {

@@ -5,12 +5,12 @@ use crate::intake::{kind, Kind};
 use std::fmt::Write;
 use uuid::Uuid;
 
-pub struct Refused<'a> {
-    pub name: &'a str,
-    /// What Brigalow signed. Windows works out the same value from the file, signed or not.
-    pub digest: [u8; 32],
+pub struct Refused {
+    pub name: String,
+    /// The file's own hash, as Windows works it out, signed or not. It isn't what the signing key signs.
+    pub hash: [u8; 32],
 }
-/// Which files a list can name. The fingerprint of an Office file covers only its macros, and Windows doesn't look at it.
+/// Which files a list can name. Windows doesn't look at Office files this way.
 pub fn covers(name: &str) -> bool {
     kind(name) != Kind::Macros
 }
@@ -31,13 +31,13 @@ fn text(value: &str) -> String {
 /// `id` stays the same for an organisation, so a new list replaces the last one. `at` is in seconds, and a later one
 /// gives a higher version, which Windows insists on.
 pub fn policy(id: Uuid, at: i64, files: &[Refused]) -> String {
-    let files: Vec<_> = files.iter().filter(|f| covers(f.name)).collect();
+    let files: Vec<_> = files.iter().filter(|f| covers(&f.name)).collect();
     // Looking at scripts makes Windows restrict what's typed into PowerShell as well. A list without any doesn't need to.
-    let scripts = files.iter().any(|f| kind(f.name) == Kind::Script);
+    let scripts = files.iter().any(|f| kind(&f.name) == Kind::Script);
     let (mut rules, mut refs) = (String::new(), String::new());
     for (n, file) in files.iter().enumerate() {
-        let hash: String = file.digest.iter().map(|b| format!("{b:02X}")).collect();
-        let (n, name) = (n + 1, text(file.name));
+        let hash: String = file.hash.iter().map(|b| format!("{b:02X}")).collect();
+        let (n, name) = (n + 1, text(&file.name));
         let _ = writeln!(
             rules,
             "    <Deny ID=\"ID_DENY_B_{n}\" FriendlyName=\"{name}\" Hash=\"{hash}\" />"
@@ -115,8 +115,8 @@ mod tests {
             .iter()
             .zip(1..)
             .map(|(name, n)| Refused {
-                name,
-                digest: [n; 32],
+                name: name.to_string(),
+                hash: [n; 32],
             })
             .collect();
         policy(Uuid::from_u128(7), 1_798_200_000, &files)

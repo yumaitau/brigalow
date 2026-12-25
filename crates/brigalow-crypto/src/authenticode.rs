@@ -150,12 +150,19 @@ pub fn source(script: &[u8]) -> Option<String> {
 pub fn check(script: &[u8]) -> std::result::Result<(), ScriptError> {
     text(script).map(|_| ())
 }
-fn content_for(parsed: &Text) -> Result<IndirectData> {
+/// The script's own hash, as Windows works it out: over its text, without any signature.
+fn hash(parsed: &Text) -> [u8; 32] {
     let (Text::Bytes(body) | Text::Utf16(body)) = parsed;
     let mut hash = Sha256::new();
     for unit in body.encode_utf16() {
         hash.update(unit.to_le_bytes());
     }
+    hash.finalize().into()
+}
+pub(crate) fn fingerprint(script: &[u8]) -> Result<[u8; 32]> {
+    Ok(hash(&text(script).map_err(|_| Error::Algorithm)?))
+}
+fn content_for(parsed: &Text) -> Result<IndirectData> {
     Ok(IndirectData {
         data: SipAttribute {
             kind: oid("1.3.6.1.4.1.311.2.1.30"),
@@ -171,7 +178,7 @@ fn content_for(parsed: &Text) -> Result<IndirectData> {
         },
         digest: DigestInfo {
             algorithm: sha256_algorithm(),
-            digest: OctetString::new(hash.finalize().to_vec()).map_err(|_| Error::Certificate)?,
+            digest: OctetString::new(hash(parsed).to_vec()).map_err(|_| Error::Certificate)?,
         },
     })
 }

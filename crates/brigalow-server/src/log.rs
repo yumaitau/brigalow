@@ -294,7 +294,14 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
         "script.read_later" => {
             said("read a signed file that nobody had read, and said it\u{2019}s fine")
         }
-        "script.block_list" => said("downloaded the list of blocked files for App Control"),
+        "script.block_list" => (
+            "downloaded the list of blocked files for App Control".into(),
+            match (d["files"].as_u64(), d["left_out"].as_u64()) {
+                (Some(on), None | Some(0)) => format!("{on} on it"),
+                (Some(on), Some(out)) => format!("{on} on it, and {out} that can\u{2019}t be"),
+                _ => String::new(),
+            },
+        ),
         "script.register_exported" => said("downloaded the list of signed files"),
         "siem.tested" => said("sent a test entry to your SIEM"),
         "email.sent" => said("sent an email"),

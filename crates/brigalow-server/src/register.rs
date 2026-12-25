@@ -113,8 +113,8 @@ pub(crate) struct Entry {
     pub deleted: bool,
     /// What it is now, if something has happened since.
     pub since: Option<Status>,
-    /// Who has read it since, if nobody had before.
-    pub read_since: Option<String>,
+    /// Who has read it since, if nobody had before, or who stopped it.
+    pub later: Option<String>,
 }
 /// Everyone who approved it, oldest decision first.
 fn approvers(file: &SignedFile) -> impl Iterator<Item = &str> {
@@ -148,7 +148,13 @@ impl Entry {
                     busy: false,
                 },
             }),
-            read_since: file.read_since.as_deref().map(|a| people.short(a)),
+            later: file.read_since.as_deref().map(|a| {
+                let did = match file.stopped {
+                    Some(_) => "stopped it",
+                    None => "read it later",
+                };
+                format!("{} {did}", people.short(a))
+            }),
         }
     }
 }
@@ -180,6 +186,8 @@ pub(crate) struct RegisterTemplate {
     /// When Brigalow last looked at signed files again, and whether that's too long ago.
     pub looked: Option<When>,
     pub overdue: bool,
+    /// How many of the files that are now blocked a block list can't name.
+    pub left_out: usize,
 }
 impl RegisterTemplate {
     /// Whether anything narrows the list down.
@@ -244,6 +252,13 @@ pub async fn page(
         }
         .is_some_and(|at| at + 3 * 86_400 < crate::auth::now()),
         looked: looked.map(When),
+        left_out: match query.read {
+            Read::Blocked => {
+                let files = tenant.blocked_files(&find.listed).await?;
+                files.len() - crate::again::refused(&files).len()
+            }
+            _ => 0,
+        },
         from: find
             .from
             .map(|_| query.period.from.clone())
@@ -269,7 +284,7 @@ async fn reader(
     }
     Ok(session)
 }
-const HEADINGS: &str = "\u{feff}\"File\",\"Where it was in its folder\",\"Signed (UTC)\",\"Approved by\",\"Uploaded by\",\"Uploaded (UTC)\",\"Ticket or change number\",\"Where it came from\",\"What the checks found\",\"Now\",\"Found since\",\"Read since by\",\"SHA-256 of the original\",\"Key\",\"Link\"\r\n";
+const HEADINGS: &str = "\u{feff}\"File\",\"Where it was in its folder\",\"Signed (UTC)\",\"Approved by\",\"Uploaded by\",\"Uploaded (UTC)\",\"Ticket or change number\",\"Where it came from\",\"What the checks found\",\"Now\",\"Found since\",\"Read since by\",\"Stopped by\",\"SHA-256 of the original\",\"Key\",\"Link\"\r\n";
 /// One file for a spreadsheet. It names people in full, because whoever reads it may not know them.
 fn row(file: &SignedFile, people: &People, org: Uuid, site: &str) -> String {
     let intake = &file.listed.intake;
@@ -284,6 +299,11 @@ fn row(file: &SignedFile, people: &People, org: Uuid, site: &str) -> String {
     if file.since == Some(Since::Blocked) && since.is_empty() {
         since.push("It\u{2019}s on a threat list");
     }
+    // Stopping a file doesn't mean they read it.
+    let by = |so: bool| {
+        let who = file.read_since.as_deref().filter(|_| so);
+        who.map(|a| people.full(a)).unwrap_or_default()
+    };
     let cells = [
         intake.name.clone(),
         file.path.clone().unwrap_or_default(),
@@ -304,10 +324,8 @@ fn row(file: &SignedFile, people: &People, org: Uuid, site: &str) -> String {
         }
         .into(),
         since.join("; "),
-        file.read_since
-            .as_deref()
-            .map(|a| people.full(a))
-            .unwrap_or_default(),
+        by(file.stopped.is_none()),
+        by(file.stopped.is_some()),
         intake.sha256.clone(),
         file.key.map(|k| k.to_string()).unwrap_or_default(),
         format!("{site}/orgs/{org}/scripts/{}", intake.id),
@@ -393,5 +411,6 @@ pub(crate) fn sample(shell: Shell, entries: Vec<Entry>, read: &'static str) -> R
         first_page: true,
         looked: Some(When(1_797_990_000)),
         overdue: false,
+        left_out: 0,
     }
 }

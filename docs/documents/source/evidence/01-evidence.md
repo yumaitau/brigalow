@@ -294,7 +294,7 @@ We then opened the `.zip` on Windows 11, with only signed scripts allowed. All f
 
 # What we tested in Azure
 
-These were done from 23 to 25 December 2026, in Azure Australia East.
+These were done from 23 to 26 December 2026, in Azure Australia East.
 
 | What we did | What happened |
 |---|---|
@@ -313,6 +313,7 @@ These were done from 23 to 25 December 2026, in Azure Australia East.
 | Had a real pipeline send five fingerprints and a script from a branch Brigalow doesn't trust | It refused all six. The audit log has one entry for them, not six |
 | Ran four pipelines on a real GitLab server, made for the test, with no password | The one on the trusted branch had its script signed in 63 seconds. Another branch, a merge request and a tag were refused |
 | Ran the signing report on a file share with 15 files, on Windows 11 | Every result was right. 20,000 files took under 4 minutes on the computer's own disk, and 10 over the network |
+| Let Brigalow check its signed files again by itself, for the first time | Of 304 files, one now needs a reviewer: the same script we'd found by checking them ourselves. None was harmful |
 | Checked signed files from the site with `brig verify`, without Windows | It accepted all 15: 12 scripts, an installer, a program and a workbook. It refused every script, program and installer once we'd changed its contents or added to its end |
 
 ![Four pipelines on a real GitLab server. Two of them pass because they check that Brigalow refuses them](../proof/gitlab/pipelines.png)
@@ -357,6 +358,8 @@ All 264 passed on 26 December 2026, on GitHub, which now runs them for every cha
 | **A risky script could be signed without a reviewer.** Our check listed dangerous methods, so it missed others, and it could mistake a real Windows command for a function in the script | Fixed on 25 December 2026. Only commands, methods and changes known to be harmless pass now. Short scripts with known answers test it in every build. On the live site, two harmless copies of the tricks went to a reviewer. We rechecked the 27 scripts it had signed by itself. One would now need a reviewer, and it was our own test. On Windows 11 we confirmed that PowerShell runs its own command even when a script defines one with the same name |
 | **A script could hide where a path led, or bring in other code.** Four separate attempts found about 30 ways to get a script signed that should have gone to a person. Most made a computer contact another one, which gives away proof of someone's password | Fixed on 25 and 26 December 2026. We turned the check around, so it only accepts plain PowerShell and sends the rest to a person. 763 short scripts test it in every build, including every trick we were shown. All 252 scripts from our load tests are still signed without a person. We also rechecked the scripts our live site had signed by itself. None used a trick |
 | Stopping one bad signed file meant stopping everything signed with the same certificate | Brigalow now makes a block list for App Control that names only that file. On real Windows, the program didn't run, the script was restricted, and other signed files weren't affected. `docs/proof/block-list` has the results |
+| Our first block list had the wrong value for every file, so Windows would have ignored it. Our own test on Windows missed that | A reviewer of our own found it before release. The test now uses exactly what Brigalow puts on the list |
+| Stopping a signed file left identical copies of it available, and the same file could be signed again | Two reviewers of our own found this before release. A stop now covers every copy, for good |
 | Nothing told us when a signed file would no longer pass, so we had to recheck them by hand | Brigalow now does that every day, and asks a person to read any that would need one |
 | Our first version of that could be held up by one bad file, could lose a malware match, and let someone approve a file their own token had uploaded | Two reviewers of our own found these and others before release. All are fixed, with tests |
 | **Some hidden or harmful content wasn't blocked, or wasn't compared with threat lists.** Hundreds of small findings could turn "Blocked" into "Needs review", and some hidden PowerShell commands and disguised addresses were missed. Macros and programs always went to a person | Fixed on 25 December 2026, with a test for each. Two reviewers checked the changes first and found ten mistakes in them, which we also fixed |

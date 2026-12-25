@@ -282,6 +282,7 @@ For an Office file, see guide 7. For a program or installer, see guide 9.
 | Clears or removes event logs | Take it out |
 | Loads a program straight from memory, or injects code | Take it out, or ask your IT team for another way to do the job |
 | This file matches known malware, or is on a threat list | Don't run it or upload it again. Tell your IT security team now |
+| This same file was signed before, and then someone stopped it | Read the reason they gave. Fix what's wrong, then upload the changed file. Brigalow won't sign the old one again |
 | Mentions an address which is on a threat list | If you didn't write that part, don't run the script, and tell your IT security team. If you know the address is safe, ask them to have it left out, then upload the script again |
 
 ## If a reviewer rejected it
@@ -413,11 +414,11 @@ Brigalow checks signed files again each day. When its rules change, a script it 
 4. If it isn't, choose **Stop it** and say why. Whoever uploaded it sees your reason.
 5. Tell your IT security team about one you stopped. Copies already on computers still run.
 
-Nobody can download a file you've stopped, and you can't undo it. If it turns out to be fine, ask for it to be uploaded again.
+Nobody can download a file you've stopped, and you can't undo it. Brigalow won't sign the same file again either, so check that you have the right one.
 
 ## If you find something wrong later
 
-You can stop a signed file even if you or someone else approved it. Open its page and choose **Stop it** at the bottom. You need to be a reviewer, an administrator, or the person who uploaded it. Say why. Nobody can download it after that, and you can't undo it.
+You can stop a signed file even if you or someone else approved it. Open its page and choose **Stop it** at the bottom. You need to be a reviewer, an administrator, or the person who uploaded it. Say why. Nobody can download it after that, and you can't undo it. It stops every signed copy of the same file, and Brigalow won't sign that file again. If someone else has had the same file signed, ask an administrator to stop it.
 
 Copies already on computers still run, so tell your IT security team as well.
 

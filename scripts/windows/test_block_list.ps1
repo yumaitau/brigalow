@@ -3,9 +3,14 @@ Tests Brigalow's App Control block list on a real Windows computer: that it stop
 what else it changes. It adds a test certificate and an App Control policy to this computer and takes them out again, so
 run it as an administrator, in Windows PowerShell 5.1, on a computer you can throw away, such as a GitHub runner. It
 doesn't cover installers.
+
+The fingerprints on the list come from Brigalow's own code, working only from the unsigned files, as it does for real. To
+build the program that prints them, run: cargo build -p brigalow-crypto --example fingerprint
 #>
+param([string] $Fingerprint)
 Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
+if (-not $Fingerprint) { $Fingerprint = Join-Path $PSScriptRoot '..\..\target\debug\examples\fingerprint.exe' }
 $work = Join-Path $env:SystemDrive ('block-' + [guid]::NewGuid())
 [void] (New-Item -ItemType Directory $work)
 $fails = @()
@@ -15,19 +20,12 @@ function Check([string] $What, $Got, $Wanted) {
 $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Example Department, O=Example' -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddDays(3)
 [void] (Export-Certificate -Cert $cert -FilePath "$work\ours.cer")
 foreach ($store in 'Root', 'TrustedPublisher') { [void] (Import-Certificate -FilePath "$work\ours.cer" -CertStoreLocation "Cert:\LocalMachine\$store") }
-# What was signed, from inside the signature. Brigalow keeps this for every file it signs.
-function Get-SignedDigest([string] $File) {
-    $bytes = [IO.File]::ReadAllBytes($File)
-    if ($File -like '*.ps1') {
-        $block = [regex]::Match([IO.File]::ReadAllText($File), '(?s)# SIG # Begin signature block\r?\n(.*?)# SIG # End').Groups[1].Value
-        $bytes = [Convert]::FromBase64String(($block -replace '(?m)^# ', '' -replace '\s', ''))
-    }
-    $all = [BitConverter]::ToString($bytes) -replace '-', ''
-    $type = $all.IndexOf('060A2B060104018237020104')
-    $start = '3031300D060960864801650304020105000420'
-    $at = $all.IndexOf($start, $type) + $start.Length
-    if ($type -lt 0 -or $at -lt $start.Length) { throw "No digest found in $File" }
-    $all.Substring($at, 64)
+# What the list names each file by, worked out before anything's signed.
+$known = @{}
+function Get-Known([string] $File) {
+    $said = & $Fingerprint $File
+    if ($LASTEXITCODE -ne 0 -or $said -notmatch '^[0-9A-F]{64}$') { throw "Brigalow said $said about $File" }
+    $script:known[$File] = $said
 }
 function Sign([string] $File) {
     $done = Set-AuthenticodeSignature $File $cert -HashAlgorithm SHA256
@@ -36,7 +34,7 @@ function Sign([string] $File) {
 foreach ($name in 'good', 'bad') {
     [IO.File]::WriteAllText("$work\$name.ps1", "# $name`r`n[string] `$ExecutionContext.SessionState.LanguageMode`r`n", (New-Object Text.UTF8Encoding($true)))
     Add-Type -OutputAssembly "$work\$name.exe" -OutputType ConsoleApplication -TypeDefinition "class $name { static void Main() { System.Console.WriteLine(`"$name ran`"); } }"
-    Sign "$work\$name.ps1"; Sign "$work\$name.exe"
+    foreach ($file in "$work\$name.ps1", "$work\$name.exe") { Get-Known $file; Sign $file }
 }
 function Get-Mode([string] $Shell, [string] $Name) { (& cmd.exe /c "$Shell -NoProfile -ExecutionPolicy AllSigned -File $work\$Name.ps1 2>&1") -join ' ' }
 function Get-Typed([string] $Shell) { (& cmd.exe /c "$Shell -NoProfile -Command `$ExecutionContext.SessionState.LanguageMode") -join ' ' }
@@ -58,7 +56,7 @@ function Test-All([string] $When, [string] $BadScript, [string] $Typed, [bool] $
 $version = 0
 function Use-List([string] $Sample, [string[]] $Files) {
     $text = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "samples\$Sample")); $n = 0
-    foreach ($file in $Files) { $n++; $text = $text.Replace(('{0:X2}' -f $n) * 32, (Get-SignedDigest $file)) }
+    foreach ($file in $Files) { $n++; $text = $text.Replace(('{0:X2}' -f $n) * 32, $known[$file]) }
     # A computer only takes a newer version than the one it has.
     $script:version++
     $text = $text -replace '(<VersionEx>\d+\.\d+\.\d+\.)\d+', ('${1}' + $script:version)
