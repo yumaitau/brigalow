@@ -20,7 +20,7 @@ A throwaway certificate authority signed both certificates in seconds. A real on
 
 - **25 of 27 scripts were signed,** 10 by the old key and 15 by the new one. [`results.json`](results.json) has each one.
 - **No upload was refused.** From upload to signature took between 42 and 102 seconds.
-- **The other two were being checked when Brigalow restarted,** once when the new key was connected and once when the old one was disconnected. That's why SOP 8 says to wait until nothing is **Checking**.
+- **The other two were being checked when Brigalow restarted,** once when the new key was connected and once when the old one was disconnected. They stayed at **Checking** and were never signed. Brigalow now starts checks like these again by itself, so this can't happen any more (AT-SCR-15).
 - **A script signed with the old key still downloaded, exactly the same,** after the old key was disconnected.
 - **A script that was waiting for a reviewer was still waiting** after the switch.
 

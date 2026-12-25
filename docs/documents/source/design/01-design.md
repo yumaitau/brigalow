@@ -135,8 +135,8 @@ The picture shows scripts. An Office file, program or installer never goes strai
 | Files being checked, or waiting to be, for each person | 50 |
 | Files being checked at the same time | 6 on Azure, and 3 elsewhere, unless you change it. Folders use two thirds of the places. A program or installer uses them all, because checking one holds a few copies of it in memory |
 | Checks an hour | About 300. That's how many containers Azure lets a subscription create, unless Microsoft raises it. After that, files wait |
-| Time a file can wait to be checked | No limit. One that a restart interrupted is marked **Couldn't finish** 30 minutes after its upload |
-| Time to start a sandbox | 10 minutes at most |
+| Time a file can wait to be checked | No limit. If a restart interrupts its checks, they start again |
+| Time to start a sandbox | 3 minutes. After that, Brigalow starts another, up to three in all |
 | Time a script may run | 45 seconds |
 | Findings kept | 200, most serious first |
 | Source shown on one page | 5,000 lines |
@@ -392,7 +392,9 @@ Brigalow has its own scheduler, so it doesn't need another service to remind peo
 | Send audit entries to each SIEM | Every 5 seconds |
 | Look for threat lists that are due an update | Every 30 seconds. Each list is fetched every hour unless you change it |
 | Compare signed files with threat lists again | Every 30 seconds |
-| Close requests nobody decided, and checks that a restart interrupted | Every second |
+| Close requests nobody decided | Every second |
+| Say which files are being checked, and carry on with any a restart interrupted | Every 20 seconds |
+| Delete sandboxes that a restart left behind | Every 10 minutes |
 | Delete files past their period, if an administrator has chosen one | Every minute |
 
 Each email has a unique reason, such as "this reviewer, this file, 24-hour reminder", and a reason is only ever used once. New items wait 45 seconds, so several uploads together make one email.
@@ -417,10 +419,11 @@ The second picture is what we recommend for production. We haven't built it, and
 
 | If this fails | What happens | Is anything signed wrongly? |
 |---|---|---|
-| Brigalow restarts while it's checking a file | The file says **Checking** until 30 minutes after the upload, then **Couldn't finish**. The person uploads it again | No |
+| Brigalow restarts while it's checking a file | The new copy starts the checks again from the beginning. After a crash, that takes about two minutes. A file cut off three times is marked **Couldn't finish**, in case it's the cause | No |
 | Brigalow restarts while something waits for approval | Nothing is lost | No |
 | The connection drops while the HSM is signing | The file couldn't finish, and it isn't tried again | No. The vault's log may show an extra signature |
-| The sandbox can't start | The file couldn't finish | No |
+| A sandbox doesn't start, or fails during a check | Brigalow tries again in a new one. If that doesn't work either, the file couldn't finish | No |
+| The timestamp service doesn't answer | Brigalow asks up to four times within a minute. Then the file couldn't finish | No |
 | The database stops | The site is down | No |
 | The SIEM stops | Entries wait and catch up later | No |
 

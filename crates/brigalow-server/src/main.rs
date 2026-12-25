@@ -178,12 +178,17 @@ async fn run() -> Result<(), &'static str> {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let mut look_for_old_files = std::time::Instant::now();
+            let mut say_whats_in_hand = std::time::Instant::now();
             loop {
                 interval.tick().await;
                 let now = std::time::Instant::now();
                 let looking = look_for_old_files <= now;
                 if looking {
                     look_for_old_files = now + std::time::Duration::from_secs(60);
+                }
+                let saying = say_whats_in_hand <= now;
+                if saying {
+                    say_whats_in_hand = now + std::time::Duration::from_secs(20);
                 }
                 if !orgs.is_empty() {
                     orgs.rotate_left(1);
@@ -203,6 +208,9 @@ async fn run() -> Result<(), &'static str> {
                     let working = working.unwrap_or_default();
                     if tenant.expire_intakes(&working).await.is_err() {
                         tracing::warn!("script intake maintenance failed");
+                    }
+                    if saying && brigalow_server::intake::resume(&state, *org).await.is_err() {
+                        tracing::warn!("couldn't look for interrupted checks; will retry");
                     }
                     if looking {
                         match tenant.delete_expired_files().await {
@@ -224,6 +232,17 @@ async fn run() -> Result<(), &'static str> {
             }
         })
     });
+    if app.intake.is_some() {
+        let state = app.clone();
+        background.push(tokio::spawn(async move {
+            let mut every = tokio::time::interval(std::time::Duration::from_secs(600));
+            loop {
+                every.tick().await;
+                brigalow_server::intake::sweep(&state).await;
+            }
+        }));
+    }
+    let stopping = app.clone();
     let workers = app.workers.clone();
     let result = axum::serve(listener, application(app))
         .with_graceful_shutdown(shutdown())
@@ -236,6 +255,7 @@ async fn run() -> Result<(), &'static str> {
         task.abort();
         let _ = task.await;
     }
+    brigalow_server::intake::let_go(&stopping).await;
     workers.drain().await;
     store.close().await;
     result.map_err(|_| "HTTP server stopped unexpectedly")

@@ -130,7 +130,7 @@ pub(crate) async fn programs_need_a_person(
     assert!(html.contains("allowed to upload program files"));
 
     // A file can wait a long time behind others. Only one that nothing is working on was lost.
-    let every = service.slots.available_permits() as u32;
+    let every = service.checks_at_once;
     let busy = service.slots.clone().acquire_many_owned(every).await;
     let (_, headers, _) = upload_from(f, author, FROM, &[("Waiting.exe", &exe)]).await;
     let waiting = id_from(&headers);
@@ -146,13 +146,6 @@ pub(crate) async fn programs_need_a_person(
     drop(busy);
     let settled = settle(f, author, waiting).await;
     assert_eq!(settled["status"], "awaiting_approval");
-    let busy = service.slots.clone().acquire_many_owned(every).await;
-    let (_, headers, _) = upload_from(f, author, FROM, &[("Lost.exe", &exe)]).await;
-    let lost = id_from(&headers);
-    sqlx::query("UPDATE brigalow.script_intakes SET created_at=created_at-interval '1 hour' WHERE org_id=$1 AND id=$2").bind(org).bind(lost).execute(&f.admin).await.unwrap();
-    tenant.expire_intakes(&[]).await.unwrap();
-    assert_eq!(settle(f, author, lost).await["status"], "failed");
-    drop(busy);
     let bindings = service.bindings.iter().cloned();
     let off = Service {
         bindings: std::sync::Arc::new(

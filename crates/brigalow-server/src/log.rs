@@ -181,6 +181,7 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
             _ => said("couldn\u{2019}t finish checking a file"),
         },
         "script.failed" => said("couldn\u{2019}t finish checking a file"),
+        "script.resumed" => said("started checking a file again, because a restart cut it off"),
         "script.downloaded" => said("downloaded a signed file"),
         "script.read" => said("downloaded a file\u{2019}s code to read"),
         "script.deleted" => (

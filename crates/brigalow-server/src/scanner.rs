@@ -97,6 +97,18 @@ pub struct Scanner {
     target: Target,
     client: reqwest::blocking::Client,
 }
+/// Whether nothing can still be using this sandbox. One lasts a few minutes, and is deleted when its check ends, unless
+/// the server stopped first.
+fn left_behind(group: &serde_json::Value, now: i64) -> bool {
+    let ours = group["name"]
+        .as_str()
+        .is_some_and(|n| n.starts_with("brigalow-scan-"))
+        && group["tags"]["role"] == "script-sandbox";
+    let started = group["tags"]["started"]
+        .as_str()
+        .and_then(|s| s.parse::<i64>().ok());
+    ours && started.is_some_and(|s| s < now - 1800)
+}
 struct Cleanup<'a> {
     scanner: &'a Scanner,
     azure: &'a Azure,
@@ -135,6 +147,34 @@ impl Scanner {
                 .map_err(|_| "cannot build scanner client")?,
         })
     }
+    /// Blocking. Deletes sandboxes that a server left behind when it stopped, and says how many there were.
+    pub fn sweep(&self) -> Result<usize> {
+        let Target::Azure(azure) = &self.target else {
+            return Ok(0);
+        };
+        let groups = format!(
+            "{ARM}/subscriptions/{}/resourceGroups/{}/providers/Microsoft.ContainerInstance/containerGroups",
+            azure.subscription, azure.resource_group
+        );
+        let token = azure.identity.token().map_err(|_| "sandbox_identity")?;
+        let ask = |request: reqwest::blocking::RequestBuilder| {
+            let request = request.timeout(Duration::from_secs(20));
+            request
+                .bearer_auth(token.as_str())
+                .send()
+                .map_err(|_| "sandbox_unavailable")
+        };
+        let list = ask(self.client.get(format!("{groups}?{API}")))?;
+        let list = json_body(list).map_err(|_| "sandbox_unavailable")?;
+        let now = crate::auth::now();
+        let old = list["value"].as_array().into_iter().flatten();
+        let old: Vec<_> = old.filter(|g| left_behind(g, now)).collect();
+        for group in &old {
+            let name = group["name"].as_str().unwrap_or_default();
+            ask(self.client.delete(format!("{groups}/{name}?{API}")))?;
+        }
+        Ok(old.len())
+    }
     /// Blocking. Any transport, timeout or format problem is an error, never a clean result.
     pub fn scan(&self, nonce: Uuid, name: &str, content: &[u8]) -> Result<Report> {
         match &self.target {
@@ -172,7 +212,7 @@ impl Scanner {
         let bearer = || azure.identity.token().map_err(|_| "sandbox_identity");
         let body = json!({
             "location": azure.location,
-            "tags": {"app":"brigalow","role":"script-sandbox"},
+            "tags": {"app":"brigalow","role":"script-sandbox","started":crate::auth::now().to_string()},
             "properties": {
                 "osType": "Linux",
                 "restartPolicy": "Never",
@@ -279,6 +319,26 @@ impl Scanner {
 mod tests {
     use super::*;
 
+    #[test]
+    fn only_our_own_old_sandboxes_are_deleted() {
+        let group = |name: &str, role: &str, started: &str| json!({"name":name,"tags":{"role":role,"started":started}});
+        let now = 1_800_000_000;
+        let ours = "brigalow-scan-1";
+        assert!(left_behind(
+            &group(ours, "script-sandbox", "1799990000"),
+            now
+        ));
+        for other in [
+            group(ours, "script-sandbox", "1799999000"),
+            group(ours, "something-else", "1799990000"),
+            group("payroll", "script-sandbox", "1799990000"),
+            group(ours, "script-sandbox", "yesterday"),
+            json!({"name":ours,"tags":{"role":"script-sandbox"}}),
+            json!({"name":ours}),
+        ] {
+            assert!(!left_behind(&other, now), "{other}");
+        }
+    }
     #[test]
     fn a_container_that_lets_a_file_down_is_replaced() {
         let run = |outcomes: &[Result<&'static str>]| {

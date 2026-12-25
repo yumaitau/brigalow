@@ -26,6 +26,20 @@ type Stored = (
     Option<i64>,
     Option<Json<Progress>>,
 );
+/// Files nobody has decided about, and that no server has said it has in hand for two minutes. Servers say so every
+/// 20 seconds.
+macro_rules! lost {
+    ($select:literal, $more:literal) => {
+        concat!(
+            $select,
+            " FROM brigalow.script_intakes i WHERE i.org_id=$1 AND i.state IN ('scanning','submitted') AND i.id<>ALL($2)
+              AND coalesce(i.seen_at,i.created_at) < clock_timestamp() - interval '2 minutes'
+              AND NOT EXISTS (SELECT 1 FROM brigalow.sign_requests r WHERE r.org_id=i.org_id AND r.id=i.id)",
+            $more
+        )
+    };
+}
+
 impl Tenant {
     /// `place` is where it goes in its owner's folder, if it came with one.
     pub async fn create_intake(
@@ -305,19 +319,115 @@ impl Tenant {
         .await?;
         Ok(())
     }
-    /// A restart loses in-flight scans. Fail them visibly instead of leaving them spinning. `working` is what
-    /// this server still has in hand, because a file can wait a long time behind others.
-    pub async fn expire_intakes(&self, working: &[Uuid]) -> Result<(), Error> {
+    /// Says which files this server has in hand, so no other one takes them.
+    pub async fn keep_intakes(&self, working: &[Uuid]) -> Result<(), Error> {
         let mut tx = self.begin().await?;
-        let stale: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM brigalow.script_intakes i WHERE org_id=$1 AND state IN ('scanning','submitted')
-             AND created_at < clock_timestamp() - interval '30 minutes' AND id<>ALL($2)
-             AND NOT EXISTS (SELECT 1 FROM brigalow.sign_requests r WHERE r.org_id=i.org_id AND r.id=i.id) LIMIT 20",
+        sqlx::query(
+            "UPDATE brigalow.script_intakes SET seen_at=clock_timestamp()
+             WHERE org_id=$1 AND id=ANY($2) AND state IN ('scanning','submitted')",
         )
         .bind(self.org_id)
         .bind(working)
-        .fetch_all(&mut *tx)
+        .execute(&mut *tx)
         .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    /// Gives up the files this server has in hand, because it's stopping. That isn't their fault, so it doesn't count.
+    pub async fn let_go(&self, working: &[Uuid]) -> Result<(), Error> {
+        let mut tx = self.begin().await?;
+        sqlx::query(
+            "UPDATE brigalow.script_intakes SET seen_at='-infinity', starts=greatest(starts-1,0)
+             WHERE org_id=$1 AND id=ANY($2) AND state IN ('scanning','submitted')",
+        )
+        .bind(self.org_id)
+        .bind(working)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    /// Counts a start of a file's checks. False if it has already been decided, or isn't there.
+    pub async fn begin_scan(&self, id: Uuid) -> Result<bool, Error> {
+        let mut tx = self.begin().await?;
+        let begun = sqlx::query(
+            "UPDATE brigalow.script_intakes SET starts=starts+1, seen_at=clock_timestamp()
+             WHERE org_id=$1 AND id=$2 AND state='scanning'",
+        )
+        .bind(self.org_id)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        tx.commit().await?;
+        Ok(begun == 1)
+    }
+    /// Takes files that another server had in hand when it stopped, and whether each came in a folder. Their checks
+    /// start again from the beginning, so nothing half finished is ever relied on.
+    pub async fn take_over(&self, working: &[Uuid]) -> Result<Vec<(Intake, bool)>, Error> {
+        let mut tx = self.begin().await?;
+        let lost = lost!(
+            "SELECT i.id",
+            " AND i.starts < 3 ORDER BY i.created_at LIMIT 50"
+        );
+        let ids: Vec<Uuid> = sqlx::query_scalar(lost)
+            .bind(self.org_id)
+            .bind(working)
+            .fetch_all(&mut *tx)
+            .await?;
+        if ids.is_empty() {
+            tx.commit().await?;
+            return Ok(vec![]);
+        }
+        // Everything that decides about a file holds this, so nobody else can take or finish one meanwhile.
+        self.lock_audit(&mut tx).await?;
+        let lost = lost!(
+            "SELECT i.record, i.folder_id IS NOT NULL",
+            " AND i.starts < 3 AND i.id=ANY($3) ORDER BY i.created_at FOR UPDATE OF i"
+        );
+        let rows: Vec<(Json<Intake>, bool)> = sqlx::query_as(lost)
+            .bind(self.org_id)
+            .bind(working)
+            .bind(&ids)
+            .fetch_all(&mut *tx)
+            .await?;
+        let mut taken = vec![];
+        for (Json(mut intake), folder) in rows {
+            intake.state = State::Scanning;
+            (intake.report, intake.verdict, intake.compared) = (None, None, None);
+            sqlx::query(
+                "UPDATE brigalow.script_intakes SET record=$3,state=$4,checked_at=NULL,seen_at=clock_timestamp() WHERE org_id=$1 AND id=$2",
+            )
+            .bind(self.org_id)
+            .bind(intake.id)
+            .bind(Json(&intake))
+            .bind(intake.state.as_str())
+            .execute(&mut *tx)
+            .await?;
+            let id = intake.id.to_string();
+            self.append(
+                &mut tx,
+                "system",
+                "script.resumed",
+                &id,
+                serde_json::json!({}),
+            )
+            .await?;
+            taken.push((intake, folder));
+        }
+        tx.commit().await?;
+        Ok(taken)
+    }
+    /// Fails files whose checks have been cut off three times, instead of leaving them spinning. `working` is what
+    /// this server still has in hand.
+    pub async fn expire_intakes(&self, working: &[Uuid]) -> Result<(), Error> {
+        let mut tx = self.begin().await?;
+        let lost = lost!("SELECT i.id", " AND i.starts >= 3 LIMIT 20");
+        let stale: Vec<Uuid> = sqlx::query_scalar(lost)
+            .bind(self.org_id)
+            .bind(working)
+            .fetch_all(&mut *tx)
+            .await?;
         if !stale.is_empty() {
             self.lock_audit(&mut tx).await?;
             for id in stale {

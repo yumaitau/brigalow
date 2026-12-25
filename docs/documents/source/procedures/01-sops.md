@@ -176,7 +176,7 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
 
 **Before you start.** Get the exact public range from your network team, such as `203.0.113.0/28`. Don't use a range that belongs to a mobile or home internet provider, because other people share it.
 
-1. Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**, because this restarts Brigalow and interrupts any checks.
+1. Open a working session (*Azure Deployment Guide*, section 12). This restarts Brigalow. Files being checked start again by themselves, so they take a few minutes longer.
 2. Open `$W/app-command`. Add another `--allow <range>` and leave everything else as it is.
 3. Run it:
 
@@ -203,7 +203,7 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
 
 Policies can't be edited, so you create new ones and switch to them.
 
-**Before you start.** Open a working session and sign in to Brigalow from it, with an account that has the **Administrator** role (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**, because this restarts Brigalow and interrupts any checks.
+**Before you start.** Open a working session and sign in to Brigalow from it, with an account that has the **Administrator** role (*Azure Deployment Guide*, section 12). This restarts Brigalow. Files being checked start again by themselves, so they take a few minutes longer.
 
 1. Choose new names. Adding the month helps, such as `scripts-auto-2027-02` and `scripts-review-2027-02`.
 2. Open **Policies** and create both, even if only one is changing (*Administrator Guide*, guide 3). For the automatic one, choose **Nobody** under **Who approves requests**.
@@ -242,7 +242,7 @@ We rehearsed these steps on a test site in Azure, with a throwaway certificate a
 
 1. Open **Keys** and check when the certificate ends. From 30 days before, there's also a number next to **Keys** in the menu.
 2. Find out whether your signed files have timestamps. If they don't, every one has to be signed again before that date. Make a list now.
-3. Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**, because step 4 restarts Brigalow and interrupts any checks.
+3. Open a working session (*Azure Deployment Guide*, section 12). Step 4 restarts Brigalow. Files being checked start again by themselves, so they take a few minutes longer.
 4. Make the new key in the vault and connect it. Put the month in its name:
 
    ```bash
@@ -263,7 +263,7 @@ We rehearsed these steps on a test site in Azure, with a throwaway certificate a
 **Switch to it**
 
 9. As an administrator, open **Policies** and create two policies with the new key, such as `scripts-auto-2027-02` and `scripts-review-2027-02`. Copy the other settings from the ones you use now, which say **In use for uploads**.
-10. Put the new names in `--policies` in `$W/app-command`. If pipelines use Brigalow, put the new automatic policy's ID in `pipelines.json` too. When nothing is **Checking**, run `source "$W/app-command"`. New uploads now use the new key.
+10. Put the new names in `--policies` in `$W/app-command`. If pipelines use Brigalow, put the new automatic policy's ID in `pipelines.json` too. Then run `source "$W/app-command"`. New uploads now use the new key.
 11. Upload a harmless script and check that it's signed with the new certificate. Replace any API tokens, because the old ones stop working.
 
 **A week later**
@@ -461,7 +461,7 @@ Brigalow_CL
 
 The sandbox has no network, so it can't update itself. Its malware list is built into its image, and the only way to refresh it is to build a new one. There's no automatic refresh yet.
 
-1. Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**, because step 3 interrupts it.
+1. Open a working session (*Azure Deployment Guide*, section 12). Step 3 restarts Brigalow. Files being checked start again by themselves, so they take a few minutes longer.
 2. Build a new sandbox image. Azure builds it from scratch, so it fetches today's list:
 
    ```bash
@@ -713,7 +713,7 @@ Do this only when your security team agrees that the address is safe.
 
 Nobody has to choose, type or see these passwords. The tool makes new ones and puts them straight into Key Vault. The signing key isn't a password, so use SOP 8 for that.
 
-**Before you start.** Tell people when it will happen. Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**, because this restarts Brigalow and interrupts any checks.
+**Before you start.** Tell people when it will happen. Open a working session (*Azure Deployment Guide*, section 12). This restarts Brigalow. Files being checked start again by themselves, so they take a few minutes longer.
 
 1. Replace the database owner's password. This also puts the template's other settings back, so repeat any changes you made in section 11 of the *Azure Deployment Guide*:
 
@@ -772,7 +772,7 @@ AZKVAuditLogs
 
 **Turn it on**
 
-1. Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**, because this restarts Brigalow and interrupts any checks.
+1. Open a working session (*Azure Deployment Guide*, section 12). This restarts Brigalow. Files being checked start again by themselves, so they take a few minutes longer.
 2. Build a new sandbox image. An old one doesn't know about Office files, so none of them would finish:
 
    ```bash
@@ -861,7 +861,7 @@ AZKVAuditLogs
 
 **Turn it on**
 
-1. Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**, because this restarts Brigalow and interrupts any checks.
+1. Open a working session (*Azure Deployment Guide*, section 12). This restarts Brigalow. Files being checked start again by themselves, so they take a few minutes longer.
 2. Build a new sandbox image. An old one doesn't know about programs, so none of them would finish:
 
    ```bash

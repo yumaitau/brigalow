@@ -484,15 +484,66 @@ pub(crate) async fn accept(
             _ => Refused::Broken,
         })?;
     let (id, folder) = (record.id, place.is_some());
+    // Listed before the checks are started, so there's never a moment when nobody has it.
+    let working = state.intake.as_ref().map(|s| s.start(id));
     let state = state.clone();
     tokio::spawn(async move {
         // The database has the content now. Waiting uploads don't hold it in memory as well.
         drop(content);
+        let _working = working;
         if process(&state, record, folder).await.is_err() {
             tracing::warn!(%id, "script intake interrupted");
         }
     });
     Ok(Accepted { id, unix })
+}
+/// Says which files this server has in hand, and carries on with any that another one had when it stopped.
+pub async fn resume(state: &AppState, org: Uuid) -> std::result::Result<(), brigalow_store::Error> {
+    let Some(service) = &state.intake else {
+        return Ok(());
+    };
+    let tenant = state.store.tenant(org);
+    let working = service.working();
+    tenant.keep_intakes(&working).await?;
+    for (record, folder) in tenant.take_over(&working).await? {
+        let (id, state) = (record.id, state.clone());
+        let working = service.start(id);
+        tracing::info!(%id, "a server stopped while checking this file, so its checks are starting again");
+        tokio::spawn(async move {
+            let _working = working;
+            if process(&state, record, folder).await.is_err() {
+                tracing::warn!(%id, "script intake interrupted");
+            }
+        });
+    }
+    Ok(())
+}
+/// Hands over whatever this server has in hand, so the next one can start on it straight away.
+pub async fn let_go(state: &AppState) {
+    let Some(service) = &state.intake else { return };
+    let working = service.working();
+    // Nothing new starts here from now on.
+    service.slots.close();
+    service.folder_slots.close();
+    let orgs: std::collections::BTreeSet<_> = service.bindings.iter().map(|b| b.org).collect();
+    for org in orgs {
+        if state.store.tenant(org).let_go(&working).await.is_err() {
+            tracing::warn!(
+                "files being checked weren't handed over; they'll be picked up in two minutes"
+            );
+        }
+    }
+}
+/// Deletes sandboxes that a server left behind when it stopped.
+pub async fn sweep(state: &AppState) {
+    let Some(service) = &state.intake else { return };
+    let scanner = service.scanner.clone();
+    let swept = tokio::task::spawn_blocking(move || scanner.sweep()).await;
+    match swept {
+        Ok(Ok(0)) => {}
+        Ok(Ok(n)) => tracing::info!(n, "deleted sandboxes left behind by a restart"),
+        _ => tracing::warn!("couldn't look for sandboxes left behind; will try again"),
+    }
 }
 async fn process(
     state: &AppState,
@@ -501,7 +552,6 @@ async fn process(
 ) -> std::result::Result<(), brigalow_store::Error> {
     use brigalow_store::Error;
     let service = state.intake.as_ref().ok_or(Error::Invalid)?.clone();
-    let _working = service.start(record.id);
     let tenant = state.store.tenant(record.principal.org_id);
     let places = places(
         intake::kind(&record.name),
@@ -522,6 +572,10 @@ async fn process(
         .acquire_many_owned(places)
         .await
         .map_err(|_| Error::Invalid)?;
+    // Another server may have got to it first.
+    if !tenant.begin_scan(record.id).await? {
+        return Ok(());
+    }
     let (_, content) = tenant.intake(record.id).await?.ok_or(Error::NotFound)?;
     let content = content.ok_or(Error::NotFound)?;
     let nonce = Uuid::new_v4();

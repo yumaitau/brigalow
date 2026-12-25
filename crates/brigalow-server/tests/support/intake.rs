@@ -944,6 +944,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     ] {
         assert!(entries.iter().any(|e| e.action == action), "{action}");
     }
+    a_restart_loses_nothing(&f, &service, &author).await;
     folders::a_folder_is_only_a_list(&f, &author, &other, &reviewer, &admin).await;
     macros::office_files_need_a_person(&mut f, &service, &author, &reviewer).await;
     programs::programs_need_a_person(&mut f, &service, &author, &reviewer).await;
@@ -1000,4 +1001,133 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     );
     f.store.close().await;
     f.admin.close().await;
+}
+
+/// AT-SCR-15: files a server had in hand when it stopped are checked by the next one, from the start.
+async fn a_restart_loses_nothing(f: &Fixture, service: &Service, author: &(String, String)) {
+    let org = f.orgs[0];
+    let tenant = f.store.tenant(org);
+    // Another copy of the server, with its own list of what it has in hand.
+    let server = || {
+        let fresh = Service {
+            slots: std::sync::Arc::new(tokio::sync::Semaphore::new(3)),
+            folder_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(2)),
+            working: Default::default(),
+            ..service.clone()
+        };
+        AppState {
+            intake: Some(fresh),
+            portal: Default::default(),
+            workers: Default::default(),
+            rate_limit: Default::default(),
+            gates: Default::default(),
+            notifications: Default::default(),
+            tsa: None,
+            keys: Some(f.keys.clone()),
+            store: f.store.clone(),
+            mode: Mode::Lab,
+            identity: Some(f.identity.clone()),
+        }
+    };
+    let resume = |state: AppState| async move {
+        brigalow_server::intake::resume(&state, org).await.unwrap();
+        state.intake.unwrap().working()
+    };
+    // Nobody has said anything about this file for a while.
+    let quiet = |id: Uuid, starts: i16| async move {
+        sqlx::query("UPDATE brigalow.script_intakes SET seen_at=clock_timestamp()-interval '3 minutes', starts=$3 WHERE org_id=$1 AND id=$2")
+            .bind(org).bind(id).bind(starts).execute(&f.admin).await.unwrap();
+    };
+    let status = |id: Uuid| async move {
+        let path = format!("/v1/orgs/{org}/scripts/{id}");
+        let (_, _, body) = fetch(f, author, &path).await;
+        serde_json::from_slice::<Value>(&body).unwrap()["status"].clone()
+    };
+    let every = service.checks_at_once;
+    let stuck = service.slots.clone().acquire_many_owned(every).await;
+    let (_, headers, _) = upload(f, author, &[("Resume.ps1", b"Get-Date\r\n")]).await;
+    let id = id_from(&headers);
+
+    // While its server keeps saying it has it, no other one takes it, however long it waits.
+    sqlx::query("UPDATE brigalow.script_intakes SET created_at=created_at-interval '1 hour' WHERE org_id=$1 AND id=$2")
+        .bind(org).bind(id).execute(&f.admin).await.unwrap();
+    while !service.working().contains(&id) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tenant.keep_intakes(&service.working()).await.unwrap();
+    assert!(!resume(server()).await.contains(&id));
+    assert_eq!(status(id).await, "scanning");
+
+    // That server stops without a word. Two minutes later another one checks the file and it's signed.
+    quiet(id, 1).await;
+    assert_eq!(resume(server()).await, [id]);
+    assert_eq!(settle(f, author, id).await["status"], "signed");
+    // If the first one wasn't really gone, it finds there's nothing left to do.
+    drop(stuck);
+    while service.working().contains(&id) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(status(id).await, "signed");
+    let log = tenant.audit_page(0, 5000).await.unwrap();
+    let said = |action: &str, id: Uuid| {
+        let about = log.iter().filter(|e| e.subject == id.to_string());
+        about.filter(|e| e.action == action).count()
+    };
+    assert_eq!(
+        (said("script.resumed", id), said("script.scanned", id)),
+        (1, 1)
+    );
+
+    // One that's told to stop hands its files over, so nobody waits two minutes.
+    let stopping = server();
+    let slots = &stopping.intake.as_ref().unwrap().slots;
+    let stuck = slots.clone().acquire_many_owned(3).await;
+    let stuck_here = service.slots.clone().acquire_many_owned(every).await;
+    let (_, headers, _) = upload(f, author, &[("Handed-Over.ps1", b"Get-Host\r\n")]).await;
+    let id = id_from(&headers);
+    let handed_over = id;
+    quiet(id, 0).await;
+    assert_eq!(resume(stopping.clone()).await, [id]);
+    assert!(resume(server()).await.is_empty());
+    brigalow_server::intake::let_go(&stopping).await;
+    drop(stuck);
+    assert_eq!(resume(server()).await, [id]);
+    assert_eq!(settle(f, author, id).await["status"], "signed");
+
+    // A file whose checks have been cut off three times might be the reason, so it isn't tried again.
+    let (_, headers, _) = upload(f, author, &[("Trouble.ps1", b"Get-Item .\r\n")]).await;
+    let id = id_from(&headers);
+    quiet(id, 3).await;
+    assert!(resume(server()).await.is_empty());
+    tenant.expire_intakes(&[]).await.unwrap();
+    assert_eq!(settle(f, author, id).await["status"], "failed");
+    drop(stuck_here);
+
+    // Stopped after deciding but before signing. The checks start again, instead of trusting half a job.
+    let stuck_here = service.slots.clone().acquire_many_owned(every).await;
+    let (_, headers, _) = upload(f, author, &[("Halfway.ps1", b"Get-Culture\r\n")]).await;
+    let half = id_from(&headers);
+    let done = tenant
+        .intake_only(handed_over)
+        .await
+        .unwrap()
+        .unwrap()
+        .intake;
+    let result = (
+        done.report.unwrap(),
+        done.verdict.unwrap(),
+        done.compared.unwrap(),
+    );
+    tenant.finish_scan(half, Ok(result)).await.unwrap();
+    assert_eq!(status(half).await, "signing");
+    assert!(resume(server()).await.is_empty());
+    quiet(half, 1).await;
+    assert_eq!(resume(server()).await, [half]);
+    assert_eq!(settle(f, author, half).await["status"], "signed");
+    drop(stuck_here);
+    let log = tenant.audit_page(0, 5000).await.unwrap();
+    let scans = log
+        .iter()
+        .filter(|e| e.subject == half.to_string() && e.action == "script.scanned");
+    assert_eq!(scans.count(), 2);
 }
