@@ -116,3 +116,13 @@ Select-String -Path C:\Logs\*.log -Pattern 'error' -SimpleMatch | Select-Object 
 Get-Content C:\a.log | Select-String 'fail' | Measure-Object | Select-Object -ExpandProperty Count
 === 53
 $x = "C:\Logs"; $x += '\app'; Test-Path $x; $out = ''; foreach ($n in 1..3) { $out += "$n," }; $out.TrimEnd(',')
+=== 54
+$p = 'C:\logs\app.log'; Get-ChildItem C:\logs | Select-Object Name; $p.Replace('app.log', 'app.bak')
+=== 55
+Get-ChildItem C:\logs | ForEach-Object { $_.Name.Replace('.log', '.txt') }
+=== 56
+foreach ($line in Get-Content C:\a.txt) { $line.Replace('old', 'new') }; Get-ChildItem C:\a | Measure-Object
+=== 57
+$lines = [System.Collections.Generic.List[string]]::new(); foreach ($f in Get-ChildItem C:\a) { $lines.Add($f.Name) }; $lines -join ', '
+=== 58
+foreach ($e in [Environment]::GetEnvironmentVariables().GetEnumerator()) { $e.Key }

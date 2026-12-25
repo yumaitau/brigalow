@@ -15,7 +15,7 @@ Date: 2026-12-22. Status: accepted.
 
 > **25 December 2026:** until now only commands were an allowlist. Methods were a list of known dangerous ones, and a reviewer could always find another. A script could also define a function with the same name as a Windows command, so that Brigalow took the real one for its own. Methods, property changes and types are now allowlists too, and a function counts only where it's certain to be the one that runs. `deploy/sandbox/test_rules.ps1` has every case we know of.
 
-> **26 December 2026:** lists alone weren't enough. Three attempts to get past the check found ways to hide a path, or to bring in another file's code, using only allowed commands. The check now reads a plain part of PowerShell and follows each path back to where it's written. Anything it can't follow goes to a person, and so does any path to another computer. That means more reviews. We think that's the right way to be wrong.
+> **26 December 2026:** lists alone weren't enough. Four attempts to get past the check found ways to hide a path, or to bring in another file's code, using only allowed commands. The check now reads a plain part of PowerShell and follows each path back to where it's written. Anything it can't follow goes to a person, and so does any path to another computer. That means more reviews. We think that's the right way to be wrong. The comparison with Windows PowerShell 5.1 assumes Windows is set to a Western European language, as it is in Australia.
 
 ## Why
 

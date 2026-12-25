@@ -30,6 +30,8 @@ class Collector : System.Management.Automation.Language.AstVisitor2 {
     $Uses = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
     $Functions = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $Bodies = [System.Collections.Generic.List[object]]::new()
+    # Variables that turn whatever they're given into something other than text, such as a list or a file.
+    $Typed = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $Odd = [System.Collections.Generic.List[object]]::new()
     $Defaults = [System.Collections.Generic.List[object]]::new()
     [string]$Own = ''
@@ -103,8 +105,9 @@ class Collector : System.Management.Automation.Language.AstVisitor2 {
     [System.Management.Automation.Language.AstVisitAction] VisitAttribute([System.Management.Automation.Language.AttributeAst]$a) { $this.Attributes.Add($a); return 'Continue' }
     [System.Management.Automation.Language.AstVisitAction] VisitAssignmentStatement([System.Management.Automation.Language.AssignmentStatementAst]$a) {
         $this.CheckAssignTarget($a.Left)
-        $to = $a.Left
-        while ($to -is [System.Management.Automation.Language.AttributedExpressionAst]) { $to = $to.Child }
+        $to = $a.Left; $turned = $false
+        while ($to -is [System.Management.Automation.Language.AttributedExpressionAst]) { if ($to -is [System.Management.Automation.Language.ConvertExpressionAst] -and $to.Type.TypeName.FullName -notmatch '^(System\.)?string$') { $turned = $true }; $to = $to.Child }
+        if ($turned -and $to -is [System.Management.Automation.Language.VariableExpressionAst]) { [void]$this.Typed.Add(($to.VariablePath.UserPath -replace '^(?i)(global|local|script|private):', '')) }
         if ($to -is [System.Management.Automation.Language.VariableExpressionAst]) {
             $this.Named($to)
             $this.Note($to.VariablePath.UserPath, $a.Right)
@@ -304,7 +307,7 @@ $readFirst = @{
     'Get-Service' = 'Name'; 'Get-SmbShare' = 'Name'; 'Get-SmbShareAccess' = 'Name'; 'Get-Volume' = 'DriveLetter'; 'Get-WindowsFeature' = 'Name'
 }
 # Directory fields anyone in the organisation can usually see. Others can hold passwords, or let a script guess one.
-$readFields = 'AccountExpirationDate BadLogonCount CanonicalName City CN Company Country Created createTimeStamp DNSHostName Department Description DisplayName DistinguishedName Division EmailAddress EmployeeID EmployeeNumber Enabled Fax GivenName GroupCategory GroupScope HomeDirectory HomeDrive Initials IPv4Address IPv6Address isDeleted LastBadPasswordAttempt LastLogonDate lastLogonTimestamp LockedOut LogonWorkstations mail Manager ManagedBy Member MemberOf Members MobilePhone Modified modifyTimeStamp Name ObjectClass ObjectGUID Office OfficePhone OperatingSystem OperatingSystemVersion Organization PasswordExpired PasswordLastSet PasswordNeverExpires PasswordNotRequired PostalCode PrimaryGroup ProfilePath ProtectedFromAccidentalDeletion SamAccountName ScriptPath servicePrincipalName SID State StreetAddress Surname telephoneNumber Title userAccountControl UserPrincipalName whenChanged whenCreated' -split ' '
+$readFields = 'AccountExpirationDate accountExpires AccountLockoutTime badPasswordTime badPwdCount BadLogonCount CanonicalName City CN Company Country Created createTimeStamp DNSHostName Department Description DisplayName DistinguishedName Division EmailAddress EmployeeID EmployeeNumber Enabled Fax GivenName GroupCategory GroupScope HomeDirectory HomeDrive Initials IPv4Address IPv6Address isDeleted LastBadPasswordAttempt lastLogon LastLogonDate lastLogonTimestamp LockedOut lockoutTime logonCount LogonWorkstations mail Manager ManagedBy Member MemberOf Members MobilePhone Modified modifyTimeStamp Name ObjectClass ObjectGUID Office OfficePhone OperatingSystem OperatingSystemVersion Organization PasswordExpired PasswordLastSet PasswordNeverExpires PasswordNotRequired PostalCode PrimaryGroup ProfilePath ProtectedFromAccidentalDeletion pwdLastSet SamAccountName ScriptPath servicePrincipalName SID State StreetAddress Surname telephoneNumber Title userAccountControl UserPrincipalName whenChanged whenCreated' -split ' '
 $windowsModules = 'ActiveDirectory', 'Defender', 'DnsClient', 'Microsoft.PowerShell.LocalAccounts', 'NetAdapter', 'NetSecurity', 'NetTCPIP', 'PnpDevice', 'PrintManagement', 'ServerManager', 'SmbShare', 'Storage'
 $reads = [System.Collections.Generic.List[string]]::new()
 # Directory searches written as a block. PowerShell passes them on as text and never runs them.
@@ -354,7 +357,7 @@ $safeMethods = [System.Collections.Generic.HashSet[string]]::new([string[]](@(
     'GetFiles GetDirectories GetFileSystemInfos EnumerateFiles EnumerateDirectories ShouldProcess ShouldContinue ThrowTerminatingError'
 ) -join ' ').Split(' '), [StringComparer]::OrdinalIgnoreCase)
 # The parts of other .NET types that only read, print or calculate.
-$safeStatics = '^(System\.)?(Environment::(MachineName|UserName|UserDomainName|OSVersion|NewLine|Is64Bit\w+|ProcessorCount|TickCount(64)?|Version|SystemDirectory|GetFolderPath|GetEnvironmentVariable|GetLogicalDrives|ExpandEnvironmentVariables)|Console::(Write|WriteLine)|Text\.Encoding::(UTF8|ASCII|Unicode|BigEndianUnicode|UTF32|Default|Latin1|GetEncoding)|IO\.File::(Exists|ReadAllText|ReadAllLines|ReadLines|ReadAllBytes|GetAttributes|Get(Creation|LastWrite|LastAccess)Time(Utc)?)|IO\.Directory::(Exists|GetFiles|GetDirectories|EnumerateFiles|EnumerateDirectories))$'
+$safeStatics = '^(System\.)?(Environment::(MachineName|UserName|UserDomainName|OSVersion|NewLine|Is64Bit\w+|ProcessorCount|TickCount(64)?|Version|SystemDirectory|GetFolderPath|GetEnvironmentVariables?|GetLogicalDrives|ExpandEnvironmentVariables)|Console::(Write|WriteLine)|Text\.Encoding::(UTF8|ASCII|Unicode|BigEndianUnicode|UTF32|Default|Latin1|GetEncoding)|IO\.File::(Exists|ReadAllText|ReadAllLines|ReadLines|ReadAllBytes|GetAttributes|Get(Creation|LastWrite|LastAccess)Time(Utc)?)|IO\.Directory::(Exists|GetFiles|GetDirectories|EnumerateFiles|EnumerateDirectories))$'
 # Whether a variable only ever holds data the script made itself. Changing a property of anything else could change a
 # file, a certificate or a running program.
 $ownData = '^(System\.)?(Management\.Automation\.)?(pscustomobject|psobject|ordered|hashtable|Collections\.Hashtable|Collections\.Specialized\.OrderedDictionary)$'
@@ -695,7 +698,7 @@ function Test-One($Node, [int]$Depth) {
             $name = $Node.VariablePath.UserPath -replace '^(?i)(global|local|script|private):', ''
             if ($Node.VariablePath.IsDriveQualified) { return $Node.VariablePath.DriveName -eq 'env' }
             if ($name -match '^PS(ScriptRoot|CommandPath|HOME)$|^HOME$') { return $true }
-            if ($setsByName -or $name -match $ownVariables -or -not $seen.Sources.ContainsKey($name)) { return $false }
+            if ($setsByName -or $name -match $ownVariables -or $seen.Typed.Contains($name) -or -not $seen.Sources.ContainsKey($name)) { return $false }
             foreach ($source in $seen.Sources[$name]) {
                 if ($source -is [System.Management.Automation.Language.ParameterAst]) { if ($source.StaticType -ne [string]) { return $false } }
                 elseif ($source -is [System.Management.Automation.Language.AssignmentStatementAst] -or -not (Test-One $source ($Depth + 1))) { return $false }
@@ -1240,6 +1243,15 @@ foreach ($n in $seen.SetsVariable) {
     if ($null -eq $name) { $parts = @($n.Parent.CommandElements); $at = [array]::IndexOf($parts, $n); $name = if ($at -ge 0 -and $at + 1 -lt $parts.Count) { $parts[$at + 1] } }
     if ($name -isnot [System.Management.Automation.Language.StringConstantExpressionAst] -or $name.Value -notmatch '^\+?((global|script|local|private):)?\w+$' -or ($name.Value -replace '^\+?((?i)(global|script|local|private):)?', '') -match $ownVariables) { Add-Finding 'dynamic-code' 'medium' "Sets a variable in a way that can't be checked: $($n.Extent.Text)" $n.Extent.StartLineNumber }
 }
+# Whether something can only be text: worked out from text, or the name of a file.
+$makesFiles = $ast.Extent.Text -match '(?i)\b(File|Directory)Info\b'
+function Test-OnlyText($Node) {
+    if ($Node -is [System.Management.Automation.Language.MemberExpressionAst] -and $Node -isnot [System.Management.Automation.Language.InvokeMemberExpressionAst] -and -not $Node.Static -and $Node.Member.Extent.Text -match '^(Name|BaseName|Extension|FullName|DirectoryName|PSChildName)$') {
+        return -not (@(Get-Starts $Node.Expression 0 @()) | Where-Object { $_.rest -ne 'given' -or $_.text })
+    }
+    return -not $makesFiles -and -not (@(Get-Starts $Node 0 @()) | Where-Object { $_.rest -notin 'none', 'made' })
+}
+$body = $ast.Extent.Text
 foreach ($m in $seen.Calls) {
     $line = $m.Extent.StartLineNumber
     if ($m.Member -isnot [System.Management.Automation.Language.StringConstantExpressionAst]) {
@@ -1259,10 +1271,12 @@ foreach ($m in $seen.Calls) {
     } else {
         $method = $m.Member.Value; $given = @($m.Arguments | Where-Object { $null -ne $_ })
         $ok = switch ($method) {
-            # Text and files both have this one. A file's overwrites another file, whose name it needs.
-            'Replace' { -not $readsFiles -or (Test-Text $m.Expression) -or ($given[0] -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $given[0].Value -match '^\.?[^\\/:.]*$') }
+            # Text and files both have this one. A file's overwrites another file.
+            'Replace' { -not $readsFiles -or (Test-Text $m.Expression) -or (Test-One $m.Expression 0) -or (Test-OnlyText $m.Expression) }
+            # A certificate store has these too.
+            { $_ -in 'Add', 'AddRange', 'Insert', 'RemoveAt', 'RemoveRange' } { $body -notmatch '(?i)\bcert(ificate)?:' }
             # A list or some text, not PowerShell's own way to delete a file, which takes a path and then an option.
-            'Remove' { $given.Count -eq 1 -or ($given.Count -eq 2 -and -not ($given | Where-Object { $_ -isnot [System.Management.Automation.Language.ConstantExpressionAst] -or $_.Value -isnot [int] })) }
+            'Remove' { ($given.Count -eq 1 -and $body -notmatch '(?i)\bcert(ificate)?:') -or ($given.Count -eq 2 -and -not ($given | Where-Object { $_ -isnot [System.Management.Automation.Language.ConstantExpressionAst] -or $_.Value -isnot [int] })) }
             'Clear' { $given.Count -eq 0 }
             # Only asks what something is.
             'GetType' { $given.Count -eq 0 }
@@ -1394,7 +1408,6 @@ if (-not $marked -and [Text.Encoding]::Latin1.GetString($bytes) -match '[\x80-\x
     for ($i = 0; $same -and $i -lt $tokens.Count; $i++) { $same = $other[$i].Kind -eq $tokens[$i].Kind }
     if (-not $same) { Add-Finding 'read-differently' 'medium' 'Windows PowerShell 5.1 reads this file differently from PowerShell 7, because of a dash, a curly quote or an accent in it. Save it as "UTF-8 with BOM"' 1 }
 }
-$body = $ast.Extent.Text
 # Strip harmless PowerShell backtick identity escapes (backtick before non-escape characters) so
 # patterns still match obfuscated tokens like "Amsi`Utils" or "Virtual`Alloc" without altering line numbers.
 $scanBody = [regex]::Replace($body, '`([^0abefnrtuv`''"\r\n\s])', '$1')
@@ -1406,6 +1419,7 @@ $patterns = @(
     @('reflective-load', 'high', '(?i)(\[((System\.)?Reflection\.)?Assembly\]\s*::\s*Load\s*\(|CurrentDomain\s*\.\s*Load\s*\()', 'Loads a program straight from memory'),
     @('dynamic-code', 'medium', '(?i)\b(get_)?(InvokeProvider|InvokeCommand|SessionState|SessionStateProxy|ExecutionContext|PSDefaultParameterValues)\b|\bExpandP\w*\s+["'']?ScriptBlock\b', "Mentions PowerShell's own controls, which can change files or run other code"),
     @('control-codes', 'medium', '(?i)\[char\]\s*["''(]*(27|0x0*1b|0x0*9[0-9a-f]|14[4-9]|15[0-9])\b', 'Sends control codes to the window, which can do more than change colours'),
+    @('hidden-characters', 'medium', '[\x00-\x08\x0B\x0E-\x1F\x7F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]', 'Has characters nobody can see, which can make code look like something else'),
     @('dynamic-code', 'medium', '(?i)\.(EXTERNALHELP|FORWARDHELP|REMOTEHELPRUNSPACE)', 'Gets its help from another file or command'),
     @('dynamic-code', 'medium', '`(e|u\{)', 'Uses a backtick code that Windows PowerShell reads as something else'),
     @('drive-variable', 'medium', '(?i)\s-(ov|ev|wv|iv|pv|(Out|Error|Warning|Information|Pipeline)V\w*)[:\s]+["''(]*\+?(?!(global|script|local|private):\w+\b(?!:))[^\s;|)]*[:\\$(]', 'Saves output to something other than an ordinary variable'),

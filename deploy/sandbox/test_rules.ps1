@@ -17,6 +17,7 @@ $clean = @(
     'ForEach-Object -InputObject @(1, 2) -Process { $_ * 2 }'
 )
 $review = @(
+    "Get-Date `0; Remove-Item C:\a", ('Write-Output "a' + [char]0x202E + '" # b'),
     'Get-Content "\\files\share\a.txt"', 'Get-Content -Path "\\files\share\list.txt"', 'Get-ChildItem \\files\scripts -Recurse | Get-FileHash', 'Get-ChildItem "\\files\scripts\$env:USERNAME"', 'Get-Content \\files\share\a.txt',
     '[cultureinfo]::CurrentCulture = [cultureinfo]"fr-FR"', '[regex]::CacheSize++', 'Get-ChildItem C:\ | % Delete', 'Get-ChildItem C:\ | % MoveTo',
     'class P { [string]$Name; [void] Rename([string]$n) { $this.Name = $n } }',
@@ -360,7 +361,7 @@ $reads = @(
     'Get-Service | Where-Object Status -eq "Stopped" | Select-Object Name, DisplayName', 'gsv Spooler', 'Get-Service -Name Spooler, W32Time -ErrorAction SilentlyContinue',
     'Import-Module ActiveDirectory; Get-ADUser -Filter "Enabled -eq ''True''" -Properties LastLogonDate, Department | Select-Object Name, LastLogonDate | Sort-Object Name',
     'Get-ADUser -Filter { Enabled -eq $true -and Department -like "Fin*" } -SearchBase "OU=Staff,DC=example,DC=com"', '$fields = "Title", "Office"; Get-ADUser -Filter * -Properties $fields', 'param([string]$User) Get-ADUser $User -Properties MemberOf',
-    'Search-ADAccount -LockedOut | Select-Object Name', 'Search-ADAccount -AccountInactive -TimeSpan 90 -UsersOnly', 'Get-ADGroupMember -Identity "Finance" -Recursive | Measure-Object', 'Get-ADUser jsmith', '(Get-ADDomain).DNSRoot', 'Get-ADDomainController -Filter * | Select-Object Name',
+    'Get-ADUser -Filter * -Properties LockoutTime | Select-Object Name, LockoutTime', 'Search-ADAccount -LockedOut | Select-Object Name', 'Search-ADAccount -AccountInactive -TimeSpan 90 -UsersOnly', 'Get-ADGroupMember -Identity "Finance" -Recursive | Measure-Object', 'Get-ADUser jsmith', '(Get-ADDomain).DNSRoot', 'Get-ADDomainController -Filter * | Select-Object Name',
     'Get-Volume | Select-Object DriveLetter, @{ n = "GB"; e = { [math]::Round($_.SizeRemaining / 1GB) } }', 'Get-NetIPAddress -AddressFamily IPv4 | Format-Table', 'Get-SmbShareAccess Finance', 'Get-LocalGroupMember -Group Administrators',
     'Get-Acl C:\Shares | Format-List', 'Get-ChildItem *.ps1 | Get-AuthenticodeSignature | Group-Object Status', 'Get-WindowsFeature | Where-Object Installed', 'Get-HotFix | Sort-Object InstalledOn', 'foreach ($s in "Spooler", "W32Time") { Get-Service $s }'
 )
