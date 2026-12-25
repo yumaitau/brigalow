@@ -93,7 +93,7 @@ The link to put in Teams or Slack is `https://<your Brigalow address>/orgs/<org>
 
 ### ServiceNow
 
-**We haven't tested this.** It follows ServiceNow's own [guide to checking webhooks](https://www.servicenow.com/community/developer-advocate-blog/hmac-validation-in-servicenow-securing-webhook-integrations-with/ba-p/3382297). Try it on a development instance first.
+**We haven't tested this,** and couldn't check it against ServiceNow's reference. It's based on other people's examples. ServiceNow has a [guide to checking webhooks](https://www.servicenow.com/community/developer-advocate-blog/hmac-validation-in-servicenow-securing-webhook-integrations-with/ba-p/3382297). Try it on a development instance first.
 
 In a scripted REST resource, this compares the signature:
 

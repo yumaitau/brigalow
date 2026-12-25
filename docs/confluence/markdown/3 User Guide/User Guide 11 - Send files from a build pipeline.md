@@ -9,7 +9,7 @@ Ask your administrator for:
 - your organisation’s ID and your project’s ID
 - a way for the pipeline to sign in: a **short-lived identity** or an **API token**
 
-A short-lived identity is better, because there’s no password to keep. We’ve tested it with GitHub Actions, and there’s a whole pipeline to copy below. A token works with any build system. Keep it in your build system’s secret store, because it works like a password. It lasts up to 30 days.
+A short-lived identity is better, because there’s no password to keep. We’ve tested it with GitHub Actions and GitLab, and there are whole pipelines to copy below. A token works with any build system. Keep it in your build system’s secret store, because it works like a password. It lasts up to 30 days.
 
 The commands use these names:
 

@@ -29,11 +29,11 @@
 
     We rehearsed this on Azure on 23 December 2026. The site couldn’t sign from that moment and showed as unavailable, and the vault refused everything within a minute. Your SIEM still has the audit log.
 
-2.  **To keep the site running, disable the key in Brigalow instead.** Do this if you trust the server and the problem is a person or a file. Sign in to a working session as a key custodian (*Azure Deployment Guide*, section 12), then:
+2.  **To keep the site running, disable the key in Brigalow instead.** Do this if you trust the server and the problem is a person or a file. Sign in as a key custodian, open **Keys**, choose the key, then choose **Disable key** and confirm.
 
-    ``` bash
-    api "$B/v1/orgs/$ORG/keys/$KEY/disable" --data '{}'
-    ```
+    ![Brigalow asks before it disables a key](images/key-disable.png)
+
+    *Figure 1. Brigalow asks before it disables a key*
 
     Nothing more can be signed with it, and nobody can download files it signed. **This can’t be undone.** If you’ve just joined the custodians group, run `az logout` and `az login` first, or Azure may not notice for 90 minutes.
 
@@ -70,7 +70,7 @@
 
       ![The certificate under Untrusted Certificates](images/group-policy-gp-untrusted.png)
 
-      *Figure 1. The certificate under Untrusted Certificates*
+      *Figure 2. The certificate under Untrusted Certificates*
 
     - **Programs and installers:** take the rule that trusts the certificate out of your App Control policy. The policy keeps its own list, separate from the one above. Where App Control isn’t on, Windows runs them whatever you do to the certificate, so find them and remove them.
 
@@ -84,6 +84,6 @@
 
 ![Windows 11 refuses a signed script, because its certificate isn’t trusted any more](images/group-policy-certificate-not-trusted.png)
 
-*Figure 2. Windows 11 refuses a signed script, because its certificate isn’t trusted any more*
+*Figure 3. Windows 11 refuses a signed script, because its certificate isn’t trusted any more*
 
 **Record.** An incident report with the times, who decided, both lists of signatures, and any that didn’t match.

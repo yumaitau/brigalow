@@ -1,0 +1,48 @@
+sign:
+  stage: build
+  timeout: 15 minutes
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_REF_PROTECTED == "true"
+  id_tokens:
+    BRIGALOW_TOKEN:
+      aud: brigalow:$BRIGALOW_ORG
+  variables:
+    FILE: Get-DiskReport.ps1
+  script:
+    - |
+      ask() {
+        printf 'header = "Authorization: Bearer %s"\n' "$BRIGALOW_TOKEN" |
+          curl --config - --fail-with-body --silent --show-error "$@"
+      }
+      ask --data-binary @"$FILE" -o upload.json \
+        "$BRIGALOW_SERVER/v1/orgs/$BRIGALOW_ORG/projects/$BRIGALOW_PROJECT/scripts?name=$FILE" || { cat upload.json; exit 1; }
+      jq -r '.warnings[] | "Warning: \(.message)"' upload.json
+      ID=$(jq -er .id upload.json)
+
+      for try in $(seq 40); do
+        STATUS=$(ask "$BRIGALOW_SERVER/v1/orgs/$BRIGALOW_ORG/scripts/$ID" | jq -er .status)
+        echo "$FILE: $STATUS"
+        case $STATUS in scanning|signing|gating) sleep 15 ;; *) break ;; esac
+      done
+      [ "$STATUS" = signed ] || { echo "Not signed yet. See $BRIGALOW_SERVER/orgs/$BRIGALOW_ORG/scripts/$ID"; exit 1; }
+
+      mkdir -p signed
+      ask -o "signed/$FILE" "$BRIGALOW_SERVER/v1/orgs/$BRIGALOW_ORG/scripts/$ID/signed"
+  artifacts:
+    paths: [signed/]
+
+# Only for this test: jobs Brigalow should turn away.
+not-trusted:
+  stage: build
+  timeout: 15 minutes
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" || $CI_COMMIT_REF_PROTECTED != "true" || $CI_COMMIT_TAG
+  id_tokens:
+    BRIGALOW_TOKEN:
+      aud: brigalow:$BRIGALOW_ORG
+  script:
+    - |
+      CODE=$(printf 'header = "Authorization: Bearer %s"\n' "$BRIGALOW_TOKEN" | curl --config - --silent -o answer.txt -w '%{http_code}' \
+        --data-binary @Get-DiskReport.ps1 "$BRIGALOW_SERVER/v1/orgs/$BRIGALOW_ORG/projects/$BRIGALOW_PROJECT/scripts?name=Get-DiskReport.ps1")
+      echo "$CI_PIPELINE_SOURCE on $CI_COMMIT_REF_NAME, protected=$CI_COMMIT_REF_PROTECTED: Brigalow answered $CODE"
+      [ "$CODE" = 401 ]

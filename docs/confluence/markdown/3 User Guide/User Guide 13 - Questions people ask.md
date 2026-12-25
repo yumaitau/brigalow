@@ -6,7 +6,7 @@
 
 **Can I get Word, Excel and PowerPoint macros signed?** Yes, if your organisation has turned that on. Guide 7 shows how.
 
-**Can I get programs and installers signed?** Yes, if your organisation has turned that on. Brigalow takes `.exe`, `.dll` and `.msi` files. Guide 9 shows how.
+**Can I get programs and installers signed?** Yes, if your organisation has turned that on. Brigalow takes `.exe`, `.dll`, `.ocx` and `.msi` files. Guide 9 shows how.
 
 **Does signed mean safe?** No. It means your organisation accepted this exact file, and nobody has changed it since. The checks and reviewers can still miss something.
 

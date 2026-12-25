@@ -1,0 +1,33 @@
+[
+  {
+    "pipeline": 1,
+    "started_by": "push",
+    "ref": "main",
+    "protected": true,
+    "answer": 202,
+    "result": "signed",
+    "seconds": 63
+  },
+  {
+    "pipeline": 2,
+    "started_by": "push",
+    "ref": "feature",
+    "protected": false,
+    "answer": 401
+  },
+  {
+    "pipeline": 3,
+    "started_by": "merge_request_event",
+    "ref": "feature",
+    "protected": false,
+    "answer": 401
+  },
+  {
+    "pipeline": 4,
+    "started_by": "push",
+    "ref": "v1.0",
+    "ref_type": "tag",
+    "protected": true,
+    "answer": 401
+  }
+]

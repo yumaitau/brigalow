@@ -12,7 +12,7 @@ Policies can’t be edited, so you create new ones and switch to them.
 **Before you start.** Open a working session and sign in to Brigalow from it, with an account that has the **Administrator** role (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**, because this restarts Brigalow and interrupts any checks.
 
 1.  Choose new names. Adding the month helps, such as `scripts-auto-2027-02` and `scripts-review-2027-02`.
-2.  Create both policies, even if only one is changing. Use the commands in section 9 of the *Azure Deployment Guide* with the new names and settings.
+2.  Open **Policies** and create both, even if only one is changing (*Administrator Guide*, guide 3). For the automatic one, choose **Nobody** under **Who approves requests**.
 3.  In `$W/app-command`, set `--policies scripts-auto-2027-02,scripts-review-2027-02`. If it has `--pipelines`, put the new automatic policy’s ID in `pipelines.json` too.
 4.  Run it with `source "$W/app-command"`. Then replace any API tokens (*Administrator Guide*, section 12), because the old ones stop working.
 5.  Delete `session.txt` and `session.json`, then store the private folder again.

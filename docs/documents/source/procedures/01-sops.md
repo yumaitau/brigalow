@@ -206,7 +206,7 @@ Policies can't be edited, so you create new ones and switch to them.
 **Before you start.** Open a working session and sign in to Brigalow from it, with an account that has the **Administrator** role (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**, because this restarts Brigalow and interrupts any checks.
 
 1. Choose new names. Adding the month helps, such as `scripts-auto-2027-02` and `scripts-review-2027-02`.
-2. Create both policies, even if only one is changing. Use the commands in section 9 of the *Azure Deployment Guide* with the new names and settings.
+2. Open **Policies** and create both, even if only one is changing (*Administrator Guide*, guide 3). For the automatic one, choose **Nobody** under **Who approves requests**.
 3. In `$W/app-command`, set `--policies scripts-auto-2027-02,scripts-review-2027-02`. If it has `--pipelines`, put the new automatic policy's ID in `pipelines.json` too.
 4. Run it with `source "$W/app-command"`. Then replace any API tokens (*Administrator Guide*, section 12), because the old ones stop working.
 5. Delete `session.txt` and `session.json`, then store the private folder again.
@@ -266,12 +266,12 @@ Requests that were already waiting keep the rule they started with.
    ```
 
 5. Choose new policy names and put them in `--policies` in `$W/app-command`. Run it.
-6. As a key custodian, register the new key and ask for a certificate request (*Azure Deployment Guide*, section 9). Use the same name in the subject, so App Control rules that go by name keep working.
+6. As a key custodian, open **Keys**, add the new key with its ID, and create a certificate request (*Administrator Guide*, guide 4). Use the same name as last time, so App Control rules that go by name keep working.
 7. Send the request to your certificate authority. When the certificate comes back, have the Windows team add it to *Trusted Publishers* **before** you go on. **Leave the old one there**, because files signed with it still need it.
 
    ![Where the certificates go in Group Policy. You should see both, the old one and the new one](../proof/group-policy/gp-trusted-publishers.png)
 
-8. Load the certificate and activate the key. Then, as an administrator, create the two new policies on the new key. If pipelines use Brigalow, put the new automatic policy's ID in `pipelines.json` and run `$W/app-command` again, and replace any API tokens.
+8. On the key's page, import the certificate, check its dates and activate the key. Then, as an administrator, open **Policies** and create the two new policies with the new key. If pipelines use Brigalow, put the new automatic policy's ID in `pipelines.json` and run `$W/app-command` again, and replace any API tokens.
 9. Upload a harmless script and check that it's signed with the new certificate. Tell people that signing is back.
 
 **Afterwards**
@@ -320,11 +320,9 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
 
    We rehearsed this on Azure on 23 December 2026. The site couldn't sign from that moment and showed as unavailable, and the vault refused everything within a minute. Your SIEM still has the audit log.
 
-2. **To keep the site running, disable the key in Brigalow instead.** Do this if you trust the server and the problem is a person or a file. Sign in to a working session as a key custodian (*Azure Deployment Guide*, section 12), then:
+2. **To keep the site running, disable the key in Brigalow instead.** Do this if you trust the server and the problem is a person or a file. Sign in as a key custodian, open **Keys**, choose the key, then choose **Disable key** and confirm.
 
-   ```bash
-   api "$B/v1/orgs/$ORG/keys/$KEY/disable" --data '{}'
-   ```
+   ![Brigalow asks before it disables a key](images/key-disable.png)
 
    Nothing more can be signed with it, and nobody can download files it signed. **This can't be undone.** If you've just joined the custodians group, run `az logout` and `az login` first, or Azure may not notice for 90 minutes.
 

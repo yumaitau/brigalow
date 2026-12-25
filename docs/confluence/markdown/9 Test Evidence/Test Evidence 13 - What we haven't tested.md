@@ -8,6 +8,7 @@
 | App Control sent out by Group Policy or Intune | Test it on a few computers in audit mode first |
 | App Control with your own rules | Ours was Microsoft’s example. A real policy needs its own design |
 | Programs and installers from other makers, on Windows | We wrote ours for the test. `osslsigncode` also checked signatures we put on the real 7-Zip ones |
-| Build systems other than GitHub Actions | With a token, the commands are the same. Test a short-lived identity with yours first |
+| Azure DevOps pipelines, except with a stand-in | Start with one harmless script |
+| gitlab.com, and build systems other than GitHub, GitLab and Azure DevOps | With a token, the commands are the same. Test a short-lived identity with yours first |
 | Browsers other than Edge | Try yours. The warnings will differ |
 | Heavy use | One person made ten uploads, and one sent a folder of ten files. Try your own busiest day |

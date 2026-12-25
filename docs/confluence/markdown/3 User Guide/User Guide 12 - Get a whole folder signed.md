@@ -20,7 +20,7 @@ Your own files are never changed.
 | Size of each file | 20 MB |
 | Files from folders being checked at once | 2, so nobody else has to wait for yours |
 
-If yours is bigger, send the folders inside it one at a time.
+If yours is bigger, send the folders inside it one at a time. Or ask your administrator to run the signing report. It finds the files that need signing and sorts them into folders of 1,000.
 
 ## 12.3 Send the folder
 

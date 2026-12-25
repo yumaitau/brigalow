@@ -60,7 +60,7 @@ Keep this list short. Most people who write scripts don’t need it.
 | One its maker has already signed | Trust that maker in your App Control policy. Signing it again would hide who made it |
 | A Windows driver | Nothing. Drivers need Microsoft’s own signature |
 | `.zip` or `.cab` | Take the programs and installers out, and upload those |
-| `.msix`, `.appx`, `.ocx`, `.msp`, and other patches or transforms | They aren’t supported yet |
+| `.msix`, `.appx`, `.msp`, and other patches or transforms | They aren’t supported yet |
 | Anything over 50 MB | A build system can send the file’s fingerprint and sign through the PKCS#11 module. **None of Brigalow’s checks see the file then.** See `docs/integrations/pkcs11.md` in the repository |
 
 ## 11.6 What it doesn’t do

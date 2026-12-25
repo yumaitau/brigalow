@@ -11,7 +11,7 @@
 | Does it work on Windows 11 and in PowerShell 7? | Yes, but PowerShell 7 needs its own setting, and 7.7.1 has a fault | Section 7 |
 | Do signed files survive being downloaded and saved? | Downloaded, yes. **Saving a signed script in some editors can break it** | Section 7 |
 | Does it run in Azure, in Australia, with the key in an HSM? | Yes | Section 9 |
-| Do the automated tests pass? | Yes, all 169 | Section 10 |
+| Do the automated tests pass? | Yes, all 240 | Section 10 |
 | Has an outside company tested its security? | **No** | Section 12 |
 
 ::: note
@@ -283,7 +283,7 @@ We then opened the `.zip` on Windows 11, with only signed scripts allowed. All f
 
 # What we tested in Azure
 
-These were done on 23 and 24 December 2026, in Azure Australia East.
+These were done from 23 to 25 December 2026, in Azure Australia East.
 
 | What we did | What happened |
 |---|---|
@@ -299,10 +299,15 @@ These were done on 23 and 24 December 2026, in Azure Australia East.
 | Let a real GitHub Actions pipeline sign in with no password, using an identity that lasts five minutes | Its script was signed. The same pipeline on another branch was refused, and so was another workflow on the same branch |
 | Checked what the audit log says about pipelines that were refused | It named both pipelines, what Brigalow didn't trust and GitHub's run numbers. An API token used after it was turned off was recorded too. All of them reached Microsoft Sentinel |
 | Had a real pipeline send five fingerprints and a script from a branch Brigalow doesn't trust | It refused all six. The audit log has one entry for them, not six |
+| Ran four pipelines on a real GitLab server, made for the test, with no password | The one on the trusted branch had its script signed in 63 seconds. Another branch, a merge request and a tag were refused |
+| Ran the signing report on a file share with 15 files, on Windows 11 | Every result was right. 20,000 files took under 4 minutes on the computer's own disk, and 10 over the network |
+| Checked signed files from the site with `brig verify`, without Windows | It accepted all 15: 12 scripts, an installer, a program and a workbook. It refused every script, program and installer once we'd changed its contents or added to its end |
+
+![Four pipelines on a real GitLab server. Two of them pass because they check that Brigalow refuses them](../proof/gitlab/pipelines.png)
 
 # What the automated tests cover
 
-All 175 passed on 25 December 2026, on GitHub, which now runs them for every change. They run against a real database, a software HSM and a test sign-in service. The list is in `docs/acceptance-tests.md` in the repository.
+All 240 passed on 25 December 2026, on GitHub, which now runs them for every change. They run against a real database, a software HSM and a test sign-in service. The list is in `docs/acceptance-tests.md` in the repository.
 
 | Area | Examples |
 |---|---|
@@ -310,6 +315,9 @@ All 175 passed on 25 December 2026, on GitHub, which now runs them for every cha
 | Deciding | Nobody approves their own file. A block can't be overridden. A rejection needs a reason |
 | Signing | Signed scripts, programs and installers pass an independent checker, `osslsigncode`. Altered ones fail |
 | Macros | Brigalow works out the same hash as Microsoft's own tool for four files made in Office 2024 |
+| Keys and policies | Only a custodian can change a key. Only an administrator can create a policy. A form with a mistake saves nothing |
+| Checking signatures | `brig verify` refuses a file with code added after its signature, or hidden beside it |
+| Build pipelines | Another project, branch, merge request or organisation is refused, for GitHub, GitLab and Azure DevOps |
 | Folders | Each file has its own decision. A file being reviewed can't be swapped. A folder that stopped part way never looks finished |
 | Separation | One organisation can't see or change another's records |
 | Deleting old files | Nothing goes before its period ends, and the website's own login can't change a file or erase one early |
@@ -334,6 +342,8 @@ All 175 passed on 25 December 2026, on GitHub, which now runs them for every cha
 | A refused pipeline that sent only a fingerprint could add up to 600 entries a minute | It now has the same limits as the others: once an hour for each reason, and 50 an hour in all |
 | **A risky script could be signed without a reviewer.** Our check listed dangerous methods, so it missed others, and it could mistake a real Windows command for a function in the script | Fixed on 25 December 2026. Only commands, methods and changes known to be harmless pass now. 242 short scripts test it in every build. On the live site, two harmless copies of the tricks went to a reviewer. We rechecked the 27 scripts it had signed by itself. One would now need a reviewer, and it was our own test. On Windows 11 we confirmed that PowerShell runs its own command even when a script defines one with the same name |
 | **Some hidden or harmful content wasn't blocked, or wasn't compared with threat lists.** Hundreds of small findings could turn "Blocked" into "Needs review", and some hidden PowerShell commands and disguised addresses were missed. Macros and programs always went to a person | Fixed on 25 December 2026, with a test for each. Two reviewers checked the changes first and found ten mistakes in them, which we also fixed |
+| An installer signed on the first day couldn't be downloaded later, because we'd changed what its signature covers | Only that one test file was affected. Upload it again. Tests now fail if what gets signed ever changes, for any kind of file |
+| The signing report lost a share's name, and followed links inside a share in PowerShell 7 | We found both by using a real share. Both are fixed, and tested on Windows with every change |
 | Our first version of folders could make a half-sent folder look finished, and could lose a "Signed" result when someone sent the folder again | Two reviewers found these before release. Both are fixed, with tests |
 | Three steps in our Windows guides were wrong or incomplete. PowerShell 7's policy script fails in Windows PowerShell, Edge's setting has to be on one line, and `NotTrusted` wasn't explained | We fixed them, and added pictures of each setting |
 
@@ -351,7 +361,8 @@ While updating these documents, we also found that a file waiting more than 30 m
 | App Control sent out by Group Policy or Intune | Test it on a few computers in audit mode first |
 | App Control with your own rules | Ours was Microsoft's example. A real policy needs its own design |
 | Programs and installers from other makers, on Windows | We wrote ours for the test. `osslsigncode` also checked signatures we put on the real 7-Zip ones |
-| Build systems other than GitHub Actions | With a token, the commands are the same. Test a short-lived identity with yours first |
+| Azure DevOps pipelines, except with a stand-in | Start with one harmless script |
+| gitlab.com, and build systems other than GitHub, GitLab and Azure DevOps | With a token, the commands are the same. Test a short-lived identity with yours first |
 | Browsers other than Edge | Try yours. The warnings will differ |
 | Heavy use | One person made ten uploads, and one sent a folder of ten files. Try your own busiest day |
 
@@ -370,5 +381,7 @@ Everything here is in the repository, in `docs/proof`. Each folder has a `README
 | `app-control` | How we built the App Control policy |
 | `azure-australia-east` | Signed files you can check on your own computer |
 | `azure-artifact-signing` | The same, signed by Microsoft's service |
-| `pipeline` | Real build pipelines, with and without a password, and the signed copies they downloaded |
+| `signing-report` | The report on a file share, with pictures |
+| `gitlab` | The same on a real GitLab server, with no password |
+| `pipeline` | Real GitHub pipelines, with and without a password, and the signed copies they downloaded |
 | `operations` | The audit log, Sentinel, backups, passwords and email |

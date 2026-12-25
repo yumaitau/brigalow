@@ -1,0 +1,70 @@
+# Find out what's signed before you turn anything on
+
+Once Windows only runs signed scripts, the unsigned ones stop. `Get-SigningReport.ps1` tells you which ones those are first. It goes through a folder or a file share and lists every script and Office file with macros that it finds, and whether each one is signed.
+
+**It only reads.** It never runs, changes, moves or uploads a file. If you ask, it also puts copies of the unsigned ones in new folders, ready to send to Brigalow.
+
+![The report running on a file share](../proof/signing-report/report-console.png)
+
+## Run it
+
+1. Use a Windows computer that already trusts your signing certificate. The report shows what *that computer* trusts.
+2. Copy [`Get-SigningReport.ps1`](../../scripts/windows/Get-SigningReport.ps1) to it. If the computer only runs signed scripts, get it signed in Brigalow first. A reviewer has to approve it, because it saves files.
+3. Sign in as someone who can read every folder you want to check. It lists the ones it can't open.
+4. Open Windows PowerShell or PowerShell 7 in the folder you copied it to, then:
+
+   ```powershell
+   .\Get-SigningReport.ps1 -Path \\files\scripts
+   ```
+
+   You can give several folders, with commas between them.
+
+5. Open the report it names at the end. It's a spreadsheet (CSV), so Excel can sort and filter it.
+
+On our test computer, it checked about 90 files a second on its own disk, and 30 a second over the network. **For a big share, run it on the file server itself.**
+
+## Read the report
+
+| Result | What it means | What to do |
+| --- | --- | --- |
+| **Not signed** | It has no signature | Send it to Brigalow, or delete it if nobody uses it |
+| **Changed after signing** | Someone edited it, or an editor changed its line endings | **Find out who changed it and why** before you sign it again |
+| **Signed, but not trusted here** | This computer doesn't trust whoever signed it | If you trust them, add their certificate. If not, find out where it came from |
+| **Has an older macro signature** | Office accepts it, but someone could change the macros without breaking it | Send it to Brigalow for the newest kind |
+| **Has the newest macro signature** | It has the kind of signature ASD recommends | Open it in Office to see who signed it. This report can't tell |
+| **Signed** | Windows says the signature is good, and trusts who made it | Nothing |
+| **No macros** | An Office file that could hold macros, but doesn't | Save it as an ordinary file, such as `.xlsx` |
+| **Can't be signed** | A kind that can run things but can't have a signature Windows checks, such as `.bat` | Rewrite it in PowerShell. App Control can stop the rest |
+| **Couldn't be read** | You don't have permission, or it has a password | Ask its owner. **Don't assume it's fine** |
+| **Not followed** | A link to another folder | Add the folder it points to, if you want it checked |
+
+![The report, sorted into columns](../proof/signing-report/report-grid.png)
+
+Add `-Programs` to check `.exe`, `.dll`, `.ocx` and `.msi` files too. There are usually a lot more of them.
+
+## Send the unsigned files to Brigalow
+
+```powershell
+.\Get-SigningReport.ps1 -Path \\files\scripts -BatchFolder D:\ToSign
+```
+
+This also copies every unsigned script and Office file, and every one with an older macro signature, into `D:\ToSign`. It makes a folder for each 1,000 files, which is the most Brigalow takes at once. Inside, they keep the folders they came from.
+
+![A batch, with the same folders as the share](../proof/signing-report/report-batch.png)
+
+1. **Look through the copies first.** Delete what nobody uses, and take out any passwords.
+2. In Brigalow, open **Scripts**, then **Folders**, and send one batch.
+3. When it's done, download the signed copies. They come back in the same folders, so you can copy them over the originals.
+4. Send the next batch. Tell your reviewers first, because each risky file needs its own decision.
+5. Run the report again. What's left is what still needs work.
+6. Delete `D:\ToSign`.
+
+Files that changed after they were signed aren't copied, because someone should look at them first. Nor are programs, because each needs a note about where it came from.
+
+## What it can't tell you
+
+- **Whether a macro signature is good.** It can see which kind a file has. Only Office can check it.
+- **Whether a script is safe.** A signed one only shows who signed it.
+- **What's on people's own computers.** Run it there too, or use App Control's audit mode, which records what would have been stopped.
+
+We test it on Windows with every change, in Windows PowerShell 5.1 and PowerShell 7. [What we tested](../proof/signing-report/README.md) has the details.

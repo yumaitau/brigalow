@@ -7,7 +7,7 @@ Your computers can be set to run only what your organisation has signed. Brigalo
 You can get these signed here too, if your organisation has turned them on:
 
 - **Macros** in Word, Excel and PowerPoint files. See guides 7 and 8.
-- **Programs and installers,** which end in `.exe`, `.dll` or `.msi`. See guides 9 and 10.
+- **Programs and installers,** which end in `.exe`, `.dll`, `.ocx` or `.msi`. See guides 9 and 10.
 
 A signature shows two things: your organisation accepted this file, and nobody has changed it since. On an Office file, it covers only the macros and forms. It isn't a promise that the file can do no harm.
 
@@ -114,6 +114,103 @@ Anyone with the **Submitter** role.
 If a file isn't accepted, the page says which one and what to fix. The others carry on.
 
 ![One script is being checked, and two files weren't accepted. This site takes only scripts](images/scripts-errors.png)
+
+## With GitLab and no token
+
+Your administrator has to tell Brigalow which project and branch to trust. Put this in `.gitlab-ci.yml`. The runner needs `curl` and `jq`:
+
+```yaml
+sign:
+  stage: build
+  timeout: 15 minutes
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_REF_PROTECTED == "true"
+  id_tokens:
+    BRIGALOW_TOKEN:
+      aud: brigalow:$BRIGALOW_ORG
+  variables:
+    BRIGALOW_SERVER: https://brigalow.example
+    BRIGALOW_ORG: <organisation ID>
+    BRIGALOW_PROJECT: <project ID>
+    FILE: Get-Report.ps1
+  script:
+    - |
+      ask() {
+        printf 'header = "Authorization: Bearer %s"\n' "$BRIGALOW_TOKEN" |
+          curl --config - --fail-with-body --silent --show-error "$@"
+      }
+      SCRIPTS="$BRIGALOW_SERVER/v1/orgs/$BRIGALOW_ORG/scripts"
+      ask --data-binary @"$FILE" -o upload.json \
+        "$BRIGALOW_SERVER/v1/orgs/$BRIGALOW_ORG/projects/$BRIGALOW_PROJECT/scripts?name=$FILE" \
+        || { cat upload.json; exit 1; }
+      jq -r '.warnings[] | "Warning: \(.message)"' upload.json
+      ID=$(jq -er .id upload.json)
+
+      for try in $(seq 40); do
+        STATUS=$(ask "$SCRIPTS/$ID" | jq -er .status)
+        echo "$FILE: $STATUS"
+        case $STATUS in scanning|signing|gating) sleep 15 ;; *) break ;; esac
+      done
+      [ "$STATUS" = signed ] || {
+        echo "Not signed yet. See $BRIGALOW_SERVER/orgs/$BRIGALOW_ORG/scripts/$ID"; exit 1; }
+
+      mkdir -p signed
+      ask -o "signed/$FILE" "$SCRIPTS/$ID/signed"
+  artifacts:
+    paths: [signed/]
+```
+
+- **Keep `timeout` at an hour or less.** GitLab's identity lasts as long as the job is allowed to run, and Brigalow refuses one that lasts more than an hour.
+- **It only works on the branch your administrator chose.** Merge requests and other branches are refused.
+
+![The job in GitLab](../proof/gitlab/job.png)
+
+## With Azure DevOps and no token
+
+**We haven't tried this with a real Azure DevOps organisation yet,** so start with one harmless script. Your administrator has to tell Brigalow which pipeline and branch to trust. Put this in `azure-pipelines.yml`. The agent needs `bash`, `curl` and `jq`:
+
+```yaml
+trigger: [main]
+pool: <your pool>
+variables:
+  B: https://brigalow.example
+  ORG: <organisation ID>
+  PROJECT: <project ID>
+  FILE: Get-Report.ps1
+steps:
+  - bash: |
+      set -euo pipefail
+      # A new identity for each request, because each lasts a few minutes
+      identity() {
+        curl --fail --silent --show-error --request POST --data "" \
+          -H "Authorization: Bearer $SYSTEM_ACCESSTOKEN" -H "Content-Type: application/json" \
+          "$SYSTEM_OIDCREQUESTURI?api-version=7.1" | jq -er .oidcToken
+      }
+      ask() { curl --fail-with-body --silent --show-error -H "Authorization: Bearer $(identity)" "$@"; }
+
+      ask --data-binary @"$FILE" -o upload.json \
+        "$B/v1/orgs/$ORG/projects/$PROJECT/scripts?name=$FILE" || { cat upload.json; exit 1; }
+      jq -r '.warnings[] | "##vso[task.logissue type=warning]\(.message)"' upload.json
+      ID=$(jq -er .id upload.json)
+
+      for try in $(seq 40); do
+        STATUS=$(ask "$B/v1/orgs/$ORG/scripts/$ID" | jq -er .status)
+        echo "$FILE: $STATUS"
+        case $STATUS in scanning|signing|gating) sleep 15 ;; *) break ;; esac
+      done
+      [ "$STATUS" = signed ] || {
+        echo "Not signed yet. See $B/orgs/$ORG/scripts/$ID"; exit 1; }
+
+      mkdir -p signed
+      ask -o "signed/$FILE" "$B/v1/orgs/$ORG/scripts/$ID/signed"
+    displayName: Sign
+    env:
+      SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+  - publish: signed
+    artifact: signed
+```
+
+You don't need a service connection. If Azure DevOps answers 401 to its own request, `SYSTEM_ACCESSTOKEN` is missing from the step's `env`.
 
 ## Wait for the result
 
@@ -638,7 +735,7 @@ These don't change the result, but some are worth a question.
 
 ## Who this is for
 
-Anyone with the **Submitter** role who has a program (`.exe`), a library (`.dll`) or an installer (`.msi`).
+Anyone with the **Submitter** role who has a program (`.exe`), a library (`.dll` or `.ocx`) or an installer (`.msi`).
 
 Your organisation has to turn this on first. If the **Scripts** page doesn't mention programs, ask your administrator.
 
@@ -684,7 +781,7 @@ One upload can have 20 files or 100 MB. If your file is bigger than 50 MB, ask y
 | Say where this came from | Fill in **Where did it come from?** and upload it again |
 | Someone has already signed this file | The page names them. Ask your IT team to trust that publisher |
 | Brigalow can't sign a `.zip` file | Take out the programs and installers inside it, and upload those. It's the same for `.7z`, `.cab` and `.iso` |
-| Brigalow can't sign `.msix` files yet | Ask the maker for an `.exe` or `.msi`. It's the same for `.appx`, `.msp` and `.ocx` |
+| Brigalow can't sign `.msix` files yet | Ask the maker for an `.exe` or `.msi`. It's the same for `.appx` and `.msp` |
 | Windows drivers need Microsoft's own signature | Ask the maker for a driver that Microsoft has signed |
 | This is a patch or a transform, not a complete installer | Upload the complete installer |
 | This file isn't the type its name says | Rename it to match what it is, or build it again |
@@ -835,7 +932,7 @@ Ask your administrator for:
 - your organisation's ID and your project's ID
 - a way for the pipeline to sign in: a **short-lived identity** or an **API token**
 
-A short-lived identity is better, because there's no password to keep. We've tested it with GitHub Actions, and there's a whole pipeline to copy below. A token works with any build system. Keep it in your build system's secret store, because it works like a password. It lasts up to 30 days.
+A short-lived identity is better, because there's no password to keep. We've tested it with GitHub Actions and GitLab, and there are whole pipelines to copy below. A token works with any build system. Keep it in your build system's secret store, because it works like a password. It lasts up to 30 days.
 
 The commands use these names:
 
@@ -1007,7 +1104,7 @@ Your own files are never changed.
 | Size of each file | 20 MB |
 | Files from folders being checked at once | 2, so nobody else has to wait for yours |
 
-If yours is bigger, send the folders inside it one at a time.
+If yours is bigger, send the folders inside it one at a time. Or ask your administrator to run the signing report. It finds the files that need signing and sorts them into folders of 1,000.
 
 ## Send the folder
 
@@ -1104,7 +1201,7 @@ Not a script, program or installer. A second signature would hide who approved t
 Yes, if your organisation has turned that on. Guide 7 shows how.
 
 **Can I get programs and installers signed?**
-Yes, if your organisation has turned that on. Brigalow takes `.exe`, `.dll` and `.msi` files. Guide 9 shows how.
+Yes, if your organisation has turned that on. Brigalow takes `.exe`, `.dll`, `.ocx` and `.msi` files. Guide 9 shows how.
 
 **Does signed mean safe?**
 No. It means your organisation accepted this exact file, and nobody has changed it since. The checks and reviewers can still miss something.

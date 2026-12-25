@@ -104,34 +104,66 @@ A policy is a rule for one kind of signing: which key to use, who may ask, who h
 | **Automatic** | Scripts that pass every check | None |
 | **Review** | Scripts the checks send to a person, and every Office file, program and installer that isn't blocked | One or more approvers |
 
-## What you can set
+![The Policies page](images/policies.png)
 
-| Setting | Choices | Our advice |
-|---|---|---|
-| `approvers` | `role:approver` for anyone with the Approver role. Or named people, by their permanent ID, who also need the Approver role | `role:approver`, so you manage reviewers on the **Users** page |
-| `required` | How many must approve, up to 32 | 1 to start. Use 2 if what you sign reaches important systems. The same number applies to scripts, Office files and programs |
-| `ttl_seconds` | How long a request stays open, up to 7 days | 7 days (`604800`) |
-| `timestamp` | `disabled`, `optional` or `required` | `required`, once you've set up a timestamp service |
+## Create a policy
 
-One rejection always stops a request, whatever `required` says.
+1. Open **Policies** and go to **Create a policy**.
+2. Give it a name. Adding the month helps, such as `scripts-review-2027-02`.
+3. Choose the key. A key made for uploaded files gives you a policy for uploaded files.
+4. Choose the rest, using the table below.
+5. Check everything, because you can't change it later. Then choose **Create policy**.
+6. For uploaded files, ask whoever runs the server to switch to the new policy. SOP 7 in the *Standard Operating Procedures* has the steps. Nothing changes until they do.
+
+| Setting | Our advice |
+|---|---|
+| **Timestamp** | Required, once you've set up a timestamp service. Without one, signatures stop working when the certificate ends |
+| **Who approves requests** | Anyone with the Approver role, so you manage reviewers on the **Users** page. If you name people instead, they need the Approver role too |
+| **How many must approve** | 1 to start. Use 2 if what you sign reaches important systems. The same number applies to scripts, Office files and programs |
+| **Hours they have to decide** | 168, which is a week and the longest allowed |
+| **Only these pipelines** | Leave it empty for uploaded files. Section 12 covers pipelines |
+
+One rejection always stops a request, however many people must approve.
 
 ## Policies can't be edited
 
-This is deliberate. Each signature records the policy that allowed it, so changing a policy would change history. To change a rule, create a new policy with a new name, then tell Brigalow to use it. SOP 7 in the *Standard Operating Procedures* has the steps.
+This is deliberate. Each signature records the policy that allowed it, so changing a policy would change history. To change a rule, create a new policy with a new name and switch to it.
 
 # Signing keys and certificates
 
 ![The life of a signing key](diagrams/key-life.png)
 
-| Stage | What it means | Who moves it on |
-|---|---|---|
-| **Generated** | The key exists in the HSM and is registered. It can't sign yet | Key custodian |
-| **Certificate issued** | Your authority's certificate has been loaded and matches the key | Key custodian |
-| **Active** | It can sign | Key custodian |
-| **Disabled** | It can never sign again, and people can't download files it signed | Key custodian |
-| **Retired** | Closed. Kept so old records still make sense | Key custodian |
+Only a key custodian can move a key from one stage to the next:
 
-There's no page for keys. Custodians use the API, with the commands in the *Azure Deployment Guide* and the procedures.
+| Stage | What it means |
+|---|---|
+| **Not active yet** | The key exists in the HSM, and Brigalow knows about it. It can't sign yet |
+| **Ready to activate** | Your authority's certificate has been loaded and matches the key |
+| **Active** | It can sign |
+| **Disabled** | It can never sign again, and people can't download files it signed |
+| **Retired** | Closed. Kept so old records still make sense |
+
+![The Keys page. One certificate ends soon, and another renews itself](images/keys.png)
+
+Administrators and auditors can open **Keys** too, but can't change anything there. From 30 days before a certificate ends, a number appears next to **Keys** in the menu.
+
+## Add a key
+
+You need the Key custodian role.
+
+1. On Azure, make the key first and add it to the server's settings (*Azure Deployment Guide*, section 9). With your own HSM, Brigalow makes the key for you.
+2. Open **Keys** and go to **Add a key**. Choose the project. On Azure, enter the key's ID from the settings. Otherwise, choose what the key is for and leave the algorithm on RSA-3072.
+3. Choose **Add key**. The key's own page opens.
+
+4. Enter the name for the certificate, such as `CN=Example Code Signing, O=Example`, and choose **Create certificate request**. Send the result to your certificate authority.
+5. When the certificate comes back, paste it into **Certificate you were sent** and choose **Import certificate**.
+6. Check who it was issued to and when it ends. **You can't change it after the next step.** Then choose **Activate key**.
+
+   ![A key that's ready to activate, with its certificate below](images/key-next.png)
+
+7. Ask an administrator to create a policy that uses the key.
+
+A key for Azure Artifact Signing has no request to send. Choose **Get the certificate from Artifact Signing** instead of steps 4 and 5.
 
 ## Renewing a certificate
 
@@ -192,7 +224,7 @@ There are two ways to get that second copy:
 | **Azure Key Vault** | The copy in Microsoft Sentinel or your other SIEM. Compare the last entry's number and `EntryHash` |
 | **Your own HSM (PKCS#11)** | A signed checkpoint, made with `brigalow-audit checkpoint` and kept somewhere else |
 
-Signed checkpoints aren't available with Azure Key Vault yet, so connect a SIEM if you deploy on Azure.
+`brigalow-audit` can also use a key in Azure Key Vault, but we've only tested that with a stand-in, and our Azure templates don't set it up. Connect a SIEM if you deploy on Azure.
 
 # Connect your SIEM
 
@@ -362,6 +394,29 @@ Getting files signed doesn't stop unsigned ones. Windows does that, once you tur
 ![Getting your certificate onto computers](diagrams/windows-setup.png)
 
 ![Turning on enforcement safely](diagrams/rollout.png)
+
+## Before you start. Find out what you have
+
+`Get-SigningReport.ps1` goes through a folder or file share and lists every script and Office file with macros, and whether each one is signed. It only reads files, and never changes or sends one. It's in the repository, in `scripts/windows`.
+
+1. Use a computer that already has your signing certificate (step 1), signed in as someone who can read every folder. The file server itself is about three times faster.
+2. In PowerShell, run it on your share. Use your own addresses:
+
+   ```powershell
+   .\Get-SigningReport.ps1 -Path \\files\scripts -BatchFolder D:\ToSign
+   ```
+
+   ![The report running on a file share](../proof/signing-report/report-console.png)
+
+3. Open the report in Excel. It says what's wrong with each file and what to do.
+
+   ![The report, sorted into columns](../proof/signing-report/report-grid.png)
+
+4. Look at **Changed after signing** first. Someone edited those files after they were approved.
+5. Send the copies in `D:\ToSign` to Brigalow, one batch at a time. Each batch has up to 1,000 files, in the folders they came from. The *User Guide*, guide 12, shows how to send a folder.
+6. Copy the signed files over the originals, then run the report again.
+
+Leave out `-BatchFolder` if you only want the report. Add `-Programs` to check programs and installers too. `docs/guides/signing-report.md` in the repository explains every result.
 
 ## Step 1. Send out the certificates
 
@@ -684,7 +739,7 @@ Keep this list short. Most people who write scripts don't need it.
 | One its maker has already signed | Trust that maker in your App Control policy. Signing it again would hide who made it |
 | A Windows driver | Nothing. Drivers need Microsoft's own signature |
 | `.zip` or `.cab` | Take the programs and installers out, and upload those |
-| `.msix`, `.appx`, `.ocx`, `.msp`, and other patches or transforms | They aren't supported yet |
+| `.msix`, `.appx`, `.msp`, and other patches or transforms | They aren't supported yet |
 | Anything over 50 MB | A build system can send the file's fingerprint and sign through the PKCS#11 module. **None of Brigalow's checks see the file then.** See `docs/integrations/pkcs11.md` in the repository |
 
 ## What it doesn't do
@@ -703,8 +758,8 @@ There are two ways for a pipeline to sign in:
 |---|---|---|
 | What it is | Proof from the build system of which pipeline is running | A password for the pipeline |
 | Where it's kept | Nowhere. The pipeline asks for a new one each time | In the build system's secret store |
-| How long it lasts | About five minutes on GitHub | Up to 30 days |
-| Tested with | GitHub Actions | Any build system that can use `curl` |
+| How long it lasts | Minutes. On GitLab, as long as the job may run | Up to 30 days |
+| Tested with | GitHub Actions and GitLab 19.7. Azure DevOps with a stand-in only | Any build system that can use `curl` |
 
 **Use a short-lived identity if you can.** There's nothing to steal, renew or forget about.
 
@@ -759,6 +814,82 @@ The *User Guide* has the pipeline itself. In Brigalow, its files show as uploade
 
 **If you change your signing policies, change `policy` in this file too.** Otherwise, everything the pipeline sends is rejected.
 
+## Trust a GitLab pipeline
+
+Follow the steps for GitHub, with this block in `pipelines.json` instead. If you use both, put both in the list. It works with your own GitLab server or gitlab.com, as long as Brigalow can reach it.
+
+```json
+{
+  "name": "gitlab",
+  "issuer": "https://gitlab.example.gov.au",
+  "jwks_url": "https://gitlab.example.gov.au/oauth/discovery/keys",
+  "policy": "<automatic policy ID>",
+  "trust": [
+    {
+      "project_path": "platform/scripts",
+      "project_id": "42",
+      "ref": "main",
+      "ref_type": "branch",
+      "ref_protected": "true",
+      "pipeline_source": "push"
+    }
+  ]
+}
+```
+
+All six lines under `trust` are needed, and each has to match exactly. Every one closes a gap:
+
+- **`project_id`** stops someone else using the name if the project is ever deleted. It's on the project's page, under the three dots.
+- **`ref_type`** tells a branch from a tag with the same name.
+- **`ref_protected`** stops people who can push, but can't change protected branches.
+- **`pipeline_source`** keeps out merge requests, which anyone who can open one could use.
+
+In GitLab, protect the branch under **Settings**, **Repository**. We tested this with a real GitLab server:
+
+![A push to the trusted branch was signed. A push to another branch, a merge request and a tag were refused](../proof/gitlab/pipelines.png)
+
+## Trust an Azure DevOps pipeline
+
+::: warning
+**We haven't tried this with a real Azure DevOps organisation**, only with a stand-in that sends the same thing. Try it with one harmless script first. It's for Azure DevOps Services, not Azure DevOps Server.
+:::
+
+Follow the steps for GitHub, with this block instead:
+
+```json
+{
+  "name": "azure-devops",
+  "issuer": "https://vstoken.dev.azure.com/<organisation ID>",
+  "jwks_url": "https://vstoken.dev.azure.com/.well-known/jwks",
+  "policy": "<automatic policy ID>",
+  "trust": [
+    {
+      "org_id": "<organisation ID>",
+      "prj_id": "<project ID>",
+      "def_id": "12",
+      "rpo_id": "<repository ID>",
+      "rpo_ref": "refs/heads/main"
+    }
+  ]
+}
+```
+
+| What | Where to find it |
+| --- | --- |
+| `org_id` | Open `https://dev.azure.com/<organisation>/_apis/connectionData` in a browser, signed in. It's `instanceId` |
+| `prj_id` | The same, with `/_apis/projects/<project>`. It's `id` |
+| `def_id` | The number after `definitionId=` in the pipeline's address |
+| `rpo_id` | `/<project>/_apis/git/repositories/<repository>`. It's `id`. If the code is on GitHub, it's `owner/name` instead |
+| `rpo_ref` | The branch, starting with `refs/heads/` |
+
+All five lines under `trust` are needed. Brigalow won't start with fewer.
+
+**Azure DevOps has a weakness the others don't.** It gives every identity the same audience, whoever it's for. So any service or build step that's given this pipeline's identity could use it to send files to Brigalow as this pipeline, until it expires a few minutes later. It could never approve anything. To limit that:
+
+- Never send the pipeline's identity to a service you don't trust.
+- Limit who can edit the pipeline and push to its branch. The identity doesn't say which YAML file ran.
+- Use each pipeline with one Brigalow organisation only.
+
 ## Stop trusting a pipeline
 
 Take its block out of `pipelines.json` and run `$W/app-command`. It can't sign in once the new version of the site has started, which takes a minute or two. The **Users** page doesn't list these pipelines.
@@ -778,7 +909,7 @@ Open **Audit log** and choose **Sign-ins and access**. Each entry says which pip
 | Its API token has been turned off | Find out who's still using it. **If you turned it off because it was stolen, tell your security team** |
 | Whoever made its API token is blocked | Create a new one from your own account |
 
-For a GitHub pipeline, the entry also has the run number, so you can find it on GitHub.
+The entry also has the run number, so you can find it in the build system.
 
 **Some refusals aren't recorded.** Nobody can clear the audit log, and anyone on GitHub can get a real identity, so Brigalow limits them. It records the same pipeline and reason once an hour. After 50 in an hour, one entry says there were more. Made-up tokens are refused without an entry, because they could be from anyone.
 

@@ -544,7 +544,7 @@ def rollout():
 
 def key_life():
     d = Diagram("key-life", "The life of a signing key", 760, 214)
-    items = (("Generated", "Made in the HSM. Can't sign yet", "plain"), ("Certificate issued", "Your authority signs the request", "plain"), ("Active", "Can sign", "good"), ("Disabled", "Stops at once. Can't be turned back on", "bad"), ("Retired", "Closed, for your records", "soft"))
+    items = (("Not active yet", "Made in the HSM. Can't sign yet", "plain"), ("Ready to activate", "Your authority has issued a certificate", "plain"), ("Active", "Can sign", "good"), ("Disabled", "Stops at once. Can't be turned back on", "bad"), ("Retired", "Closed, for your records", "soft"))
     for i, (head, body, style) in enumerate(items):
         d.box(f"s{i}", 8 + i * 152, 60, 134, 82, head, body, style)
         if i:

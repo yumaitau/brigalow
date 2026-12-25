@@ -51,4 +51,4 @@ There are two ways to get that second copy:
 | **Azure Key Vault** | The copy in Microsoft Sentinel or your other SIEM. Compare the last entry’s number and `EntryHash` |
 | **Your own HSM (PKCS#11)** | A signed checkpoint, made with `brigalow-audit checkpoint` and kept somewhere else |
 
-Signed checkpoints aren’t available with Azure Key Vault yet, so connect a SIEM if you deploy on Azure.
+`brigalow-audit` can also use a key in Azure Key Vault, but we’ve only tested that with a stand-in, and our Azure templates don’t set it up. Connect a SIEM if you deploy on Azure.

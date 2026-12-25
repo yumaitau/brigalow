@@ -7,7 +7,7 @@ Your computers can be set to run only what your organisation has signed. Brigalo
 You can get these signed here too, if your organisation has turned them on:
 
 - **Macros** in Word, Excel and PowerPoint files. See guides 7 and 8.
-- **Programs and installers,** which end in `.exe`, `.dll` or `.msi`. See guides 9 and 10.
+- **Programs and installers,** which end in `.exe`, `.dll`, `.ocx` or `.msi`. See guides 9 and 10.
 
 A signature shows two things: your organisation accepted this file, and nobody has changed it since. On an Office file, it covers only the macros and forms. It isn’t a promise that the file can do no harm.
 

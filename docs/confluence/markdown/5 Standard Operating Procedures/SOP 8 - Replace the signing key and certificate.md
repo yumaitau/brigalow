@@ -41,7 +41,7 @@
 
 5.  Choose new policy names and put them in `--policies` in `$W/app-command`. Run it.
 
-6.  As a key custodian, register the new key and ask for a certificate request (*Azure Deployment Guide*, section 9). Use the same name in the subject, so App Control rules that go by name keep working.
+6.  As a key custodian, open **Keys**, add the new key with its ID, and create a certificate request (*Administrator Guide*, guide 4). Use the same name as last time, so App Control rules that go by name keep working.
 
 7.  Send the request to your certificate authority. When the certificate comes back, have the Windows team add it to *Trusted Publishers* **before** you go on. **Leave the old one there**, because files signed with it still need it.
 
@@ -49,7 +49,7 @@
 
     *Figure 1. Where the certificates go in Group Policy. You should see both, the old one and the new one*
 
-8.  Load the certificate and activate the key. Then, as an administrator, create the two new policies on the new key. If pipelines use Brigalow, put the new automatic policy’s ID in `pipelines.json` and run `$W/app-command` again, and replace any API tokens.
+8.  On the key’s page, import the certificate, check its dates and activate the key. Then, as an administrator, open **Policies** and create the two new policies with the new key. If pipelines use Brigalow, put the new automatic policy’s ID in `pipelines.json` and run `$W/app-command` again, and replace any API tokens.
 
 9.  Upload a harmless script and check that it’s signed with the new certificate. Tell people that signing is back.
 

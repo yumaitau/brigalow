@@ -8,8 +8,8 @@ There are two ways for a pipeline to sign in:
 |----|----|----|
 | What it is | Proof from the build system of which pipeline is running | A password for the pipeline |
 | Where it’s kept | Nowhere. The pipeline asks for a new one each time | In the build system’s secret store |
-| How long it lasts | About five minutes on GitHub | Up to 30 days |
-| Tested with | GitHub Actions | Any build system that can use `curl` |
+| How long it lasts | Minutes. On GitLab, as long as the job may run | Up to 30 days |
+| Tested with | GitHub Actions and GitLab 19.7. Azure DevOps with a stand-in only | Any build system that can use `curl` |
 
 **Use a short-lived identity if you can.** There’s nothing to steal, renew or forget about.
 
@@ -64,15 +64,91 @@ The *User Guide* has the pipeline itself. In Brigalow, its files show as uploade
 
 **If you change your signing policies, change `policy` in this file too.** Otherwise, everything the pipeline sends is rejected.
 
-## 12.2 Stop trusting a pipeline
+## 12.2 Trust a GitLab pipeline
+
+Follow the steps for GitHub, with this block in `pipelines.json` instead. If you use both, put both in the list. It works with your own GitLab server or gitlab.com, as long as Brigalow can reach it.
+
+``` json
+{
+  "name": "gitlab",
+  "issuer": "https://gitlab.example.gov.au",
+  "jwks_url": "https://gitlab.example.gov.au/oauth/discovery/keys",
+  "policy": "<automatic policy ID>",
+  "trust": [
+    {
+      "project_path": "platform/scripts",
+      "project_id": "42",
+      "ref": "main",
+      "ref_type": "branch",
+      "ref_protected": "true",
+      "pipeline_source": "push"
+    }
+  ]
+}
+```
+
+All six lines under `trust` are needed, and each has to match exactly. Every one closes a gap:
+
+- **`project_id`** stops someone else using the name if the project is ever deleted. It’s on the project’s page, under the three dots.
+- **`ref_type`** tells a branch from a tag with the same name.
+- **`ref_protected`** stops people who can push, but can’t change protected branches.
+- **`pipeline_source`** keeps out merge requests, which anyone who can open one could use.
+
+In GitLab, protect the branch under **Settings**, **Repository**. We tested this with a real GitLab server:
+
+![A push to the trusted branch was signed. A push to another branch, a merge request and a tag were refused](images/gitlab-pipelines.png)
+
+*Figure 1. A push to the trusted branch was signed. A push to another branch, a merge request and a tag were refused*
+
+## 12.3 Trust an Azure DevOps pipeline
+
+> **Warning:** **We haven’t tried this with a real Azure DevOps organisation**, only with a stand-in that sends the same thing. Try it with one harmless script first. It’s for Azure DevOps Services, not Azure DevOps Server.
+
+Follow the steps for GitHub, with this block instead:
+
+``` json
+{
+  "name": "azure-devops",
+  "issuer": "https://vstoken.dev.azure.com/<organisation ID>",
+  "jwks_url": "https://vstoken.dev.azure.com/.well-known/jwks",
+  "policy": "<automatic policy ID>",
+  "trust": [
+    {
+      "org_id": "<organisation ID>",
+      "prj_id": "<project ID>",
+      "def_id": "12",
+      "rpo_id": "<repository ID>",
+      "rpo_ref": "refs/heads/main"
+    }
+  ]
+}
+```
+
+| What | Where to find it |
+|----|----|
+| `org_id` | Open `https://dev.azure.com/<organisation>/_apis/connectionData` in a browser, signed in. It’s `instanceId` |
+| `prj_id` | The same, with `/_apis/projects/<project>`. It’s `id` |
+| `def_id` | The number after `definitionId=` in the pipeline’s address |
+| `rpo_id` | `/<project>/_apis/git/repositories/<repository>`. It’s `id`. If the code is on GitHub, it’s `owner/name` instead |
+| `rpo_ref` | The branch, starting with `refs/heads/` |
+
+All five lines under `trust` are needed. Brigalow won’t start with fewer.
+
+**Azure DevOps has a weakness the others don’t.** It gives every identity the same audience, whoever it’s for. So any service or build step that’s given this pipeline’s identity could use it to send files to Brigalow as this pipeline, until it expires a few minutes later. It could never approve anything. To limit that:
+
+- Never send the pipeline’s identity to a service you don’t trust.
+- Limit who can edit the pipeline and push to its branch. The identity doesn’t say which YAML file ran.
+- Use each pipeline with one Brigalow organisation only.
+
+## 12.4 Stop trusting a pipeline
 
 Take its block out of `pipelines.json` and run `$W/app-command`. It can’t sign in once the new version of the site has started, which takes a minute or two. The **Users** page doesn’t list these pipelines.
 
-## 12.3 See which pipelines were refused
+## 12.5 See which pipelines were refused
 
 ![A refused pipeline in the audit log](images/audit-refused.png)
 
-*Figure 1. A refused pipeline in the audit log*
+*Figure 2. A refused pipeline in the audit log*
 
 Open **Audit log** and choose **Sign-ins and access**. Each entry says which pipeline it was, or which API token, and why:
 
@@ -85,11 +161,11 @@ Open **Audit log** and choose **Sign-ins and access**. Each entry says which pip
 | Its API token has been turned off | Find out who’s still using it. **If you turned it off because it was stolen, tell your security team** |
 | Whoever made its API token is blocked | Create a new one from your own account |
 
-For a GitHub pipeline, the entry also has the run number, so you can find it on GitHub.
+The entry also has the run number, so you can find it in the build system.
 
 **Some refusals aren’t recorded.** Nobody can clear the audit log, and anyone on GitHub can get a real identity, so Brigalow limits them. It records the same pipeline and reason once an hour. After 50 in an hour, one entry says there were more. Made-up tokens are refused without an entry, because they could be from anyone.
 
-## 12.4 Create an API token
+## 12.6 Create an API token
 
 A token can upload the same types of file as the person who made it. For a program or installer, the pipeline also has to say where it came from. The *User Guide* shows how.
 
@@ -105,7 +181,7 @@ A token can upload the same types of file as the person who made it. For a progr
 
 4.  Keep `id` somewhere. You need it to turn the token off.
 
-## 12.5 Turn a token off
+## 12.7 Turn a token off
 
 ``` bash
 api "$B/v1/orgs/$ORG/tokens/<id>" --request DELETE

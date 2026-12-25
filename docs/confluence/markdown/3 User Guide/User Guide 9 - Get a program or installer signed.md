@@ -2,7 +2,7 @@
 
 ## 9.1 Who this is for
 
-Anyone with the **Submitter** role who has a program (`.exe`), a library (`.dll`) or an installer (`.msi`).
+Anyone with the **Submitter** role who has a program (`.exe`), a library (`.dll` or `.ocx`) or an installer (`.msi`).
 
 Your organisation has to turn this on first. If the **Scripts** page doesn’t mention programs, ask your administrator.
 
@@ -56,7 +56,7 @@ One upload can have 20 files or 100 MB. If your file is bigger than 50 MB, ask y
 | Say where this came from | Fill in **Where did it come from?** and upload it again |
 | Someone has already signed this file | The page names them. Ask your IT team to trust that publisher |
 | Brigalow can’t sign a `.zip` file | Take out the programs and installers inside it, and upload those. It’s the same for `.7z`, `.cab` and `.iso` |
-| Brigalow can’t sign `.msix` files yet | Ask the maker for an `.exe` or `.msi`. It’s the same for `.appx`, `.msp` and `.ocx` |
+| Brigalow can’t sign `.msix` files yet | Ask the maker for an `.exe` or `.msi`. It’s the same for `.appx` and `.msp` |
 | Windows drivers need Microsoft’s own signature | Ask the maker for a driver that Microsoft has signed |
 | This is a patch or a transform, not a complete installer | Upload the complete installer |
 | This file isn’t the type its name says | Rename it to match what it is, or build it again |

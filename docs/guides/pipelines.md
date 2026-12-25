@@ -6,9 +6,9 @@ A pipeline can send files to Brigalow and download the signed copies. There are 
 | --- | --- | --- |
 | What it is | Proof from the build system of which pipeline is running | A password for the pipeline |
 | Where it's kept | Nowhere. The pipeline asks for a new one each time | In the build system's secret store |
-| How long it lasts | About five minutes on GitHub | Up to 30 days |
+| How long it lasts | Minutes. On GitLab, as long as the job may run | Up to 30 days |
 | Who sets it up | Whoever runs the Brigalow server | An administrator |
-| Tested with | GitHub Actions | Any build system that can use `curl` |
+| Tested with | GitHub Actions and [GitLab 19.7](../proof/gitlab/README.md). Azure DevOps with a stand-in only | Any build system that can use `curl` |
 
 **Use a short-lived identity if you can.** There's nothing to steal, renew or forget about.
 
@@ -59,7 +59,85 @@ GitHub signs identities for everyone who uses it, so Brigalow has to know exactl
 
 If you ever change your signing policies, change `policy` in this file too.
 
+## Trust a GitLab pipeline
+
+It works the same way, with your own GitLab server or gitlab.com. Brigalow has to be able to reach it, to check who signed each identity.
+
+Find your policy's ID as in step 2 above, then add this to `pipelines.json`, with your own values:
+
+```json
+{
+  "name": "gitlab",
+  "issuer": "https://gitlab.example.gov.au",
+  "jwks_url": "https://gitlab.example.gov.au/oauth/discovery/keys",
+  "policy": "<automatic policy ID>",
+  "trust": [
+    {
+      "project_path": "platform/scripts",
+      "project_id": "42",
+      "ref": "main",
+      "ref_type": "branch",
+      "ref_protected": "true",
+      "pipeline_source": "push"
+    }
+  ]
+}
+```
+
+All six lines under `trust` are needed, and each has to match exactly. Every one closes a gap:
+
+- **`project_id`** stops someone else using the name if the project is ever deleted. It's on the project's page, under the three dots.
+- **`ref_type`** tells a branch from a tag with the same name.
+- **`ref_protected`** stops people who can push, but can't change protected branches.
+- **`pipeline_source`** keeps out merge requests, which anyone who can open one could use.
+
+Then follow steps 4 and 5 above. In GitLab, branches are protected under **Settings**, **Repository**.
+
+## Trust an Azure DevOps pipeline
+
+**We haven't tried this with a real Azure DevOps organisation.** It's tested with a stand-in that sends what Azure DevOps does, from a [published example](https://github.com/gravitational/teleport/blob/master/rfd/0211-azure-devops-joining.md). Try it with one harmless script first.
+
+It's for Azure DevOps Services, not a server you run yourself. Add this to `pipelines.json`:
+
+```json
+{
+  "name": "azure-devops",
+  "issuer": "https://vstoken.dev.azure.com/<organisation ID>",
+  "jwks_url": "https://vstoken.dev.azure.com/.well-known/jwks",
+  "policy": "<automatic policy ID>",
+  "trust": [
+    {
+      "org_id": "<organisation ID>",
+      "prj_id": "<project ID>",
+      "def_id": "12",
+      "rpo_id": "<repository ID>",
+      "rpo_ref": "refs/heads/main"
+    }
+  ]
+}
+```
+
+| What | Where to find it |
+| --- | --- |
+| `org_id` | Open `https://dev.azure.com/<organisation>/_apis/connectionData` in a browser, signed in. It's `instanceId` |
+| `prj_id` | The same, with `/_apis/projects/<project>`. It's `id` |
+| `def_id` | The number after `definitionId=` in the pipeline's address |
+| `rpo_id` | `/<project>/_apis/git/repositories/<repository>`. It's `id`. If the code is on GitHub, it's `owner/name` instead |
+| `rpo_ref` | The branch, starting with `refs/heads/` |
+
+All five lines under `trust` are needed. Brigalow won't start with fewer.
+
+**Azure DevOps has a weakness the others don't.** It gives every identity the same audience, whoever it's for. So any service or build step that's given this pipeline's identity could use it to send files to Brigalow as this pipeline, until it expires a few minutes later. It could never approve anything. To limit that:
+
+- Never send the pipeline's identity to a service you don't trust.
+- Limit who can edit the pipeline and push to its branch. The identity doesn't say which YAML file ran.
+- Use each pipeline with one Brigalow organisation only.
+
+Then follow step 4 above, and add a branch policy so changes to the branch need a review.
+
 ## Set up the pipeline
+
+### On GitHub
 
 The job needs permission to ask GitHub for an identity, and a runner that can reach Brigalow:
 
@@ -110,9 +188,103 @@ jobs:
             "$B/v1/orgs/$ORG/scripts/$ID/signed" -o "signed/$FILE"
 ```
 
-If you keep Brigalow private, GitHub's own computers can't reach it. Run GitHub's runner on your own network, but never leave one connected to a public repository, because other people may be able to run their code on it.
+### On GitLab
 
-In Brigalow, the pipeline shows up as **example-org/scripts on GitHub**. The audit log also has its full identity, with the branch.
+Put this in `.gitlab-ci.yml`. The runner needs `curl` and `jq`:
+
+```yaml
+sign:
+  stage: build
+  timeout: 15 minutes
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_REF_PROTECTED == "true"
+  id_tokens:
+    BRIGALOW_TOKEN:
+      aud: brigalow:$BRIGALOW_ORG
+  variables:
+    BRIGALOW_SERVER: https://brigalow.example
+    BRIGALOW_ORG: <organisation ID>
+    BRIGALOW_PROJECT: <project ID>
+    FILE: Get-Report.ps1
+  script:
+    - |
+      ask() {
+        printf 'header = "Authorization: Bearer %s"\n' "$BRIGALOW_TOKEN" |
+          curl --config - --fail-with-body --silent --show-error "$@"
+      }
+      SCRIPTS="$BRIGALOW_SERVER/v1/orgs/$BRIGALOW_ORG/scripts"
+      ask --data-binary @"$FILE" -o upload.json \
+        "$BRIGALOW_SERVER/v1/orgs/$BRIGALOW_ORG/projects/$BRIGALOW_PROJECT/scripts?name=$FILE" \
+        || { cat upload.json; exit 1; }
+      jq -r '.warnings[] | "Warning: \(.message)"' upload.json
+      ID=$(jq -er .id upload.json)
+
+      for try in $(seq 40); do
+        STATUS=$(ask "$SCRIPTS/$ID" | jq -er .status)
+        echo "$FILE: $STATUS"
+        case $STATUS in scanning|signing|gating) sleep 15 ;; *) break ;; esac
+      done
+      [ "$STATUS" = signed ] || {
+        echo "Not signed yet. See $BRIGALOW_SERVER/orgs/$BRIGALOW_ORG/scripts/$ID"; exit 1; }
+
+      mkdir -p signed
+      ask -o "signed/$FILE" "$SCRIPTS/$ID/signed"
+  artifacts:
+    paths: [signed/]
+```
+
+**Keep `timeout` at an hour or less.** GitLab's identity lasts as long as the job is allowed to run, and Brigalow refuses one that lasts more than an hour.
+
+### On Azure DevOps
+
+Put this in `azure-pipelines.yml`. The agent needs `bash`, `curl` and `jq`. It doesn't need a service connection:
+
+```yaml
+trigger: [main]
+pool: <your pool>
+variables:
+  B: https://brigalow.example
+  ORG: <organisation ID>
+  PROJECT: <project ID>
+  FILE: Get-Report.ps1
+steps:
+  - bash: |
+      set -euo pipefail
+      # A new identity for each request, because each lasts a few minutes
+      identity() {
+        curl --fail --silent --show-error --request POST --data "" \
+          -H "Authorization: Bearer $SYSTEM_ACCESSTOKEN" -H "Content-Type: application/json" \
+          "$SYSTEM_OIDCREQUESTURI?api-version=7.1" | jq -er .oidcToken
+      }
+      ask() { curl --fail-with-body --silent --show-error -H "Authorization: Bearer $(identity)" "$@"; }
+
+      ask --data-binary @"$FILE" -o upload.json \
+        "$B/v1/orgs/$ORG/projects/$PROJECT/scripts?name=$FILE" || { cat upload.json; exit 1; }
+      jq -r '.warnings[] | "##vso[task.logissue type=warning]\(.message)"' upload.json
+      ID=$(jq -er .id upload.json)
+
+      for try in $(seq 40); do
+        STATUS=$(ask "$B/v1/orgs/$ORG/scripts/$ID" | jq -er .status)
+        echo "$FILE: $STATUS"
+        case $STATUS in scanning|signing|gating) sleep 15 ;; *) break ;; esac
+      done
+      [ "$STATUS" = signed ] || {
+        echo "Not signed yet. See $B/orgs/$ORG/scripts/$ID"; exit 1; }
+
+      mkdir -p signed
+      ask -o "signed/$FILE" "$B/v1/orgs/$ORG/scripts/$ID/signed"
+    displayName: Sign
+    env:
+      SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+  - publish: signed
+    artifact: signed
+```
+
+### For all of them
+
+If you keep Brigalow private, GitHub's own computers can't reach it. Run the runner on your own network, but never leave one connected to a public repository, because other people may be able to run their code on it.
+
+In Brigalow, the pipeline shows up as **example-org/scripts on GitHub**, **platform/scripts on GitLab**, or **Sign scripts in example/tools on Azure DevOps**. The audit log also has its full identity, with the branch.
 
 ## If it's refused
 
@@ -129,6 +301,8 @@ Open **Audit log** in Brigalow and choose **Sign-ins and access**. The entry say
 | 404 | The organisation or project ID is wrong, or another pipeline uploaded that file |
 | The file ends as **Rejected** straight away | `policy` isn't the ID of your automatic policy |
 | GitHub says `ACTIONS_ID_TOKEN_REQUEST_URL` isn't set | The job is missing `id-token: write` |
+| The audit log says the identity lasts more than an hour | On GitLab, set `timeout` on the job |
+| Azure DevOps answers 401 to its own request | `SYSTEM_ACCESSTOKEN` is missing from the step's `env` |
 
 **Not every refusal is in the audit log.** Nobody can clear the log, and anyone on GitHub can get a real identity, so Brigalow limits what it records:
 
@@ -150,4 +324,4 @@ Any build system works if it can give a job an OpenID Connect identity that:
 - is made for `brigalow:<organisation ID>` and nothing else
 - lasts an hour or less
 
-Put what identifies the pipeline under `trust`, using that system's own names for it. **Name the exact project and branch.** `deploy.py` checks GitHub's rules for you, but it can't check anyone else's. We've only tested GitHub Actions.
+Put what identifies the pipeline under `trust`, using that system's own names for it. **Name the exact project and branch.** `deploy.py` checks the rules for GitHub, GitLab and Azure DevOps. It can't check anyone else's.

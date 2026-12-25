@@ -41,13 +41,14 @@ None of this was in the original phases.
 | **Threat lists** by TAXII 2.1, and MITRE ATT&CK | AT-INTEL-01 | MITRE's server only |
 | **Office macros** | AT-MAC-01 to 04 | [Office 2024](docs/proof/office-macros/README.md), and [Excel in Microsoft 365 Apps](docs/proof/microsoft-365-apps/README.md) |
 | **Programs and installers** | AT-PRG-01 to 04 | [Windows Server 2025](docs/proof/windows-lab/README.md) and [Windows 11](docs/proof/windows-11/README.md) |
-| **Deleting old files** after a period an administrator chooses | AT-RET-01 to 03 | Not yet. It deletes nothing until someone chooses |
-| **AWS KMS asymmetric HSM backend** (`RSA_3072`, `ECC_NIST_P256`, regional & FIPS) | Unit + mock KMS tests | Live temporary AWS KMS (`ap-southeast-2`) CSR + CMS verification |
-| **Keys, certificate expiry, policies & release windows web UI** | UI + Postgres integration tests | Live AWS KMS & Azure Key Vault HSM runs |
-| **Signed CycloneDX & SPDX SBOMs in DSSE envelopes** (`brig sign --sbom`, `brig attestation verify`) | AT-ATT-02 | Local Postgres + CLI offline verification |
-| **GitLab CI OIDC workload identity** (protected refs, `ref_type`, `pipeline_source`) | AT-ID-06 | Mock GitLab OIDC + Postgres integration |
-| **Backlog folder scanner & readiness reporter** (`brig scan`: table, JSON, CSV, SARIF, HTML, safe `--submit`) | Unit + CLI integration tests | Multi-format corpus (`.ps1`, `.xlsm`/`.docm` V1/V2 vs V3, `.exe`, `.msi`) |
-| **Cloud HSM signed audit checkpoints** (Azure Key Vault HSM & AWS KMS alongside PKCS#11) | Store + CLI tests | Live temporary AWS KMS P-256 checkpoint + offline verification |
+| **Deleting old files** after a period an administrator chooses | AT-RET-01 to 03 | Switched on in Azure on 24 December 2026. No file is old enough yet |
+| **Pages for keys, certificates, policies and release windows** | AT-KEY-04 | Azure |
+| **GitLab pipelines** signing in without a password | AT-ID-06 | [A real GitLab server](docs/proof/gitlab/README.md) |
+| **Azure DevOps pipelines** signing in without a password | AT-ID-07 | A local stand-in only |
+| **Webhooks** for every step of a request, not just approvals | AT-APR-05 | A local stand-in only |
+| **`brig verify`**, which checks a signed file without Windows | AT-VER-01 | Files signed on the test site |
+| **Signing report** for a folder or file share, which sorts unsigned files into batches | A Windows test on every change | [Windows 11](docs/proof/signing-report/README.md) |
+| **Audit checkpoints** with a key in Azure Key Vault | Unit tests | Not yet |
 
 We also wrote the [PDF and Word documents](docs/documents/README.md), pages for [Confluence](docs/confluence/README.md), and notes on [ASD Essentials](docs/compliance/asd-essentials.md) and the [Essential Eight](docs/compliance/essential-eight.md).
 
@@ -70,9 +71,10 @@ First, in the [recommended order](docs/research/macrosine.md#recommended-order):
 
 Also planned, in no order:
 
-- A command-line tool for sending folders without a browser, for backlogs much bigger than 1,000 files.
-- More file types: `.msix`, `.appx`, `.cab`, `.ocx` and `.msp` ([decision 0007](docs/decisions/0007-programs.md)), and signing the files inside a package.
-- GCP Cloud KMS and other cloud HSM backends.
+- Checking more files at once, and sending batches without a browser, for backlogs much bigger than 1,000 files.
+- More file types: `.msix`, `.appx`, `.cab` and `.msp` ([decision 0007](docs/decisions/0007-programs.md)), and signing the files inside a package.
+- Keys in other clouds, such as AWS KMS. There's a first version on a branch that still needs work.
+- A signed software bill of materials for what people sign. The same goes for this.
 - Remote signing with a real CA service. It needs an outside account, and the project owner's explicit approval first.
 - More than one server at a time.
 - Builds of Brigalow that anyone can reproduce and compare.

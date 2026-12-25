@@ -35,9 +35,10 @@ SHOTS = {
     "macro-signed": ("macro-signed", 600), "macro-blocked": ("macro-blocked", 580), "user-types": ("user", 1520, 232, 1118, 1490),
     "program-upload": ("scripts-with-everything", 860), "program-review": ("installer-review", 860), "program-about": ("installer-review", 3000, 232, 560, 1108), "program-findings": ("installer-review", 3000, 232, 1436, 2652),
     "retention": ("retention-starting", 1130), "deleted": ("script-deleted", 600), "program-signed": ("installer-signed", 600), "program-blocked": ("installer-blocked", 620),
+    "policies": ("policies", 620), "policy-form": ("policies", 2420, 232, 1448, 2420), "keys": ("keys", 700), "key-next": ("key-detail", 860), "key-disable": ("key-detail?open=stop", 620),
 }
-# An email is narrower than a page.
-WIDTHS = {"message": 660}
+# An email is narrower than a page. Tables with many columns need more room.
+WIDTHS = {"message": 660, "keys": 1180, "policies": 1180}
 PAGES = pathlib.Path(sys.argv[1])
 
 
@@ -57,8 +58,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("content-type", kind)
         self.end_headers()
+        body = file.read_bytes()
+        # Opens a dialog that needs a click, such as "are you sure?".
+        if "?open=" in self.path:
+            body += f"<script>document.getElementById('{self.path.split('=')[1]}').showPopover()</script>".encode()
         # In a real email, the logo travels inside the message.
-        self.wfile.write(file.read_bytes().replace(b"cid:brigalow-logo", b"/static/mail-logo.png"))
+        self.wfile.write(body.replace(b"cid:brigalow-logo", b"/static/mail-logo.png"))
 
     def log_message(self, *_):
         pass

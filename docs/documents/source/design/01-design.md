@@ -461,10 +461,9 @@ A fingerprint can't be turned back into a file.
 | The sandbox is Linux | Windows-only commands can't be tried, so they go to a reviewer | Expect more reviews for administration scripts |
 | Files are kept until an administrator chooses a period | Uploads build up | Agree a period with your records team, then set it (SOP 21) |
 | There's no hold for a single file | Deleting old files is on or off for everything | Download what an investigation needs first |
-| Signed checkpoints need PKCS#11 | Not available with Key Vault | Connect a SIEM |
+| Signed checkpoints with a Key Vault key have only been tested with a stand-in | Our Azure templates don't set them up | Connect a SIEM |
 | Malware signatures refresh only when the image is rebuilt | They can go out of date | SOP 12 |
 | Changing the signing certificate on Azure needs a pause | Nobody can sign during it | SOP 8 |
-| No page for keys or policies | Custodians and administrators use commands | Follow the procedures |
 | Not fully tested with Word and PowerPoint in Microsoft 365 Apps, or with App Control sent by Group Policy or Intune | They may behave differently | Test with yours in a pilot |
 | Macros, programs and installers can't be run in the sandbox | A person has to decide on every one | Allow time for reviews. Choose reviewers who read VBA, and agree how they'll check where a program came from |
 | Brigalow doesn't read the files inside an installer | A reviewer can't see what they do | Get each program signed before it goes in an installer |

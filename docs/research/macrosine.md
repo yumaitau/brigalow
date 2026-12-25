@@ -14,19 +14,20 @@ Its [case study](https://docs.fujitsu/documents/apac-adauntingtaskofofficemacrom
 | --- | --- | --- |
 | PowerShell upload, scan, sandbox, sign, download | Yes | Yes |
 | Office macros (VBA) | Yes | Yes, off by default. Checked, read by a person and signed. Tested in [Office 2024](../proof/office-macros/README.md) and [Excel in Microsoft 365 Apps](../proof/microsoft-365-apps/README.md) |
-| Programs and installers (`.exe`, `.dll`, `.msi`) | Not stated. Its features page names only macros and PowerShell scripts, with "a range of scripting files" | Yes, off by default. A person approves every one. [Tested on Windows Server 2025](../proof/windows-lab/README.md) |
+| Programs and installers (`.exe`, `.dll`, `.ocx`, `.msi`) | Not stated. Its features page names only macros and PowerShell scripts, with "a range of scripting files" | Yes, off by default. A person approves every one. [Tested on Windows Server 2025](../proof/windows-lab/README.md) |
 | Sandbox | FortiSandbox or Trellix IVX, bought separately (shown in screenshots) | Built in; Linux only, so Windows-only behaviour goes to a reviewer |
 | Risk levels | Clean, Low, Medium, High | Same levels, each with a plain reason and, where there is one, a line number |
 | Risky result | An administrator can override the rating | Someone other than the author must approve. High risk can't be overridden |
+| Finding what isn't signed | Not stated | [A report](../guides/signing-report.md) on any folder or file share, tested on Windows |
 | Bulk upload | Yes, used at 900,000-file scale | [A whole folder](../decisions/0009-folders.md) of up to 1,000 files, with a report and the signed copies in one download, plus an API. Not used at a large scale yet |
-| Signing key | "Public and private digital certificate support"; HSM use not stated | HSM only in production; keys can't be exported |
+| Signing key | "Public and private digital certificate support"; HSM use not stated | HSM only in production; keys can't be exported. Pages for keys, certificates that are ending, and policies |
 | Stops the signing key being used on unscanned files | Not stated | Yes, enforced by key purpose |
 | Tamper-evident audit you can verify offline | "Detailed logging and auditing" | Yes, with search and download in the browser |
 | Why a script was rejected, by whom and when | Not stated | Yes. Reviewers must give a reason |
 | User management | "Configurable user permissions based on roles and file types" | Yes, by role and file type |
-| CI/CD signing | Not stated | Yes, with verified build identity |
+| CI/CD signing | Not stated | Yes, with no stored password, from [GitHub](../proof/pipeline/README.md) and [GitLab](../proof/gitlab/README.md). Azure DevOps too, tested with a stand-in only |
 | Splunk, Sentinel and other SIEMs | Splunk | Splunk, Microsoft Sentinel, syslog and HTTPS |
-| Service management tools | ServiceNow | Ticket number on every upload, sent with each event. No ready-made ServiceNow app |
+| Service management tools | ServiceNow | Ticket number on every upload, sent with each event. [Webhooks](../guides/webhooks.md) for each step. No ready-made ServiceNow app |
 | Dashboard, search, filters | Yes | Yes |
 | Portal branding and support details | Yes | Your logo and help desk details. Colours are fixed |
 | Public and private certificates | Yes | Yes, using a certificate you import |
@@ -47,9 +48,9 @@ Its [case study](https://docs.fujitsu/documents/apac-adauntingtaskofofficemacrom
 ## Where Macrosine is ahead
 
 1. **Experience with Office macros.** This is most of its market. Brigalow now checks and signs them without Windows, using the newest "V3" signature that ASD asks for, and [Office 2024 accepts the result](../proof/office-macros/README.md). But it's new, and nobody uses it for real work yet. Macrosine also runs macros in a commercial sandbox, and Brigalow can't run them at all.
-2. **Very large backlogs.** Brigalow can now take a folder of 1,000 files and carry on if it's interrupted. But someone has to choose each folder, it checks two at a time, and nobody has used it on hundreds of thousands of files.
+2. **Very large backlogs.** Brigalow takes 1,000 files at a time and checks two at once. [A report](../guides/signing-report.md) now goes through a whole share, finds what isn't signed and sorts it into batches of 1,000. But someone still has to send each batch, and nobody has used it on hundreds of thousands of files.
 3. **Ready-made integrations** with ServiceNow and commercial sandboxes.
-4. **More script types.** It says it supports "a range of scripting files". Brigalow accepts `.ps1`, `.psm1` and `.psd1`, Office files with macros, and `.exe`, `.dll` and `.msi` files.
+4. **More script types.** It says it supports "a range of scripting files". Brigalow accepts `.ps1`, `.psm1` and `.psd1`, Office files with macros, and `.exe`, `.dll`, `.ocx` and `.msi` files.
 5. **A supported product** with a vendor to call and government customers already using it.
 
 ## Recommended order
@@ -57,4 +58,4 @@ Its [case study](https://docs.fujitsu/documents/apac-adauntingtaskofofficemacrom
 1. **Finish testing macros in Microsoft 365 Apps**, which most customers use. [Excel works](../proof/microsoft-365-apps/README.md). Word and PowerPoint presentations need a computer with a licence.
 2. **A Windows sandbox**, so fewer ordinary admin scripts need a reviewer.
 3. **A ServiceNow app.**
-4. **A command-line tool for folders**, for backlogs too big for a browser.
+4. **Checking more files at once**, and sending batches without a browser.

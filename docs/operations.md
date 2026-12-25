@@ -26,18 +26,28 @@ Postgres updates one budget row per credential. The first rejection in each wind
 
 ## Signed audit checkpoints
 
-Signed audit checkpoints work with `backend = "pkcs11"`, `backend = "azure_key_vault"`, and `backend = "aws_kms"`. Software and mock backends are refused.
+A checkpoint is a signed record of the audit log's last entry. Keep it somewhere else, and you can later show that nothing before it was changed or removed.
 
-Use a dedicated HSM audit key and operator configuration, separate from policy and CA issuer keys. The operator command uses the restricted normal application DB role and appends checkpoint records; it never updates/deletes audit entries. Both `brigalow-audit` and PostgreSQL refuse any key UUID that is already registered in `brigalow.signing_keys`.
+It needs a key of its own that never signs files:
+
+| Set-up | What you need |
+| --- | --- |
+| Your own HSM (`pkcs11`) | Nothing first. `init` makes a P-256 key on it |
+| Azure Key Vault (`azure_key_vault`) | An HSM key made for this, listed in the settings with `purpose = "attestation"`. Any other purpose is refused, because that key could sign files. Never add it on the **Keys** page: once Brigalow knows it as a signing key, it can't make checkpoints |
+
+We've tested Azure Key Vault with a stand-in only. `deploy.py` doesn't make this key or run the tool for you. Software and mock keys are refused.
+
+Use separate settings for this tool. It uses the normal, limited database login, and only adds checkpoint records.
 
 ```sh
-# PKCS#11 HSM (generates a dedicated P-256 audit key on the token):
+# Your own HSM:
 brigalow-audit init --output audit-key
 
-# Azure Key Vault HSM or AWS KMS (binds a pre-provisioned dedicated audit key UUID):
-brigalow-audit init --output audit-key --remote-key <KEY_UUID> --org <ORG_UUID> --project <PROJECT_UUID>
+# Azure Key Vault:
+brigalow-audit init --output audit-key --remote-key <key ID> --org <organisation ID> --project <project ID>
 
-brigalow-audit checkpoint --org <ORG_UUID> --key audit-key/audit-key.json --output checkpoint-001
+# Then, for either:
+brigalow-audit checkpoint --org <organisation ID> --key audit-key/audit-key.json --output checkpoint-001
 brig audit verify checkpoint-001/audit.jsonl \
   --checkpoint checkpoint-001/checkpoint.json --public-key audit-key/audit-public.der
 ```
@@ -64,7 +74,7 @@ Recovery sequence:
 
 ## Single-instance deployment and readiness
 
-Use the [production reference](../deploy/production/README.md) for the container image, TLS Compose configuration, Helm chart, separate migration command and organisation bootstrap. Production startup requires a PKCS#11, Azure Key Vault, or AWS KMS HSM backend, configured identity and the exact applied migration set/checksums. The runtime cannot apply migrations or rewrite their history. `brigalow-admin` is a separate owner-only process; its credentials must never reach the server.
+Use the [production reference](../deploy/production/README.md) for the container image, TLS Compose configuration, Helm chart, separate migration command and organisation bootstrap. Production startup requires a PKCS#11 or Azure Key Vault backend, configured identity and the exact applied migration set/checksums. The runtime cannot apply migrations or rewrite their history. `brigalow-admin` is a separate owner-only process; its credentials must never reach the server.
 
 Only one server replica is supported. Pending OIDC state is process-local, so restart invalidates unfinished logins; authenticated sessions and signing intents remain in Postgres. Helm rejects additional replicas. A shared database alone does not provide login coordination or qualify vendor HSM failover. There is no exactly-once hardware-signature guarantee across crashes.
 

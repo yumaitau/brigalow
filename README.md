@@ -23,6 +23,8 @@ Signing keys stay in a hardware security module (HSM), and every step goes into 
 - **Set up the portal in Azure.** [The Azure guide](docs/guides/azure-setup.md) goes from an empty subscription to a working site: the resources, Microsoft Entra ID, a certificate for the signing key, and who approves what.
 - **Try one signature on your own computer.** A throwaway lab signs a test file, then checks it with OpenSSL. [First-signature guide](docs/getting-started.md)
 - **Connect a build.** [First client request](docs/getting-started.md#sign-your-own-artifact) · [GitHub Actions](docs/integrations/github-actions.md) · [osslsigncode, jsign, cosign and GPG](docs/integrations/pkcs11.md)
+- **Find out what isn't signed yet.** [A report on a folder or file share](docs/guides/signing-report.md)
+- **Check a signed file without Windows.** [`brig verify`](docs/guides/check-signed-files.md)
 - **Run it on your own servers.** [Production setup](deploy/production/README.md) · [Operations](docs/operations.md) · [Threat map](docs/threat-model.md#operator-threat-map)
 
 ## Documents
@@ -44,7 +46,7 @@ Branded PDF and Word copies to read, share or adapt. [See them all](docs/documen
 - [Get programs and installers signed](#get-programs-and-installers-signed), for anyone who builds or receives them, and the people who review them
 - [Make Windows run only signed scripts](#make-windows-run-only-signed-scripts), and only signed programs, for the people who manage your PCs
 - [Manage people and check the audit log](#manage-people-and-check-the-audit-log), for administrators and auditors
-- [Send the audit log to your SIEM](docs/guides/siem.md), [send email](docs/guides/email.md) [check files against threat lists](docs/guides/threat-lists.md) and [let build pipelines sign in without a password](docs/guides/pipelines.md), for the people who run it
+- [Send the audit log to your SIEM](docs/guides/siem.md), [send email](docs/guides/email.md), [check files against threat lists](docs/guides/threat-lists.md) [let build pipelines sign in without a password](docs/guides/pipelines.md) and [tell another system when something happens](docs/guides/webhooks.md), for the people who run it
 
 The same guides are inside Brigalow. Choose **Help** at the top of any page to see the ones for your role.
 
@@ -139,7 +141,7 @@ Dangerous macros are blocked, and nobody can override that. The [user guide](doc
 
 ### Get programs and installers signed
 
-Whoever runs your Brigalow server has to turn this on first. It takes `.exe`, `.dll` and `.msi` files, up to 50 MB each.
+Whoever runs your Brigalow server has to turn this on first. It takes `.exe`, `.dll`, `.ocx` and `.msi` files, up to 50 MB each.
 
 **1. Get it ready.** Take it out of a `.zip` first. If a program goes inside an installer, get the program signed, build the installer with the signed copy, then get the installer signed too. Signing an installer doesn't sign the files inside it.
 
@@ -186,6 +188,10 @@ Windows marks anything you download, and the mark goes with the file when you co
 **Delete old files.** Open **Retention** and choose how many days to keep signed files, and files that weren't signed. Nothing is deleted until you do. A change waits 24 hours, and the record of each file stays. [How it works](docs/decisions/0008-retention.md)
 
 ![The Retention page: deleting starts in a day, with how many files will go, and boxes for the number of days](docs/documents/images/retention.png)
+
+**Look after keys and policies.** **Keys** shows each signing key and when its certificate ends. From 30 days before, a number appears next to **Keys** in the menu. **Policies** says which key signs and who has to approve. Only a key custodian can change a key, and disabling one asks first, because it can't be undone.
+
+![The Keys page. One certificate ends in 9 days, and another renews itself](docs/documents/images/keys.png)
 
 **See who did what.** Open **Audit log** and search for a person, file or ticket number. **Download for Excel** gives you a readable copy. **Download as evidence** gives you the exact entries, and `brig audit verify` shows whether any were changed or taken out of the middle. To show that none are missing from the end, compare the last entry with your SIEM's copy.
 
@@ -277,9 +283,10 @@ We did the things people do with signed files on Windows 11, and [this is what h
 | A script signed by Azure Artifact Signing, where Microsoft holds the key. It doesn't suit computers that rely on `AllSigned`, because the certificate changes every day | [Artifact Signing](docs/proof/azure-artifact-signing/README.md) |
 | What App Control adds to `AllSigned`, and how to build the policy | [App Control](docs/proof/app-control/README.md) |
 | GitHub Actions pipelines sending scripts to the test site and downloading signed copies, with a token and with no password. Another branch and another workflow were refused, and the audit log says why | [Real pipelines](docs/proof/pipeline/README.md) |
+| The same from a real GitLab server, with no password. Another branch, a merge request and a tag were refused | [GitLab](docs/proof/gitlab/README.md) |
 | The audit log reaching Microsoft Sentinel with no gaps, a changed copy being refused, restoring the database, the closed password vault, and email | [Running it day to day](docs/proof/operations/README.md) |
 
-There are also 169 automated tests. GitHub runs them on every change, against a real database and local stand-ins for the HSM and sign-in service. The [acceptance tests](docs/acceptance-tests.md) say what each one proves.
+There are also 240 automated tests. GitHub runs them on every change, against a real database and local stand-ins for the HSM and sign-in service. The [acceptance tests](docs/acceptance-tests.md) say what each one proves.
 
 ### What this doesn't show
 

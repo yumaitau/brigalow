@@ -34,4 +34,4 @@ Where we haven’t rehearsed a procedure on Azure, it says so. Rehearse those on
 | [SOP 20 - Turn on programs and installers](SOP%2020%20-%20Turn%20on%20programs%20and%20installers.md) |
 | [SOP 21 - Choose how long to keep files](SOP%2021%20-%20Choose%20how%20long%20to%20keep%20files.md) |
 
-Version 1.19, 25 December 2026. Describes Brigalow 0.0.1, as at 25 December 2026.
+Version 1.20, 25 December 2026. Describes Brigalow 0.0.1, as at 25 December 2026.

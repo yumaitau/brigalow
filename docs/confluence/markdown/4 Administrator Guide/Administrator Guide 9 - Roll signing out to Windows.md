@@ -18,7 +18,37 @@ Getting files signed doesn’t stop unsigned ones. Windows does that, once you t
 
 *Figure 2. Turning on enforcement safely*
 
-## 9.1 Step 1. Send out the certificates
+## 9.1 Before you start. Find out what you have
+
+`Get-SigningReport.ps1` goes through a folder or file share and lists every script and Office file with macros, and whether each one is signed. It only reads files, and never changes or sends one. It’s in the repository, in `scripts/windows`.
+
+1.  Use a computer that already has your signing certificate (step 1), signed in as someone who can read every folder. The file server itself is about three times faster.
+
+2.  In PowerShell, run it on your share. Use your own addresses:
+
+    ``` powershell
+    .\Get-SigningReport.ps1 -Path \\files\scripts -BatchFolder D:\ToSign
+    ```
+
+    ![The report running on a file share](images/signing-report-report-console.png)
+
+    *Figure 3. The report running on a file share*
+
+3.  Open the report in Excel. It says what’s wrong with each file and what to do.
+
+    ![The report, sorted into columns](images/signing-report-report-grid.png)
+
+    *Figure 4. The report, sorted into columns*
+
+4.  Look at **Changed after signing** first. Someone edited those files after they were approved.
+
+5.  Send the copies in `D:\ToSign` to Brigalow, one batch at a time. Each batch has up to 1,000 files, in the folders they came from. The *User Guide*, guide 12, shows how to send a folder.
+
+6.  Copy the signed files over the originals, then run the report again.
+
+Leave out `-BatchFolder` if you only want the report. Add `-Programs` to check programs and installers too. `docs/guides/signing-report.md` in the repository explains every result.
+
+## 9.2 Step 1. Send out the certificates
 
 | Certificate | Windows store |
 |----|----|
@@ -39,7 +69,7 @@ Value:     the certificate in Base64, on one line
 
 ![The signing certificate under Trusted Publishers, in Group Policy](images/group-policy-gp-trusted-publishers.png)
 
-*Figure 3. The signing certificate under Trusted Publishers, in Group Policy*
+*Figure 5. The signing certificate under Trusted Publishers, in Group Policy*
 
 Check one computer with a signed script:
 
@@ -51,11 +81,11 @@ It should say `Valid`, which means the root arrived:
 
 ![A signed script on Windows 11, with the root sent by Group Policy](images/group-policy-certificate-arrived.png)
 
-*Figure 4. A signed script on Windows 11, with the root sent by Group Policy*
+*Figure 6. A signed script on Windows 11, with the root sent by Group Policy*
 
 Now run the script. If Windows asks whether to trust the publisher, the signing certificate isn’t under *Trusted Publishers* on that computer yet.
 
-## 9.2 Step 2. Sign what you already use
+## 9.3 Step 2. Sign what you already use
 
 List your scripts before you turn anything on: login scripts, scheduled tasks, monitoring agents, deployment tools and anything in shared folders. Upload each one, or replace it.
 
@@ -63,7 +93,7 @@ App Control covers programs and installers too, so list those as well. Get the o
 
 Software its maker has already signed doesn’t need your signature, and Brigalow refuses it. If you trust the maker, add them to your App Control policy. For their scripts, add their certificate to Trusted Publishers as well.
 
-## 9.3 Step 3. Watch first
+## 9.4 Step 3. Watch first
 
 Turn on App Control in audit mode. Nothing is stopped, but Windows records what would have been. `docs/proof/app-control/README.md` in the repository shows how we built our test policy. Yours needs its own design, including the block rules Microsoft recommends.
 
@@ -72,21 +102,21 @@ Turn on App Control in audit mode. Nothing is stopped, but Windows records what 
 
 ![Event 3076. The program ran, but App Control would have blocked it](images/group-policy-event-3076.png)
 
-*Figure 5. Event 3076. The program ran, but App Control would have blocked it*
+*Figure 7. Event 3076. The program ran, but App Control would have blocked it*
 
 ![Event 8028, for a script](images/group-policy-event-8028.png)
 
-*Figure 6. Event 8028, for a script*
+*Figure 8. Event 8028, for a script*
 
 Leave it on long enough to cover month-end and other occasional jobs.
 
-## 9.4 Step 4. Pilot
+## 9.5 Step 4. Pilot
 
 Choose a few computers whose owners will tell you quickly if something breaks. Put them in an organisational unit (OU) of their own in Active Directory, and link the policies to it, so the settings reach nobody else:
 
 ![Three policies linked to an OU called Pilot computers](images/group-policy-gp-pilot-computers.png)
 
-*Figure 7. Three policies linked to an OU called Pilot computers*
+*Figure 9. Three policies linked to an OU called Pilot computers*
 
 For those computers:
 
@@ -97,13 +127,13 @@ For those computers:
 
 ![Turn on Script Execution, set to allow only signed scripts](images/group-policy-gp-script-execution.png)
 
-*Figure 8. Turn on Script Execution, set to allow only signed scripts*
+*Figure 10. Turn on Script Execution, set to allow only signed scripts*
 
 To check that it’s reached a computer, run `Get-ExecutionPolicy -List` there. **MachinePolicy** should say `AllSigned`:
 
 ![The policy has reached a Windows 11 computer](images/group-policy-policy-arrived.png)
 
-*Figure 9. The policy has reached a Windows 11 computer*
+*Figure 11. The policy has reached a Windows 11 computer*
 
 **Why Group Policy matters.** Anyone can add `-ExecutionPolicy Bypass` to a command. In our tests, that got an unsigned script past `AllSigned` when the setting was made on the computer itself. When Group Policy made it, Windows refused the script.
 
@@ -123,7 +153,7 @@ This is what happened in our test:
 
 ![App Control stops an unsigned program](images/windows-lab-app-control-stops-unsigned.png)
 
-*Figure 10. App Control stops an unsigned program*
+*Figure 12. App Control stops an unsigned program*
 
 > **Note:** We tested on Windows Server 2025 and Windows 11 Enterprise 25H2, and loaded the App Control policy on each computer ourselves. We haven’t tested sending App Control out by Group Policy or Intune, so your pilot has to cover that.
 
@@ -137,7 +167,7 @@ This is what happened in our test:
 
     ![PowerShell 7’s own setting, told to follow the usual one](images/group-policy-gp-powershell-7.png)
 
-    *Figure 11. PowerShell 7’s own setting, told to follow the usual one*
+    *Figure 13. PowerShell 7’s own setting, told to follow the usual one*
 
 3.  Add Microsoft’s PowerShell certificates to *Trusted Publishers*. PowerShell 7’s own files are signed, and `AllSigned` asks about their publisher too. `docs/proof/windows-11/README.md` in the repository has a script that collects them. Do this again when you update PowerShell 7.
 
@@ -145,15 +175,15 @@ This is what happened in our test:
 
 ![PowerShell 7.6 with its own policy. The signed script runs, and the unsigned one doesn’t](images/windows-11-powershell-76.png)
 
-*Figure 12. PowerShell 7.6 with its own policy. The signed script runs, and the unsigned one doesn’t*
+*Figure 14. PowerShell 7.6 with its own policy. The signed script runs, and the unsigned one doesn’t*
 
 **Use PowerShell 7.6, not 7.7.1.** With `AllSigned` on, 7.7.1 refused every script for ordinary users, signed or not. It says “AuthorizationManager check failed”. This looks like a fault in that version, so check whether a newer one fixes it.
 
-## 9.5 Step 5. Widen it
+## 9.6 Step 5. Widen it
 
 Go group by group. Move on only when nothing that people need has been stopped. Keep a way back: know how to remove the policy from one computer quickly.
 
-## 9.6 Share signed files
+## 9.7 Share signed files
 
 Do these before people open signed files from a file server.
 
@@ -163,7 +193,7 @@ Otherwise, it warns about every program there and doesn’t say who signed it. I
 
 ![The setting for file servers on your own network](images/group-policy-gp-intranet.png)
 
-*Figure 13. The setting for file servers on your own network*
+*Figure 15. The setting for file servers on your own network*
 
 ### Let only a few people change the shared folder
 
@@ -180,7 +210,7 @@ If you try this yourself, use another computer or a file from a zip. Once you ch
 
 ![Clearing the download mark](images/windows-lab-clear-download-mark.png)
 
-*Figure 14. Clearing the download mark*
+*Figure 16. Clearing the download mark*
 
 For many files at once, use PowerShell:
 
@@ -200,7 +230,7 @@ The box in Group Policy takes only one line. If this page has wrapped the text, 
 
 ![Edge’s setting in Group Policy](images/group-policy-gp-edge.png)
 
-*Figure 15. Edge’s setting in Group Policy*
+*Figure 17. Edge’s setting in Group Policy*
 
 This worked in our test. It doesn’t change the warning for programs and installers, which comes from Microsoft Defender SmartScreen.
 
@@ -214,4 +244,4 @@ When they run a signed installer, Windows names your organisation and the file:
 
 ![Windows shows who signed an installer, and its name](images/windows-lab-installer-prompt.png)
 
-*Figure 16. Windows shows who signed an installer, and its name*
+*Figure 18. Windows shows who signed an installer, and its name*
