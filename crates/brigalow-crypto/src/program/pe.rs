@@ -50,6 +50,69 @@ fn text_at(d: &[u8], at: usize, most: usize) -> Option<String> {
 }
 
 impl<'a> Image<'a> {
+    /// Extracts the Authenticode PE SHA-256 digest and embedded PKCS#7 DER from a signed PE image.
+    /// Rejects unsigned images, drivers, or trailing unhashed bytes after the certificate table.
+    pub fn extract_signed(file: &'a [u8], expect_library: bool) -> Read<([u8; 32], Vec<u8>)> {
+        let pe = u32_at(file, 0x3c)?;
+        if pe < 0x40
+            || !pe.is_multiple_of(4)
+            || file.get(pe..pe.saturating_add(4)) != Some(b"PE\0\0")
+        {
+            return Err(DAMAGED);
+        }
+        let (machine, count) = (u16_at(file, pe + 4)?, u16_at(file, pe + 6)? as usize);
+        let (size, about) = (u16_at(file, pe + 20)? as usize, u16_at(file, pe + 22)?);
+        let start = pe + 24;
+        let wide = match u16_at(file, start)? {
+            0x10b => false,
+            0x20b => true,
+            _ => return Err(DAMAGED),
+        };
+        if about & 2 == 0 || ![0x14c, 0x8664, 0xaa64, 0x1c4].contains(&machine) {
+            return Err(DAMAGED);
+        }
+        let library = about & 0x2000 != 0;
+        if library != expect_library {
+            return Err(ProgramError::WrongName);
+        }
+        let first = start + if wide { 112 } else { 96 };
+        let known = u32_at(file, first - 4)?;
+        if !(5..=16).contains(&known) || size < first - start + known * 8 {
+            return Err(DAMAGED);
+        }
+        let subsystem = u16_at(file, start + 68)?;
+        if subsystem == 1 {
+            return Err(ProgramError::Driver);
+        }
+        if ![2, 3].contains(&subsystem) {
+            return Err(DAMAGED);
+        }
+        let cert_dir = first + 4 * 8;
+        let (at, length) = (u32_at(file, cert_dir)?, u32_at(file, cert_dir + 4)?);
+        if at == 0 || length <= 8 || at < start + size + count.saturating_mul(40) {
+            return Err(DAMAGED);
+        }
+        let end = at.checked_add(length).ok_or(DAMAGED)?;
+        if end != file.len() {
+            return Err(DAMAGED);
+        }
+        let win_cert = file.get(at..end).ok_or(DAMAGED)?;
+        let declared_len = u32_at(win_cert, 0)?;
+        let cert_type = u16_at(win_cert, 6)?;
+        if declared_len < 8 || declared_len > length || cert_type != 2 {
+            return Err(DAMAGED);
+        }
+        let cms_der = super::trim(&win_cert[8..declared_len])
+            .ok_or(DAMAGED)?
+            .to_vec();
+        let checksum = start + 64;
+        let mut hash = Sha256::new();
+        hash.update(&file[..checksum]);
+        hash.update(&file[checksum + 4..cert_dir]);
+        hash.update(&file[cert_dir + 8..at]);
+        Ok((hash.finalize().into(), cms_der))
+    }
+
     pub fn open(file: &'a [u8]) -> Read<Self> {
         let pe = u32_at(file, 0x3c)?;
         if pe < 0x40

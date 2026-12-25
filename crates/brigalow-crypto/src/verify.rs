@@ -1,0 +1,569 @@
+//! Cross-platform offline cryptographic signature verification for Brigalow artifacts.
+//! Supports detached CMS, PowerShell Authenticode, Office Macro V3, PE (.exe/.dll) Authenticode,
+//! and MSI Authenticode using vetted RustCrypto primitives and RFC 5280 webpki chain validation.
+use crate::{authenticode, certificates, cms::oid, office, program, Algorithm, Error, Result};
+use ::cms::{
+    cert::CertificateChoices,
+    content_info::ContentInfo,
+    signed_data::{SignedData, SignerIdentifier},
+};
+use brigalow_core::TrustTier;
+use der::{
+    asn1::{ObjectIdentifier, OctetString},
+    Any, Decode, DecodePem, Encode, Sequence,
+};
+use sha2::{Digest, Sha256};
+use spki::AlgorithmIdentifierOwned;
+use x509_cert::Certificate;
+
+const OID_SIGNED_DATA: &str = "1.2.840.113549.1.7.2";
+const OID_DATA: &str = "1.2.840.113549.1.7.1";
+const OID_INDIRECT_DATA: &str = "1.3.6.1.4.1.311.2.1.4";
+const OID_CONTENT_TYPE: &str = "1.2.840.113549.1.9.3";
+const OID_MESSAGE_DIGEST: &str = "1.2.840.113549.1.9.4";
+const OID_SHA256: &str = "2.16.840.1.101.3.4.2.1";
+const OID_RSA_ENCRYPTION: &str = "1.2.840.113549.1.1.1";
+const OID_RSA_SHA256: &str = "1.2.840.113549.1.1.11";
+const OID_ECDSA_SHA256: &str = "1.2.840.10045.4.3.2";
+const OID_RFC3161_TOKEN: &str = "1.2.840.113549.1.9.16.2.14";
+const OID_MS_RFC3161_TOKEN: &str = "1.3.6.1.4.1.311.3.3.1";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VerifiedKind {
+    DetachedCms,
+    PowerShellAuthenticode,
+    OfficeMacroV3,
+    PeAuthenticode,
+    MsiAuthenticode,
+}
+
+impl VerifiedKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::DetachedCms => "detached_cms",
+            Self::PowerShellAuthenticode => "powershell_authenticode",
+            Self::OfficeMacroV3 => "office_macro_v3",
+            Self::PeAuthenticode => "pe_authenticode",
+            Self::MsiAuthenticode => "msi_authenticode",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::DetachedCms => "Detached CMS (PKCS#7)",
+            Self::PowerShellAuthenticode => "PowerShell Authenticode",
+            Self::OfficeMacroV3 => "Office Macro V3 Authenticode",
+            Self::PeAuthenticode => "Windows PE Authenticode",
+            Self::MsiAuthenticode => "Windows MSI Authenticode",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedSignature {
+    pub kind: VerifiedKind,
+    pub subject: String,
+    pub issuer: String,
+    pub serial_hex: String,
+    pub cert_sha256_hex: String,
+    pub not_after: i64,
+    pub algorithm: Algorithm,
+    pub has_timestamp: bool,
+    pub artifact_sha256: String,
+}
+
+#[derive(Sequence)]
+struct AuthenticodeDigestInfo {
+    algorithm: AlgorithmIdentifierOwned,
+    digest: OctetString,
+}
+
+#[derive(Sequence)]
+struct AuthenticodeIndirectData {
+    _data: Any,
+    digest: AuthenticodeDigestInfo,
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Parses one or more X.509 trust-anchor certificates from PEM bundle or single DER bytes.
+pub fn parse_anchors(bytes: &[u8]) -> Result<Vec<Vec<u8>>> {
+    if bytes.is_empty() || bytes.len() > 262_144 {
+        return Err(Error::Certificate);
+    }
+    if bytes.starts_with(b"-----BEGIN") {
+        let text = std::str::from_utf8(bytes).map_err(|_| Error::Certificate)?;
+        let mut out = Vec::new();
+        let mut rest = text;
+        const BEGIN: &str = "-----BEGIN CERTIFICATE-----";
+        const END: &str = "-----END CERTIFICATE-----";
+        while let Some(start) = rest.find(BEGIN) {
+            let after = &rest[start..];
+            let end_idx = after.find(END).ok_or(Error::Certificate)?;
+            let pem_block = &after[..end_idx + END.len()];
+            let cert = Certificate::from_pem(pem_block).map_err(|_| Error::Certificate)?;
+            out.push(cert.to_der().map_err(|_| Error::Certificate)?);
+            if out.len() > 32 {
+                return Err(Error::Certificate);
+            }
+            rest = &after[end_idx + END.len()..];
+        }
+        if out.is_empty() {
+            return Err(Error::Certificate);
+        }
+        Ok(out)
+    } else {
+        let cert = Certificate::from_der(bytes).map_err(|_| Error::Certificate)?;
+        Ok(vec![cert.to_der().map_err(|_| Error::Certificate)?])
+    }
+}
+
+fn parse_signed_data(cms_der: &[u8]) -> Result<SignedData> {
+    if cms_der.is_empty() || cms_der.len() > 1_048_576 {
+        return Err(Error::Certificate);
+    }
+    let info = ContentInfo::from_der(cms_der).map_err(|_| Error::Certificate)?;
+    if info.content_type != oid(OID_SIGNED_DATA) {
+        return Err(Error::Certificate);
+    }
+    info.content.decode_as().map_err(|_| Error::Certificate)
+}
+
+fn verify_cms_core(
+    data: &SignedData,
+    expected_content_type: &str,
+    expected_message_digest: &[u8; 32],
+    anchors: &[Vec<u8>],
+    at: u64,
+    kind: VerifiedKind,
+    artifact_sha256: String,
+) -> Result<VerifiedSignature> {
+    if anchors.is_empty() {
+        return Err(Error::Certificate);
+    }
+    let signers = data.signer_infos.0.as_slice();
+    if signers.len() != 1 {
+        return Err(Error::Certificate);
+    }
+    let signer = &signers[0];
+    if signer.digest_alg.oid != oid(OID_SHA256) {
+        return Err(Error::Algorithm);
+    }
+    let attrs = signer.signed_attrs.as_ref().ok_or(Error::Certificate)?;
+    let mut saw_ct = false;
+    let mut saw_md = false;
+    for attr in attrs.iter() {
+        if attr.oid == oid(OID_CONTENT_TYPE) {
+            let values = attr.values.as_slice();
+            if values.len() != 1 {
+                return Err(Error::Certificate);
+            }
+            let ct: ObjectIdentifier = values[0].decode_as().map_err(|_| Error::Certificate)?;
+            if ct != oid(expected_content_type) {
+                return Err(Error::Certificate);
+            }
+            saw_ct = true;
+        } else if attr.oid == oid(OID_MESSAGE_DIGEST) {
+            let values = attr.values.as_slice();
+            if values.len() != 1 {
+                return Err(Error::Certificate);
+            }
+            let md: OctetString = values[0].decode_as().map_err(|_| Error::Certificate)?;
+            if md.as_bytes() != expected_message_digest.as_slice() {
+                return Err(Error::Certificate);
+            }
+            saw_md = true;
+        }
+    }
+    if !saw_ct || !saw_md {
+        return Err(Error::Certificate);
+    }
+
+    let SignerIdentifier::IssuerAndSerialNumber(ref who) = signer.sid else {
+        return Err(Error::Certificate);
+    };
+    let cert_set = data.certificates.as_ref().ok_or(Error::Certificate)?;
+    let mut certs: Vec<Certificate> = cert_set
+        .0
+        .iter()
+        .filter_map(|c| match c {
+            CertificateChoices::Certificate(cert) => Some(cert.clone()),
+            _ => None,
+        })
+        .collect();
+    if certs.is_empty() || certs.len() > 10 {
+        return Err(Error::Certificate);
+    }
+    let leaf_pos = certs
+        .iter()
+        .position(|c| {
+            c.tbs_certificate.serial_number == who.serial_number
+                && c.tbs_certificate.issuer == who.issuer
+        })
+        .ok_or(Error::Certificate)?;
+    let leaf = certs.remove(leaf_pos);
+    let leaf_spki = leaf
+        .tbs_certificate
+        .subject_public_key_info
+        .to_der()
+        .map_err(|_| Error::Certificate)?;
+
+    let sig_oid = &signer.signature_algorithm.oid;
+    let algorithm = if *sig_oid == oid(OID_RSA_SHA256) || *sig_oid == oid(OID_RSA_ENCRYPTION) {
+        Algorithm::Rsa3072
+    } else if *sig_oid == oid(OID_ECDSA_SHA256) {
+        Algorithm::P256
+    } else {
+        return Err(Error::Algorithm);
+    };
+
+    // RFC 5652 Section 5.4: DER-encode signedAttrs with EXPLICIT SET OF tag (0x31).
+    let attrs_der = attrs.to_der().map_err(|_| Error::Certificate)?;
+    crate::audit::verify_message(
+        algorithm,
+        &leaf_spki,
+        &attrs_der,
+        signer.signature.as_bytes(),
+    )?;
+
+    let mut chain = Vec::with_capacity(certs.len() + 1);
+    chain.push(leaf.to_der().map_err(|_| Error::Certificate)?);
+    for rest in &certs {
+        chain.push(rest.to_der().map_err(|_| Error::Certificate)?);
+    }
+    let tier = certificates::validate_chain(&leaf_spki, &chain, anchors, at)?;
+    if tier != TrustTier::Private {
+        return Err(Error::Certificate);
+    }
+
+    let has_timestamp = signer.unsigned_attrs.as_ref().is_some_and(|ua| {
+        ua.iter()
+            .any(|a| a.oid == oid(OID_RFC3161_TOKEN) || a.oid == oid(OID_MS_RFC3161_TOKEN))
+    });
+    let info = certificates::inspect_chain(&chain)
+        .into_iter()
+        .next()
+        .ok_or(Error::Certificate)?;
+
+    Ok(VerifiedSignature {
+        kind,
+        subject: info.subject,
+        issuer: info.issuer,
+        serial_hex: info.serial_hex,
+        cert_sha256_hex: info.sha256_hex,
+        not_after: info.not_after,
+        algorithm,
+        has_timestamp,
+        artifact_sha256,
+    })
+}
+
+fn verify_authenticode_cms(
+    cms_der: &[u8],
+    expected_digest: &[u8; 32],
+    is_office_v3: bool,
+    anchors: &[Vec<u8>],
+    at: u64,
+    kind: VerifiedKind,
+    artifact_sha256: String,
+) -> Result<VerifiedSignature> {
+    let data = parse_signed_data(cms_der)?;
+    if data.encap_content_info.econtent_type != oid(OID_INDIRECT_DATA) {
+        return Err(Error::Certificate);
+    }
+    let econtent = data
+        .encap_content_info
+        .econtent
+        .as_ref()
+        .ok_or(Error::Certificate)?;
+    let indirect: AuthenticodeIndirectData =
+        econtent.decode_as().map_err(|_| Error::Certificate)?;
+    if indirect.digest.algorithm.oid != oid(OID_SHA256) {
+        return Err(Error::Algorithm);
+    }
+    if is_office_v3 {
+        // Office V3 IndirectDataV2 packs the SHA-256 OID string + 32-byte source digest at the end.
+        let blob = indirect.digest.digest.as_bytes();
+        if blob.len() < 32 || &blob[blob.len() - 32..] != expected_digest.as_slice() {
+            return Err(Error::Certificate);
+        }
+    } else if indirect.digest.digest.as_bytes() != expected_digest.as_slice() {
+        return Err(Error::Certificate);
+    }
+    let content_digest: [u8; 32] = Sha256::digest(econtent.value()).into();
+    verify_cms_core(
+        &data,
+        OID_INDIRECT_DATA,
+        &content_digest,
+        anchors,
+        at,
+        kind,
+        artifact_sha256,
+    )
+}
+
+/// Cryptographically verifies a detached CMS signature over `artifact` against pinned `anchors`.
+pub fn verify_detached_cms(
+    artifact: &[u8],
+    cms_der: &[u8],
+    anchors: &[Vec<u8>],
+    at: u64,
+) -> Result<VerifiedSignature> {
+    let data = parse_signed_data(cms_der)?;
+    if data.encap_content_info.econtent_type != oid(OID_DATA)
+        || data.encap_content_info.econtent.is_some()
+    {
+        return Err(Error::Certificate);
+    }
+    let digest: [u8; 32] = Sha256::digest(artifact).into();
+    verify_cms_core(
+        &data,
+        OID_DATA,
+        &digest,
+        anchors,
+        at,
+        VerifiedKind::DetachedCms,
+        hex(&digest),
+    )
+}
+
+/// Cryptographically verifies an embedded PowerShell Authenticode signature against `anchors`.
+pub fn verify_powershell(script: &[u8], anchors: &[Vec<u8>], at: u64) -> Result<VerifiedSignature> {
+    let (expected_digest, cms_der) = authenticode::extract_signed_script(script)?;
+    let file_hash = hex(&Sha256::digest(script));
+    verify_authenticode_cms(
+        &cms_der,
+        &expected_digest,
+        false,
+        anchors,
+        at,
+        VerifiedKind::PowerShellAuthenticode,
+        file_hash,
+    )
+}
+
+/// Cryptographically verifies an Office Macro V3 Authenticode signature against `anchors`.
+/// Unsigned macros and legacy V1/V2-only macros are rejected.
+pub fn verify_office_macro(
+    name: &str,
+    file: &[u8],
+    anchors: &[Vec<u8>],
+    at: u64,
+) -> Result<VerifiedSignature> {
+    let (expected_digest, cms_der) = office::extract_v3_signed(name, file)?;
+    let file_hash = hex(&Sha256::digest(file));
+    verify_authenticode_cms(
+        &cms_der,
+        &expected_digest,
+        true,
+        anchors,
+        at,
+        VerifiedKind::OfficeMacroV3,
+        file_hash,
+    )
+}
+
+/// Cryptographically verifies an embedded Windows PE (.exe/.dll) or MSI Authenticode signature.
+pub fn verify_program(
+    name: &str,
+    file: &[u8],
+    anchors: &[Vec<u8>],
+    at: u64,
+) -> Result<VerifiedSignature> {
+    let (is_msi, expected_digest, cms_der) = program::extract_signed(name, file)?;
+    let file_hash = hex(&Sha256::digest(file));
+    verify_authenticode_cms(
+        &cms_der,
+        &expected_digest,
+        false,
+        anchors,
+        at,
+        if is_msi {
+            VerifiedKind::MsiAuthenticode
+        } else {
+            VerifiedKind::PeAuthenticode
+        },
+        file_hash,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        cms,
+        office::sample::Sample as OfficeSample,
+        program::sample::{Installer, Program},
+        software::Software,
+        DigestAlgorithm, Key, KeyBackend,
+    };
+    use brigalow_core::Purpose;
+    use std::{path::Path, process::Command};
+
+    fn run_openssl(dir: &Path, args: &[&str]) {
+        let out = Command::new("openssl")
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "openssl failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    fn test_publisher(
+        dir: &Path,
+        cn: &str,
+        alg: Algorithm,
+    ) -> (Software, Key, Vec<Vec<u8>>, Vec<u8>) {
+        let backend = Software::new(true).unwrap();
+        let key = backend.generate(alg, Purpose::Intake).unwrap();
+        std::fs::write(
+            dir.join("leaf.csr"),
+            certificates::csr(&backend, &key, &format!("CN={cn}")).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("ext.cnf"),
+            "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=codeSigning\n",
+        )
+        .unwrap();
+        run_openssl(
+            dir,
+            &[
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:3072",
+                "-nodes",
+                "-keyout",
+                "ca.key",
+                "-out",
+                "ca.pem",
+                "-days",
+                "5",
+                "-subj",
+                "/CN=Brigalow Verify Test CA",
+                "-addext",
+                "basicConstraints=critical,CA:TRUE",
+                "-addext",
+                "keyUsage=critical,keyCertSign,cRLSign",
+            ],
+        );
+        run_openssl(
+            dir,
+            &[
+                "x509",
+                "-req",
+                "-in",
+                "leaf.csr",
+                "-CA",
+                "ca.pem",
+                "-CAkey",
+                "ca.key",
+                "-CAcreateserial",
+                "-outform",
+                "DER",
+                "-out",
+                "leaf.der",
+                "-days",
+                "5",
+                "-extfile",
+                "ext.cnf",
+            ],
+        );
+        run_openssl(
+            dir,
+            &["x509", "-in", "ca.pem", "-outform", "DER", "-out", "ca.der"],
+        );
+        let leaf = std::fs::read(dir.join("leaf.der")).unwrap();
+        let ca = std::fs::read(dir.join("ca.der")).unwrap();
+        let ca_pem = std::fs::read(dir.join("ca.pem")).unwrap();
+        (backend, key, vec![leaf, ca], ca_pem)
+    }
+
+    #[test]
+    fn verifies_all_five_formats_and_rejects_tampering_wrong_ca_expiry_and_legacy_v1_v2() {
+        let dir = tempfile::tempdir().unwrap();
+        let other_dir = tempfile::tempdir().unwrap();
+        let (backend, key, chain, ca_pem) =
+            test_publisher(dir.path(), "Brigalow Test Signer", Algorithm::Rsa3072);
+        let (_, _, _, wrong_ca_pem) =
+            test_publisher(other_dir.path(), "Wrong Signer", Algorithm::Rsa3072);
+
+        let anchors = parse_anchors(&ca_pem).unwrap();
+        let wrong_anchors = parse_anchors(&wrong_ca_pem).unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+
+        // 1. Detached CMS
+        let payload = b"brigalow-release-binary-payload";
+        let digest = Sha256::digest(payload);
+        let detached = cms::detached(&backend, &key, &digest, &chain).unwrap();
+        let v = verify_detached_cms(payload, &detached.der, &anchors, now).unwrap();
+        assert_eq!(v.kind, VerifiedKind::DetachedCms);
+        assert!(v.subject.contains("Brigalow Test Signer"));
+        assert!(verify_detached_cms(b"tampered", &detached.der, &anchors, now).is_err());
+        assert!(verify_detached_cms(payload, &detached.der, &wrong_anchors, now).is_err());
+        assert!(verify_detached_cms(payload, &detached.der, &anchors, now + 10 * 86_400).is_err());
+
+        // 2. PowerShell Authenticode
+        let ps = b"Get-Service | Select-Object Name\r\n";
+        let ps_digest = authenticode::digest(ps).unwrap();
+        let ps_sig = backend
+            .sign_digest(&key, DigestAlgorithm::Sha256, &ps_digest)
+            .unwrap();
+        let signed_ps = authenticode::embed(ps, &chain, &ps_sig, None).unwrap();
+        let v = verify_powershell(&signed_ps, &anchors, now).unwrap();
+        assert_eq!(v.kind, VerifiedKind::PowerShellAuthenticode);
+        assert!(v.subject.contains("Brigalow Test Signer"));
+        let mut tampered_ps = signed_ps.clone();
+        tampered_ps[0] ^= 0x20;
+        assert!(verify_powershell(&tampered_ps, &anchors, now).is_err());
+        assert!(verify_powershell(&signed_ps, &wrong_anchors, now).is_err());
+
+        // 3. Office Macro V3 (and reject legacy V1/V2!)
+        let xl_raw = OfficeSample::new("xlsm", "Sub Calc()\r\n    MsgBox 1\r\nEnd Sub\r\n").build();
+        let xl_digest = office::digest("calc.xlsm", &xl_raw).unwrap();
+        let xl_sig = backend
+            .sign_digest(&key, DigestAlgorithm::Sha256, &xl_digest)
+            .unwrap();
+        let signed_xl = office::embed("calc.xlsm", &xl_raw, &chain, &xl_sig, None).unwrap();
+        let v = verify_office_macro("calc.xlsm", &signed_xl, &anchors, now).unwrap();
+        assert_eq!(v.kind, VerifiedKind::OfficeMacroV3);
+        assert!(verify_office_macro("calc.xlsm", &signed_xl, &wrong_anchors, now).is_err());
+        let mut legacy = OfficeSample::new("xlsm", "Sub Calc()\r\n    MsgBox 1\r\nEnd Sub\r\n");
+        legacy.signed_before = true;
+        assert!(verify_office_macro("calc.xlsm", &legacy.build(), &anchors, now).is_err());
+
+        // 4. Windows PE (.exe) Authenticode
+        let pe_raw = Program::default().build();
+        let pe_digest = program::digest("tool.exe", &pe_raw).unwrap();
+        let pe_sig = backend
+            .sign_digest(&key, DigestAlgorithm::Sha256, &pe_digest)
+            .unwrap();
+        let signed_pe = program::embed("tool.exe", &pe_raw, &chain, &pe_sig, None).unwrap();
+        let v = verify_program("tool.exe", &signed_pe, &anchors, now).unwrap();
+        assert_eq!(v.kind, VerifiedKind::PeAuthenticode);
+        let mut tampered_pe = signed_pe.clone();
+        tampered_pe.push(0x41);
+        assert!(verify_program("tool.exe", &tampered_pe, &anchors, now).is_err());
+        assert!(verify_program("tool.exe", &signed_pe, &wrong_anchors, now).is_err());
+
+        // 5. Windows MSI Authenticode
+        let msi_raw = Installer::default().build();
+        let msi_digest = program::digest("setup.msi", &msi_raw).unwrap();
+        let msi_sig = backend
+            .sign_digest(&key, DigestAlgorithm::Sha256, &msi_digest)
+            .unwrap();
+        let signed_msi = program::embed("setup.msi", &msi_raw, &chain, &msi_sig, None).unwrap();
+        let v = verify_program("setup.msi", &signed_msi, &anchors, now).unwrap();
+        assert_eq!(v.kind, VerifiedKind::MsiAuthenticode);
+        assert!(verify_program("setup.msi", &signed_msi, &wrong_anchors, now).is_err());
+    }
+}

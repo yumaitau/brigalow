@@ -132,6 +132,56 @@ fn width(kind: u16, wide: bool) -> usize {
     }
 }
 impl Installer {
+    /// Extracts the MSI Authenticode SHA-256 hash and embedded DigitalSignature PKCS#7 DER.
+    pub fn extract_signed(file: &[u8]) -> Read<([u8; 32], Vec<u8>)> {
+        let file_len = file.len() as u64;
+        let mut cfb = CompoundFile::open(Cursor::new(file.to_vec())).map_err(|_| DAMAGED)?;
+        let class = cfb.root_entry().clsid().to_string();
+        match class.as_str() {
+            "000c1084-0000-0000-c000-000000000046" => {}
+            "000c1086-0000-0000-c000-000000000046" | "000c1082-0000-0000-c000-000000000046" => {
+                return Err(ProgramError::NotAnInstaller)
+            }
+            _ => return Err(DAMAGED),
+        }
+        if !cfb.exists(root(SIGNATURE)) {
+            return Err(DAMAGED);
+        }
+        let mut budget = file_len.max(1_048_576);
+        let cms_der = stream(&mut cfb, &root(SIGNATURE), &mut budget)?;
+        let sig_ex = if cfb.exists(root(SIGNATURE_EX)) {
+            Some(stream(&mut cfb, &root(SIGNATURE_EX), &mut budget)?)
+        } else {
+            None
+        };
+        let mut inst = Self {
+            file: cfb,
+            file_len,
+            read_left: file_len.saturating_mul(2).max(1_048_576),
+            strings: vec![],
+            wide: false,
+            tables: HashMap::new(),
+        };
+        let mut hash = Sha256::new();
+        if let Some(ex_bytes) = sig_ex {
+            let expected_ex = inst.details_hash()?;
+            if ex_bytes.as_slice() != expected_ex.as_slice() {
+                return Err(DAMAGED);
+            }
+            hash.update(expected_ex);
+        }
+        let mut entries_left = MAX_ENTRIES;
+        let mut bytes_left = inst.file_len.saturating_add(65_536);
+        inst.contents(
+            Path::new("/"),
+            &mut hash,
+            0,
+            &mut entries_left,
+            &mut bytes_left,
+        )?;
+        Ok((hash.finalize().into(), cms_der))
+    }
+
     pub fn open(file: &[u8]) -> Read<Self> {
         let file_len = file.len() as u64;
         let mut file = CompoundFile::open(Cursor::new(file.to_vec())).map_err(|_| DAMAGED)?;

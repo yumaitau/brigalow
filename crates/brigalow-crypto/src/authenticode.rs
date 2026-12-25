@@ -119,6 +119,44 @@ fn extract_script_signer(block: &str) -> Option<String> {
     (!cleaned.is_empty()).then_some(cleaned)
 }
 
+/// Extracts the UTF-16LE Authenticode SHA-256 hash over the script body before the signature
+/// block, together with the decoded CMS SignedData DER bytes from the signature block.
+pub(crate) fn extract_signed_script(script: &[u8]) -> Result<([u8; 32], Vec<u8>)> {
+    let (Text::Bytes(body) | Text::Utf16(body)) =
+        decode_text(script).map_err(|_| Error::Algorithm)?;
+    let (head, tail) = if let Some((h, t)) = body.split_once(&format!("\r\n{MARKER}")) {
+        (h, t)
+    } else if let Some((h, t)) = body.split_once(&format!("\n{MARKER}")) {
+        (h, t)
+    } else {
+        return Err(Error::Certificate);
+    };
+    let block = tail.trim_start_matches(['\r', '\n']);
+    let mut b64 = String::new();
+    let mut ended = false;
+    for line in block.lines() {
+        let trimmed = line.trim();
+        if trimmed == END_MARKER {
+            ended = true;
+            break;
+        }
+        let chunk = trimmed.strip_prefix("# ").ok_or(Error::Certificate)?;
+        if b64.len().saturating_add(chunk.len()) > 262_144 {
+            return Err(Error::Certificate);
+        }
+        b64.push_str(chunk);
+    }
+    if !ended || b64.is_empty() {
+        return Err(Error::Certificate);
+    }
+    let cms_der = STANDARD.decode(&b64).map_err(|_| Error::Certificate)?;
+    let mut hash = Sha256::new();
+    for unit in head.encode_utf16() {
+        hash.update(unit.to_le_bytes());
+    }
+    Ok((hash.finalize().into(), cms_der))
+}
+
 /// Decodes a PowerShell script (whether unsigned or already signed), returning its body
 /// without the signature block plus the signer's Common Name if an embedded CMS block is present.
 pub fn inspect_script(script: &[u8]) -> std::result::Result<ScriptInspection, ScriptError> {

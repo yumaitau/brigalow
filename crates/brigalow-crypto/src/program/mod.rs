@@ -152,6 +152,28 @@ fn open<'a>(name: &str, file: &'a [u8]) -> Read<File<'a>> {
         _ => Err(ProgramError::Damaged),
     }
 }
+/// Extracts the Authenticode digest and CMS SignedData DER from a signed PE or MSI file.
+pub(crate) fn extract_signed(name: &str, file: &[u8]) -> crate::Result<(bool, [u8; 32], Vec<u8>)> {
+    let end = name
+        .rsplit_once('.')
+        .map_or("", |(_, end)| end)
+        .to_lowercase();
+    let is_msi = file.starts_with(&[0xd0, 0xcf, 0x11, 0xe0]);
+    match end.as_str() {
+        "msi" if is_msi => {
+            let (hash, der) =
+                msi::Installer::extract_signed(file).map_err(|_| Error::Certificate)?;
+            Ok((true, hash, der))
+        }
+        "exe" | "dll" if file.starts_with(b"MZ") => {
+            let (hash, der) =
+                pe::Image::extract_signed(file, end == "dll").map_err(|_| Error::Certificate)?;
+            Ok((false, hash, der))
+        }
+        _ => Err(Error::Certificate),
+    }
+}
+
 /// Whether Brigalow could sign this file, and if not, why.
 pub fn check(name: &str, file: &[u8]) -> Read<()> {
     open(name, file).map(|_| ())
