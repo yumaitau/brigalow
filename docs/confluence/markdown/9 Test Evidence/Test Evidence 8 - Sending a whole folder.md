@@ -17,4 +17,8 @@ On 25 December 2026 we sent a folder of ten sample files to our Azure test site,
 | Putting a signed copy over its original, then sending again | It stayed signed |
 | Changing a script while it waited for a reviewer | The version being reviewed was kept |
 
-We didn’t run these copies on Windows. They’re made the same way as a single download, which we did run.
+We then opened the `.zip` on Windows 11, with only signed scripts allowed. All five signed scripts were `Valid` and ran, whether or not we ticked **Unblock** first.
+
+![Every signature is valid, and a signed script runs](images/folders-zip-check-and-run.png)
+
+*Figure 2. Every signature is valid, and a signed script runs*

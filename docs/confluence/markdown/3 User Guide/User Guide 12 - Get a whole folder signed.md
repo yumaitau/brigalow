@@ -65,9 +65,33 @@ If two files have the same name and are exactly the same inside, Brigalow checks
 ## 12.5 Use the signed copies
 
 1.  On the folder’s page, download the signed copies. They come as a `.zip` file with the same folders inside. A big folder has several.
-2.  In File Explorer, right-click the `.zip` file and choose **Properties**. If there’s an **Unblock** box, tick it. Choose **OK**. Otherwise Windows marks every file inside it as coming from the internet.
-3.  Right-click it again and choose **Extract All**. Pick a new, empty folder.
-4.  Try a few scripts from the new folder. Then copy the signed files over the old ones.
+
+2.  In File Explorer, right-click the `.zip` file and choose **Properties**. If there’s an **Unblock** box, tick it, then choose **OK**.
+
+    ![Tick Unblock before you extract](images/folders-zip-unblock.png)
+
+    *Figure 3. Tick Unblock before you extract*
+
+    You can skip this for scripts. In our test they ran either way. But without it, Windows marks every file inside as coming from the internet, and Office opens files like that in Protected View.
+
+3.  Choose **Extract all**, pick a new, empty folder, then choose **Extract**.
+
+    ![Extract to a new folder](images/folders-zip-extract.png)
+
+    *Figure 4. Extract to a new folder*
+
+4.  Open PowerShell in the new folder and try a few scripts. This lists the signature on every one:
+
+    ``` powershell
+    Get-ChildItem -Recurse -Filter *.ps1 | Get-AuthenticodeSignature | Format-Table Status, Path
+    ```
+
+    ![Every signature is valid, and a signed script runs](images/folders-zip-check-and-run.png)
+
+    *Figure 5. Every signature is valid, and a signed script runs*
+
+    If any says something other than `Valid`, see guide 6. When you’re happy, copy the signed files over the old ones.
+
 5.  Keep your originals somewhere separate. You need them to make changes later.
 
 > **Warning:** Don’t delete the old folder. The `.zip` has only the signed files, so everything else would be lost.

@@ -265,7 +265,9 @@ On 25 December 2026 we sent a folder of ten sample files to our Azure test site,
 | Putting a signed copy over its original, then sending again | It stayed signed |
 | Changing a script while it waited for a reviewer | The version being reviewed was kept |
 
-We didn't run these copies on Windows. They're made the same way as a single download, which we did run.
+We then opened the `.zip` on Windows 11, with only signed scripts allowed. All five signed scripts were `Valid` and ran, whether or not we ticked **Unblock** first.
+
+![Every signature is valid, and a signed script runs](../proof/folders/zip-check-and-run.png)
 
 # What the audit log showed
 
@@ -330,7 +332,8 @@ All 175 passed on 25 December 2026, on GitHub, which now runs them for every cha
 | Reviewers couldn't tell two pipelines from the same organisation apart | Brigalow now shows a GitHub pipeline's repository |
 | The audit log didn't mention pipelines that were refused | It does now, with the reason |
 | A refused pipeline that sent only a fingerprint could add up to 600 entries a minute | It now has the same limits as the others: once an hour for each reason, and 50 an hour in all |
-| **A risky script could be signed without a reviewer.** Our check listed dangerous methods, so it missed others, and it could mistake a real Windows command for a function in the script | Fixed on 25 December 2026. Only commands, methods and changes known to be harmless pass now. 242 short scripts test it in every build. On the live site, two harmless copies of the tricks went to a reviewer. We rechecked the 27 scripts it had signed by itself. One would now need a reviewer, and it was our own test |
+| **A risky script could be signed without a reviewer.** Our check listed dangerous methods, so it missed others, and it could mistake a real Windows command for a function in the script | Fixed on 25 December 2026. Only commands, methods and changes known to be harmless pass now. 242 short scripts test it in every build. On the live site, two harmless copies of the tricks went to a reviewer. We rechecked the 27 scripts it had signed by itself. One would now need a reviewer, and it was our own test. On Windows 11 we confirmed that PowerShell runs its own command even when a script defines one with the same name |
+| **Some hidden or harmful content wasn't blocked, or wasn't compared with threat lists.** Hundreds of small findings could turn "Blocked" into "Needs review", and some hidden PowerShell commands and disguised addresses were missed. Macros and programs always went to a person | Fixed on 25 December 2026, with a test for each. Two reviewers checked the changes first and found ten mistakes in them, which we also fixed |
 | Our first version of folders could make a half-sent folder look finished, and could lose a "Signed" result when someone sent the folder again | Two reviewers found these before release. Both are fixed, with tests |
 | Three steps in our Windows guides were wrong or incomplete. PowerShell 7's policy script fails in Windows PowerShell, Edge's setting has to be on one line, and `NotTrusted` wasn't explained | We fixed them, and added pictures of each setting |
 
@@ -351,7 +354,6 @@ While updating these documents, we also found that a file waiting more than 30 m
 | Build systems other than GitHub Actions | With a token, the commands are the same. Test a short-lived identity with yours first |
 | Browsers other than Edge | Try yours. The warnings will differ |
 | Heavy use | One person made ten uploads, and one sent a folder of ten files. Try your own busiest day |
-| Unzipping a folder's signed copies on Windows | Try one folder on a test computer first |
 
 # Check it yourself
 

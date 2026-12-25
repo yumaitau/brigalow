@@ -29,7 +29,25 @@ The `.zip` had the four signed files, in the same folders, and nothing else.
 - We checked `Get-Total.ps1` against its original. It was the same, with the signature added at the end.
 - After we changed one letter in a signed copy, `osslsigncode` refused it.
 
-We haven't yet run these copies on Windows. They're made by the same code as a single download, which we [have](../windows-lab/README.md).
+## On Windows
+
+Later the same day, after fixing the blocked script, we downloaded the `.zip` again with five signed scripts. We opened it on a temporary Windows 11 computer (25H2, Windows PowerShell 5.1) that trusted the certificate and allowed only signed scripts.
+
+| What we did | What happened |
+| --- | --- |
+| Marked the `.zip` as downloaded, ticked **Unblock**, and chose **Extract all** | Five files, in their own folders. None was marked as coming from the internet |
+| The same, without ticking **Unblock** | Five files, all marked |
+| Checked and ran every script, both ways | All five were `Valid`, and all five ran |
+
+![Tick Unblock before extracting](zip-unblock.png)
+
+![Extracting to a new folder](zip-extract.png)
+
+![The folders are kept](zip-folder.png)
+
+![Every signature is valid, and a signed script runs](zip-check-and-run.png)
+
+Windows shows when each file was signed in UTC, because a `.zip` file can't say which time zone it means. We put the download mark on the file ourselves, because the test site didn't accept connections from that computer. The computer has been deleted.
 
 ## Sending it again
 
@@ -62,4 +80,3 @@ Each file has its own entries for being uploaded, checked and downloaded, with i
 
 - A folder with hundreds of files on the test site.
 - Browsers other than Chrome.
-- Unzipping and running the signed copies on Windows.

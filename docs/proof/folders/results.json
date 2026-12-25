@@ -76,5 +76,20 @@
   "automated_tests": {
     "passed": 175,
     "failed": 0
+  },
+  "windows": {
+    "version": "Windows 11 25H2, Windows PowerShell 5.1",
+    "policy": "AllSigned",
+    "files": 5,
+    "unblocked_first": {
+      "marked": 0,
+      "valid": 5,
+      "ran": 5
+    },
+    "not_unblocked": {
+      "marked": 5,
+      "valid": 5,
+      "ran": 5
+    }
   }
 }

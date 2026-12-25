@@ -11,4 +11,3 @@
 | Build systems other than GitHub Actions | With a token, the commands are the same. Test a short-lived identity with yours first |
 | Browsers other than Edge | Try yours. The warnings will differ |
 | Heavy use | One person made ten uploads, and one sent a folder of ten files. Try your own busiest day |
-| Unzipping a folder’s signed copies on Windows | Try one folder on a test computer first |
