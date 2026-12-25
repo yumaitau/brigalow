@@ -17,6 +17,7 @@ mod people;
 pub mod portal;
 pub mod rate_limit;
 mod refusals;
+mod register;
 pub mod retention;
 pub mod scanner;
 mod siem;
@@ -130,6 +131,8 @@ pub fn application(state: AppState) -> Router {
         .route("/static/organisation-logo", get(web::logo))
         .route("/orgs/{org}/audit", get(log::page))
         .route("/orgs/{org}/audit/export", get(log::export))
+        .route("/orgs/{org}/signed", get(register::page))
+        .route("/orgs/{org}/signed/export", get(register::export))
         .route("/orgs/{org}/help", get(help::index_page))
         .route("/orgs/{org}/help/{topic}", get(help::topic_page))
         .route("/orgs/{org}/siem", get(siem::page))

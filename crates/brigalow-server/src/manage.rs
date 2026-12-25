@@ -215,6 +215,8 @@ pub(crate) struct KeyTemplate {
     pub backend: String,
     pub algorithm: &'static str,
     pub purpose: &'static str,
+    /// It signs uploaded files, so there's a list of them.
+    pub signs_uploads: bool,
     pub offline: bool,
     pub state_tone: &'static str,
     pub state_label: &'static str,
@@ -495,6 +497,7 @@ pub(crate) fn key_detail_view(
         })
         .collect();
     KeyTemplate {
+        signs_uploads: record.key.purpose == Purpose::Intake && shell.scripts,
         shell,
         id: record.key.id,
         short_id: short_id(record.key.id),

@@ -948,6 +948,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     }
     reviewers_see_what_changed(&f, &author, &other, &reviewer).await;
     the_organisation_chooses_what_people_read(&f, &service, &author).await;
+    every_signed_file_is_listed(&f, &author, &other, &reviewer).await;
     a_restart_loses_nothing(&f, &service, &author).await;
     folders::a_folder_is_only_a_list(&f, &author, &other, &reviewer, &admin).await;
     macros::office_files_need_a_person(&mut f, &service, &author, &reviewer).await;
@@ -1314,4 +1315,124 @@ async fn decided(
     let result = settle(f, author, id).await;
     drop(stuck);
     result
+}
+
+/// AT-REG-01: every signed file can be found, with who approved it, or that nobody read it.
+async fn every_signed_file_is_listed(
+    f: &Fixture,
+    author: &(String, String),
+    other: &(String, String),
+    reviewer: &(String, String),
+) {
+    let org = f.orgs[0];
+    let read = |who: &(String, String), query: String| {
+        let who = who.clone();
+        async move {
+            let (status, _, page) = fetch(f, &who, &format!("/orgs/{org}/signed{query}")).await;
+            assert_eq!(status, 200, "{query}");
+            String::from_utf8(page).unwrap()
+        }
+    };
+    /// The file, whether a person approved it, and the key.
+    type Signed = (Uuid, bool, Option<Uuid>);
+    let expect: Vec<Signed> = sqlx::query_as(
+        "SELECT r.id, jsonb_typeof(r.record->'approval')='object', (r.record->'policy'->>'key')::uuid
+         FROM brigalow.sign_requests r JOIN brigalow.script_intakes i ON i.org_id=r.org_id AND i.id=r.id
+         WHERE r.org_id=$1 AND r.state='signed' ORDER BY r.closed_at DESC, r.id DESC",
+    )
+    .bind(org)
+    .fetch_all(&f.admin)
+    .await
+    .unwrap();
+    let unread = expect.iter().filter(|e| !e.1).count();
+    assert!(
+        unread > 0 && unread < expect.len(),
+        "{unread} of {}",
+        expect.len()
+    );
+    let listed = |page: &str| -> Vec<Uuid> {
+        let links = page.split("class=\"cell-link\" href=\"").skip(1);
+        links
+            .map(|l| {
+                l.split('"')
+                    .next()
+                    .unwrap()
+                    .rsplit('/')
+                    .next()
+                    .unwrap()
+                    .parse()
+                    .unwrap()
+            })
+            .collect()
+    };
+    // Every one, newest first, and the two groups split them exactly.
+    let ids = |keep: &dyn Fn(&Signed) -> bool| -> Vec<Uuid> {
+        expect.iter().filter(|e| keep(e)).map(|e| e.0).collect()
+    };
+    let all = read(reviewer, String::new()).await;
+    assert_eq!(listed(&all), ids(&|_| true));
+    assert!(all.contains(&format!("{} files", expect.len())));
+    assert!(all.contains(&format!("Nobody read {unread} of them")));
+    assert_eq!(
+        listed(&read(reviewer, "?read=yes".into()).await),
+        ids(&|e| e.1)
+    );
+    let page = read(reviewer, "?read=no".into()).await;
+    assert_eq!(listed(&page), ids(&|e| !e.1));
+    // One key's files, for when a key might have been stolen.
+    let key = expect[0].2.unwrap();
+    let page = read(reviewer, format!("?key={key}")).await;
+    assert_eq!(listed(&page), ids(&|e| e.2 == Some(key)));
+    let page = read(reviewer, format!("?key={}", Uuid::new_v4())).await;
+    assert!(listed(&page).is_empty() && page.contains("Nothing matches"));
+    // A page starts after the last one on the page before.
+    let page = read(reviewer, format!("?after={}", expect[1].0)).await;
+    assert_eq!(listed(&page), ids(&|_| true)[2..]);
+    // Dates, and an address somebody made up.
+    assert!(listed(&read(reviewer, "?to=2020-01-01".into()).await).is_empty());
+    assert_eq!(
+        listed(&read(reviewer, "?from=2020-01-01".into()).await).len(),
+        expect.len()
+    );
+    for wrong in ["?read=maybe", "?key=nonsense", "?after=nonsense"] {
+        let (status, ..) = fetch(f, reviewer, &format!("/orgs/{org}/signed{wrong}")).await;
+        assert_eq!(status, 400, "{wrong}");
+    }
+    // People who only upload see their own, in the spreadsheet too. Other organisations see nothing.
+    let mine = listed(&read(author, String::new()).await);
+    assert!(!mine.is_empty());
+    assert!(listed(&read(other, String::new()).await)
+        .iter()
+        .all(|id| !mine.contains(id)));
+    let (status, ..) = fetch(f, reviewer, &format!("/orgs/{}/signed", f.orgs[1])).await;
+    assert!(status == 401 || status == 403 || status == 404, "{status}");
+    let sheet = |who: &(String, String), query: &str| {
+        let (who, path) = (who.clone(), format!("/orgs/{org}/signed/export{query}"));
+        async move {
+            let (status, headers, bytes) = fetch(f, &who, &path).await;
+            assert_eq!(status, 200);
+            assert_eq!(headers["content-type"], "text/csv; charset=utf-8");
+            String::from_utf8(bytes).unwrap()
+        }
+    };
+    let everything = sheet(reviewer, "").await;
+    for (id, ..) in &expect {
+        assert!(everything.contains(&format!("/scripts/{id}\"")), "{id}");
+    }
+    assert_eq!(everything.matches("Nobody read it").count(), unread);
+    assert!(!everything.contains("\"You\""));
+    let own = sheet(author, "").await;
+    assert_eq!(own.matches("/scripts/").count(), mine.len());
+    assert_eq!(
+        sheet(reviewer, "?read=no")
+            .await
+            .matches("/scripts/")
+            .count(),
+        unread
+    );
+    let entries = f.store.tenant(org).audit_page(0, 5000).await.unwrap();
+    let taken = entries
+        .iter()
+        .filter(|e| e.action == "script.register_exported");
+    assert_eq!(taken.count(), 3);
 }

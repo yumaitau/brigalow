@@ -1,0 +1,329 @@
+//! The register of signed files: every one, who approved it, or that nobody read it.
+use crate::{
+    intake::{self, sees_all},
+    log::{cell, Period},
+    outcome::When,
+    people::People,
+    web::{self, Shell, WebError},
+    AppState,
+};
+use askama::Template;
+use axum::{
+    body::{Body, Bytes},
+    extract::{Path, Query, State},
+    http::{header, HeaderMap, StatusCode},
+    response::{Html, IntoResponse, Response},
+};
+use brigalow_core::{
+    approvals::Decision,
+    rbac::{Action, Principal},
+};
+use brigalow_store::register::{Find, SignedFile};
+use serde::Deserialize;
+use serde_json::Value;
+use uuid::Uuid;
+
+type Result<T> = std::result::Result<T, WebError>;
+const PAGE: i64 = 50;
+/// Who read it before it was signed.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Read {
+    #[default]
+    All,
+    /// A person approved it.
+    Yes,
+    /// It passed every check, so nobody had to.
+    No,
+}
+impl Read {
+    const EVERY: [(Self, &'static str, &'static str); 3] = [
+        (Self::All, "all", "Everything"),
+        (Self::Yes, "yes", "Approved by a person"),
+        (Self::No, "no", "Nobody read it"),
+    ];
+    fn choice(self) -> Option<bool> {
+        match self {
+            Self::All => None,
+            Self::Yes => Some(true),
+            Self::No => Some(false),
+        }
+    }
+}
+#[derive(Deserialize)]
+pub struct RegisterQuery {
+    #[serde(default)]
+    read: Read,
+    #[serde(default)]
+    q: String,
+    key: Option<Uuid>,
+    after: Option<Uuid>,
+    #[serde(flatten)]
+    period: Period,
+}
+impl RegisterQuery {
+    fn find(&self, p: &Principal) -> Find {
+        let text: String = self.q.trim().chars().take(200).collect();
+        Find {
+            // Someone who only uploads sees their own files, as everywhere else.
+            submitter: (!sees_all(p)).then(|| p.actor.clone()),
+            text: (!text.is_empty()).then_some(text),
+            read: self.read.choice(),
+            key: self.key,
+            from: self.period.from(),
+            to: self.period.to(),
+        }
+    }
+    /// The search, without which group is showing or which page, to carry into a link.
+    fn carry(&self) -> String {
+        let mut query = url::form_urlencoded::Serializer::new(self.period.query());
+        if !self.q.trim().is_empty() {
+            query.append_pair("q", self.q.trim());
+        }
+        if let Some(key) = self.key {
+            query.append_pair("key", &key.to_string());
+        }
+        query.finish()
+    }
+}
+pub(crate) struct Entry {
+    pub id: Uuid,
+    pub name: String,
+    pub path: Option<String>,
+    pub signed: Option<When>,
+    /// Nobody, if it passed every check and didn't need anyone.
+    pub approved_by: Option<String>,
+    pub who: String,
+    pub reference: Option<String>,
+    pub deleted: bool,
+}
+/// Everyone who approved it, oldest decision first.
+fn approvers(file: &SignedFile) -> impl Iterator<Item = &str> {
+    let request = file.listed.request.iter();
+    request
+        .flat_map(|r| &r.decisions)
+        .filter(|d| d.decision == Decision::Approve)
+        .map(|d| d.actor.as_str())
+}
+impl Entry {
+    pub(crate) fn new(file: &SignedFile, people: &People) -> Self {
+        let listed = &file.listed;
+        let request = listed.request.as_ref();
+        let names: Vec<String> = approvers(file).map(|a| people.short(a)).collect();
+        Self {
+            id: listed.intake.id,
+            name: listed.intake.name.clone(),
+            path: file.path.clone(),
+            signed: request.and_then(|r| r.closed_at).map(When),
+            approved_by: request
+                .and_then(|r| r.approval.as_ref())
+                .map(|_| names.join(", ")),
+            who: people.short(&listed.intake.principal.actor),
+            reference: listed.intake.reference.clone(),
+            deleted: listed.deleted_at.is_some(),
+        }
+    }
+}
+pub(crate) struct Group {
+    pub name: &'static str,
+    pub label: &'static str,
+    pub current: bool,
+}
+#[derive(Template)]
+#[template(path = "register.html")]
+pub(crate) struct RegisterTemplate {
+    pub shell: Shell,
+    /// Whether this is everyone's files, or only the reader's.
+    pub all: bool,
+    pub search: String,
+    pub from: String,
+    pub to: String,
+    pub read: &'static str,
+    pub groups: Vec<Group>,
+    pub key: Option<Uuid>,
+    pub carry: String,
+    pub total: i64,
+    pub unread: i64,
+    pub entries: Vec<Entry>,
+    pub older: Option<Uuid>,
+    pub first_page: bool,
+}
+impl RegisterTemplate {
+    /// Whether anything narrows the list down.
+    fn narrowed(&self) -> bool {
+        self.read != "all" || !self.carry.is_empty()
+    }
+}
+async fn people(
+    state: &AppState,
+    p: &Principal,
+    viewer: &str,
+    files: &[SignedFile],
+) -> Result<People> {
+    let actors = files.iter().flat_map(|f| intake::involved(&f.listed));
+    Ok(People::load(&state.store.tenant(p.org_id), viewer, actors).await?)
+}
+pub async fn page(
+    State(state): State<AppState>,
+    Path(org): Path<Uuid>,
+    Query(query): Query<RegisterQuery>,
+    headers: HeaderMap,
+) -> Result<Html<String>> {
+    let session = reader(&state, org, &headers).await?;
+    let p = &session.principal;
+    let find = query.find(p);
+    let tenant = state.store.tenant(org);
+    let mut files = tenant.signed(&find, query.after, PAGE + 1).await?;
+    let (total, unread) = tenant.count_signed(&find).await?;
+    let more = files.len() as i64 > PAGE;
+    files.truncate(PAGE as usize);
+    let people = people(&state, p, &p.actor, &files).await?;
+    let group = |(choice, name, label): (Read, _, _)| Group {
+        name,
+        label,
+        current: choice == query.read,
+    };
+    let read = Read::EVERY.iter().find(|(r, ..)| *r == query.read);
+    let page = RegisterTemplate {
+        shell: Shell::load(&state, org, &session, "scripts").await?,
+        all: sees_all(p),
+        read: read.map_or("all", |r| r.1),
+        groups: Read::EVERY.map(group).into(),
+        key: query.key,
+        carry: query.carry(),
+        total,
+        unread,
+        entries: files.iter().map(|f| Entry::new(f, &people)).collect(),
+        older: files.last().filter(|_| more).map(|f| f.listed.intake.id),
+        first_page: query.after.is_none(),
+        from: find
+            .from
+            .map(|_| query.period.from.clone())
+            .unwrap_or_default(),
+        to: find.to.map(|_| query.period.to.clone()).unwrap_or_default(),
+        search: find.text.unwrap_or_default(),
+    };
+    page.render()
+        .map(Html)
+        .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))
+}
+async fn reader(
+    state: &AppState,
+    org: Uuid,
+    headers: &HeaderMap,
+) -> Result<brigalow_store::identity::Credential> {
+    if !intake::enabled(state, org) {
+        return Err(WebError(StatusCode::NOT_FOUND));
+    }
+    let session = web::session(state, headers, org).await?;
+    if !session.principal.allows(Action::Read) {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    Ok(session)
+}
+const HEADINGS: &str = "\u{feff}\"File\",\"Where it was in its folder\",\"Signed (UTC)\",\"Approved by\",\"Uploaded by\",\"Uploaded (UTC)\",\"Ticket or change number\",\"Where it came from\",\"What the checks found\",\"SHA-256 of the original\",\"Key\",\"Link\"\r\n";
+/// One file for a spreadsheet. It names people in full, because whoever reads it may not know them.
+fn row(file: &SignedFile, people: &People, org: Uuid, site: &str) -> String {
+    let intake = &file.listed.intake;
+    let request = file.listed.request.as_ref();
+    let at = |t: Option<i64>| t.map(|t| When(t).plain()).unwrap_or_default();
+    let approved: Vec<String> = approvers(file).map(|a| people.full(a)).collect();
+    let found = intake.verdict.iter().flat_map(|v| v.found());
+    let found: Vec<&str> = found.map(|f| f.detail.as_str()).collect();
+    let cells = [
+        intake.name.clone(),
+        file.path.clone().unwrap_or_default(),
+        at(request.and_then(|r| r.closed_at)),
+        match request.and_then(|r| r.approval.as_ref()) {
+            Some(_) => approved.join("; "),
+            None => "Nobody read it. It passed every check".into(),
+        },
+        people.full(&intake.principal.actor),
+        at(Some(file.listed.created_at)),
+        intake.reference.clone().unwrap_or_default(),
+        intake.origin.clone().unwrap_or_default(),
+        found.join("; "),
+        intake.sha256.clone(),
+        file.key.map(|k| k.to_string()).unwrap_or_default(),
+        format!("{site}/orgs/{org}/scripts/{}", intake.id),
+    ];
+    let mut line = cells.map(|c| cell(&c)).join(",");
+    line += "\r\n";
+    line
+}
+/// Everything the search finds, for a spreadsheet. It's sent a part at a time, however long it is.
+pub async fn export(
+    State(state): State<AppState>,
+    Path(org): Path<Uuid>,
+    Query(query): Query<RegisterQuery>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let session = reader(&state, org, &headers).await?;
+    let p = session.principal;
+    let find = query.find(&p);
+    let site = web::site(&state)?.to_string();
+    state
+        .store
+        .tenant(org)
+        .record(
+            &p.actor,
+            "script.register_exported",
+            &org.to_string(),
+            Value::Null,
+        )
+        .await?;
+    let first = futures_util::stream::once(async {
+        Ok::<_, std::io::Error>(Bytes::from_static(HEADINGS.as_bytes()))
+    });
+    let start = (None, state, p, find, site);
+    let rest =
+        futures_util::stream::try_unfold(start, move |(after, state, p, find, site)| async move {
+            let failed = || std::io::Error::other("the register is unavailable");
+            let tenant = state.store.tenant(org);
+            let files = tenant
+                .signed(&find, after, 500)
+                .await
+                .map_err(|_| failed())?;
+            let Some(last) = files.last().map(|f| f.listed.intake.id) else {
+                return Ok(None);
+            };
+            // Nobody is "You" in a file that gets passed on.
+            let people = people(&state, &p, "", &files).await.map_err(|_| failed())?;
+            let text: String = files.iter().map(|f| row(f, &people, org, &site)).collect();
+            Ok(Some((
+                Bytes::from(text),
+                (Some(last), state, p, find, site),
+            )))
+        });
+    let body = Body::from_stream(futures_util::StreamExt::chain(first, rest));
+    let name = "attachment; filename=\"brigalow-signed-files.csv\"";
+    let headers = [
+        (header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+        (header::CONTENT_DISPOSITION, name),
+    ];
+    Ok((headers, body).into_response())
+}
+#[cfg(test)]
+pub(crate) fn sample(shell: Shell, entries: Vec<Entry>, read: &'static str) -> RegisterTemplate {
+    let group = |(_, name, label): (Read, _, _)| Group {
+        name,
+        label,
+        current: name == read,
+    };
+    RegisterTemplate {
+        shell,
+        all: true,
+        search: String::new(),
+        from: String::new(),
+        to: String::new(),
+        read,
+        groups: Read::EVERY.map(group).into(),
+        key: None,
+        carry: String::new(),
+        total: 312,
+        unread: if read == "yes" { 0 } else { 274 },
+        entries,
+        older: Some(Uuid::from_u128(9)),
+        first_page: true,
+    }
+}

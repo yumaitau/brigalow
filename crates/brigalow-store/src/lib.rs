@@ -22,6 +22,7 @@ pub mod mail;
 pub mod people;
 pub mod private_ca;
 mod rate_limit;
+pub mod register;
 pub mod retention;
 pub mod signing;
 

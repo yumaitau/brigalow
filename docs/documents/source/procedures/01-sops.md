@@ -331,6 +331,8 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
 
 **Find out what was signed**
 
+If you can still open Brigalow and you trust the server, start with **Keys**, choose the key, then **See the files it signed**. **Download for Excel** gives you the list. The next two steps don't rely on the server, so do them as well.
+
 4. Get every signature Brigalow asked for. In your SIEM:
 
    ```kusto
@@ -510,13 +512,14 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    ```
 
    If you run your own HSM instead of Azure Key Vault, use a signed checkpoint from `brigalow-audit checkpoint`.
-4. Save the file, named with the date, where only auditors can change it.
+4. Get the month's list of signed files. Open **Scripts** and choose **Signed files**. Set **From** and **To** to the month, choose **Search**, then **Download for Excel**. Look through **Nobody read it** for anything you didn't expect.
+5. Save both files, named with the date, where only auditors can change them.
 
 **Check it worked.** The tool says how many entries it verified, and both hashes are the same.
 
 **If it goes wrong.** If verification fails or the hashes differ, **treat it as a security incident**. Keep the file, don't change anything, and compare it with last month's copy to find where they first differ.
 
-**Record.** The file, the number of entries, the last hash, and who checked it.
+**Record.** The files, the number of entries, the last hash, how many files were signed, and who checked them.
 
 # Upgrade Brigalow
 

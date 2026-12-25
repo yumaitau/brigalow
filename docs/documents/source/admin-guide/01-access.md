@@ -211,6 +211,21 @@ Every important action adds an entry: sign-ins, uploads, results, decisions, dow
 4. Choose **Decisions**, **Sign-ins and access** or another filter to narrow it down.
 5. Choose **Entry** and its number to see everything that was stored.
 
+## List what's been signed
+
+Assessors often ask for this first. **Signed files** lists every file Brigalow has signed, who approved it, or that nobody read it.
+
+![Every signed file, and who approved it](images/signed-files.png)
+
+1. Open **Scripts** and choose **Signed files** at the top.
+2. Choose **Nobody read it** for files that were signed automatically, or **Approved by a person** for the rest.
+3. To look at a period, set **From** and **To** before you search. You can also search for a file's name or a ticket number.
+4. Choose **Download for Excel** for everything the search found. It has the approvers' full names, the ticket number, what the checks found, and the fingerprint of each original.
+
+Files stay on the list after Brigalow deletes its copies. People who only upload see their own files here.
+
+To see what one key signed, open **Keys**, choose the key, then **See the files it signed**. The list covers files people upload. Signatures your build system asked for are in **Approvals** and the audit log.
+
 ## Give an assessor evidence
 
 ![Giving an assessor evidence](diagrams/guide-audit.png)

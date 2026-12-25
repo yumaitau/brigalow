@@ -272,6 +272,7 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
         "notification.delivered" => said("told your systems about a request"),
         "notification.failed" => said("couldn\u{2019}t tell your systems about a request"),
         "audit.exported" => said("downloaded the audit log"),
+        "script.register_exported" => said("downloaded the list of signed files"),
         "siem.tested" => said("sent a test entry to your SIEM"),
         "email.sent" => said("sent an email"),
         "threat.found_later" => said("found a signed file on a threat list"),
@@ -336,9 +337,9 @@ pub struct LogQuery {
 #[derive(Default, Deserialize)]
 pub struct Period {
     #[serde(default)]
-    from: String,
+    pub(crate) from: String,
     #[serde(default)]
-    to: String,
+    pub(crate) to: String,
     #[serde(default)]
     from_at: String,
     #[serde(default)]
@@ -368,14 +369,14 @@ impl Period {
                 .unwrap_or(utc),
         )
     }
-    fn from(&self) -> Option<i64> {
+    pub(crate) fn from(&self) -> Option<i64> {
         Self::moment(&self.from, &self.from_at, 0)
     }
     /// The end of the last day.
-    fn to(&self) -> Option<i64> {
+    pub(crate) fn to(&self) -> Option<i64> {
         Self::moment(&self.to, &self.to_at, 1)
     }
-    fn query(&self) -> String {
+    pub(crate) fn query(&self) -> String {
         let mut query = url::form_urlencoded::Serializer::new(String::new());
         for (name, date, at) in [
             ("from", &self.from, self.from()),
@@ -451,7 +452,7 @@ pub async fn page(
     .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))
 }
 /// Quotes a value for CSV. A leading =, +, - or @ would run as a formula in Excel.
-fn cell(value: &str) -> String {
+pub(crate) fn cell(value: &str) -> String {
     let trimmed = value.trim_start();
     let guard = if value.starts_with(['=', '+', '-', '@', '\t', '\r', '\n'])
         || trimmed.starts_with(['=', '+', '-', '@'])

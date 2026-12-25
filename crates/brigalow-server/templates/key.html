@@ -53,7 +53,7 @@
 <dt>Project</dt><dd>{{ project }}</dd>
 <dt>Kept in</dt><dd><code>{{ backend }}</code></dd>
 <dt>Algorithm</dt><dd>{{ algorithm }}</dd>
-<dt>For</dt><dd>{{ purpose }}{% if offline %}. Offline: it only signs while a release window is open{% endif %}</dd>
+<dt>For</dt><dd>{{ purpose }}{% if offline %}. Offline: it only signs while a release window is open{% endif %}{% if signs_uploads %}. <a href="/orgs/{{ shell.org }}/signed?key={{ id }}">See the files it signed</a>{% endif %}</dd>
 <dt>Trust</dt><dd><span class="badge"{% if !trust_tone.is_empty() %} data-tone="{{ trust_tone }}"{% endif %}>{{ trust_label }}</span>{% if let Some(a) = &anchor %} {{ a }}{% endif %}</dd>
 <dt>Public key’s SHA-256</dt><dd><code>{% for part in public_fingerprint.split(':') %}{% if !loop.first %}:<wbr>{% endif %}{{ part }}{% endfor %}</code></dd>
 </dl>

@@ -991,6 +991,8 @@ pub(crate) struct ListTemplate {
     pub shell: web::Shell,
     pub can_upload: bool,
     pub all: bool,
+    /// There are more than it shows.
+    pub latest_only: bool,
     pub projects: Vec<(Uuid, String)>,
     pub filters: Vec<Filter>,
     pub show: &'static str,
@@ -1073,6 +1075,7 @@ async fn render_list(
             shell: web::Shell::load(state, org, session, "scripts").await?,
             can_upload: p.allows(Action::Submit) && !projects.is_empty(),
             all,
+            latest_only: listed.len() == 100,
             projects,
             show: filters.iter().find(|f| f.current).map_or("all", |f| f.name),
             filters,

@@ -949,6 +949,7 @@ fn list(viewer: &str, show: Show, rows: Vec<Row>) -> ListTemplate {
         },
         can_upload: true,
         all: viewer != "sam",
+        latest_only: false,
         projects: vec![(Uuid::from_u128(2), "Internal scripts".into())],
         show: filters.iter().find(|f| f.current).unwrap().name,
         filters,
@@ -1249,6 +1250,39 @@ fn pages() -> Vec<(&'static str, String)> {
                 .render(),
             ),
         ),
+        ("signed-files", {
+            let entry = |n: u128, name: &str, by: Option<&str>, who: &str| crate::register::Entry {
+                id: Uuid::from_u128(n),
+                name: name.into(),
+                path: None,
+                signed: Some(When(NOW - 5_000 * n as i64)),
+                approved_by: by.map(Into::into),
+                who: who.into(),
+                reference: None,
+                deleted: false,
+            };
+            let entries = vec![
+                entry(1, "Get-LargeFiles.ps1", None, "Sam Riley"),
+                crate::register::Entry {
+                    reference: Some("CHG0031337".into()),
+                    ..entry(2, "Restart-PrintSpooler.ps1", Some("You"), "Sam Riley")
+                },
+                crate::register::Entry {
+                    path: Some("Month end/Archive/Get-Status.ps1".into()),
+                    ..entry(3, "Get-Status.ps1", None, "Jo Nguyen")
+                },
+                entry(4, "Budget 2027.xlsm", Some("Jo Nguyen, Priya Shah"), "Sam Riley"),
+                crate::register::Entry {
+                    deleted: true,
+                    ..entry(5, "ToolSetup.msi", Some("Priya Shah"), "Jo Nguyen")
+                },
+            ];
+            render(crate::register::sample(shell("scripts"), entries, "all").render())
+        }),
+        ("scripts-latest", {
+            let page = list("alex", Show::All, rows("alex"));
+            render(ListTemplate { latest_only: true, ..page }.render())
+        }),
         ("folders", render(folder_list("sam", Takes::default()).render())),
         ("folders-with-macros", render(folder_list("sam", MACROS).render())),
         ("folders-all", render(folder_list("alex", MACROS).render())),
@@ -2256,6 +2290,7 @@ fn guides_name_only_buttons_links_and_messages_that_exist() {
                     "",
                     "/scripts",
                     "/folders",
+                    "/signed",
                     "/requests",
                     "/keys",
                     "/policies",
