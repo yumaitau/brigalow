@@ -3,7 +3,7 @@ import re
 import urllib.parse
 import uuid
 
-# Everyone on GitHub or gitlab.com gets identities from the same place, so a loose rule would trust strangers.
+# Everyone on GitHub or GitLab gets identities from the same place, so a loose rule would trust strangers.
 # The numeric ID matters as well as the path, because someone else can take a deleted repo/project's name.
 GITHUB = ("repository", "repository_id", "ref", "workflow_ref")
 GITLAB = ("project_path", "project_id", "ref", "ref_type", "ref_protected", "pipeline_source")
@@ -13,9 +13,10 @@ def github(issuer):
     return (urllib.parse.urlsplit(issuer).hostname or "").startswith("token.actions.")
 
 
-def gitlab_saas(issuer):
+def gitlab(issuer, claims):
+    """Your own GitLab server as well as gitlab.com: everyone who can use it can get an identity from it."""
     host = (urllib.parse.urlsplit(issuer).hostname or "").lower()
-    return host == "gitlab.com" or host.endswith(".gitlab.com")
+    return host == "gitlab.com" or host.endswith(".gitlab.com") or host.startswith("gitlab.") or "project_path" in claims
 
 
 def web(value):
@@ -40,21 +41,21 @@ def rule(name, issuer, claims):
         if not re.fullmatch(re.escape(claims["repository"]) + r"/\.github/workflows/[^/@]+\.ya?ml@refs/(heads|tags)/.+", claims["workflow_ref"]):
             raise SystemExit(f"{name}: workflow_ref must look like {claims['repository']}/.github/workflows/sign.yml@refs/heads/main")
         return
-    if gitlab_saas(issuer):
+    if gitlab(issuer, claims):
         if missing := [c for c in GITLAB if c not in claims]:
             raise SystemExit(f"{name}: add {', '.join(missing)}. Without {'it' if len(missing) == 1 else 'them'}, Brigalow could trust a pipeline you didn't mean")
         if not re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+", claims["project_path"]):
             raise SystemExit(f"{name}: project_path must be group/project (or group/subgroup/project)")
         if not claims["project_id"].isdigit():
-            raise SystemExit(f"{name}: project_id must be the numeric GitLab project ID")
+            raise SystemExit(f"{name}: project_id is a number. GitLab shows it on the project's page, under the three dots")
         if any(c.isspace() for c in claims["ref"]):
-            raise SystemExit(f"{name}: ref must be a single branch or tag name without whitespace")
+            raise SystemExit(f"{name}: ref is the name of one branch or tag, such as main")
         if claims["ref_type"] not in ("branch", "tag"):
             raise SystemExit(f"{name}: ref_type must be \"branch\" or \"tag\"")
         if claims["ref_protected"] != "true":
-            raise SystemExit(f"{name}: ref_protected must be \"true\" on gitlab.com so unprotected branches cannot sign")
+            raise SystemExit(f"{name}: ref_protected must be \"true\". Otherwise anyone who can push a branch with that name could sign")
         if claims["pipeline_source"] not in ("push", "web", "schedule", "api", "trigger", "parent_pipeline"):
-            raise SystemExit(f"{name}: pipeline_source must be a non-merge-request trigger such as \"push\"")
+            raise SystemExit(f"{name}: pipeline_source must be how the pipeline starts, such as \"push\". Merge requests can't be trusted, because anyone who can open one could sign")
 
 
 def authorities(systems, org, project):

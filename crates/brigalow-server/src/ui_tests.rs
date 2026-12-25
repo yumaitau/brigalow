@@ -1706,11 +1706,12 @@ fn pages() -> Vec<(&'static str, String)> {
             let key = signing_key(100, KeyState::Active, Purpose::Release);
             let mut offline = signing_key(104, KeyState::Active, Purpose::Release);
             offline.offline = true;
+            let uploads = signing_key(103, KeyState::Active, Purpose::Intake);
             let policy = |id, name: &str, approval, claims: &[(&str, &str)]| brigalow_core::policy::Policy {
                 id: Uuid::from_u128(id),
                 name: name.into(),
                 project: key.project,
-                key: key.key.id,
+                key: if claims.is_empty() { uploads.key.id } else { key.key.id },
                 purpose: if claims.is_empty() { Purpose::Intake } else { Purpose::Release },
                 claims: claims.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect(),
                 algorithms: vec![brigalow_core::keys::Algorithm::Rsa3072],
@@ -1745,7 +1746,7 @@ fn pages() -> Vec<(&'static str, String)> {
                 crate::manage::policies_view(
                     administrator("policies"),
                     &[(key.project, "Internal scripts".into())],
-                    &[key.clone(), offline],
+                    &[uploads.clone(), key.clone(), offline],
                     &[
                         policy(200, "uploads", None, &[]),
                         policy(201, "uploads-reviewed", rule(&["role:approver"], 1), &[]),

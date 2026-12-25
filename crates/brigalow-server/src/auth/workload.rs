@@ -81,7 +81,8 @@ impl Identity {
                 .into_iter()
                 .map(|name| (name.clone(), kept(&claims, name).unwrap_or_default()))
                 .collect(),
-            run: kept(&claims, "run_id"),
+            // GitLab calls it something else.
+            run: kept(&claims, "run_id").or_else(|| kept(&claims, "pipeline_id")),
         })
     }
     pub async fn workload(
