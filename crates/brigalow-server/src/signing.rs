@@ -310,7 +310,9 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
             request.timestamp = timestamp;
             request.state = RequestState::Signed;
         }
-        Err(_) => {
+        Err(e) => {
+            // The person only sees that signing failed. An operator needs to know which part of it.
+            tracing::warn!(%org, %id, error = %e, "signing failed");
             request.state = RequestState::Failed;
             request.failure = Some("signing_or_timestamp_failed".into());
         }
@@ -318,6 +320,36 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
     tenant.finish_sign(&request).await?;
     state.notifications.finished(&tenant, &request);
     Ok(Some(request))
+}
+/// Asks again when the timestamp service is busy or doesn't answer. That's safe, because a timestamp covers a signature
+/// that's already made: the signing key isn't used again. A wrong answer is never asked for twice.
+async fn stamped(
+    tsa: &brigalow_crypto::timestamp::Client,
+    signature: &[u8],
+    id: Uuid,
+) -> std::result::Result<Vec<u8>, brigalow_crypto::Error> {
+    use brigalow_crypto::Error;
+    let mut waits = tsa.waits.iter();
+    loop {
+        let now = u64::try_from(crate::auth::now()).map_err(|_| Error::Backend)?;
+        match tsa.stamp(signature, now).await {
+            Err(Error::Backend) => match waits.next() {
+                Some(wait) => {
+                    tracing::info!(%id, "the timestamp service didn't answer; trying again");
+                    tokio::time::sleep(*wait).await;
+                }
+                None => {
+                    tracing::warn!(%id, "the timestamp service didn't answer");
+                    return Err(Error::Backend);
+                }
+            },
+            Err(e) => {
+                tracing::warn!(%id, "the timestamp service sent an answer that can't be trusted");
+                return Err(e);
+            }
+            done => return done,
+        }
+    }
 }
 type Produced = (
     Vec<u8>,
@@ -420,10 +452,7 @@ async fn produce(
     let mut token = None;
     if policy.timestamp != Timestamp::Disabled {
         let result = match &state.tsa {
-            Some(tsa) => {
-                let ts_now = u64::try_from(crate::auth::now()).map_err(|_| Error::Backend)?;
-                tsa.stamp(&signature, ts_now).await
-            }
+            Some(tsa) => stamped(tsa, &signature, request.submission.request_id).await,
             None => Err(Error::Unavailable),
         };
         match result {

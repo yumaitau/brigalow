@@ -24,11 +24,16 @@ ess_cert_id_chain=no
 ess_cert_id_alg=sha256
 """)
 class Handler(BaseHTTPRequestHandler):
+    busy=0
     def log_message(self,*args): pass
     def do_POST(self):
         size=int(self.headers.get("Content-Length","0"))
         if size<1 or size>4096 or self.path=="/down":
             self.send_error(503); return
+        if self.path=="/busy":
+            # Turns away two of every three, like a public service having a bad minute.
+            Handler.busy+=1
+            if Handler.busy%3: self.send_error(503); return
         query=self.rfile.read(size)
         (root/"query").write_bytes(query)
         result=subprocess.run(["openssl","ts","-reply","-config",str(root/"tsa.cnf"),"-queryfile",str(root/"query"),"-out",str(root/"response")],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)

@@ -63,7 +63,7 @@ Verification uses independent tools where possible (OpenSSL and `osslsigncode`),
 - **AT-POL-03 Unknown policy or project.** Returns 404, logs an audit entry, never signs.
 - **AT-SIGN-01 Raw signature.** `brig sign --policy test --format raw file.bin` produces a signature that `openssl pkeyutl -verify` accepts with the exported public key. The server receives only the digest (assert request body size and content in a test hook).
 - **AT-SIGN-02 Detached CMS.** `brig sign --format cms` output verifies with `openssl cms -verify -binary -content file.bin -CAfile test-ca.pem`.
-- **AT-SIGN-03 Timestamp.** With a local test TSA, the CMS carries an RFC 3161 token; `openssl ts -verify` succeeds against the TSA cert. With the TSA down and `timestamp=required`, signing fails and nothing is returned.
+- **AT-SIGN-03 Timestamp.** With a local test TSA, the CMS carries an RFC 3161 token; `openssl ts -verify` succeeds against the TSA cert. A TSA that's busy is asked up to four times within a minute, without using the signing key again. If it's still down and `timestamp=required`, signing fails and nothing is returned.
 - **AT-VER-01 Checking signed files.** `brig verify` accepts a script, workbook, program, control, installer and separate signature that Brigalow signed. Refused: changed contents, anything added after the signature or hidden beside it, an installer with parts moved or something added to its end, a signature made for another kind of file, an older macro signature, an expired certificate without a checked timestamp, and an issuer that isn't the one given. A timestamp never extends a certificate marked for lifetime signing.
 
 ## Approvals and release windows

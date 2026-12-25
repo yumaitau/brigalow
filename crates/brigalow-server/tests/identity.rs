@@ -1962,26 +1962,45 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
         .execute(&f.admin)
         .await
         .unwrap();
-    let down = brigalow_crypto::timestamp::Client::new(
-        &format!("{}/down", std::env::var("BRIGALOW_TEST_TSA_URL").unwrap()),
-        Some(&std::fs::read(secrets.join("ca.crt")).unwrap()),
-        std::fs::read(secrets.join("tsa.der")).unwrap(),
-        vec![std::fs::read(secrets.join("ca.der")).unwrap()],
-    )
-    .unwrap();
-    f.router = application(AppState {
-        intake: None,
-        portal: Default::default(),
-        workers: Default::default(),
-        rate_limit: Default::default(),
-        gates: Default::default(),
-        notifications: Default::default(),
-        store: f.store.clone(),
-        identity: Some(f.identity.clone()),
-        mode: Mode::Lab,
-        keys: Some(f.keys.clone()),
-        tsa: Some(down),
-    });
+    let timestamps = |path: &str, tries: usize| {
+        let mut client = brigalow_crypto::timestamp::Client::new(
+            &format!("{}/{path}", std::env::var("BRIGALOW_TEST_TSA_URL").unwrap()),
+            Some(&std::fs::read(secrets.join("ca.crt")).unwrap()),
+            std::fs::read(secrets.join("tsa.der")).unwrap(),
+            vec![std::fs::read(secrets.join("ca.der")).unwrap()],
+        )
+        .unwrap();
+        client.waits = vec![std::time::Duration::from_millis(20); tries - 1];
+        client
+    };
+    let with_timestamps = |tsa| {
+        application(AppState {
+            intake: None,
+            portal: Default::default(),
+            workers: Default::default(),
+            rate_limit: Default::default(),
+            gates: Default::default(),
+            notifications: Default::default(),
+            store: f.store.clone(),
+            identity: Some(f.identity.clone()),
+            mode: Mode::Lab,
+            keys: Some(f.keys.clone()),
+            tsa: Some(tsa),
+        })
+    };
+    let (busy, down) = (
+        with_timestamps(timestamps("busy", 3)),
+        with_timestamps(timestamps("down", 3)),
+    );
+    // A service that turns two tries away gives a timestamp on the third.
+    f.router = busy;
+    let patient = input(policy.id);
+    let result = request(&f, "POST", &submit, None, Some(&token), None, patient).await;
+    assert_eq!(result.0, 201, "{}", result.2);
+    let patient: SignRequest = serde_json::from_str(&result.2).unwrap();
+    assert!(patient.output.is_some() && patient.timestamp.is_some());
+    // One that never answers gives nothing.
+    f.router = down;
     let failed = input(policy.id);
     let failed_id: Uuid = serde_json::from_value(failed["request_id"].clone()).unwrap();
     let result = request(&f, "POST", &submit, None, Some(&token), None, failed).await;
