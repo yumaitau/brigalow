@@ -78,6 +78,7 @@ def main():
     p.add_argument("--policies", default="scripts-auto,scripts-review", help="automatic and review policy names")
     p.add_argument("--macros", action="store_true", help="let people upload Office files with macros; a person approves every one")
     p.add_argument("--programs", action="store_true", help="let people upload .exe, .dll and .msi files; a person approves every one")
+    p.add_argument("--checks-at-once", type=int, choices=range(1, 21), default=6, metavar="1-20", help="how many files to check at once. Azure allows about 300 checks an hour unless Microsoft raises your limit, and 6 is enough to reach that")
     p.add_argument("--tsa", help="folder with url, signer.pem and root.pem for an HTTPS RFC 3161 service")
     p.add_argument("--artifact-signing", help="JSON: url, root (PEM file) and profiles [{id, purpose, account, profile}]")
     p.add_argument("--sentinel", action="store_true", help="send the audit log to a Log Analytics table that Microsoft Sentinel can use")
@@ -351,6 +352,9 @@ purpose = {q(purpose)}
 key_name = {q(vault_key)}
 key_version = {q(version(vault_key))}
 """ for key, purpose, vault_key in (("script_key", "intake", script_key), ("file_key", "test", file_key))) + f"""
+[intake]
+checks_at_once = {a.checks_at_once}
+
 [intake.scanner]
 kind = "azure_container_instances"
 client_id = {q(out["identityClientId"])}

@@ -71,7 +71,7 @@ First, in the [recommended order](docs/research/macrosine.md#recommended-order):
 
 Also planned, in no order:
 
-- Checking more files at once, and sending batches without a browser, for backlogs much bigger than 1,000 files.
+- Sending batches without a browser, and a faster sandbox, for backlogs much bigger than 1,000 files. Azure's containers allow about 300 checks an hour.
 - More file types: `.msix`, `.appx`, `.cab` and `.msp` ([decision 0007](docs/decisions/0007-programs.md)), and signing the files inside a package.
 - Keys in other clouds, such as AWS KMS. There's a first version on a branch that still needs work.
 - A signed software bill of materials for what people sign. The same goes for this.

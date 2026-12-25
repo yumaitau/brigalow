@@ -133,7 +133,8 @@ The picture shows scripts. An Office file, program or installer never goes strai
 | Upload size and count | 100 MB and 20 files. A folder can have 1,000 files, sent one at a time |
 | Uploads being received at the same time | 2. Others wait their turn |
 | Files being checked, or waiting to be, for each person | 50 |
-| Files being checked at the same time | 3. A program or installer uses all three places, because checking one holds a few copies of it in memory |
+| Files being checked at the same time | 6 on Azure, and 3 elsewhere, unless you change it. Folders use two thirds of the places. A program or installer uses them all, because checking one holds a few copies of it in memory |
+| Checks an hour | About 300. That's how many containers Azure lets a subscription create, unless Microsoft raises it. After that, files wait |
 | Time a file can wait to be checked | No limit. One that a restart interrupted is marked **Couldn't finish** 30 minutes after its upload |
 | Time to start a sandbox | 10 minutes at most |
 | Time a script may run | 45 seconds |

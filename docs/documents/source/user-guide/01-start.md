@@ -1102,7 +1102,7 @@ Your own files are never changed.
 |---|---|
 | Files in one folder, including the folders inside it | 1,000 |
 | Size of each file | 20 MB |
-| Files from folders being checked at once | 2, so nobody else has to wait for yours |
+| Files from folders being checked at once | 4 of the 6 places on Azure, so nobody else has to wait for yours |
 
 If yours is bigger, send the folders inside it one at a time. Or ask your administrator to run the signing report. It finds the files that need signing and sorts them into folders of 1,000.
 

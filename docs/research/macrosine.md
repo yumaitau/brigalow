@@ -48,7 +48,7 @@ Its [case study](https://docs.fujitsu/documents/apac-adauntingtaskofofficemacrom
 ## Where Macrosine is ahead
 
 1. **Experience with Office macros.** This is most of its market. Brigalow now checks and signs them without Windows, using the newest "V3" signature that ASD asks for, and [Office 2024 accepts the result](../proof/office-macros/README.md). But it's new, and nobody uses it for real work yet. Macrosine also runs macros in a commercial sandbox, and Brigalow can't run them at all.
-2. **Very large backlogs.** Brigalow takes 1,000 files at a time and checks two at once. [A report](../guides/signing-report.md) now goes through a whole share, finds what isn't signed and sorts it into batches of 1,000. But someone still has to send each batch, and nobody has used it on hundreds of thousands of files.
+2. **Very large backlogs.** Brigalow takes 1,000 files at a time and checks up to six at once. Azure's own limit is about 300 an hour. [A report](../guides/signing-report.md) now goes through a whole share, finds what isn't signed and sorts it into batches of 1,000. But someone still has to send each batch, and nobody has used it on hundreds of thousands of files.
 3. **Ready-made integrations** with ServiceNow and commercial sandboxes.
 4. **More script types.** It says it supports "a range of scripting files". Brigalow accepts `.ps1`, `.psm1` and `.psd1`, Office files with macros, and `.exe`, `.dll`, `.ocx` and `.msi` files.
 5. **A supported product** with a vendor to call and government customers already using it.
@@ -58,4 +58,4 @@ Its [case study](https://docs.fujitsu/documents/apac-adauntingtaskofofficemacrom
 1. **Finish testing macros in Microsoft 365 Apps**, which most customers use. [Excel works](../proof/microsoft-365-apps/README.md). Word and PowerPoint presentations need a computer with a licence.
 2. **A Windows sandbox**, so fewer ordinary admin scripts need a reviewer.
 3. **A ServiceNow app.**
-4. **Checking more files at once**, and sending batches without a browser.
+4. **Sending batches without a browser**, and a faster sandbox than Azure's containers.

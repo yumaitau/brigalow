@@ -264,6 +264,8 @@ impl ArtifactSigningConfig {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IntakeConfig {
+    /// How many files are checked at once, from 1 to 20.
+    pub checks_at_once: Option<u32>,
     pub scanner: ScannerConfig,
     pub bindings: Vec<crate::intake::Binding>,
 }
@@ -726,6 +728,9 @@ impl Config {
         crate::intake::Service::new(
             intake.bindings.clone(),
             Scanner::new(target).map_err(ConfigError)?,
+            intake
+                .checks_at_once
+                .unwrap_or(crate::intake::CHECKS_AT_ONCE),
         )
         .map(Some)
         .map_err(ConfigError)

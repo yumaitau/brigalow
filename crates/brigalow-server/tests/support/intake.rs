@@ -289,6 +289,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
             programs: true,
         }],
         scanner,
+        3,
     )
     .unwrap();
     let mut trusted = f.identity.config.clone();

@@ -78,15 +78,29 @@ impl Takes {
         }
     }
 }
-/// How many files are checked at once.
-const SLOTS: u32 = 3;
-/// How many of those files from folders can use, so one person's folder never holds up everyone else.
-const FOLDER_SLOTS: usize = 2;
+/// How many files are checked at once, unless the settings say otherwise.
+pub const CHECKS_AT_ONCE: u32 = 3;
+/// How much can be in memory at once, however many files that is. Each check holds a few copies.
+const CONTENTS_AT_ONCE: usize = 3 * intake::MAX_SCRIPT_BYTES;
+/// How many places a file takes up. Most take one. With more places, a big file takes several.
+fn places(kind: Kind, size: usize, all: u32) -> u32 {
+    if kind == Kind::Program {
+        // Up to 50 MB, so it has the whole server to itself.
+        return all;
+    }
+    let one = CONTENTS_AT_ONCE / all as usize;
+    u32::try_from(size.div_ceil(one)).map_or(all, |n| n.clamp(1, all))
+}
+/// How many places files from folders can use, so one person's folder never holds up everyone else.
+fn for_folders(all: u32) -> u32 {
+    (all * 2 / 3).max(1)
+}
 #[derive(Clone)]
 pub struct Service {
     pub bindings: Arc<Vec<Binding>>,
     pub scanner: Arc<Scanner>,
     pub slots: Arc<Semaphore>,
+    pub checks_at_once: u32,
     /// Files from folders need one of these before they can wait for a slot.
     pub folder_slots: Arc<Semaphore>,
     /// Downloads of a folder's signed copies. Each one keeps the database busy for a while.
@@ -107,7 +121,11 @@ impl Service {
     pub fn new(
         bindings: Vec<Binding>,
         scanner: Scanner,
+        checks_at_once: u32,
     ) -> std::result::Result<Self, &'static str> {
+        if !(1..=20).contains(&checks_at_once) {
+            return Err("checks_at_once must be from 1 to 20");
+        }
         let mut seen = std::collections::BTreeSet::new();
         if bindings.is_empty()
             || bindings.iter().any(|b| {
@@ -124,8 +142,9 @@ impl Service {
         Ok(Self {
             bindings: Arc::new(bindings),
             scanner: Arc::new(scanner),
-            slots: Arc::new(Semaphore::new(SLOTS as usize)),
-            folder_slots: Arc::new(Semaphore::new(FOLDER_SLOTS)),
+            slots: Arc::new(Semaphore::new(checks_at_once as usize)),
+            checks_at_once,
+            folder_slots: Arc::new(Semaphore::new(for_folders(checks_at_once) as usize)),
             zips: Arc::new(Semaphore::new(2)),
             uploads: Arc::new(Semaphore::new(2)),
             working: Default::default(),
@@ -483,16 +502,23 @@ async fn process(
     let service = state.intake.as_ref().ok_or(Error::Invalid)?.clone();
     let _working = service.start(record.id);
     let tenant = state.store.tenant(record.principal.org_id);
+    let places = places(
+        intake::kind(&record.name),
+        record.size,
+        service.checks_at_once,
+    );
     let _folder_slot = match folder {
-        true => Some(service.folder_slots.clone().acquire_owned().await),
+        true => {
+            let most = for_folders(service.checks_at_once);
+            let turn = service.folder_slots.clone();
+            Some(turn.acquire_many_owned(places.min(most)).await)
+        }
         false => None,
     };
-    // A program can be 50 MB, and checking one holds a few copies, so it gets every slot to itself.
-    let alone = intake::kind(&record.name) == Kind::Program;
     let _slot = service
         .slots
         .clone()
-        .acquire_many_owned(if alone { SLOTS } else { 1 })
+        .acquire_many_owned(places)
         .await
         .map_err(|_| Error::Invalid)?;
     let (_, content) = tenant.intake(record.id).await?.ok_or(Error::NotFound)?;
@@ -1928,6 +1954,27 @@ async fn download_api(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn more_checks_at_once_never_means_more_in_memory() {
+        const MB: usize = 1_048_576;
+        // As it's always been: three files of any size, and a program alone.
+        for size in [0, 1, 5 * MB, intake::MAX_SCRIPT_BYTES] {
+            assert_eq!(places(Kind::Script, size, 3), 1, "{size}");
+        }
+        assert_eq!(places(Kind::Program, 1, 3), 3);
+        for all in 1..=20u32 {
+            assert_eq!(places(Kind::Script, 100_000, all), 1);
+            assert_eq!(places(Kind::Program, 100, all), all);
+            for size in (1..=20).map(|n| n * MB) {
+                let each = places(Kind::Macros, size, all);
+                assert!((1..=all).contains(&each));
+                assert!((all / each) as usize * size <= CONTENTS_AT_ONCE.max(size));
+            }
+            // Someone with one file never waits for a whole folder.
+            assert!(all < 2 || for_folders(all) < all);
+        }
+        assert_eq!((for_folders(1), for_folders(3), for_folders(6)), (1, 2, 4));
+    }
     #[test]
     fn a_refused_name_says_what_to_do() {
         let takes = |macros, programs| Takes { macros, programs };

@@ -11,7 +11,7 @@ Someone with the Submitter role can send a whole folder of scripts, and Office f
 3. **Nothing is left out silently.** Files that can run something but can't be signed here, such as `.bat`, `.vbs` and `.xls`, are listed with a reason. Only their names are sent. So is a file that's too big, already signed or couldn't be read.
 4. **A folder that stopped part way says so.** Brigalow knows how many files the browser set out to send, and doesn't call a folder finished until it got to the end.
 5. **Sending it again is safe.** Only files that are new, changed, were left out or couldn't be finished are sent. A file that's still being checked or reviewed can't be replaced, so a reviewer is never asked about something that's no longer there. A signed file is never replaced by a reason for leaving one out.
-6. **A folder waits behind people.** Its files use at most two of the three places for checking, and leave its owner room to upload something urgent.
+6. **A folder waits behind people.** Its files use at most two thirds of the places for checking, and leave its owner room to upload something urgent.
 7. **One email a day, not one for each file.** Reviewers get one message a day about a folder, and another before the first file closes. Its owner gets one when it's finished.
 8. **The originals are never touched.** Signed copies come back as `.zip` files with the same folders inside.
 
@@ -22,7 +22,7 @@ A folder can have 1,000 files of up to 20 MB each. Bigger ones can be sent a par
 ## What this doesn't do
 
 - **It doesn't search computers.** Someone has to choose each folder.
-- **It isn't fast.** The checks take about as long as they do for single uploads, two at a time.
+- **It isn't fast.** Each file has a new sandbox to itself, which takes about a minute. On Azure, four files from folders are checked at once. Azure's own limit is about 300 checks an hour.
 - **It can't tell whether an existing signature is good.** It says the file is already signed, and to check it in Windows.
 
 ## Alternatives

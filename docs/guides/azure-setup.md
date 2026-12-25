@@ -140,6 +140,8 @@ You should see `"status":"ok"`.
 
 The site takes PowerShell scripts. To take [Office files with macros](../script-portal.md#office-files-with-macros) too, add `--macros` to the command. To take [programs and installers](../script-portal.md#programs-and-installers), add `--programs`. Both can wait until everything else works.
 
+Brigalow checks 6 files at once, which is about as fast as Azure allows. [How to go faster](../script-portal.md#set-it-up).
+
 ## 7. Give the script key a certificate
 
 Sign in as a custodian. This makes two files, `session.txt` and `session.json`, that work like a password for up to an hour.

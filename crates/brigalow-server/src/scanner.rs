@@ -12,6 +12,43 @@ const ARM: &str = "https://management.azure.com";
 const API: &str = "api-version=2023-05-01";
 const PORT: u16 = 8088;
 
+/// How long a file can wait for Azure to allow another container.
+const PATIENCE: Duration = Duration::from_secs(3600);
+
+/// How asking Azure for a container went.
+enum Answer<T> {
+    Done(T),
+    /// Azure allows only so many new containers an hour. It sometimes says how long to wait.
+    Busy(Option<Duration>),
+    Failed(&'static str),
+}
+/// Keeps asking while Azure is busy, a little less often each time.
+fn patiently<T>(mut ask: impl FnMut() -> Answer<T>, mut wait: impl FnMut(Duration)) -> Result<T> {
+    let (mut waited, mut next) = (Duration::ZERO, Duration::from_secs(20));
+    loop {
+        match ask() {
+            Answer::Done(value) => return Ok(value),
+            Answer::Failed(why) => return Err(why),
+            Answer::Busy(_) if waited >= PATIENCE => return Err("sandbox_start"),
+            Answer::Busy(told) => {
+                let pause = told
+                    .unwrap_or(next)
+                    .clamp(Duration::from_secs(5), Duration::from_secs(300));
+                wait(pause);
+                waited += pause;
+                next = (next * 3 / 2).min(Duration::from_secs(120));
+            }
+        }
+    }
+}
+/// Whether Azure refused only because of how much is in use just now.
+fn busy(status: u16, body: &serde_json::Value) -> bool {
+    let code = body["error"]["code"].as_str().unwrap_or_default();
+    status == 429
+        || (status == 409
+            && (code.contains("Quota") || matches!(code, "ServiceUnavailable" | "TooManyRequests")))
+}
+
 pub struct Azure {
     pub identity: ManagedIdentity,
     pub subscription: Uuid,
@@ -134,16 +171,31 @@ impl Scanner {
             azure,
             url: url.clone(),
         };
-        json_body(
-            self.client
-                .put(&url)
-                .timeout(Duration::from_secs(120))
-                .bearer_auth(bearer()?.as_str())
-                .json(&body)
-                .send()
-                .map_err(|_| "sandbox_start")?,
-        )
-        .map_err(|_| "sandbox_start")?;
+        let start = || {
+            let Ok(bearer) = bearer() else {
+                return Answer::Failed("sandbox_identity");
+            };
+            let put = self.client.put(&url).timeout(Duration::from_secs(120));
+            let Ok(response) = put.bearer_auth(bearer.as_str()).json(&body).send() else {
+                return Answer::Failed("sandbox_start");
+            };
+            let status = response.status();
+            let after = response.headers().get("retry-after");
+            let after = after.and_then(|v| v.to_str().ok()?.parse().ok());
+            if status.is_success() {
+                return Answer::Done(());
+            }
+            let answer = response.bytes().unwrap_or_default();
+            if busy(
+                status.as_u16(),
+                &serde_json::from_slice(&answer).unwrap_or_default(),
+            ) {
+                tracing::info!("Azure can't start another sandbox yet, so a file is waiting");
+                return Answer::Busy(after.map(Duration::from_secs));
+            }
+            Answer::Failed("sandbox_start")
+        };
+        patiently(start, std::thread::sleep)?;
         let deadline = Instant::now() + Duration::from_secs(600);
         let address = loop {
             if Instant::now() > deadline {
@@ -193,5 +245,59 @@ impl Scanner {
             std::thread::sleep(Duration::from_secs(2));
         }
         self.submit(&endpoint, &token, nonce, name, content)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_waits_when_azure_is_busy_and_only_then() {
+        let quota = json!({"error":{"code":"ContainerGroupQuotaReached"}});
+        assert!(busy(429, &json!(null)) && busy(409, &quota));
+        assert!(busy(409, &json!({"error":{"code":"ServiceUnavailable"}})));
+        for (status, code) in [
+            (400, "InvalidParameter"),
+            (403, "AuthorizationFailed"),
+            (409, "RequestDisallowedByPolicy"),
+            (500, "InternalServerError"),
+        ] {
+            assert!(!busy(status, &json!({"error":{"code":code}})), "{code}");
+        }
+
+        let mut left = 3;
+        let mut waits = vec![];
+        let ask = || {
+            left -= 1;
+            match left {
+                2 => Answer::Busy(None),
+                1 => Answer::Busy(Some(Duration::from_secs(60))),
+                _ => Answer::Done("started"),
+            }
+        };
+        assert_eq!(patiently(ask, |w| waits.push(w.as_secs())), Ok("started"));
+        assert_eq!(waits, [20, 60]);
+
+        // It gives up in the end, and straight away for anything else.
+        let mut waited = Duration::ZERO;
+        let never = patiently(|| Answer::<()>::Busy(None), |w| waited += w);
+        assert_eq!(never, Err("sandbox_start"));
+        assert!(waited >= PATIENCE && waited < PATIENCE * 2);
+        let refused = patiently(|| Answer::<()>::Failed("no"), |_| panic!("waited"));
+        assert_eq!(refused, Err("no"));
+        // Azure can't make a file wait for days, or be asked again at once.
+        let mut asked = 0;
+        let mut waits = vec![];
+        let odd = || {
+            asked += 1;
+            match asked {
+                1 => Answer::Busy(Some(Duration::from_secs(900_000))),
+                2 => Answer::Busy(Some(Duration::ZERO)),
+                _ => Answer::Done(()),
+            }
+        };
+        assert_eq!(patiently(odd, |w| waits.push(w.as_secs())), Ok(()));
+        assert_eq!(waits, [300, 5]);
     }
 }

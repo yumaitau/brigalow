@@ -110,6 +110,9 @@ We loaded the policy on each computer ourselves. We got the same results on [Win
 3. Add the portal to the server configuration, using the policy names:
 
 ```toml
+[intake]
+checks_at_once = 3                 # from 1 to 20. Three is the usual number
+
 [intake.scanner]
 kind = "http"                      # a sandbox container you isolate yourself
 url = "http://sandbox.internal:8088/"
@@ -125,6 +128,10 @@ programs = false                   # true also accepts .exe, .dll and .msi files
 ```
 
 On Azure, use `kind = "azure_container_instances"`, which creates and deletes one container per upload. See [the Azure deployment](../deploy/azure/README.md).
+
+`checks_at_once` is how many files Brigalow checks at the same time. Files from folders use at most two thirds of the places, so a folder never holds up someone with one file. However many places there are, no more than 60 MB of files is being checked at once, and a program has the server to itself. If you raise it with `kind = "http"`, make sure your sandbox can keep up.
+
+On Azure, `deploy.py` sets it to 6. **Azure allows about 300 new containers an hour**, and each check needs one, so 6 is enough to reach that. To go faster, ask Microsoft to raise *container group creates per hour*, then add `--checks-at-once` with a higher number. When Azure says there are too many, files wait for up to an hour and then carry on.
 
 Build the sandbox from `deploy/sandbox` and rebuild it daily: malware signatures are baked in because the sandbox has no network. Never give it a route out, a cloud identity or access to other systems. With `kind = "http"`, isolation is your responsibility.
 
