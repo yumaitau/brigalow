@@ -70,6 +70,7 @@ fn shell(at: &'static str) -> Shell {
         scripts: true,
         takes: EVERYTHING,
         can_upload: true,
+        editor: true,
         to_review: 1,
         to_read: 0,
         now_blocked: 0,
@@ -142,6 +143,15 @@ fn provider() -> Provider {
     let groups = groups.map(|(id, role)| (id.to_string(), role)).into();
     Provider::new("https://login.microsoftonline.com/example/v2.0", &groups)
 }
+fn editor() -> help::Editor {
+    help::Editor::new(
+        "https://brigalow.example.gov.au",
+        Uuid::from_u128(1),
+        &[(Uuid::from_u128(2), "Finance \"scripts\"".into())],
+        "33333333-3333-3333-3333-333333333333",
+        "https://login.microsoftonline.com/44444444-4444-4444-4444-444444444444/v2.0",
+    )
+}
 fn guides() -> Vec<(&'static str, String)> {
     let everything = Principal {
         roles: vec![Role::Submitter, Role::Approver, Role::OrgAdmin],
@@ -154,7 +164,7 @@ fn guides() -> Vec<(&'static str, String)> {
                 name: Some("Priya Shah".into()),
                 ..administrator("help")
             };
-            let page = help::topic(shell, &everything, t.slug, ENTRA).unwrap();
+            let page = help::topic(shell, &everything, t.slug, ENTRA, Some(editor())).unwrap();
             (t.slug, page.render().unwrap())
         })
         .collect()
@@ -2361,6 +2371,79 @@ fn a_hold_is_shown_only_to_people_who_look_into_things() {
     assert!(page("retention-none").contains("None."));
 }
 /// Guides are only useful while they match the screen.
+/// What Visual Studio Code is told to run, and how it reads the answer.
+#[test]
+fn the_editors_task_sends_the_open_file_as_the_person_using_it() {
+    let task = |e: &help::Editor| serde_json::from_str::<serde_json::Value>(&e.tasks).unwrap();
+    let one = task(&editor());
+    let first = &one["tasks"][0];
+    assert_eq!(one["version"], "2.0.0");
+    let args: Vec<&str> = first["args"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a.as_str().unwrap())
+        .collect();
+    let after = |name: &str| args[args.iter().position(|a| *a == name).unwrap() + 1];
+    assert_eq!(after("-ExecutionPolicy"), "AllSigned");
+    assert_eq!(after("-OneFile"), "${file}");
+    assert_eq!(after("-File"), "${userHome}\\Brigalow\\Send-ForSigning.ps1");
+    assert_eq!(after("-Server"), "https://brigalow.example.gov.au");
+    assert_eq!(after("-Organisation"), Uuid::from_u128(1).to_string());
+    assert_eq!(after("-Project"), Uuid::from_u128(2).to_string());
+    assert_eq!(
+        after("-Application"),
+        "33333333-3333-3333-3333-333333333333"
+    );
+    assert_eq!(after("-Tenant"), "44444444-4444-4444-4444-444444444444");
+    // Every option it uses is one the script has.
+    let sender = include_str!("../../../scripts/windows/Send-ForSigning.ps1");
+    for option in &args[args.iter().position(|a| *a == "-OneFile").unwrap()..] {
+        if let Some(name) = option.strip_prefix('-') {
+            assert!(sender.contains(&format!("] ${name}")), "{name}");
+        }
+    }
+    // With several projects, each has a name of its own, and only one of them answers to the keyboard.
+    let two = help::Editor::new(
+        "https://b.example",
+        Uuid::nil(),
+        &[
+            (Uuid::nil(), "A".into()),
+            (Uuid::nil(), "B \"quoted\"".into()),
+        ],
+        "app",
+        "https://idp.example",
+    );
+    let all = task(&two);
+    let is = |n: usize| {
+        (
+            all["tasks"][n]["label"].as_str().unwrap().to_string(),
+            all["tasks"][n]["group"]["isDefault"].as_bool().unwrap(),
+        )
+    };
+    assert_eq!(is(0), ("Get this script signed (A)".into(), true));
+    assert_eq!(
+        is(1),
+        ("Get this script signed (B \"quoted\")".into(), false)
+    );
+    assert!(
+        !two.tasks.contains("-Tenant")
+            && two.sign_in == "az login --allow-no-subscriptions --scope api://app/cli"
+    );
+    // Nobody is offered it where nobody can sign in that way.
+    let off = Shell {
+        editor: false,
+        ..developer("help")
+    };
+    assert!(!help::index(off, &person("sam"))
+        .render()
+        .unwrap()
+        .contains("Visual Studio Code"));
+    assert!(help::index(developer("help"), &person("sam"))
+        .render()
+        .unwrap()
+        .contains("/help/vs-code"));
+}
 #[test]
 fn guides_name_only_buttons_links_and_messages_that_exist() {
     let screens: String = pages().into_iter().map(|(_, html)| html).collect();
@@ -2396,6 +2479,7 @@ fn guides_name_only_buttons_links_and_messages_that_exist() {
                     "/retention",
                     "/help",
                     "/logout",
+                    "/tools/Send-ForSigning.ps1",
                 ]
                 .contains(&path),
             };
@@ -2603,7 +2687,8 @@ fn no_page_promises_a_quick_signature_when_a_person_reads_everything() {
         ..developer(at)
     };
     for topic in help::TOPICS.iter() {
-        let Some(page) = help::topic(reads_all("help"), &person("sam"), topic.slug, ENTRA) else {
+        let Some(page) = help::topic(reads_all("help"), &person("sam"), topic.slug, ENTRA, None)
+        else {
             continue;
         };
         let text = page.render().unwrap();
@@ -2758,7 +2843,14 @@ fn folders_say_what_happened_and_never_decide() {
 #[test]
 fn every_guide_has_something_in_it() {
     for topic in help::TOPICS.iter() {
-        let page = help::topic(shell("help"), &person("alex"), topic.slug, ENTRA).unwrap();
+        let page = help::topic(
+            shell("help"),
+            &person("alex"),
+            topic.slug,
+            ENTRA,
+            Some(editor()),
+        )
+        .unwrap();
         let html = page.render().unwrap();
         assert!(
             html.matches("class=\"panel\"").count() > 1,
@@ -2777,6 +2869,7 @@ fn help_puts_your_own_guides_first() {
             "start",
             "sign-script",
             "not-signed",
+            "vs-code",
             "folders",
             "macros",
             "programs",
@@ -2798,7 +2891,7 @@ fn help_puts_your_own_guides_first() {
             "retention"
         ]
     );
-    assert!(help::topic(developer("help"), &person("sam"), "nope", ENTRA).is_none());
+    assert!(help::topic(developer("help"), &person("sam"), "nope", ENTRA, None).is_none());
     // Someone who signs in another way isn't told to go to Microsoft.
     let other = Provider::new(
         "https://idp.example",

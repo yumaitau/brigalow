@@ -138,7 +138,12 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
       ```
 
       When it says **Operation Successful**, press Enter. `CiTool` comes with Windows 11 version 22H2, Windows Server 2025, and later. On older ones, copy the `.cip` file to `C:\Windows\System32\CodeIntegrity\CiPolicies\Active` and restart.
-   3. Check that the file doesn't run, or that a script is restricted, and that your other tools still work.
+      ![Loading the list on Windows Server 2025. It says Operation Successful](../proof/block-list/load-list.png)
+   3. Check that the file doesn't run, or that a script is restricted, and that your other tools still work. This is what people see:
+
+      ![A program on the list doesn't run](../proof/block-list/program-refused.png){.part}
+
+      ![An installer on the list doesn't install](../proof/block-list/installer-refused.png){.part}
    4. Send the `.cip` file to the rest with Intune, or the tool you use for App Control. Group Policy can't send a second policy.
 
    Download and send a new list whenever something else is blocked. It replaces the old one. To take it away, run `CiTool --remove-policy $id`.

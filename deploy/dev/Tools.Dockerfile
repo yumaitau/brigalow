@@ -14,6 +14,7 @@ FROM tools-base AS tools-build
 WORKDIR /work
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
+COPY scripts/windows/Send-ForSigning.ps1 ./scripts/windows/
 COPY deploy/dev ./deploy/dev
 COPY examples ./examples
 RUN cargo build --locked -p brig -p brigalow-pkcs11 -p brigalow-server --bin brigalow-ca --bin brigalow-audit --bin brig --lib \

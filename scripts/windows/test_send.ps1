@@ -126,6 +126,98 @@ try {
 
     $other = & $run -In (Join-Path $from 'Old')
     Check 'signed copies of two folders never get mixed up' ($other.Code -eq 1 -and $other.Said -like '*Choose a new -SignedFolder*')
+    # One file, the way Visual Studio Code sends it. Each finding is on a line of its own, with the place it's about.
+    $one = {
+        param([string] $Name, [string[]] $More = @())
+        $ErrorActionPreference = 'Continue'
+        $said = & $shell -NoProfile -ExecutionPolicy Bypass -File $tool -OneFile (Join-Path $work $Name) -Server $site -Organisation $org -Project $project -Every 1 @More 2>&1 | ForEach-Object { "$_" }
+        [pscustomobject] @{ Said = @($said); Code = $LASTEXITCODE }
+    }
+    $code = Join-Path $work 'Code [1]'
+    [void] [IO.Directory]::CreateDirectory($code)
+    $put = { param($Name, $Text) [IO.File]::WriteAllText((Join-Path $code $Name), $Text) }
+    $marks = { param($Run, $Name) @($Run.Said | ForEach-Object { if ($_ -match '^(.+?)\((\d+)\): (error|warning|info): (.+)$' -and $Matches[1] -eq (Join-Path $code $Name)) { "$($Matches[2]) $($Matches[3]) $($Matches[4])" } }) }
+    [void] (& $log)
+    & $put 'Plain.ps1' "Get-Date`r`n"
+    $plain = & $one 'Code [1]/Plain.ps1' '-Ticket', 'CHG0031338'
+    $did = @(& $log)
+    Check 'one file comes back signed, next to the original' ($plain.Code -eq 0 -and [IO.File]::ReadAllText((Join-Path $code 'Signed/Plain.ps1')) -like 'Get-Date*# SIG*' -and [IO.File]::ReadAllText((Join-Path $code 'Plain.ps1')) -eq "Get-Date`r`n")
+    Check 'it''s sent by itself, with its ticket' ($did[0].What -eq 'one' -and $did[0].Name -eq 'Plain.ps1' -and $did[0].More -eq 'CHG0031338' -and -not @($did | Where-Object { $_.What -eq 'folder' }).Count)
+    Check 'a harmless file has nothing to mark' (-not @(& $marks $plain 'Plain.ps1').Count)
+    & $put 'Two.ps1' "Get-Date`r`nRISKY`r`nGet-Date`r`nRISKY`r`n"
+    $two = & $one 'Code [1]/Two.ps1'
+    Check 'each thing a reviewer should read is marked on its line' ($two.Code -eq 2 -and ((& $marks $two 'Two.ps1') -join '|') -eq '2 warning Uses a command that changes this computer: Restart-Service|4 warning Uses a command that changes this computer: Restart-Service')
+    Check 'it says a reviewer has to read it, and where' (($two.Said -join ' ') -like "*A reviewer has to read it first*$site/orgs/$org/scripts/*")
+    [void] (& $log)
+    $still = & $one 'Code [1]/Two.ps1'
+    Check 'running it again doesn''t send it twice' ($still.Code -eq 2 -and -not @(& $log | Where-Object { $_.What -eq 'one' }).Count)
+    [void] (& $control 'approve')
+    $then = & $one 'Code [1]/Two.ps1'
+    Check 'once it''s approved, running it again saves the signed copy' ($then.Code -eq 0 -and [IO.File]::Exists((Join-Path $code 'Signed/Two.ps1')) -and -not @(@(& $marks $then 'Two.ps1') -notlike '* info *').Count)
+    & $put 'Two.ps1' "RISKY again`r`n"
+    $changed = & $one 'Code [1]/Two.ps1'
+    [void] (& $control 'reject')
+    $no = & $one 'Code [1]/Two.ps1'
+    Check 'a changed file is sent again' ($changed.Code -eq 2 -and @(& $log | Where-Object { $_.What -eq 'one' }).Count -eq 1)
+    Check 'a reviewer''s reason is an error in the script' ($no.Code -eq 3 -and (& $marks $no 'Two.ps1') -contains '1 error A reviewer said no. Use the new server name')
+    & $put 'Bad.ps1' "Get-Date`nVIRUS`n"
+    $bad = & $one 'Code [1]/Bad.ps1'
+    Check 'what blocks a file is an error on its line, however it was written' ($bad.Code -eq 3 -and ((& $marks $bad 'Bad.ps1') -join '|') -eq '1 info This script has Mac or Linux line endings.|2 error Downloads code and runs it' -and -not [IO.File]::Exists((Join-Path $code 'Signed/Bad.ps1')))
+    & $put 'Done.ps1' "Get-Date`r`n# SIG # Begin signature block`r`n"
+    $done = & $one 'Code [1]/Done.ps1'
+    Check 'a file Brigalow won''t take says why' ($done.Code -eq 3 -and ((& $marks $done 'Done.ps1') -join '|') -like '1 error *already has a signature block*')
+    $over = & $one 'Code [1]/Plain.ps1' '-SignedFolder', $code
+    Check 'a signed copy never replaces the original' ($over.Code -eq 1 -and ($over.Said -join ' ') -like '*would replace it*' -and [IO.File]::ReadAllText((Join-Path $code 'Plain.ps1')) -eq "Get-Date`r`n")
+    [IO.File]::WriteAllText((Join-Path $work 'Plain.ps1'), "Get-Host`r`n")
+    $mixed = & $one 'Plain.ps1' '-SignedFolder', (Join-Path $code 'Signed')
+    Check 'two files with the same name never share a signed copy' ($mixed.Code -eq 1 -and ($mixed.Said -join ' ') -like '*already has a signed copy of*' -and [IO.File]::ReadAllText((Join-Path $code 'Signed/Plain.ps1')) -like 'Get-Date*')
+    # Several at once, as when someone presses the keys in one script and then in another.
+    $names = 1..4 | ForEach-Object { "At once $_.ps1" }
+    foreach ($name in $names) { & $put $name "RISKY $name`r`n" }
+    [void] (& $log)
+    $all = foreach ($name in $names) {
+        $go = New-Object Diagnostics.ProcessStartInfo
+        $go.FileName = $shell
+        $go.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -OneFile "{1}" -Server {2} -Organisation {3} -Project {4} -Every 1' -f $tool, (Join-Path $code $name), $site, $org, $project
+        $go.UseShellExecute = $false
+        $go.RedirectStandardOutput = $true
+        [Diagnostics.Process]::Start($go)
+    }
+    foreach ($each in $all) { [void] $each.StandardOutput.ReadToEnd(); $each.WaitForExit() }
+    $again = & $one "Code [1]/$($names[0])"
+    foreach ($name in $names) { [void] (& $one "Code [1]/$name") }
+    Check 'several at once are each sent once, and remembered' ($again.Code -eq 2 -and @(& $log | Where-Object { $_.What -eq 'one' }).Count -eq 4)
+    # A record that's damaged, or that came with someone else's folder, is never believed.
+    $kept = Join-Path $code 'Signed/.sent'
+    [void] (& $log)
+    [IO.File]::WriteAllText((Join-Path $kept 'Plain.ps1.json'), '{ "from": "..", "id":')
+    $mended = & $one 'Code [1]/Plain.ps1'
+    Check 'a damaged record only means it''s sent again' ($mended.Code -eq 0 -and @(& $log | Where-Object { $_.What -eq 'one' }).Count -eq 1)
+    & $put 'Other.ps1' "Get-Culture`r`n"
+    [void] (& $one 'Code [1]/Other.ps1')
+    $swap = [IO.File]::ReadAllText((Join-Path $kept 'Plain.ps1.json')) | ConvertFrom-Json
+    $swap.id = ([IO.File]::ReadAllText((Join-Path $kept 'Other.ps1.json')) | ConvertFrom-Json).id
+    [IO.File]::WriteAllText((Join-Path $kept 'Plain.ps1.json'), (ConvertTo-Json $swap))
+    $fooled = & $one 'Code [1]/Plain.ps1'
+    Check 'nobody can pass off another script''s signed copy as this one''s' ($fooled.Code -eq 0 -and [IO.File]::ReadAllText((Join-Path $code 'Signed/Plain.ps1')) -like 'Get-Date*')
+    $swap.to = 'https://elsewhere.example/1/2'
+    [IO.File]::WriteAllText((Join-Path $kept 'Plain.ps1.json'), (ConvertTo-Json $swap))
+    [void] (& $log)
+    [void] (& $one 'Code [1]/Plain.ps1')
+    Check 'a script sent to one project is sent again for another' (@(& $log | Where-Object { $_.What -eq 'one' }).Count -eq 1)
+    & $put 'Theirs.ps1' "Get-Date`r`n"
+    [IO.File]::WriteAllText((Join-Path $code 'Signed/Theirs.ps1'), 'somebody else''s')
+    $theirs = & $one 'Code [1]/Theirs.ps1'
+    Check 'a file that didn''t come from here is never replaced' ($theirs.Code -eq 1 -and ($theirs.Said -join ' ') -like '*didn''t come from here*' -and [IO.File]::ReadAllText((Join-Path $code 'Signed/Theirs.ps1')) -eq 'somebody else''s')
+    $moved = Join-Path $work ('Moved ' + [char] 0x441 + [char] 0x43a)
+    Move-Item -LiteralPath $code $moved
+    [void] (& $log)
+    $here = & $one (Join-Path (Split-Path -Leaf $moved) 'Two.ps1')
+    Check 'moving the folder changes nothing' ($here.Code -eq 3 -and -not @(& $log | Where-Object { $_.What -eq 'one' }).Count)
+    Move-Item -LiteralPath $moved $code
+    $wrong = & $one 'Code [1]/Nothing.ps1'
+    Check 'a file that hasn''t been saved says so' ($wrong.Code -eq 1 -and ($wrong.Said -join ' ') -like '*Save it first*')
+
     # As a person, with a stand-in for the Azure CLI. The session ends part way, as a real one does after an hour.
     $env:BRIGALOW_TOKEN = $null
     $app = [string] [guid]::NewGuid()
@@ -149,7 +241,7 @@ try {
     Check 'it signs in again when the session ends, and carries on' (@($did | Where-Object { $_.What -eq 'sign in' }).Count -eq 2 -and @($did | Where-Object { $_.What -eq 'folder' }).Count -eq 1)
     [IO.File]::WriteAllText((Join-Path $bin 'out'), '')
     $out = & $run '-Application', $app $mine
-    Check 'someone who isn''t signed in is told what to run' ($out.Code -eq 1 -and $out.Said -like "*az login --scope api://$app/cli*")
+    Check 'someone who isn''t signed in is told what to run' ($out.Code -eq 1 -and $out.Said -like "*az login --allow-no-subscriptions --scope api://$app/cli*")
 
     $now = Get-ChildItem $from -Recurse -File -Force | ForEach-Object { (Get-FileHash -LiteralPath $_.FullName).Hash + $_.LastWriteTimeUtc.Ticks }
     Check 'the originals are never changed' (@($originals | Where-Object { $now -notcontains $_ }).Count -eq 3)

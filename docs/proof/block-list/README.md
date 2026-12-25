@@ -14,6 +14,16 @@ Tested on 26 December 2026 on real Windows Server 2025 (build 26100), with Windo
 
 A fresh copy with another name is refused too. Windows Installer's own code for the refusal is 1625, which means that policy forbids it. Nothing was installed. "Restricted" is PowerShell's `ConstrainedLanguage`, and full freedom is `FullLanguage`.
 
+This is what someone sees when they open a program or an installer that's on the list:
+
+![Windows says the organization used App Control for Business to block this app](program-refused.png)
+
+![Windows Installer says the system administrator has set policies to prevent this installation](installer-refused.png)
+
+And this is the list being loaded, with the commands from SOP 4:
+
+![The four commands. The last one says Operation Successful, and waits for Enter](load-list.png)
+
 ## Why this works
 
 App Control can refuse a file by its hash. Windows leaves the signature out when it works that out, so it's the same before and after signing. Brigalow keeps it for every file. We checked it in three ways:

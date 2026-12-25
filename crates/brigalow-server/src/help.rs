@@ -7,10 +7,12 @@ use crate::{
 use askama::Template;
 use axum::{
     extract::{Path, State},
-    http::{HeaderMap, StatusCode},
-    response::Html,
+    http::{header, HeaderMap, StatusCode},
+    response::{Html, IntoResponse, Response},
 };
 use brigalow_core::rbac::{Action, Principal};
+use serde::Serialize;
+use serde_json::json;
 use uuid::Uuid;
 
 pub(crate) struct Topic {
@@ -27,11 +29,12 @@ impl Topic {
             "macros" => shell.takes.macros,
             "programs" => shell.takes.programs,
             "retention" | "folders" => shell.scripts,
+            "vs-code" => shell.scripts && shell.editor,
             _ => true,
         }
     }
 }
-pub(crate) const TOPICS: [Topic; 17] = [
+pub(crate) const TOPICS: [Topic; 18] = [
     Topic {
         slug: "start",
         title: "How Brigalow works",
@@ -48,6 +51,12 @@ pub(crate) const TOPICS: [Topic; 17] = [
         slug: "not-signed",
         title: "Fix a script that wasn\u{2019}t signed",
         summary: "Why it was blocked or rejected, and how to fix the common causes.",
+        needs: Action::Submit,
+    },
+    Topic {
+        slug: "vs-code",
+        title: "Get a script signed from Visual Studio Code",
+        summary: "Press a key while you\u{2019}re writing it, and see what needs fixing on the lines themselves.",
         needs: Action::Submit,
     },
     Topic {
@@ -151,6 +160,7 @@ pub(crate) struct TopicTemplate {
     pub next: Option<&'static Topic>,
     pub provider: &'static str,
     pub roles: Vec<(&'static str, &'static str)>,
+    pub editor: Option<Editor>,
 }
 pub(crate) fn index(shell: Shell, p: &Principal) -> IndexTemplate {
     let topics = TOPICS.iter().filter(|t| t.shown(&shell));
@@ -166,6 +176,7 @@ pub(crate) fn topic(
     p: &Principal,
     slug: &str,
     provider: &'static str,
+    editor: Option<Editor>,
 ) -> Option<TopicTemplate> {
     let at = TOPICS.iter().position(|t| t.slug == slug)?;
     Some(TopicTemplate {
@@ -179,7 +190,186 @@ pub(crate) fn topic(
             .into_iter()
             .map(|r| (role_name(r), role_detail(r)))
             .collect(),
+        editor,
     })
+}
+// Visual Studio Code's own file of tasks, in the order people usually write one.
+#[derive(Serialize)]
+struct Tasks {
+    version: &'static str,
+    tasks: Vec<Task>,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Task {
+    label: String,
+    #[serde(rename = "type")]
+    kind: &'static str,
+    command: &'static str,
+    args: Vec<String>,
+    group: Group,
+    presentation: serde_json::Value,
+    problem_matcher: Matcher,
+}
+#[derive(Serialize)]
+struct Group {
+    kind: &'static str,
+    #[serde(rename = "isDefault")]
+    default: bool,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Matcher {
+    owner: &'static str,
+    source: &'static str,
+    file_location: &'static str,
+    pattern: serde_json::Value,
+}
+/// How `Send-ForSigning.ps1` writes each finding: the file, the line, how bad it is and what it says.
+const FINDING: &str = r"^(.+?)\((\d+)\): (error|warning|info): (.+)$";
+/// What Visual Studio Code needs to send a script here, as the person using it.
+pub(crate) struct Editor {
+    /// What to type to sign in to the Azure CLI.
+    pub sign_in: String,
+    /// A file of tasks, one for each project files can be uploaded to.
+    pub tasks: String,
+    /// The project the keyboard shortcut uses, if there are others.
+    pub first: Option<String>,
+}
+impl Editor {
+    /// `app` is Brigalow's own in Microsoft Entra, and `issuer` is where people sign in.
+    pub(crate) fn new(
+        site: &str,
+        org: Uuid,
+        projects: &[(Uuid, String)],
+        app: &str,
+        issuer: &str,
+    ) -> Self {
+        let tenant = issuer.strip_prefix("https://login.microsoftonline.com/");
+        let tenant = tenant.and_then(|t| t.split('/').next());
+        let task = |(at, (project, name)): (usize, &(Uuid, String))| {
+            let mut args = vec![
+                "-NoProfile".to_string(),
+                // The script is somewhere other programs can change it. Group Policy can still say otherwise.
+                "-ExecutionPolicy".into(),
+                "AllSigned".into(),
+                "-File".into(),
+                format!("${{userHome}}\\Brigalow\\{SENDER}"),
+                "-OneFile".into(),
+                "${file}".into(),
+                "-Server".into(),
+                site.into(),
+                "-Organisation".into(),
+                org.to_string(),
+                "-Project".into(),
+                project.to_string(),
+                "-Application".into(),
+                app.into(),
+            ];
+            args.extend(
+                tenant
+                    .iter()
+                    .flat_map(|t| ["-Tenant".into(), t.to_string()]),
+            );
+            let label = match projects.len() {
+                1 => "Get this script signed".to_string(),
+                _ => format!("Get this script signed ({name})"),
+            };
+            Task {
+                label,
+                kind: "process",
+                command: "powershell.exe",
+                args,
+                group: Group {
+                    kind: "build",
+                    default: at == 0,
+                },
+                presentation: json!({ "clear": true, "panel": "dedicated" }),
+                problem_matcher: Matcher {
+                    owner: "brigalow",
+                    source: "Brigalow",
+                    file_location: "absolute",
+                    pattern: json!({ "regexp": FINDING, "file": 1, "line": 2, "severity": 3, "message": 4 }),
+                },
+            }
+        };
+        let tasks: Vec<_> = projects.iter().enumerate().map(task).collect();
+        let tasks = Tasks {
+            version: "2.0.0",
+            tasks,
+        };
+        Self {
+            sign_in: format!(
+                "az login --allow-no-subscriptions --scope api://{app}/{SCOPE}{}",
+                tenant.map(|t| format!(" --tenant {t}")).unwrap_or_default()
+            ),
+            tasks: serde_json::to_string_pretty(&tasks).unwrap_or_default(),
+            first: match projects {
+                [(_, name), _, ..] => Some(name.clone()),
+                _ => None,
+            },
+        }
+    }
+    /// Nothing, unless people here can sign in with a command line.
+    async fn load(state: &AppState, org: Uuid) -> Result<Option<Self>> {
+        let authorities = state.identity.iter().flat_map(|i| &i.config.authorities);
+        let mut mine = authorities.filter(|a| a.org_id == org && a.name == PROVIDER);
+        let Some((issuer, human)) = mine.find_map(|a| {
+            let human = a.human.as_ref()?;
+            human.cli.as_ref().filter(|c| c.scope == SCOPE)?;
+            Some((&a.issuer, human))
+        }) else {
+            return Ok(None);
+        };
+        let projects = crate::intake::projects(state, org).await?;
+        Ok(Some(Self::new(
+            web::site(state)?,
+            org,
+            &projects,
+            &human.client_id,
+            issuer,
+        )))
+    }
+}
+/// The sign-in service that `Send-ForSigning.ps1` uses, and what it asks for.
+const PROVIDER: &str = "entra";
+const SCOPE: &str = "cli";
+/// Whether `Send-ForSigning.ps1` can sign people in here.
+pub(crate) fn editor(state: &AppState, org: Uuid) -> bool {
+    let mut authorities = state.identity.iter().flat_map(|i| &i.config.authorities);
+    authorities.any(|a| {
+        let cli = a.human.as_ref().and_then(|h| h.cli.as_ref());
+        a.org_id == org && a.name == PROVIDER && cli.is_some_and(|c| c.scope == SCOPE)
+    })
+}
+pub async fn copy_js() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("../static/copy.js"),
+    )
+}
+const SENDER: &str = "Send-ForSigning.ps1";
+/// The script itself, for anyone who can upload. It has no addresses, IDs or passwords in it.
+pub async fn sender(
+    State(state): State<AppState>,
+    Path(org): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let session = web::session(&state, &headers, org).await?;
+    if !session.principal.allows(Action::Submit) {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    // With Windows line endings, so that saving the signed copy can't break it.
+    let script = include_str!("../../../scripts/windows/Send-ForSigning.ps1");
+    let script = script.replace("\r\n", "\n").replace('\n', "\r\n");
+    let headers = [
+        (header::CONTENT_TYPE, "application/octet-stream".to_string()),
+        (
+            header::CONTENT_DISPOSITION,
+            format!("attachment; filename=\"{SENDER}\""),
+        ),
+    ];
+    Ok((headers, script).into_response())
 }
 fn html(page: std::result::Result<String, askama::Error>) -> Result<Html<String>> {
     page.map(Html)
@@ -208,6 +398,10 @@ pub async fn topic_page(
 ) -> Result<Html<String>> {
     let (shell, p) = reader(&state, &headers, org).await?;
     let provider = Provider::of(&state, org, &p.actor).name;
-    let page = topic(shell, &p, &slug, provider).ok_or(WebError(StatusCode::NOT_FOUND))?;
+    let editor = match slug.as_str() {
+        "vs-code" => Editor::load(&state, org).await?,
+        _ => None,
+    };
+    let page = topic(shell, &p, &slug, provider, editor).ok_or(WebError(StatusCode::NOT_FOUND))?;
     html(page.render())
 }

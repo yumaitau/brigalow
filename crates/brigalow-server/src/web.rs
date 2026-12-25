@@ -99,6 +99,8 @@ pub(crate) struct Shell {
     /// What can be uploaded, besides scripts.
     pub takes: crate::intake::Takes,
     pub can_upload: bool,
+    /// Whether people can sign in from a command line, and so from Visual Studio Code.
+    pub editor: bool,
     /// Requests this person can decide right now.
     pub to_review: usize,
     /// Signed files nobody read that now need a reviewer, and ones blocked lately, for people who see everyone's.
@@ -208,6 +210,7 @@ impl Shell {
                 scripts,
                 takes: crate::intake::takes(state, org),
                 can_upload: scripts && session.principal.allows(Action::Submit),
+                editor: crate::help::editor(state, org),
                 to_review,
                 to_read,
                 now_blocked,

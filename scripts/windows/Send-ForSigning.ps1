@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Sends a folder of scripts and Office files to Brigalow, and saves the signed copies.
+Sends a folder of scripts and Office files to Brigalow, or one of them, and saves the signed copies.
 
 .DESCRIPTION
 Sends every file under -Folder, waits for the checks, and saves each signed copy in the same place under
@@ -9,19 +9,26 @@ Sends every file under -Folder, waits for the checks, and saves each signed copy
 Risky files wait for a reviewer in Brigalow, exactly as they do when you use the website. Run the same command again
 later to collect them. That also sends anything that's new or changed, and nothing twice. It's safe to stop at any time.
 
+With -OneFile, it sends one file, waits for the checks, and lists what Brigalow found by line. Visual Studio Code can run
+that as a task and show each finding where it is in your script. Help in Brigalow has the task, ready to use.
+
 With -Application, it signs in as you, using the Azure CLI. Run 'az login' first.
 
 Without it, it needs an API token from your Brigalow administrator. Put the token in the BRIGALOW_TOKEN environment
 variable, or type it when you're asked. It isn't an option, because commands are often recorded.
 
-When it ends, $LASTEXITCODE is 0 if everything that can be signed is, 2 if some files are still waiting, 3 if some
-couldn't be signed, and 1 if it had to stop.
+When it ends, $LASTEXITCODE is 0 if everything that can be signed is, 2 if some files are still waiting for a reviewer,
+3 if some couldn't be signed, and 1 if it had to stop.
 
 .PARAMETER Folder
 The folder to send, such as one made by Get-SigningReport.ps1.
 
+.PARAMETER OneFile
+One script or Office file to send, instead of a folder.
+
 .PARAMETER SignedFolder
-A new folder for the signed copies, or the one you used last time.
+A new folder for the signed copies, or the one you used last time. With -OneFile you can leave it out, and the signed copy
+goes in a folder called Signed, next to the original.
 
 .PARAMETER Server
 Brigalow's address, such as https://brigalow.example.gov.au.
@@ -45,13 +52,18 @@ A change or ticket number to show with every file.
 .EXAMPLE
 .\Send-ForSigning.ps1 -Folder D:\ToSign -SignedFolder D:\Signed -Server https://brigalow.example.gov.au -Organisation 11111111-1111-1111-1111-111111111111 -Project 22222222-2222-2222-2222-222222222222
 #>
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName = 'Folder')]
 param(
-    [Parameter(Mandatory = $true, Position = 0)]
+    [Parameter(Mandatory = $true, Position = 0, ParameterSetName = 'Folder')]
     [ValidateNotNullOrEmpty()]
     [string] $Folder,
 
-    [Parameter(Mandatory = $true, Position = 1)]
+    [Parameter(Mandatory = $true, ParameterSetName = 'One')]
+    [ValidateNotNullOrEmpty()]
+    [string] $OneFile,
+
+    [Parameter(Mandatory = $true, Position = 1, ParameterSetName = 'Folder')]
+    [Parameter(ParameterSetName = 'One')]
     [ValidateNotNullOrEmpty()]
     [string] $SignedFolder,
 
@@ -72,6 +84,7 @@ param(
     [ValidateLength(0, 100)]
     [string] $Ticket = '',
 
+    [Parameter(ParameterSetName = 'Folder')]
     [ValidateRange(1, 1000)]
     [int] $BatchSize = 1000,
 
@@ -106,7 +119,7 @@ function Connect-Person {
         if ($mine.Count) { $where = '--subscription', $mine[0].id }
     }
     $proof = & $az[0].Source account get-access-token --scope $scope --query accessToken --output tsv @where
-    if ($LASTEXITCODE -or -not $proof) { throw [StopSending] "The Azure CLI couldn't sign you in. Run this, then try again: az login --scope $scope$(if ($Tenant) { " --tenant $Tenant" })" }
+    if ($LASTEXITCODE -or -not $proof) { throw [StopSending] "The Azure CLI couldn't sign you in. Run this, then try again: az login --allow-no-subscriptions --scope $scope$(if ($Tenant) { " --tenant $Tenant" })" }
     $headers = $client.DefaultRequestHeaders
     foreach ($name in 'Cookie', 'X-CSRF-Token', 'Origin') { [void] $headers.Remove($name) }
     $request = New-Object Net.Http.HttpRequestMessage([Net.Http.HttpMethod]::Post, "$site/auth/$Organisation/entra/cli")
@@ -257,23 +270,124 @@ function Send-File {
     $File.Sent = $true
 }
 
+function Say { param([string] $Text) [Console]::Out.WriteLine($Text) }
+function Write-Finding {
+    # Each has to stay on one line, because Visual Studio Code turns a line into a mark in the script.
+    param([string] $Path, $Line, [string] $Kind, [string] $Text)
+    Say "${Path}($([Math]::Max(1, [int] $Line))): ${Kind}: $(($Text -replace '\s+', ' ').Trim())"
+}
+function Send-OneFile {
+    # Sends one file, or picks up where the last run left it. Gives back the exit code.
+    param([string] $Path)
+    if (-not [IO.File]::Exists($Path)) { throw [StopSending] "There's no file at $Path. Save it first." }
+    $called = [IO.Path]::GetFileName($Path)
+    if ([IO.Path]::GetExtension($Path) -notin $sendTypes) { throw [StopSending] "$called isn't a kind of file that can be sent from here. Use Brigalow's website for programs and installers." }
+    if ((New-Object IO.FileInfo($Path)).Length -gt $biggest) { throw [StopSending] "$called is too big. The most is $($biggest / 1MB) MB." }
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    $sha256 = Get-Sha256 $bytes
+    # What was sent from here before, so that running this again collects a file a reviewer has approved. Each file has a
+    # record of its own, because several can be sent at once.
+    $record = [IO.Path]::Combine($target, '.sent', "$called.json")
+    $place = Join-Path $target $called
+    $last = @{ from = ''; id = ''; sha256 = ''; to = '' }
+    if ([IO.File]::Exists($record)) {
+        # One that's damaged says nothing, so the file is sent again.
+        try { foreach ($one in ([IO.File]::ReadAllText($record) | ConvertFrom-Json).PSObject.Properties) { $last[$one.Name] = [string] $one.Value } } catch { $last.sha256 = '' }
+    } elseif ([IO.File]::Exists($place)) {
+        throw [StopSending] "There's already a file at $place, and it didn't come from here. Move it, then try again."
+    }
+    # In a folder of its own beside the original, it can only be about that one, even if someone moves them both.
+    $from = if ($SignedFolder) { $Path } else { '..' }
+    $to = "$site/$Organisation/$Project"
+    if ($last.from -and $last.from -ne $from) { throw [StopSending] "$target already has a signed copy of $($last.from). Choose another folder with -SignedFolder." }
+    $id = ''
+    $said = $null
+    if ($last.sha256 -eq $sha256 -and $last.to -eq $to -and $last.id -match '^[0-9a-f-]{36}$') {
+        $answer = Invoke-Brigalow GET "scripts/$($last.id)" -Expect 400, 403, 404
+        if ($answer.Status -eq 200) { $said = ConvertFrom-Answer $answer }
+        # Some end without an answer, so it's worth asking again. And the record could be about another file altogether, if
+        # it came with someone else's folder.
+        if ($said -and $said.sha256 -eq $sha256 -and $said.status -notin 'failed', 'expired' -and -not $said.deleted_at) { $id = $last.id } else { $said = $null }
+    }
+    if (-not $id) {
+        Say "Sending $called to $site"
+        $query = "projects/$Project/scripts?name=$([uri]::EscapeDataString($called))"
+        if ($Ticket) { $query += "&reference=$([uri]::EscapeDataString($Ticket))" }
+        $answer = Invoke-Brigalow POST $query $bytes 'application/octet-stream' -Expect 413, 422
+        if ($answer.Status -eq 413) { throw [StopSending] "$called is too big for Brigalow, or for something between here and there." }
+        $made = ConvertFrom-Answer $answer
+        if ($answer.Status -eq 422) {
+            Write-Finding $Path 1 'error' $made.error
+            return 3
+        }
+        $id = [string] [guid] $made.id
+        foreach ($one in $made.warnings) { Write-Finding $Path 1 'info' $one.message }
+        [void] [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($record))
+        [IO.File]::WriteAllText($record, (ConvertTo-Json ([ordered] @{ from = $from; id = $id; sha256 = $sha256; to = $to })))
+    }
+    while (-not $said -or $said.status -in $busy) {
+        if ($said) { Start-Sleep -Seconds $Every }
+        $said = ConvertFrom-Answer (Invoke-Brigalow GET "scripts/$id")
+    }
+    $page = "$site/orgs/$Organisation/scripts/$id"
+    foreach ($one in $(if ($said.verdict) { $said.verdict.reasons })) {
+        # That a person has to decide isn't something the checks found.
+        $kind = if ($one.rule -in 'macro-review', 'program-review', 'script-review') { 'info' } else { @{ high = 'error'; medium = 'warning' }[$one.severity] }
+        if ($said.status -eq 'signed' -and $kind) { $kind = 'info' }
+        # An Office file's lines are in its macros, not in the file on this computer.
+        $line = if ([IO.Path]::GetExtension($Path) -in '.ps1', '.psm1', '.psd1') { $one.line } else { 1 }
+        Write-Finding $Path $line $(if ($kind) { $kind } else { 'info' }) $one.detail
+    }
+    if ($said.status -eq 'signed') {
+        $copy = Invoke-Brigalow GET "scripts/$id/signed" -Expect 409, 410
+        if ($copy.Status -ne 200) { throw [StopSending] "It was signed, but the copy can't be downloaded. See $page" }
+        [IO.File]::WriteAllBytes($place, $copy.Bytes)
+        Say "Signed. Use this copy, and keep changing your own: $place"
+        if ([IO.Path]::GetExtension($Path) -in '.ps1', '.psm1', '.psd1' -and (Get-Command Get-AuthenticodeSignature -ErrorAction Ignore)) {
+            Say "Windows says the signature is: $((Get-AuthenticodeSignature -LiteralPath $place).Status)"
+        }
+        return 0
+    }
+    if ($said.status -eq 'awaiting_approval') {
+        Say "A reviewer has to read it first. Run this again when they've decided. See $page"
+        return 2
+    }
+    if ($said.status -eq 'rejected') {
+        $no = @($said.decisions | Where-Object { $_ -and $_.decision -ne 'approve' })
+        Write-Finding $Path 1 'error' "A reviewer said no. $(if ($no.Count) { $no[-1].reason })"
+    }
+    Say "It wasn't signed. See $page"
+    3
+}
+
 $code = 1
 $client = $null
-$source = $Folder
+$encoding = $null
+$source = if ($OneFile) { $OneFile } else { $Folder }
 try {
     if ($Server.Scheme -ne 'https' -and -not $Server.IsLoopback) { throw [StopSending] '-Server has to start with https://.' }
     $site = $Server.GetLeftPart([UriPartial]::Authority)
-    $source = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Folder).TrimEnd('\', '/')
-    if (-not [IO.Directory]::Exists($source)) { throw [StopSending] "$Folder isn't a folder." }
-    $target = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($SignedFolder).TrimEnd('\', '/')
-    $slash = [IO.Path]::DirectorySeparatorChar
-    foreach ($pair in @($source, $target), @($target, $source)) {
-        if (($pair[0] + $slash).StartsWith($pair[1] + $slash, 'OrdinalIgnoreCase')) { throw [StopSending] 'Choose a -SignedFolder that isn''t inside -Folder, or around it.' }
+    $places = $ExecutionContext.SessionState.Path
+    $source = $places.GetUnresolvedProviderPathFromPSPath($source).TrimEnd('\', '/')
+    if ($OneFile) {
+        $beside = [IO.Path]::GetDirectoryName($source)
+        $target = if ($SignedFolder) { $places.GetUnresolvedProviderPathFromPSPath($SignedFolder).TrimEnd('\', '/') } else { Join-Path $beside 'Signed' }
+        if ($target -eq $beside.TrimEnd('\', '/')) { throw [StopSending] 'Choose a -SignedFolder other than the one the file is in, or the signed copy would replace it.' }
+        if ([IO.Directory]::Exists($target) -and -not $SignedFolder -and ([IO.File]::GetAttributes($target) -band [IO.FileAttributes]::ReparsePoint)) { throw [StopSending] "$target is a link to somewhere else. Remove it, then try again." }
+    } else {
+        if (-not [IO.Directory]::Exists($source)) { throw [StopSending] "$Folder isn't a folder." }
+        $target = $places.GetUnresolvedProviderPathFromPSPath($SignedFolder).TrimEnd('\', '/')
     }
+    $slash = [IO.Path]::DirectorySeparatorChar
+    if (-not $OneFile) { foreach ($pair in @($source, $target), @($target, $source)) {
+        if (($pair[0] + $slash).StartsWith($pair[1] + $slash, 'OrdinalIgnoreCase')) { throw [StopSending] 'Choose a -SignedFolder that isn''t inside -Folder, or around it.' }
+    } }
     $stateFile = Join-Path $target 'brigalow.json'
     $report = Join-Path $target 'Signing results.csv'
     $state = $null
-    if ([IO.File]::Exists($stateFile)) {
+    if ($OneFile) {
+        # Send-OneFile keeps its own record.
+    } elseif ([IO.File]::Exists($stateFile)) {
         $state = [IO.File]::ReadAllText($stateFile) | ConvertFrom-Json
         if ($state.server -ne $site -or $state.project -ne "$Project" -or $state.folder -ne $source) {
             throw [StopSending] "$target has the signed copies of $($state.folder), from $($state.server). Choose a new -SignedFolder."
@@ -308,6 +422,12 @@ try {
     } else {
         $client.DefaultRequestHeaders.Authorization = New-Object Net.Http.Headers.AuthenticationHeaderValue('Bearer', $token)
         $token = $null
+    }
+
+    if ($OneFile) {
+        # A path can have any letters in it, and Visual Studio Code has to recognise it.
+        try { $encoding = [Console]::OutputEncoding; [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch { $encoding = $null }
+        exit (Send-OneFile $source)
     }
 
     # What's on this computer.
@@ -453,5 +573,6 @@ try {
     if ($batches.Count) { Write-Host 'Nothing you sent is lost. Run the same command again to carry on.' }
 } finally {
     if ($client) { $client.Dispose() }
+    if ($encoding) { try { [Console]::OutputEncoding = $encoding } catch { $encoding = $null } }
 }
 exit $code

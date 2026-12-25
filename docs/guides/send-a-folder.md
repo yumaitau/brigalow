@@ -27,7 +27,7 @@ Take any passwords out of the files first. Reviewers, auditors and administrator
 **As yourself,** sign in to the Azure CLI first, with the ID of Brigalow's app:
 
 ```powershell
-az login --scope api://33333333-3333-3333-3333-333333333333/cli
+az login --allow-no-subscriptions --scope api://33333333-3333-3333-3333-333333333333/cli
 
 .\Send-ForSigning.ps1 -Folder D:\ToSign -SignedFolder D:\Signed `
   -Server https://brigalow.example.gov.au `

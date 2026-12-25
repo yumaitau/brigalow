@@ -776,6 +776,8 @@ fieldset.choices > legend {
 
 .how li {
   position: relative;
+  /* Long commands scroll inside their own box. */
+  min-width: 0;
   min-height: 1.5rem;
   padding-inline-start: 2.25rem;
   counter-increment: how;
@@ -870,6 +872,26 @@ summary {
 .raw {
   margin: var(--space-2) 0 0;
   white-space: pre-wrap;
+}
+
+/* Something to copy. A line that wrapped would look like two commands. */
+.raw[data-code] {
+  margin-block: var(--space-2);
+  padding: var(--space-3);
+  overflow-x: auto;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  background: var(--canvas);
+  white-space: pre;
+}
+
+.how button[data-copy] {
+  display: block;
+  margin-block: var(--space-2);
+}
+
+.how button[data-copy][hidden] {
+  display: none;
 }
 
 /* Summary */

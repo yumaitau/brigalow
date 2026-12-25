@@ -1,5 +1,5 @@
-"""A stand-in for Brigalow's folder API, for test_send.ps1. It follows crates/brigalow-server/src/folders.rs, whose own
-tests are AT-FLD-07. What a file says decides what happens to it. Prints its port, then serves until it's stopped."""
+"""A stand-in for Brigalow's API, for test_send.ps1. It follows folders.rs and intake.rs in crates/brigalow-server/src,
+whose own tests are AT-FLD-07 and AT-SCR-11. What a file says decides what happens to it. Prints its port, then serves until it's stopped."""
 import hashlib
 import json
 import sys
@@ -59,6 +59,10 @@ class Handler(BaseHTTPRequestHandler):
                 for upload in uploads.values():
                     if upload["status"] == "awaiting_approval":
                         upload["status"] = "signed"
+            elif parts[1] == "reject":
+                for upload in uploads.values():
+                    if upload["status"] == "awaiting_approval":
+                        upload["status"] = "rejected"
             elif parts[1] == "clear":
                 log.clear()
             else:
@@ -98,6 +102,24 @@ class Handler(BaseHTTPRequestHandler):
             folders[made] = {"owner": owner, "name": new["name"], "reference": new["reference"], "expected": new["files"], "files": {}, "all_sent": False}
             note("folder", new["name"], f"{new['files']} {new['reference']}".strip())
             return self.answer(201, {"id": made})
+        if method == "POST" and what == ["projects", PROJECT, "scripts"]:
+            note("one", query["name"], query.get("reference", ""))
+            if SIGNED_MARK in body:
+                return self.answer(422, {"error": "This script already has a signature block. Upload your original instead."})
+            made = {"id": str(uuid.uuid4()), "owner": owner, "path": query["name"], "content": body, "sha256": hashlib.sha256(body).hexdigest(), "status": "scanning", "looks": 0}
+            uploads[made["id"]] = made
+            unix = b"\n" in body.replace(b"\r\n", b"")
+            return self.answer(202, {"id": made["id"], "warnings": [{"code": "unix-line-endings", "message": "This script has Mac or Linux line endings."}] if unix else []})
+        if method == "GET" and what[0] == "scripts" and len(what) == 2:
+            upload = uploads.get(what[1])
+            if not upload or upload["owner"] != owner:
+                return self.answer(404, {})
+            now, lines = status(upload), upload["content"].decode("utf-8-sig", "replace").splitlines()
+            reasons = [{"rule": "a-rule", "severity": level, "detail": detail, "line": n + 1} for n, text in enumerate(lines)
+                       for mark, level, detail in (("RISKY", "medium", "Uses a command that changes this computer: Restart-Service"), ("VIRUS", "high", "Downloads code\nand runs it")) if mark in text]
+            decisions = [{"actor": "alex", "decision": "deny", "reason": "Use the new server name", "at": 1}] if now == "rejected" else [] if now == "signed" else None
+            return self.answer(200, {"id": what[1], "name": upload["path"], "sha256": upload["sha256"], "status": now, "deleted_at": None, "decisions": decisions,
+                                     "verdict": None if now in ("scanning", "failed") else {"severity": "medium", "route": "review", "reasons": reasons}})
         if what[0] == "scripts" and what[2:] == ["signed"]:
             upload = uploads.get(what[1])
             if not upload or upload["owner"] != owner:
