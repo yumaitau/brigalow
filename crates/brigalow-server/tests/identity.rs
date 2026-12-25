@@ -3644,6 +3644,283 @@ async fn keys_and_policies_web_ui_enforces_custodian_and_admin_roles() {
     f.admin.close().await;
 }
 
+#[tokio::test]
+async fn at_id_06_gitlab_ci_oidc_protected_ref_and_pipeline_source() {
+    let mut f = fixture().await;
+    let org = f.orgs[0];
+    let project = f.objects[0][0];
+    let admin = role_session(
+        &f,
+        "[\"https://idp.test\",\"gl-admin\"]",
+        vec![Role::OrgAdmin],
+    )
+    .await;
+    let custodian = role_session(
+        &f,
+        "[\"https://idp.test\",\"gl-custodian\"]",
+        vec![Role::KeyCustodian],
+    )
+    .await;
+
+    let create_active_key = |purpose: &'static str| {
+        let f = &f;
+        let custodian = &custodian;
+        async move {
+            let (st, _, body) = request(
+                f,
+                "POST",
+                &format!("/v1/orgs/{org}/projects/{project}/keys"),
+                Some(&custodian.0),
+                None,
+                Some(&custodian.1),
+                json!({"algorithm": "p256", "purpose": purpose, "offline": false}),
+            )
+            .await;
+            assert_eq!(st, StatusCode::CREATED);
+            let key: brigalow_core::keys::KeyRecord = serde_json::from_str(&body).unwrap();
+            let (st, _, _) = request(
+                f,
+                "POST",
+                &format!("/v1/orgs/{org}/keys/{}/activate", key.key.id),
+                Some(&custodian.0),
+                None,
+                Some(&custodian.1),
+                json!({}),
+            )
+            .await;
+            assert_eq!(st, StatusCode::OK);
+            key
+        }
+    };
+    let sign_key = create_active_key("test").await;
+    let attest_key = create_active_key("attestation").await;
+
+    // Policy enforcing GitLab CI protected branch + ref_type + pipeline_source + attestation.
+    let (st, _, body) = request(
+        &f,
+        "POST",
+        &format!("/v1/orgs/{org}/projects/{project}/policies"),
+        Some(&admin.0),
+        None,
+        Some(&admin.1),
+        json!({
+            "name": "gitlab-release",
+            "key": sign_key.key.id,
+            "purpose": "test",
+            "claims": {
+                "repository": "acme/payments",
+                "ref": "main",
+                "ref_type": "branch",
+                "ref_protected": "true",
+                "pipeline_source": "push",
+                "environment": "production",
+                "environment_protected": "true"
+            },
+            "algorithms": ["p256"],
+            "timestamp": "disabled",
+            "attestation": true,
+            "attestation_key": attest_key.key.id
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let policy: brigalow_core::policy::Policy = serde_json::from_str(&body).unwrap();
+    // Confirm the same claim set also passes Purpose::Release validation.
+    let mut release_check = policy.clone();
+    release_check.purpose = brigalow_core::Purpose::Release;
+    assert!(release_check.valid());
+
+    // Configure workload rule using native GitLab CI claims.
+    let mut config = f.identity.config.clone();
+    config.authorities[0].workloads.push(WorkloadRule {
+        project,
+        policy: policy.id,
+        claims: BTreeMap::from([
+            ("project_path".into(), "acme/payments".into()),
+            ("project_id".into(), "9981".into()),
+            ("ref".into(), "main".into()),
+            ("ref_type".into(), "branch".into()),
+            ("ref_protected".into(), "true".into()),
+            ("pipeline_source".into(), "push".into()),
+            ("environment".into(), "production".into()),
+            ("environment_protected".into(), "true".into()),
+        ]),
+    });
+    f.identity = Identity::new(config, Mode::Lab).unwrap();
+    f.router = application(AppState {
+        workers: Default::default(),
+        rate_limit: Default::default(),
+        store: f.store.clone(),
+        mode: Mode::Lab,
+        identity: Some(f.identity.clone()),
+        keys: Some(f.keys.clone()),
+        tsa: Some(f.tsa.clone()),
+        notifications: Default::default(),
+        gates: Default::default(),
+        intake: None,
+        portal: Default::default(),
+    });
+
+    let base_gitlab = |ref_type: &str, ref_protected: &str, pipeline_source: &str| {
+        json!({
+            "aud": format!("brigalow:{org}"),
+            "sub": format!("project_path:acme/payments:ref_type:{ref_type}:ref:main"),
+            "project_path": "acme/payments",
+            "project_id": "9981",
+            "namespace_path": "acme",
+            "ref": "main",
+            "ref_type": ref_type,
+            "ref_protected": ref_protected,
+            "pipeline_source": pipeline_source,
+            "environment": "production",
+            "environment_protected": "true",
+            "ci_config_ref_uri": "gitlab.example/acme/payments//.gitlab-ci.yml@refs/heads/main",
+            "pipeline_id": "77412",
+            "job_id": "88901",
+            "sha": "2222222222222222222222222222222222222222"
+        })
+    };
+    let submit_url = format!("/v1/orgs/{org}/projects/{project}/sign-requests");
+    let digest = [9u8; 32];
+    let spdx = json!({
+        "spdxVersion": "SPDX-2.3",
+        "SPDXID": "SPDXRef-DOCUMENT",
+        "name": "payments-service",
+        "packages": [{"name": "payments-core", "SPDXID": "SPDXRef-Pkg"}]
+    });
+
+    // 1. Fork merge request pipeline is refused (401) and audited with pipeline_id.
+    let mr_jwt = mint(
+        &f,
+        base_gitlab("branch", "false", "merge_request_event"),
+        false,
+        "RS256",
+    )
+    .await;
+    let (st, _, _) = request(
+        &f,
+        "POST",
+        &submit_url,
+        None,
+        Some(&mr_jwt),
+        None,
+        json!({
+            "request_id": Uuid::new_v4(),
+            "policy": policy.id,
+            "digest_alg": "sha256",
+            "digest": digest,
+            "artifact_name": "payments.bin",
+            "format": "raw"
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+
+    // 2. Unprotected branch push is refused (401).
+    let unprotected_jwt = mint(&f, base_gitlab("branch", "false", "push"), false, "RS256").await;
+    let (st, _, _) = request(
+        &f,
+        "POST",
+        &submit_url,
+        None,
+        Some(&unprotected_jwt),
+        None,
+        json!({
+            "request_id": Uuid::new_v4(),
+            "policy": policy.id,
+            "digest_alg": "sha256",
+            "digest": digest,
+            "artifact_name": "payments.bin",
+            "format": "raw"
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+
+    // 3. Tag-vs-branch confusion (ref="main" as tag) is refused (401).
+    let tag_jwt = mint(&f, base_gitlab("tag", "true", "push"), false, "RS256").await;
+    let (st, _, _) = request(
+        &f,
+        "POST",
+        &submit_url,
+        None,
+        Some(&tag_jwt),
+        None,
+        json!({
+            "request_id": Uuid::new_v4(),
+            "policy": policy.id,
+            "digest_alg": "sha256",
+            "digest": digest,
+            "artifact_name": "payments.bin",
+            "format": "raw"
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+
+    // 4. Protected branch push succeeds, signs artifact, and emits SLSA provenance + signed SPDX SBOM!
+    let valid_jwt = mint(&f, base_gitlab("branch", "true", "push"), false, "RS256").await;
+    let (st, _, body) = request(
+        &f,
+        "POST",
+        &submit_url,
+        None,
+        Some(&valid_jwt),
+        None,
+        json!({
+            "request_id": Uuid::new_v4(),
+            "policy": policy.id,
+            "digest_alg": "sha256",
+            "digest": digest,
+            "artifact_name": "payments.bin",
+            "format": "raw",
+            "sbom": spdx
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let signed: brigalow_core::policy::SignRequest = serde_json::from_str(&body).unwrap();
+    assert_eq!(signed.state, brigalow_core::policy::RequestState::Signed);
+    let expected_hex = "09".repeat(32);
+
+    let prov = brigalow_crypto::attestation::verify_dsse(
+        signed.attestation.as_ref().expect("SLSA provenance"),
+        brigalow_core::keys::Algorithm::P256,
+        &attest_key.public_key,
+        Some(&expected_hex),
+    )
+    .unwrap();
+    assert_eq!(
+        prov.statement["predicate"]["buildDefinition"]["externalParameters"]["repository"].as_str(),
+        Some("acme/payments")
+    );
+    assert_eq!(
+        prov.statement["predicate"]["buildDefinition"]["externalParameters"]["workflow"].as_str(),
+        Some("gitlab.example/acme/payments//.gitlab-ci.yml@refs/heads/main")
+    );
+
+    let sbom_verified = brigalow_crypto::attestation::verify_dsse(
+        signed.sbom_attestation.as_ref().expect("SPDX SBOM DSSE"),
+        brigalow_core::keys::Algorithm::P256,
+        &attest_key.public_key,
+        Some(&expected_hex),
+    )
+    .unwrap();
+    assert_eq!(sbom_verified.predicate_type, "https://spdx.dev/Document");
+
+    // Verify audit log captured the refused merge_request_event with GitLab pipeline_id!
+    let audit = f.store.tenant(org).audit_page(0, 1000).await.unwrap();
+    assert!(audit.iter().any(|e| {
+        e.action == "pipeline.refused"
+            && e.details["reason"] == "not_trusted"
+            && e.details["run_id"] == "77412"
+            && e.details["claims"]["pipeline_source"] == "merge_request_event"
+    }));
+
+    f.store.close().await;
+    f.admin.close().await;
+}
+
 #[path = "support/alerts.rs"]
 mod alerts;
 #[cfg(feature = "tool-tests")]

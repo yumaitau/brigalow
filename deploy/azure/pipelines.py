@@ -3,13 +3,19 @@ import re
 import urllib.parse
 import uuid
 
-# Everyone on GitHub gets identities from the same place, so a loose rule would trust strangers.
-# The number matters as well as the name, because someone else can take a deleted repository's name.
+# Everyone on GitHub or gitlab.com gets identities from the same place, so a loose rule would trust strangers.
+# The numeric ID matters as well as the path, because someone else can take a deleted repo/project's name.
 GITHUB = ("repository", "repository_id", "ref", "workflow_ref")
+GITLAB = ("project_path", "project_id", "ref", "ref_type", "ref_protected", "pipeline_source")
 
 
 def github(issuer):
     return (urllib.parse.urlsplit(issuer).hostname or "").startswith("token.actions.")
+
+
+def gitlab_saas(issuer):
+    host = (urllib.parse.urlsplit(issuer).hostname or "").lower()
+    return host == "gitlab.com" or host.endswith(".gitlab.com")
 
 
 def web(value):
@@ -22,18 +28,33 @@ def rule(name, issuer, claims):
         raise SystemExit(f"{name}: each entry in \"trust\" needs at least one claim, and every value must be text in quotes")
     if any("*" in v or "<" in v for v in claims.values()):
         raise SystemExit(f"{name}: write each value in full. Brigalow matches it exactly, so * doesn't stand for anything")
-    if not github(issuer):
+    if github(issuer):
+        if missing := [c for c in GITHUB if c not in claims]:
+            raise SystemExit(f"{name}: add {', '.join(missing)}. Without {'it' if len(missing) == 1 else 'them'}, Brigalow could trust a pipeline you didn't mean")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", claims["repository"]):
+            raise SystemExit(f"{name}: repository must be owner/name")
+        if not claims["repository_id"].isdigit():
+            raise SystemExit(f"{name}: repository_id is a number. Find it with: gh api repos/{claims['repository']} --jq .id")
+        if not re.fullmatch(r"refs/(heads|tags)/\S+", claims["ref"]):
+            raise SystemExit(f"{name}: ref must start with refs/heads/ or refs/tags/")
+        if not re.fullmatch(re.escape(claims["repository"]) + r"/\.github/workflows/[^/@]+\.ya?ml@refs/(heads|tags)/.+", claims["workflow_ref"]):
+            raise SystemExit(f"{name}: workflow_ref must look like {claims['repository']}/.github/workflows/sign.yml@refs/heads/main")
         return
-    if missing := [c for c in GITHUB if c not in claims]:
-        raise SystemExit(f"{name}: add {', '.join(missing)}. Without {'it' if len(missing) == 1 else 'them'}, Brigalow could trust a pipeline you didn't mean")
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", claims["repository"]):
-        raise SystemExit(f"{name}: repository must be owner/name")
-    if not claims["repository_id"].isdigit():
-        raise SystemExit(f"{name}: repository_id is a number. Find it with: gh api repos/{claims['repository']} --jq .id")
-    if not re.fullmatch(r"refs/(heads|tags)/\S+", claims["ref"]):
-        raise SystemExit(f"{name}: ref must start with refs/heads/ or refs/tags/")
-    if not re.fullmatch(re.escape(claims["repository"]) + r"/\.github/workflows/[^/@]+\.ya?ml@refs/(heads|tags)/.+", claims["workflow_ref"]):
-        raise SystemExit(f"{name}: workflow_ref must look like {claims['repository']}/.github/workflows/sign.yml@refs/heads/main")
+    if gitlab_saas(issuer):
+        if missing := [c for c in GITLAB if c not in claims]:
+            raise SystemExit(f"{name}: add {', '.join(missing)}. Without {'it' if len(missing) == 1 else 'them'}, Brigalow could trust a pipeline you didn't mean")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+", claims["project_path"]):
+            raise SystemExit(f"{name}: project_path must be group/project (or group/subgroup/project)")
+        if not claims["project_id"].isdigit():
+            raise SystemExit(f"{name}: project_id must be the numeric GitLab project ID")
+        if any(c.isspace() for c in claims["ref"]):
+            raise SystemExit(f"{name}: ref must be a single branch or tag name without whitespace")
+        if claims["ref_type"] not in ("branch", "tag"):
+            raise SystemExit(f"{name}: ref_type must be \"branch\" or \"tag\"")
+        if claims["ref_protected"] != "true":
+            raise SystemExit(f"{name}: ref_protected must be \"true\" on gitlab.com so unprotected branches cannot sign")
+        if claims["pipeline_source"] not in ("push", "web", "schedule", "api", "trigger", "parent_pipeline"):
+            raise SystemExit(f"{name}: pipeline_source must be a non-merge-request trigger such as \"push\"")
 
 
 def authorities(systems, org, project):

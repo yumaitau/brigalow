@@ -11,7 +11,7 @@ fn claim_matches(value: Option<&serde_json::Value>, expected: &str) -> bool {
 fn rule_matches(rule: &WorkloadRule, claims: &serde_json::Value) -> bool {
     rule.claims
         .iter()
-        .all(|(k, v)| claim_matches(claims.get(k), v))
+        .all(|(k, v)| claim_matches(raw_claim(claims, k), v))
 }
 
 /// Why a pipeline was turned away. For the audit log only: it never lets anyone in.
@@ -24,7 +24,7 @@ pub(crate) struct Refusal {
 }
 /// Claims come from someone Brigalow has just refused, so they're short and plain before they're kept.
 fn kept(claims: &serde_json::Value, name: &str) -> Option<String> {
-    match claims.get(name)? {
+    match raw_claim(claims, name)? {
         serde_json::Value::String(s) => crate::people::clean(s, 300),
         serde_json::Value::Bool(b) => Some(b.to_string()),
         serde_json::Value::Number(n) => Some(n.to_string()),
@@ -50,7 +50,7 @@ impl Identity {
             .map(|rule| {
                 let wrong = rule.claims.iter();
                 wrong
-                    .filter(|(k, v)| !claim_matches(claims.get(*k), v))
+                    .filter(|(k, v)| !claim_matches(raw_claim(&claims, k), v))
                     .map(|(k, _)| k)
                     .collect::<Vec<_>>()
             })
@@ -176,6 +176,106 @@ mod tests {
         assert!(!claim_matches(Some(&serde_json::json!(false)), "true"));
         assert!(!claim_matches(Some(&serde_json::json!(1)), "1"));
         assert!(!claim_matches(None, "true"));
+    }
+
+    #[test]
+    fn gitlab_ci_claims_normalize_without_overwriting_explicit_claims() {
+        let gitlab = serde_json::json!({
+            "iss": "https://gitlab.example",
+            "sub": "project_path:acme/payments:ref_type:branch:ref:main",
+            "project_path": "acme/payments",
+            "namespace_path": "acme",
+            "ref": "main",
+            "ref_type": "branch",
+            "ref_protected": "true",
+            "environment": "production",
+            "environment_protected": "true",
+            "pipeline_source": "push",
+            "ci_config_ref_uri": "gitlab.example/acme/payments//.gitlab-ci.yml@refs/heads/main",
+            "pipeline_id": "4201",
+            "job_id": "9901",
+            "sha": "0123456789abcdef0123456789abcdef01234567"
+        });
+        assert_eq!(
+            raw_claim(&gitlab, "repository").and_then(|v| v.as_str()),
+            Some("acme/payments")
+        );
+        assert_eq!(
+            raw_claim(&gitlab, "workflow").and_then(|v| v.as_str()),
+            Some("gitlab.example/acme/payments//.gitlab-ci.yml@refs/heads/main")
+        );
+        assert_eq!(
+            raw_claim(&gitlab, "run_id").and_then(|v| v.as_str()),
+            Some("4201")
+        );
+
+        let rule = WorkloadRule {
+            project: Uuid::from_u128(1),
+            policy: Uuid::from_u128(2),
+            claims: BTreeMap::from([
+                ("repository".into(), "acme/payments".into()),
+                ("ref".into(), "main".into()),
+                ("ref_type".into(), "branch".into()),
+                ("ref_protected".into(), "true".into()),
+                ("pipeline_source".into(), "push".into()),
+                ("environment_protected".into(), "true".into()),
+            ]),
+        };
+        assert!(rule_matches(&rule, &gitlab));
+
+        // Explicit claim always takes precedence over alias (even when empty).
+        let explicit_empty = serde_json::json!({
+            "repository": "",
+            "project_path": "acme/payments"
+        });
+        assert_eq!(
+            raw_claim(&explicit_empty, "repository").and_then(|v| v.as_str()),
+            Some("")
+        );
+        assert!(!claim_matches(
+            raw_claim(&explicit_empty, "repository"),
+            "acme/payments"
+        ));
+
+        let authority = Authority {
+            org_id: Uuid::from_u128(1),
+            name: "gitlab".into(),
+            issuer: "https://gitlab.example".into(),
+            jwks_url: "https://gitlab.example/oauth/discovery/keys".into(),
+            human: None,
+            workloads: vec![rule],
+        };
+        let principal = Identity::principal(
+            &authority,
+            &gitlab,
+            vec![Role::Submitter],
+            Some(Scope {
+                project: Uuid::from_u128(1),
+                policy: Uuid::from_u128(2),
+            }),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            principal.claims.get("repository").map(String::as_str),
+            Some("acme/payments")
+        );
+        assert_eq!(
+            principal.claims.get("workflow").map(String::as_str),
+            Some("gitlab.example/acme/payments//.gitlab-ci.yml@refs/heads/main")
+        );
+        assert_eq!(
+            principal.claims.get("pipeline_source").map(String::as_str),
+            Some("push")
+        );
+        assert_eq!(
+            principal.claims.get("ref_type").map(String::as_str),
+            Some("branch")
+        );
+        assert_eq!(
+            principal.claims.get("run_id").map(String::as_str),
+            Some("4201")
+        );
     }
 
     #[test]
