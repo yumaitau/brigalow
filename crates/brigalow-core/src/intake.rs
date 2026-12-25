@@ -9,11 +9,20 @@ pub const MAX_SCRIPT_BYTES: usize = 20 * 1_048_576;
 pub const MAX_PROGRAM_BYTES: usize = 50 * 1_048_576;
 /// What an administrator can let someone upload. Every Office file with macros is one type, and so is every
 /// program or installer.
-pub const FILE_TYPES: [&str; 5] = ["ps1", "psm1", "psd1", MACROS, PROGRAMS];
+pub const FILE_TYPES: [&str; 6] = ["ps1", "psm1", "psd1", FORMATTING, MACROS, PROGRAMS];
+/// The files PowerShell runs or reads, which it can insist are signed.
+pub const SCRIPT_ENDINGS: [&str; 4] = ["ps1", "psm1", "psd1", FORMATTING];
+/// How a module's results look, or what they can do. The code inside runs whenever someone uses the module.
+const FORMATTING: &str = "ps1xml";
 pub const MACROS: &str = "office";
 pub const PROGRAMS: &str = "program";
 /// Reminders that a person has to decide. The checks didn't find them.
-const REMINDERS: [&str; 3] = ["macro-review", "program-review", "script-review"];
+const REMINDERS: [&str; 4] = [
+    "macro-review",
+    "program-review",
+    "script-review",
+    "format-review",
+];
 pub const MACRO_ENDINGS: [&str; 8] = [
     "docm", "dotm", "xlsm", "xltm", "xlam", "pptm", "potm", "ppam",
 ];
@@ -28,7 +37,10 @@ pub fn file_type(name: &str) -> Option<&'static str> {
     if PROGRAM_ENDINGS.into_iter().any(|t| is(&t)) {
         return Some(PROGRAMS);
     }
-    ["ps1", "psm1", "psd1"].into_iter().find(is)
+    SCRIPT_ENDINGS.into_iter().find(is)
+}
+pub fn is_formatting(name: &str) -> bool {
+    file_type(name) == Some(FORMATTING)
 }
 /// How a file is checked and what a reviewer can see.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,7 +222,13 @@ impl Report {
             ),
             Kind::Script => {}
         }
-        if kind(name) == Kind::Script && without_review == WithoutReview::Nothing {
+        if is_formatting(name) {
+            add(
+                REMINDERS[3],
+                Severity::Medium,
+                "Every formatting file needs a reviewer, because PowerShell runs the code in it whenever someone uses the module".into(),
+            );
+        } else if kind(name) == Kind::Script && without_review == WithoutReview::Nothing {
             add(
                 REMINDERS[2],
                 Severity::Medium,

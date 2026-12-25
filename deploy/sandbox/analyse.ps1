@@ -4,6 +4,51 @@
 param([Parameter(Mandatory)][string]$Path)
 $ErrorActionPreference = 'Stop'
 $tokens = $null; $problems = $null
+# A formatting file is XML with code in it. The rules read a script made of only that code, with each piece on the line it
+# came from.
+$formatting = [IO.Path]::GetExtension($Path) -eq '.ps1xml'
+$unread = ''
+$compiled = [System.Collections.Generic.List[object]]::new()
+if ($formatting) {
+    $settings = [Xml.XmlReaderSettings]::new()
+    $settings.DtdProcessing = 'Prohibit'
+    $settings.XmlResolver = $null
+    $made = [Text.StringBuilder]::new(); $line = 1
+    $file = [IO.File]::OpenRead($Path)
+    $xml = [Xml.XmlReader]::Create($file, $settings)
+    # Each element that's open: its name, all the text in it so far, and where that starts.
+    $open = [System.Collections.Generic.Stack[object]]::new()
+    try {
+        while ($xml.Read()) {
+            if ($xml.NodeType -eq 'Element' -and -not $xml.IsEmptyElement) {
+                $open.Push(@{ Name = $xml.LocalName; Text = [Text.StringBuilder]::new(); From = 0 })
+            } elseif ($xml.NodeType -in 'Text', 'CDATA', 'Whitespace', 'SignificantWhitespace' -and $open.Count) {
+                # PowerShell joins the text in an element, whatever else is in there with it.
+                foreach ($element in $open) {
+                    if (-not $element.From) { $element.From = $xml.LineNumber }
+                    if ($element.Name -match '^(ScriptBlock|GetScriptBlock|SetScriptBlock|Script|TypeName|MethodName)$') { [void]$element.Text.Append($xml.Value) }
+                }
+            } elseif ($xml.NodeType -eq 'EndElement') {
+                $done = $open.Pop(); $text = "$($done.Text)"
+                if (-not $text.Trim()) { continue }
+                if ($done.Name -match 'Script') {
+                    while ($line -lt $done.From) { [void]$made.Append("`n"); $line++ }
+                    # A comment at the end would take the bracket with it.
+                    $close = if ($text.Split("`n")[-1].Contains('#')) { "`n};" } else { '};' }
+                    $whole = '$null = {' + $text + $close
+                    [void]$made.Append($whole)
+                    $line += $whole.Split("`n").Count - 1
+                } elseif (@($open | ForEach-Object { $_.Name }) -match '^(CodeProperty|CodeMethod|GetCodeReference|SetCodeReference|TypeConverter|TypeAdapter)$') {
+                    $compiled.Add(@($text.Trim(), $done.From))
+                }
+            }
+        }
+    } catch {
+        $unread = $_.Exception.GetBaseException().Message
+    } finally { $xml.Dispose(); $file.Dispose() }
+    $Path = [IO.Path]::Combine([IO.Path]::GetTempPath(), [guid]::NewGuid().ToString() + '.ps1')
+    [IO.File]::WriteAllText($Path, "$made", [Text.UTF8Encoding]::new($true))
+}
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tokens, [ref]$problems)
 # One pass over the script collects everything the rules look at. Scripts can be 20 MB.
 # AstVisitor2 (not v1 AstVisitor) is required so PowerShell class definitions and methods are visited.
@@ -216,6 +261,8 @@ function Add-Finding($Rule, $Severity, $Detail, $Line) {
     if ($findings.Contains($key)) { $findings[$key].times++ }
     else { $findings[$key] = @{ rule = $Rule; severity = $Severity; detail = $Detail; line = $Line; times = 1 } }
 }
+if ($unread) { Add-Finding 'syntax-error' 'high' "PowerShell can't read this file: $unread" 1 }
+foreach ($one in $compiled) { Add-Finding 'loads-code' 'medium' "Uses compiled code, which this check can't read: $($one[0])" $one[1] }
 foreach ($p in $problems | Select-Object -First 5) {
     Add-Finding 'syntax-error' 'high' "PowerShell can't read this line: $($p.Message)" $p.Extent.StartLineNumber
 }
@@ -1454,6 +1501,7 @@ if ($download -and $runsCode) {
     Add-Finding 'download-and-run' 'high' 'Downloads code and runs it, so nobody can check what will really run' $download
 }
 if ($scanBody -match '(?i)FromBase64String' -and $runsCode) { Add-Finding 'hidden-code' 'high' 'Decodes hidden text and runs it' $runsCode }
+if ($formatting) { [IO.File]::Delete($Path) }
 # Brigalow accepts 200 findings. Put the worst first, so padding a script with small ones can't push a
 # serious one off the end, and say so when there were more.
 $order = @{ high = 0; medium = 1; low = 2; info = 3 }

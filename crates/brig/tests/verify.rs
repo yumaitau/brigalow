@@ -162,11 +162,12 @@ fn brig_verify_verifies_detached_cms_and_powershell_and_rejects_tampering_or_wro
 
     // 2. Embedded PowerShell Authenticode verification
     let script = b"Write-Output 'verified'\r\n";
-    let ps_digest = authenticode::digest(script).unwrap();
+    let ps_digest = authenticode::digest(authenticode::Comments::Hash, script).unwrap();
     let ps_sig = backend
         .sign_digest(&key, DigestAlgorithm::Sha256, &ps_digest)
         .unwrap();
-    let signed_ps = authenticode::embed(script, &chain, &ps_sig, None).unwrap();
+    let signed_ps =
+        authenticode::embed(authenticode::Comments::Hash, script, &chain, &ps_sig, None).unwrap();
     std::fs::write(d.join("Check-Host.ps1"), &signed_ps).unwrap();
 
     let ps_ok = Command::new(env!("CARGO_BIN_EXE_brig"))
@@ -294,7 +295,14 @@ fn brig_verify_verifies_detached_cms_and_powershell_and_rejects_tampering_or_wro
 
     // 3a. Embedded RFC 3161 countersignature on PowerShell script
     let ps_tst = stamp(&ps_sig, "ps");
-    let ts_signed_ps = authenticode::embed(script, &chain, &ps_sig, Some(&ps_tst)).unwrap();
+    let ts_signed_ps = authenticode::embed(
+        authenticode::Comments::Hash,
+        script,
+        &chain,
+        &ps_sig,
+        Some(&ps_tst),
+    )
+    .unwrap();
     std::fs::write(d.join("Check-Timestamped.ps1"), &ts_signed_ps).unwrap();
 
     let ts_ok = Command::new(env!("CARGO_BIN_EXE_brig"))
@@ -394,10 +402,17 @@ fn brig_verify_verifies_detached_cms_and_powershell_and_rejects_tampering_or_wro
     let leaf_not_after = u64::try_from(ts_json["not_after"].as_i64().unwrap()).unwrap();
     let after_expiry = leaf_not_after + 86_400;
     assert!(
-        brigalow_crypto::verify::verify_powershell(&ts_signed_ps, &anchors, after_expiry).is_err(),
+        brigalow_crypto::verify::verify_powershell(
+            brigalow_crypto::authenticode::Comments::Hash,
+            &ts_signed_ps,
+            &anchors,
+            after_expiry
+        )
+        .is_err(),
         "expired cert without TSA verification must fail"
     );
     let ltv = brigalow_crypto::verify::verify_powershell_with(
+        brigalow_crypto::authenticode::Comments::Hash,
         &ts_signed_ps,
         &anchors,
         after_expiry,
@@ -441,9 +456,17 @@ fn brig_verify_verifies_detached_cms_and_powershell_and_rejects_tampering_or_wro
         std::fs::read(d.join("lifetime.der")).unwrap(),
         chain[1].clone(),
     ];
-    let file = authenticode::embed(script, &lifetime, &ps_sig, Some(&ps_tst)).unwrap();
+    let file = authenticode::embed(
+        authenticode::Comments::Hash,
+        script,
+        &lifetime,
+        &ps_sig,
+        Some(&ps_tst),
+    )
+    .unwrap();
     let at = |time| {
         brigalow_crypto::verify::verify_powershell_with(
+            brigalow_crypto::authenticode::Comments::Hash,
             &file,
             &anchors,
             time,

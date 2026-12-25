@@ -1,5 +1,6 @@
 mod sign;
 use brigalow_core::audit::{Entry, Verifier};
+use brigalow_crypto::authenticode::Comments;
 use std::io::{BufRead, BufReader, Read};
 
 fn verify(
@@ -189,7 +190,7 @@ fn verify_artifact(args: &[std::ffi::OsString]) -> Result<String, String> {
             .map_err(|_| format!("This file {FAILED}"))?
     } else if intake::file_type(name).is_some() {
         match intake::kind(name) {
-            Kind::Script => verify::verify_powershell_with(&artifact, &anchors, now, &opts)
+            Kind::Script => verify::verify_powershell_with(Comments::of(name), &artifact, &anchors, now, &opts)
                 .map_err(|_| format!("This script {FAILED}"))?,
             Kind::Macros => verify::verify_office_macro_with(name, &artifact, &anchors, now, &opts)
                 .map_err(|_| format!("This file\u{2019}s macros {FAILED} An older (V1 or V2) macro signature isn\u{2019}t enough."))?,

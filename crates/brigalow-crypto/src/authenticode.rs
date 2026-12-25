@@ -1,4 +1,4 @@
-//! Authenticode encoding for PowerShell scripts. ASN.1 and text framing only: hashing is
+//! Authenticode encoding for PowerShell's own files. ASN.1 and text framing only: hashing is
 //! SHA-256 from RustCrypto and the signature always comes from a KeyBackend.
 use crate::{
     cms::{attribute, oid, sha256_algorithm},
@@ -27,8 +27,35 @@ const INDIRECT_DATA: &str = "1.3.6.1.4.1.311.2.1.4";
 pub(crate) const POWERSHELL_SIP: [u8; 16] = [
     0x1f, 0xcc, 0x3b, 0x60, 0x59, 0x4b, 0x08, 0x4e, 0xb7, 0x24, 0xd2, 0xc6, 0x29, 0x7e, 0xf3, 0x51,
 ];
-const MARKER: &str = "# SIG # Begin signature block";
-const END_MARKER: &str = "# SIG # End signature block";
+const BEGIN: &str = "SIG # Begin signature block";
+const END: &str = "SIG # End signature block";
+
+/// How a file writes comments, because its signature is in some. The hash is worked out the same way for both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Comments {
+    /// Scripts, modules and manifests.
+    Hash,
+    /// Formatting files (.ps1xml).
+    Xml,
+}
+impl Comments {
+    pub fn of(name: &str) -> Self {
+        match brigalow_core::intake::is_formatting(name) {
+            true => Self::Xml,
+            false => Self::Hash,
+        }
+    }
+    fn around(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Hash => ("# ", ""),
+            Self::Xml => ("<!-- ", " -->"),
+        }
+    }
+    fn line(self, text: &str) -> String {
+        let (before, after) = self.around();
+        format!("{before}{text}{after}")
+    }
+}
 
 fn decode_text(script: &[u8]) -> std::result::Result<Text, ScriptError> {
     let text = if script.starts_with(&[0xef, 0xbb, 0xbf]) {
@@ -58,24 +85,31 @@ fn decode_text(script: &[u8]) -> std::result::Result<Text, ScriptError> {
 
 /// Extracts the UTF-16LE Authenticode SHA-256 hash over the script body before the signature
 /// block, together with the decoded CMS SignedData DER bytes from the signature block.
-pub(crate) fn extract_signed_script(script: &[u8]) -> Result<([u8; 32], Vec<u8>)> {
+pub(crate) fn extract_signed_script(
+    comments: Comments,
+    script: &[u8],
+) -> Result<([u8; 32], Vec<u8>)> {
+    let (begin, end) = (comments.line(BEGIN), comments.line(END));
     let (Text::Bytes(body) | Text::Utf16(body)) =
         decode_text(script).map_err(|_| Error::Algorithm)?;
-    let (head, tail) = if let Some((h, t)) = body.split_once(&format!("\r\n{MARKER}")) {
+    let (head, tail) = if let Some((h, t)) = body.split_once(&format!("\r\n{begin}")) {
         (h, t)
-    } else if let Some((h, t)) = body.split_once(&format!("\n{MARKER}")) {
+    } else if let Some((h, t)) = body.split_once(&format!("\n{begin}")) {
         (h, t)
     } else {
         return Err(Error::Certificate);
     };
     // The signature doesn't cover anything after its own block, so nothing may follow it.
-    let (block, after) = tail.split_once(END_MARKER).ok_or(Error::Certificate)?;
+    let (block, after) = tail.split_once(&end).ok_or(Error::Certificate)?;
     if !matches!(after, "" | "\n" | "\r\n") {
         return Err(Error::Certificate);
     }
+    let (before, after) = comments.around();
     let mut b64 = String::new();
     for line in block.trim_start_matches(['\r', '\n']).lines() {
-        let chunk = line.strip_prefix("# ").ok_or(Error::Certificate)?;
+        let chunk = line.strip_prefix(before);
+        let chunk = chunk.and_then(|l| l.strip_suffix(after));
+        let chunk = chunk.ok_or(Error::Certificate)?;
         if b64.len().saturating_add(chunk.len()) > 262_144 {
             return Err(Error::Certificate);
         }
@@ -128,27 +162,59 @@ pub enum ScriptError {
     AlreadySigned,
     #[error("Save the script as UTF-8 with BOM. Windows PowerShell reads other encodings of non-English characters differently, which breaks signatures.")]
     Encoding,
+    #[error("PowerShell can\u{2019}t read this file, because it isn\u{2019}t complete XML. Fix it, then upload it again.")]
+    NotXml,
 }
 enum Text {
     Bytes(String),
     Utf16(String),
 }
 // The byte-order mark stays in the text: PowerShell signatures cover it.
-fn text(script: &[u8]) -> std::result::Result<Text, ScriptError> {
+fn text(comments: Comments, script: &[u8]) -> std::result::Result<Text, ScriptError> {
     let text = decode_text(script)?;
     let (Text::Bytes(body) | Text::Utf16(body)) = &text;
-    if body.contains(MARKER) {
+    if body.contains(&comments.line(BEGIN)) {
         return Err(ScriptError::AlreadySigned);
+    }
+    if comments == Comments::Xml && !is_xml(body) {
+        return Err(ScriptError::NotXml);
     }
     Ok(text)
 }
+/// Whether this is one whole XML document. One that defines entities of its own isn't accepted, because what a reviewer
+/// reads wouldn't be what PowerShell sees.
+fn is_xml(body: &str) -> bool {
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::Reader::from_str(body.trim_start_matches('\u{feff}'));
+    reader.config_mut().check_end_names = true;
+    let (mut depth, mut roots) = (0_usize, 0_usize);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(_)) => {
+                roots += usize::from(depth == 0);
+                depth += 1;
+            }
+            Ok(Event::End(_)) => depth = depth.saturating_sub(1),
+            Ok(Event::Empty(_)) => roots += usize::from(depth == 0),
+            Ok(Event::DocType(_)) | Err(_) => return false,
+            Ok(Event::Text(t)) if depth == 0 => {
+                if !t.trim().is_empty() {
+                    return false;
+                }
+            }
+            Ok(Event::CData(_)) if depth == 0 => return false,
+            Ok(Event::Eof) => return depth == 0 && roots == 1,
+            Ok(_) => {}
+        }
+    }
+}
 /// Decoded text for display, without the byte-order mark.
-pub fn source(script: &[u8]) -> Option<String> {
-    let (Text::Bytes(body) | Text::Utf16(body)) = text(script).ok()?;
+pub fn source(comments: Comments, script: &[u8]) -> Option<String> {
+    let (Text::Bytes(body) | Text::Utf16(body)) = text(comments, script).ok()?;
     Some(body.trim_start_matches('\u{feff}').to_owned())
 }
-pub fn check(script: &[u8]) -> std::result::Result<(), ScriptError> {
-    text(script).map(|_| ())
+pub fn check(comments: Comments, script: &[u8]) -> std::result::Result<(), ScriptError> {
+    text(comments, script).map(|_| ())
 }
 /// The script's own hash, as Windows works it out: over its text, without any signature.
 fn hash(parsed: &Text) -> [u8; 32] {
@@ -159,8 +225,8 @@ fn hash(parsed: &Text) -> [u8; 32] {
     }
     hash.finalize().into()
 }
-pub(crate) fn fingerprint(script: &[u8]) -> Result<[u8; 32]> {
-    Ok(hash(&text(script).map_err(|_| Error::Algorithm)?))
+pub(crate) fn fingerprint(comments: Comments, script: &[u8]) -> Result<[u8; 32]> {
+    Ok(hash(&text(comments, script).map_err(|_| Error::Algorithm)?))
 }
 fn content_for(parsed: &Text) -> Result<IndirectData> {
     Ok(IndirectData {
@@ -182,8 +248,8 @@ fn content_for(parsed: &Text) -> Result<IndirectData> {
         },
     })
 }
-fn content(script: &[u8]) -> Result<IndirectData> {
-    content_for(&text(script).map_err(|_| Error::Algorithm)?)
+fn content(comments: Comments, script: &[u8]) -> Result<IndirectData> {
+    content_for(&text(comments, script).map_err(|_| Error::Algorithm)?)
 }
 /// SpcSpOpusInfo: the name Windows shows when it asks an administrator to allow the file, if there is one.
 fn described(name: Option<&str>) -> der::Result<Any> {
@@ -230,9 +296,9 @@ pub(crate) fn to_sign(content: &Any, name: Option<&str>) -> Result<[u8; 32]> {
         .map_err(|_| Error::Certificate)?;
     Ok(Sha256::digest(attributes).into())
 }
-pub fn digest(script: &[u8]) -> Result<[u8; 32]> {
+pub fn digest(comments: Comments, script: &[u8]) -> Result<[u8; 32]> {
     to_sign(
-        &Any::encode_from(&content(script)?).map_err(|_| Error::Certificate)?,
+        &Any::encode_from(&content(comments, script)?).map_err(|_| Error::Certificate)?,
         None,
     )
 }
@@ -318,22 +384,24 @@ pub(crate) fn signed_data(
 }
 /// Embeds a backend signature, refusing any signature that does not verify for this script.
 pub fn embed(
+    comments: Comments,
     script: &[u8],
     chain: &[Vec<u8>],
     signature: &[u8],
     timestamp: Option<&[u8]>,
 ) -> Result<Vec<u8>> {
-    let parsed = text(script).map_err(|_| Error::Algorithm)?;
+    let parsed = text(comments, script).map_err(|_| Error::Algorithm)?;
     let content = Any::encode_from(&content_for(&parsed)?).map_err(|_| Error::Certificate)?;
     let der = signed_data(content, None, chain, signature, timestamp)?;
     let encoded = STANDARD.encode(der);
-    let mut block = format!("\r\n{MARKER}\r\n");
+    let mut block = format!("\r\n{}\r\n", comments.line(BEGIN));
     for line in encoded.as_bytes().chunks(64) {
-        block.push_str("# ");
-        block.push_str(std::str::from_utf8(line).map_err(|_| Error::Certificate)?);
+        let line = std::str::from_utf8(line).map_err(|_| Error::Certificate)?;
+        block.push_str(&comments.line(line));
         block.push_str("\r\n");
     }
-    block.push_str("# SIG # End signature block\r\n");
+    block.push_str(&comments.line(END));
+    block.push_str("\r\n");
     let mut output = script.to_vec();
     match parsed {
         Text::Bytes(_) => output.extend_from_slice(block.as_bytes()),
@@ -346,28 +414,71 @@ mod tests {
     use super::*;
     #[test]
     fn rejects_ambiguous_encodings_and_existing_signatures() {
-        assert_eq!(check(b"Write-Output 1"), Ok(()));
-        assert_eq!(check("\u{feff}Write-Output 'caf\u{e9}'".as_bytes()), Ok(()));
+        assert_eq!(check(Comments::Hash, b"Write-Output 1"), Ok(()));
         assert_eq!(
-            check("Write-Output 'caf\u{e9}'".as_bytes()),
+            check(
+                Comments::Hash,
+                "\u{feff}Write-Output 'caf\u{e9}'".as_bytes()
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            check(Comments::Hash, "Write-Output 'caf\u{e9}'".as_bytes()),
             Err(ScriptError::Encoding)
         );
-        assert_eq!(check(b"a\0b"), Err(ScriptError::Encoding));
+        assert_eq!(check(Comments::Hash, b"a\0b"), Err(ScriptError::Encoding));
         assert_eq!(
-            check(format!("1\r\n{MARKER}\r\n").as_bytes()),
+            check(Comments::Hash, format!("1\r\n# {BEGIN}\r\n").as_bytes()),
             Err(ScriptError::AlreadySigned)
         );
     }
     #[test]
+    fn a_formatting_file_is_one_whole_document() {
+        let xml = |text: &str| check(Comments::Xml, text.as_bytes());
+        let good = "<?xml version=\"1.0\"?>\r\n<!-- x --><Configuration><A b=\"1\"/>&lt;</Configuration>\r\n";
+        assert_eq!(xml(good), Ok(()));
+        assert_eq!(xml(&format!("\u{feff}{good}")), Ok(()));
+        for bad in [
+            "",
+            "Get-Date",
+            "<a>",
+            "<a></b>",
+            "<a/><b/>",
+            "<a/>Get-Date",
+            "Get-Date<a/>",
+            "<!DOCTYPE a [<!ENTITY x \"y\">]><a>&x;</a>",
+        ] {
+            assert_eq!(xml(bad), Err(ScriptError::NotXml), "{bad}");
+        }
+        let signed = format!("{good}\r\n<!-- {BEGIN} -->\r\n");
+        assert_eq!(xml(&signed), Err(ScriptError::AlreadySigned));
+        // The hash is the same whatever kind of comment the signature goes in.
+        assert_eq!(
+            digest(Comments::Xml, good.as_bytes()).unwrap(),
+            digest(Comments::Hash, good.as_bytes()).unwrap()
+        );
+        assert_eq!(Comments::of("Report.Format.PS1XML"), Comments::Xml);
+        assert_eq!(Comments::of("Report.psm1"), Comments::Hash);
+    }
+    #[test]
     fn digest_covers_every_byte_including_the_byte_order_mark() {
-        assert_ne!(digest(b"a\n").unwrap(), digest(b"a\r\n").unwrap());
+        assert_ne!(
+            digest(Comments::Hash, b"a\n").unwrap(),
+            digest(Comments::Hash, b"a\r\n").unwrap()
+        );
         let utf16: Vec<u8> = "\u{feff}a\n"
             .encode_utf16()
             .flat_map(u16::to_le_bytes)
             .collect();
         let utf8 = "\u{feff}a\n".as_bytes();
-        assert_eq!(digest(utf8).unwrap(), digest(&utf16).unwrap());
-        assert_ne!(digest(utf8).unwrap(), digest(b"a\n").unwrap());
+        assert_eq!(
+            digest(Comments::Hash, utf8).unwrap(),
+            digest(Comments::Hash, &utf16).unwrap()
+        );
+        assert_ne!(
+            digest(Comments::Hash, utf8).unwrap(),
+            digest(Comments::Hash, b"a\n").unwrap()
+        );
     }
     #[test]
     fn utf8_bom_and_utf16le_digest_and_tamper_invariants() {
@@ -387,12 +498,12 @@ mod tests {
             let with_bom = format!("\u{feff}{body}");
             let utf8 = with_bom.as_bytes();
             let utf16: Vec<u8> = with_bom.encode_utf16().flat_map(u16::to_le_bytes).collect();
-            let d8 = digest(utf8).unwrap();
-            let d16 = digest(&utf16).unwrap();
+            let d8 = digest(Comments::Hash, utf8).unwrap();
+            let d16 = digest(Comments::Hash, &utf16).unwrap();
             assert_eq!(d8, d16);
             // Appending a single character always changes the Authenticode digest.
             let tampered = format!("{with_bom} ");
-            assert_ne!(d8, digest(tampered.as_bytes()).unwrap());
+            assert_ne!(d8, digest(Comments::Hash, tampered.as_bytes()).unwrap());
         }
     }
 }

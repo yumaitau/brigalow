@@ -14,9 +14,12 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
     if let Ok(req) = brigalow_crypto::timestamp::request(&[0u8; 32]) {
         let _ = brigalow_crypto::timestamp::verify(data, &req, data, &[data.to_vec()], 1);
     }
-    let _ = brigalow_crypto::authenticode::check(data);
-    let _ = brigalow_crypto::authenticode::source(data);
-    if let Ok(first) = brigalow_crypto::authenticode::digest(data) {
-        assert_eq!(first, brigalow_crypto::authenticode::digest(data).unwrap());
+    use brigalow_crypto::authenticode::{self, Comments};
+    for comments in [Comments::Hash, Comments::Xml] {
+        let _ = authenticode::check(comments, data);
+        let _ = authenticode::source(comments, data);
+        if let Ok(first) = authenticode::digest(comments, data) {
+            assert_eq!(first, authenticode::digest(comments, data).unwrap());
+        }
     }
 });

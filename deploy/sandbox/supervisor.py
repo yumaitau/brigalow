@@ -28,6 +28,7 @@ TOKEN = os.environ.pop("SANDBOX_TOKEN", "")
 HOME = "/home/sample"
 # Office files with macros, and Windows programs. Linux can't open or run them, so they're only scanned for
 # malware here: Brigalow reads what it can itself, and a person always decides.
+SCRIPTS = (".ps1", ".psm1", ".psd1", ".ps1xml")
 MACROS = (".docm", ".dotm", ".xlsm", ".xltm", ".xlam", ".pptm", ".potm", ".ppam")
 PROGRAMS = (".exe", ".dll", ".ocx", ".msi")
 MAX_BYTES = 20 * 1_048_576  # Brigalow enforces the same limits.
@@ -117,8 +118,8 @@ def events(trace):
 
 
 def detonate(content, suffix):
-    if suffix == ".psd1":
-        # Data files are parsed, never run.
+    if suffix in (".psd1", ".ps1xml"):
+        # Data files are parsed, never run. A formatting file's code only runs when PowerShell shows something.
         return {"completed": True, "timed_out": False, "exit_code": 0, "events": []}
     work = "/work"
     shutil.rmtree(work, ignore_errors=True)
@@ -181,7 +182,7 @@ def scan(request):
         raise ValueError("input")
     suffix = os.path.splitext(name)[1].lower()
     most = MAX_PROGRAM_BYTES if suffix in PROGRAMS else MAX_BYTES
-    if suffix not in (".ps1", ".psm1", ".psd1", *MACROS, *PROGRAMS) or len(raw) > most * 4 // 3 + 8:
+    if suffix not in (*SCRIPTS, *MACROS, *PROGRAMS) or len(raw) > most * 4 // 3 + 8:
         raise ValueError("input")
     content = base64.b64decode(raw, validate=True)
     if not 0 < len(content) <= most:
@@ -265,12 +266,12 @@ def again(request):
         suffix = os.path.splitext(file["name"])[1].lower()
         content = base64.b64decode(file["content"], validate=True)
         total += len(content)
-        if suffix not in (".ps1", ".psm1", ".psd1", *MACROS, *PROGRAMS) or not content or total > MAX_PROGRAM_BYTES:
+        if suffix not in (*SCRIPTS, *MACROS, *PROGRAMS) or not content or total > MAX_PROGRAM_BYTES:
             raise ValueError("input")
         name = f"{number:04d}{suffix}"
         with open(f"{folder}/{name}", "wb") as f:
             f.write(content)
-        kept[name] = (file["id"], hashlib.sha256(content).hexdigest(), suffix in (".ps1", ".psm1", ".psd1"))
+        kept[name] = (file["id"], hashlib.sha256(content).hexdigest(), suffix in SCRIPTS)
     scanned = subprocess.run(["clamscan", "--no-summary", "--stdout", *SCAN_LIMITS, folder], capture_output=True, text=True, timeout=150)
     clean = verdicts(scanned.stdout)
     read = rules(folder) if any(script for _, _, script in kept.values()) else {}

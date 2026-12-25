@@ -1,7 +1,12 @@
 //! Cross-platform offline cryptographic signature verification for Brigalow artifacts.
 //! Supports detached CMS, PowerShell Authenticode, Office Macro V3, PE (.exe/.dll/.ocx) Authenticode,
 //! and MSI Authenticode using vetted RustCrypto primitives and RFC 5280 webpki chain validation.
-use crate::{authenticode, certificates, cms::oid, office, program, Algorithm, Error, Result};
+use crate::{
+    authenticode::{self, Comments},
+    certificates,
+    cms::oid,
+    office, program, Algorithm, Error, Result,
+};
 use ::cms::{
     cert::CertificateChoices,
     content_info::ContentInfo,
@@ -446,18 +451,24 @@ pub fn verify_detached_cms_with(
 }
 
 /// Cryptographically verifies an embedded PowerShell Authenticode signature against `anchors`.
-pub fn verify_powershell(script: &[u8], anchors: &[Vec<u8>], at: u64) -> Result<VerifiedSignature> {
-    verify_powershell_with(script, anchors, at, &VerifyOptions::default())
+pub fn verify_powershell(
+    comments: Comments,
+    script: &[u8],
+    anchors: &[Vec<u8>],
+    at: u64,
+) -> Result<VerifiedSignature> {
+    verify_powershell_with(comments, script, anchors, at, &VerifyOptions::default())
 }
 
 /// Cryptographically verifies a PowerShell Authenticode signature with optional RFC 3161 LTV.
 pub fn verify_powershell_with(
+    comments: Comments,
     script: &[u8],
     anchors: &[Vec<u8>],
     at: u64,
     opts: &VerifyOptions<'_>,
 ) -> Result<VerifiedSignature> {
-    let (expected_digest, cms_der) = authenticode::extract_signed_script(script)?;
+    let (expected_digest, cms_der) = authenticode::extract_signed_script(comments, script)?;
     let file_hash = hex(&Sha256::digest(script));
     verify_authenticode_cms(
         &cms_der,
@@ -666,23 +677,24 @@ mod tests {
 
         // 2. PowerShell Authenticode
         let ps = b"Get-Service | Select-Object Name\r\n";
-        let ps_digest = authenticode::digest(ps).unwrap();
+        let ps_digest = authenticode::digest(Comments::Hash, ps).unwrap();
         let ps_sig = backend
             .sign_digest(&key, DigestAlgorithm::Sha256, &ps_digest)
             .unwrap();
-        let signed_ps = authenticode::embed(ps, &chain, &ps_sig, None).unwrap();
-        let v = verify_powershell(&signed_ps, &anchors, now).unwrap();
+        let signed_ps = authenticode::embed(Comments::Hash, ps, &chain, &ps_sig, None).unwrap();
+        let v = verify_powershell(Comments::Hash, &signed_ps, &anchors, now).unwrap();
         assert_eq!(v.kind, VerifiedKind::PowerShellAuthenticode);
         assert!(v.subject.contains("Brigalow Test Signer"));
         for more in ["Invoke-Evil", "\r\nInvoke-Evil\r\n", "\r\n", " "] {
             let longer = [signed_ps.as_slice(), more.as_bytes()].concat();
             assert!(
-                verify_powershell(&longer, &anchors, now).is_err(),
+                verify_powershell(Comments::Hash, &longer, &anchors, now).is_err(),
                 "accepted {more:?} after the signature"
             );
         }
         // A signature says what kind of file it was made for, and can't be moved to another kind.
-        let (ps_hash, ps_cms) = authenticode::extract_signed_script(&signed_ps).unwrap();
+        let (ps_hash, ps_cms) =
+            authenticode::extract_signed_script(Comments::Hash, &signed_ps).unwrap();
         let as_kind = |kind| {
             let options = VerifyOptions::default();
             let hash = String::new();
@@ -695,8 +707,8 @@ mod tests {
         assert!(as_kind(VerifiedKind::PeAuthenticode).is_err());
         let mut tampered_ps = signed_ps.clone();
         tampered_ps[0] ^= 0x20;
-        assert!(verify_powershell(&tampered_ps, &anchors, now).is_err());
-        assert!(verify_powershell(&signed_ps, &wrong_anchors, now).is_err());
+        assert!(verify_powershell(Comments::Hash, &tampered_ps, &anchors, now).is_err());
+        assert!(verify_powershell(Comments::Hash, &signed_ps, &wrong_anchors, now).is_err());
 
         // 3. Office Macro V3 (and reject legacy V1/V2!)
         let xl_raw = OfficeSample::new("xlsm", "Sub Calc()\r\n    MsgBox 1\r\nEnd Sub\r\n").build();

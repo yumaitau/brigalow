@@ -132,11 +132,18 @@ fn at_scr_01_signed_scripts_verify_independently_and_tampering_fails() {
         ("utf-16", utf16),
     ];
     for (name, script) in scripts {
-        let digest = authenticode::digest(&script).unwrap();
+        let digest = authenticode::digest(authenticode::Comments::Hash, &script).unwrap();
         let signature = backend
             .sign_digest(&key, DigestAlgorithm::Sha256, &digest)
             .unwrap();
-        let signed = authenticode::embed(&script, &chain, &signature, None).unwrap();
+        let signed = authenticode::embed(
+            authenticode::Comments::Hash,
+            &script,
+            &chain,
+            &signature,
+            None,
+        )
+        .unwrap();
         assert!(signed.starts_with(&script), "{name}: content changed");
         assert!(
             verifies(dir, "signed.ps1", &signed),
@@ -157,7 +164,78 @@ fn at_scr_01_signed_scripts_verify_independently_and_tampering_fails() {
         );
         // A signature for one script must never be attached to another.
         let other = [script.as_slice(), &script[script.len() - 2..]].concat();
-        assert!(authenticode::embed(&other, &chain, &signature, None).is_err());
+        assert!(authenticode::embed(
+            authenticode::Comments::Hash,
+            &other,
+            &chain,
+            &signature,
+            None
+        )
+        .is_err());
+    }
+}
+/// AT-SCR-20: formatting files. Set BRIGALOW_WRITE_MODULE to a folder to keep a signed module, for trying on Windows.
+#[test]
+fn at_scr_20_signed_formatting_files_verify_independently_and_tampering_fails() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let (backend, key, chain) = publisher(dir);
+    let format = "\u{feff}<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n<Configuration>\r\n  <ViewDefinitions>\r\n    <View>\r\n      <Name>Demo</Name>\r\n      <ViewSelectedBy><TypeName>Demo.Thing</TypeName></ViewSelectedBy>\r\n      <TableControl>\r\n        <TableHeaders><TableColumnHeader><Label>Caf\u{e9}</Label></TableColumnHeader></TableHeaders>\r\n        <TableRowEntries><TableRowEntry><TableColumnItems><TableColumnItem><ScriptBlock>'ran ' + $_.Name</ScriptBlock></TableColumnItem></TableColumnItems></TableRowEntry></TableRowEntries>\r\n      </TableControl>\r\n    </View>\r\n  </ViewDefinitions>\r\n</Configuration>\r\n";
+    let types = "<Types>\n  <Type>\n    <Name>Demo.Thing</Name>\n    <Members><ScriptProperty><Name>Double</Name><GetScriptBlock>$this.Size * 2</GetScriptBlock></ScriptProperty></Members>\n  </Type>\n</Types>";
+    let module = "function Get-Demo { [pscustomobject]@{ PSTypeName='Demo.Thing'; Name='one'; Size=5 } }\r\nExport-ModuleMember -Function Get-Demo\r\n";
+    let manifest = "@{ RootModule='Demo.psm1'; ModuleVersion='1.0'; FormatsToProcess='Demo.format.ps1xml'; TypesToProcess='Demo.types.ps1xml'; FunctionsToExport='Get-Demo' }\r\n";
+    let keep = std::env::var_os("BRIGALOW_WRITE_MODULE");
+    for (name, file) in [
+        ("Demo.format.ps1xml", format),
+        ("Demo.types.ps1xml", types),
+        ("Demo.psm1", module),
+        ("Demo.psd1", manifest),
+    ] {
+        let file = file.as_bytes();
+        let digest = artifact::digest(name, file).unwrap();
+        let signature = backend
+            .sign_digest(&key, DigestAlgorithm::Sha256, &digest)
+            .unwrap();
+        let signed = artifact::embed(name, file, &chain, &signature, None).unwrap();
+        assert!(
+            signed.starts_with(file) && verifies(dir, name, &signed),
+            "{name}"
+        );
+        assert_eq!(
+            fingerprint(name, file),
+            hash_of(dir, name, &signed),
+            "{name}"
+        );
+        assert!(artifact::check(name, &signed)
+            .unwrap_err()
+            .contains("already signed"));
+        let mut tampered = signed.clone();
+        let at = file.len() / 2;
+        tampered[at] = if tampered[at] == b'x' { b'y' } else { b'x' };
+        assert!(!verifies(dir, name, &tampered), "{name}");
+        if let Some(to) = &keep {
+            std::fs::write(Path::new(to).join(name), &signed).unwrap();
+        }
+    }
+    // The signature is in comments, so it's still one whole document.
+    let signature = backend
+        .sign_digest(
+            &key,
+            DigestAlgorithm::Sha256,
+            &artifact::digest("a.ps1xml", types.as_bytes()).unwrap(),
+        )
+        .unwrap();
+    let signed = artifact::embed("a.ps1xml", types.as_bytes(), &chain, &signature, None).unwrap();
+    let text = String::from_utf8(signed).unwrap();
+    let block = text.strip_prefix(types).unwrap();
+    assert!(block
+        .lines()
+        .skip(1)
+        .all(|l| l.starts_with("<!-- ") && l.ends_with(" -->")));
+    assert!(block.ends_with("<!-- SIG # End signature block -->\r\n"));
+    if let Some(to) = &keep {
+        std::fs::copy(dir.join("ca.pem"), Path::new(to).join("root.pem")).unwrap();
+        std::fs::write(Path::new(to).join("publisher.cer"), &chain[0]).unwrap();
     }
 }
 #[test]

@@ -378,6 +378,24 @@ $notJustReads = @(
     'Get-ADComputer -LDAPFilter "(ms-Mcs-AdmPwd=a*)"', 'Get-ADComputer -LDAPFilter "(1.2.840.113556.1.8000.2554.1=a*)"', '$f = "a"; Get-ADUser -Filter "$f -like ''a*''"', 'Get-ADUser -Filter "info -like ''p*''"', 'Get-ADUser -Filter ("userPass" + "word -like ''a*''")', 'Get-ADUser -Filter { Enabled -eq $x }',
     'Get-ScheduledTask', 'Get-PrinterPort', 'Get-PrintJob -PrinterName "\\evil.example.com\p"', 'Get-Printer -Name ("\" + "\evil.example.com\p")', 'Get-Printer \\evil.example.com\p', '"\\evil.example.com\a" | Get-Acl', 'Get-Service -Name (Get-Content C:\a.txt)', 'Get-Service a -Name b', '$s = Get-Service; $s.MachineName = "evil.example.com"; $s.Status', '(Get-Service a).MachineName += "x"'
 )
+# Formatting files. The code in them is read as if it were a script, wherever it is and however it's split up.
+function Join-Xml([string] $Inside) { "<?xml version=`"1.0`"?>`r`n<Configuration><ViewDefinitions>`r`n$Inside`r`n</ViewDefinitions></Configuration>" }
+$layouts = @(
+    (Join-Xml '<View><Name>Remove-Item is only a name here</Name><!-- <ScriptBlock>Remove-Item C:\a</ScriptBlock> --></View>'),
+    (Join-Xml '<ScriptBlock>[math]::Round($_.Length / 1MB, 1) # in MB</ScriptBlock><ScriptBlock>$_.Name</ScriptBlock>'),
+    '<Types><Type><Name>A</Name><Members><ScriptProperty><Name>Double</Name><GetScriptBlock>$this.Size * 2</GetScriptBlock></ScriptProperty></Members></Type></Types>'
+)
+$riskyLayouts = @(
+    (Join-Xml '<ScriptBlock>Remove-Item C:\a</ScriptBlock>'), (Join-Xml '<ScriptBlock>Rem<!-- x -->ove-Item C:\a</ScriptBlock>'), (Join-Xml '<ScriptBlock>Rem<x/>ove-<b>Item</b> C:\a</ScriptBlock>'),
+    (Join-Xml '<ScriptBlock><![CDATA[Remove-Item C:\a]]></ScriptBlock>'), (Join-Xml '<ScriptBlock>&#82;emove-Item C:\a</ScriptBlock>'), (Join-Xml '<scriptblock>Remove-Item C:\a</scriptblock>'), (Join-Xml '<x:ScriptBlock xmlns:x="y">Remove-Item C:\a</x:ScriptBlock>'),
+    '<Types><Type><Members><ScriptMethod><Name>Go</Name><Script>Stop-Computer</Script></ScriptMethod></Members></Type></Types>',
+    '<Types><Type><Members><ScriptProperty><SetScriptBlock>Stop-Computer</SetScriptBlock></ScriptProperty></Members></Type></Types>',
+    '<Types><Type><Members><CodeMethod><CodeReference><TypeName>Bad.Thing</TypeName><MethodName>Run</MethodName></CodeReference></CodeMethod></Members></Type></Types>',
+    '<Types><Type><TypeConverter><TypeName>Bad.Thing</TypeName></TypeConverter></Type></Types>'
+)
+$brokenLayouts = @('<a>', 'Get-Date', '<a><ScriptBlock>if (</ScriptBlock></a>', '<!DOCTYPE a [<!ENTITY x "Remove-Item C:\a">]><a><ScriptBlock>&x;</ScriptBlock></a>')
+# Whatever blocks a script blocks it in here too.
+$blockedLayouts = $brokenLayouts + @($block | Where-Object { $_ -notmatch '[\x00-\x08\x0b\x0c\x0e-\x1f]' } | ForEach-Object { Join-Xml "<ScriptBlock>$([Security.SecurityElement]::Escape($_))</ScriptBlock>" })
 $rank = @{ info = 0; low = 1; medium = 2; high = 3 }
 $failed = 0
 # More of each, kept as text because they're full of quotes.
@@ -394,7 +412,7 @@ foreach ($set in @(@('reads', $reads, $true), @('not just reads', $notJustReads,
         if ($free -ne $set[2]) { $failed++; Write-Output "WRONG ($($set[0])): $code :: $($result.findings.rule -join ',') unknown: $($result.unknown -join ',')" }
     }
 }
-foreach ($set in @(@('clean', $clean, 0, 1, 'ps1'), @('review', $review, 2, 2, 'ps1'), @('tricks', $tricks, 2, 3, 'ps1'), @('block', $block, 3, 3, 'ps1'), @('loads', $loads, 2, 2, 'psd1'), @('plain', $plain, 0, 1, 'psd1'))) {
+foreach ($set in @(@('clean', $clean, 0, 1, 'ps1'), @('review', $review, 2, 2, 'ps1'), @('tricks', $tricks, 2, 3, 'ps1'), @('block', $block, 3, 3, 'ps1'), @('loads', $loads, 2, 2, 'psd1'), @('plain', $plain, 0, 1, 'psd1'), @('layouts', $layouts, 0, 1, 'ps1xml'), @('risky layouts', $riskyLayouts, 2, 2, 'ps1xml'), @('blocked layouts', $blockedLayouts, 3, 3, 'ps1xml'))) {
     foreach ($code in $set[1]) {
         $path = Join-Path ([IO.Path]::GetTempPath()) "rule.$($set[4])"
         [IO.File]::WriteAllText($path, $code)
@@ -403,6 +421,6 @@ foreach ($set in @(@('clean', $clean, 0, 1, 'ps1'), @('review', $review, 2, 2, '
         if ($worst -lt $set[2] -or $worst -gt $set[3]) { $failed++; Write-Output "WRONG ($($set[0]) got $worst): $code :: $($result.findings.rule -join ',')" }
     }
 }
-$total = $reads.Count + $notJustReads.Count + $clean.Count + $review.Count + $tricks.Count + $block.Count + $loads.Count + $plain.Count
+$total = $reads.Count + $notJustReads.Count + $clean.Count + $review.Count + $tricks.Count + $block.Count + $loads.Count + $plain.Count + $layouts.Count + $riskyLayouts.Count + $blockedLayouts.Count
 Write-Output "$($total - $failed) of $total script rules correct"
 exit [int]($failed -gt 0)

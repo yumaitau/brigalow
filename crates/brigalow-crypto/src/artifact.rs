@@ -1,12 +1,15 @@
 //! One way in for everything the portal signs. The file's name says which kind it is.
-use crate::{authenticode, office, program, Result};
+use crate::{
+    authenticode::{self, Comments},
+    office, program, Result,
+};
 use brigalow_core::intake::{kind, Kind};
 use sha2::{Digest, Sha256};
 
 /// Whether this file could be signed, and if not, what the person who uploaded it should do.
 pub fn check(name: &str, content: &[u8]) -> std::result::Result<(), String> {
     match kind(name) {
-        Kind::Script => authenticode::check(content).map_err(|e| e.to_string()),
+        Kind::Script => authenticode::check(Comments::of(name), content).map_err(|e| e.to_string()),
         Kind::Macros => office::check(name, content).map_err(|e| e.to_string()),
         Kind::Program => program::check(name, content).map_err(|e| e.to_string()),
     }
@@ -14,7 +17,7 @@ pub fn check(name: &str, content: &[u8]) -> std::result::Result<(), String> {
 /// What a reviewer reads. An Office file has a heading for each module, and an installer one for each part.
 pub fn source(name: &str, content: &[u8]) -> Option<String> {
     match kind(name) {
-        Kind::Script => authenticode::source(content),
+        Kind::Script => authenticode::source(Comments::of(name), content),
         Kind::Macros => office::inspect(name, content).ok().map(|l| l.text),
         Kind::Program => program::inspect(name, content).ok().map(|l| l.text),
     }
@@ -22,7 +25,7 @@ pub fn source(name: &str, content: &[u8]) -> Option<String> {
 /// The only value the signing key ever sees for this file.
 pub fn digest(name: &str, content: &[u8]) -> Result<[u8; 32]> {
     match kind(name) {
-        Kind::Script => authenticode::digest(content),
+        Kind::Script => authenticode::digest(Comments::of(name), content),
         Kind::Macros => office::digest(name, content),
         Kind::Program => program::digest(name, content),
     }
@@ -32,7 +35,7 @@ pub fn digest(name: &str, content: &[u8]) -> Result<[u8; 32]> {
 /// covers this and more. Windows has nothing like it for an Office file, so that's the hash of the whole file.
 pub fn fingerprint(name: &str, content: &[u8]) -> Result<[u8; 32]> {
     match kind(name) {
-        Kind::Script => authenticode::fingerprint(content),
+        Kind::Script => authenticode::fingerprint(Comments::of(name), content),
         Kind::Macros => Ok(Sha256::digest(content).into()),
         Kind::Program => program::fingerprint(name, content),
     }
@@ -46,7 +49,9 @@ pub fn embed(
     timestamp: Option<&[u8]>,
 ) -> Result<Vec<u8>> {
     match kind(name) {
-        Kind::Script => authenticode::embed(content, chain, signature, timestamp),
+        Kind::Script => {
+            authenticode::embed(Comments::of(name), content, chain, signature, timestamp)
+        }
         Kind::Macros => office::embed(name, content, chain, signature, timestamp),
         Kind::Program => program::embed(name, content, chain, signature, timestamp),
     }
