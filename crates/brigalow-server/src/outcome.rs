@@ -448,6 +448,11 @@ fn blocked(listed: &Listed, page: usize, reading: &Reading) -> Outcome {
                 "Don\u{2019}t run it or upload it again. Tell your IT security team now."
             },
         )
+    } else if stops.iter().any(|r| r.rule == "stopped-before") {
+        (
+            "Blocked: someone stopped this file",
+            "Don\u{2019}t use it. Brigalow won\u{2019}t sign this exact file again. Once what\u{2019}s wrong has been fixed, upload the changed file.",
+        )
     } else if stops.iter().all(|r| r.rule == "syntax-error") {
         (
             "Blocked: PowerShell can\u{2019}t read this script",

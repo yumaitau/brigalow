@@ -1953,6 +1953,7 @@ async fn signed_files_are_looked_at_again(
     assert_eq!(settle(f, author, third).await["status"], "blocked");
     let shown = page(author, third).await;
     assert!(shown.contains("This same file was signed before") && shown.contains("Leaks names"));
+    assert!(shown.contains("sign this exact file again") && !shown.contains("the lines above"));
     // One that was already waiting for a reviewer is stopped as soon as it's signed.
     let risky = b"RISKY three times\r\n";
     let (first, second) = (
