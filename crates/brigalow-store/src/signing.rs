@@ -153,6 +153,24 @@ impl Tenant {
     pub async fn sign_request(&self, id: Uuid) -> Result<Option<SignRequest>, Error> {
         Ok(self.request_status(id).await?.map(|(request, _)| request))
     }
+    pub async fn signed_sbom_requests(&self, limit: i64) -> Result<Vec<SignRequest>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<Option<Json<SignRequest>>> = sqlx::query_scalar(
+            "SELECT record FROM brigalow.sign_requests
+             WHERE org_id=$1
+               AND state='signed'
+               AND closed_at IS NOT NULL
+               AND jsonb_typeof(record->'sbom_attestation')='object'
+             ORDER BY closed_at DESC, id DESC
+             LIMIT $2",
+        )
+        .bind(self.org_id)
+        .bind(limit.clamp(1, 500))
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().flatten().map(|v| v.0).collect())
+    }
     pub async fn request_status(&self, id: Uuid) -> Result<Option<(SignRequest, bool)>, Error> {
         let mut tx = self.begin().await?;
         let row: Option<(Option<Json<SignRequest>>, i64, bool)> = sqlx::query_as(

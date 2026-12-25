@@ -1607,6 +1607,37 @@ fn pages() -> Vec<(&'static str, String)> {
                 .render(),
             )
         }),
+        ("sboms", {
+            use crate::sboms::{SbomReleaseHit, SbomsTemplate};
+            use brigalow_core::sbom::Component;
+            render(
+                SbomsTemplate {
+                    shell: administrator("sboms"),
+                    query: "rustls".into(),
+                    version: "0.23".into(),
+                    filtering: true,
+                    total_sboms: 2,
+                    total_components_indexed: 48,
+                    hits: vec![SbomReleaseHit {
+                        request_id: Uuid::from_u128(400),
+                        artifact_name: "brigalow-agent-v1.4.0.exe".into(),
+                        sha256: "a".repeat(64),
+                        sha256_short: "a".repeat(12),
+                        policy_name: "windows-release".into(),
+                        repository: "yumaitau/brigalow".into(),
+                        commit_short: "9adc1a1000".into(),
+                        format_label: "CycloneDX 1.5".into(),
+                        total_components: 24,
+                        matched_components: vec![Component {
+                            name: "rustls".into(),
+                            version: Some("0.23.46".into()),
+                            purl: Some("pkg:cargo/rustls@0.23.46".into()),
+                        }],
+                    }],
+                }
+                .render(),
+            )
+        }),
         (
             "siem",
             render(
@@ -1908,6 +1939,7 @@ fn guides_name_only_buttons_links_and_messages_that_exist() {
                     "/requests",
                     "/keys",
                     "/policies",
+                    "/sboms",
                     "/users",
                     "/audit",
                     "/siem",
@@ -2454,6 +2486,50 @@ fn keys_and_policies_pages_enforce_trust_tiers_and_custodian_boundaries() {
     ] {
         assert!(policies.contains(text), "policies: {text}");
     }
+
+    let sboms = page("sboms");
+    for text in [
+        "Signed SBOMs",
+        "brigalow-agent-v1.4.0.exe",
+        "CycloneDX 1.5",
+        "rustls@0.23.46",
+        "Inspect attestation",
+        "Brigalow does not fetch live CVE feeds here.",
+    ] {
+        assert!(sboms.contains(text), "sboms: {text}");
+    }
+
+    // XSS escaping check for untrusted component names/versions from signed SBOMs.
+    let xss_html = crate::sboms::SbomsTemplate {
+        shell: administrator("sboms"),
+        query: "<script>alert(1)</script>".into(),
+        version: "".into(),
+        filtering: true,
+        total_sboms: 1,
+        total_components_indexed: 1,
+        hits: vec![crate::sboms::SbomReleaseHit {
+            request_id: Uuid::from_u128(401),
+            artifact_name: "<img src=x onerror=alert(1)>.exe".into(),
+            sha256: "b".repeat(64),
+            sha256_short: "b".repeat(12),
+            policy_name: "p".into(),
+            repository: "org/<repo>".into(),
+            commit_short: "deadbeef".into(),
+            format_label: "SPDX 2.3".into(),
+            total_components: 1,
+            matched_components: vec![brigalow_core::sbom::Component {
+                name: "<svg/onload=alert(1)>".into(),
+                version: Some("\"1.0\"".into()),
+                purl: None,
+            }],
+        }],
+    }
+    .render()
+    .unwrap();
+    assert!(!xss_html.contains("<script>alert(1)</script>"));
+    assert!(!xss_html.contains("<img src=x onerror=alert(1)>"));
+    assert!(!xss_html.contains("<svg/onload=alert(1)>"));
+    assert!(xss_html.contains("&#60;svg") && xss_html.contains("onload=alert(1)&#62;"));
 }
 
 #[test]

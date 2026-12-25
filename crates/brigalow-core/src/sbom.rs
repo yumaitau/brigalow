@@ -31,6 +31,141 @@ pub struct Summary {
     pub predicate_type: &'static str,
 }
 
+impl Summary {
+    /// Human-readable format and version label (e.g. `CycloneDX 1.5`, `SPDX 2.3`).
+    pub fn format_label(&self) -> String {
+        let ver = match self.format {
+            SbomFormat::Spdx => self
+                .spec_version
+                .strip_prefix("SPDX-")
+                .unwrap_or(&self.spec_version),
+            SbomFormat::CycloneDx => &self.spec_version,
+        };
+        format!("{} {ver}", self.format.label())
+    }
+}
+
+/// A single package/component extracted from a validated CycloneDX or SPDX SBOM.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Component {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purl: Option<String>,
+}
+
+fn clean_field(value: Option<&Value>, max: usize) -> Option<String> {
+    let raw = value?.as_str()?;
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !c.is_control() && !crate::text::disguises(*c))
+        .take(max)
+        .collect();
+    let trimmed = cleaned.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+/// Extracts bounded, sanitized package/component entries from a CycloneDX or SPDX JSON SBOM.
+pub fn components(sbom: &Value) -> Vec<Component> {
+    let Some(obj) = sbom.as_object() else {
+        return vec![];
+    };
+    let mut out = Vec::new();
+    let mut push = |name: Option<String>, version: Option<String>, purl: Option<String>| {
+        if out.len() >= MAX_COMPONENTS {
+            return;
+        }
+        let Some(name) = name else {
+            return;
+        };
+        let item = Component {
+            name,
+            version,
+            purl,
+        };
+        if !out.contains(&item) {
+            out.push(item);
+        }
+    };
+
+    if obj.get("bomFormat").and_then(Value::as_str) == Some("CycloneDX") {
+        if let Some(root) = obj.get("metadata").and_then(|m| m.get("component")) {
+            push(
+                clean_field(root.get("name"), 256),
+                clean_field(root.get("version"), 128),
+                clean_field(root.get("purl"), 512),
+            );
+        }
+        if let Some(items) = obj.get("components").and_then(Value::as_array) {
+            for item in items.iter().take(MAX_COMPONENTS) {
+                push(
+                    clean_field(item.get("name"), 256),
+                    clean_field(item.get("version"), 128),
+                    clean_field(item.get("purl"), 512),
+                );
+            }
+        }
+    } else if obj
+        .get("spdxVersion")
+        .and_then(Value::as_str)
+        .is_some_and(|v| v.starts_with("SPDX-"))
+    {
+        if let Some(pkgs) = obj.get("packages").and_then(Value::as_array) {
+            for pkg in pkgs.iter().take(MAX_COMPONENTS) {
+                let purl = pkg
+                    .get("externalRefs")
+                    .and_then(Value::as_array)
+                    .and_then(|refs| {
+                        refs.iter().find_map(|r| {
+                            (r.get("referenceType").and_then(Value::as_str) == Some("purl"))
+                                .then(|| clean_field(r.get("referenceLocator"), 512))
+                                .flatten()
+                        })
+                    });
+                push(
+                    clean_field(pkg.get("name"), 256),
+                    clean_field(pkg.get("versionInfo"), 128),
+                    purl,
+                );
+            }
+        }
+    }
+    out
+}
+
+/// Case-insensitive component lookup by package name/PURL and optional version filter.
+pub fn matches_component(component: &Component, query: &str, version: Option<&str>) -> bool {
+    let q = query.trim().to_ascii_lowercase();
+    let v = version
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase);
+    let name_ok = if q.is_empty() {
+        true
+    } else {
+        component.name.to_ascii_lowercase().contains(&q)
+            || component
+                .purl
+                .as_deref()
+                .is_some_and(|p| p.to_ascii_lowercase().contains(&q))
+    };
+    let ver_ok = match v {
+        None => true,
+        Some(ver) => {
+            component
+                .version
+                .as_deref()
+                .is_some_and(|cv| cv.to_ascii_lowercase().contains(&ver))
+                || component
+                    .purl
+                    .as_deref()
+                    .is_some_and(|p| p.to_ascii_lowercase().contains(&ver))
+        }
+    };
+    name_ok && ver_ok
+}
+
 fn valid_version(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 32
@@ -196,5 +331,41 @@ mod tests {
         )
         .is_err());
         assert!(statement("brigalow.bin", "not-a-hash", &cdx).is_err());
+
+        // Component extraction & search across both CycloneDX and SPDX.
+        let cdx_with_purl = json!({
+            "bomFormat": "CycloneDX",
+            "specVersion": "1.5",
+            "metadata": {"component": {"name": "payments-gateway", "version": "2.4.0"}},
+            "components": [
+                {"name": "rustls", "version": "0.23.46", "purl": "pkg:cargo/rustls@0.23.46"},
+                {"name": "openssl", "version": "3.0.7", "purl": "pkg:generic/openssl@3.0.7"}
+            ]
+        });
+        let comps = components(&cdx_with_purl);
+        assert_eq!(comps.len(), 3);
+        assert!(matches_component(&comps[1], "rustls", Some("0.23.46")));
+        assert!(matches_component(&comps[1], "pkg:cargo/rustls", None));
+        assert!(!matches_component(&comps[1], "rustls", Some("0.21")));
+
+        let spdx_with_purl = json!({
+            "spdxVersion": "SPDX-2.3",
+            "SPDXID": "SPDXRef-DOCUMENT",
+            "name": "svc",
+            "packages": [{
+                "name": "zlib",
+                "versionInfo": "1.3.1",
+                "externalRefs": [
+                    {"referenceType": "purl", "referenceLocator": "pkg:generic/zlib@1.3.1"}
+                ]
+            }]
+        });
+        let spdx_comps = components(&spdx_with_purl);
+        assert_eq!(spdx_comps.len(), 1);
+        assert_eq!(
+            spdx_comps[0].purl.as_deref(),
+            Some("pkg:generic/zlib@1.3.1")
+        );
+        assert!(matches_component(&spdx_comps[0], "zlib", Some("1.3")));
     }
 }

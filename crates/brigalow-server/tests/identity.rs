@@ -3879,6 +3879,88 @@ async fn at_att_02_signed_sbom_dsse_cyclonedx_spdx_and_fail_closed() {
     assert!(html.contains("Supply-chain attestations"));
     assert!(html.contains("CycloneDX 1.5 · 1 components (DSSE v1 signed)"));
 
+    // 5. Post-release SBOM component search works via API & Web UI, and is strictly tenant-isolated!
+    let (st, _, api_body) = request(
+        &f,
+        "GET",
+        &format!("/v1/orgs/{org}/sboms?q=brigalow-core&version=0.0.1"),
+        Some(&admin.0),
+        None,
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let found: Value = serde_json::from_str(&api_body).unwrap();
+    assert_eq!(found["total_sboms"], 1);
+    assert_eq!(found["matched_releases"], 1);
+    assert_eq!(found["releases"][0]["artifact_name"], "app.bin");
+    assert_eq!(
+        found["releases"][0]["matched_components"][0]["name"],
+        "brigalow-core"
+    );
+
+    let (st, _, miss_body) = request(
+        &f,
+        "GET",
+        &format!("/v1/orgs/{org}/sboms?q=log4j"),
+        Some(&admin.0),
+        None,
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let missed: Value = serde_json::from_str(&miss_body).unwrap();
+    assert_eq!(missed["total_sboms"], 1);
+    assert_eq!(missed["matched_releases"], 0);
+
+    let (st, _, sbom_page) = request(
+        &f,
+        "GET",
+        &format!("/orgs/{org}/sboms?q=brigalow-core"),
+        Some(&admin.0),
+        None,
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(sbom_page.contains("Signed SBOMs"));
+    assert!(sbom_page.contains("brigalow-core@0.0.1"));
+    assert!(sbom_page.contains(&req_id.to_string()));
+
+    // Cross-tenant isolation: another org cannot see org 0's signed SBOMs, and org 0's cookie
+    // cannot authenticate against another org's SBOM endpoint.
+    let other_org = f.orgs[1];
+    let (st, _, _) = request(
+        &f,
+        "GET",
+        &format!("/v1/orgs/{other_org}/sboms?q=brigalow-core"),
+        Some(&admin.0),
+        None,
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+
+    let (other_cookie, _) = login(&f, other_org).await;
+    let (st, _, other_body) = request(
+        &f,
+        "GET",
+        &format!("/v1/orgs/{other_org}/sboms?q=brigalow-core"),
+        Some(&other_cookie),
+        None,
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let other_found: Value = serde_json::from_str(&other_body).unwrap();
+    assert_eq!(other_found["total_sboms"], 0);
+    assert_eq!(other_found["matched_releases"], 0);
+
     f.store.close().await;
     f.admin.close().await;
 }

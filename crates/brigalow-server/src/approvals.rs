@@ -375,9 +375,8 @@ pub async fn page(
                     "pending signature"
                 };
                 format!(
-                    "{} {} · {} components ({})",
-                    s.format.label(),
-                    s.spec_version,
+                    "{} · {} components ({})",
+                    s.format_label(),
                     s.components,
                     signed
                 )

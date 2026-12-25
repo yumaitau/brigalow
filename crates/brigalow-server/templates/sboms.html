@@ -1,0 +1,30 @@
+{% extends "app.html" %}
+{% block title %}SBOMs · Brigalow{% endblock %}
+{% block content %}
+<header class="page-header"><div class="page-heading"><h1>Signed SBOMs</h1><p>Search CycloneDX and SPDX software bills of materials signed alongside your releases to find every affected artifact when a dependency advisory is published.</p></div></header>
+<section class="panel" aria-labelledby="sbom-search-heading">
+<div class="panel-header"><h2 id="sbom-search-heading">Search components across signed releases</h2><p>Searches persisted DSSE-signed SBOMs recorded at signing time ({% if total_sboms == 1 %}1 signed SBOM{% else %}{{ total_sboms }} signed SBOMs{% endif %}, {{ total_components_indexed }} components indexed). Brigalow does not fetch live CVE feeds here.</p></div>
+<form class="stack" method="get" action="/orgs/{{ shell.org }}/sboms">
+<div data-slot="field"><label data-slot="field-label" for="sbom-q">Component name or Package URL (PURL)</label><input data-slot="input" id="sbom-q" name="q" value="{{ query }}" placeholder="e.g. rustls, openssl, pkg:cargo/sqlx-core"></div>
+<div data-slot="field"><label data-slot="field-label" for="sbom-version">Version filter (optional)</label><input data-slot="input" id="sbom-version" name="version" value="{{ version }}" placeholder="e.g. 0.23.46 or 3.0"></div>
+<div class="actions"><button data-slot="button" data-variant="solid" type="submit">Search SBOMs</button>{% if filtering %}<a data-slot="button" href="/orgs/{{ shell.org }}/sboms">Clear filter</a>{% endif %}</div>
+</form>
+</section>
+<section class="panel" aria-labelledby="sbom-results-heading">
+<div class="panel-header"><h2 id="sbom-results-heading">{% if filtering %}Matching signed releases ({{ hits.len() }}){% else %}Recent signed releases with SBOMs ({{ hits.len() }}){% endif %}</h2><p>{% if filtering %}Showing signed releases whose DSSE-signed SBOM includes components matching your search.{% else %}Attach an SBOM with <code>brig sign --sbom &lt;bom.json&gt;</code> on a policy with attestation enabled.{% endif %}</p></div>
+{% if hits.is_empty() %}
+<p class="empty">{% if filtering %}No signed releases contain a component matching your filter.{% else %}No signed releases with SBOMs recorded yet.{% endif %}</p>
+{% else %}
+<table class="table" data-auto>
+<thead><tr><th scope="col">Signed artifact</th><th scope="col">Verified build</th><th scope="col">SBOM</th><th scope="col">{% if filtering %}Matched components{% else %}Sample components{% endif %}</th><th scope="col">Request</th></tr></thead>
+<tbody>{% for h in hits %}<tr>
+<td data-label="Signed artifact"><span class="note"><strong>{{ h.artifact_name }}</strong><small><code>{{ h.sha256_short }}…</code> · {{ h.policy_name }}</small></span></td>
+<td data-label="Verified build"><span class="note"><code>{{ h.repository }}</code><small>Commit <code>{{ h.commit_short }}</code></small></span></td>
+<td data-label="SBOM"><span class="note"><span><span class="badge" data-tone="ok">{{ h.format_label }}</span></span><small>{{ h.total_components }} components</small></span></td>
+<td data-label="Components"><span class="note">{% for c in h.matched_components %}<code>{{ c.name }}{% if let Some(ver) = &c.version %}@{{ ver }}{% endif %}</code> {% endfor %}{% if !filtering && h.total_components > h.matched_components.len() %}<small>+ {{ h.total_components - h.matched_components.len() }} more</small>{% endif %}</span></td>
+<td data-label="Request"><a href="/orgs/{{ shell.org }}/requests/{{ h.request_id }}">Inspect attestation</a></td>
+</tr>{% endfor %}</tbody>
+</table>
+{% endif %}
+</section>
+{% endblock %}
