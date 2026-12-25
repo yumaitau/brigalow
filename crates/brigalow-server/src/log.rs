@@ -187,6 +187,14 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
             "deleted a file at the end of its retention period".into(),
             format!("Kept for {} days", d["days"]),
         ),
+        "script.held" => (
+            "put a file on hold".into(),
+            format!("Reason: \u{201c}{}\u{201d}", text("reason")),
+        ),
+        "script.hold_ended" => (
+            "ended a file\u{2019}s hold, from a day later".into(),
+            format!("Reason: \u{201c}{}\u{201d}", text("reason")),
+        ),
         "retention.changed" => (
             "changed how long files are kept".into(),
             format!(

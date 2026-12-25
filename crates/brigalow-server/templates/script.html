@@ -16,6 +16,8 @@
 {% if unix_line_ends && listed_since.is_none() %}<section class="panel" data-tone="warn" aria-labelledby="endings-heading"><div class="panel-header">{% if can_retry %}<h2 id="endings-heading">Change the line endings too</h2><p>This isn’t why it wasn’t signed. But this script has Mac or Linux line endings. If someone opens a signed copy in Notepad or Visual Studio Code and saves it, that breaks the signature and can stop it running, even if they change nothing.</p>{% else %}<h2 id="endings-heading">Saving the signed copy {% if can_download %}can{% else %}could{% endif %} stop it running</h2><p>This script has Mac or Linux line endings.{% if !can_download %} That won’t stop it being signed. But if{% else %} If{% endif %} anyone opens the signed copy in Notepad or Visual Studio Code and saves it, the signature breaks and Windows can refuse to run it, even if they changed nothing.</p>{% endif %}</div>
 <dl class="details">{% if can_download %}<dt>What to do</dt><dd>Run or share the signed copy as it is. Don’t save it from an editor.</dd>{% endif %}{% if mine %}<dt>{% if can_retry %}Before you upload it{% else %}To fix it (optional){% endif %}</dt><dd>Open your original in Visual Studio Code. If it says <b>LF</b> at the bottom right, choose it, then <b>CRLF</b>. Save it either way{% if !can_retry %}, upload it again, and use the new signed copy{% endif %}.</dd>{% endif %}</dl>
 <p class="panel-body">If you keep signed scripts in Git, <a href="/orgs/{{ shell.org }}/help/run-signed#git">set Git up for them first</a>, whichever line endings they have.</p></section>{% endif %}
+{% if let Some(h) = &hold %}<section class="panel" data-tone="warn" aria-labelledby="hold-heading"><div class="panel-header">{% if let Some(at) = &h.ends %}<h2 id="hold-heading">This file’s hold ends {{ at }}</h2><p>After that, Brigalow can delete it if it’s old enough.</p>{% else %}<h2 id="hold-heading">This file is on hold</h2><p>Brigalow won’t delete it, however old it is. Only administrators and auditors can see this.</p>{% endif %}</div>
+<dl class="details"><dt>{% if h.ends.is_some() %}Ended by{% else %}Held by{% endif %}</dt><dd>{{ h.who }}, {{ h.at }}</dd><dt>Reason</dt><dd>{{ h.reason }}</dd></dl></section>{% endif %}
 <ol class="steps" aria-label="Progress">{% for step in steps %}<li data-mark="{{ step.mark.name() }}"{% if step.mark == Mark::Now %} aria-current="step"{% endif %}><strong><svg class="icon" viewBox="0 0 20 20" aria-hidden="true">{% match step.mark %}{% when Mark::Done %}<path d="m4 10.5 4 4 8-9"/>{% when Mark::Stopped %}<path d="m5 5 10 10M15 5 5 15"/>{% when Mark::Now %}<path d="M10 5v5l3.5 2M10 2.5a7.5 7.5 0 1 1 0 15 7.5 7.5 0 0 1 0-15"/>{% when Mark::Skipped %}<path d="M5 10h10"/>{% when Mark::Later %}<path d="M10 7.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5"/>{% endmatch %}</svg>{{ step.label }}<span class="unseen">. {{ step.mark.spoken() }}</span></strong>{% if !step.note.is_empty() %}<span>{{ step.note }}</span>{% endif %}{% if let Some(at) = step.at %}<span>{{ at }}</span>{% endif %}</li>{% endfor %}</ol>
 {% if kind == Kind::Program %}
 <section class="panel" aria-labelledby="about-heading">
@@ -58,6 +60,18 @@
 {% include "_pages.html" %}
 </section>
 {% endif %}
+{% if can_hold %}<section class="panel" aria-labelledby="keep-heading">
+{% if self.on_hold() %}<div class="panel-header"><h2 id="keep-heading">End the hold</h2><p>After you do, nothing can delete the file for another 24 hours.</p></div>
+<div class="panel-body actions"><button data-slot="button" type="button" popovertarget="hold">End the hold</button></div>{% else %}<div class="panel-header"><h2 id="keep-heading">Keep this file for an investigation</h2><p>A file on hold is never deleted. The person who uploaded it isn’t told.</p></div>
+<div class="panel-body actions"><button data-slot="button" type="button" popovertarget="hold">Put on hold</button></div>{% endif %}
+</section>
+<div class="dialog" id="hold" popover role="dialog" aria-labelledby="why-heading">
+<form class="form" method="post" action="/orgs/{{ shell.org }}/scripts/{{ id }}/hold"><input type="hidden" name="csrf" value="{{ shell.csrf }}">
+<h2 id="why-heading">{% if self.on_hold() %}Why are you ending the hold?{% else %}Why are you keeping it?{% endif %}</h2>
+<div data-slot="field"><label data-slot="field-label" for="hold-reason">Reason</label><textarea data-slot="textarea" id="hold-reason" name="reason" rows="4" required maxlength="500" autofocus aria-describedby="hold-hint"></textarea><p data-slot="field-description" id="hold-hint">Administrators and auditors will see this, and it stays in the audit log. A case number is enough.</p></div>
+<div class="actions">{% if self.on_hold() %}<button data-slot="button" data-variant="destructive" name="do" value="end" type="submit">End the hold</button>{% else %}<button data-slot="button" name="do" value="hold" type="submit">Put on hold</button>{% endif %}<button data-slot="button" type="button" popovertarget="hold" popovertargetaction="hide">Cancel</button></div>
+</form>
+</div>{% endif %}
 {% if can_decide %}{% let asker = &who %}{% include "_decide.html" %}{% endif %}
 </div>
 {% endblock %}

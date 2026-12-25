@@ -14,6 +14,9 @@ An administrator can choose how many days Brigalow keeps the files people upload
 6. **A change waits 24 hours, and every administrator is emailed.** That leaves time to stop a mistake, or someone who has taken over an account and wants evidence gone. Going back to keeping files for good works straight away.
 7. **The database enforces all of this.** The website's login can't change a file. It can only erase one, and a trigger refuses unless the latest choice has started and the file is past its period. It also can't choose when a change starts.
 
+8. **An administrator can put one file on hold,** such as for an investigation. It's never deleted, however old it is. They have to say why, and the reason stays in the audit log. Ending a hold takes 24 hours, and every administrator is emailed. The database enforces both.
+9. **Only administrators and auditors can see a hold.** Whoever uploaded the file may be the one being investigated.
+
 The shortest period is 7 days.
 
 ## What this doesn't do
@@ -21,7 +24,7 @@ The shortest period is 7 days.
 - **It doesn't remove files from backups.** They still have it until they expire, which is 7 days with our Azure template.
 - **It doesn't shrink the database.** Postgres reuses the space for new files, so storage stops growing but doesn't go down.
 - **It doesn't delete findings or addresses.** A finding can quote part of a command, and the addresses in a file are kept so a threat list can still match it.
-- **There's no hold for a single file.** To keep one for an investigation, download it first, or stop deletion for everything.
+- **A hold can't bring a file back.** Someone has to place it before the file is deleted.
 
 ## Alternatives
 

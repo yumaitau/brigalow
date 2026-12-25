@@ -47,7 +47,94 @@ pub struct Stored {
     pub due: i64,
     pub due_bytes: i64,
 }
+/// A file that's kept whatever its period, or was until less than a day ago.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hold {
+    pub file: Uuid,
+    pub name: String,
+    /// Why the last change was made, by whom and when.
+    pub reason: String,
+    pub changed_by: String,
+    pub changed_at: i64,
+    /// Someone has ended it, and this is when that counts.
+    pub ends_at: Option<i64>,
+}
 impl Tenant {
+    /// Files on hold, the newest change first. `file` is for just one.
+    pub async fn holds(&self, file: Option<Uuid>) -> Result<Vec<Hold>, Error> {
+        let mut tx = self.begin().await?;
+        type Row = (Uuid, Option<String>, String, String, i64, Option<i64>);
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT h.intake_id, i.record->>'name', h.reason, h.changed_by, floor(extract(epoch FROM h.changed_at))::bigint,
+                    floor(extract(epoch FROM h.ends_at))::bigint
+             FROM brigalow.files_on_hold h JOIN brigalow.script_intakes i ON i.org_id=h.org_id AND i.id=h.intake_id
+             WHERE h.org_id=$1 AND ($2::uuid IS NULL OR h.intake_id=$2) ORDER BY h.changed_at DESC LIMIT 500",
+        )
+        .bind(self.org_id)
+        .bind(file)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let hold = |(file, name, reason, changed_by, changed_at, ends_at): Row| Hold {
+            file,
+            name: name.unwrap_or_default(),
+            reason,
+            changed_by,
+            changed_at,
+            ends_at,
+        };
+        Ok(rows.into_iter().map(hold).collect())
+    }
+    /// Puts a file on hold, or ends its hold a day from now. Says so if that's already how it is, or it's too late.
+    pub async fn set_hold(
+        &self,
+        actor: &str,
+        file: Uuid,
+        held: bool,
+        reason: &str,
+    ) -> Result<(), Error> {
+        if reason.trim().is_empty() || reason.chars().count() > 500 {
+            return Err(Error::Invalid);
+        }
+        let mut tx = self.begin().await?;
+        // Deleting takes the same lock, so a file can't go while someone is putting it on hold.
+        self.lock_audit(&mut tx).await?;
+        type Row = (Option<String>, bool, bool);
+        let row: Option<Row> = sqlx::query_as(
+            "SELECT i.record->>'name', i.deleted_at IS NOT NULL,
+                    coalesce((SELECT h.held FROM brigalow.files_on_hold h WHERE h.org_id=i.org_id AND h.intake_id=i.id),false)
+             FROM brigalow.script_intakes i WHERE i.org_id=$1 AND i.id=$2",
+        )
+        .bind(self.org_id)
+        .bind(file)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let (name, gone, was) = row.ok_or(Error::NotFound)?;
+        if gone || was == held {
+            return Err(Error::Conflict);
+        }
+        let ends_at: Option<i64> = sqlx::query_scalar(
+            "INSERT INTO brigalow.file_holds (org_id,intake_id,held,reason,changed_by) VALUES ($1,$2,$3,$4,$5)
+             RETURNING CASE WHEN NOT held THEN floor(extract(epoch FROM changed_at + interval '24 hours'))::bigint END",
+        )
+        .bind(self.org_id)
+        .bind(file)
+        .bind(held)
+        .bind(reason.trim())
+        .bind(actor)
+        .fetch_one(&mut *tx)
+        .await?;
+        let action = if held {
+            "script.held"
+        } else {
+            "script.hold_ended"
+        };
+        let details = json!({"name":name,"reason":reason.trim(),"ends_at":ends_at});
+        self.append(&mut tx, actor, action, &file.to_string(), details)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
     pub async fn retention(&self) -> Result<Option<Retention>, Error> {
         let mut tx = self.begin().await?;
         type Row = (Option<i32>, Option<i32>, String, i64, i64);
@@ -122,7 +209,8 @@ impl Tenant {
         let row: Row = sqlx::query_as(
             "WITH chosen AS (SELECT signed_days, other_days, starts_at FROM brigalow.retention_changes WHERE org_id=$1 ORDER BY changed_at DESC LIMIT 1),
              files AS (SELECT f.*, f.ended_at < greatest(clock_timestamp(), c.starts_at) - make_interval(days =>
-                         CASE f.kind WHEN 'signed' THEN c.signed_days WHEN 'other' THEN c.other_days END) AS due
+                         CASE f.kind WHEN 'signed' THEN c.signed_days WHEN 'other' THEN c.other_days END)
+                         AND NOT EXISTS (SELECT 1 FROM brigalow.files_on_hold h WHERE h.org_id=f.org_id AND h.intake_id=f.id) AS due
                        FROM brigalow.stored_files f LEFT JOIN chosen c ON true WHERE f.org_id=$1),
              kept AS (SELECT * FROM files WHERE deleted_at IS NULL)
              SELECT count(*) FILTER (WHERE kind='signed'), coalesce(sum(bytes) FILTER (WHERE kind='signed'),0)::bigint,

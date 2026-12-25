@@ -204,6 +204,20 @@ fn threat_lists(trouble: bool) -> ThreatsTemplate {
     }
 }
 /// `starts` is seconds from now. `None` means nobody has chosen a period.
+fn on_hold(ends: Option<i64>) -> crate::retention::HoldRow {
+    crate::retention::HoldRow {
+        file: Uuid::from_u128(7),
+        name: "Update-Payroll.ps1".into(),
+        reason: if ends.is_some() {
+            "Case SEC-2041 closed".into()
+        } else {
+            "Case SEC-2041".into()
+        },
+        who: "Priya Shah".into(),
+        at: When(NOW - 90_000),
+        ends: ends.map(When),
+    }
+}
 fn retention(starts: Option<i64>) -> crate::retention::RetentionTemplate {
     let chosen = starts.map(|s| brigalow_store::retention::Retention {
         signed_days: Some(365),
@@ -1315,6 +1329,23 @@ fn pages() -> Vec<(&'static str, String)> {
             "script-signed",
             render(script(Sample::Signed, "sam").render()),
         ),
+        ("script-can-hold", {
+            let mut page = script(Sample::Signed, "sam");
+            (page.shell, page.can_hold) = (administrator("scripts"), true);
+            render(page.render())
+        }),
+        ("script-on-hold", {
+            let mut page = script(Sample::Signed, "sam");
+            (page.shell, page.can_hold) = (administrator("scripts"), true);
+            page.hold = Some(on_hold(None));
+            render(page.render())
+        }),
+        ("script-hold-ending", {
+            let mut page = script(Sample::Signed, "sam");
+            (page.shell, page.can_hold) = (administrator("scripts"), true);
+            page.hold = Some(on_hold(Some(NOW + 50_000)));
+            render(page.render())
+        }),
         (
             "script-approved",
             render(script(Sample::Approved, "sam").render()),
@@ -1592,7 +1623,11 @@ fn pages() -> Vec<(&'static str, String)> {
             ),
         ),
         ("email", render(email(None).render())),
-        ("retention", render(retention(Some(-86_400 * 40)).render())),
+        ("retention", {
+            let mut page = retention(Some(-86_400 * 40));
+            page.holds = vec![on_hold(None), on_hold(Some(NOW + 50_000))];
+            render(page.render())
+        }),
         ("retention-none", render(retention(None).render())),
         ("retention-starting", render(retention(Some(86_000)).render())),
         ("retention-auditor", {
@@ -2113,6 +2148,33 @@ fn retention_pages_say_when_files_go_and_how_to_stop_it() {
             && deleted.contains("Record of the deleted file")
     );
     assert!(!deleted.contains("Download signed") && !deleted.contains("Download the original"));
+}
+#[test]
+fn a_hold_is_shown_only_to_people_who_look_into_things() {
+    let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+    // The uploader's own page never mentions it.
+    assert!(!page("script-signed").to_lowercase().contains("on hold"));
+    let can = page("script-can-hold");
+    assert!(can.contains("Keep this file for an investigation") && can.contains(">Put on hold<"));
+    assert!(
+        can.contains("The person who uploaded it isn\u{2019}t told")
+            && !can.contains("End the hold")
+    );
+    let held = page("script-on-hold");
+    for text in [
+        "This file is on hold",
+        "Case SEC-2041",
+        "Held by",
+        ">End the hold<",
+        "Why are you ending the hold?",
+    ] {
+        assert!(held.contains(text), "{text}");
+    }
+    let ending = page("script-hold-ending");
+    assert!(ending.contains("hold ends <time") && ending.contains(">Put on hold<"));
+    let list = page("retention");
+    assert!(list.contains("Files on hold") && list.contains("Ends <time"));
+    assert!(page("retention-none").contains("None."));
 }
 /// Guides are only useful while they match the screen.
 #[test]

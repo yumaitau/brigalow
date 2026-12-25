@@ -140,6 +140,75 @@ pub(crate) async fn old_files_are_deleted_and_nothing_else(
         .await
         .unwrap();
     assert_eq!(tenant.stored().await.unwrap().due, 2);
+
+    // AT-RET-04: a file on hold stays, whatever its age, and only an administrator can change that.
+    let file = |id: Uuid| format!("/orgs/{org}/scripts/{id}");
+    let hold = format!("{}/hold", file(signed));
+    let place = [("do", "hold"), ("reason", "Case SEC-2041")];
+    for who in [author, &auditor, &forged] {
+        assert_eq!(change(f, who, &hold, &place).await, 403);
+    }
+    let why = [("do", "hold"), ("reason", " \u{202e} ")];
+    assert_eq!(change(f, admin, &hold, &why).await, 422);
+    assert_eq!(
+        change(f, admin, &hold, &[("do", "x"), ("reason", "y")]).await,
+        400
+    );
+    let nowhere = format!("/orgs/{org}/scripts/{}/hold", Uuid::new_v4());
+    assert_eq!(change(f, admin, &nowhere, &place).await, 404);
+    assert!(tenant.holds(None).await.unwrap().is_empty());
+    assert_eq!(change(f, admin, &hold, &place).await, 303);
+    assert_eq!(change(f, admin, &hold, &place).await, 422);
+    assert_eq!(tenant.stored().await.unwrap().due, 1);
+    assert!(as_website(ERASE, signed).await.is_err());
+    // Another organisation can't see it, or hold a file it can't see.
+    let elsewhere = f.store.tenant(f.orgs[1]);
+    assert!(elsewhere.holds(None).await.unwrap().is_empty());
+    assert!(elsewhere.set_hold("x", signed, true, "y").await.is_err());
+    // The website can't end it early, or pretend it was never there.
+    for sql in [
+        "INSERT INTO brigalow.file_holds (org_id,intake_id,held,reason,changed_by,changed_at) SELECT org_id,id,false,'x','x',clock_timestamp()-interval '2 days' FROM brigalow.script_intakes WHERE id=$1",
+        "UPDATE brigalow.file_holds SET held=false WHERE intake_id=$1",
+        "DELETE FROM brigalow.file_holds WHERE intake_id=$1",
+    ] {
+        assert!(as_website(sql, signed).await.is_err(), "{sql}");
+    }
+    // Administrators and auditors see it. The person who uploaded it doesn't.
+    for (who, shown) in [(admin, true), (&auditor, true), (author, false)] {
+        let (status, html) = see(who, file(signed)).await;
+        assert_eq!(status, 200);
+        assert_eq!(html.contains("SEC-2041"), shown);
+        assert_eq!(html.to_lowercase().contains("on hold"), shown);
+    }
+    let (_, html) = see(&auditor, file(signed)).await;
+    assert!(!html.contains("End the hold"));
+    let (_, html) = see(&auditor, path.clone()).await;
+    assert!(html.contains("Old-Report.ps1") && html.contains("SEC-2041"));
+
+    // Ending it takes a day, and putting it back works straight away.
+    let end = [("do", "end"), ("reason", "Case closed")];
+    assert_eq!(change(f, &auditor, &hold, &end).await, 403);
+    assert_eq!(change(f, admin, &hold, &end).await, 303);
+    let ending = tenant.holds(Some(signed)).await.unwrap().pop().unwrap();
+    let wait = ending.ends_at.unwrap() - auth::now();
+    assert!((86_000..=86_400).contains(&wait), "{wait}");
+    assert!(as_website(ERASE, signed).await.is_err());
+    assert_eq!(tenant.stored().await.unwrap().due, 1);
+    assert_eq!(change(f, admin, &hold, &end).await, 422);
+    assert_eq!(change(f, admin, &hold, &place).await, 303);
+    assert!(tenant.holds(Some(signed)).await.unwrap()[0]
+        .ends_at
+        .is_none());
+    assert_eq!(change(f, admin, &hold, &end).await, 303);
+    sqlx::query(
+        "UPDATE brigalow.file_holds SET changed_at=changed_at-interval '25 hours' WHERE org_id=$1",
+    )
+    .bind(org)
+    .execute(&f.admin)
+    .await
+    .unwrap();
+    assert!(tenant.holds(None).await.unwrap().is_empty());
+    assert_eq!(tenant.stored().await.unwrap().due, 2);
     // Concurrent delete_expired_files calls across replicas must never error or duplicate audit entries.
     let mut deleters = Vec::new();
     for _ in 0..4 {
@@ -170,8 +239,10 @@ pub(crate) async fn old_files_are_deleted_and_nothing_else(
             .unwrap();
     assert_eq!(read, 0);
 
+    // Too late to hold one that's gone.
+    assert_eq!(change(f, admin, &hold, &place).await, 422);
+
     // The record stays, the pages say what happened, and the log has an entry for each file.
-    let file = |id: Uuid| format!("/orgs/{org}/scripts/{id}");
     let (status, html) = see(author, file(signed)).await;
     assert!(status == 200 && html.contains("Brigalow has since deleted its copy"));
     assert!(

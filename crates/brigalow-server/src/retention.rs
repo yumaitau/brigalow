@@ -16,7 +16,7 @@ use axum::{
 };
 use brigalow_core::rbac::Action;
 use brigalow_store::identity::Credential;
-use brigalow_store::retention::{Retention, Stored, LEAST_DAYS, MOST_DAYS};
+use brigalow_store::retention::{Hold, Retention, Stored, LEAST_DAYS, MOST_DAYS};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -60,6 +60,91 @@ pub(crate) struct RetentionTemplate {
     pub other_error: Option<String>,
     pub saved: bool,
     pub emails: bool,
+    pub holds: Vec<HoldRow>,
+}
+pub(crate) struct HoldRow {
+    pub file: Uuid,
+    pub name: String,
+    pub reason: String,
+    pub who: String,
+    pub at: When,
+    pub ends: Option<When>,
+}
+pub(crate) async fn holds(
+    tenant: &brigalow_store::Tenant,
+    viewer: &str,
+    file: Option<Uuid>,
+) -> Result<Vec<HoldRow>> {
+    let holds = tenant.holds(file).await?;
+    let actors = holds.iter().map(|h| h.changed_by.as_str());
+    let people = crate::people::People::load(tenant, viewer, actors).await?;
+    let row = |h: Hold| HoldRow {
+        file: h.file,
+        who: people.full(&h.changed_by),
+        name: h.name,
+        reason: h.reason,
+        at: When(h.changed_at),
+        ends: h.ends_at.map(When),
+    };
+    Ok(holds.into_iter().map(row).collect())
+}
+#[derive(Deserialize)]
+pub struct HoldForm {
+    csrf: String,
+    #[serde(rename = "do")]
+    action: String,
+    #[serde(default)]
+    reason: String,
+}
+/// Puts one file on hold, or ends its hold.
+pub async fn hold(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    Form(form): Form<HoldForm>,
+) -> Result<Response> {
+    web::check_origin(&state, &headers)?;
+    let session = web::session(&state, &headers, org).await?;
+    web::csrf(&session, Some(&form.csrf))?;
+    if !session.principal.allows(Action::ManageIdentity) {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    let held = match form.action.as_str() {
+        "hold" => true,
+        "end" => false,
+        _ => return Err(WebError(StatusCode::BAD_REQUEST)),
+    };
+    let back = format!("/orgs/{org}/scripts/{id}");
+    let refuse = |heading: &'static str, advice: &'static str| {
+        let page = web::ErrorTemplate {
+            heading,
+            advice: advice.into(),
+            support: None,
+            actions: vec![(back.clone(), "Go back to the file")],
+        };
+        let page = page.render().map(Html);
+        let page = page.map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
+        Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response())
+    };
+    // Kept for good in the audit log, so nothing that could disguise what it says.
+    let Some(reason) = crate::people::clean(&form.reason, 500) else {
+        return refuse(
+            "Say why",
+            "Nothing was changed. The reason goes in the audit log, so people can check it later.",
+        );
+    };
+    let tenant = state.store.tenant(org);
+    match tenant
+        .set_hold(&session.principal.actor, id, held, &reason)
+        .await
+    {
+        Ok(()) => Ok(Redirect::to(&back).into_response()),
+        Err(brigalow_store::Error::Conflict) => refuse(
+            "Nothing was changed",
+            "Someone else has just changed this file\u{2019}s hold, or the file has been deleted. Go back to see how it is now.",
+        ),
+        Err(other) => Err(other.into()),
+    }
 }
 pub(crate) fn view(
     shell: web::Shell,
@@ -119,6 +204,7 @@ pub(crate) fn view(
         other_error: None,
         saved: false,
         emails: false,
+        holds: vec![],
     }
 }
 #[derive(Default, Deserialize)]
@@ -144,6 +230,7 @@ async fn load(state: &AppState, org: Uuid, session: &Credential) -> Result<Reten
         now,
     );
     page.emails = crate::mail::of(state, org).is_some();
+    page.holds = holds(&tenant, &p.actor, None).await?;
     if let Some(r) = &chosen {
         let actors = std::iter::once(r.changed_by.as_str());
         let people = crate::people::People::load(&tenant, &p.actor, actors).await?;

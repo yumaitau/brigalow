@@ -253,6 +253,10 @@ pub fn routes() -> Router<AppState> {
                 .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES + 65536)),
         )
         .route("/orgs/{org}/scripts/{id}", get(page))
+        .route(
+            "/orgs/{org}/scripts/{id}/hold",
+            post(crate::retention::hold),
+        )
         .route("/orgs/{org}/scripts/{id}/download", get(download_page))
         .route("/orgs/{org}/scripts/{id}/original", get(original_page))
         .route(
@@ -1182,6 +1186,9 @@ pub(crate) struct PageTemplate {
     pub deleted: Option<When>,
     /// A threat list has named this script since it was signed.
     pub listed_since: Option<ListedSince>,
+    /// Only for administrators and auditors. Whoever uploaded it may be the one being investigated.
+    pub hold: Option<crate::retention::HoldRow>,
+    pub can_hold: bool,
     /// The folder it came from, if it came with one.
     pub folder: Option<Source>,
     /// The next file from there that's waiting for this person.
@@ -1513,6 +1520,12 @@ async fn page(
         page.can_download = false;
         page.steps[3].note = "Downloads stopped".into();
     }
+    if session.principal.allows(Action::Audit) {
+        page.hold = crate::retention::holds(&tenant, &session.principal.actor, Some(id))
+            .await?
+            .pop();
+        page.can_hold = session.principal.allows(Action::ManageIdentity) && page.deleted.is_none();
+    }
     if page.can_download {
         // Worth knowing before it's too late to download it.
         if let Some(until) = tenant
@@ -1529,6 +1542,10 @@ async fn page(
         .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))
 }
 impl PageTemplate {
+    /// On hold, and nobody has ended it.
+    fn on_hold(&self) -> bool {
+        self.hold.as_ref().is_some_and(|h| h.ends.is_none())
+    }
     /// Adds what ATT&CK calls each finding. The findings are in the same order as the verdict's.
     pub(crate) fn explain(
         &mut self,
@@ -1637,6 +1654,8 @@ pub(crate) fn view(
         outcome,
         steps: outcome::steps(listed, people),
         listed_since: None,
+        hold: None,
+        can_hold: false,
         folder: None,
         next: None,
         indicators: crate::threats::indicators(&listed.intake, reading),

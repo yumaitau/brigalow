@@ -530,6 +530,16 @@ impl Mailer {
                 ));
             }
         }
+        for hold in tenant.holds(None).await? {
+            if let Some(ends) = hold.ends_at {
+                alerts.push((
+                    format!("hold:{}:{}", hold.file, hold.changed_at),
+                    "hold",
+                    hold.file.to_string(),
+                    json!({ "name": hold.name, "by": hold.changed_by, "reason": hold.reason, "ends": ends, "changed_at": hold.changed_at }),
+                ));
+            }
+        }
         for (reason, kind, subject, details) in alerts {
             for to in &admins {
                 let reason = format!("{reason}:{to}");
@@ -704,6 +714,21 @@ impl Mailer {
                          ("What to do", "Nothing, if you expected this. If you didn\u{2019}t, open the page, empty both boxes and save. Then tell your security team.".into())],
                 )
             }
+            "hold" => {
+                let file = mail.subject.parse().unwrap_or_default();
+                let latest = tenant.holds(Some(file)).await?.pop();
+                if latest.map(|h| h.changed_at) != mail.details["changed_at"].as_i64() {
+                    return Ok(None);
+                }
+                item(
+                    text("name"),
+                    &format!("scripts/{}", mail.subject),
+                    vec![("Hold ended by", name(&text("by"))),
+                         ("Reason", text("reason")),
+                         ("Can be deleted from", moment),
+                         ("What to do", "Nothing, if you expected this. If you didn\u{2019}t, open the file and put it on hold again. Then tell your security team.".into())],
+                )
+            }
             "access" => item(
                 text("name"),
                 "users",
@@ -867,13 +892,14 @@ impl Mailer {
     }
 }
 /// Every kind of message, in the order they appear, with its heading and button.
-const KINDS: [(&str, &str, &str); 14] = [
+const KINDS: [(&str, &str, &str); 15] = [
     (
         "threat",
         "Signed files now on a threat list",
         "See the details",
     ),
     ("retention", "How long files are kept", "Open the page"),
+    ("hold", "Files no longer on hold", "Open the file"),
     ("closing", "Closing soon", "Read and decide"),
     ("review", "Needs your review", "Read and decide"),
     ("remind", "Still waiting for you", "Read and decide"),

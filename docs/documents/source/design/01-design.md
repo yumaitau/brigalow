@@ -461,7 +461,6 @@ A fingerprint can't be turned back into a file.
 | One copy at a time | A short interruption for upgrades | Upgrade outside busy hours |
 | The sandbox is Linux | Windows-only commands can't be tried, so they go to a reviewer | Expect more reviews for administration scripts |
 | Files are kept until an administrator chooses a period | Uploads build up | Agree a period with your records team, then set it (SOP 21) |
-| There's no hold for a single file | Deleting old files is on or off for everything | Download what an investigation needs first |
 | Signed checkpoints with a Key Vault key have only been tested with a stand-in | Our Azure templates don't set them up | Connect a SIEM |
 | Malware signatures refresh only when the image is rebuilt | They can go out of date | SOP 12 |
 | Changing the signing certificate on Azure needs a pause | Nobody can sign during it | SOP 8 |

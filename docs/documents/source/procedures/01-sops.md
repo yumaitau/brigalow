@@ -942,7 +942,7 @@ AZKVAuditLogs
 **Before you start**
 
 - Ask your records team how long to keep files you've signed, and files that were blocked or rejected. Some may have to be kept by law.
-- Check that nobody needs old files for an investigation. You can't keep just one, so have them download what they need.
+- Check whether anyone needs old files for an investigation. Put those files on hold first (*Administrator Guide*, guide 13).
 - Tell the people who upload files. After the period, they can't download the signed copy again.
 
 **Steps**

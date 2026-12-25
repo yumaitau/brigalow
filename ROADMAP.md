@@ -41,7 +41,7 @@ None of this was in the original phases.
 | **Threat lists** by TAXII 2.1, and MITRE ATT&CK | AT-INTEL-01 | MITRE's server only |
 | **Office macros** | AT-MAC-01 to 04 | [Office 2024](docs/proof/office-macros/README.md), and [Excel in Microsoft 365 Apps](docs/proof/microsoft-365-apps/README.md) |
 | **Programs and installers** | AT-PRG-01 to 04 | [Windows Server 2025](docs/proof/windows-lab/README.md) and [Windows 11](docs/proof/windows-11/README.md) |
-| **Deleting old files** after a period an administrator chooses | AT-RET-01 to 03 | Switched on in Azure on 24 December 2026. No file is old enough yet |
+| **Deleting old files** after a period an administrator chooses, apart from ones on hold | AT-RET-01 to 04 | Switched on in Azure on 24 December 2026. No file is old enough yet |
 | **Pages for keys, certificates, policies and release windows** | AT-KEY-04 | Azure |
 | **GitLab pipelines** signing in without a password | AT-ID-06 | [A real GitLab server](docs/proof/gitlab/README.md) |
 | **Azure DevOps pipelines** signing in without a password | AT-ID-07 | A local stand-in only |
