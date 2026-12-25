@@ -1036,6 +1036,9 @@ fn request(is_script: bool, rejected: bool) -> RequestTemplate<'static> {
             ("malware".into(), "Not run yet".into()),
             ("rebuild".into(), "Not run yet".into()),
         ],
+        has_provenance: !is_script && !rejected,
+        sbom_summary: (!is_script && !rejected)
+            .then(|| "CycloneDX 1.5 · 24 components (DSSE v1 signed)".into()),
         can_decide: !rejected,
         why_not: None,
     }

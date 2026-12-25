@@ -164,6 +164,7 @@ impl Remote {
             artifact_name: "PKCS11 digest".into(),
             format: Format::Raw,
             metadata: Default::default(),
+            sbom: None,
         };
         let mut result: SignRequest = decode(
             self.client

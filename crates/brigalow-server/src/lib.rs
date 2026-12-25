@@ -99,7 +99,9 @@ pub fn application(state: AppState) -> Router {
         let method = match kind {
             signing::Route::CreatePolicy => post(signing::create_policy),
             signing::Route::LookupPolicy => get(signing::lookup_policy),
-            signing::Route::Submit => post(signing::submit),
+            signing::Route::Submit => post(signing::submit).layer(DefaultBodyLimit::max(
+                brigalow_core::sbom::MAX_SBOM_BYTES + 65_536,
+            )),
         };
         router = router.route(path, method);
     }

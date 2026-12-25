@@ -12,6 +12,7 @@ pub mod macros;
 pub mod policy;
 pub mod programs;
 pub mod rbac;
+pub mod sbom;
 pub mod text;
 pub mod windows;
 

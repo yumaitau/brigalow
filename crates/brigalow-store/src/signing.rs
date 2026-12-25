@@ -221,6 +221,7 @@ impl Tenant {
             window: None,
             gate_results: vec![],
             attestation: None,
+            sbom_attestation: None,
         };
         let row: Option<(Uuid, Option<Json<Policy>>)> = sqlx::query_as(
             "SELECT key_id, record FROM brigalow.policies WHERE org_id=$1 AND id=$2 AND project_id=$3",

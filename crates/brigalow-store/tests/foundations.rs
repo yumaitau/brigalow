@@ -698,6 +698,7 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
         artifact_name: "app.ps1".into(),
         format: Format::Raw,
         metadata: Default::default(),
+        sbom: None,
     };
 
     // 1. Concurrent prepare_sign with the SAME request_id: exactly 1 succeeds, 5 get Conflict.

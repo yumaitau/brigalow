@@ -197,6 +197,8 @@ pub(crate) struct RequestTemplate<'a> {
     pub approval_summary: String,
     pub closes: Option<When>,
     pub gates: Vec<(String, String)>,
+    pub has_provenance: bool,
+    pub sbom_summary: Option<String>,
     pub can_decide: bool,
     pub why_not: Option<String>,
 }
@@ -360,6 +362,26 @@ pub async fn page(
                     .collect()
             })
             .unwrap_or_default(),
+        has_provenance: request.attestation.is_some(),
+        sbom_summary: request
+            .submission
+            .sbom
+            .as_ref()
+            .and_then(|v| brigalow_core::sbom::validate(v).ok())
+            .map(|s| {
+                let signed = if request.sbom_attestation.is_some() {
+                    "DSSE v1 signed"
+                } else {
+                    "pending signature"
+                };
+                format!(
+                    "{} {} · {} components ({})",
+                    s.format.label(),
+                    s.spec_version,
+                    s.components,
+                    signed
+                )
+            }),
         approval_summary,
         can_decide,
         why_not: request

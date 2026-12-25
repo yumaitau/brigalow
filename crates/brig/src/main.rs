@@ -55,9 +55,116 @@ fn verify(
 
 const USAGE: &str = "\
 usage:
-  brig sign --server <https://origin> --org <uuid> --project <uuid> --policy <id|name> --output <file> [--format raw|cms] [--ca-file <pem>] [--] <artifact>
+  brig sign --server <https://origin> --org <uuid> --project <uuid> --policy <id|name> --output <file> [--format raw|cms] [--sbom <sbom.json>] [--ca-file <pem>] [--] <artifact>
+  brig attestation verify --public-key <key.der> [--algorithm p256|rsa3072|ed25519] [--artifact <file>] [--] <envelope.dsse.json>
   brig audit verify [--checkpoint <checkpoint.json> --public-key <trusted.der>] [--] <export.jsonl>
   brig --version";
+
+fn verify_attestation(args: &[std::ffi::OsString]) -> Result<String, String> {
+    use brigalow_core::keys::Algorithm;
+    use sha2::{Digest, Sha256};
+    let mut public_key: Option<&std::ffi::OsStr> = None;
+    let mut artifact: Option<&std::ffi::OsStr> = None;
+    let mut algorithm = Algorithm::P256;
+    let mut envelope_path: Option<&std::ffi::OsStr> = None;
+    let mut i = 0;
+    let mut flags_done = false;
+    while i < args.len() {
+        let arg = args[i].as_os_str();
+        if !flags_done && arg == "--" {
+            flags_done = true;
+            i += 1;
+            continue;
+        }
+        if !flags_done && arg.to_str().is_some_and(|s| s.starts_with("--")) {
+            if i + 1 >= args.len() {
+                return Err(USAGE.into());
+            }
+            match arg.to_str() {
+                Some("--public-key") if public_key.is_none() => {
+                    public_key = Some(args[i + 1].as_os_str());
+                }
+                Some("--artifact") if artifact.is_none() => {
+                    artifact = Some(args[i + 1].as_os_str());
+                }
+                Some("--algorithm") => {
+                    algorithm = match args[i + 1].to_str() {
+                        Some("p256") => Algorithm::P256,
+                        Some("rsa3072") => Algorithm::Rsa3072,
+                        Some("ed25519") => Algorithm::Ed25519,
+                        _ => return Err("algorithm must be p256, rsa3072, or ed25519".into()),
+                    };
+                }
+                _ => return Err(USAGE.into()),
+            }
+            i += 2;
+        } else {
+            if envelope_path.replace(arg).is_some() {
+                return Err(USAGE.into());
+            }
+            i += 1;
+        }
+    }
+    let public_key_path = public_key.ok_or_else(|| USAGE.to_string())?;
+    let envelope_path = envelope_path.ok_or_else(|| USAGE.to_string())?;
+
+    let mut pub_bytes = Vec::new();
+    std::fs::File::open(public_key_path)
+        .map_err(|_| "cannot open public key")?
+        .take(65537)
+        .read_to_end(&mut pub_bytes)
+        .map_err(|_| "cannot read public key")?;
+    if pub_bytes.is_empty() || pub_bytes.len() > 65536 {
+        return Err("invalid public key file".into());
+    }
+
+    let mut env_bytes = Vec::new();
+    std::fs::File::open(envelope_path)
+        .map_err(|_| "cannot open DSSE envelope")?
+        .take(2_097_153)
+        .read_to_end(&mut env_bytes)
+        .map_err(|_| "cannot read DSSE envelope")?;
+    if env_bytes.len() > 2_097_152 {
+        return Err("DSSE envelope too large".into());
+    }
+    let envelope: serde_json::Value =
+        serde_json::from_slice(&env_bytes).map_err(|_| "DSSE envelope is not valid JSON")?;
+
+    let expected_sha256 = if let Some(art_path) = artifact {
+        let mut reader =
+            std::fs::File::open(art_path).map_err(|_| "cannot open artifact for hashing")?;
+        let mut hash = Sha256::new();
+        let mut buf = [0u8; 65536];
+        loop {
+            let n = reader.read(&mut buf).map_err(|_| "cannot hash artifact")?;
+            if n == 0 {
+                break;
+            }
+            hash.update(&buf[..n]);
+        }
+        let digest = hash.finalize();
+        Some(
+            digest
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>(),
+        )
+    } else {
+        None
+    };
+
+    let verified = brigalow_crypto::attestation::verify_dsse(
+        &envelope,
+        algorithm,
+        &pub_bytes,
+        expected_sha256.as_deref(),
+    )
+    .map_err(|_| "DSSE attestation signature or digest verification failed".to_string())?;
+    Ok(format!(
+        "Verified DSSE v1 attestation ({}) for {} [sha256:{}] signed by key {}",
+        verified.predicate_type, verified.subject_name, verified.subject_sha256, verified.key_id
+    ))
+}
 
 type AuditVerifyArgs<'a> = (
     &'a std::ffi::OsStr,
@@ -117,6 +224,28 @@ async fn main() -> std::process::ExitCode {
     if args.first().is_some_and(|arg| arg == "sign") {
         return match sign::run(&args[1..]).await {
             Ok(()) => std::process::ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::ExitCode::FAILURE
+            }
+        };
+    }
+    if args.first().is_some_and(|arg| arg == "attestation") {
+        if (args.len() == 2 && (args[1] == "--help" || args[1] == "-h"))
+            || (args.len() == 3 && args[1] == "verify" && (args[2] == "--help" || args[2] == "-h"))
+        {
+            println!("{USAGE}");
+            return std::process::ExitCode::SUCCESS;
+        }
+        if args.len() < 3 || args[1] != "verify" {
+            eprintln!("{USAGE}");
+            return std::process::ExitCode::FAILURE;
+        }
+        return match verify_attestation(&args[2..]) {
+            Ok(msg) => {
+                println!("{msg}");
+                std::process::ExitCode::SUCCESS
+            }
             Err(error) => {
                 eprintln!("{error}");
                 std::process::ExitCode::FAILURE
@@ -223,5 +352,88 @@ mod tests {
         .is_err());
         assert!(parse_audit_verify(&os(&["a.jsonl", "b.jsonl"])).is_err());
         assert!(parse_audit_verify(&os(&[])).is_err());
+    }
+
+    #[test]
+    fn verify_attestation_verifies_signed_sbom_and_rejects_wrong_artifact() {
+        use brigalow_core::{
+            keys::{Algorithm, DigestAlgorithm},
+            policy::{Format, RequestState, SignRequest, Submission},
+            Purpose,
+        };
+        use brigalow_crypto::{software::Software, KeyBackend};
+        use sha2::{Digest, Sha256};
+
+        let dir = tempfile::tempdir().unwrap();
+        let artifact_path = dir.path().join("release.bin");
+        let wrong_path = dir.path().join("other.bin");
+        std::fs::write(&artifact_path, b"signed release payload").unwrap();
+        std::fs::write(&wrong_path, b"tampered release payload").unwrap();
+        let digest: [u8; 32] = Sha256::digest(b"signed release payload").into();
+
+        let backend = Software::new(true).unwrap();
+        let key = backend
+            .generate(Algorithm::P256, Purpose::Attestation)
+            .unwrap();
+        let pub_path = dir.path().join("attest.der");
+        std::fs::write(&pub_path, backend.public_key(&key).unwrap()).unwrap();
+
+        let req = SignRequest {
+            submission: Submission {
+                request_id: uuid::Uuid::new_v4(),
+                policy: uuid::Uuid::new_v4(),
+                digest_alg: DigestAlgorithm::Sha256,
+                digest,
+                artifact_name: "release.bin".into(),
+                format: Format::Raw,
+                metadata: Default::default(),
+                sbom: Some(serde_json::json!({
+                    "spdxVersion": "SPDX-2.3",
+                    "SPDXID": "SPDXRef-DOCUMENT",
+                    "name": "release-sbom",
+                    "packages": [{"name": "brigalow", "SPDXID": "SPDXRef-Pkg"}]
+                })),
+            },
+            project: uuid::Uuid::new_v4(),
+            requester: "ci".into(),
+            verified_claims: Default::default(),
+            state: RequestState::Signing,
+            policy: None,
+            key: None,
+            output: None,
+            timestamp: None,
+            failure: None,
+            approval: None,
+            principal: None,
+            window: None,
+            gate_results: vec![],
+            attestation: None,
+            sbom_attestation: None,
+        };
+        let env = brigalow_crypto::attestation::sbom(&backend, &key, &req).unwrap();
+        let env_path = dir.path().join("release.sbom.dsse.json");
+        std::fs::write(&env_path, serde_json::to_vec(&env).unwrap()).unwrap();
+
+        let ok = verify_attestation(&os(&[
+            "--public-key",
+            pub_path.to_str().unwrap(),
+            "--algorithm",
+            "p256",
+            "--artifact",
+            artifact_path.to_str().unwrap(),
+            "--",
+            env_path.to_str().unwrap(),
+        ]))
+        .unwrap();
+        assert!(ok.contains("https://spdx.dev/Document") && ok.contains("release.bin"));
+
+        assert!(verify_attestation(&os(&[
+            "--public-key",
+            pub_path.to_str().unwrap(),
+            "--artifact",
+            wrong_path.to_str().unwrap(),
+            env_path.to_str().unwrap(),
+        ]))
+        .is_err());
     }
 }

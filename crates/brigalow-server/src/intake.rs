@@ -548,6 +548,7 @@ async fn submit(
             ("scan_result".to_string(), verdict.severity.as_str().into()),
         ]
         .into(),
+        sbom: None,
     };
     let request = tenant
         .prepare_sign(

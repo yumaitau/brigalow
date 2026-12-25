@@ -134,6 +134,8 @@ pub struct Submission {
     pub format: Format,
     #[serde(default)]
     pub metadata: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sbom: Option<serde_json::Value>,
 }
 impl Submission {
     pub fn valid(&self) -> bool {
@@ -147,6 +149,10 @@ impl Submission {
                     && !k.chars().any(char::is_control)
                     && v.len() <= 1024
             })
+            && self
+                .sbom
+                .as_ref()
+                .is_none_or(|sbom| crate::sbom::validate(sbom).is_ok())
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,6 +189,8 @@ pub struct SignRequest {
     pub gate_results: Vec<crate::gates::Result>,
     #[serde(default)]
     pub attestation: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sbom_attestation: Option<serde_json::Value>,
 }
 
 impl RequestState {
@@ -231,6 +239,7 @@ mod tests {
             artifact_name: "artifact.bin".into(),
             format: Format::Raw,
             metadata: BTreeMap::from([("".into(), "v".into())]),
+            sbom: None,
         };
         assert!(!submission.valid());
         submission.metadata = BTreeMap::from([("k".into(), "v".into())]);
@@ -261,6 +270,7 @@ mod tests {
             window: None,
             gate_results: vec![],
             attestation: None,
+            sbom_attestation: None,
         };
         let mut value = serde_json::to_value(&request).unwrap();
         value

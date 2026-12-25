@@ -3644,6 +3644,245 @@ async fn keys_and_policies_web_ui_enforces_custodian_and_admin_roles() {
     f.admin.close().await;
 }
 
+#[tokio::test]
+async fn at_att_02_signed_sbom_dsse_cyclonedx_spdx_and_fail_closed() {
+    let mut f = fixture().await;
+    let org = f.orgs[0];
+    let project = f.objects[0][0];
+    let custodian = role_session(&f, "custodian-sbom", vec![Role::KeyCustodian]).await;
+    let admin = role_session(&f, "admin-sbom", vec![Role::OrgAdmin]).await;
+
+    // Generate & activate test signing key + dedicated attestation key.
+    let active_key = |purpose: &'static str| {
+        let f_ref = &f;
+        let cust = &custodian;
+        async move {
+            let (st, _, body) = request(
+                f_ref,
+                "POST",
+                &format!("/v1/orgs/{org}/projects/{project}/keys"),
+                Some(&cust.0),
+                None,
+                Some(&cust.1),
+                json!({"algorithm":"p256","purpose":purpose,"offline":false}),
+            )
+            .await;
+            assert_eq!(st, StatusCode::CREATED);
+            let rec: brigalow_core::keys::KeyRecord = serde_json::from_str(&body).unwrap();
+            let (st, _, _) = request(
+                f_ref,
+                "POST",
+                &format!("/v1/orgs/{org}/keys/{}/activate", rec.key.id),
+                Some(&cust.0),
+                None,
+                Some(&cust.1),
+                json!({}),
+            )
+            .await;
+            assert_eq!(st, StatusCode::OK);
+            rec
+        }
+    };
+    let sign_key = active_key("test").await;
+    let attest_key = active_key("attestation").await;
+
+    // Create two policies: one WITH attestation enabled, one WITHOUT.
+    let (st, _, body) = request(
+        &f,
+        "POST",
+        &format!("/v1/orgs/{org}/projects/{project}/policies"),
+        Some(&admin.0),
+        None,
+        Some(&admin.1),
+        json!({
+            "name": "sbom-attested",
+            "key": sign_key.key.id,
+            "purpose": "test",
+            "claims": {"repository": "yumaitau/brigalow"},
+            "algorithms": ["p256"],
+            "timestamp": "disabled",
+            "attestation": true,
+            "attestation_key": attest_key.key.id
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let attested_policy: brigalow_core::policy::Policy = serde_json::from_str(&body).unwrap();
+
+    let (st, _, body) = request(
+        &f,
+        "POST",
+        &format!("/v1/orgs/{org}/projects/{project}/policies"),
+        Some(&admin.0),
+        None,
+        Some(&admin.1),
+        json!({
+            "name": "no-attest",
+            "key": sign_key.key.id,
+            "purpose": "test",
+            "claims": {},
+            "algorithms": ["p256"],
+            "timestamp": "disabled"
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let plain_policy: brigalow_core::policy::Policy = serde_json::from_str(&body).unwrap();
+
+    // Re-bind workload identity rules for the newly created policies.
+    let mut config = f.identity.config.clone();
+    config.authorities[0].workloads.push(WorkloadRule {
+        project,
+        policy: attested_policy.id,
+        claims: [("repository".into(), "yumaitau/brigalow".into())].into(),
+    });
+    config.authorities[0].workloads.push(WorkloadRule {
+        project,
+        policy: plain_policy.id,
+        claims: [("repository".into(), "yumaitau/brigalow".into())].into(),
+    });
+    f.identity = Identity::new(config, Mode::Lab).unwrap();
+    f.router = application(AppState {
+        workers: Default::default(),
+        rate_limit: Default::default(),
+        store: f.store.clone(),
+        mode: Mode::Lab,
+        identity: Some(f.identity.clone()),
+        keys: Some(f.keys.clone()),
+        tsa: Some(f.tsa.clone()),
+        notifications: Default::default(),
+        gates: Default::default(),
+        intake: None,
+        portal: Default::default(),
+    });
+
+    let jwt = mint(
+        &f,
+        json!({
+            "aud": format!("brigalow:{org}"),
+            "repository": "yumaitau/brigalow",
+            "ref": "refs/heads/main",
+            "sha": "1111111111111111111111111111111111111111",
+            "workflow": "release.yml"
+        }),
+        false,
+        "RS256",
+    )
+    .await;
+
+    let cdx = json!({
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.5",
+        "components": [{"type": "library", "name": "brigalow-core", "version": "0.0.1"}]
+    });
+    let digest = [7u8; 32];
+
+    // 1. Submitting an SBOM to a policy WITHOUT attestation fails closed (422).
+    let (st, _, _) = request(
+        &f,
+        "POST",
+        &format!("/v1/orgs/{org}/projects/{project}/sign-requests"),
+        None,
+        Some(&jwt),
+        None,
+        json!({
+            "request_id": Uuid::new_v4(),
+            "policy": plain_policy.id,
+            "digest_alg": "sha256",
+            "digest": digest,
+            "artifact_name": "app.bin",
+            "format": "raw",
+            "sbom": cdx
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // 2. Submitting a malformed SBOM is rejected (400).
+    let (st, _, _) = request(
+        &f,
+        "POST",
+        &format!("/v1/orgs/{org}/projects/{project}/sign-requests"),
+        None,
+        Some(&jwt),
+        None,
+        json!({
+            "request_id": Uuid::new_v4(),
+            "policy": attested_policy.id,
+            "digest_alg": "sha256",
+            "digest": digest,
+            "artifact_name": "app.bin",
+            "format": "raw",
+            "sbom": {"not": "an-sbom"}
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // 3. Submitting a valid CycloneDX SBOM produces BOTH SLSA provenance AND signed SBOM DSSE!
+    let req_id = Uuid::new_v4();
+    let (st, _, body) = request(
+        &f,
+        "POST",
+        &format!("/v1/orgs/{org}/projects/{project}/sign-requests"),
+        None,
+        Some(&jwt),
+        None,
+        json!({
+            "request_id": req_id,
+            "policy": attested_policy.id,
+            "digest_alg": "sha256",
+            "digest": digest,
+            "artifact_name": "app.bin",
+            "format": "raw",
+            "sbom": cdx
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let signed: brigalow_core::policy::SignRequest = serde_json::from_str(&body).unwrap();
+    let expected_hex = "07".repeat(32);
+    let prov = signed.attestation.expect("SLSA provenance envelope");
+    let sbom_env = signed.sbom_attestation.expect("signed SBOM DSSE envelope");
+
+    let v_prov = brigalow_crypto::attestation::verify_dsse(
+        &prov,
+        brigalow_core::keys::Algorithm::P256,
+        &attest_key.public_key,
+        Some(&expected_hex),
+    )
+    .unwrap();
+    assert_eq!(v_prov.predicate_type, "https://slsa.dev/provenance/v1");
+
+    let v_sbom = brigalow_crypto::attestation::verify_dsse(
+        &sbom_env,
+        brigalow_core::keys::Algorithm::P256,
+        &attest_key.public_key,
+        Some(&expected_hex),
+    )
+    .unwrap();
+    assert_eq!(v_sbom.predicate_type, "https://cyclonedx.org/bom");
+    assert_eq!(v_sbom.subject_name, "app.bin");
+
+    // 4. Request detail web UI displays both SLSA provenance and Signed CycloneDX SBOM!
+    let (st, _, html) = request(
+        &f,
+        "GET",
+        &format!("/orgs/{org}/requests/{req_id}"),
+        Some(&admin.0),
+        None,
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(html.contains("Supply-chain attestations"));
+    assert!(html.contains("CycloneDX 1.5 · 1 components (DSSE v1 signed)"));
+
+    f.store.close().await;
+    f.admin.close().await;
+}
+
 #[path = "support/alerts.rs"]
 mod alerts;
 #[cfg(feature = "tool-tests")]

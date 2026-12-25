@@ -145,6 +145,9 @@ pub async fn submit(
         if policy.purpose == Purpose::Intake {
             return Err(WebError(StatusCode::FORBIDDEN));
         }
+        if input.sbom.is_some() && !policy.attestation {
+            return Err(WebError(StatusCode::UNPROCESSABLE_ENTITY));
+        }
     }
     let backend = state
         .keys
@@ -289,7 +292,7 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
     };
     let result = produce(state, &request).await;
     match result {
-        Ok((output, timestamp, attestation, chain)) => {
+        Ok((output, timestamp, attestation, sbom_attestation, chain)) => {
             // Record the certificate that made this signature, not the one seen at registration.
             if let (Some(chain), Some(key)) = (chain, request.key.as_mut()) {
                 if let Ok(public) = brigalow_crypto::artifact_signing::leaf_public_key(&chain) {
@@ -298,6 +301,7 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
                 key.chain = chain;
             }
             request.attestation = attestation;
+            request.sbom_attestation = sbom_attestation;
             request.output = Some(output);
             request.timestamp = timestamp;
             request.state = RequestState::Signed;
@@ -313,6 +317,7 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
 type Produced = (
     Vec<u8>,
     Option<Vec<u8>>,
+    Option<serde_json::Value>,
     Option<serde_json::Value>,
     Option<Vec<Vec<u8>>>,
 );
@@ -428,21 +433,34 @@ async fn produce(
             output = cms::attach_timestamp(&output, token)?;
         }
     }
-    let attestation = if let Some(attestor) = attestor {
+    let (attestation, sbom_attestation) = if let Some(attestor) = attestor {
         let backend = service.backend.clone();
         let request = request.clone();
-        Some(
-            tokio::task::spawn_blocking(move || {
-                if backend.public_key(&attestor.key)? != attestor.public_key {
-                    return Err(Error::Unavailable);
-                }
-                brigalow_crypto::attestation::provenance(backend.as_ref(), &attestor.key, &request)
-            })
-            .await
-            .map_err(|_| Error::Backend)??,
-        )
+        let (prov, sbom_env) = tokio::task::spawn_blocking(move || {
+            if backend.public_key(&attestor.key)? != attestor.public_key {
+                return Err(Error::Unavailable);
+            }
+            let prov = brigalow_crypto::attestation::provenance(
+                backend.as_ref(),
+                &attestor.key,
+                &request,
+            )?;
+            let sbom_env = if request.submission.sbom.is_some() {
+                Some(brigalow_crypto::attestation::sbom(
+                    backend.as_ref(),
+                    &attestor.key,
+                    &request,
+                )?)
+            } else {
+                None
+            };
+            Ok((prov, sbom_env))
+        })
+        .await
+        .map_err(|_| Error::Backend)??;
+        (Some(prov), sbom_env)
     } else {
-        None
+        (None, None)
     };
-    Ok((output, token, attestation, chain))
+    Ok((output, token, attestation, sbom_attestation, chain))
 }

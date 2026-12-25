@@ -128,6 +128,7 @@ fn parse_args(args: &[OsString]) -> Result<(BTreeMap<&str, &str>, PathBuf), &'st
                 "--server",
                 "--output",
                 "--ca-file",
+                "--sbom",
             ]
             .contains(&value)
                 || i + 1 >= args.len()
@@ -154,7 +155,7 @@ fn parse_args(args: &[OsString]) -> Result<(BTreeMap<&str, &str>, PathBuf), &'st
 
 pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
     if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
-        println!("usage: brig sign --server <https://origin> --org <uuid> --project <uuid> --policy <id|name> --output <file> [--format raw|cms] [--ca-file <pem>] [--] <artifact>");
+        println!("usage: brig sign --server <https://origin> --org <uuid> --project <uuid> --policy <id|name> --output <file> [--format raw|cms] [--sbom <sbom.json>] [--ca-file <pem>] [--] <artifact>");
         return Ok(());
     }
     let (options, path) = parse_args(args)?;
@@ -244,6 +245,27 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
     )
     .map_err(|_| "invalid policy response")?;
     check_policy(selector, project, &policy)?;
+    let sbom = match options.get("--sbom") {
+        Some(sbom_path) => {
+            if !policy.attestation {
+                return Err("policy does not have attestation enabled for SBOM signing");
+            }
+            let mut bytes = Vec::new();
+            std::fs::File::open(sbom_path)
+                .map_err(|_| "cannot read SBOM file")?
+                .take(brigalow_core::sbom::MAX_SBOM_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|_| "cannot read SBOM file")?;
+            if bytes.len() > brigalow_core::sbom::MAX_SBOM_BYTES {
+                return Err("SBOM exceeds 512 KiB limit");
+            }
+            let value: serde_json::Value =
+                serde_json::from_slice(&bytes).map_err(|_| "SBOM must be valid JSON")?;
+            brigalow_core::sbom::validate(&value)?;
+            Some(value)
+        }
+        None => None,
+    };
     let output = PathBuf::from(required("--output")?);
     if output.as_os_str().is_empty() {
         return Err("invalid output path");
@@ -252,6 +274,7 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
         || (policy.timestamp != brigalow_core::policy::Timestamp::Disabled
             && path_occupied(&sidecar_path(&output, ".tsr")))
         || (policy.attestation && path_occupied(&sidecar_path(&output, ".dsse.json")))
+        || (sbom.is_some() && path_occupied(&sidecar_path(&output, ".sbom.dsse.json")))
     {
         return Err("output already exists");
     }
@@ -287,6 +310,7 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
         }
         hash.update(&buffer[..n]);
     }
+    let has_sbom = sbom.is_some();
     let submission = Submission {
         request_id: Uuid::new_v4(),
         policy: policy.id,
@@ -295,6 +319,7 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
         artifact_name: name,
         format,
         metadata: Default::default(),
+        sbom,
     };
     let url = base
         .join(&format!("v1/orgs/{org}/projects/{project}/sign-requests"))
@@ -350,6 +375,9 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
         policy.attestation,
         result.attestation.is_some(),
     )?;
+    if has_sbom != result.sbom_attestation.is_some() {
+        return Err("SBOM attestation response does not match request");
+    }
     let signature = result
         .output
         .filter(|s| !s.is_empty())
@@ -362,6 +390,12 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
         files.push((
             sidecar_path(&output, ".dsse.json"),
             serde_json::to_vec(&envelope).map_err(|_| "invalid attestation")?,
+        ));
+    }
+    if let Some(sbom_env) = result.sbom_attestation {
+        files.push((
+            sidecar_path(&output, ".sbom.dsse.json"),
+            serde_json::to_vec(&sbom_env).map_err(|_| "invalid SBOM attestation")?,
         ));
     }
     files.push((output, signature));
