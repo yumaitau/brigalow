@@ -7,15 +7,39 @@ use x509_cert::{
     request::{CertReq, CertReqInfo, Version},
     Certificate,
 };
-/// A PKCS#10 request signed by the backend, without reading private key material.
-pub fn csr(backend: &dyn KeyBackend, key: &Key, subject: &str) -> Result<String> {
+/// Parse an X.509 Distinguished Name, tolerating spaces after unescaped commas (e.g. `CN=A, O=B`).
+fn parse_subject(subject: &str) -> Result<Name> {
     if subject.trim().is_empty() {
         return Err(Error::Certificate);
     }
+    if let Ok(name) = Name::from_str(subject) {
+        return Ok(name);
+    }
+    let mut normalized = String::with_capacity(subject.len());
+    let mut chars = subject.chars().peekable();
+    let mut escaped = false;
+    while let Some(ch) = chars.next() {
+        normalized.push(ch);
+        if escaped {
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if ch == ',' {
+            while chars.peek().is_some_and(|c| *c == ' ') {
+                chars.next();
+            }
+        }
+    }
+    Name::from_str(&normalized).map_err(|_| Error::Certificate)
+}
+
+/// A PKCS#10 request signed by the backend, without reading private key material.
+pub fn csr(backend: &dyn KeyBackend, key: &Key, subject: &str) -> Result<String> {
+    let subject = parse_subject(subject)?;
     let public_der = backend.public_key(key)?;
     let info = CertReqInfo {
         version: Version::V1,
-        subject: Name::from_str(subject).map_err(|_| Error::Certificate)?,
+        subject,
         public_key: spki::SubjectPublicKeyInfoOwned::from_der(&public_der)
             .map_err(|_| Error::Certificate)?,
         attributes: Default::default(),
@@ -131,6 +155,83 @@ pub fn release_allowed(tier: TrustTier) -> bool {
     matches!(tier, TrustTier::Private | TrustTier::ExternalCa)
 }
 
+/// Public certificate metadata parsed from DER for UI display and expiry monitoring.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CertInfo {
+    pub subject: String,
+    pub issuer: String,
+    pub serial_hex: String,
+    pub sha256_hex: String,
+    pub not_before: i64,
+    pub not_after: i64,
+    pub ekus: Vec<String>,
+    pub is_ca: bool,
+}
+
+fn colon_hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().saturating_mul(3));
+    for (idx, b) in bytes.iter().enumerate() {
+        use std::fmt::Write as _;
+        if idx > 0 {
+            out.push(':');
+        }
+        let _ = write!(out, "{b:02X}");
+    }
+    out
+}
+
+fn eku_label(oid: &str) -> String {
+    match oid {
+        "1.3.6.1.5.5.7.3.3" => "Code signing (1.3.6.1.5.5.7.3.3)".into(),
+        "1.3.6.1.5.5.7.3.8" => "Timestamping (1.3.6.1.5.5.7.3.8)".into(),
+        "1.3.6.1.4.1.311.10.3.13" => "Lifetime signing (1.3.6.1.4.1.311.10.3.13)".into(),
+        other => other.into(),
+    }
+}
+
+/// Parse public display details for each DER certificate in a chain (leaf first).
+pub fn inspect_chain(chain: &[Vec<u8>]) -> Vec<CertInfo> {
+    use sha2::Digest;
+    chain
+        .iter()
+        .take(10)
+        .filter_map(|der| {
+            let cert = Certificate::from_der(der).ok()?;
+            let tbs = &cert.tbs_certificate;
+            let not_before =
+                i64::try_from(tbs.validity.not_before.to_unix_duration().as_secs()).unwrap_or(0);
+            let not_after =
+                i64::try_from(tbs.validity.not_after.to_unix_duration().as_secs()).unwrap_or(0);
+            let is_ca = tbs
+                .get::<x509_cert::ext::pkix::BasicConstraints>()
+                .ok()
+                .flatten()
+                .is_some_and(|(_, bc)| bc.ca);
+            let ekus = tbs
+                .get::<x509_cert::ext::pkix::ExtendedKeyUsage>()
+                .ok()
+                .flatten()
+                .map(|(_, eku)| {
+                    eku.0
+                        .iter()
+                        .map(|oid| eku_label(&oid.to_string()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            Some(CertInfo {
+                subject: tbs.subject.to_string(),
+                issuer: tbs.issuer.to_string(),
+                serial_hex: colon_hex(tbs.serial_number.as_bytes()),
+                sha256_hex: colon_hex(&sha2::Sha256::digest(der)),
+                not_before,
+                not_after,
+                ekus,
+                is_ca,
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,5 +248,7 @@ mod tests {
             Err(Error::Certificate)
         ));
         assert!(csr(&backend, &key, "CN=Valid Signer").is_ok());
+        assert!(csr(&backend, &key, "CN=Valid Signer, O=Example Org").is_ok());
+        assert!(csr(&backend, &key, "CN=Valid Signer,O=Example Org").is_ok());
     }
 }

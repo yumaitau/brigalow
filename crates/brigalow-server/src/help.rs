@@ -31,7 +31,7 @@ impl Topic {
         }
     }
 }
-pub(crate) const TOPICS: [Topic; 15] = [
+pub(crate) const TOPICS: [Topic; 17] = [
     Topic {
         slug: "start",
         title: "How Brigalow works",
@@ -80,6 +80,18 @@ pub(crate) const TOPICS: [Topic; 15] = [
         title: "Manage people\u{2019}s access",
         summary: "Let someone in, change what they can do, or remove them.",
         needs: Action::ManageIdentity,
+    },
+    Topic {
+        slug: "keys",
+        title: "Manage signing keys and certificates",
+        summary: "Register keys, create CSRs, import certificate chains and watch for expiry.",
+        needs: Action::ManageKey,
+    },
+    Topic {
+        slug: "policies",
+        title: "Signing policies and release windows",
+        summary: "Bind keys to policies, require approvals or gates, and time-box offline keys.",
+        needs: Action::ManageProject,
     },
     Topic {
         slug: "audit",

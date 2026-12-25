@@ -199,6 +199,22 @@ code {
   height: 2.25rem;
 }
 
+textarea[data-slot="input"] {
+  height: auto;
+  min-height: 5.5rem;
+  padding-block: var(--space-2);
+  font-family: var(--ui-font-mono);
+}
+
+.pem-block {
+  overflow-x: auto;
+  margin: 0;
+  font-family: var(--ui-font-mono);
+  font-size: var(--text-body);
+  line-height: 1.5;
+  white-space: pre;
+}
+
 /* Frame */
 .skip {
   position: absolute;

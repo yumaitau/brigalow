@@ -141,6 +141,17 @@ impl Tenant {
         tx.commit().await?;
         Ok(found)
     }
+    pub async fn projects(&self) -> Result<Vec<(Uuid, String)>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT id, name FROM brigalow.projects WHERE org_id=$1 ORDER BY name, id LIMIT 500",
+        )
+        .bind(self.org_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows)
+    }
     pub async fn create_project(&self, actor: &str, name: &str) -> Result<Uuid, Error> {
         let mut tx = self.begin().await?;
         self.lock_audit(&mut tx).await?;

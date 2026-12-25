@@ -13,6 +13,17 @@ impl Tenant {
         tx.commit().await?;
         Ok(record.flatten().map(|v| v.0))
     }
+    pub async fn keys(&self) -> Result<Vec<KeyRecord>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<Option<Json<KeyRecord>>> = sqlx::query_scalar(
+            "SELECT record FROM brigalow.signing_keys WHERE org_id=$1 ORDER BY project_id, id LIMIT 500",
+        )
+        .bind(self.org_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().flatten().map(|v| v.0).collect())
+    }
     pub async fn insert_key(
         &self,
         actor: &str,

@@ -3444,6 +3444,206 @@ async fn at_ops_02_per_credential_rate_limits_and_audit() {
     f.admin.close().await;
 }
 
+#[tokio::test]
+async fn keys_and_policies_web_ui_enforces_custodian_and_admin_roles() {
+    let f = fixture().await;
+    let org = f.orgs[0];
+    let project = f.objects[0][0];
+    let custodian = role_session(&f, "custodian-ui", vec![Role::KeyCustodian]).await;
+    let admin = role_session(&f, "admin-ui", vec![Role::OrgAdmin]).await;
+    let submitter = role_session(&f, "submitter-ui", vec![Role::Submitter]).await;
+
+    async fn form_post(
+        router: Router,
+        uri: String,
+        cookie: &str,
+        body: String,
+    ) -> (StatusCode, Option<String>, String) {
+        let resp = router
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(uri)
+                    .header("cookie", cookie)
+                    .header("origin", "https://brigalow.test")
+                    .header("content-type", "application/x-www-form-urlencoded")
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = resp.status();
+        let loc = resp
+            .headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        (status, loc, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    // Non-custodian (OrgAdmin) cannot register keys via the web UI.
+    let body = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("csrf", &admin.1)
+        .append_pair("project", &project.to_string())
+        .append_pair("algorithm", "p256")
+        .append_pair("purpose", "test")
+        .finish();
+    let (status, _, _) = form_post(
+        f.router.clone(),
+        format!("/orgs/{org}/keys"),
+        &admin.0,
+        body,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // KeyCustodian registers an offline test key via the web UI.
+    let body = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("csrf", &custodian.1)
+        .append_pair("project", &project.to_string())
+        .append_pair("algorithm", "p256")
+        .append_pair("purpose", "test")
+        .append_pair("offline", "1")
+        .finish();
+    let (status, loc, _) = form_post(
+        f.router.clone(),
+        format!("/orgs/{org}/keys"),
+        &custodian.0,
+        body,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let key_url = loc.expect("redirect to key detail");
+    let key_id: Uuid = key_url.rsplit('/').next().unwrap().parse().unwrap();
+
+    // KeyCustodian creates a CSR with comma-space DN and activates the key.
+    let csr_body = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("csrf", &custodian.1)
+        .append_pair("do", "csr")
+        .append_pair("subject", "CN=Web UI Test, O=Brigalow")
+        .finish();
+    let (status, _, html) =
+        form_post(f.router.clone(), key_url.clone(), &custodian.0, csr_body).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("BEGIN CERTIFICATE REQUEST"));
+
+    let act_body = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("csrf", &custodian.1)
+        .append_pair("do", "activate")
+        .finish();
+    let (status, _, html) =
+        form_post(f.router.clone(), key_url.clone(), &custodian.0, act_body).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Key activated"));
+
+    // Submitter cannot create a policy via the web UI.
+    let pol_body = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("csrf", &submitter.1)
+        .append_pair("project", &project.to_string())
+        .append_pair("name", "ui-test-policy")
+        .append_pair("key", &key_id.to_string())
+        .append_pair("purpose", "test")
+        .append_pair("timestamp", "disabled")
+        .finish();
+    let (status, _, _) = form_post(
+        f.router.clone(),
+        format!("/orgs/{org}/policies"),
+        &submitter.0,
+        pol_body,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // OrgAdmin creates a policy and opens a release window via the web UI.
+    let pol_body = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("csrf", &admin.1)
+        .append_pair("project", &project.to_string())
+        .append_pair("name", "ui-test-policy")
+        .append_pair("key", &key_id.to_string())
+        .append_pair("purpose", "test")
+        .append_pair("timestamp", "disabled")
+        .finish();
+    let (status, loc, _) = form_post(
+        f.router.clone(),
+        format!("/orgs/{org}/policies"),
+        &admin.0,
+        pol_body,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        loc.as_deref(),
+        Some(format!("/orgs/{org}/policies").as_str())
+    );
+
+    // OrgAdmin without KeyCustodian cannot open a release window for an offline key.
+    let win_body = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("csrf", &admin.1)
+        .append_pair("key", &key_id.to_string())
+        .append_pair("name", "UI Window 1")
+        .append_pair("duration_hours", "2")
+        .append_pair("cap", "3")
+        .finish();
+    let (status, _, _) = form_post(
+        f.router.clone(),
+        format!("/orgs/{org}/windows"),
+        &admin.0,
+        win_body,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // KeyCustodian opens a release window via the web UI.
+    let win_body = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("csrf", &custodian.1)
+        .append_pair("key", &key_id.to_string())
+        .append_pair("name", "UI Window 1")
+        .append_pair("duration_hours", "2")
+        .append_pair("cap", "3")
+        .finish();
+    let (status, _, _) = form_post(
+        f.router.clone(),
+        format!("/orgs/{org}/windows"),
+        &custodian.0,
+        win_body,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+
+    // Policies page renders both the new policy and the open release window.
+    let resp = f
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/orgs/{org}/policies"))
+                .header("cookie", &admin.0)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let page = String::from_utf8(
+        resp.into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(
+        page.contains("ui-test-policy")
+            && page.contains("UI Window 1")
+            && page.contains("Open now")
+    );
+
+    f.store.close().await;
+    f.admin.close().await;
+}
+
 #[path = "support/alerts.rs"]
 mod alerts;
 #[cfg(feature = "tool-tests")]

@@ -9,6 +9,7 @@ pub mod intake;
 pub mod keys;
 mod log;
 pub mod mail;
+pub mod manage;
 pub mod notifications;
 mod outcome;
 mod people;
@@ -143,6 +144,23 @@ pub fn application(state: AppState) -> Router {
         .route(
             "/orgs/{org}/users/{key}",
             get(users::page).post(users::change),
+        )
+        .route(
+            "/orgs/{org}/keys",
+            get(manage::keys_list).post(manage::create_key_form),
+        )
+        .route(
+            "/orgs/{org}/keys/{id}",
+            get(manage::key_page).post(manage::mutate_key_form),
+        )
+        .route(
+            "/orgs/{org}/policies",
+            get(manage::policies_list).post(manage::create_policy_form),
+        )
+        .route("/orgs/{org}/windows", post(manage::create_window_form))
+        .route(
+            "/orgs/{org}/windows/{id}/close",
+            post(manage::close_window_form),
         )
         .route("/orgs/{org}/requests", get(approvals::queue))
         .route("/orgs/{org}/requests/{id}", get(approvals::page))

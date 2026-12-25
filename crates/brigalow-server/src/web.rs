@@ -104,6 +104,10 @@ pub(crate) struct Shell {
     pub can_manage_users: bool,
     /// People who signed in and are waiting for an administrator.
     pub to_admit: i64,
+    /// True for key custodians, project administrators, organisation administrators and auditors.
+    pub can_see_keys: bool,
+    /// Active keys whose certificate has expired or expires within 30 days.
+    pub expiring_keys: usize,
     pub can_audit: bool,
     /// SIEMs that aren't accepting entries, for people who can see the audit log.
     pub failing_feeds: Vec<String>,
@@ -134,6 +138,14 @@ impl Shell {
         let scripts = crate::intake::enabled(state, org);
         let (tenant, actor) = (state.store.tenant(org), &session.principal.actor);
         let can_audit = session.principal.allows(Action::Audit);
+        let can_see_keys = can_audit
+            || session.principal.allows(Action::ManageKey)
+            || session.principal.allows(Action::ManageProject);
+        let expiring_keys = if can_see_keys {
+            crate::manage::expiring_active_keys(&tenant.keys().await?, auth::now())
+        } else {
+            0
+        };
         let mut failing_feeds = vec![];
         for feed in state
             .portal
@@ -193,6 +205,8 @@ impl Shell {
                 } else {
                     0
                 },
+                can_see_keys,
+                expiring_keys,
                 can_audit,
                 failing_feeds,
                 threat_problems,
