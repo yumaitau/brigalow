@@ -340,6 +340,23 @@ Then ask yourself:
 
 If the answer to any of these is no, reject it or talk to the author first.
 
+## If an earlier version was signed
+
+Brigalow compares the new script with the last version that was signed. The two need to have the same name. If both came in folders, they also need to have been in the same place.
+
+![What changed, and why an earlier version was rejected](images/review-changes.png)
+
+- **What changed since it was last signed** shows every line that was added or removed. The part of a line that's different is underlined, even if it's only a space or a letter that looks the same.
+- **Nobody has read that version** means it was signed automatically. Read the whole script, not only what changed.
+- **New** beside a finding means the last version didn't have it. Read the other findings too, because the code they're about may have changed.
+- **A reviewer rejected an earlier version** says who and why. Check that it's been fixed. If it hasn't, reject this one too.
+
+::: warning
+**A small change can use something that was already there.** A new line that deletes `$folder` looks harmless until you see what `$folder` is. The whole script is always further down the page.
+:::
+
+For an Office file, only the code and forms are compared. Cells, text and pictures aren't.
+
 ## What to look for
 
 | Look for | Why it matters | Ask |
@@ -1116,7 +1133,7 @@ If yours is bigger, send the folders inside it one at a time, or use a script (s
 3. Your browser may ask if you want to upload every file. Agree. Only the kinds Brigalow can check are sent.
 4. Read how many files it found. If your team uses tickets, type the number.
 5. Choose **Send and check**.
-6. Keep the page open and your computer awake until everything is sent. Brigalow takes about 40 files, then waits for some to be checked before it takes more. In our test on Azure, 120 small scripts took 32 minutes.
+6. Keep the page open and your computer awake until everything is sent. Brigalow takes about 40 files, then waits for some to be checked before it takes more. In our test on Azure, 120 small scripts took about half an hour.
 
 If it stops, open the folder in Brigalow and choose the same folder again. It carries on from there.
 
@@ -1198,9 +1215,16 @@ For thousands of files, or a folder that needs checking every week, use `Send-Fo
    ```
 
 4. Leave it running. It stops once every file has been checked, and says how many need a reviewer.
+
+   ![When it finishes. This one used a token, and we've covered our address and IDs](../proof/folders/send-console.png)
+
 5. When the reviewers have decided, run the same command again. It collects what they approved, and sends anything new or changed.
 
-`Signing results.csv` in the new folder lists every file, what happened to it and why. You can also watch in Brigalow, under **Scripts**, then **Folders**.
+`Signing results.csv` in the new folder lists every file, what happened to it and why. Check that Windows accepts the signed copies, as in guide 6:
+
+![Windows says each signed copy is valid](../proof/folders/send-valid.png)
+
+ You can also watch in Brigalow, under **Scripts**, then **Folders**.
 
 If it stops part way, or you close it, run the same command again. Nothing is sent twice.
 

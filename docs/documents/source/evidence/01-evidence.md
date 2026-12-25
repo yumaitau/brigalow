@@ -364,7 +364,7 @@ While updating these documents, we also found that a file waiting more than 30 m
 | Azure DevOps pipelines, except with a stand-in | Start with one harmless script |
 | gitlab.com, and build systems other than GitHub, GitLab and Azure DevOps | With a token, the commands are the same. Test a short-lived identity with yours first |
 | Browsers other than Edge | Try yours. The warnings will differ |
-| Heavy use | One person made ten uploads, and one sent a folder of ten files. Try your own busiest day |
+| Heavy use by many people | One person sent 120 files at once. Try your own busiest day |
 
 # Check it yourself
 

@@ -48,7 +48,10 @@ None of this was in the original phases.
 | **Webhooks** for every step of a request, not just approvals | AT-APR-05 | A local stand-in only |
 | **`brig verify`**, which checks a signed file without Windows | AT-VER-01 | Files signed on the test site |
 | **Signing report** for a folder or file share, which sorts unsigned files into batches | A Windows test on every change | [Windows 11](docs/proof/signing-report/README.md) |
-| **Sending a folder without a browser,** from PowerShell or a pipeline | AT-FLD-07 and AT-FLD-08 | REAL |
+| **Sending a folder without a browser,** from PowerShell or a pipeline | AT-FLD-07 and AT-FLD-08 | [Azure and Windows 11](docs/proof/folders/README.md#with-powershell-on-windows) |
+| **Checks that survive a restart,** and a new container when Azure gives a file a bad one | AT-SCR-14 and AT-SCR-15 | [Azure](docs/proof/folders/README.md#restarting-in-the-middle) |
+| **Replacing the signing key** without anyone having to stop | AT-KEY-05 | [Azure](docs/proof/key-change/README.md) |
+| **What changed since a file was last signed,** for reviewers | AT-SCR-16 | Not yet |
 | **Audit checkpoints** with a key in Azure Key Vault | Unit tests | Not yet |
 
 We also wrote the [PDF and Word documents](docs/documents/README.md), pages for [Confluence](docs/confluence/README.md), and notes on [ASD Essentials](docs/compliance/asd-essentials.md) and the [Essential Eight](docs/compliance/essential-eight.md).
@@ -72,7 +75,7 @@ First, in the [recommended order](docs/research/macrosine.md#recommended-order):
 
 Also planned, in no order:
 
-- Sending batches without a browser, and a faster sandbox, for backlogs much bigger than 1,000 files. Azure's containers allow about 300 checks an hour.
+- A faster sandbox, for backlogs of many thousands of files. Azure's containers allow about 300 checks an hour.
 - More file types: `.msix`, `.appx`, `.cab` and `.msp` ([decision 0007](docs/decisions/0007-programs.md)), and signing the files inside a package.
 - Keys in other clouds, such as AWS KMS. There's a first version on a branch that still needs work.
 - A signed software bill of materials for what people sign. The same goes for this.

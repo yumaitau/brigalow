@@ -64,6 +64,43 @@ We changed three files on the computer, then chose the same folder again:
 
 ![Why three files were left out](left-out.png)
 
+## A bigger folder
+
+Later the same day, we sent 120 small, harmless scripts to the test site in one go. Brigalow checked four at a time.
+
+| | Signed | Time |
+| --- | --- | --- |
+| First try, from Chrome | 115 of 120 | 32 minutes |
+| After the fixes below, with [the script](../../guides/send-a-folder.md) | **120 of 120** | 28 minutes |
+
+The first try lost five files, and none of them was the file's fault:
+
+| What went wrong | Files | What Brigalow does now |
+| --- | --- | --- |
+| The public timestamp service didn't answer once | 2 | Asks up to four times within a minute |
+| Azure accepted a container and never started it | 2 | Starts another if one isn't ready within 3 minutes |
+| A container ran on a computer too slow to finish | 1 | Tries once more in a new container |
+
+[`load.json`](load.json) has the numbers. At this speed, 1,000 small scripts would take about four hours. We haven't tried that many.
+
+## Restarting in the middle
+
+Then we sent 12 more and restarted Brigalow 40 seconds later. All 12 were signed. The new copy started eight interrupted checks again by itself, and the audit log says so for each one. In the same run, one container never started, and Brigalow replaced it.
+
+## With PowerShell, on Windows
+
+We used [`Send-ForSigning.ps1`](../../../scripts/windows/Send-ForSigning.ps1) on a temporary Windows 11 computer (25H2, Windows PowerShell 5.1), with a batch made by [the signing report](../signing-report/README.md). We've covered our address and IDs in the pictures.
+
+![While it waits for the checks](send-progress.png)
+
+![When it finishes](send-console.png)
+
+Two scripts needed a reviewer. The two workbooks couldn't be read, because we'd made them for another test and they aren't real workbooks. Windows accepted the three signed copies, and one ran:
+
+![Windows says each signed copy is valid](send-valid.png)
+
+We restarted Brigalow during this run too, and the script carried on. The computer has been deleted, and its token turned off.
+
 ## What the audit log says
 
 Each file has its own entries for being uploaded, checked and downloaded, with its place in the folder.
@@ -74,9 +111,10 @@ Each file has its own entries for being uploaded, checked and downloaded, with i
 
 - **A reviewer approving a file from a folder.** That needs a second person to sign in, so it's in the [automated tests](../../acceptance-tests.md) (AT-FLD-03).
 - **Being interrupted.** We ran the page's own code in Chrome against a stand-in server that was busy, failed, refused a big file and signed the person out. It waited, tried again or stopped with a reason, and then carried on with the same folder.
-- **Who can see a folder, swapped files, odd file names and emails.** These are in the automated tests, against a real database (AT-FLD-01 to AT-FLD-06).
+- **Who can see a folder, swapped files, odd file names and emails.** These are in the automated tests, against a real database (AT-FLD-01 to AT-FLD-07).
 
 ## What we haven't tested
 
-- A folder with hundreds of files on the test site.
+- A folder of 1,000 files on the test site. The most we've sent at once is 120.
+- Collecting a file with the script after a reviewer approves it on the test site, because that needs a second person. The automated tests cover it (AT-FLD-08).
 - Browsers other than Chrome.

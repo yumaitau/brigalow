@@ -1,0 +1,29 @@
+{
+ "runs": [
+  {
+   "what": "120 small scripts, sent from Chrome",
+   "checked_at_once": 4,
+   "minutes": 32.3,
+   "signed": 115,
+   "lost": {
+    "the timestamp service didn't answer once": 2,
+    "Azure accepted a container and never started it": 2,
+    "the container ran on a computer too slow to finish": 1
+   }
+  },
+  {
+   "what": "120 other small scripts, sent with Send-ForSigning.ps1, signed in as a person",
+   "checked_at_once": 4,
+   "minutes": 28.0,
+   "signed": 120,
+   "lost": {}
+  },
+  {
+   "what": "12 small scripts, with Brigalow restarted after 40 seconds",
+   "signed": 12,
+   "started_again_after_the_restart": 8,
+   "containers_replaced": 1,
+   "lost": {}
+  }
+ ]
+}
