@@ -50,7 +50,7 @@ param(
 Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
 
-$scriptTypes = '.ps1', '.psm1', '.psd1'
+$scriptTypes = '.ps1', '.psm1', '.psd1', '.ps1xml'
 $officeTypes = '.docm', '.dotm', '.xlsm', '.xltm', '.xlam', '.pptm', '.potm', '.ppam', '.ppsm'
 $programTypes = '.exe', '.dll', '.ocx', '.msi'
 # These can run things too, but nobody can put a signature Windows checks on them. Better to know they're there.

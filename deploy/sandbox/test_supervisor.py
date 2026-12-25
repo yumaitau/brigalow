@@ -98,6 +98,11 @@ class SupervisorTests(unittest.TestCase):
         self.assertFalse(av["completed"])
         self.assertIsNone(av["infected"])
 
+    def test_files_that_only_describe_things_are_never_run(self):
+        for suffix in (".psd1", ".ps1xml"):
+            with mock.patch.object(supervisor.subprocess, "run", side_effect=AssertionError("it was run")):
+                self.assertEqual(supervisor.detonate(b"<a/>", suffix), {"completed": True, "timed_out": False, "exit_code": 0, "events": []})
+
     def test_scan_rejects_bad_types_and_extensions(self):
         for bad in [
             "not-a-dict",

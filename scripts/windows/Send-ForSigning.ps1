@@ -96,9 +96,10 @@ param(
 Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
 
-$sendTypes = '.ps1', '.psm1', '.psd1', '.docm', '.dotm', '.xlsm', '.xltm', '.xlam', '.pptm', '.potm', '.ppam', '.ppsm'
+$scriptTypes = '.ps1', '.psm1', '.psd1', '.ps1xml'
+$sendTypes = $scriptTypes + @('.docm', '.dotm', '.xlsm', '.xltm', '.xlam', '.pptm', '.potm', '.ppam', '.ppsm')
 # These can run things too, but can't be sent from here. Brigalow's report lists them, so nobody forgets them.
-$listTypes = '.bat', '.cmd', '.vbs', '.vbe', '.js', '.jse', '.wsf', '.wsh', '.hta', '.reg', '.ps1xml', '.scr', '.com',
+$listTypes = '.bat', '.cmd', '.vbs', '.vbe', '.js', '.jse', '.wsf', '.wsh', '.hta', '.reg', '.scr', '.com',
     '.doc', '.dot', '.xls', '.xlt', '.xla', '.xlsb', '.ppt', '.pot', '.pps', '.ppa', '.exe', '.dll', '.ocx', '.msi'
 $biggest = 20MB
 $busy = 'scanning', 'signing', 'gating'
@@ -291,7 +292,7 @@ function Send-OneFile {
     $bytes = [IO.File]::ReadAllBytes($Path)
     $sha256 = Get-Sha256 $bytes
     # Its lines, to put each mark where the code starts. An Office file's lines are in its macros, not here.
-    $isScript = [IO.Path]::GetExtension($Path) -in '.ps1', '.psm1', '.psd1'
+    $isScript = [IO.Path]::GetExtension($Path) -in $scriptTypes
     $written = @(if ($isScript) { [IO.File]::ReadAllLines($Path) })
     # What was sent from here before, so that running this again collects a file a reviewer has approved. Each file has a
     # record of its own, because several can be sent at once.
@@ -340,7 +341,7 @@ function Send-OneFile {
     $page = "$site/orgs/$Organisation/scripts/$id"
     foreach ($one in $(if ($said.verdict) { $said.verdict.reasons })) {
         # That a person has to decide isn't something the checks found.
-        $kind = if ($one.rule -in 'macro-review', 'program-review', 'script-review') { 'info' } else { @{ high = 'error'; medium = 'warning' }[$one.severity] }
+        $kind = if ($one.rule -in 'macro-review', 'program-review', 'script-review', 'format-review') { 'info' } else { @{ high = 'error'; medium = 'warning' }[$one.severity] }
         if ($said.status -eq 'signed' -and $kind) { $kind = 'info' }
         Write-Finding $Path $(if ($isScript) { $one.line }) $(if ($kind) { $kind } else { 'info' }) $one.detail
     }
@@ -549,7 +550,7 @@ try {
         }
         if ($file.Saved) {
             $result = 'Signed'
-            if ([IO.Path]::GetExtension($file.Path) -in '.ps1', '.psm1', '.psd1' -and (Get-Command Get-AuthenticodeSignature -ErrorAction Ignore)) {
+            if ([IO.Path]::GetExtension($file.Path) -in $scriptTypes -and (Get-Command Get-AuthenticodeSignature -ErrorAction Ignore)) {
                 $trusted = [string] (Get-AuthenticodeSignature -LiteralPath (Get-Place $file.Path)).Status
             }
         } elseif ($result -eq 'Signed') {

@@ -44,9 +44,9 @@ const ZIP_FILES: usize = 250;
 const ZIP_BYTES: usize = 100 * 1_048_576;
 /// Files that can run things on Windows, but that Brigalow can't sign. The report lists them, so nobody thinks
 /// a clean result covers them.
-const NOTED: [&str; 23] = [
-    "bat", "cmd", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "reg", "ps1xml", "scr", "com",
-    "doc", "dot", "xls", "xlt", "xla", "xlsb", "ppt", "pot", "pps", "ppa",
+const NOTED: [&str; 22] = [
+    "bat", "cmd", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "reg", "scr", "com", "doc",
+    "dot", "xls", "xlt", "xla", "xlsb", "ppt", "pot", "pps", "ppa",
 ];
 /// How long to wait for someone to read more of a download.
 const STALLED: Duration = Duration::from_secs(60);
@@ -120,7 +120,7 @@ impl Chooser {
         takes: Takes,
     ) -> Self {
         let list = |all: &[&str]| all.join(",");
-        let mut endings = vec!["ps1", "psm1", "psd1"];
+        let mut endings = brigalow_core::intake::SCRIPT_ENDINGS.to_vec();
         let mut noted = NOTED.to_vec();
         noted.extend(brigalow_core::intake::PROGRAM_ENDINGS);
         match takes.macros {

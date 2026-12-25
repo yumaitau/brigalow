@@ -894,6 +894,10 @@ pub(crate) fn indicators(intake: &Intake, reading: &Reading) -> Option<Indicator
             "Not run. Brigalow can\u{2019}t run macros, so reading them is the main check".into()
         } else if kind == File::Program {
             "Not run. Brigalow can\u{2019}t run Windows programs".into()
+        } else if brigalow_core::intake::is_formatting(&intake.name) {
+            "Not run. PowerShell only runs the code in it when it shows something, so reading it is the main check".into()
+        } else if !brigalow_core::intake::can_run(&intake.name) {
+            "Not run. PowerShell reads this kind of file, and never runs it".into()
         } else if !tried.is_empty() {
             let more = tried.len().saturating_sub(10);
             tried.truncate(10);

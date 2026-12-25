@@ -58,7 +58,7 @@ The pictures use sample data. Sam uploads files and Alex reviews them.
 
 **1. Sign in.** Open your Brigalow address and sign in with your normal work account. In the wrong account? Choose **Sign out**, then **Use a different account**.
 
-**2. Upload your script.** Choose **Scripts** in the sidebar. Drag your files onto the box, or choose them, then select **Check and sign**. You can upload up to 20 `.ps1`, `.psm1` or `.psd1` files at once, 20 MB each. For more, choose **Folders** and [send a whole folder](docs/proof/folders/README.md). If your team uses tickets, add the ticket or change number so people can search for it later.
+**2. Upload your script.** Choose **Scripts** in the sidebar. Drag your files onto the box, or choose them, then select **Check and sign**. You can upload up to 20 `.ps1`, `.psm1`, `.psd1` or `.ps1xml` files at once, 20 MB each. For more, choose **Folders** and [send a whole folder](docs/proof/folders/README.md). If your team uses tickets, add the ticket or change number so people can search for it later.
 
 ![The Scripts page, with an upload box above a list of your uploads and their status](docs/documents/images/scripts.png)
 
@@ -274,7 +274,7 @@ We did the things people do with signed files on Windows 11, and [this is what h
 
 - **No script whose code had changed would run.** We tried adding, moving and removing parts of it.
 - **Saving a signed script in Notepad or Visual Studio Code can break it, even with nothing changed.** That happens to scripts with Mac or Linux line endings. Brigalow tells you when you upload one. Save it with Windows line endings (CRLF), then upload it again.
-- **Git can break signed files too.** Add `*.ps1 -text`, `*.psm1 -text` and `*.psd1 -text` to `.gitattributes`.
+- **Git can break signed files too.** Add `*.ps1 -text`, `*.psm1 -text`, `*.psd1 -text` and `*.ps1xml -text` to `.gitattributes`.
 - **Edge asks before it keeps a script, program or installer,** even a signed one. Choose **Keep**.
 
 ### In Azure

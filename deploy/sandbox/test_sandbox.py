@@ -47,6 +47,7 @@ SAMPLES = {
     # Close to the 20 MB limit: one long embedded file, and a great many short lines.
     "payload": "$data = '" + "QUJD" * 4_700_000 + "'\nWrite-Output $data.Length\n",
     "lines": "$n = 0\nif ($n) {\n" + "Write-Output 'line of a very long script'\n" * 440_000 + "}\n",
+    "Demo.types.ps1xml": "<Types><Type><Members><ScriptProperty><Name>A</Name>\n<GetScriptBlock>Set-Content /tmp/dropped.txt x</GetScriptBlock></ScriptProperty></Members></Type></Types>\n",
     "macros.xlsm": workbook("nothing harmful"),
     "infected.docm": workbook(EICAR),
     # Close to the 50 MB limit for programs. Random data takes the longest to scan.
@@ -86,7 +87,8 @@ def look_again():
     docker("run", "-d", "--name", container, "--network", "none", "--memory", MEMORY, "-e", "SANDBOX_TOKEN=" + token, tag)
     try:
         files = [(f"clean-{n}", f"Get-{n}.ps1", f"Write-Output {n}\n") for n in range(120)]
-        files += [("runs", "a.ps1", "Set-Content /tmp/ran.txt x\n"), ("eicar", "b.xlsm", EICAR), ("unknown", "c.ps1", "Get-ADObject x\n"), ("reads", "d.psm1", "Get-Service\n"), ("program", "e.exe", "MZ")]
+        files += [("runs", "a.ps1", "Set-Content /tmp/ran.txt x\n"), ("eicar", "b.xlsm", EICAR), ("unknown", "c.ps1", "Get-ADObject x\n"), ("reads", "d.psm1", "Get-Service\n"), ("program", "e.exe", "MZ"),
+                  ("layout", "f.ps1xml", "<a>\n<ScriptBlock>Stop-Computer</ScriptBlock></a>\n")]
         body = {"version": 1, "nonce": str(uuid.uuid4()), "files": [{"id": key, "name": name, "content": base64.b64encode(text.encode()).decode()} for key, name, text in files]}
         docker("exec", container, "python3", "-c", "import time,socket\nfor _ in range(100):\n try: socket.create_connection(('127.0.0.1',8088),1); break\n except OSError: time.sleep(.1)")
         started = time.monotonic()
@@ -97,6 +99,7 @@ def look_again():
         assert len(said) == len(files) and all(f["completed"] for f in said.values()), [f for f in said.values() if not f["completed"]][:2]
         assert all(not said[f"clean-{n}"]["findings"] and not said[f"clean-{n}"]["infected"] for n in range(120))
         assert said["runs"]["findings"][0]["severity"] == "medium" and said["eicar"]["infected"] and not said["program"]["infected"]
+        assert said["layout"]["findings"][0]["line"] == 2, said["layout"]
         assert said["unknown"]["not_exercised"] == ["Get-ADObject"] and said["reads"]["windows_reads"] == ["Get-Service"]
         assert "ran.txt" not in docker("logs", container).decode()
     finally:
@@ -128,6 +131,9 @@ try:
     # Reading 440,000 commands takes longer than this test lets a sample run. That's reported, not hidden.
     assert run["payload"]["completed"] and not reports["payload"]["findings"], reports["payload"]["findings"][:2]
     assert not reports["lines"]["findings"] and (run["lines"]["completed"] or run["lines"]["timed_out"]), run["lines"]
+    # The code in a formatting file is read, and never run.
+    layout = reports["Demo.types.ps1xml"]
+    assert [(f["severity"], f["line"]) for f in layout["findings"]] == [("medium", 2)] and not run["Demo.types.ps1xml"]["events"], layout
     # Macros are never run, and the sandbox never says they were.
     assert not reports["macros.xlsm"]["antivirus"]["infected"] and not run["macros.xlsm"]["completed"] and not run["macros.xlsm"]["events"], reports["macros.xlsm"]
     assert reports["infected.docm"]["antivirus"]["infected"], "malware inside an Office file was missed"

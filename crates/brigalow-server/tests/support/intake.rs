@@ -996,6 +996,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     signed_files_are_looked_at_again(&f, &service, &author, &reviewer).await;
     a_restart_loses_nothing(&f, &service, &author).await;
     folders::a_folder_is_only_a_list(&f, &author, &other, &reviewer, &admin).await;
+    formatting_files_need_a_person(&f, &author, &reviewer).await;
     macros::office_files_need_a_person(&mut f, &service, &author, &reviewer).await;
     programs::programs_need_a_person(&mut f, &service, &author, &reviewer).await;
     retention::old_files_are_deleted_and_nothing_else(&f, &author, &admin).await;
@@ -1316,6 +1317,61 @@ async fn the_organisation_chooses_what_people_read(
     // A dangerous one is still blocked, whatever was chosen.
     let blocked = decided(f, service, author, b"VIRUS", WithoutReview::Nothing).await;
     assert_eq!(blocked["status"], "blocked");
+}
+/// AT-SCR-20: PowerShell won't load a module until these are signed too. The code in them runs whenever someone uses it.
+async fn formatting_files_need_a_person(
+    f: &Fixture,
+    author: &(String, String),
+    reviewer: &(String, String),
+) {
+    let org = f.orgs[0];
+    let file = b"<Types><Type><Name>A</Name><Members><ScriptProperty><Name>B</Name><GetScriptBlock>$this.C * 2</GetScriptBlock></ScriptProperty></Members></Type></Types>\r\n";
+    let (_, headers, _) = upload(f, author, &[("Demo.types.ps1xml", file)]).await;
+    let id = id_from(&headers);
+    // Nothing was found, and a harmless script would be signed by now.
+    assert_eq!(settle(f, author, id).await["status"], "awaiting_approval");
+    let page = fetch(f, reviewer, &format!("/orgs/{org}/scripts/{id}"))
+        .await
+        .2;
+    let page = String::from_utf8(page).unwrap();
+    assert!(
+        page.contains("Every formatting file needs a reviewer") && page.contains("$this.C * 2")
+    );
+    assert!(page.contains("Not run. PowerShell only runs the code in it when it shows something"));
+    let decide = |who: &(String, String)| {
+        let request = Request::builder()
+            .method("POST")
+            .uri(format!("/orgs/{org}/requests/{id}/decisions"))
+            .header("origin", "https://brigalow.test")
+            .header("cookie", &who.0)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(format!("csrf={}&decision=approve", who.1)))
+            .unwrap();
+        async move { f.router.clone().oneshot(request).await.unwrap().status() }
+    };
+    assert_eq!(decide(author).await, StatusCode::FORBIDDEN);
+    decide(reviewer).await;
+    assert_eq!(settle(f, author, id).await["status"], "signed");
+    let signed = fetch(f, author, &format!("/orgs/{org}/scripts/{id}/download"))
+        .await
+        .2;
+    assert!(
+        signed.starts_with(file) && signed.ends_with(b"<!-- SIG # End signature block -->\r\n")
+    );
+    // A signed one can't be sent back in, and neither can one that isn't whole.
+    for (name, content, why) in [
+        ("Demo.types.ps1xml", signed.as_slice(), "already signed"),
+        ("Half.ps1xml", b"<Types><Type>".as_slice(), "complete XML"),
+        ("Script.ps1xml", b"Get-Date\r\n", "complete XML"),
+        (
+            "Entity.ps1xml",
+            b"<!DOCTYPE a [<!ENTITY x \"y\">]><a>&x;</a>",
+            "complete XML",
+        ),
+    ] {
+        let (status, _, html) = upload(f, author, &[(name, content)]).await;
+        assert!(status == 422 && html.contains(why), "{name}");
+    }
 }
 /// Another server for the same database.
 pub(crate) fn state(f: &Fixture, service: Service) -> AppState {

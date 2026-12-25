@@ -39,6 +39,10 @@ pub fn file_type(name: &str) -> Option<&'static str> {
     }
     SCRIPT_ENDINGS.into_iter().find(is)
 }
+/// Whether PowerShell ever runs this kind of file from start to finish, so the sandbox can too.
+pub fn can_run(name: &str) -> bool {
+    matches!(file_type(name), Some("ps1" | "psm1"))
+}
 pub fn is_formatting(name: &str) -> bool {
     file_type(name) == Some(FORMATTING)
 }

@@ -87,7 +87,7 @@ Anyone with the **Submitter** role.
 
 - **Finish the script.** Changing it after it's signed breaks the signature.
 - **Take out any passwords.** Reviewers, auditors and administrators can read what you upload.
-- **Check the file type.** This guide is for `.ps1`, `.psm1` and `.psd1`. For Word, Excel and PowerPoint files, use guide 7. For programs and installers, use guide 9.
+- **Check the file type.** This guide is for `.ps1`, `.psm1`, `.psd1` and `.ps1xml`. For Word, Excel and PowerPoint files, use guide 7. For programs and installers, use guide 9.
 - **Check how it's saved.** If it has letters outside plain English, such as é, save it as *UTF-8 with BOM*. Guide 4 shows how.
 - **Use Windows line endings.** In Visual Studio Code, if it says **LF** at the bottom right, choose it, then **CRLF**. Save it either way. If you don't, opening and saving the signed copy later can break its signature.
 
@@ -140,6 +140,18 @@ You can leave it as it is, if nobody will save the signed copy. To fix it:
 4. Upload it again, and use the new signed copy.
 
 If you upload several scripts at once, the **Scripts** page names the ones this applies to.
+
+## If you're signing a module
+
+A module is usually several files, and Windows checks each one. With `AllSigned` on, PowerShell won't load a module until **every** one of these is signed:
+
+| File | What it's for | Who approves it |
+|---|---|---|
+| `.psm1` and `.ps1` | The module's code | The checks, or a reviewer if anything's risky |
+| `.psd1` | Its list of contents | The same. A reviewer reads it if it loads anything besides its own code |
+| `.ps1xml` | How its results look, and extra properties | Always a reviewer, because it can have code in it that runs when people use the module |
+
+If you miss a `.ps1xml` file, PowerShell says it "is not digitally signed", and may not load any of the module's commands. Send the whole folder (guide 12), and none get left behind.
 
 ## Use the signed copy
 
@@ -540,6 +552,7 @@ Git can change the line endings in any script, whichever kind it has. Before you
 *.ps1 -text
 *.psm1 -text
 *.psd1 -text
+*.ps1xml -text
 ```
 
 # Get Office macros signed
@@ -1144,6 +1157,7 @@ This is common when a pipeline runs on Linux, because Git often gives it scripts
 *.ps1 text=auto eol=crlf
 *.psm1 text=auto eol=crlf
 *.psd1 text=auto eol=crlf
+*.ps1xml text=auto eol=crlf
 ```
 
 **Keep `text=auto`.** Plain `text` damages scripts saved as UTF-16. These lines are for originals only. Signed copies need different ones, which are in guide 6.

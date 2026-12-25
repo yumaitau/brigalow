@@ -128,7 +128,7 @@ The picture shows scripts. An Office file, program or installer never goes strai
 
 | Limit | Value |
 |---|---|
-| File types | `.ps1`, `.psm1` and `.psd1`. Office files with macros, and `.exe`, `.dll` and `.msi` files, if they're turned on. Administrators can limit these for each person |
+| File types | `.ps1`, `.psm1`, `.psd1` and `.ps1xml`. Office files with macros, and `.exe`, `.dll` and `.msi` files, if they're turned on. Administrators can limit these for each person |
 | File size | 20 MB, or 50 MB for a program or installer |
 | Upload size and count | 100 MB and 20 files. A folder can have 1,000 files, sent one at a time |
 | Uploads being received at the same time | 2. Others wait their turn |
@@ -157,7 +157,7 @@ This is how a script is checked. Office files, programs and installers get the s
 | MITRE ATT&CK | Links each finding to the techniques it's related to | Technique numbers. They never change the result |
 | Behaviour | Runs it as an ordinary user with no network, and records system calls | Programs started, files written or deleted, connections tried, and commands the sandbox doesn't have |
 
-Data files (`.psd1`) are parsed and scanned but not run.
+Data files (`.psd1`) are parsed and scanned but not run. Nor are formatting files (`.ps1xml`). Brigalow takes the code out of one and reads it with the same rules, and a person always approves it.
 
 ## Office files with macros
 

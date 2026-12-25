@@ -365,7 +365,7 @@ pub(crate) fn refusal(name: &str, takes: Takes) -> Option<String> {
         _ => {}
     }
     let only = || {
-        let mut all = vec!["PowerShell files (.ps1, .psm1 or .psd1)"];
+        let mut all = vec!["PowerShell files (.ps1, .psm1, .psd1 or .ps1xml)"];
         if takes.macros {
             all.push("Office files with macros (such as .docm, .xlsm or .pptm)");
         }
@@ -731,10 +731,10 @@ async fn submit(
     let binding = service
         .binding(org, record.project)
         .ok_or("intake_not_configured")?;
-    // The verdict already sends every macro and program to a person. This makes sure of it.
+    // The verdict already sends every macro, program and formatting file to a person. This makes sure of it.
     let route = match intake::kind(&record.name) {
-        Kind::Script => verdict.route,
-        Kind::Macros | Kind::Program => Route::Review,
+        Kind::Script if !intake::is_formatting(&record.name) => verdict.route,
+        _ => Route::Review,
     };
     let name = match route {
         Route::Sign => &binding.auto_policy,
@@ -2293,9 +2293,9 @@ mod tests {
             programs: true,
             without_review: WithoutReview::Plain,
         };
-        assert!(choices(none, None) == (none, ".ps1,.psm1,.psd1".into()));
+        assert!(choices(none, None) == (none, ".ps1,.psm1,.psd1,.ps1xml".into()));
         let every = choices(all, None).1;
-        assert!(every.contains(".psd1,.docm,") && every.ends_with(".exe,.dll,.ocx,.msi"));
+        assert!(every.contains(".psd1,.ps1xml,.docm,") && every.ends_with(".exe,.dll,.ocx,.msi"));
         assert!(choices(all, Some(&only(&["psm1"]))) == (none, ".psm1".into()));
         assert!(choices(all, Some(&only(&["office"])))
             .1
