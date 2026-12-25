@@ -200,6 +200,9 @@ fn now() -> Result<u64> {
         .map_err(|_| Error::Backend)
 }
 impl KeyBackend for CscMock {
+    fn makes(&self) -> &'static [Algorithm] {
+        &[]
+    }
     fn generate(&self, _algorithm: Algorithm, _purpose: Purpose) -> Result<Key> {
         Err(Error::Unavailable)
     }

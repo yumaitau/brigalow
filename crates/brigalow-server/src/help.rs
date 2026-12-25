@@ -84,13 +84,13 @@ pub(crate) const TOPICS: [Topic; 17] = [
     Topic {
         slug: "keys",
         title: "Manage signing keys and certificates",
-        summary: "Register keys, create CSRs, import certificate chains and watch for expiry.",
+        summary: "Add a key, get it a certificate, and replace it before it ends.",
         needs: Action::ManageKey,
     },
     Topic {
         slug: "policies",
         title: "Signing policies and release windows",
-        summary: "Bind keys to policies, require approvals or gates, and time-box offline keys.",
+        summary: "Choose who approves, which pipelines can ask, and when offline keys can sign.",
         needs: Action::ManageProject,
     },
     Topic {

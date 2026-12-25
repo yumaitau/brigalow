@@ -310,6 +310,9 @@ impl Azure {
     }
 }
 impl KeyBackend for Azure {
+    fn makes(&self) -> &'static [Algorithm] {
+        &[]
+    }
     /// Local signing keeps working when the remote region is down, so only the vault counts here.
     fn healthy(&self) -> bool {
         self.vault.healthy()

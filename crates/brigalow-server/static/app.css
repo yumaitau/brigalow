@@ -734,6 +734,7 @@ fieldset.choices {
 }
 
 fieldset.choices > legend {
+  padding: 0;
   margin-block-end: var(--space-3);
 }
 

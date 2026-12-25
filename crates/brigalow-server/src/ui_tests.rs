@@ -1672,12 +1672,17 @@ fn pages() -> Vec<(&'static str, String)> {
                 Shell { role: "Key custodian".into(), expiring_keys: 1, ..administrator("keys") },
                 &[signing_key(103, KeyState::Active, Purpose::Intake), soon, renews, fresh],
                 &[(Uuid::from_u128(2), "Internal scripts".into())],
-                "hsm-sydney".into(),
+                Some(&crate::keys::KeyService {
+                    backend: std::sync::Arc::new(brigalow_crypto::software::Software::new(true).unwrap()),
+                    id: "hsm-sydney".into(),
+                    anchors: vec![],
+                }),
                 true,
                 NOW,
-                None,
+                Default::default(),
                 None,
             );
+            page.makes.pop();
             (page.rows[0].expiry_tone, page.rows[0].expiry_label) = ("ok", "212 days left".into());
             (page.rows[1].expiry_tone, page.rows[1].expiry_label) =
                 ("warn", "Expires in 9 days".into());
@@ -1756,6 +1761,7 @@ fn pages() -> Vec<(&'static str, String)> {
                         reviewer("alex", "Alex Nguyen", "alex.nguyen@example.gov.au"),
                         reviewer("jo", "Jo Campbell", "jo.campbell@example.gov.au"),
                     ],
+                    Default::default(),
                     true,
                     true,
                     NOW,
@@ -2729,7 +2735,7 @@ fn keys_and_policies_pages_say_what_each_thing_does_before_someone_does_it() {
             "A certificate ends soon",
             "Expires in 9 days",
             "Renews itself",
-            "Untrusted",
+            "No certificate yet",
             "with a certificate ending soon",
         ],
     );
@@ -2741,11 +2747,16 @@ fn keys_and_policies_pages_say_what_each_thing_does_before_someone_does_it() {
             ">Activate key<",
             ">Disable key<",
             "can\u{2019}t show it or copy it out",
+            "Disable this key for good?",
         ],
     );
     has(
         "key-disabled",
-        &[">Retire key<", ">Disable in the HSM again<"],
+        &[
+            ">Retire key<",
+            ">Try the HSM again<",
+            "This can\u{2019}t be undone",
+        ],
     );
     assert!(!page("key-disabled").contains(">Activate key<"));
     has(
@@ -2766,6 +2777,16 @@ fn keys_and_policies_pages_say_what_each_thing_does_before_someone_does_it() {
             ">Close window<",
         ],
     );
+    // Nothing that can\u{2019}t be undone happens on the first click.
+    for (name, button) in [
+        ("key-detail", "Disable key"),
+        ("key-disabled", "Retire key"),
+    ] {
+        let html = page(name);
+        let (before, _) = html.split_once("role=\"dialog\"").unwrap();
+        assert!(before.contains(&format!("type=\"button\" popovertarget=\"stop\">{button}<")));
+        assert!(!before.contains("value=\"retire\""));
+    }
 }
 #[test]
 fn a_certificate_that_renews_itself_never_asks_anyone_to_renew_it() {

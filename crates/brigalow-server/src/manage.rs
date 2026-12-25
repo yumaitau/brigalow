@@ -2,13 +2,14 @@
 //! Public metadata and custodian/administrator lifecycle actions only — never exports private keys.
 use crate::{
     auth,
+    keys::KeyService,
     outcome::When,
     web::{self, Result, Shell, WebError},
     AppState,
 };
 use askama::Template;
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
     response::{Html, IntoResponse, Redirect, Response},
     Form,
@@ -37,6 +38,14 @@ pub(crate) fn algorithm_label(alg: Algorithm) -> &'static str {
     }
 }
 
+fn algorithm_name(alg: Algorithm) -> &'static str {
+    match alg {
+        Algorithm::Rsa3072 => "rsa3072",
+        Algorithm::P256 => "p256",
+        Algorithm::Ed25519 => "ed25519",
+    }
+}
+
 pub(crate) fn purpose_label(purpose: Purpose) -> &'static str {
     match purpose {
         Purpose::Test => "Tests",
@@ -46,8 +55,11 @@ pub(crate) fn purpose_label(purpose: Purpose) -> &'static str {
     }
 }
 
-pub(crate) fn trust_view(tier: TrustTier) -> (&'static str, &'static str) {
-    match tier {
+pub(crate) fn trust_view(key: &KeyRecord) -> (&'static str, &'static str) {
+    if key.chain.is_empty() && key.trust == TrustTier::Untrusted {
+        return ("", "No certificate yet");
+    }
+    match key.trust {
         TrustTier::Private => ("ok", "Self-hosted trust"),
         TrustTier::ExternalCa => ("ok", "External CA"),
         TrustTier::Lab => ("warn", "Lab only"),
@@ -167,8 +179,10 @@ pub(crate) struct KeysTemplate {
     pub expiring_count: usize,
     pub expired_count: usize,
     pub backend_id: String,
+    /// What keys can be made here. None means they're made in Azure and added by their ID.
+    pub makes: Vec<(&'static str, &'static str)>,
+    pub entered: Entered,
     pub can_manage_keys: bool,
-    pub notice: Option<(String, String)>,
     pub error: Option<String>,
 }
 
@@ -276,10 +290,60 @@ pub(crate) struct PoliciesTemplate {
     pub attestation_keys: Vec<KeyOption>,
     pub offline_keys: Vec<KeyOption>,
     pub reviewers: Vec<Reviewer>,
+    pub entered: Entered,
+    pub entered_window: Entered,
     pub can_manage_projects: bool,
     pub can_manage_keys: bool,
     pub notice: Option<(String, String)>,
     pub error: Option<String>,
+}
+
+/// What someone typed into a form, so they don't lose it when something needs fixing.
+#[derive(Default)]
+pub(crate) struct Entered(Vec<(String, String)>);
+impl Entered {
+    pub(crate) fn of<'a>(&'a self, name: &str, otherwise: &'a str) -> &'a str {
+        if self.0.is_empty() {
+            return otherwise;
+        }
+        self.0
+            .iter()
+            .find(|(n, _)| n == name)
+            .map_or("", |(_, v)| v.as_str())
+    }
+    pub(crate) fn has(&self, name: &str, value: &str) -> bool {
+        self.0.iter().any(|(n, v)| n == name && v == value)
+    }
+}
+impl Entered {
+    fn one(&self, name: &str) -> &str {
+        self.of(name, "").trim()
+    }
+    /// The form repeats a field for each ticked box, so forms are read as pairs.
+    fn read(fields: Vec<(String, String)>) -> Result<Self> {
+        if fields.is_empty() || fields.len() > 100 {
+            return Err(WebError(StatusCode::BAD_REQUEST));
+        }
+        Ok(Self(fields))
+    }
+}
+/// What just happened, after a form sends someone back to a page.
+#[derive(Deserialize, Default)]
+pub struct Done {
+    #[serde(default)]
+    done: String,
+}
+impl Done {
+    fn notice(&self) -> Option<(String, String)> {
+        let (heading, detail) = match self.done.as_str() {
+            "key" => ("Key added", "It can\u{2019}t sign anything yet. The next step is below."),
+            "policy" => ("Policy created", "Pipelines can use it now. For files uploaded to Brigalow, ask whoever runs the server to put its name in the settings."),
+            "opened" => ("Release window open", "The key can sign until the window closes."),
+            "closed" => ("Release window closed", "The key can\u{2019}t sign again until someone opens another one."),
+            _ => return None,
+        };
+        Some((heading.into(), detail.into()))
+    }
 }
 
 fn html(page: std::result::Result<String, askama::Error>) -> Result<Html<String>> {
@@ -292,10 +356,10 @@ pub(crate) fn keys_view(
     shell: Shell,
     keys: &[KeyRecord],
     projects: &[(Uuid, String)],
-    backend_id: String,
+    service: Option<&KeyService>,
     can_manage_keys: bool,
     now: i64,
-    notice: Option<(String, String)>,
+    entered: Entered,
     error: Option<String>,
 ) -> KeysTemplate {
     let project_names: BTreeMap<Uuid, &str> = projects
@@ -308,7 +372,7 @@ pub(crate) fn keys_view(
         .iter()
         .map(|k| {
             let (state_tone, state_label) = state_view(k.state);
-            let (trust_tone, trust_label) = trust_view(k.trust);
+            let (trust_tone, trust_label) = trust_view(k);
             let (expiry_tone, expiry_label, needs_attention) = expiry_status(k, now);
             if k.state == KeyState::Active && needs_attention {
                 if expiry_tone == "bad" {
@@ -351,9 +415,15 @@ pub(crate) fn keys_view(
             .collect(),
         expiring_count,
         expired_count,
-        backend_id,
+        backend_id: service.map(|s| s.id.clone()).unwrap_or_default(),
+        makes: service
+            .map(|s| s.backend.makes())
+            .unwrap_or_default()
+            .iter()
+            .map(|a| (algorithm_name(*a), algorithm_label(*a)))
+            .collect(),
+        entered,
         can_manage_keys,
-        notice,
         error,
     }
 }
@@ -372,7 +442,7 @@ pub(crate) fn key_detail_view(
     error: Option<String>,
 ) -> KeyTemplate {
     let (state_tone, state_label) = state_view(record.state);
-    let (trust_tone, trust_label) = trust_view(record.trust);
+    let (trust_tone, trust_label) = trust_view(record);
     let raw_certs = certificates::inspect_chain(&record.chain);
     let certs = raw_certs
         .into_iter()
@@ -467,6 +537,7 @@ pub(crate) fn policies_view(
     policies: &[Policy],
     windows: &[ReleaseWindow],
     reviewers: Vec<Reviewer>,
+    (entered, entered_window): (Entered, Entered),
     can_manage_projects: bool,
     can_manage_keys: bool,
     now: i64,
@@ -484,7 +555,7 @@ pub(crate) fn policies_view(
         .map(|p| {
             let key_trust_label = key_map
                 .get(&p.key)
-                .map_or("Key missing", |k| trust_view(k.trust).1);
+                .map_or("Key missing", |k| trust_view(k).1);
             let approval = match &p.approval {
                 None => "No reviewer".to_string(),
                 Some(rule) => {
@@ -635,6 +706,8 @@ pub(crate) fn policies_view(
         attestation_keys,
         offline_keys,
         reviewers,
+        entered,
+        entered_window,
         can_manage_projects,
         can_manage_keys,
         notice,
@@ -653,36 +726,19 @@ pub async fn keys_list(
     let shell = Shell::load(&state, org, &credential, "keys").await?;
     let keys = tenant.keys().await?;
     let projects = tenant.projects().await?;
-    let backend_id = state
-        .keys
-        .as_ref()
-        .map(|k| k.id.clone())
-        .unwrap_or_else(|| "Not configured".into());
     html(
         keys_view(
             shell,
             &keys,
             &projects,
-            backend_id,
+            state.keys.as_ref(),
             credential.principal.allows(Action::ManageKey),
             auth::now(),
-            None,
+            Entered::default(),
             None,
         )
         .render(),
     )
-}
-
-#[derive(Deserialize)]
-pub struct CreateKeyForm {
-    csrf: String,
-    project: Uuid,
-    algorithm: String,
-    purpose: String,
-    #[serde(default)]
-    offline: Option<String>,
-    #[serde(default)]
-    remote_key: String,
 }
 
 fn parse_algorithm(value: &str) -> Option<Algorithm> {
@@ -708,69 +764,34 @@ pub async fn create_key_form(
     State(state): State<AppState>,
     Path(org): Path<Uuid>,
     headers: HeaderMap,
-    Form(input): Form<CreateKeyForm>,
+    Form(fields): Form<Vec<(String, String)>>,
 ) -> Result<Response> {
     web::check_origin(&state, &headers)?;
     let credential = web::session(&state, &headers, org).await?;
-    web::csrf(&credential, Some(&input.csrf))?;
+    let entered = Entered::read(fields)?;
+    web::csrf(&credential, Some(entered.one("csrf")))?;
     if !credential.principal.allows(Action::ManageKey) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     let tenant = state.store.tenant(org);
     let render_err = |msg: String| async {
         let shell = Shell::load(&state, org, &credential, "keys").await?;
-        let keys = tenant.keys().await?;
-        let projects = tenant.projects().await?;
-        let backend_id = state
-            .keys
-            .as_ref()
-            .map(|k| k.id.clone())
-            .unwrap_or_else(|| "Not configured".into());
-        Ok::<_, WebError>(
-            (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                html(
-                    keys_view(
-                        shell,
-                        &keys,
-                        &projects,
-                        backend_id,
-                        true,
-                        auth::now(),
-                        None,
-                        Some(msg),
-                    )
-                    .render(),
-                )?,
-            )
-                .into_response(),
-        )
+        let page = keys_view(
+            shell,
+            &tenant.keys().await?,
+            &tenant.projects().await?,
+            state.keys.as_ref(),
+            true,
+            auth::now(),
+            Entered(entered.0.clone()),
+            Some(msg),
+        );
+        let page = html(page.render())?;
+        Ok::<_, WebError>((StatusCode::UNPROCESSABLE_ENTITY, page).into_response())
     };
-    if tenant.project_name(input.project).await?.is_none() {
-        return render_err("Choose an existing project.".into()).await;
-    }
-    let Some(algorithm) = parse_algorithm(&input.algorithm) else {
-        return render_err("Choose an algorithm from the list.".into()).await;
-    };
-    let Some(purpose) = parse_purpose(&input.purpose) else {
-        return render_err("Choose what the key is for.".into()).await;
-    };
-    let offline = input.offline.is_some();
-    let remote_trimmed = input.remote_key.trim();
-    let remote_key = if remote_trimmed.is_empty() {
-        None
-    } else {
-        match Uuid::parse_str(remote_trimmed) {
-            Ok(id) if !id.is_nil() => Some(id),
-            _ => return render_err("That isn\u{2019}t a key ID. It looks like 0171630d-0000-4000-8000-000000000000 and is in your server\u{2019}s settings.".into()).await,
-        }
-    };
-    if state.mode == crate::config::Mode::Lab && purpose == Purpose::Release {
-        return render_err("This is a test server, so it can\u{2019}t have release keys.".into())
-            .await;
-    }
-    if purpose == Purpose::Attestation && offline {
-        return render_err("An attestation key can\u{2019}t be offline.".into()).await;
+    let project = Uuid::parse_str(entered.one("project")).unwrap_or_default();
+    if tenant.project_name(project).await?.is_none() {
+        return render_err("Choose a project.".into()).await;
     }
     let Some(service) = state.keys.as_ref() else {
         return render_err(
@@ -779,9 +800,38 @@ pub async fn create_key_form(
         )
         .await;
     };
+    let offline = entered.has("offline", "1");
+    // Azure's keys are described in the server's settings, so there's nothing else to ask for.
+    let remote = service.backend.makes().is_empty();
+    let (remote_key, algorithm, purpose) = if remote {
+        let id = Uuid::parse_str(entered.one("remote_key")).unwrap_or_default();
+        let backend = service.backend.clone();
+        let found = tokio::task::spawn_blocking(move || backend.remote_key(id, org, project))
+            .await
+            .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
+        match found {
+            Ok(key) => (Some(id), key.algorithm, key.purpose),
+            Err(_) => return render_err("The server\u{2019}s settings have no key with that ID for this project. Check both with whoever runs the server.".into()).await,
+        }
+    } else {
+        let Some(algorithm) = parse_algorithm(entered.one("algorithm"))
+            .filter(|a| service.backend.makes().contains(a))
+        else {
+            return render_err("Choose an algorithm from the list.".into()).await;
+        };
+        let Some(purpose) = parse_purpose(entered.one("purpose")) else {
+            return render_err("Choose what the key is for.".into()).await;
+        };
+        (None, algorithm, purpose)
+    };
+    if state.mode == crate::config::Mode::Lab && purpose == Purpose::Release {
+        return render_err("This is a test server, so it can\u{2019}t have release keys.".into())
+            .await;
+    }
+    if purpose == Purpose::Attestation && offline {
+        return render_err("A key for build records can\u{2019}t be offline.".into()).await;
+    }
     let backend = service.backend.clone();
-    let remote = remote_key.is_some();
-    let project = input.project;
     let generated = tokio::task::spawn_blocking(move || {
         let key = if let Some(id) = remote_key {
             let key = backend.remote_key(id, org, project)?;
@@ -816,12 +866,14 @@ pub async fn create_key_form(
     let (key, public_key) = match generated {
         Ok(pair) => pair,
         Err(_) => {
-            return render_err(if remote {
-                "The server\u{2019}s settings have no key with that ID for this project, algorithm and purpose."
-                    .into()
-            } else {
-                "The HSM couldn\u{2019}t make that key. With Azure Key Vault, make the key there first, add it to the server\u{2019}s settings, then enter its ID here.".into()
-            })
+            return render_err(
+                if remote {
+                    "Azure didn\u{2019}t answer for that key. Check that it\u{2019}s enabled there, then try again."
+                } else {
+                    "The HSM couldn\u{2019}t make that key. Check that it\u{2019}s connected and has room, then try again."
+                }
+                .into(),
+            )
             .await;
         }
     };
@@ -859,12 +911,13 @@ pub async fn create_key_form(
             other => Err(other.into()),
         };
     }
-    Ok(Redirect::to(&format!("/orgs/{org}/keys/{key_id}")).into_response())
+    Ok(Redirect::to(&format!("/orgs/{org}/keys/{key_id}?done=key")).into_response())
 }
 
 pub async fn key_page(
     State(state): State<AppState>,
     Path((org, id)): Path<(Uuid, Uuid)>,
+    Query(done): Query<Done>,
     headers: HeaderMap,
 ) -> Result<Html<String>> {
     let credential = web::session(&state, &headers, org).await?;
@@ -894,7 +947,7 @@ pub async fn key_page(
             managed,
             auth::now(),
             None,
-            None,
+            done.notice(),
             None,
         )
         .render(),
@@ -947,7 +1000,7 @@ pub(crate) fn parse_pem_chain(pem: &str) -> std::result::Result<Vec<Vec<u8>>, &'
 
 /// Brigalow has already stopped using the key. This stops it in the HSM too, and says so if that didn't work.
 async fn stopped(
-    service: &crate::keys::KeyService,
+    service: &KeyService,
     record: &KeyRecord,
     heading: &str,
     detail: &str,
@@ -1358,6 +1411,7 @@ pub async fn mutate_key_form(
 pub async fn policies_list(
     State(state): State<AppState>,
     Path(org): Path<Uuid>,
+    Query(done): Query<Done>,
     headers: HeaderMap,
 ) -> Result<Html<String>> {
     let credential = web::session(&state, &headers, org).await?;
@@ -1376,10 +1430,11 @@ pub async fn policies_list(
             &policies,
             &windows,
             reviewers(&tenant).await?,
+            Default::default(),
             credential.principal.allows(Action::ManageProject),
             credential.principal.allows(Action::ManageKey),
             auth::now(),
-            None,
+            done.notice(),
             None,
         )
         .render(),
@@ -1428,20 +1483,12 @@ pub async fn create_policy_form(
     State(state): State<AppState>,
     Path(org): Path<Uuid>,
     headers: HeaderMap,
-    // The form repeats a field for each ticked box, so it's read as pairs.
     Form(fields): Form<Vec<(String, String)>>,
 ) -> Result<Response> {
     web::check_origin(&state, &headers)?;
     let credential = web::session(&state, &headers, org).await?;
-    if fields.len() > 100 {
-        return Err(WebError(StatusCode::BAD_REQUEST));
-    }
-    let one = |name: &str| {
-        fields
-            .iter()
-            .find(|(n, _)| n == name)
-            .map_or("", |(_, v)| v.trim())
-    };
+    let entered = Entered::read(fields)?;
+    let one = |name: &str| entered.one(name);
     web::csrf(&credential, Some(one("csrf")))?;
     if !credential.principal.allows(Action::ManageProject) {
         return Err(WebError(StatusCode::FORBIDDEN));
@@ -1465,6 +1512,7 @@ pub async fn create_policy_form(
                         &policies,
                         &windows,
                         reviewers(&tenant).await?,
+                        (Entered(entered.0.clone()), Entered::default()),
                         true,
                         can_manage_keys,
                         auth::now(),
@@ -1476,9 +1524,6 @@ pub async fn create_policy_form(
             )
                 .into_response(),
         )
-    };
-    let Some(purpose) = parse_purpose(one("purpose")).filter(|p| *p != Purpose::Attestation) else {
-        return render_err("Choose what the policy is for.".into()).await;
     };
     let timestamp = match one("timestamp") {
         "required" => Timestamp::Required,
@@ -1509,9 +1554,13 @@ pub async fn create_policy_form(
                     .await;
             }
             let approvers = if review == "anyone" {
+                if !one("approver").is_empty() {
+                    return render_err("You ticked people, but chose Anyone with the Approver role. Choose Only the people ticked below, or untick them.".into()).await;
+                }
                 vec![ANY_REVIEWER.to_string()]
             } else {
-                let mut chosen: Vec<String> = fields
+                let mut chosen: Vec<String> = entered
+                    .0
                     .iter()
                     .filter(|(n, _)| n == "approver")
                     .map(|(_, v)| v.clone())
@@ -1565,7 +1614,7 @@ pub async fn create_policy_form(
         "" => None,
         id => match Uuid::parse_str(id) {
             Ok(id) if !id.is_nil() => Some(id),
-            _ => return render_err("Choose an attestation key from the list.".into()).await,
+            _ => return render_err("Choose a key for build records from the list.".into()).await,
         },
     };
     let key_record = match Uuid::parse_str(one("key")) {
@@ -1573,8 +1622,9 @@ pub async fn create_policy_form(
         Err(_) => None,
     };
     let Some(key_record) = key_record else {
-        return render_err("Choose a signing key.".into()).await;
+        return render_err("Choose a key.".into()).await;
     };
+    let purpose = key_record.key.purpose;
     let name = one("name").to_string();
     let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
     if name.is_empty() || name.len() > 64 || !name.bytes().all(plain) {
@@ -1618,36 +1668,27 @@ pub async fn create_policy_form(
         .create_policy(&credential.principal.actor, &policy, lab)
         .await
     {
-        Ok(()) => Ok(Redirect::to(&format!("/orgs/{org}/policies")).into_response()),
+        Ok(()) => Ok(Redirect::to(&format!("/orgs/{org}/policies?done=policy")).into_response()),
         Err(brigalow_store::Error::Conflict) => {
             render_err("This project already has a policy with that name.".into()).await
         }
         Err(brigalow_store::Error::Invalid | brigalow_store::Error::NotFound) => {
-            render_err("That key can\u{2019}t be used for this. It must be active, made for the same purpose, and have a certificate from an issuer this server trusts.".into()).await
+            render_err("That key can\u{2019}t be used in a policy. It must be active and have a certificate from an issuer this server trusts.".into()).await
         }
         Err(other) => Err(other.into()),
     }
-}
-
-#[derive(Deserialize)]
-pub struct CreateWindowForm {
-    csrf: String,
-    key: Uuid,
-    name: String,
-    duration_hours: String,
-    #[serde(default)]
-    cap: String,
 }
 
 pub async fn create_window_form(
     State(state): State<AppState>,
     Path(org): Path<Uuid>,
     headers: HeaderMap,
-    Form(input): Form<CreateWindowForm>,
+    Form(fields): Form<Vec<(String, String)>>,
 ) -> Result<Response> {
     web::check_origin(&state, &headers)?;
     let credential = web::session(&state, &headers, org).await?;
-    web::csrf(&credential, Some(&input.csrf))?;
+    let entered = Entered::read(fields)?;
+    web::csrf(&credential, Some(entered.one("csrf")))?;
     if !credential.principal.allows(Action::ManageKey) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
@@ -1670,6 +1711,7 @@ pub async fn create_window_form(
                         &policies,
                         &windows,
                         reviewers(&tenant).await?,
+                        (Entered::default(), Entered(entered.0.clone())),
                         can_manage_projects,
                         true,
                         auth::now(),
@@ -1682,10 +1724,11 @@ pub async fn create_window_form(
                 .into_response(),
         )
     };
-    let Some(key) = tenant.key(input.key).await? else {
+    let chosen = Uuid::parse_str(entered.one("key")).unwrap_or_default();
+    let Some(key) = tenant.key(chosen).await? else {
         return render_err("Choose an offline key.".into()).await;
     };
-    let Ok(hours) = input.duration_hours.trim().parse::<i64>() else {
+    let Ok(hours) = entered.one("duration_hours").parse::<i64>() else {
         return render_err("Enter how many hours to open it for, from 1 to 168 (a week).".into())
             .await;
     };
@@ -1693,10 +1736,10 @@ pub async fn create_window_form(
         return render_err("A release window can be open for 1 to 168 hours (a week).".into())
             .await;
     }
-    let cap = if input.cap.trim().is_empty() {
+    let cap = if entered.one("cap").is_empty() {
         None
     } else {
-        match input.cap.trim().parse::<u32>() {
+        match entered.one("cap").parse::<u32>() {
             Ok(c) if (1..=10_000).contains(&c) => Some(c),
             _ => {
                 return render_err("The most signatures must be a number from 1 to 10,000.".into())
@@ -1707,7 +1750,7 @@ pub async fn create_window_form(
     let starts_at = auth::now();
     let window = ReleaseWindow {
         id: Uuid::new_v4(),
-        name: input.name.trim().to_string(),
+        name: entered.one("name").to_string(),
         project: key.project,
         key: key.key.id,
         starts_at,
@@ -1720,7 +1763,7 @@ pub async fn create_window_form(
         .create_window(&credential.principal.actor, &window)
         .await
     {
-        Ok(()) => Ok(Redirect::to(&format!("/orgs/{org}/policies")).into_response()),
+        Ok(()) => Ok(Redirect::to(&format!("/orgs/{org}/policies?done=opened")).into_response()),
         Err(brigalow_store::Error::Conflict) => {
             render_err("That key already has a release window at that time.".into()).await
         }
@@ -1757,7 +1800,7 @@ pub async fn close_window_form(
         .tenant(org)
         .close_window(id, &credential.principal.actor)
         .await?;
-    Ok(Redirect::to(&format!("/orgs/{org}/policies")).into_response())
+    Ok(Redirect::to(&format!("/orgs/{org}/policies?done=closed")).into_response())
 }
 
 #[cfg(test)]

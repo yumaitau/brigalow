@@ -42,6 +42,9 @@ impl Software {
     }
 }
 impl KeyBackend for Software {
+    fn makes(&self) -> &'static [Algorithm] {
+        &[Algorithm::Rsa3072, Algorithm::P256, Algorithm::Ed25519]
+    }
     fn generate(&self, algorithm: Algorithm, purpose: Purpose) -> Result<Key> {
         if purpose == Purpose::Release {
             return Err(Error::LabOnly);

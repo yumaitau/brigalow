@@ -54,6 +54,10 @@ pub trait KeyBackend: Send + Sync {
         Err(Error::Unavailable)
     }
     fn generate(&self, algorithm: Algorithm, purpose: Purpose) -> Result<Key>;
+    /// What `generate` can make. Empty means keys are made somewhere else and added with `remote_key`.
+    fn makes(&self) -> &'static [Algorithm] {
+        &[Algorithm::Rsa3072, Algorithm::P256]
+    }
     fn public_key(&self, key: &Key) -> Result<Vec<u8>>;
     fn sign_digest(&self, key: &Key, algorithm: DigestAlgorithm, digest: &[u8]) -> Result<Vec<u8>>;
     /// Message signing for PKCS#10 and other ASN.1 protocols. Ed25519 must override this.

@@ -3544,6 +3544,8 @@ async fn keys_and_policies_web_ui_enforces_custodian_and_admin_roles() {
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     let key_url = loc.expect("redirect to key detail");
+    assert!(key_url.ends_with("?done=key"));
+    let key_url = key_url.replace("?done=key", "");
     let key_id: Uuid = key_url.rsplit('/').next().unwrap().parse().unwrap();
 
     // KeyCustodian creates a CSR with comma-space DN and activates the key.
@@ -3572,7 +3574,6 @@ async fn keys_and_policies_web_ui_enforces_custodian_and_admin_roles() {
         .append_pair("project", &project.to_string())
         .append_pair("name", "ui-test-policy")
         .append_pair("key", &key_id.to_string())
-        .append_pair("purpose", "test")
         .append_pair("timestamp", "disabled")
         .finish();
     let (status, _, _) = form_post(
@@ -3593,7 +3594,6 @@ async fn keys_and_policies_web_ui_enforces_custodian_and_admin_roles() {
             ("csrf", admin.1.clone()),
             ("name", "ui-named-policy".to_string()),
             ("key", key_id.to_string()),
-            ("purpose", "test".into()),
             ("timestamp", "disabled".into()),
             ("required", "1".into()),
             ("hours", "24".into()),
@@ -3622,7 +3622,7 @@ async fn keys_and_policies_web_ui_enforces_custodian_and_admin_roles() {
             "Tick at least as many people",
         ),
         (
-            vec![("review", "named".into()), ("approver", someone)],
+            vec![("review", "named".into()), ("approver", someone.clone())],
             "no longer has the Approver role",
         ),
         (
@@ -3642,17 +3642,17 @@ async fn keys_and_policies_web_ui_enforces_custodian_and_admin_roles() {
             "the same name twice",
         ),
         (
-            vec![("review", "none".into()), ("purpose", "release".into())],
-            "which pipelines can use it",
-        ),
-        (
-            vec![("review", "none".into()), ("purpose", "attestation".into())],
-            "Choose what the policy is for",
+            vec![("review", "anyone".into()), ("approver", someone.clone())],
+            "You ticked people, but chose Anyone",
         ),
     ] {
         let (status, _, page) = try_policy(extra).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{says}");
         assert!(page.contains(says), "{says}");
+        // Nothing they typed is lost.
+        assert!(
+            page.contains("value=\"ui-named-policy\"") || page.contains("value=\"Has Spaces\"")
+        );
     }
     // Someone with the Approver role can be named, and their ID is kept whole even though it has a comma in it.
     let pat = json!(["https://idp.test", "pat"]).to_string();
@@ -3695,7 +3695,6 @@ async fn keys_and_policies_web_ui_enforces_custodian_and_admin_roles() {
         .append_pair("project", &project.to_string())
         .append_pair("name", "ui-test-policy")
         .append_pair("key", &key_id.to_string())
-        .append_pair("purpose", "test")
         .append_pair("timestamp", "disabled")
         .append_pair("review", "none")
         .finish();
@@ -3709,7 +3708,7 @@ async fn keys_and_policies_web_ui_enforces_custodian_and_admin_roles() {
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert_eq!(
         loc.as_deref(),
-        Some(format!("/orgs/{org}/policies").as_str())
+        Some(format!("/orgs/{org}/policies?done=policy").as_str())
     );
 
     // OrgAdmin without KeyCustodian cannot open a release window for an offline key.

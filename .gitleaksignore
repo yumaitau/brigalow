@@ -2,3 +2,5 @@
 # A fixed label that goes into a signature, in an example, and a made-up AWS key ID in a test.
 577bf7e0e5905b69a7872b3c56dfe1cc017e7fb4:docs/guides/webhooks.md:generic-api-key:113
 b38d705dcc231fcb7bdc25a9eb064b753fcdc927:crates/brigalow-crypto/src/aws_kms.rs:generic-api-key:857
+# The same example again, in the commit that brought the guide to main.
+e413e5eadb92c71b67b6d4339f7ae5aebb6e434c:docs/guides/webhooks.md:generic-api-key:113

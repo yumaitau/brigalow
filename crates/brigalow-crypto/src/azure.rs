@@ -281,6 +281,9 @@ impl KeyVault {
     }
 }
 impl KeyBackend for KeyVault {
+    fn makes(&self) -> &'static [Algorithm] {
+        &[]
+    }
     fn healthy(&self) -> bool {
         // Probes are frequent; cache healthy results for 60s, retry unhealthy results after 5s,
         // and never block or flap concurrent probes while one refresh is in flight.
