@@ -311,7 +311,7 @@ All 240 passed on 25 December 2026, on GitHub, which now runs them for every cha
 
 | Area | Examples |
 |---|---|
-| Checking scripts | 242 short scripts with known answers, including ones that hide what they do |
+| Checking scripts | 437 short scripts with known answers, including ones that hide what they do |
 | Deciding | Nobody approves their own file. A block can't be overridden. A rejection needs a reason |
 | Signing | Signed scripts, programs and installers pass an independent checker, `osslsigncode`. Altered ones fail |
 | Macros | Brigalow works out the same hash as Microsoft's own tool for four files made in Office 2024 |
@@ -340,7 +340,7 @@ All 240 passed on 25 December 2026, on GitHub, which now runs them for every cha
 | Reviewers couldn't tell two pipelines from the same organisation apart | Brigalow now shows a GitHub pipeline's repository |
 | The audit log didn't mention pipelines that were refused | It does now, with the reason |
 | A refused pipeline that sent only a fingerprint could add up to 600 entries a minute | It now has the same limits as the others: once an hour for each reason, and 50 an hour in all |
-| **A risky script could be signed without a reviewer.** Our check listed dangerous methods, so it missed others, and it could mistake a real Windows command for a function in the script | Fixed on 25 December 2026. Only commands, methods and changes known to be harmless pass now. 242 short scripts test it in every build. On the live site, two harmless copies of the tricks went to a reviewer. We rechecked the 27 scripts it had signed by itself. One would now need a reviewer, and it was our own test. On Windows 11 we confirmed that PowerShell runs its own command even when a script defines one with the same name |
+| **A risky script could be signed without a reviewer.** Our check listed dangerous methods, so it missed others, and it could mistake a real Windows command for a function in the script | Fixed on 25 December 2026. Only commands, methods and changes known to be harmless pass now. 437 short scripts test it in every build. On the live site, two harmless copies of the tricks went to a reviewer. We rechecked the 27 scripts it had signed by itself. One would now need a reviewer, and it was our own test. On Windows 11 we confirmed that PowerShell runs its own command even when a script defines one with the same name |
 | **Some hidden or harmful content wasn't blocked, or wasn't compared with threat lists.** Hundreds of small findings could turn "Blocked" into "Needs review", and some hidden PowerShell commands and disguised addresses were missed. Macros and programs always went to a person | Fixed on 25 December 2026, with a test for each. Two reviewers checked the changes first and found ten mistakes in them, which we also fixed |
 | An installer signed on the first day couldn't be downloaded later, because we'd changed what its signature covers | Only that one test file was affected. Upload it again. Tests now fail if what gets signed ever changes, for any kind of file |
 | The signing report lost a share's name, and followed links inside a share in PowerShell 7 | We found both by using a real share. Both are fixed, and tested on Windows with every change |
