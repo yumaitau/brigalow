@@ -85,9 +85,13 @@ async fn decide_as(
             state.mode == crate::config::Mode::Lab || keys.backend.is_lab(),
         )
         .await?;
+    let _ = state.notifications.decided(&tenant, &request).await;
     if matches!(request.state, RequestState::Signing | RequestState::Gating) {
         crate::signing::complete(state, request).await
     } else {
+        if request.state == RequestState::Rejected {
+            let _ = state.notifications.finished(&tenant, &request).await;
+        }
         Ok((StatusCode::OK, Json(request)))
     }
 }
