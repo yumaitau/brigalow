@@ -1,6 +1,6 @@
 //! The register of signed files: every one, who approved it, or that nobody read it.
 use crate::{
-    intake::{self, sees_all},
+    intake::{self, sees_all, Status},
     log::{cell, Period},
     outcome::When,
     people::People,
@@ -18,7 +18,7 @@ use brigalow_core::{
     approvals::Decision,
     rbac::{Action, Principal},
 };
-use brigalow_store::register::{Find, SignedFile};
+use brigalow_store::register::{Find, SignedFile, Since};
 use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
@@ -35,18 +35,31 @@ enum Read {
     Yes,
     /// It passed every check, so nobody had to.
     No,
+    /// Nobody read it, and now a reviewer should.
+    Review,
+    /// Nobody should use it any more.
+    Blocked,
 }
 impl Read {
-    const EVERY: [(Self, &'static str, &'static str); 3] = [
+    const EVERY: [(Self, &'static str, &'static str); 5] = [
         (Self::All, "all", "Everything"),
         (Self::Yes, "yes", "Approved by a person"),
-        (Self::No, "no", "Nobody read it"),
+        (Self::No, "no", "Automatic checks only"),
+        (Self::Review, "review", "Needs a reviewer"),
+        (Self::Blocked, "blocked", "Now blocked"),
     ];
     fn choice(self) -> Option<bool> {
         match self {
-            Self::All => None,
             Self::Yes => Some(true),
             Self::No => Some(false),
+            Self::All | Self::Review | Self::Blocked => None,
+        }
+    }
+    fn since(self) -> Option<Since> {
+        match self {
+            Self::Review => Some(Since::Review),
+            Self::Blocked => Some(Since::Blocked),
+            Self::All | Self::Yes | Self::No => None,
         }
     }
 }
@@ -62,17 +75,19 @@ pub struct RegisterQuery {
     period: Period,
 }
 impl RegisterQuery {
-    fn find(&self, p: &Principal) -> Find {
+    async fn find(&self, state: &AppState, p: &Principal) -> Result<Find> {
         let text: String = self.q.trim().chars().take(200).collect();
-        Find {
+        Ok(Find {
             // Someone who only uploads sees their own files, as everywhere else.
             submitter: (!sees_all(p)).then(|| p.actor.clone()),
             text: (!text.is_empty()).then_some(text),
             read: self.read.choice(),
             key: self.key,
+            since: self.read.since(),
+            listed: crate::again::listed(state, p.org_id).await?,
             from: self.period.from(),
             to: self.period.to(),
-        }
+        })
     }
     /// The search, without which group is showing or which page, to carry into a link.
     fn carry(&self) -> String {
@@ -96,6 +111,10 @@ pub(crate) struct Entry {
     pub who: String,
     pub reference: Option<String>,
     pub deleted: bool,
+    /// What it is now, if something has happened since.
+    pub since: Option<Status>,
+    /// Who has read it since, if nobody had before.
+    pub read_since: Option<String>,
 }
 /// Everyone who approved it, oldest decision first.
 fn approvers(file: &SignedFile) -> impl Iterator<Item = &str> {
@@ -121,6 +140,15 @@ impl Entry {
             who: people.short(&listed.intake.principal.actor),
             reference: listed.intake.reference.clone(),
             deleted: listed.deleted_at.is_some(),
+            since: file.since.map(|s| match s {
+                Since::Blocked => intake::NOW_BLOCKED,
+                Since::Review => Status {
+                    label: "Needs a reviewer",
+                    tone: "warn",
+                    busy: false,
+                },
+            }),
+            read_since: file.read_since.as_deref().map(|a| people.short(a)),
         }
     }
 }
@@ -141,12 +169,16 @@ pub(crate) struct RegisterTemplate {
     pub read: &'static str,
     pub groups: Vec<Group>,
     pub key: Option<Uuid>,
+    /// Whether the person looking is a reviewer.
+    pub reviews: bool,
     pub carry: String,
     pub total: i64,
     pub unread: i64,
     pub entries: Vec<Entry>,
     pub older: Option<Uuid>,
     pub first_page: bool,
+    /// When Brigalow last looked at signed files again.
+    pub looked: Option<When>,
 }
 impl RegisterTemplate {
     /// Whether anything narrows the list down.
@@ -160,8 +192,12 @@ async fn people(
     viewer: &str,
     files: &[SignedFile],
 ) -> Result<People> {
-    let actors = files.iter().flat_map(|f| intake::involved(&f.listed));
-    Ok(People::load(&state.store.tenant(p.org_id), viewer, actors).await?)
+    let mut actors: Vec<&str> = vec![];
+    for file in files {
+        actors.extend(intake::involved(&file.listed));
+        actors.extend(file.read_since.as_deref());
+    }
+    Ok(People::load(&state.store.tenant(p.org_id), viewer, actors.into_iter()).await?)
 }
 pub async fn page(
     State(state): State<AppState>,
@@ -171,7 +207,7 @@ pub async fn page(
 ) -> Result<Html<String>> {
     let session = reader(&state, org, &headers).await?;
     let p = &session.principal;
-    let find = query.find(p);
+    let find = query.find(&state, p).await?;
     let tenant = state.store.tenant(org);
     let mut files = tenant.signed(&find, query.after, PAGE + 1).await?;
     let (total, unread) = tenant.count_signed(&find).await?;
@@ -190,12 +226,14 @@ pub async fn page(
         read: read.map_or("all", |r| r.1),
         groups: Read::EVERY.map(group).into(),
         key: query.key,
+        reviews: p.allows(Action::Approve),
         carry: query.carry(),
         total,
         unread,
         entries: files.iter().map(|f| Entry::new(f, &people)).collect(),
         older: files.last().filter(|_| more).map(|f| f.listed.intake.id),
         first_page: query.after.is_none(),
+        looked: tenant.looked_again().await?.at.map(When),
         from: find
             .from
             .map(|_| query.period.from.clone())
@@ -221,7 +259,7 @@ async fn reader(
     }
     Ok(session)
 }
-const HEADINGS: &str = "\u{feff}\"File\",\"Where it was in its folder\",\"Signed (UTC)\",\"Approved by\",\"Uploaded by\",\"Uploaded (UTC)\",\"Ticket or change number\",\"Where it came from\",\"What the checks found\",\"SHA-256 of the original\",\"Key\",\"Link\"\r\n";
+const HEADINGS: &str = "\u{feff}\"File\",\"Where it was in its folder\",\"Signed (UTC)\",\"Approved by\",\"Uploaded by\",\"Uploaded (UTC)\",\"Ticket or change number\",\"Where it came from\",\"What the checks found\",\"Now\",\"Found since\",\"Read since by\",\"SHA-256 of the original\",\"Key\",\"Link\"\r\n";
 /// One file for a spreadsheet. It names people in full, because whoever reads it may not know them.
 fn row(file: &SignedFile, people: &People, org: Uuid, site: &str) -> String {
     let intake = &file.listed.intake;
@@ -230,19 +268,36 @@ fn row(file: &SignedFile, people: &People, org: Uuid, site: &str) -> String {
     let approved: Vec<String> = approvers(file).map(|a| people.full(a)).collect();
     let found = intake.verdict.iter().flat_map(|v| v.found());
     let found: Vec<&str> = found.map(|f| f.detail.as_str()).collect();
+    let since = file.later.iter().flat_map(|l| &l.reasons);
+    let mut since: Vec<&str> = since.map(|r| r.detail.as_str()).collect();
+    since.extend(file.stopped.as_deref());
+    if file.since == Some(Since::Blocked) && since.is_empty() {
+        since.push("It\u{2019}s on a threat list");
+    }
     let cells = [
         intake.name.clone(),
         file.path.clone().unwrap_or_default(),
         at(request.and_then(|r| r.closed_at)),
         match request.and_then(|r| r.approval.as_ref()) {
             Some(_) => approved.join("; "),
-            None => "Nobody read it. It passed every check".into(),
+            None => "Automatic checks only. Nobody read it first".into(),
         },
         people.full(&intake.principal.actor),
         at(Some(file.listed.created_at)),
         intake.reference.clone().unwrap_or_default(),
         intake.origin.clone().unwrap_or_default(),
         found.join("; "),
+        match file.since {
+            Some(Since::Blocked) => "Now blocked",
+            Some(Since::Review) => "Needs a reviewer",
+            None => "",
+        }
+        .into(),
+        since.join("; "),
+        file.read_since
+            .as_deref()
+            .map(|a| people.full(a))
+            .unwrap_or_default(),
         intake.sha256.clone(),
         file.key.map(|k| k.to_string()).unwrap_or_default(),
         format!("{site}/orgs/{org}/scripts/{}", intake.id),
@@ -260,7 +315,7 @@ pub async fn export(
 ) -> Result<Response> {
     let session = reader(&state, org, &headers).await?;
     let p = session.principal;
-    let find = query.find(&p);
+    let find = query.find(&state, &p).await?;
     let site = web::site(&state)?.to_string();
     state
         .store
@@ -319,11 +374,13 @@ pub(crate) fn sample(shell: Shell, entries: Vec<Entry>, read: &'static str) -> R
         read,
         groups: Read::EVERY.map(group).into(),
         key: None,
+        reviews: true,
         carry: String::new(),
         total: 312,
         unread: if read == "yes" { 0 } else { 274 },
         entries,
         older: Some(Uuid::from_u128(9)),
         first_page: true,
+        looked: Some(When(1_797_990_000)),
     }
 }

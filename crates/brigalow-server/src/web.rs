@@ -101,6 +101,9 @@ pub(crate) struct Shell {
     pub can_upload: bool,
     /// Requests this person can decide right now.
     pub to_review: usize,
+    /// Signed files nobody read that now need a reviewer, and ones blocked lately, for people who see everyone's.
+    pub to_read: i64,
+    pub now_blocked: i64,
     pub can_manage_users: bool,
     /// People who signed in and are waiting for an administrator.
     pub to_admit: i64,
@@ -121,6 +124,10 @@ pub(crate) struct Shell {
     pub csrf: String,
 }
 impl Shell {
+    /// Whether this person reviews files, and some signed ones are waiting.
+    pub(crate) fn to_review_signed(&self) -> bool {
+        self.to_read > 0
+    }
     pub(crate) async fn load(
         state: &AppState,
         org: Uuid,
@@ -176,6 +183,11 @@ impl Shell {
         } else {
             (0, 0)
         };
+        let (to_read, now_blocked) = if scripts {
+            crate::again::counts(state, &session.principal).await?
+        } else {
+            (0, 0)
+        };
         let to_review = if session.principal.allows(Action::Approve) {
             to_review
         } else {
@@ -197,6 +209,8 @@ impl Shell {
                 takes: crate::intake::takes(state, org),
                 can_upload: scripts && session.principal.allows(Action::Submit),
                 to_review,
+                to_read,
+                now_blocked,
                 can_manage_users: session.principal.allows(Action::ManageIdentity),
                 to_admit: if session.principal.allows(Action::ManageIdentity) {
                     tenant.waiting_for_access().await?

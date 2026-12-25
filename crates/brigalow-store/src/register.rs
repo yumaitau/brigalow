@@ -4,7 +4,7 @@ use crate::{
     intake::Listed,
     *,
 };
-use brigalow_core::intake::Intake;
+use brigalow_core::{again::Later, intake::Intake};
 
 /// Which signed files to find. Anything left out isn't limited.
 #[derive(Debug, Clone, Default)]
@@ -16,9 +16,34 @@ pub struct Find {
     /// Whether a person approved it.
     pub read: Option<bool>,
     pub key: Option<Uuid>,
+    /// Only ones that something has happened to since.
+    pub since: Option<Since>,
+    /// Files that a threat list has named since. They're blocked too.
+    pub listed: Vec<Uuid>,
     /// When it was signed, in seconds. `to` isn't included.
     pub from: Option<i64>,
     pub to: Option<i64>,
+}
+/// What can happen to a file after it's signed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Since {
+    /// Nobody read it, and now a reviewer should.
+    Review,
+    /// Nobody should use it any more.
+    Blocked,
+}
+impl Since {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Review => "review",
+            Self::Blocked => "blocked",
+        }
+    }
+    fn parse(text: &str) -> Option<Self> {
+        [Self::Review, Self::Blocked]
+            .into_iter()
+            .find(|s| s.as_str() == text)
+    }
 }
 pub struct SignedFile {
     pub listed: Listed,
@@ -26,17 +51,28 @@ pub struct SignedFile {
     pub key: Option<Uuid>,
     /// Where it was in its folder, if it came in one.
     pub path: Option<String>,
+    /// What's been found since it was signed.
+    pub later: Option<Later>,
+    /// Who has read it since, if nobody had before, and why they said not to use it if they did.
+    pub read_since: Option<String>,
+    pub stopped: Option<String>,
+    pub since: Option<Since>,
 }
 macro_rules! found {
     () => {
         " FROM brigalow.sign_requests r JOIN brigalow.script_intakes i ON i.org_id=r.org_id AND i.id=r.id
+         LEFT JOIN brigalow.rechecks c ON c.org_id=r.org_id AND c.intake_id=r.id
+         CROSS JOIN LATERAL (SELECT CASE
+             WHEN c.found->>'concern'='harmful' OR c.stopped_reason IS NOT NULL OR r.id=ANY($9) THEN 'blocked'
+             WHEN c.found->>'concern'='unread' AND c.read_at IS NULL AND i.deleted_at IS NULL THEN 'review' END AS since) s
          WHERE r.org_id=$1 AND r.state='signed' AND r.closed_at IS NOT NULL
            AND ($2::text IS NULL OR i.submitter=$2)
            AND ($3::text IS NULL OR strpos(lower(concat_ws(' ', i.record->>'name', i.record->>'reference', i.record->>'sha256')), lower($3)) > 0)
            AND ($4::boolean IS NULL OR (coalesce(jsonb_typeof(r.record->'approval'),'null')='object')=$4)
            AND ($5::uuid IS NULL OR (r.record->'policy'->>'key')::uuid=$5)
            AND ($6::bigint IS NULL OR r.closed_at >= to_timestamp($6))
-           AND ($7::bigint IS NULL OR r.closed_at < to_timestamp($7))"
+           AND ($7::bigint IS NULL OR r.closed_at < to_timestamp($7))
+           AND ($8::text IS NULL OR s.since=$8)"
     };
 }
 impl Tenant {
@@ -55,16 +91,20 @@ impl Tenant {
             Option<Json<Progress>>,
             Option<Uuid>,
             Option<String>,
+            Option<Json<Later>>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
         );
         let mut tx = self.begin().await?;
         let rows: Vec<Row> = sqlx::query_as(concat!(
             "SELECT i.record, floor(extract(epoch FROM i.created_at))::bigint,
                     floor(extract(epoch FROM i.checked_at))::bigint, floor(extract(epoch FROM i.deleted_at))::bigint, ",
             progress!(),
-            ", (r.record->'policy'->>'key')::uuid, i.folder_path",
+            ", (r.record->'policy'->>'key')::uuid, i.folder_path, c.found, c.read_by, c.stopped_reason, s.since",
             found!(),
-            " AND ($8::uuid IS NULL OR (r.closed_at, r.id) < (SELECT b.closed_at, b.id FROM brigalow.sign_requests b WHERE b.org_id=$1 AND b.id=$8))
-             ORDER BY r.closed_at DESC, r.id DESC LIMIT $9"
+            " AND ($10::uuid IS NULL OR (r.closed_at, r.id) < (SELECT b.closed_at, b.id FROM brigalow.sign_requests b WHERE b.org_id=$1 AND b.id=$10))
+             ORDER BY r.closed_at DESC, r.id DESC LIMIT $11"
         ))
         .bind(self.org_id)
         .bind(&find.submitter)
@@ -73,12 +113,26 @@ impl Tenant {
         .bind(find.key)
         .bind(find.from)
         .bind(find.to)
+        .bind(find.since.map(Since::as_str))
+        .bind(&find.listed)
         .bind(after)
         .bind(limit)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
-        let file = |(Json(intake), created_at, checked_at, deleted_at, request, key, path): Row| {
+        let file = |(
+            Json(intake),
+            created_at,
+            checked_at,
+            deleted_at,
+            request,
+            key,
+            path,
+            later,
+            read_since,
+            stopped,
+            since,
+        ): Row| {
             let request = request.map(|r: Json<Progress>| r.0);
             SignedFile {
                 listed: Listed {
@@ -90,6 +144,10 @@ impl Tenant {
                 },
                 key,
                 path,
+                later: later.map(|l| l.0),
+                read_since,
+                stopped,
+                since: since.as_deref().and_then(Since::parse),
             }
         };
         Ok(rows.into_iter().map(file).collect())
@@ -108,6 +166,8 @@ impl Tenant {
         .bind(find.key)
         .bind(find.from)
         .bind(find.to)
+        .bind(find.since.map(Since::as_str))
+        .bind(&find.listed)
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;

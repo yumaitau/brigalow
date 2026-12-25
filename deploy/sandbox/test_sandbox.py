@@ -9,6 +9,7 @@ import pathlib
 import secrets
 import subprocess
 import tarfile
+import time
 import uuid
 import zipfile
 
@@ -79,6 +80,29 @@ def scan(name):
         docker("rm", "-f", container)
 
 
+def look_again():
+    """Many signed files in one container. None of them is run."""
+    token, container = secrets.token_hex(24), "brigalow-sandbox-test-" + secrets.token_hex(6)
+    docker("run", "-d", "--name", container, "--network", "none", "--memory", MEMORY, "-e", "SANDBOX_TOKEN=" + token, tag)
+    try:
+        files = [(f"clean-{n}", f"Get-{n}.ps1", f"Write-Output {n}\n") for n in range(120)]
+        files += [("runs", "a.ps1", "Set-Content /tmp/ran.txt x\n"), ("eicar", "b.xlsm", EICAR), ("unknown", "c.ps1", "Get-ADObject x\n"), ("reads", "d.psm1", "Get-Service\n"), ("program", "e.exe", "MZ")]
+        body = {"version": 1, "nonce": str(uuid.uuid4()), "files": [{"id": key, "name": name, "content": base64.b64encode(text.encode()).decode()} for key, name, text in files]}
+        docker("exec", container, "python3", "-c", "import time,socket\nfor _ in range(100):\n try: socket.create_connection(('127.0.0.1',8088),1); break\n except OSError: time.sleep(.1)")
+        started = time.monotonic()
+        answer = json.loads(docker("exec", "-i", container, "python3", "-I", "-c", CLIENT.replace("/scan", "/again"), token, input=json.dumps(body).encode()))["report"]
+        print(f"looked again at {len(files)} files in {time.monotonic() - started:.0f} seconds")
+        said = {f["id"]: f for f in answer["files"]}
+        assert answer["nonce"] == body["nonce"] and answer["kit"].startswith("rules ") and "ClamAV" in answer["kit"], answer["kit"]
+        assert len(said) == len(files) and all(f["completed"] for f in said.values()), [f for f in said.values() if not f["completed"]][:2]
+        assert all(not said[f"clean-{n}"]["findings"] and not said[f"clean-{n}"]["infected"] for n in range(120))
+        assert said["runs"]["findings"][0]["severity"] == "medium" and said["eicar"]["infected"] and not said["program"]["infected"]
+        assert said["unknown"]["not_exercised"] == ["Get-ADObject"] and said["reads"]["windows_reads"] == ["Get-Service"]
+        assert "ran.txt" not in docker("logs", container).decode()
+    finally:
+        docker("rm", "-f", container)
+
+
 docker("build", "-t", tag, str(here))
 try:
     kit = io.BytesIO()
@@ -88,6 +112,7 @@ try:
     rules = docker("run", "--rm", "-i", "--network", "none", "--entrypoint", "sh", tag, "-c", "tar -x -C /sandbox && pwsh -NoLogo -NoProfile -File /sandbox/test_rules.ps1",
                    input=kit.getvalue()).decode()
     print(rules.strip())
+    look_again()
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         reports = dict(zip(SAMPLES, pool.map(scan, SAMPLES)))
     run = {name: report["detonation"] for name, report in reports.items()}

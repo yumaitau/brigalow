@@ -19,6 +19,7 @@ use crate::{
 };
 use askama::Template;
 use brigalow_core::{
+    again::{Concern, Later},
     approvals::{Approval, Decision, Rule},
     audit::{Entry as AuditEntry, Event, GENESIS},
     intake::{
@@ -33,6 +34,7 @@ use brigalow_core::{
 use brigalow_crypto::office;
 use brigalow_store::{
     access::{Access, User},
+    again::LaterFile,
     approvals::{Decided, Progress},
     folders::{Counts, Folder, FolderFile, Source},
     intake::Listed,
@@ -69,6 +71,8 @@ fn shell(at: &'static str) -> Shell {
         takes: EVERYTHING,
         can_upload: true,
         to_review: 1,
+        to_read: 0,
+        now_blocked: 0,
         can_manage_users: false,
         to_admit: 0,
         can_see_keys: false,
@@ -696,6 +700,40 @@ fn script(kind: Sample, viewer: &str) -> PageTemplate {
     let (listed, content) = sample(kind);
     shown(&listed, &content, viewer)
 }
+/// A signed script that Brigalow has found something in since. Nobody read it before it was signed.
+fn later(
+    concern: Concern,
+    viewer: &str,
+    read: Option<&str>,
+    stopped: Option<&str>,
+) -> PageTemplate {
+    let mut page = script(Sample::Signed, viewer);
+    let (severity, detail) = match concern {
+        Concern::Harmful => (Severity::High, "Matched Win.Trojan.Example-1"),
+        Concern::Unread => (
+            Severity::Medium,
+            "Uses something from the pipeline that could hold a path: Get-ChildItem",
+        ),
+    };
+    let file = LaterFile {
+        intake: page.id,
+        name: page.name.clone(),
+        uploader: "sam".into(),
+        found_at: NOW - 3600,
+        later: Later {
+            concern,
+            reasons: vec![Finding {
+                line: (concern == Concern::Unread).then_some(3),
+                ..finding(severity, "a-rule", detail, 3)
+            }],
+        },
+        read: read.map(|r| (r.into(), NOW - 600)),
+        stopped: stopped.map(Into::into),
+    };
+    let news = crate::again::news(&file, &person(viewer), &people(viewer));
+    page.tell(news);
+    page
+}
 /// The same script, saved on a Mac or Linux.
 fn unix(kind: Sample, viewer: &str) -> PageTemplate {
     let (listed, content) = sample(kind);
@@ -1260,6 +1298,8 @@ fn pages() -> Vec<(&'static str, String)> {
                 who: who.into(),
                 reference: None,
                 deleted: false,
+                since: None,
+                read_since: None,
             };
             let entries = vec![
                 entry(1, "Get-LargeFiles.ps1", None, "Sam Riley"),
@@ -1271,13 +1311,31 @@ fn pages() -> Vec<(&'static str, String)> {
                     path: Some("Month end/Archive/Get-Status.ps1".into()),
                     ..entry(3, "Get-Status.ps1", None, "Jo Nguyen")
                 },
-                entry(4, "Budget 2027.xlsm", Some("Jo Nguyen, Priya Shah"), "Sam Riley"),
+                crate::register::Entry {
+                    since: Some(crate::intake::Status {
+                        label: "Needs a reviewer",
+                        tone: "warn",
+                        busy: false,
+                    }),
+                    ..entry(4, "Get-ShareReport.ps1", None, "Sam Riley")
+                },
+                crate::register::Entry {
+                    read_since: Some("You".into()),
+                    ..entry(5, "Get-OldFiles.ps1", None, "Jo Nguyen")
+                },
+                entry(6, "Budget 2027.xlsm", Some("Jo Nguyen, Priya Shah"), "Sam Riley"),
                 crate::register::Entry {
                     deleted: true,
-                    ..entry(5, "ToolSetup.msi", Some("Priya Shah"), "Jo Nguyen")
+                    since: Some(crate::intake::NOW_BLOCKED),
+                    ..entry(7, "ToolSetup.msi", Some("Priya Shah"), "Jo Nguyen")
                 },
             ];
-            render(crate::register::sample(shell("scripts"), entries, "all").render())
+            let shell = Shell {
+                to_read: 1,
+                now_blocked: 1,
+                ..shell("scripts")
+            };
+            render(crate::register::sample(shell, entries, "all").render())
         }),
         ("scripts-latest", {
             let page = list("alex", Show::All, rows("alex"));
@@ -1366,6 +1424,12 @@ fn pages() -> Vec<(&'static str, String)> {
             "script-review",
             render(script(Sample::Waiting, "alex").render()),
         ),
+        ("script-news-reader", render(later(Concern::Unread, "alex", None, None).render())),
+        ("script-news-author", render(later(Concern::Unread, "sam", None, None).render())),
+        ("script-news-read", render(later(Concern::Unread, "sam", Some("alex"), None).render())),
+        ("script-news-own", render(later(Concern::Unread, "alex", Some("alex"), None).render())),
+        ("script-news-stopped", render(later(Concern::Unread, "sam", Some("alex"), Some("It reads the payroll share. Nobody outside Finance should run it.")).render())),
+        ("script-news-harmful", render(later(Concern::Harmful, "sam", None, None).render())),
         // Nothing risky was found, but this organisation has a person read everything.
         ("script-review-by-choice", {
             let (mut listed, _) = sample(Sample::Waiting);
@@ -1762,7 +1826,7 @@ fn pages() -> Vec<(&'static str, String)> {
         ("script-listed", {
             let (listed, content) = sample(Sample::Signed);
             let mut page = view(shell("scripts"), &person("alex"), NOW, &listed, &Reading::of(&listed.intake.name, content.as_bytes()), 1, &people("alex"));
-            page.can_download = false;
+            page.stop();
             page.listed_since = Some(ListedSince {
                 why: "Mentions updates.example.net, which is on the Example CERT threat list as \u{201c}Loader C2\u{201d}.".into(),
                 at: When(NOW - 1200),
@@ -2438,6 +2502,61 @@ fn macros_are_shown_for_what_they_are() {
     };
     let index = help::index(off, &person("sam")).render().unwrap();
     assert!(!index.contains("Office macros") && !index.contains("programs and installers"));
+}
+#[test]
+fn a_signed_file_says_what_was_found_since() {
+    let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+    let fine = "I\u{2019}ve read it, and it\u{2019}s fine";
+    let reader = page("script-news-reader");
+    for text in [
+        "This signed script needs a reviewer",
+        fine,
+        "Stop it",
+        "at the time",
+        "href=\"#L3\"",
+    ] {
+        assert!(reader.contains(text), "{text}");
+    }
+    // The question comes after the script, not before it.
+    assert!(reader.find(fine) > reader.find("source-heading"));
+    // Whoever uploaded it can still download it, but can't be the one who says it's fine.
+    let author = page("script-news-author");
+    assert!(author.contains("Download signed script") && !author.contains(fine));
+    assert!(author.contains("Nothing, unless a reviewer contacts you"));
+    let read = page("script-news-read");
+    assert!(read.contains("read this after it was signed") && !read.contains(fine));
+    let own = page("script-news-own");
+    assert!(
+        own.contains("You read this after it was signed")
+            && own.contains("You said it\u{2019}s fine")
+    );
+    let stopped = page("script-news-stopped");
+    assert!(
+        stopped.contains("A reviewer has stopped this")
+            && stopped.contains("reads the payroll share")
+    );
+    // Nothing on the page may say it's fine when it isn't.
+    for name in [
+        "script-news-harmful",
+        "script-news-stopped",
+        "script-listed",
+    ] {
+        let blocked = page(name);
+        assert!(blocked.contains("Now blocked"), "{name}");
+        for wrong in [
+            fine,
+            "Download signed script",
+            "Download the original",
+            "The signed copy",
+            "Ready to download",
+            "No known indicators of compromise found",
+            ">None found<",
+            ">Nothing risky found<",
+            ">What the checks found<",
+        ] {
+            assert!(!blocked.contains(wrong), "{name}: {wrong}");
+        }
+    }
 }
 #[test]
 fn no_page_promises_a_quick_signature_when_a_person_reads_everything() {

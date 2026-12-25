@@ -1,6 +1,7 @@
 //! Opt-in script portal: upload, scan, detonate, decide, sign, download.
 //! The browser never supplies a digest here; Brigalow derives it from the scanned bytes.
 use crate::{
+    again::News,
     changes::{Before, Changes, Found, TurnedDown},
     outcome::{self, Mark, Outcome, Step, Value, When},
     people::People,
@@ -174,6 +175,21 @@ impl Service {
     pub fn working(&self) -> Vec<Uuid> {
         self.list().iter().copied().collect()
     }
+    /// A turn for work nobody is waiting for. People's own uploads come first.
+    pub(crate) async fn turn(
+        &self,
+        size: usize,
+    ) -> Option<(
+        tokio::sync::OwnedSemaphorePermit,
+        tokio::sync::OwnedSemaphorePermit,
+    )> {
+        let places = places(Kind::Script, size, self.checks_at_once);
+        let most = for_folders(self.checks_at_once);
+        let folders = self.folder_slots.clone();
+        let folder = folders.acquire_many_owned(places.min(most)).await.ok()?;
+        let slot = self.slots.clone().acquire_many_owned(places).await.ok()?;
+        Some((folder, slot))
+    }
     fn binding(&self, org: Uuid, project: Uuid) -> Option<&Binding> {
         self.bindings
             .iter()
@@ -272,6 +288,7 @@ pub fn routes() -> Router<AppState> {
                 .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES + 65536)),
         )
         .route("/orgs/{org}/scripts/{id}", get(page))
+        .route("/orgs/{org}/scripts/{id}/read", post(crate::again::read))
         .route(
             "/orgs/{org}/scripts/{id}/hold",
             post(crate::retention::hold),
@@ -782,6 +799,11 @@ pub(crate) async fn signed(state: &AppState, p: &Principal, id: Uuid) -> Result<
     {
         return Err(WebError(StatusCode::CONFLICT));
     }
+    // Nor once a newer look at it found something that's always blocked.
+    let later = tenant.found_later(Some(id)).await?;
+    if later.iter().any(|l| l.blocked()) {
+        return Err(WebError(StatusCode::CONFLICT));
+    }
     let output = request
         .output
         .ok_or(WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
@@ -839,6 +861,27 @@ pub(crate) struct Row {
     pub note: String,
     /// When that was settled.
     pub at: Option<When>,
+}
+/// A row for each file, with any that were blocked after they were signed marked as that.
+async fn rows(
+    state: &AppState,
+    p: &Principal,
+    listed: &[Listed],
+    now: i64,
+    people: &People,
+) -> Result<Vec<Row>> {
+    let ids: Vec<Uuid> = listed.iter().map(|l| l.intake.id).collect();
+    let blocked = crate::again::blocked(state, p.org_id, &ids).await?;
+    let row = |l: &Listed| {
+        let mut row = Row::new(l, p, now, people);
+        if blocked.contains(&row.id) {
+            row.status = NOW_BLOCKED;
+            row.note = "Don\u{2019}t use it. Open it to see why".into();
+            row.at = None;
+        }
+        row
+    };
+    Ok(listed.iter().map(row).collect())
 }
 impl Row {
     pub(crate) fn new(listed: &Listed, p: &Principal, now: i64, people: &People) -> Self {
@@ -900,11 +943,14 @@ pub(crate) async fn summary(state: &AppState, p: &Principal) -> Result<Summary> 
         signed: count(|s| s.tone == "ok"),
         stopped: count(|s| s.tone == "bad"),
         all,
-        recent: listed
-            .iter()
-            .take(5)
-            .map(|l| Row::new(l, p, crate::auth::now(), &people))
-            .collect(),
+        recent: rows(
+            state,
+            p,
+            &listed[..listed.len().min(5)],
+            crate::auth::now(),
+            &people,
+        )
+        .await?,
     })
 }
 #[derive(Clone, Copy)]
@@ -913,6 +959,12 @@ pub(crate) struct Status {
     pub tone: &'static str,
     pub busy: bool,
 }
+/// For a signed file that nobody should use any more.
+pub(crate) const NOW_BLOCKED: Status = Status {
+    label: "Now blocked",
+    tone: "bad",
+    busy: false,
+};
 fn status(listed: &Listed) -> Status {
     let (label, tone, busy) = match outcome::state(listed) {
         "scanning" => ("Checking", "", true),
@@ -1062,10 +1114,7 @@ async fn render_list(
             && intake::kind(&i.name) == Kind::Script
     });
     let endings = named.map(|i| i.name.clone()).collect();
-    let rows: Vec<Row> = listed
-        .iter()
-        .map(|l| Row::new(l, p, now, &people))
-        .collect();
+    let rows = rows(state, p, &listed, now, &people).await?;
     let busy = rows.iter().any(|r| r.status.busy);
     let (rows, filters) = filter(rows, show);
     let only = tenant.access(&p.actor).await?.file_types;
@@ -1263,6 +1312,8 @@ pub(crate) struct PageTemplate {
     pub deleted: Option<When>,
     /// A threat list has named this script since it was signed.
     pub listed_since: Option<ListedSince>,
+    /// Something found since it was signed.
+    pub news: Option<News>,
     /// Only for administrators and auditors. Whoever uploaded it may be the one being investigated.
     pub hold: Option<crate::retention::HoldRow>,
     pub can_hold: bool,
@@ -1609,8 +1660,13 @@ async fn page(
             ),
             at: When(l.found_at),
         });
-        page.can_download = false;
-        page.steps[3].note = "Downloads stopped".into();
+        page.stop();
+    }
+    if let Some(file) = tenant.found_later(Some(id)).await?.pop() {
+        let by = file.read.iter().map(|(who, _)| who.as_str());
+        let people = People::load(&tenant, &session.principal.actor, by).await?;
+        let news = crate::again::news(&file, &session.principal, &people);
+        page.tell(news);
     }
     if session.principal.allows(Action::Audit) {
         page.hold = crate::retention::holds(&tenant, &session.principal.actor, Some(id))
@@ -1634,6 +1690,44 @@ async fn page(
         .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))
 }
 impl PageTemplate {
+    /// Shows something found since it was signed.
+    pub(crate) fn tell(&mut self, news: News) {
+        if news.blocked {
+            self.stop();
+        } else if news.read.is_none() {
+            self.outcome.no_longer_sure();
+            self.steps[1].note += " at the time";
+        }
+        self.news = Some(news);
+    }
+    /// It's known to be harmful now, so nobody can download it, and what the first checks said is out of date.
+    pub(crate) fn stop(&mut self) {
+        self.status = NOW_BLOCKED;
+        self.can_download = false;
+        self.can_fetch = false;
+        self.steps[1].note += " at the time";
+        self.steps[3].note = "Downloads stopped".into();
+        if let Some(i) = self.indicators.as_mut().filter(|i| i.tone != "bad") {
+            i.tone = "";
+            i.label = "Out of date";
+            i.heading = "What the first checks said, before it was signed";
+        }
+    }
+    /// Nobody should use it, whatever the first checks said.
+    fn now_blocked(&self) -> bool {
+        self.listed_since.is_some() || self.news.as_ref().is_some_and(|n| n.blocked)
+    }
+    /// Nobody has read it, and now a reviewer should.
+    fn needs_a_reviewer(&self) -> bool {
+        self.news
+            .as_ref()
+            .is_some_and(|n| !n.blocked && n.read.is_none())
+    }
+    /// Where in this page, or on another, a line is.
+    fn at_line(&self, line: &u32) -> String {
+        let showing = self.pages.iter().find(|p| p.current);
+        line_link(*line, showing.map_or(1, |p| p.number))
+    }
     /// Adds what's known about earlier versions. The findings are in the same order as the verdict's.
     pub(crate) fn remember(&mut self, before: Before) {
         for (reason, fresh) in self.reasons.iter_mut().zip(before.fresh) {
@@ -1759,6 +1853,7 @@ pub(crate) fn view(
         outcome,
         steps: outcome::steps(listed, people),
         listed_since: None,
+        news: None,
         hold: None,
         can_hold: false,
         folder: None,
@@ -1924,6 +2019,13 @@ async fn original_page(
         .as_ref()
         .ok_or(WebError(StatusCode::CONFLICT))?;
     if !report.antivirus.completed || report.antivirus.infected.is_some() {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    // Whatever was found, and whenever, this doesn't hand out something harmful.
+    if crate::again::blocked(&state, org, &[id])
+        .await?
+        .contains(&id)
+    {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     let name = &listed.intake.name;

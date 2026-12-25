@@ -115,6 +115,36 @@ class SupervisorTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 supervisor.scan(bad)
 
+    def test_many_files_are_told_apart(self):
+        said = supervisor.verdicts("\n".join([
+            "/evidence/again/0000.ps1: OK",
+            "/evidence/again/0001.ps1: Win.Test.EICAR_HDB-1 FOUND",
+            "/evidence/again/0002.msi: Heuristics.Limits.Exceeded.MaxFileSize FOUND",
+            "/evidence/again/0003.msi: Heuristics.Limits.Exceeded.MaxFileSize FOUND",
+            "/evidence/again/0003.msi: Win.Trojan.Example FOUND",
+            "/evidence/again/0004.ps1: Can't open file ERROR",
+            "LibClamAV Warning: something else",
+        ]))
+        # One that wasn't scanned in full isn't clean, and isn't malware. It's just not there.
+        self.assertEqual(said, {"0000.ps1": None, "0001.ps1": "Win.Test.EICAR_HDB-1", "0003.msi": "Win.Trojan.Example"})
+
+    def test_looking_again_rejects_bad_requests(self):
+        good = {"id": "1", "name": "a.ps1", "content": "QQ=="}
+        for bad in [
+            "not-a-dict",
+            {"version": 2, "nonce": "n", "files": [good]},
+            {"version": 1, "nonce": "", "files": [good]},
+            {"version": 1, "nonce": "n", "files": []},
+            {"version": 1, "nonce": "n", "files": [good] * (supervisor.MOST_FILES + 1)},
+            {"version": 1, "nonce": "n", "files": ["a.ps1"]},
+            {"version": 1, "nonce": "n", "files": [{**good, "name": "a.txt"}]},
+            {"version": 1, "nonce": "n", "files": [{**good, "id": 1}]},
+            {"version": 1, "nonce": "n", "files": [{**good, "content": ""}]},
+            {"version": 1, "nonce": "n", "files": [{**good, "content": "not base64"}]},
+        ]:
+            with self.assertRaises((ValueError, KeyError)), mock.patch("os.makedirs"), mock.patch("shutil.rmtree"), mock.patch("builtins.open", mock.mock_open()):
+                supervisor.again(bad)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,34 @@
+# 0011: Checking signed files again
+
+Status: accepted. Date: 26 December 2026.
+
+## The problem
+
+A signature lasts for years, but the check behind it is only as good as the rules and malware list on the day. On 25 and 26 December we improved the script rules several times. Each time, someone had to write a program to find out whether an older version had signed something it shouldn't have.
+
+Threat lists already covered part of this. A signed file that a list names later can't be downloaded, and administrators are told. Malware signatures and our own rules had nothing like it.
+
+## Decision
+
+Every day, Brigalow looks again at the signed files it still keeps, with the rules and malware list it has now.
+
+1. **It reads them, and never runs them.** One sandbox takes up to 100 files at once, so it costs little. Files that people are waiting for go first.
+2. **It only does the work when something's newer.** Once a day it checks a few files, and the sandbox says which rules and malware list it has. If those have changed, it checks the rest.
+3. **Two things can come up:**
+   - **Now blocked.** The file matches malware, or a rule that always blocks. Nobody can download it, signed or not. Administrators and whoever uploaded it get an email. Nobody can override it. It clears only if a later check finds nothing.
+   - **Needs a reviewer.** Brigalow signed it by itself, and today it would go to a person. It can still be downloaded. A reviewer who didn't upload it reads it, then says it's fine or stops it.
+4. **Stopping one is for good.** It needs a reason, which the uploader can see. To use the file again, someone uploads it again.
+5. **A check that doesn't finish says nothing.** It never clears an earlier finding.
+
+## Why not more
+
+- **Why not stop downloads for "Needs a reviewer" too?** A stricter rule can catch many harmless scripts at once. Stopping them all could halt people's work over a script nobody has a reason to doubt.
+- **Why not check a file a person approved against the review rules?** They were asked about those things and said yes. Malware, and anything that's always blocked, still counts.
+- **Why not run them again?** Running a script takes a sandbox to itself. Most new findings come from reading.
+
+## Limits
+
+- It can't reach copies already on computers. Take the certificate out of *Trusted Publishers* if you have to stop those. That stops everything signed with it.
+- It can't check files Brigalow has deleted.
+- New malware signatures arrive only when you rebuild the sandbox image.
+- The rules for macros and programs run in Brigalow itself, and aren't run again yet. The malware scan is.

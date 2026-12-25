@@ -63,6 +63,18 @@ pub(crate) struct Outcome {
     pub again: bool,
 }
 impl Outcome {
+    /// The checks have found something since, so this can't sound as sure as it did.
+    pub(crate) fn no_longer_sure(&mut self) {
+        self.headline = "The signed copy".into();
+        for (_, value) in &mut self.rows {
+            if let Value::Text(text) = value {
+                *text = text.replace(
+                    "They found nothing risky.",
+                    "They found nothing risky at the time.",
+                );
+            }
+        }
+    }
     /// Says how long someone has to download it, and what happens then.
     pub fn kept_until(&mut self, until: i64) {
         self.rows

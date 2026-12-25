@@ -9,6 +9,41 @@ use brigalow_server::{
 use sha2::{Digest, Sha256};
 use std::time::Duration;
 
+/// What the sandbox finds when it looks again, by the file's name, and which rules it has now.
+static NEWS: std::sync::Mutex<(u32, Vec<(&str, &str)>)> = std::sync::Mutex::new((1, vec![]));
+async fn look_again(headers: HeaderMap, Json(input): Json<Value>) -> Json<Value> {
+    use base64::Engine;
+    assert_eq!(headers["authorization"], "Bearer sandbox-token");
+    let (kit, news) = NEWS.lock().unwrap().clone();
+    let look = |file: &Value| {
+        let content = base64::engine::general_purpose::STANDARD
+            .decode(file["content"].as_str().unwrap())
+            .unwrap();
+        let name = file["name"].as_str().unwrap();
+        let found = |what: &str| news.iter().any(|(n, w)| *n == name && *w == what);
+        let mut findings = vec![];
+        for (what, detail) in [
+            ("risky", "Runs Something"),
+            ("riskier", "Runs Something-Else"),
+        ] {
+            if found(what) || (what == "risky" && found("riskier")) {
+                findings
+                    .push(json!({"rule":"a-rule","severity":"medium","detail":detail,"line":1}));
+            }
+        }
+        json!({
+            "id":file["id"],"sha256":format!("{:x}",Sha256::digest(&content)),"completed":!found("slow"),
+            "infected":found("virus").then_some("Later.Virus"),"findings":findings,"not_exercised":[],"windows_reads":[]
+        })
+    };
+    let files: Vec<Value> = input["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(look)
+        .collect();
+    Json(json!({"version":1,"nonce":input["nonce"],"kit":format!("rules {kit}"),"files":files}))
+}
 /// Behaves according to markers in the uploaded script.
 async fn sandbox(headers: HeaderMap, Json(input): Json<Value>) -> (StatusCode, Json<Value>) {
     use base64::Engine;
@@ -266,7 +301,10 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
         let big = axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024);
         axum::serve(
             listener,
-            Router::new().route("/scan", post(sandbox)).layer(big),
+            Router::new()
+                .route("/scan", post(sandbox))
+                .route("/again", post(look_again))
+                .layer(big),
         )
         .await
         .unwrap();
@@ -949,6 +987,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     reviewers_see_what_changed(&f, &author, &other, &reviewer).await;
     the_organisation_chooses_what_people_read(&f, &service, &author).await;
     every_signed_file_is_listed(&f, &author, &other, &reviewer).await;
+    signed_files_are_looked_at_again(&f, &service, &author, &reviewer).await;
     a_restart_loses_nothing(&f, &service, &author).await;
     folders::a_folder_is_only_a_list(&f, &author, &other, &reviewer, &admin).await;
     macros::office_files_need_a_person(&mut f, &service, &author, &reviewer).await;
@@ -1272,6 +1311,22 @@ async fn the_organisation_chooses_what_people_read(
     let blocked = decided(f, service, author, b"VIRUS", WithoutReview::Nothing).await;
     assert_eq!(blocked["status"], "blocked");
 }
+/// Another server for the same database.
+fn state(f: &Fixture, service: Service) -> AppState {
+    AppState {
+        intake: Some(service),
+        portal: Default::default(),
+        workers: Default::default(),
+        rate_limit: Default::default(),
+        gates: Default::default(),
+        notifications: Default::default(),
+        tsa: None,
+        keys: Some(f.keys.clone()),
+        store: f.store.clone(),
+        mode: Mode::Lab,
+        identity: Some(f.identity.clone()),
+    }
+}
 /// Uploads a script, and has it checked by a server with this choice made.
 async fn decided(
     f: &Fixture,
@@ -1291,24 +1346,15 @@ async fn decided(
     let id = id_from(&headers);
     sqlx::query("UPDATE brigalow.script_intakes SET seen_at=clock_timestamp()-interval '3 minutes' WHERE org_id=$1 AND id=$2")
         .bind(f.orgs[0]).bind(id).execute(&f.admin).await.unwrap();
-    let chosen = AppState {
-        intake: Some(Service {
+    let chosen = state(
+        f,
+        Service {
             bindings: std::sync::Arc::new(bindings.collect()),
             slots: std::sync::Arc::new(tokio::sync::Semaphore::new(3)),
             working: Default::default(),
             ..service.clone()
-        }),
-        portal: Default::default(),
-        workers: Default::default(),
-        rate_limit: Default::default(),
-        gates: Default::default(),
-        notifications: Default::default(),
-        tsa: None,
-        keys: Some(f.keys.clone()),
-        store: f.store.clone(),
-        mode: Mode::Lab,
-        identity: Some(f.identity.clone()),
-    };
+        },
+    );
     brigalow_server::intake::resume(&chosen, f.orgs[0])
         .await
         .unwrap();
@@ -1372,7 +1418,7 @@ async fn every_signed_file_is_listed(
     let all = read(reviewer, String::new()).await;
     assert_eq!(listed(&all), ids(&|_| true));
     assert!(all.contains(&format!("{} files", expect.len())));
-    assert!(all.contains(&format!("Nobody read {unread} of them")));
+    assert!(all.contains(&format!("{unread} passed the automatic checks")));
     assert_eq!(
         listed(&read(reviewer, "?read=yes".into()).await),
         ids(&|e| e.1)
@@ -1419,7 +1465,7 @@ async fn every_signed_file_is_listed(
     for (id, ..) in &expect {
         assert!(everything.contains(&format!("/scripts/{id}\"")), "{id}");
     }
-    assert_eq!(everything.matches("Nobody read it").count(), unread);
+    assert_eq!(everything.matches("Automatic checks only").count(), unread);
     assert!(!everything.contains("\"You\""));
     let own = sheet(author, "").await;
     assert_eq!(own.matches("/scripts/").count(), mine.len());
@@ -1435,4 +1481,179 @@ async fn every_signed_file_is_listed(
         .iter()
         .filter(|e| e.action == "script.register_exported");
     assert_eq!(taken.count(), 3);
+}
+
+/// AT-AGN-01: signed files are looked at again with newer rules and a newer list of malware.
+async fn signed_files_are_looked_at_again(
+    f: &Fixture,
+    service: &Service,
+    author: &(String, String),
+    reviewer: &(String, String),
+) {
+    let org = f.orgs[0];
+    let mut ids = vec![];
+    for name in [
+        "Later-Virus.ps1",
+        "Later-Risky.ps1",
+        "Later-Slow.ps1",
+        "Later-Fine.ps1",
+        "Later-Stop.ps1",
+    ] {
+        let script = format!("Write-Output '{name}'\r\n");
+        let (_, headers, _) = upload(f, author, &[(name, script.as_bytes())]).await;
+        let id = id_from(&headers);
+        assert_eq!(settle(f, author, id).await["status"], "signed");
+        ids.push(id);
+    }
+    let [virus, risky, slow, fine, stop] = ids[..] else {
+        panic!()
+    };
+    let server = state(f, service.clone());
+    let look = || brigalow_server::again::look(&server, org);
+    let age = |table: &'static str, column: &'static str, key: &'static str| {
+        let ids = ids.clone();
+        async move {
+            let sql = format!("UPDATE brigalow.{table} SET {column}={column}-interval '1 day' WHERE org_id=$1 AND {key}=ANY($2)");
+            sqlx::query(sqlx::AssertSqlSafe(sql))
+                .bind(org)
+                .bind(ids)
+                .execute(&f.admin)
+                .await
+                .unwrap();
+        }
+    };
+    let page = |who: &(String, String), id: Uuid| {
+        let who = who.clone();
+        async move {
+            let page = fetch(f, &who, &format!("/orgs/{org}/scripts/{id}")).await;
+            String::from_utf8(page.2).unwrap()
+        }
+    };
+    let download = |id: Uuid, which: &'static str| async move {
+        let path = format!("/orgs/{org}/scripts/{id}/{which}");
+        fetch(f, author, &path).await.0
+    };
+    let news = || async {
+        let entries = f.store.tenant(org).audit_page(0, 5000).await.unwrap();
+        let of = |action: &str| entries.iter().filter(|e| e.action == action).count();
+        [
+            of("script.found_later"),
+            of("script.cleared_later"),
+            of("script.read_later"),
+            of("script.stopped"),
+        ]
+    };
+    // Which of the five are in a list.
+    let listed = |path: &'static str| {
+        let ids = ids.clone();
+        async move {
+            let list = fetch(f, reviewer, &format!("/orgs/{org}/{path}")).await;
+            let list = String::from_utf8(list.2).unwrap();
+            let on = ids.iter().map(|id| list.contains(&id.to_string()));
+            on.collect::<Vec<_>>()
+        }
+    };
+    let (to_read, blocked) = ("signed?read=review", "signed?read=blocked");
+    const NONE: [bool; 5] = [false; 5];
+    // They've only just been checked, so there's nothing to do.
+    assert_eq!(look().await, Ok(false));
+    assert_eq!(
+        (listed(to_read).await, listed(blocked).await),
+        (NONE.into(), NONE.into())
+    );
+
+    // A day later, with a newer sandbox.
+    age("sign_requests", "closed_at", "id").await;
+    NEWS.lock().unwrap().1 = vec![
+        ("Later-Virus.ps1", "virus"),
+        ("Later-Risky.ps1", "risky"),
+        ("Later-Slow.ps1", "slow"),
+        ("Later-Stop.ps1", "risky"),
+    ];
+    assert_eq!(look().await, Ok(true));
+    assert_eq!(look().await, Ok(false));
+    assert_eq!(news().await, [3, 0, 0, 0]);
+    assert_eq!(listed(to_read).await, [false, true, false, false, true]);
+    assert_eq!(listed(blocked).await, [true, false, false, false, false]);
+    // Malware can't be downloaded any more, signed or not, and nobody can say it's fine.
+    let shown = page(author, virus).await;
+    assert!(shown.contains("This signed script is now blocked") && shown.contains("Later.Virus"));
+    assert!(!shown.contains("/original") && !shown.contains("/download"));
+    assert_eq!(download(virus, "download").await, StatusCode::CONFLICT);
+    assert_eq!(download(virus, "original").await, StatusCode::FORBIDDEN);
+    assert_eq!(download(risky, "download").await, StatusCode::OK);
+    let list = fetch(f, author, &format!("/orgs/{org}/scripts?q=Later-Virus")).await;
+    assert!(String::from_utf8(list.2).unwrap().contains("Now blocked"));
+    let press = |who: &(String, String), id: Uuid, form: String| {
+        let request = Request::builder()
+            .method("POST")
+            .uri(format!("/orgs/{org}/scripts/{id}/read"))
+            .header("origin", "https://brigalow.test")
+            .header("cookie", &who.0)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(form))
+            .unwrap();
+        async move { f.router.clone().oneshot(request).await.unwrap().status() }
+    };
+    let fine_from = |who: &(String, String)| format!("csrf={}&do=fine", who.1);
+    let done = StatusCode::SEE_OTHER;
+    assert_eq!(press(reviewer, virus, fine_from(reviewer)).await, done);
+    assert_eq!(listed(blocked).await, [true, false, false, false, false]);
+    // Somebody else has to read the risky one.
+    let button = "I\u{2019}ve read it, and it\u{2019}s fine";
+    let shown = page(author, risky).await;
+    assert!(shown.contains("This signed script needs a reviewer") && !shown.contains(button));
+    assert!(page(reviewer, risky).await.contains(button));
+    let refused = StatusCode::FORBIDDEN;
+    assert_eq!(press(author, risky, fine_from(author)).await, refused);
+    assert_eq!(
+        press(reviewer, risky, "csrf=wrong&do=fine".into()).await,
+        refused
+    );
+    assert_eq!(press(reviewer, risky, fine_from(reviewer)).await, done);
+    assert!(page(author, risky)
+        .await
+        .contains("read this after it was signed"));
+    // Stopping one needs a reason, which whoever uploaded it can see. Then nobody can download it.
+    let stop_for = |reason: &str| format!("csrf={}&do=stop&reason={reason}", reviewer.1);
+    let unsaid = StatusCode::UNPROCESSABLE_ENTITY;
+    assert_eq!(press(reviewer, stop, stop_for("+")).await, unsaid);
+    assert_eq!(download(stop, "download").await, StatusCode::OK);
+    assert_eq!(press(reviewer, stop, stop_for("Reads+payroll")).await, done);
+    let shown = page(author, stop).await;
+    assert!(shown.contains("A reviewer has stopped this") && shown.contains("Reads payroll"));
+    assert_eq!(download(stop, "download").await, StatusCode::CONFLICT);
+    assert_eq!(download(stop, "original").await, StatusCode::FORBIDDEN);
+    // It can't be undone, by the same person or by saying it's fine.
+    assert_eq!(press(reviewer, stop, fine_from(reviewer)).await, done);
+    assert_eq!(listed(to_read).await, NONE);
+    assert_eq!(listed(blocked).await, [true, false, false, false, true]);
+    assert_eq!(news().await, [3, 0, 1, 1]);
+    // One that couldn't be checked isn't called clean, or anything else.
+    let kits: Vec<(Uuid, Option<String>)> = sqlx::query_as(
+        "SELECT intake_id, kit FROM brigalow.rechecks WHERE org_id=$1 AND intake_id=ANY($2)",
+    )
+    .bind(org)
+    .bind(&ids)
+    .fetch_all(&f.admin)
+    .await
+    .unwrap();
+    assert!(kits.contains(&(slow, None)) && kits.contains(&(fine, Some("rules 1".into()))));
+
+    // The next day it looks again, to find out whether anything's newer. The same news isn't news twice.
+    age("rechecks", "checked_at", "intake_id").await;
+    assert_eq!(look().await, Ok(true));
+    assert_eq!(look().await, Ok(false));
+    assert_eq!(news().await, [3, 0, 1, 1]);
+    // Then the malware turns out to be a mistake, and the rules find something else in the one that was read. A file
+    // that a person stopped stays stopped, whatever the rules say now.
+    age("rechecks", "checked_at", "intake_id").await;
+    *NEWS.lock().unwrap() = (2, vec![("Later-Risky.ps1", "riskier")]);
+    assert_eq!(look().await, Ok(true));
+    assert_eq!(look().await, Ok(false));
+    assert_eq!(download(virus, "download").await, StatusCode::OK);
+    assert_eq!(download(stop, "download").await, StatusCode::CONFLICT);
+    assert_eq!(listed(to_read).await, [false, true, false, false, false]);
+    assert_eq!(listed(blocked).await, [false, false, false, false, true]);
+    assert_eq!(news().await, [4, 1, 1, 1]);
 }

@@ -272,6 +272,19 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
         "notification.delivered" => said("told your systems about a request"),
         "notification.failed" => said("couldn\u{2019}t tell your systems about a request"),
         "audit.exported" => said("downloaded the audit log"),
+        "script.found_later" => (
+            match d["concern"] == "harmful" {
+                true => "blocked a signed file, because of something found since",
+                false => "found that a signed file needs a reviewer",
+            }
+            .into(),
+            strings(&d["reasons"]).join(". "),
+        ),
+        "script.cleared_later" => said("looked again at a signed file, and found nothing"),
+        "script.stopped" => ("read a signed file, and stopped it".into(), text("reason")),
+        "script.read_later" => {
+            said("read a signed file that nobody had read, and said it\u{2019}s fine")
+        }
         "script.register_exported" => said("downloaded the list of signed files"),
         "siem.tested" => said("sent a test entry to your SIEM"),
         "email.sent" => said("sent an email"),

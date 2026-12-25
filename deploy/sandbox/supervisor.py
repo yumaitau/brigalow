@@ -4,6 +4,8 @@
 Accepts exactly one authenticated script, gathers evidence, returns a report and exits. It reports
 what happened; Brigalow decides what that means. Static checks and antivirus finish before the
 sample runs, and the sample runs as a different, unprivileged user that cannot read this process.
+
+It can also look again at many files that are already signed. It only reads those, and never runs one.
 """
 import base64
 import hashlib
@@ -44,16 +46,21 @@ CLEAN_ENV = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": HOME, "LANG": "C.UT
 SCAN_LIMITS = ["--max-filesize=100M", "--max-scansize=400M", "--max-scantime=140000", "--alert-exceeds-max=yes"]
 
 
+def signatures():
+    """Which list of malware this has."""
+    version = subprocess.run(["clamscan", "--version"], capture_output=True, text=True, timeout=30).stdout.strip()
+    return version[:120] or "ClamAV"
+
+
 def antivirus(path):
     result = subprocess.run(["clamscan", "--no-summary", "--stdout", *SCAN_LIMITS, path], capture_output=True, text=True, timeout=150)
-    version = subprocess.run(["clamscan", "--version"], capture_output=True, text=True, timeout=30).stdout.strip()
     match = re.search(r": (.+) FOUND\s*$", result.stdout, re.MULTILINE)
     found = match.group(1).strip()[:200] if match else None
     # Not malware, but not checked in full either. Say it didn't finish.
     skipped = bool(found and found.startswith("Heuristics.Limits.Exceeded"))
     # Exit code 1 means malware was found; if output did not name a signature, fail closed as incomplete.
     completed = not skipped and ((result.returncode == 0 and not found) or (result.returncode == 1 and bool(found)))
-    return {"engine": version[:120] or "ClamAV", "completed": completed,
+    return {"engine": signatures(), "completed": completed,
             "infected": None if skipped else found}
 
 
@@ -201,6 +208,83 @@ def scan(request):
     return report
 
 
+MOST_FILES = 200
+
+
+def verdicts(output):
+    """What clamscan said about each file: None if it's clean, or what it found. A file it couldn't finish is left out."""
+    said = {}
+    for line in output.splitlines():
+        path, _, rest = line.rpartition(": ")
+        name = os.path.basename(path)
+        if rest == "OK":
+            said.setdefault(name, None)
+        elif rest.endswith(" FOUND"):
+            found = rest[: -len(" FOUND")].strip()[:200]
+            # Not malware, but not checked in full either.
+            if not found.startswith("Heuristics.Limits.Exceeded"):
+                said[name] = found
+            elif not said.get(name):
+                said[name] = False
+    return {name: found for name, found in said.items() if found is not False}
+
+
+def rules(folder):
+    """What the code rules say about each script. One that takes too long, and any after it, are left out."""
+    with open("/run/again", "w+") as out:
+        try:
+            subprocess.run(["pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", "/sandbox/again.ps1", folder],
+                           stdout=out, stderr=subprocess.DEVNULL, timeout=110, env=dict(CLEAN_ENV, HOME="/root"))
+        except subprocess.TimeoutExpired:
+            print("some scripts took too long to read again", flush=True)
+        out.seek(0)
+        said = {}
+        for line in out:
+            name, _, answer = line.partition("\t")
+            try:
+                said[name] = json.loads(answer)
+            except ValueError:
+                continue  # Cut off part of the way through.
+        return said
+
+
+def again(request):
+    """Looks again at files that are already signed. Nothing here runs any of them."""
+    if not isinstance(request, dict) or request.get("version") != 1:
+        raise ValueError("version")
+    nonce, files = request.get("nonce"), request.get("files")
+    if not isinstance(nonce, str) or not 0 < len(nonce) <= 256 or not isinstance(files, list) or not 0 < len(files) <= MOST_FILES:
+        raise ValueError("input")
+    folder = "/evidence/again"
+    shutil.rmtree("/evidence", ignore_errors=True)
+    os.makedirs(folder, mode=0o700)
+    kept, total = {}, 0
+    for number, file in enumerate(files):
+        if not isinstance(file, dict) or not all(isinstance(file.get(part), str) for part in ("id", "name", "content")):
+            raise ValueError("input")
+        suffix = os.path.splitext(file["name"])[1].lower()
+        content = base64.b64decode(file["content"], validate=True)
+        total += len(content)
+        if suffix not in (".ps1", ".psm1", ".psd1", *MACROS, *PROGRAMS) or not content or total > MAX_PROGRAM_BYTES:
+            raise ValueError("input")
+        name = f"{number:04d}{suffix}"
+        with open(f"{folder}/{name}", "wb") as f:
+            f.write(content)
+        kept[name] = (file["id"], hashlib.sha256(content).hexdigest(), suffix in (".ps1", ".psm1", ".psd1"))
+    scanned = subprocess.run(["clamscan", "--no-summary", "--stdout", *SCAN_LIMITS, folder], capture_output=True, text=True, timeout=100)
+    clean = verdicts(scanned.stdout)
+    read = rules(folder) if any(script for _, _, script in kept.values()) else {}
+    with open("/sandbox/analyse.ps1", "rb") as f:
+        kit = f"rules {hashlib.sha256(f.read()).hexdigest()[:12]}, {signatures()}"
+    out = []
+    for name, (key, digest, script) in kept.items():
+        said = read.get(name, {})
+        out.append({"id": key, "sha256": digest, "completed": name in clean and (not script or name in read), "infected": clean.get(name),
+                    "findings": said.get("findings", [])[:200], "not_exercised": sorted(set(said.get("unknown", [])))[:200],
+                    "windows_reads": sorted(set(said.get("reads", [])))[:200]})
+    return {"version": 1, "nonce": nonce, "kit": kit, "files": out}
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     used = threading.Lock()
 
@@ -220,13 +304,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         given = self.headers.get("authorization", "")
-        if not TOKEN or self.path != "/scan" or not hmac.compare_digest(given.encode(), f"Bearer {TOKEN}".encode()):
+        work = {"/scan": scan, "/again": again}.get(self.path)
+        if not TOKEN or not work or not hmac.compare_digest(given.encode(), f"Bearer {TOKEN}".encode()):
             return self.reply(404, {})
         try:
             size = int(self.headers.get("content-length", "0"))
         except ValueError:
             return self.reply(400, {})
-        if not 0 < size <= MAX_PROGRAM_BYTES * 4 // 3 + 4096:
+        # Many files need room for their names too.
+        if not 0 < size <= MAX_PROGRAM_BYTES * 4 // 3 + 262_144:
             return self.reply(413, {})
         reusable = os.environ.get("SANDBOX_REUSABLE") == "1"
         if not Handler.used.acquire(blocking=reusable):
@@ -235,7 +321,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             body = self.rfile.read(size)
             if len(body) != size:
                 return self.reply(400, {})
-            self.reply(200, scan(json.loads(body)))
+            self.reply(200, work(json.loads(body)))
         except Exception as error:  # Any failure is reported as a failure, never as clean.
             print("scan failed:", type(error).__name__, flush=True)
             self.reply(500, {"error": "scan_failed"})

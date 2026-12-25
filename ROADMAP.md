@@ -54,7 +54,8 @@ None of this was in the original phases.
 | **What changed since a file was last signed,** for reviewers | AT-SCR-16 | Not yet |
 | **Plain PowerShell only** for scripts signed without a person | AT-SCR-13, AT-SCR-18 and AT-SCR-19 | Not yet |
 | **Choosing what's signed without a person:** nothing, plain scripts, or everyday Windows reports too | AT-SCR-17, against real Windows Server commands | Not yet |
-| **Signed files:** every one, who approved it or that nobody read it, with a spreadsheet | AT-REG-01 | Not yet |
+| **Signed files:** every one, who approved it, and what's happened to it since, with a spreadsheet | AT-REG-01 | Not yet |
+| **Checking signed files again** each day, with the newest rules and list of malware | AT-AGN-01 | Not yet |
 | **Audit checkpoints** with a key in Azure Key Vault | Unit tests | Not yet |
 
 We also wrote the [PDF and Word documents](docs/documents/README.md), pages for [Confluence](docs/confluence/README.md), and notes on [ASD Essentials](docs/compliance/asd-essentials.md) and the [Essential Eight](docs/compliance/essential-eight.md).

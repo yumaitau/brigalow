@@ -404,7 +404,8 @@ If you can still open Brigalow and you trust the server, start with **Keys**, ch
 | Many files couldn't finish | *Administrator Guide*, "When something goes wrong" |
 | **Not getting through** on the SIEM page | SOP 11 |
 | A warning on **Email** or **Threat lists** | SOP 16 |
-| **Signed files now on a threat list** | SOP 17, straight away |
+| **Signed files now on a threat list**, or **now blocked** on the Overview | SOP 17, straight away |
+| Signed files that **need a reviewer** on the Overview | Ask a reviewer who didn't upload them to read them |
 | An access change nobody can explain | Block the person who made it (SOP 3) and tell your security team |
 | A blocked file that matched malware | Tell your security team, and check the computer it was uploaded from |
 
@@ -476,7 +477,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    source "$W/app-command"
    ```
 
-**Check it worked.** Upload a harmless script. Its page shows the ClamAV version and date under **What the checks found**.
+**Check it worked.** Upload a harmless script. Its page shows the ClamAV version and date under **What the checks found**. Within a day, Brigalow also checks the files it's already signed against the new list. **Signed files** says when it last did.
 
 **If it goes wrong.** Brigalow keeps using the old image until the app command finishes, so nothing breaks. Try the build again later.
 
@@ -512,7 +513,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    ```
 
    If you run your own HSM instead of Azure Key Vault, use a signed checkpoint from `brigalow-audit checkpoint`.
-4. Get the month's list of signed files. Open **Scripts** and choose **Signed files**. Set **From** and **To** to the month, choose **Search**, then **Download for Excel**. Look through **Nobody read it** for anything you didn't expect.
+4. Get the month's list of signed files. Open **Scripts** and choose **Signed files**. Set **From** and **To** to the month, choose **Search**, then **Download for Excel**. Look through **Automatic checks only** for anything you didn't expect, and check that **Needs a reviewer** is empty.
 5. Save both files, named with the date, where only auditors can change them.
 
 **Check it worked.** The tool says how many entries it verified, and both hashes are the same.
@@ -658,12 +659,12 @@ Brigalow keeps trying while either is down. When email is back, it sends the one
 
 **Record.** How long it was down, and why.
 
-# Deal with a threat list match
+# Deal with a threat list match or a blocked file
 
 ::: card
 | Procedure | |
 |---|---|
-| Purpose | Act on a file that's on a threat list, or that mentions something attackers use |
+| Purpose | Act on a file that's on a threat list, that mentions something attackers use, or that was blocked after it was signed |
 | Who | Security team, with an administrator |
 | When | Straight away for a signed file. The same day for a blocked one |
 | Time | Depends on what you find |
@@ -673,7 +674,7 @@ Brigalow keeps trying while either is down. When email is back, it sends the one
 
 Brigalow has stopped anyone downloading it, but copies on computers still run.
 
-1. Open **Threat lists** and choose the file. Its page says which list, what it matched and when.
+1. Open **Scripts**, choose **Signed files**, then **Now blocked**. Choose the file. Its page says what was found and when. If a reviewer stopped it, it says who and why.
 
    ![A signed script that's now on a threat list](images/listed.png){.part}
 
@@ -681,7 +682,7 @@ Brigalow has stopped anyone downloading it, but copies on computers still run.
 3. Talk to whoever uploaded it. Did they write that part? Where did it come from? For a program or installer, the page shows what they said when they uploaded it.
 4. Look at the other files they uploaded. In **Audit log**, search for their name.
 
-**If the file was blocked**
+**If the file was blocked before it was signed**
 
 1. Open its page and read **What the checks found**. It names the list and what matched.
 
@@ -698,6 +699,13 @@ Do this only when your security team agrees that the address is safe.
 2. In `$W/threat-feeds.json`, add the domain or address to that feed's `ignore` list, such as `"ignore": ["github.com"]`. This covers every name under it too.
 3. Run `source "$W/app-command"`, then store the private folder again.
 4. Tell the feed's owner, so they can correct it.
+
+**If the malware match is wrong**
+
+Scanners sometimes match harmless files. Do this only when your security team agrees.
+
+1. Report it to ClamAV, at `https://www.clamav.net/reports/fp`. Don't send a file that has anything private in it.
+2. Once they've corrected it, rebuild the sandbox image with SOP 12. Brigalow checks the file again within a day, and clears it if nothing is found.
 
 **Check it worked.** The signed file can be downloaded again, or the blocked one isn't blocked when it's uploaded again.
 

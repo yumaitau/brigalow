@@ -65,6 +65,7 @@ If your organisation has turned on email, Brigalow writes to you when something 
 | Review files | A file needs your decision, then a reminder if it's still waiting and another before it closes |
 | Upload files | A reviewer approves or rejects your file, or nobody decided in time |
 | Send or review a folder | Files in it are waiting for you, once a day. Or your folder is finished |
+| Uploaded a file that's now blocked | Something harmful was found after it was signed, or a reviewer stopped it |
 
 Scripts that are signed automatically don't send an email, because they only take a few minutes.
 
@@ -399,6 +400,20 @@ The author sees your reason, your name and the time. Everyone else who can open 
 | "No" | "It deletes profiles without listing them first. Add a preview, then ask for confirmation" |
 
 One rejection stops the request, even if someone else has approved it.
+
+## If a signed file needs a reviewer
+
+Brigalow checks signed files again each day. When its rules change, a script it signed by itself may be one that would now go to a person. It asks you to read those.
+
+![A signed script that needs a reviewer](images/needs-a-reviewer.png)
+
+1. Open **Scripts**, choose **Signed files**, then **Needs a reviewer**.
+2. Open one and read all of it. **What we found** links to the line. You can't do this for your own.
+3. If it's fine, choose **I've read it, and it's fine** at the bottom.
+4. If it isn't, choose **Stop it** and say why. Whoever uploaded it sees your reason.
+5. Tell your IT security team about one you stopped. Copies already on computers still run.
+
+Nobody can download a file you've stopped, and you can't undo it. If it turns out to be fine, ask for it to be uploaded again.
 
 ## If you can't see the buttons
 

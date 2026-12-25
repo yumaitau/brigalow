@@ -508,6 +508,38 @@ impl Mailer {
                 json!({"script":late.script,"feed":late.found.feed,"found":late.found.found}),
             ));
         }
+        let found = tenant.found_later(None).await?;
+        for file in &found {
+            if file.blocked() {
+                let id = file.intake.to_string();
+                // Whoever uploaded it probably has a copy.
+                let mut to = admins.clone();
+                if people.iter().any(|(u, _)| u.actor == file.uploader)
+                    && !to.contains(&file.uploader.as_str())
+                {
+                    to.push(&file.uploader);
+                }
+                for to in to {
+                    let reason = format!("blocked:{id}:{to}");
+                    tenant
+                        .queue_mail(&reason, to, "blocked", &id, &none)
+                        .await?;
+                }
+            }
+        }
+        // However many there are, that's one message a day.
+        let unread = found.iter().filter(|f| !f.blocked());
+        if let Some(newest) = unread.map(|f| f.found_at).max() {
+            let day = newest.div_euclid(24 * HOUR);
+            for (user, p) in &people {
+                if p.allows(Action::Approve) || p.allows(Action::ManageIdentity) {
+                    let reason = format!("unread:{day}:{}", user.actor);
+                    tenant
+                        .queue_mail(&reason, &user.actor, "unread", "signed", &none)
+                        .await?;
+                }
+            }
+        }
         for user in &users {
             if !user.access.blocked && user.roles().is_empty() && user.seen_at + 24 * HOUR > now {
                 alerts.push((
@@ -696,6 +728,41 @@ impl Mailer {
                      ("Because it mentions", text("found")),
                      ("What to do", "Tell your security team. Copies already on computers still run.".into())],
             ),
+            "blocked" => {
+                let file = mail.subject.parse().unwrap_or_default();
+                let now = tenant.found_later(Some(file)).await?.pop();
+                let Some(file) = now.filter(|f| f.blocked()) else {
+                    return Ok(None);
+                };
+                let why = match (&file.stopped, &file.read) {
+                    (Some(reason), Some((who, _))) => ("Stopped by", format!("{}: {reason}", name(who))),
+                    _ => ("What we found", file.later.reasons.first().map(|r| r.detail.clone()).unwrap_or_default()),
+                };
+                item(
+                    file.name,
+                    &format!("scripts/{}", mail.subject),
+                    vec![why,
+                         ("What to do", "Don\u{2019}t run it. Tell your IT security team now. Nobody can download it from Brigalow, but copies already on computers still run.".into())],
+                )
+            }
+            "unread" => {
+                let title = match tenant.looked_again().await?.unread {
+                    0 => return Ok(None),
+                    1 => "1 signed file needs a reviewer".to_string(),
+                    n => format!("{n} signed files need a reviewer"),
+                };
+                let what = if person.allows(Action::Approve) {
+                    "Open each one, read it, then say if it\u{2019}s fine. You can\u{2019}t do that for your own."
+                } else {
+                    "Ask a reviewer who didn\u{2019}t upload them to read them."
+                };
+                item(
+                    title,
+                    "signed?read=review",
+                    vec![("Why", "Brigalow signed them without a person reading them. The rules have changed since.".into()),
+                         ("What to do", what.into())],
+                )
+            }
             "retention" => {
                 let latest = tenant.retention().await?.map(|r| r.changed_at);
                 if latest != mail.details["changed_at"].as_i64() {
@@ -892,7 +959,12 @@ impl Mailer {
     }
 }
 /// Every kind of message, in the order they appear, with its heading and button.
-const KINDS: [(&str, &str, &str); 15] = [
+const KINDS: [(&str, &str, &str); 17] = [
+    (
+        "blocked",
+        "Signed files that are now blocked",
+        "See the details",
+    ),
     (
         "threat",
         "Signed files now on a threat list",
@@ -902,6 +974,11 @@ const KINDS: [(&str, &str, &str); 15] = [
     ("hold", "Files no longer on hold", "Open the file"),
     ("closing", "Closing soon", "Read and decide"),
     ("review", "Needs your review", "Read and decide"),
+    (
+        "unread",
+        "Signed files that need a reviewer",
+        "Open the list",
+    ),
     ("remind", "Still waiting for you", "Read and decide"),
     ("folder", "Folders that need your review", "Open the folder"),
     ("nobody", "Nobody can approve this", "Open the request"),
@@ -921,6 +998,17 @@ fn subject(sections: &[Section]) -> String {
     else {
         return "Brigalow".into();
     };
+    // Nothing else in the message matters as much as this.
+    let blocked = "Signed files that are now blocked";
+    if let Some(section) = sections.iter().find(|s| s.heading == blocked) {
+        return match section.items.as_slice() {
+            [one] => format!("Don\u{2019}t run {}: it\u{2019}s now blocked", one.title),
+            many => format!(
+                "Don\u{2019}t run {} signed files: they\u{2019}re now blocked",
+                many.len()
+            ),
+        };
+    }
     let review = |s: &Section| s.button == "Read and decide";
     if sections.iter().all(review) && total > 1 {
         return format!("{total} files need your review");

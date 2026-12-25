@@ -211,6 +211,13 @@ The report must carry the random number Brigalow made for this scan and the file
 
 Brigalow keeps a note of what each file mentions. When a threat list changes, it compares signed files again. A match stops downloads, adds an audit entry and emails administrators. It can't reach copies that are already on computers.
 
+Each day, Brigalow also checks the signed files it still keeps against its newest rules and list of malware. One sandbox reads up to 100 at once, and never runs them.
+
+| What it finds | What happens |
+|---|---|
+| Malware, or something that's always blocked | **Now blocked.** Nobody can download it. Administrators and whoever uploaded it get an email |
+| A script it signed by itself, which would now go to a person | **Needs a reviewer.** It can still be downloaded. A reviewer reads it, then says it's fine or stops it |
+
 ## Rejections and other explanations
 
 Every finished upload shows a panel that says what happened, why, who decided, when, and what to do next. A rejection can't be saved without a reason of up to 1,000 characters. Decisions are stored in a table that can only be added to.
@@ -309,6 +316,7 @@ This is also how to sign a program bigger than 50 MB, using `signtool`, `osslsig
 | `threat_feeds`, `indicators`, `techniques` | Each list, and how far it has got | Yes, as each list says |
 | `script_observables` | The fingerprints of each file, and the addresses it mentions | Add only |
 | `late_matches` | Signed files that were listed later | Add only |
+| `rechecks` | When each signed file was last checked again, what was found, and who read it | Yes, by the scheduler and by reviewers |
 | `rate_limits` | Recent request counts | Yes, and old ones are cleared |
 
 Some names say *script* because scripts came first. Those tables hold every kind of upload. A few tables aren't listed: used request IDs, release windows, signed checkpoints, and records for the optional certificate authority.
@@ -395,6 +403,7 @@ Brigalow has its own scheduler, so it doesn't need another service to remind peo
 | Close requests nobody decided | Every second |
 | Say which files are being checked, and carry on with any a restart interrupted | Every 20 seconds |
 | Delete sandboxes that a restart left behind | Every 10 minutes |
+| Check signed files again with the newest rules and list of malware | Every day. All of them if either has changed, or a few to find out |
 | Delete files past their period, if an administrator has chosen one | Every minute |
 
 Each email has a unique reason, such as "this reviewer, this file, 24-hour reminder", and a reason is only ever used once. New items wait 45 seconds, so several uploads together make one email.

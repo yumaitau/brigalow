@@ -19,7 +19,7 @@ RUN apt-get update \
 COPY --from=powershell /opt/powershell /opt/powershell
 RUN ln -s /opt/powershell/pwsh /usr/local/bin/pwsh && pwsh -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
 RUN freshclam --stdout && ls -l /var/lib/clamav && rm -rf /var/log/clamav/*
-COPY supervisor.py analyse.ps1 /sandbox/
+COPY supervisor.py analyse.ps1 again.ps1 /sandbox/
 RUN chmod -R go-rwx /sandbox
 EXPOSE 8088
 CMD ["python3", "-I", "/sandbox/supervisor.py"]

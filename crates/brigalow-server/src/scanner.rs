@@ -1,7 +1,8 @@
 //! Client for the detonation sandbox. Azure scans get one new container group each, with no
 //! managed identity and no route out; it is deleted whether or not the scan succeeds.
-use brigalow_core::intake::Report;
+use brigalow_core::{again, intake::Report};
 use brigalow_crypto::azure::{json_body, ManagedIdentity};
+use serde::de::DeserializeOwned;
 use serde_json::json;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
@@ -177,33 +178,49 @@ impl Scanner {
     }
     /// Blocking. Any transport, timeout or format problem is an error, never a clean result.
     pub fn scan(&self, nonce: Uuid, name: &str, content: &[u8]) -> Result<Report> {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let body =
+            json!({"version":1,"nonce":nonce,"name":name,"content":STANDARD.encode(content)});
+        self.ask("scan", &body)
+    }
+    /// Blocking. Looks again at files that are already signed, all in one sandbox. It only reads them.
+    pub fn again(&self, nonce: Uuid, files: &[(Uuid, String, Vec<u8>)]) -> Result<again::Answer> {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let files: Vec<_> = files
+            .iter()
+            .map(|(id, name, content)| json!({"id":id,"name":name,"content":STANDARD.encode(content)}))
+            .collect();
+        self.ask("again", &json!({"version":1,"nonce":nonce,"files":files}))
+    }
+    fn ask<T: DeserializeOwned>(&self, work: &str, body: &serde_json::Value) -> Result<T> {
         match &self.target {
-            Target::Http { url, token } => self.submit(url, token, nonce, name, content),
-            Target::Azure(azure) => try_again(|| self.scan_azure(azure, nonce, name, content)),
+            Target::Http { url, token } => self.submit(url, token, work, body),
+            Target::Azure(azure) => try_again(|| self.ask_azure(azure, work, body)),
         }
     }
-    fn submit(
+    fn submit<T: DeserializeOwned>(
         &self,
         url: &reqwest::Url,
         token: &str,
-        nonce: Uuid,
-        name: &str,
-        content: &[u8],
-    ) -> Result<Report> {
-        use base64::{engine::general_purpose::STANDARD, Engine};
+        work: &str,
+        body: &serde_json::Value,
+    ) -> Result<T> {
         let response = self
             .client
-            .post(url.join("scan").map_err(|_| "sandbox_unavailable")?)
+            .post(url.join(work).map_err(|_| "sandbox_unavailable")?)
             .bearer_auth(token)
-            .json(
-                &json!({"version":1,"nonce":nonce,"name":name,"content":STANDARD.encode(content)}),
-            )
+            .json(body)
             .send()
             .map_err(|_| "sandbox_unavailable")?;
         serde_json::from_value(json_body(response).map_err(|_| "sandbox_failed")?)
             .map_err(|_| "sandbox_report_invalid")
     }
-    fn scan_azure(&self, azure: &Azure, nonce: Uuid, name: &str, content: &[u8]) -> Result<Report> {
+    fn ask_azure<T: DeserializeOwned>(
+        &self,
+        azure: &Azure,
+        work: &str,
+        request: &serde_json::Value,
+    ) -> Result<T> {
         let token = Zeroizing::new(crate::auth::random_secret());
         let url = format!(
             "{ARM}/subscriptions/{}/resourceGroups/{}/providers/Microsoft.ContainerInstance/containerGroups/brigalow-scan-{}?{API}",
@@ -311,7 +328,7 @@ impl Scanner {
             }
             std::thread::sleep(Duration::from_secs(2));
         }
-        self.submit(&endpoint, &token, nonce, name, content)
+        self.submit(&endpoint, &token, work, request)
     }
 }
 

@@ -232,6 +232,16 @@ async fn run() -> Result<(), &'static str> {
             }
         })
     });
+    let checked: std::collections::BTreeSet<_> = app
+        .intake
+        .iter()
+        .flat_map(|s| s.bindings.iter().map(|b| b.org))
+        .collect();
+    background.extend(
+        checked
+            .into_iter()
+            .map(|org| tokio::spawn(brigalow_server::again::run(app.clone(), org))),
+    );
     if app.intake.is_some() {
         let state = app.clone();
         background.push(tokio::spawn(async move {

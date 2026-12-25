@@ -35,7 +35,7 @@ SHOTS = {
     "macro-signed": ("macro-signed", 600), "macro-blocked": ("macro-blocked", 580), "user-types": ("user", 1520, 232, 1118, 1490),
     "program-upload": ("scripts-with-everything", 860), "program-review": ("installer-review", 860), "program-about": ("installer-review", 3000, 232, 560, 1108), "program-findings": ("installer-review", 3000, 232, 1436, 2652),
     "retention": ("retention-starting", 1130), "deleted": ("script-deleted", 600), "program-signed": ("installer-signed", 600), "program-blocked": ("installer-blocked", 620),
-    "policies": ("policies", 620), "policy-form": ("policies", 2420, 232, 1448, 2420), "keys": ("keys", 700), "key-next": ("key-detail", 860), "key-disable": ("key-detail?open=stop", 620), "hold": ("script-on-hold", 700), "review-changes": ("script-review-changes", 2400, 232, 1152, 1872), "review-refused": ("script-review-changes", 2400, 232, 576, 800), "review-by-choice": ("script-review-by-choice", 560), "signed-files": ("signed-files", 900),
+    "policies": ("policies", 620), "policy-form": ("policies", 2420, 232, 1448, 2420), "keys": ("keys", 700), "key-next": ("key-detail", 860), "key-disable": ("key-detail?open=stop", 620), "hold": ("script-on-hold", 700), "review-changes": ("script-review-changes", 2400, 232, 1152, 1872), "review-refused": ("script-review-changes", 2400, 232, 576, 800), "review-by-choice": ("script-review-by-choice", 560), "signed-files": ("signed-files", 960), "needs-a-reviewer": ("script-news-reader", 760),
 }
 # An email is narrower than a page. Tables with many columns need more room.
 WIDTHS = {"message": 660, "keys": 1180, "policies": 1180}
