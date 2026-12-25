@@ -54,7 +54,7 @@ The pictures use sample data. Sam uploads files and Alex reviews them.
 
 **1. Sign in.** Open your Brigalow address and sign in with your normal work account. In the wrong account? Choose **Sign out**, then **Use a different account**.
 
-**2. Upload your script.** Choose **Scripts** in the sidebar. Drag your files onto the box, or choose them, then select **Check and sign**. You can upload up to 20 `.ps1`, `.psm1` or `.psd1` files at once, 20 MB each. If your team uses tickets, add the ticket or change number so people can search for it later.
+**2. Upload your script.** Choose **Scripts** in the sidebar. Drag your files onto the box, or choose them, then select **Check and sign**. You can upload up to 20 `.ps1`, `.psm1` or `.psd1` files at once, 20 MB each. For more, choose **Folders** and [send a whole folder](docs/proof/folders/README.md). If your team uses tickets, add the ticket or change number so people can search for it later.
 
 ![The Scripts page, with an upload box above a list of your uploads and their status](docs/documents/images/scripts.png)
 

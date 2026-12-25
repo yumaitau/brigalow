@@ -248,6 +248,25 @@ We used the same version of Windows 11, with only signed scripts allowed to run.
 
 **We changed a signed program and installer in five ways.** Windows noticed four. The other was data added inside the program's signature. That can't change its code, and Windows has a setting that catches it.
 
+# Sending a whole folder
+
+On 25 December 2026 we sent a folder of ten sample files to our Azure test site, from Chrome on a Mac.
+
+![The folder at the end: five signed, one waiting for a reviewer and three left out](../proof/folders/finished.png)
+
+| What we tested | What happened |
+|---|---|
+| Four harmless scripts, two of them identical | All signed. The identical ones were checked once |
+| A script that restarts a service | Waited for a reviewer. The person who sent it couldn't approve it |
+| A script that downloads code and runs it | Blocked |
+| A signed script, a `.bat` file and an `.xls` file | Left out, each with a reason |
+| Downloading the signed copies | Four files, in their own folders. `osslsigncode` accepted every signature and timestamp |
+| Fixing the blocked script and sending the folder again | Only that script was sent. It was signed |
+| Putting a signed copy over its original, then sending again | It stayed signed |
+| Changing a script while it waited for a reviewer | The version being reviewed was kept |
+
+We didn't run these copies on Windows. They're made the same way as a single download, which we did run.
+
 # What the audit log showed
 
 | What we did | What happened |
@@ -281,13 +300,14 @@ These were done on 23 and 24 December 2026, in Azure Australia East.
 
 # What the automated tests cover
 
-All 169 passed on 24 December 2026, on GitHub, which now runs them for every change. They run against a real database, a software HSM and a test sign-in service. The list is in `docs/acceptance-tests.md` in the repository.
+All 175 passed on 25 December 2026, on GitHub, which now runs them for every change. They run against a real database, a software HSM and a test sign-in service. The list is in `docs/acceptance-tests.md` in the repository.
 
 | Area | Examples |
 |---|---|
 | Deciding | Nobody approves their own file. A block can't be overridden. A rejection needs a reason |
 | Signing | Signed scripts, programs and installers pass an independent checker, `osslsigncode`. Altered ones fail |
 | Macros | Brigalow works out the same hash as Microsoft's own tool for four files made in Office 2024 |
+| Folders | Each file has its own decision. A file being reviewed can't be swapped. A folder that stopped part way never looks finished |
 | Separation | One organisation can't see or change another's records |
 | Deleting old files | Nothing goes before its period ends, and the website's own login can't change a file or erase one early |
 | Audit log | Changed, removed and reordered entries are found |
@@ -309,6 +329,7 @@ All 169 passed on 24 December 2026, on GitHub, which now runs them for every cha
 | Reviewers couldn't tell two pipelines from the same organisation apart | Brigalow now shows a GitHub pipeline's repository |
 | The audit log didn't mention pipelines that were refused | It does now, with the reason |
 | A refused pipeline that sent only a fingerprint could add up to 600 entries a minute | It now has the same limits as the others: once an hour for each reason, and 50 an hour in all |
+| Our first version of folders could make a half-sent folder look finished, and could lose a "Signed" result when someone sent the folder again | Two reviewers found these before release. Both are fixed, with tests |
 | Three steps in our Windows guides were wrong or incomplete. PowerShell 7's policy script fails in Windows PowerShell, Edge's setting has to be on one line, and `NotTrusted` wasn't explained | We fixed them, and added pictures of each setting |
 
 While updating these documents, we also found that a file waiting more than 30 minutes behind others was given up on. Brigalow now lets it wait.
@@ -327,7 +348,8 @@ While updating these documents, we also found that a file waiting more than 30 m
 | Programs and installers from other makers, on Windows | We wrote ours for the test. `osslsigncode` also checked signatures we put on the real 7-Zip ones |
 | Build systems other than GitHub Actions | With a token, the commands are the same. Test a short-lived identity with yours first |
 | Browsers other than Edge | Try yours. The warnings will differ |
-| Heavy use | One person made ten uploads. Try your own busiest day |
+| Heavy use | One person made ten uploads, and one sent a folder of ten files. Try your own busiest day |
+| Unzipping a folder's signed copies on Windows | Try one folder on a test computer first |
 
 # Check it yourself
 
@@ -336,6 +358,7 @@ Everything here is in the repository, in `docs/proof`. Each folder has a `README
 | Folder | What's in it |
 |---|---|
 | `windows-lab` | The five computers, with 26 pictures |
+| `folders` | Sending a whole folder |
 | `windows-11` | Windows 11 and PowerShell 7 |
 | `downloads-and-changes` | Downloading, saving and changing signed files |
 | `office-macros` | Every macro test in Office 2024, with pictures |

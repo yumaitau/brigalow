@@ -40,6 +40,8 @@ Anyone with the **Submitter** role.
 | Size of one upload                 | 100 MB |
 | Your files being checked at once   | 50     |
 
+**Got more than 20?** Guide 12 shows how to send a whole folder.
+
 If a file isn’t accepted, the page says which one and what to fix. The others carry on.
 
 ![One script is being checked, and two files weren’t accepted. This site takes only scripts](images/scripts-errors.png)

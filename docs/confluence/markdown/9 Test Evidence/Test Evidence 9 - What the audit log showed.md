@@ -1,4 +1,4 @@
-# Test Evidence 8 - What the audit log showed
+# Test Evidence 9 - What the audit log showed
 
 | What we did | What happened |
 |----|----|

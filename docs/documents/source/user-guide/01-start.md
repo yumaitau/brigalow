@@ -64,6 +64,7 @@ If your organisation has turned on email, Brigalow writes to you when something 
 |---|---|
 | Review files | A file needs your decision, then a reminder if it's still waiting and another before it closes |
 | Upload files | A reviewer approves or rejects your file, or nobody decided in time |
+| Send or review a folder | Files in it are waiting for you, once a day. Or your folder is finished |
 
 Scripts that are signed automatically don't send an email, because they only take a few minutes.
 
@@ -107,6 +108,8 @@ Anyone with the **Submitter** role.
 | Size of each program or installer | 50 MB |
 | Size of one upload | 100 MB |
 | Your files being checked at once | 50 |
+
+**Got more than 20?** Guide 12 shows how to send a whole folder.
 
 If a file isn't accepted, the page says which one and what to fix. The others carry on.
 
@@ -980,6 +983,96 @@ For a program or installer, also say where it came from, or Brigalow refuses it.
 ```
 
 For a file bigger than 50 MB, a build system can send only its fingerprint, through Brigalow's PKCS#11 module. The checks in these guides don't run then, so ask your administrator first.
+
+# Get a whole folder signed
+
+## Who this is for
+
+Anyone with the **Submitter** role who has a lot of old scripts to sort out. Reviewers can start at *If you review them*.
+
+You choose a folder, and Brigalow checks each file in it. One page shows what's signed, what needs a reviewer, what was blocked and what was left out. You get the signed copies back together, with a report.
+
+## Before you start
+
+- **Use a computer that can open the folder.** A shared drive works too.
+- **Take out any passwords.** Old scripts often have some. Reviewers, auditors and administrators can read what you send.
+- **Warn your reviewers if it's a big folder.** Each risky file needs its own decision, and each one has a time limit.
+
+Your own files are never changed.
+
+| Limit | Amount |
+|---|---|
+| Files in one folder, including the folders inside it | 1,000 |
+| Size of each file | 20 MB |
+| Files from folders being checked at once | 2, so nobody else has to wait for yours |
+
+If yours is bigger, send the folders inside it one at a time.
+
+## Send the folder
+
+1. Choose **Scripts** in the menu, then **Folders**.
+2. Choose **Choose a folder** and pick yours.
+
+   ![Brigalow counts what it can check before it sends anything](../proof/folders/choose.png)
+
+3. Your browser may ask if you want to upload every file. Agree. Only the kinds Brigalow can check are sent.
+4. Read how many files it found. If your team uses tickets, type the number.
+5. Choose **Send and check**.
+6. Keep the page open and your computer awake until everything is sent. Brigalow takes about 40 files, then waits for some to be checked before it takes more. A few hundred can take hours.
+
+If it stops, open the folder in Brigalow and choose the same folder again. It carries on from there.
+
+## Read the result
+
+Once everything is sent, you can close the page. If your organisation has turned on email, you get one message at the end.
+
+![Five files signed, one waiting for a reviewer and three left out](../proof/folders/finished.png)
+
+| Group | What it means | What to do |
+|---|---|---|
+| **Needs review** | It could change something, so a person has to decide | Wait for a reviewer. You can't approve your own |
+| **In progress** | It's being checked, or waiting its turn | Nothing |
+| **Signed** | The checks found nothing risky, or a reviewer approved it | Download the signed copy |
+| **Not signed** | It was blocked or rejected, nobody decided in time, or the checks couldn't finish | Open it to see why. Fix the original, or stop using it |
+| **Left out** | Brigalow didn't check it. It may be already signed, too big, or a kind Brigalow can't sign, such as `.bat`, `.vbs` or `.xls` | Read the reason beside it |
+
+::: warning
+**Left out doesn't mean safe.** Brigalow hasn't looked inside those files. Files of other kinds, such as documents and pictures, aren't listed at all.
+:::
+
+If two files have the same name and are exactly the same inside, Brigalow checks and signs them once, and gives you both back.
+
+## Use the signed copies
+
+1. On the folder's page, download the signed copies. They come as a `.zip` file with the same folders inside. A big folder has several.
+2. In File Explorer, right-click the `.zip` file and choose **Properties**. If there's an **Unblock** box, tick it. Choose **OK**. Otherwise Windows marks every file inside it as coming from the internet.
+3. Right-click it again and choose **Extract All**. Pick a new, empty folder.
+4. Try a few scripts from the new folder. Then copy the signed files over the old ones.
+5. Keep your originals somewhere separate. You need them to make changes later.
+
+::: warning
+Don't delete the old folder. The `.zip` has only the signed files, so everything else would be lost.
+:::
+
+**Download the report (.csv)** gives you a list of every file, what the checks found and what happened to it. It opens in Excel, and is useful evidence for an assessor.
+
+## Fix some and send them again
+
+1. Change the files in the same folder.
+2. Open the folder in Brigalow, and find **Changed something, or didn't finish sending?** at the bottom.
+3. Choose the same folder, then **Send what's new**.
+
+Files that haven't changed aren't sent again, unless they were left out, couldn't be finished or nobody reviewed them in time. Signed copies you've put back are skipped.
+
+You can't replace a file while someone is still reviewing it. Wait for their decision, or ask them to reject it.
+
+## If you review them
+
+1. Open **Approvals**. A folder with several files waiting shows once, with how many. Choose **Open folder**.
+2. Choose **Review the next file**. Read it and decide, as in guide 5.
+3. The button at the top then takes you to the next one.
+
+There's no way to approve several at once, on purpose. By email, you get one message a day about a folder, not one for each file, and another before the first one closes.
 
 # Questions people ask
 

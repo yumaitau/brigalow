@@ -130,7 +130,7 @@ The picture shows scripts. An Office file, program or installer never goes strai
 |---|---|
 | File types | `.ps1`, `.psm1` and `.psd1`. Office files with macros, and `.exe`, `.dll` and `.msi` files, if they're turned on. Administrators can limit these for each person |
 | File size | 20 MB, or 50 MB for a program or installer |
-| Upload size and count | 100 MB and 20 files |
+| Upload size and count | 100 MB and 20 files. A folder can have 1,000 files, sent one at a time |
 | Uploads being received at the same time | 2. Others wait their turn |
 | Files being checked, or waiting to be, for each person | 50 |
 | Files being checked at the same time | 3. A program or installer uses all three places, because checking one holds a few copies of it in memory |

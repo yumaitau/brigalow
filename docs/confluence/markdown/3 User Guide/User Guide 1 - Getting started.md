@@ -68,6 +68,7 @@ If your organisation has turned on email, Brigalow writes to you when something 
 |----|----|
 | Review files | A file needs your decision, then a reminder if it’s still waiting and another before it closes |
 | Upload files | A reviewer approves or rejects your file, or nobody decided in time |
+| Send or review a folder | Files in it are waiting for you, once a day. Or your folder is finished |
 
 Scripts that are signed automatically don’t send an email, because they only take a few minutes.
 

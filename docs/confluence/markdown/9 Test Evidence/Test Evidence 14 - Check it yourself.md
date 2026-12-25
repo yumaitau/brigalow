@@ -1,10 +1,11 @@
-# Test Evidence 13 - Check it yourself
+# Test Evidence 14 - Check it yourself
 
 Everything here is in the repository, in `docs/proof`. Each folder has a `README.md`, and most have a results file.
 
 | Folder | What’s in it |
 |----|----|
 | `windows-lab` | The five computers, with 26 pictures |
+| `folders` | Sending a whole folder |
 | `windows-11` | Windows 11 and PowerShell 7 |
 | `downloads-and-changes` | Downloading, saving and changing signed files |
 | `office-macros` | Every macro test in Office 2024, with pictures |

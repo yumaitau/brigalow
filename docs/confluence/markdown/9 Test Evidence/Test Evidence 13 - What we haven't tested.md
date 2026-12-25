@@ -1,4 +1,4 @@
-# Test Evidence 12 - What we haven't tested
+# Test Evidence 13 - What we haven't tested
 
 | Not tested | What to do |
 |----|----|
@@ -10,4 +10,5 @@
 | Programs and installers from other makers, on Windows | We wrote ours for the test. `osslsigncode` also checked signatures we put on the real 7-Zip ones |
 | Build systems other than GitHub Actions | With a token, the commands are the same. Test a short-lived identity with yours first |
 | Browsers other than Edge | Try yours. The warnings will differ |
-| Heavy use | One person made ten uploads. Try your own busiest day |
+| Heavy use | One person made ten uploads, and one sent a folder of ten files. Try your own busiest day |
+| Unzipping a folder’s signed copies on Windows | Try one folder on a test computer first |

@@ -17,11 +17,12 @@ Section 1 has the answers most people want. The rest shows how we got them. We r
 | [Test Evidence 5 - What Windows did with programs and installers](Test%20Evidence%205%20-%20What%20Windows%20did%20with%20programs%20and%20installers.md) |
 | [Test Evidence 6 - What Office did with macros](Test%20Evidence%206%20-%20What%20Office%20did%20with%20macros.md) |
 | [Test Evidence 7 - Windows 11 and PowerShell 7](Test%20Evidence%207%20-%20Windows%2011%20and%20PowerShell%207.md) |
-| [Test Evidence 8 - What the audit log showed](Test%20Evidence%208%20-%20What%20the%20audit%20log%20showed.md) |
-| [Test Evidence 9 - What we tested in Azure](Test%20Evidence%209%20-%20What%20we%20tested%20in%20Azure.md) |
-| [Test Evidence 10 - What the automated tests cover](Test%20Evidence%2010%20-%20What%20the%20automated%20tests%20cover.md) |
-| [Test Evidence 11 - What we found and fixed](Test%20Evidence%2011%20-%20What%20we%20found%20and%20fixed.md) |
-| [Test Evidence 12 - What we haven’t tested](Test%20Evidence%2012%20-%20What%20we%20haven%27t%20tested.md) |
-| [Test Evidence 13 - Check it yourself](Test%20Evidence%2013%20-%20Check%20it%20yourself.md) |
+| [Test Evidence 8 - Sending a whole folder](Test%20Evidence%208%20-%20Sending%20a%20whole%20folder.md) |
+| [Test Evidence 9 - What the audit log showed](Test%20Evidence%209%20-%20What%20the%20audit%20log%20showed.md) |
+| [Test Evidence 10 - What we tested in Azure](Test%20Evidence%2010%20-%20What%20we%20tested%20in%20Azure.md) |
+| [Test Evidence 11 - What the automated tests cover](Test%20Evidence%2011%20-%20What%20the%20automated%20tests%20cover.md) |
+| [Test Evidence 12 - What we found and fixed](Test%20Evidence%2012%20-%20What%20we%20found%20and%20fixed.md) |
+| [Test Evidence 13 - What we haven’t tested](Test%20Evidence%2013%20-%20What%20we%20haven%27t%20tested.md) |
+| [Test Evidence 14 - Check it yourself](Test%20Evidence%2014%20-%20Check%20it%20yourself.md) |
 
-Version 1.16, 24 December 2026. Describes Brigalow 0.0.1, as at 24 December 2026.
+Version 1.17, 25 December 2026. Describes Brigalow 0.0.1, as at 25 December 2026.

@@ -1,0 +1,80 @@
+{
+  "date": "2026-12-25",
+  "site": "Azure Australia East test site",
+  "browser": "Google Chrome on macOS",
+  "sent": [
+    {
+      "file": "Month end/Get-LargeFiles.ps1",
+      "result": "signed"
+    },
+    {
+      "file": "Month end/Archive/Get-LargeFiles.ps1",
+      "result": "signed",
+      "shares_upload_with": "Month end/Get-LargeFiles.ps1"
+    },
+    {
+      "file": "Month end/Get-Total.ps1",
+      "result": "signed"
+    },
+    {
+      "file": "Month end/Format-Report.ps1",
+      "result": "signed"
+    },
+    {
+      "file": "Print servers/Restart-Spooler.ps1",
+      "result": "needs review",
+      "risk": "Medium"
+    },
+    {
+      "file": "Print servers/Get-Update.ps1",
+      "result": "blocked",
+      "risk": "High"
+    },
+    {
+      "file": "Vendor/Setup.ps1",
+      "result": "left out",
+      "reason": "already signed"
+    },
+    {
+      "file": "Vendor/logon.bat",
+      "result": "left out",
+      "reason": "unsupported kind"
+    },
+    {
+      "file": "Budget/Forecast.xls",
+      "result": "left out",
+      "reason": "old Office format"
+    },
+    {
+      "file": "Budget/notes.txt",
+      "result": "ignored by the browser"
+    }
+  ],
+  "zip": {
+    "files": 4,
+    "osslsigncode_signature": "ok",
+    "osslsigncode_timestamp": "ok",
+    "one_letter_changed": "digest mismatch"
+  },
+  "sent_again": [
+    {
+      "file": "Print servers/Get-Update.ps1",
+      "change": "fixed",
+      "result": "signed"
+    },
+    {
+      "file": "Month end/Get-Total.ps1",
+      "change": "replaced by its signed copy",
+      "result": "kept as signed"
+    },
+    {
+      "file": "Print servers/Restart-Spooler.ps1",
+      "change": "edited while waiting for review",
+      "result": "not replaced"
+    }
+  ],
+  "automated_tests": {
+    "passed": 175,
+    "failed": 0
+  }
+}
