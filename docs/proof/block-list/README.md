@@ -30,7 +30,7 @@ The same morning we stopped a signed file on our test site in Azure Australia Ea
 |---|---|
 | Stopped the first one without a reason | Refused |
 | Stopped it with a reason | Both copies were blocked. Neither the signed file nor the original could be downloaded |
-| Uploaded the same script again, under a third name | Blocked, with the reason |
+| Uploaded the same script again, under another name | Blocked, with the reason |
 | Downloaded the block list | It named both copies and nothing else. The hash was the one `osslsigncode` works out from the signed copy we'd downloaded earlier |
 
 ![The file that was stopped, and why](stopped.png)
