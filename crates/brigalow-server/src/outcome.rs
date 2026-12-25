@@ -102,6 +102,7 @@ pub(crate) fn noun(name: &str) -> &'static str {
         Kind::Macros => "file",
         Kind::Program if ends(".msi") => "installer",
         Kind::Program if ends(".dll") => "library",
+        Kind::Program if ends(".ocx") => "ActiveX control",
         Kind::Program => "program",
     }
 }

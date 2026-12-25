@@ -70,7 +70,7 @@ First, in the [recommended order](docs/research/macrosine.md#recommended-order):
 
 Also planned, in no order:
 
-- More file types: `.msix`, `.appx`, `.cab`, `.ocx` and `.msp` ([decision 0007](docs/decisions/0007-programs.md)), and signing the files inside a package.
+- More file types: `.msix`, `.appx`, `.cab` and `.msp` ([decision 0007](docs/decisions/0007-programs.md)), and signing the files inside a package.
 - GCP Cloud KMS and other cloud HSM backends.
 - Remote signing with a real CA service. It needs an outside account, and the project owner's explicit approval first.
 - More than one server at a time.
