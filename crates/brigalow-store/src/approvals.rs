@@ -247,6 +247,7 @@ impl Tenant {
         let now = Self::now(&mut tx).await?;
         let approval = request.approval.as_mut().ok_or(Error::Invalid)?;
         if !p.allows(brigalow_core::rbac::Action::Approve)
+            || !p.permits_scope(request.project, Some(request.submission.policy))
             || !approval.independent_of(&p.actor)
             || !approval.rule.names(&p.actor)
         {
@@ -343,6 +344,18 @@ impl Tenant {
     }
     pub async fn expire_requests(&self) -> Result<(), Error> {
         let mut tx = self.begin().await?;
+        let now = Self::now(&mut tx).await?;
+        let has_expired: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM brigalow.sign_requests WHERE org_id=$1 AND state='awaiting_approval' AND (record->'approval'->>'expires_at')::bigint<=$2)",
+        )
+        .bind(self.org_id)
+        .bind(now)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !has_expired {
+            tx.commit().await?;
+            return Ok(());
+        }
         self.lock_audit(&mut tx).await?;
         let now = Self::now(&mut tx).await?;
         let rows:Vec<Json<SignRequest>>=sqlx::query_scalar("SELECT record FROM brigalow.sign_requests WHERE org_id=$1 AND state='awaiting_approval' AND (record->'approval'->>'expires_at')::bigint<=$2 ORDER BY id LIMIT 100 FOR UPDATE").bind(self.org_id).bind(now).fetch_all(&mut *tx).await?;

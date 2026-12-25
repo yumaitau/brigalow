@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Unit tests for deploy/sandbox/supervisor.py (no container or ClamAV needed)."""
+import importlib.util
+import pathlib
+import tempfile
+import unittest
+from unittest import mock
+
+SUPERVISOR_PATH = pathlib.Path(__file__).with_name("supervisor.py")
+SPEC = importlib.util.spec_from_file_location("supervisor", SUPERVISOR_PATH)
+supervisor = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(supervisor)
+
+
+class SupervisorTests(unittest.TestCase):
+    def test_events_parses_execve_execveat_network_and_file_ops(self):
+        trace_lines = "\n".join([
+            '100 execve("/usr/bin/setpriv", ["setpriv", "pwsh"], 0x0) = 0',
+            '100 execve("/usr/bin/pwsh", ["pwsh", "-File", "/work/sample.ps1"], 0x0) = 0',
+            '101 execve("/bin/sh", ["sh", "-c", "echo [pwn] && id"], 0x0) = 0',
+            '102 execveat(3, "/tmp/payload", ["/tmp/payload", "--quiet"], 0x0, 0) = 0',
+            '102 connect(4, {sa_family=AF_INET, sin_port=htons(53), sin_addr=inet_addr("1.1.1.1")}, 16) = 0',
+            '102 connect(5, {sa_family=AF_INET6, sin6_port=htons(443), inet_pton(AF_INET6, "2001:db8::1", &sin6_addr)}, 28) = -1 ENOENT',
+            '102 sendto(6, "hi", 2, 0, {sa_family=AF_INET, sin_port=htons(8443), sin_addr=inet_addr("198.51.100.7")}, 16) = 2',
+            '102 openat(AT_FDCWD, "/tmp/abcdef12.xyz.ps1", O_WRONLY|O_CREAT) = 3',
+            '102 openat(AT_FDCWD, "/tmp/dropped.txt", O_WRONLY|O_CREAT|O_TRUNC) = 4',
+            '102 openat2(AT_FDCWD, "/tmp/dropped2.txt", {flags=O_WRONLY|O_CREAT, mode=0644}, 24) = 5',
+            '102 unlinkat(AT_FDCWD, "/tmp/victim.txt", 0) = 0',
+            '102 renameat2(AT_FDCWD, "/tmp/a", AT_FDCWD, "/tmp/b", 0) = 0',
+            '102 openat(AT_FDCWD, "/tmp/missing", O_WRONLY) = -1 ENOENT',
+        ])
+        with tempfile.NamedTemporaryFile("w", delete=False) as tf:
+            tf.write(trace_lines)
+            trace_path = tf.name
+        try:
+            found, started = supervisor.events(trace_path)
+        finally:
+            pathlib.Path(trace_path).unlink(missing_ok=True)
+        self.assertTrue(started)
+        self.assertEqual(
+            found,
+            [
+                {"kind": "process", "detail": "sh -c echo [pwn] && id"},
+                {"kind": "process", "detail": "/tmp/payload --quiet"},
+                {"kind": "network", "detail": "DNS lookup"},
+                {"kind": "network", "detail": "2001:db8::1 port 443"},
+                {"kind": "network", "detail": "198.51.100.7 port 8443"},
+                {"kind": "file_write", "detail": "/tmp/dropped.txt"},
+                {"kind": "file_write", "detail": "/tmp/dropped2.txt"},
+                {"kind": "file_delete", "detail": "/tmp/victim.txt"},
+                {"kind": "file_write", "detail": "/tmp/b"},
+            ],
+        )
+
+    def test_events_caps_at_500_unique_items(self):
+        lines = ['100 execve("/usr/bin/pwsh", ["pwsh", "-File", "/work/sample.ps1"], 0x0) = 0']
+        lines.extend(
+            f'101 openat(AT_FDCWD, "/tmp/f{i}.txt", O_WRONLY|O_CREAT) = 3'
+            for i in range(600)
+        )
+        with tempfile.NamedTemporaryFile("w", delete=False) as tf:
+            tf.write("\n".join(lines))
+            trace_path = tf.name
+        try:
+            found, started = supervisor.events(trace_path)
+        finally:
+            pathlib.Path(trace_path).unlink(missing_ok=True)
+        self.assertTrue(started)
+        self.assertEqual(len(found), 500)
+
+    def test_antivirus_fails_closed_on_unparsed_exit_1_and_limit_exceeded(self):
+        fake_ver = mock.Mock(stdout="ClamAV 1.4.0\n", returncode=0)
+
+        # Clean scan (exit 0)
+        with mock.patch("subprocess.run", side_effect=[mock.Mock(stdout="/evidence/sample.ps1: OK\n", returncode=0), fake_ver]):
+            av = supervisor.antivirus("/evidence/sample.ps1")
+        self.assertEqual(av, {"engine": "ClamAV 1.4.0", "completed": True, "infected": None})
+
+        # Malware detected (exit 1 with FOUND)
+        with mock.patch("subprocess.run", side_effect=[mock.Mock(stdout="/evidence/sample.ps1: Eicar-Signature FOUND\n", returncode=1), fake_ver]):
+            av = supervisor.antivirus("/evidence/sample.ps1")
+        self.assertEqual(av, {"engine": "ClamAV 1.4.0", "completed": True, "infected": "Eicar-Signature"})
+
+        # Exit 1 without FOUND line must NOT look clean.
+        with mock.patch("subprocess.run", side_effect=[mock.Mock(stdout="unexpected error\n", returncode=1), fake_ver]):
+            av = supervisor.antivirus("/evidence/sample.ps1")
+        self.assertFalse(av["completed"])
+        self.assertIsNone(av["infected"])
+
+        # Limits exceeded must report incomplete and not infected.
+        with mock.patch("subprocess.run", side_effect=[mock.Mock(stdout="/evidence/sample.ps1: Heuristics.Limits.Exceeded.MaxFilesize FOUND\n", returncode=1), fake_ver]):
+            av = supervisor.antivirus("/evidence/sample.ps1")
+        self.assertFalse(av["completed"])
+        self.assertIsNone(av["infected"])
+
+    def test_scan_rejects_bad_types_and_extensions(self):
+        for bad in [
+            "not-a-dict",
+            {"version": 2, "name": "a.ps1", "nonce": "n", "content": "QQ=="},
+            {"version": 1, "name": 123, "nonce": "n", "content": "QQ=="},
+            {"version": 1, "name": "", "nonce": "n", "content": "QQ=="},
+            {"version": 1, "name": "a\x00.ps1", "nonce": "n", "content": "QQ=="},
+            {"version": 1, "name": "a.ps1", "nonce": "", "content": "QQ=="},
+            {"version": 1, "name": "a.ps1", "nonce": "x" * 257, "content": "QQ=="},
+            {"version": 1, "name": "a.ps1", "nonce": None, "content": "QQ=="},
+            {"version": 1, "name": "a.txt", "nonce": "n", "content": "QQ=="},
+            {"version": 1, "name": "a.ps1", "nonce": "n", "content": ""},
+            {"version": 1, "name": "a.ps1", "nonce": "n", "content": "A" * (supervisor.MAX_BYTES * 4 // 3 + 12)},
+        ]:
+            with self.assertRaises(ValueError):
+                supervisor.scan(bad)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -34,7 +34,11 @@ impl Tenant {
         content: &[u8],
         place: Option<Place<'_>>,
     ) -> Result<(), Error> {
-        if intake.state != State::Scanning || intake.principal.org_id != self.org_id {
+        if intake.state != State::Scanning
+            || intake.principal.org_id != self.org_id
+            || content.is_empty()
+            || intake.size != content.len()
+        {
             return Err(Error::Invalid);
         }
         let mut tx = self.begin().await?;
@@ -51,7 +55,7 @@ impl Tenant {
         if active >= if place.is_some() { 40 } else { 50 } {
             return Err(Error::Conflict);
         }
-        sqlx::query("INSERT INTO brigalow.script_intakes (org_id,id,project_id,submitter,content,state,record,folder_id,folder_path) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)")
+        let inserted = sqlx::query("INSERT INTO brigalow.script_intakes (org_id,id,project_id,submitter,content,state,record,folder_id,folder_path) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (org_id,id) DO NOTHING")
             .bind(self.org_id)
             .bind(intake.id)
             .bind(intake.project)
@@ -63,6 +67,9 @@ impl Tenant {
             .bind(place.map(|p| p.path))
             .execute(&mut *tx)
             .await?;
+        if inserted.rows_affected() != 1 {
+            return Err(Error::Conflict);
+        }
         let mut details = serde_json::json!({"name":intake.name,"sha256":intake.sha256,"size":intake.size,"reference":intake.reference,"origin":intake.origin});
         if let Some(place) = place {
             let placed = self

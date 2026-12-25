@@ -22,7 +22,10 @@ def sign(env):
     url = urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
     client = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect(),
                                          urllib.request.HTTPSHandler(context=ssl.create_default_context()))
-    request = urllib.request.Request(url, headers={"Authorization": "Bearer " + env["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]})
+    req_token = env["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]
+    if not req_token or any(c in req_token for c in "\r\n"):
+        raise ValueError("invalid OIDC request token")
+    request = urllib.request.Request(url, headers={"Authorization": "Bearer " + req_token})
     with client.open(request, timeout=10) as response:
         data = response.read(65537)
     if len(data) > 65536:
@@ -32,10 +35,11 @@ def sign(env):
         raise ValueError("invalid OIDC token")
     args = [env["BRIGALOW_BINARY"], "sign"]
     for name in ["server", "org", "project", "policy", "output", "format"]:
-        args.extend(["--" + name, env["BRIGALOW_INPUT_" + name.upper()]])
+        value = org if name == "org" else env["BRIGALOW_INPUT_" + name.upper()]
+        args.extend(["--" + name, value])
     if env.get("BRIGALOW_INPUT_CA_FILE"):
         args.extend(["--ca-file", env["BRIGALOW_INPUT_CA_FILE"]])
-    args.append(env["BRIGALOW_INPUT_FILE"])
+    args.extend(["--", env["BRIGALOW_INPUT_FILE"]])
     child = dict(env, BRIGALOW_TOKEN=token)
     # The CLI needs the verified ID token only, not GitHub's token-minting credential.
     child.pop("ACTIONS_ID_TOKEN_REQUEST_TOKEN", None)

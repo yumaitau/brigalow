@@ -71,6 +71,9 @@ impl Tenant {
         actor: &str,
     ) -> Result<Uuid, Error> {
         if principal.org_id != self.org_id
+            || hash.is_empty()
+            || actor.is_empty()
+            || csrf.is_some_and(str::is_empty)
             || principal.human != csrf.is_some()
             || (csrf.is_some() && principal.scope.is_some())
             || (csrf.is_none() && principal.scope.is_none())

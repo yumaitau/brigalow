@@ -7,7 +7,7 @@ use super::{
 use cfb::{CompoundFile, Version};
 use encoding_rs::Encoding;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet, HashSet},
     io::{Cursor, Read, Write},
     path::{Path, PathBuf},
     time::SystemTime,
@@ -16,6 +16,7 @@ use std::{
 /// Unpacked source, across every module.
 const MAX_SOURCE: usize = 10 * 1_048_576;
 const MAX_MODULES: usize = 2000;
+const MAX_REFERENCES: usize = 4096;
 /// Tells Office there's no compiled copy, so it has to start from the source.
 const NOT_COMPILED: [u8; 7] = [0xcc, 0x61, 0xff, 0xff, 0, 0, 0];
 /// Office leaves these out of the signature.
@@ -95,7 +96,8 @@ impl<'a> Reader<'a> {
         Ok(out)
     }
     fn peek(&self) -> Option<u16> {
-        let next = self.data.get(self.at..self.at + 2)?;
+        let end = self.at.checked_add(2)?;
+        let next = self.data.get(self.at..end)?;
         Some(u16::from_le_bytes(next.try_into().ok()?))
     }
     fn expect(&mut self, kind: u16) -> Result<&'a [u8]> {
@@ -209,7 +211,12 @@ impl Dir {
             simple(&mut r, &mut out, 0x3c, true)?;
         }
         let (mut libraries, mut projects) = (vec![], vec![]);
+        let mut refs = 0usize;
         while r.peek() != Some(0x0f) {
+            refs += 1;
+            if refs > MAX_REFERENCES {
+                return Err(OfficeError::TooBig);
+            }
             reference(&mut r, &mut out, page, &mut libraries, &mut projects)?;
         }
         let count = simple(&mut r, &mut out, 0x0f, false)?;
@@ -302,7 +309,12 @@ fn reference(
             out.extend_from_slice(r.take(6)?);
             // "*\C" and "*\D" come before the path of a file.
             let path = page.decode(&absolute)?;
-            projects.push(path.get(3..).unwrap_or(&path).to_owned());
+            let stripped = if path.starts_with("*\\") {
+                path.get(3..).unwrap_or(&path)
+            } else {
+                &path
+            };
+            projects.push(stripped.to_owned());
         }
         _ => return Err(DAMAGED),
     }
@@ -551,13 +563,19 @@ fn form(file: &mut Box_, name: &str, left: &mut usize) -> Result<Vec<Item>> {
 /// Text someone could read or use from code, found in a form's data.
 fn words(items: &[Item]) -> Vec<String> {
     const LONGEST: usize = 500;
+    const LIMIT: usize = 1000;
     let mut out: Vec<String> = vec![];
-    let mut add = |text: String| {
-        if text.trim().len() > 3 && text != "Tahoma" && !out.contains(&text) && out.len() < 1000 {
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut add = |text: String| -> bool {
+        if out.len() >= LIMIT {
+            return false;
+        }
+        if text.trim().len() > 3 && text != "Tahoma" && seen.insert(text.clone()) {
             out.push(text);
         }
+        out.len() < LIMIT
     };
-    for item in items {
+    'items: for item in items {
         let Some(data) = &item.data else { continue };
         let name = item.path.file_name().unwrap_or_default().to_string_lossy();
         if name == "\u{3}VBFrame" {
@@ -566,7 +584,9 @@ fn words(items: &[Item]) -> Vec<String> {
                 let text = line.split_once('"').map(|(_, t)| t.trim_end());
                 let text = text.map(|t| t.strip_suffix('"').unwrap_or(t));
                 if let Some(text) = text.filter(|_| !line.contains("OleObjectBlob")) {
-                    add(text.chars().take(LONGEST).collect());
+                    if !add(text.chars().take(LONGEST).collect()) {
+                        break 'items;
+                    }
                 }
             }
             continue;
@@ -576,15 +596,25 @@ fn words(items: &[Item]) -> Vec<String> {
         }
         let printable = |b: u8| (b' '..=b'~').contains(&b);
         for run in data.split(|b| !printable(*b)) {
+            if run.len() <= 3 {
+                continue;
+            }
             for part in run.chunks(LONGEST) {
-                add(String::from_utf8_lossy(part).into_owned());
+                if !add(String::from_utf8_lossy(part).into_owned()) {
+                    break 'items;
+                }
             }
         }
         for from in 0..2 {
             let pairs = data.get(from..).unwrap_or_default().as_chunks::<2>().0;
             for run in pairs.split(|p| p[1] != 0 || !printable(p[0])) {
+                if run.len() <= 3 {
+                    continue;
+                }
                 for part in run.chunks(LONGEST) {
-                    add(part.iter().map(|p| p[0] as char).collect());
+                    if !add(part.iter().map(|p| p[0] as char).collect()) {
+                        break 'items;
+                    }
                 }
             }
         }
@@ -602,9 +632,12 @@ impl Project {
         let settings = Settings::read(&settings_text, dir.page)?;
 
         let mut covers = dir.before.clone();
-        let (mut modules, mut code) = (vec![], BTreeMap::new());
+        let (mut modules, mut code, mut names) = (vec![], BTreeMap::new(), BTreeSet::new());
         let mut room = MAX_SOURCE;
         for entry in &dir.modules {
+            if !names.insert(entry.name.to_lowercase()) {
+                return Err(DAMAGED);
+            }
             let raw = stream(&mut file, &Path::new("/VBA").join(&entry.stream), &mut left)?;
             let source = raw
                 .get(entry.offset..)
@@ -650,9 +683,10 @@ impl Project {
                             covers.resize(covers.len() + 1023 - block.len(), 0);
                         }
                     }
+                    let lower = name.to_lowercase();
                     let owner = modules
                         .iter_mut()
-                        .find(|m| m.name.eq_ignore_ascii_case(name))
+                        .find(|m| m.name.to_lowercase() == lower)
                         .ok_or(DAMAGED)?;
                     owner.form = words(&items);
                     forms.push(items);

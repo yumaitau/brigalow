@@ -135,4 +135,93 @@ mod tests {
             .insert("unexpected".into(), serde_json::Value::Bool(true));
         assert!(serde_json::from_value::<Key>(value).is_err());
     }
+
+    #[test]
+    fn exhaustive_key_binding_and_activation_invariants() {
+        let purposes = [
+            Purpose::Test,
+            Purpose::Release,
+            Purpose::Attestation,
+            Purpose::Intake,
+        ];
+        let states = [
+            KeyState::Generated,
+            KeyState::Certified,
+            KeyState::Active,
+            KeyState::Disabled,
+            KeyState::Retired,
+        ];
+        let trusts = [
+            TrustTier::Lab,
+            TrustTier::Private,
+            TrustTier::Untrusted,
+            TrustTier::ExternalCa,
+        ];
+        for key_purpose in purposes {
+            for state in states {
+                for trust in trusts {
+                    for backend in ["software", "hsm", "azure-key-vault"] {
+                        let record = KeyRecord {
+                            key: Key {
+                                id: Uuid::from_u128(1),
+                                algorithm: Algorithm::P256,
+                                purpose: key_purpose,
+                            },
+                            project: Uuid::from_u128(2),
+                            backend: backend.into(),
+                            state,
+                            offline: false,
+                            trust,
+                            anchor: None,
+                            public_key: vec![],
+                            chain: vec![],
+                            profile_ekus: vec![],
+                            revision: 0,
+                        };
+                        for policy_purpose in purposes {
+                            for lab in [false, true] {
+                                let ok = binding_allowed(&record, policy_purpose, lab);
+                                if ok {
+                                    assert_eq!(state, KeyState::Active);
+                                    assert_eq!(key_purpose, policy_purpose);
+                                    assert_ne!(policy_purpose, Purpose::Attestation);
+                                    if policy_purpose == Purpose::Release {
+                                        assert!(!lab);
+                                        assert_ne!(backend, "software");
+                                        assert!(matches!(
+                                            trust,
+                                            TrustTier::Private | TrustTier::ExternalCa
+                                        ));
+                                    }
+                                    if policy_purpose == Purpose::Intake && !lab {
+                                        assert_ne!(backend, "software");
+                                        assert!(matches!(
+                                            trust,
+                                            TrustTier::Private | TrustTier::ExternalCa
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                        let mut copy = record.clone();
+                        if copy.activate() {
+                            assert_eq!(copy.state, KeyState::Active);
+                            assert!(matches!(state, KeyState::Generated | KeyState::Certified));
+                            if key_purpose == Purpose::Release {
+                                assert_eq!(state, KeyState::Certified);
+                                assert_ne!(backend, "software");
+                                assert!(matches!(
+                                    trust,
+                                    TrustTier::Private | TrustTier::ExternalCa
+                                ));
+                            }
+                            if key_purpose == Purpose::Intake {
+                                assert_ne!(trust, TrustTier::Untrusted);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

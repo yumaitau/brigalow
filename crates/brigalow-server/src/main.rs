@@ -20,7 +20,16 @@ async fn run() -> Result<(), &'static str> {
         })?;
     let identity = match std::env::var("BRIGALOW_IDENTITY_FILE") {
         Ok(path) => {
-            let bytes = std::fs::read(path).map_err(|_| "cannot read identity configuration")?;
+            use std::io::Read as _;
+            let file =
+                std::fs::File::open(path).map_err(|_| "cannot read identity configuration")?;
+            let mut bytes = Vec::new();
+            file.take(1_048_577)
+                .read_to_end(&mut bytes)
+                .map_err(|_| "cannot read identity configuration")?;
+            if bytes.len() > 1_048_576 {
+                return Err("invalid identity configuration");
+            }
             let settings: IdentityConfig =
                 serde_json::from_slice(&bytes).map_err(|_| "invalid identity configuration")?;
             Some(
@@ -49,12 +58,14 @@ async fn run() -> Result<(), &'static str> {
             "key backend startup failed"
         })?
         .map(|backend| -> Result<_, &'static str> {
+            let mut seen_anchors = std::collections::BTreeSet::new();
             let anchors = config
                 .trust_anchors
                 .iter()
                 .map(|path| {
                     if path.name.is_empty()
                         || path.name.len() > 200
+                        || !seen_anchors.insert(path.name.as_str())
                         || !matches!(
                             path.tier,
                             brigalow_core::TrustTier::Private
@@ -63,8 +74,8 @@ async fn run() -> Result<(), &'static str> {
                     {
                         return Err("invalid trust anchor configuration");
                     }
-                    let bytes =
-                        std::fs::read(&path.file).map_err(|_| "cannot read trust anchor")?;
+                    let bytes = brigalow_server::config::pem_file(&path.file)
+                        .map_err(|_| "cannot read trust anchor")?;
                     let der = brigalow_server::config::certificate_der(bytes)
                         .map_err(|_| "invalid trust anchor")?;
                     Ok(brigalow_server::keys::Anchor {

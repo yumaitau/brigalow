@@ -2,7 +2,7 @@
 //! Damages a good Office file in every way the fuzzer can think of. Whatever Brigalow still accepts has to read
 //! the same after it's rewritten for signing, because that's the copy people get.
 use brigalow_core::{intel, macros};
-use brigalow_crypto::office::{inspect, sample::Sample, unsigned, Kind};
+use brigalow_crypto::office::{digest, inspect, sample::Sample, unsigned, Kind};
 use std::sync::OnceLock;
 
 const NAME: &str = "fuzz.xlsm";
@@ -10,6 +10,8 @@ struct Good {
     sample: Sample,
     project: Vec<u8>,
     dir: Vec<u8>,
+    docm: Vec<u8>,
+    pptm: Vec<u8>,
 }
 fn good() -> &'static Good {
     static GOOD: OnceLock<Good> = OnceLock::new();
@@ -18,10 +20,14 @@ fn good() -> &'static Good {
         let sample = Sample::new("xlsm", code)
             .with("Module1", Kind::Module, code)
             .with("Form1", Kind::Form, code);
+        let docm = Sample::new("docm", code).build();
+        let pptm = Sample::new("pptm", code).build();
         Good {
             project: sample.project(),
             dir: sample.dir(),
             sample,
+            docm,
+            pptm,
         }
     })
 }
@@ -39,10 +45,16 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
         }
         file
     };
-    let file = match kind % 4 {
-        0 => data.to_vec(),
-        1 => good.sample.wrap(damaged(good.project.clone())),
-        2 => good.sample.wrap(good.sample.project_with(&damaged(good.dir.clone()))),
+    let (name, file) = match kind % 6 {
+        0 => (NAME, data.to_vec()),
+        1 => (NAME, good.sample.wrap(damaged(good.project.clone()))),
+        2 => (
+            NAME,
+            good.sample
+                .wrap(good.sample.project_with(&damaged(good.dir.clone()))),
+        ),
+        3 => ("fuzz.docm", damaged(good.docm.clone())),
+        4 => ("fuzz.pptm", damaged(good.pptm.clone())),
         _ => {
             let text = String::from_utf8_lossy(data);
             macros::review(&text);
@@ -50,10 +62,12 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
             return;
         }
     };
-    if let Ok(before) = inspect(NAME, &file) {
-        let signed = unsigned(NAME, &file).expect("what can be read can be signed");
-        let after = inspect(NAME, &signed).expect("what's signed can be read");
+    if let Ok(before) = inspect(name, &file) {
+        let signed = unsigned(name, &file).expect("what can be read can be signed");
+        let after = inspect(name, &signed).expect("what's signed can be read");
         assert_eq!(before.text, after.text);
-        assert_eq!(signed, unsigned(NAME, &signed).unwrap());
+        assert_eq!(signed, unsigned(name, &signed).unwrap());
+        let first = digest(name, &file).expect("what can be read can be hashed");
+        assert_eq!(first, digest(name, &file).unwrap());
     }
 });

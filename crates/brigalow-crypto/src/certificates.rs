@@ -9,14 +9,20 @@ use x509_cert::{
 };
 /// A PKCS#10 request signed by the backend, without reading private key material.
 pub fn csr(backend: &dyn KeyBackend, key: &Key, subject: &str) -> Result<String> {
+    if subject.trim().is_empty() {
+        return Err(Error::Certificate);
+    }
+    let public_der = backend.public_key(key)?;
     let info = CertReqInfo {
         version: Version::V1,
         subject: Name::from_str(subject).map_err(|_| Error::Certificate)?,
-        public_key: spki::SubjectPublicKeyInfoOwned::from_der(&backend.public_key(key)?)
+        public_key: spki::SubjectPublicKeyInfoOwned::from_der(&public_der)
             .map_err(|_| Error::Certificate)?,
         attributes: Default::default(),
     };
-    let signature = backend.sign_message(key, &info.to_der().map_err(|_| Error::Certificate)?)?;
+    let info_der = info.to_der().map_err(|_| Error::Certificate)?;
+    let signature = backend.sign_message(key, &info_der)?;
+    crate::audit::verify_message(key.algorithm, &public_der, &info_der, &signature)?;
     CertReq {
         info,
         algorithm: signature_algorithm(key.algorithm),
@@ -123,4 +129,23 @@ pub fn validate_chain(
 }
 pub fn release_allowed(tier: TrustTier) -> bool {
     matches!(tier, TrustTier::Private | TrustTier::ExternalCa)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::software::Software;
+    use brigalow_core::Purpose;
+
+    #[test]
+    fn csr_rejects_empty_or_whitespace_subject() {
+        let backend = Software::new(true).unwrap();
+        let key = backend.generate(Algorithm::P256, Purpose::Test).unwrap();
+        assert!(matches!(csr(&backend, &key, ""), Err(Error::Certificate)));
+        assert!(matches!(
+            csr(&backend, &key, "   \t\n "),
+            Err(Error::Certificate)
+        ));
+        assert!(csr(&backend, &key, "CN=Valid Signer").is_ok());
+    }
 }

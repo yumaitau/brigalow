@@ -39,7 +39,7 @@ impl Tenant {
         let mut tx = self.begin().await?;
         self.lock_audit(&mut tx).await?;
         let mut next = key.clone();
-        next.revision += 1;
+        next.revision = next.revision.checked_add(1).ok_or(Error::Invalid)?;
         let changed=sqlx::query("UPDATE brigalow.signing_keys SET record=$3,revision=revision+1 WHERE org_id=$1 AND id=$2 AND revision=$4")
             .bind(self.org_id).bind(key.key.id).bind(Json(&next)).bind(key.revision).execute(&mut *tx).await?;
         if changed.rows_affected() != 1 {

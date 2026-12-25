@@ -123,6 +123,14 @@ impl Shell {
         session: &Credential,
         at: &'static str,
     ) -> Result<Self> {
+        Ok(Self::load_with_pending(state, org, session, at).await?.0)
+    }
+    async fn load_with_pending(
+        state: &AppState,
+        org: Uuid,
+        session: &Credential,
+        at: &'static str,
+    ) -> Result<(Self, usize)> {
         let scripts = crate::intake::enabled(state, org);
         let (tenant, actor) = (state.store.tenant(org), &session.principal.actor);
         let can_audit = session.principal.allows(Action::Audit);
@@ -152,44 +160,52 @@ impl Shell {
             }
             threat_problems += crate::threats::late(&threats, &tenant, None).await?.len();
         }
-        Ok(Self {
-            at,
-            org,
-            org_name: tenant.organisation_name().await?.unwrap_or_default(),
-            name: tenant
-                .people(std::slice::from_ref(actor))
-                .await?
-                .remove(actor)
-                .map(|p| p.name),
-            role: role_label(&session.principal.roles),
-            lab: state.mode == crate::config::Mode::Lab,
-            scripts,
-            takes: crate::intake::takes(state, org),
-            can_upload: scripts && session.principal.allows(Action::Submit),
-            to_review: if session.principal.allows(Action::Approve) {
-                crate::approvals::waiting(state, &session.principal)
+        let (to_review, pending) = if session.principal.allows(Action::Approve) || at == "overview"
+        {
+            crate::approvals::waiting(state, &session.principal).await?
+        } else {
+            (0, 0)
+        };
+        let to_review = if session.principal.allows(Action::Approve) {
+            to_review
+        } else {
+            0
+        };
+        Ok((
+            Self {
+                at,
+                org,
+                org_name: tenant.organisation_name().await?.unwrap_or_default(),
+                name: tenant
+                    .people(std::slice::from_ref(actor))
                     .await?
-                    .0
-            } else {
-                0
+                    .remove(actor)
+                    .map(|p| p.name),
+                role: role_label(&session.principal.roles),
+                lab: state.mode == crate::config::Mode::Lab,
+                scripts,
+                takes: crate::intake::takes(state, org),
+                can_upload: scripts && session.principal.allows(Action::Submit),
+                to_review,
+                can_manage_users: session.principal.allows(Action::ManageIdentity),
+                to_admit: if session.principal.allows(Action::ManageIdentity) {
+                    tenant.waiting_for_access().await?
+                } else {
+                    0
+                },
+                can_audit,
+                failing_feeds,
+                threat_problems,
+                email_failing: can_audit
+                    && crate::mail::of(state, org).is_some()
+                    && tenant.mail_status().await?.failing_since.is_some(),
+                siem: crate::siem::label(state, org),
+                support: state.portal.support.clone(),
+                logo: state.portal.logo.is_some(),
+                csrf: session.csrf.clone().unwrap_or_default(),
             },
-            can_manage_users: session.principal.allows(Action::ManageIdentity),
-            to_admit: if session.principal.allows(Action::ManageIdentity) {
-                tenant.waiting_for_access().await?
-            } else {
-                0
-            },
-            can_audit,
-            failing_feeds,
-            threat_problems,
-            email_failing: can_audit
-                && crate::mail::of(state, org).is_some()
-                && tenant.mail_status().await?.failing_since.is_some(),
-            siem: crate::siem::label(state, org),
-            support: state.portal.support.clone(),
-            logo: state.portal.logo.is_some(),
-            csrf: session.csrf.clone().unwrap_or_default(),
-        })
+            pending,
+        ))
     }
 }
 fn role_label(roles: &[Role]) -> String {
@@ -207,12 +223,19 @@ pub async fn logo(State(state): State<AppState>) -> Result<Response> {
         .ok_or(WebError(StatusCode::NOT_FOUND))?;
     Ok(([(header::CONTENT_TYPE, logo.kind)], logo.bytes.clone()).into_response())
 }
+fn valid_provider(provider: &str) -> bool {
+    !provider.is_empty()
+        && provider.len() <= 64
+        && provider
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
 /// People get a page they can act on. API clients keep the JSON body and the same status.
 fn error_page(status: StatusCode, path: &str) -> Option<Response> {
     if let Some(rest) = path.strip_prefix("/auth/") {
         let mut parts = rest.split('/');
         let (org, provider) = (parts.next()?.parse::<Uuid>().ok()?, parts.next()?);
-        if !status.is_client_error() && !status.is_server_error() {
+        if (!status.is_client_error() && !status.is_server_error()) || !valid_provider(provider) {
             return None;
         }
         let view = ErrorTemplate {
@@ -253,7 +276,7 @@ fn error_page(status: StatusCode, path: &str) -> Option<Response> {
         ),
         StatusCode::PAYLOAD_TOO_LARGE => (
             "That upload is too big",
-            "Each file can be up to 20 MB, and one upload up to 100 MB. Upload fewer or smaller files.",
+            "Each file can be up to 20 MB (50 MB for a program or installer), and one upload up to 100 MB. Upload fewer or smaller files.",
         ),
         StatusCode::TOO_MANY_REQUESTS => ("Too many requests", "Wait a minute, then try again."),
         s if s.is_client_error() => (
@@ -567,13 +590,16 @@ pub async fn create_project(
     if !p.allows(Action::ManageProject) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
-    if input.name.is_empty() || input.name.chars().count() > 200 {
+    if input.name.trim().is_empty()
+        || input.name.chars().count() > 200
+        || input.name.chars().any(char::is_control)
+    {
         return Err(WebError(StatusCode::BAD_REQUEST));
     }
     let id = state
         .store
         .tenant(org)
-        .create_project_once(&p.actor, &input.name, input.request_id)
+        .create_project_once(&p.actor, input.name.trim(), input.request_id)
         .await?;
     Ok((StatusCode::CREATED, Json(serde_json::json!({"id":id}))))
 }
@@ -596,7 +622,8 @@ pub async fn issue_token(
     {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
-    if input.expires_at <= auth::now() || input.expires_at > auth::now() + 86400 * 30 {
+    let now = auth::now();
+    if input.expires_at <= now || input.expires_at > now.saturating_add(86400 * 30) {
         return Err(WebError(StatusCode::BAD_REQUEST));
     }
     let scope = state
@@ -817,12 +844,7 @@ pub async fn callback(
     Path((org, provider)): Path<(Uuid, String)>,
     Query(query): Query<Callback>,
 ) -> Result<Html<String>> {
-    if query.state.len() > 256
-        || query.code.len() > 4096
-        || !provider
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    {
+    if query.state.len() > 256 || query.code.len() > 4096 || !valid_provider(&provider) {
         return Err(WebError(StatusCode::BAD_REQUEST));
     }
     Ok(Html(
@@ -989,7 +1011,7 @@ pub async fn home(
     if !credential.principal.allows(Action::Read) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
-    let shell = Shell::load(&state, org, &credential, "overview").await?;
+    let (shell, pending) = Shell::load_with_pending(&state, org, &credential, "overview").await?;
     let uploads = if shell.scripts {
         Some(crate::intake::summary(&state, &credential.principal).await?)
     } else {
@@ -1001,9 +1023,7 @@ pub async fn home(
             request_id: Uuid::new_v4(),
             can_manage: credential.principal.allows(Action::ManageProject),
             is_approver: credential.principal.allows(Action::Approve),
-            pending: crate::approvals::waiting(&state, &credential.principal)
-                .await?
-                .1,
+            pending,
             uploads,
         }
         .render()
@@ -1055,13 +1075,20 @@ pub async fn project_form(
     if !credential.principal.allows(Action::ManageProject) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
-    if input.name.is_empty() || input.name.chars().count() > 200 {
+    if input.name.trim().is_empty()
+        || input.name.chars().count() > 200
+        || input.name.chars().any(char::is_control)
+    {
         return Err(WebError(StatusCode::BAD_REQUEST));
     }
     let id = state
         .store
         .tenant(org)
-        .create_project_once(&credential.principal.actor, &input.name, input.request_id)
+        .create_project_once(
+            &credential.principal.actor,
+            input.name.trim(),
+            input.request_id,
+        )
         .await?;
     Ok(Redirect::to(&format!("/orgs/{org}/projects/{id}")).into_response())
 }

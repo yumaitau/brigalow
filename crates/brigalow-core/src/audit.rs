@@ -274,4 +274,71 @@ mod tests {
             ..valid
         }));
     }
+    #[test]
+    fn audit_chain_canonicalization_and_tamper_invariants() {
+        let mut seed = 0x1357_9bdf_2468_ace0u64;
+        let mut next = || {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 32) as u32
+        };
+        let org = Uuid::from_u128(42);
+        let mut chain = Vec::new();
+        let mut prev = GENESIS.to_string();
+        for seq in 1..=40u64 {
+            // Insert keys in forward and reverse orders; canonical hashes must agree.
+            let mut m1 = serde_json::Map::new();
+            let mut m2 = serde_json::Map::new();
+            let pairs = [
+                ("z", serde_json::json!(i64::from(next() % 1000) - 500)),
+                ("a", serde_json::json!(format!("v-{}", next() % 99))),
+                (
+                    "m",
+                    serde_json::json!([
+                        true,
+                        false,
+                        Value::Null,
+                        MAX_INTEGER as i64,
+                        -(MAX_INTEGER as i64)
+                    ]),
+                ),
+            ];
+            for (k, v) in &pairs {
+                m1.insert((*k).into(), v.clone());
+            }
+            for (k, v) in pairs.iter().rev() {
+                m2.insert((*k).into(), v.clone());
+            }
+            let ev1 = Event {
+                org_id: org,
+                at: 1_700_000_000_000 + seq as i64 * 1000,
+                actor: format!("actor-{}", seq % 5),
+                action: "item.changed".into(),
+                subject: format!("sub-{seq}"),
+                details: Value::Object(m1),
+            };
+            let ev2 = Event {
+                details: Value::Object(m2),
+                ..ev1.clone()
+            };
+            let e1 = Entry::new(seq, prev.clone(), ev1).unwrap();
+            let e2 = Entry::new(seq, prev.clone(), ev2).unwrap();
+            assert_eq!(e1.entry_hash, e2.entry_hash);
+            prev = e1.entry_hash.clone();
+            chain.push(e1);
+        }
+        let mut v = Verifier::default();
+        for e in &chain {
+            v.push(e).unwrap();
+        }
+        assert_eq!(v.finish().unwrap(), 40);
+
+        // Tampering with any entry in the chain must fail verification at that exact seq.
+        for idx in [0, 1, 19, 39] {
+            let mut bad = chain.clone();
+            bad[idx].actor.push('!');
+            let mut v = Verifier::default();
+            let err = bad.iter().try_for_each(|e| v.push(e)).unwrap_err();
+            assert_eq!(err.seq, (idx + 1) as u64);
+        }
+    }
 }

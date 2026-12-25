@@ -184,10 +184,11 @@ fn days(typed: &str) -> std::result::Result<Option<i32>, ()> {
     let typed = typed.trim().replace(',', "");
     match typed.as_str() {
         "" => Ok(None),
-        typed => match typed.parse() {
+        typed if typed.bytes().all(|b| b.is_ascii_digit()) => match typed.parse() {
             Ok(d) if (LEAST_DAYS..=MOST_DAYS).contains(&d) => Ok(Some(d)),
             _ => Err(()),
         },
+        _ => Err(()),
     }
 }
 pub async fn change(
@@ -228,6 +229,7 @@ mod tests {
     fn at_ret_01_only_sensible_periods_are_accepted() {
         assert_eq!(days(""), Ok(None));
         assert_eq!(days("  "), Ok(None));
+        assert_eq!(days("+90"), Err(()));
         assert_eq!(days(" 90 "), Ok(Some(90)));
         assert_eq!(days("7"), Ok(Some(7)));
         assert_eq!(days("36,500"), Ok(Some(36_500)));

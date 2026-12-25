@@ -11,6 +11,13 @@ with tempfile.TemporaryDirectory(prefix="brigalow-release-test-") as directory:
     subprocess.run(["python3","scripts/package_release.py","--binaries",str(binaries),"--output",str(d/"dist")],check=True)
     with tarfile.open(d/"dist/brigalow-linux.tar.gz") as archive:
         assert set(archive.getnames())==set(names+["LICENSE"])
+        assert all((m.uid, m.gid, m.uname, m.gname) == (0, 0, "", "") for m in archive.getmembers())
+    # Symlinked input binaries are refused at packaging time.
+    symlink_bin = d/"symlink-bin"; symlink_bin.mkdir()
+    for name in names: (symlink_bin/name).write_bytes(b"generated packaging fixture")
+    (symlink_bin/"brig").unlink()
+    (symlink_bin/"brig").symlink_to(binaries/"brig")
+    assert subprocess.run(["python3","scripts/package_release.py","--binaries",str(symlink_bin),"--output",str(d/"dist-sym")],capture_output=True).returncode!=0
     sbom=json.loads((d/"dist/sbom.cdx.json").read_text())
     assert sbom["bomFormat"]=="CycloneDX" and any(c["name"]=="brigalow-core" for c in sbom["components"])
     def openssl(*args):
@@ -21,6 +28,13 @@ with tempfile.TemporaryDirectory(prefix="brigalow-release-test-") as directory:
     openssl("dgst","-sha256","-sign",str(d/"key"),"-out",str(d/"dist/manifest.sig"),str(d/"dist/manifest.json"))
     verify=["python3","scripts/verify_release.py",str(d/"dist"),"--public-key",str(d/"public")]
     subprocess.run(verify,check=True)
+    # Symlinked payload files are refused even if the target matches the digest.
+    copy=d/"outside.tar.gz"
+    copy.write_bytes((d/"dist/brigalow-linux.tar.gz").read_bytes())
+    (d/"dist/brigalow-linux.tar.gz").unlink()
+    (d/"dist/brigalow-linux.tar.gz").symlink_to(copy)
+    assert subprocess.run(verify,capture_output=True).returncode!=0
+    (d/"dist/brigalow-linux.tar.gz").unlink()
     (d/"dist/brigalow-linux.tar.gz").write_bytes(b"tampered payload")
     assert subprocess.run(verify,capture_output=True).returncode!=0
     assert subprocess.run(["python3","-O",*verify[1:]],capture_output=True).returncode!=0

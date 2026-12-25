@@ -107,8 +107,8 @@ pub fn source(script: &[u8]) -> Option<String> {
 pub fn check(script: &[u8]) -> std::result::Result<(), ScriptError> {
     text(script).map(|_| ())
 }
-fn content(script: &[u8]) -> Result<IndirectData> {
-    let (Text::Bytes(body) | Text::Utf16(body)) = text(script).map_err(|_| Error::Algorithm)?;
+fn content_for(parsed: &Text) -> Result<IndirectData> {
+    let (Text::Bytes(body) | Text::Utf16(body)) = parsed;
     let mut hash = Sha256::new();
     for unit in body.encode_utf16() {
         hash.update(unit.to_le_bytes());
@@ -131,6 +131,9 @@ fn content(script: &[u8]) -> Result<IndirectData> {
             digest: OctetString::new(hash.finalize().to_vec()).map_err(|_| Error::Certificate)?,
         },
     })
+}
+fn content(script: &[u8]) -> Result<IndirectData> {
+    content_for(&text(script).map_err(|_| Error::Algorithm)?)
 }
 /// SpcSpOpusInfo: the name Windows shows when it asks an administrator to allow the file, if there is one.
 fn described(name: Option<&str>) -> der::Result<Any> {
@@ -198,9 +201,11 @@ pub(crate) fn signed_data(
         .subject_public_key_info
         .to_der()
         .map_err(error)?;
+    let attrs = attributes(&content, name)?;
+    let digest: [u8; 32] = Sha256::digest(attrs.to_der().map_err(error)?).into();
     rsa::PublicKey::from_public_key_der(&public)
         .map_err(|_| Error::Algorithm)?
-        .pkcs1v15_verify_prehash::<rsa::sha2::Sha256>(&to_sign(&content, name)?, signature)
+        .pkcs1v15_verify_prehash::<rsa::sha2::Sha256>(&digest, signature)
         .map_err(|_| Error::Backend)?;
     let signer = SignerInfo {
         version: CmsVersion::V1,
@@ -209,7 +214,7 @@ pub(crate) fn signed_data(
             serial_number: leaf.tbs_certificate.serial_number,
         }),
         digest_alg: sha256_algorithm(),
-        signed_attrs: Some(attributes(&content, name)?),
+        signed_attrs: Some(attrs),
         signature_algorithm: AlgorithmIdentifierOwned {
             oid: oid("1.2.840.113549.1.1.1"),
             parameters: Some(Any::null()),
@@ -240,6 +245,9 @@ pub(crate) fn signed_data(
     };
     if let Some(token) = timestamp {
         let token = ContentInfo::from_der(token).map_err(error)?;
+        if token.content_type != oid("1.2.840.113549.1.7.2") {
+            return Err(Error::Certificate);
+        }
         let mut signers = data.signer_infos.0.into_vec();
         // Microsoft's RFC 3161 countersignature attribute.
         signers[0].unsigned_attrs = Some(
@@ -265,7 +273,8 @@ pub fn embed(
     signature: &[u8],
     timestamp: Option<&[u8]>,
 ) -> Result<Vec<u8>> {
-    let content = Any::encode_from(&content(script)?).map_err(|_| Error::Certificate)?;
+    let parsed = text(script).map_err(|_| Error::Algorithm)?;
+    let content = Any::encode_from(&content_for(&parsed)?).map_err(|_| Error::Certificate)?;
     let der = signed_data(content, None, chain, signature, timestamp)?;
     let encoded = STANDARD.encode(der);
     let mut block = format!("\r\n{MARKER}\r\n");
@@ -276,7 +285,7 @@ pub fn embed(
     }
     block.push_str("# SIG # End signature block\r\n");
     let mut output = script.to_vec();
-    match text(script).map_err(|_| Error::Algorithm)? {
+    match parsed {
         Text::Bytes(_) => output.extend_from_slice(block.as_bytes()),
         Text::Utf16(_) => output.extend(block.encode_utf16().flat_map(u16::to_le_bytes)),
     }
@@ -309,5 +318,31 @@ mod tests {
         let utf8 = "\u{feff}a\n".as_bytes();
         assert_eq!(digest(utf8).unwrap(), digest(&utf16).unwrap());
         assert_ne!(digest(utf8).unwrap(), digest(b"a\n").unwrap());
+    }
+    #[test]
+    fn utf8_bom_and_utf16le_digest_and_tamper_invariants() {
+        let mut seed = 0x1234_5678_9abc_def0u64;
+        let mut next = || {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 32) as usize
+        };
+        let alphabet = [
+            'a', 'Z', '0', ' ', '\r', '\n', '\t', '$', '"', '\'', 'é', '—', '中', '😀',
+        ];
+        for _ in 0..50 {
+            let len = (next() % 80) + 1;
+            let body: String = (0..len)
+                .map(|_| alphabet[next() % alphabet.len()])
+                .collect();
+            let with_bom = format!("\u{feff}{body}");
+            let utf8 = with_bom.as_bytes();
+            let utf16: Vec<u8> = with_bom.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            let d8 = digest(utf8).unwrap();
+            let d16 = digest(&utf16).unwrap();
+            assert_eq!(d8, d16);
+            // Appending a single character always changes the Authenticode digest.
+            let tampered = format!("{with_bom} ");
+            assert_ne!(d8, digest(tampered.as_bytes()).unwrap());
+        }
     }
 }

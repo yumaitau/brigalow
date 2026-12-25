@@ -19,7 +19,7 @@ import threading
 import time
 
 PORT = 8088
-RUN_SECONDS = int(os.environ.get("SANDBOX_RUN_SECONDS", "45"))
+RUN_SECONDS = max(1, int(os.environ.get("SANDBOX_RUN_SECONDS", "45")))
 IDLE_SECONDS = 900
 SAMPLE_UID = 20001
 TOKEN = os.environ.pop("SANDBOX_TOKEN", "")
@@ -47,11 +47,13 @@ SCAN_LIMITS = ["--max-filesize=100M", "--max-scansize=400M", "--max-scantime=140
 def antivirus(path):
     result = subprocess.run(["clamscan", "--no-summary", "--stdout", *SCAN_LIMITS, path], capture_output=True, text=True, timeout=150)
     version = subprocess.run(["clamscan", "--version"], capture_output=True, text=True, timeout=30).stdout.strip()
-    match = re.search(r": (.+) FOUND", result.stdout)
-    found = match.group(1)[:200] if match else None
+    match = re.search(r": (.+) FOUND\s*$", result.stdout, re.MULTILINE)
+    found = match.group(1).strip()[:200] if match else None
     # Not malware, but not checked in full either. Say it didn't finish.
     skipped = bool(found and found.startswith("Heuristics.Limits.Exceeded"))
-    return {"engine": version[:120] or "ClamAV", "completed": result.returncode in (0, 1) and not skipped,
+    # Exit code 1 means malware was found; if output did not name a signature, fail closed as incomplete.
+    completed = not skipped and ((result.returncode == 0 and not found) or (result.returncode == 1 and bool(found)))
+    return {"engine": version[:120] or "ClamAV", "completed": completed,
             "infected": None if skipped else found}
 
 
@@ -76,17 +78,22 @@ def events(trace):
 
     with open(trace, errors="replace") as lines:
         for line in lines:
-            if "= -1 ENOENT" in line and "connect(" not in line:
+            if started and len(found) >= 500:
+                break
+            if "= -1 ENOENT" in line and "connect(" not in line and "sendto(" not in line:
                 continue
-            if match := re.search(r'execve\("([^"]+)", \[(.*?)\]', line):
+            if match := re.search(
+                r'execve(?:at)?\((?:[^"]*, )?"((?:[^"\\]|\\.)*)", \[((?:"(?:[^"\\]|\\.)*"(?:, )?)*(?:, \.\.\.)?)\]',
+                line,
+            ):
                 # setpriv, prlimit and pwsh are our own launch chain; the sample starts after pwsh.
                 if started:
                     add("process", " ".join(re.findall(r'"((?:[^"\\]|\\.)*)"', match.group(2))) or match.group(1))
                 started = started or (match.group(1).endswith("/pwsh") and line.rstrip().endswith("= 0"))
-            elif match := re.search(r"connect\(.*?sin6?_port=htons\((\d+)\).*?\"([0-9a-fA-F:.]+)\"", line):
+            elif match := re.search(r"(?:connect|sendto)\(.*?sin6?_port=htons\((\d+)\).*?\"([0-9a-fA-F:.]+)\"", line):
                 port, address = match.groups()
                 add("network", "DNS lookup" if port == "53" else f"{address} port {port}")
-            elif match := re.search(r'(?:openat|creat)\([^"]*"([^"]+)", ([A-Z_|]+)', line):
+            elif match := re.search(r'(?:openat2?|creat)\([^"]*"([^"]+)", (?:[^,]*flags=)?([A-Z_|]+)', line):
                 path, flags = match.groups()
                 if re.search(r"O_(WRONLY|RDWR|CREAT|TRUNC)", flags) and not NOISE.match(path):
                     add("file_write", path)
@@ -104,6 +111,7 @@ def detonate(content, suffix):
         # Data files are parsed, never run.
         return {"completed": True, "timed_out": False, "exit_code": 0, "events": []}
     work = "/work"
+    shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work, mode=0o755, exist_ok=True)
     sample = f"{work}/sample{suffix}"
     with open(sample, "wb") as f:
@@ -120,49 +128,68 @@ def detonate(content, suffix):
             "--inh-caps=-all", "--bounding-set=-all"]
     limits = ["prlimit", "--nproc=256", "--fsize=52428800", "--nofile=2048"]
     command = ["strace", "-f", "-qq", "-s", "300", "-o", trace,
-               "-e", "trace=execve,connect,openat,creat,unlink,unlinkat,rmdir,rename,renameat,renameat2",
+               "-e", "trace=execve,execveat,connect,sendto,openat,openat2,creat,unlink,unlinkat,rmdir,rename,renameat,renameat2",
                *drop, *limits, "pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", *run]
     process = subprocess.Popen(command, cwd=HOME, env=CLEAN_ENV, stdin=subprocess.DEVNULL,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    timed_out = False
+    timed_out, code = False, None
     try:
-        code = process.wait(timeout=RUN_SECONDS)
-    except subprocess.TimeoutExpired:
-        timed_out, code = True, None
-    # Nothing owned by the sample may outlive the observation window.
-    subprocess.run(["pkill", "-KILL", "-U", str(SAMPLE_UID)], check=False)
-    if timed_out:
         try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
+            code = process.wait(timeout=RUN_SECONDS)
+        except subprocess.TimeoutExpired:
+            timed_out, code = True, None
+    finally:
+        # Nothing owned by the sample may outlive the observation window.
+        subprocess.run(["pkill", "-KILL", "-U", str(SAMPLE_UID)], check=False)
+        if process.poll() is None:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                pass
+    try:
+        found, started = events(trace)
+    finally:
+        try:
+            os.unlink(trace)
+        except OSError:
             pass
-        process.wait(timeout=10)
-    found, started = events(trace)
     return {"completed": started and not timed_out and code is not None and code >= 0,
             "timed_out": timed_out, "exit_code": code, "events": found}
 
 
 def scan(request):
-    if request.get("version") != 1:
+    if not isinstance(request, dict) or request.get("version") != 1:
         raise ValueError("version")
-    content = base64.b64decode(request["content"], validate=True)
-    suffix = os.path.splitext(request["name"])[1].lower()
-    most = MAX_PROGRAM_BYTES if suffix in PROGRAMS else MAX_BYTES
-    if suffix not in (".ps1", ".psm1", ".psd1", *MACROS, *PROGRAMS) or not 0 < len(content) <= most:
+    name, nonce, raw = request.get("name"), request.get("nonce"), request.get("content")
+    if (not isinstance(name, str) or not isinstance(nonce, str) or not isinstance(raw, str)
+            or not 0 < len(name) <= 256 or "\x00" in name
+            or not 0 < len(nonce) <= 256):
         raise ValueError("input")
+    suffix = os.path.splitext(name)[1].lower()
+    most = MAX_PROGRAM_BYTES if suffix in PROGRAMS else MAX_BYTES
+    if suffix not in (".ps1", ".psm1", ".psd1", *MACROS, *PROGRAMS) or len(raw) > most * 4 // 3 + 8:
+        raise ValueError("input")
+    content = base64.b64decode(raw, validate=True)
+    if not 0 < len(content) <= most:
+        raise ValueError("input")
+    shutil.rmtree("/evidence", ignore_errors=True)
     os.makedirs("/evidence", mode=0o700, exist_ok=True)
     path = "/evidence/sample" + suffix
     with open(path, "wb") as f:
         f.write(content)
-    report = {"version": 1, "nonce": request["nonce"], "sha256": hashlib.sha256(content).hexdigest(),
+    report = {"version": 1, "nonce": nonce, "sha256": hashlib.sha256(content).hexdigest(),
               "antivirus": antivirus(path)}
     if suffix in MACROS + PROGRAMS:
         report["findings"] = []
         report["detonation"] = {"completed": False, "timed_out": False, "exit_code": None, "events": [], "not_exercised": []}
         return report
     report["findings"], unknown = static(path)
-    if report["antivirus"]["infected"] or any(f["severity"] == "high" for f in report["findings"]):
-        # Already blocked. Running it would add risk and no new answer.
+    if not report["antivirus"]["completed"] or report["antivirus"]["infected"] or any(f["severity"] == "high" for f in report["findings"]):
+        # Already failed AV or blocked. Running it would add risk and no new answer.
         report["detonation"] = {"completed": False, "timed_out": False, "exit_code": None, "events": []}
     else:
         report["detonation"] = detonate(content, suffix)
@@ -189,16 +216,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         given = self.headers.get("authorization", "")
-        if self.path != "/scan" or not hmac.compare_digest(given.encode(), f"Bearer {TOKEN}".encode()):
+        if not TOKEN or self.path != "/scan" or not hmac.compare_digest(given.encode(), f"Bearer {TOKEN}".encode()):
             return self.reply(404, {})
-        size = int(self.headers.get("content-length", "0"))
+        try:
+            size = int(self.headers.get("content-length", "0"))
+        except ValueError:
+            return self.reply(400, {})
         if not 0 < size <= MAX_PROGRAM_BYTES * 4 // 3 + 4096:
             return self.reply(413, {})
         reusable = os.environ.get("SANDBOX_REUSABLE") == "1"
         if not Handler.used.acquire(blocking=reusable):
             return self.reply(409, {})
         try:
-            self.reply(200, scan(json.loads(self.rfile.read(size))))
+            body = self.rfile.read(size)
+            if len(body) != size:
+                return self.reply(400, {})
+            self.reply(200, scan(json.loads(body)))
         except Exception as error:  # Any failure is reported as a failure, never as clean.
             print("scan failed:", type(error).__name__, flush=True)
             self.reply(500, {"error": "scan_failed"})
@@ -206,7 +239,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if reusable:
                 Handler.used.release()
             else:
-                threading.Thread(target=self.server.shutdown).start()
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
 
 
 if __name__ == "__main__":

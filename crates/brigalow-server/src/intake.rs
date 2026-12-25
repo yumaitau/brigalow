@@ -110,9 +110,14 @@ impl Service {
     ) -> std::result::Result<Self, &'static str> {
         let mut seen = std::collections::BTreeSet::new();
         if bindings.is_empty()
-            || bindings
-                .iter()
-                .any(|b| b.auto_policy == b.review_policy || !seen.insert((b.org, b.project)))
+            || bindings.iter().any(|b| {
+                b.org.is_nil()
+                    || b.project.is_nil()
+                    || b.auto_policy.is_empty()
+                    || b.review_policy.is_empty()
+                    || b.auto_policy == b.review_policy
+                    || !seen.insert((b.org, b.project))
+            })
         {
             return Err("invalid script intake bindings");
         }
@@ -593,11 +598,17 @@ async fn submit(
             }
         }
     }
+    let (name_for_digest, bytes_for_digest) = (record.name.clone(), content.to_vec());
+    let digest =
+        tokio::task::spawn_blocking(move || artifact::digest(&name_for_digest, &bytes_for_digest))
+            .await
+            .map_err(|_| "script_encoding")?
+            .map_err(|_| "script_encoding")?;
     let submission = Submission {
         request_id: record.id,
         policy: policy.id,
         digest_alg: DigestAlgorithm::Sha256,
-        digest: artifact::digest(&record.name, content).map_err(|_| "script_encoding")?,
+        digest,
         artifact_name: record.name.clone(),
         format: Format::Raw,
         metadata: [
@@ -628,6 +639,9 @@ async fn submit(
 }
 /// Rebuilds the signed file from stored bytes and the recorded signature, verifying both.
 pub(crate) async fn signed(state: &AppState, p: &Principal, id: Uuid) -> Result<(String, Vec<u8>)> {
+    if !p.allows(Action::Read) {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
     let listed = visible(state, p, id).await?;
     let tenant = state.store.tenant(p.org_id);
     let request = tenant
@@ -980,6 +994,32 @@ async fn list(
     let shown = (query.show, search.as_str());
     render_list(&state, org, &session, shown, (vec![], 0), &endings).await
 }
+/// Reads a bounded UTF-8 text field so a forged multipart request cannot buffer megabytes before CSRF checks.
+async fn field_text(mut field: axum::extract::multipart::Field<'_>, max: usize) -> Result<String> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = field.chunk().await.map_err(|e| WebError(e.status()))? {
+        if bytes.len().saturating_add(chunk.len()) > max {
+            return Err(WebError(StatusCode::PAYLOAD_TOO_LARGE));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    String::from_utf8(bytes).map_err(|_| WebError(StatusCode::BAD_REQUEST))
+}
+/// Reads a file field up to `limit + 1` bytes, draining any excess without allocating it in memory.
+async fn field_bytes(
+    mut field: axum::extract::multipart::Field<'_>,
+    limit: usize,
+) -> Result<Vec<u8>> {
+    let cap = limit.saturating_add(1);
+    let mut bytes = Vec::new();
+    while let Some(chunk) = field.chunk().await.map_err(|e| WebError(e.status()))? {
+        if bytes.len() < cap {
+            let take = (cap - bytes.len()).min(chunk.len());
+            bytes.extend_from_slice(&chunk[..take]);
+        }
+    }
+    Ok(bytes)
+}
 async fn upload_form(
     State(state): State<AppState>,
     Path(org): Path<Uuid>,
@@ -998,19 +1038,20 @@ async fn upload_form(
     let (mut reference, mut origin) = (None, None);
     while let Some(field) = form.next_field().await.map_err(bad)? {
         match field.name() {
-            Some("csrf") => csrf = Some(field.text().await.map_err(bad)?),
-            Some("project") => {
-                project = field.text().await.map_err(bad)?.parse::<Uuid>().ok();
+            Some("csrf") if csrf.is_none() => csrf = Some(field_text(field, 512).await?),
+            Some("project") if project.is_none() => {
+                project = field_text(field, 128).await?.parse::<Uuid>().ok();
             }
-            Some("reference") => {
-                reference = Some(field.text().await.map_err(bad)?);
+            Some("reference") if reference.is_none() => {
+                reference = Some(field_text(field, 4096).await?);
             }
-            Some("origin") => origin = Some(field.text().await.map_err(bad)?),
+            Some("origin") if origin.is_none() => origin = Some(field_text(field, 4096).await?),
             Some("file") => {
                 // The token precedes the files, so nothing is buffered for a forged request.
                 web::csrf(&session, csrf.as_deref())?;
                 let name = field.file_name().unwrap_or_default().to_string();
-                let content = Vec::from(field.bytes().await.map_err(bad)?);
+                let limit = intake::most_bytes(&name);
+                let content = field_bytes(field, limit).await?;
                 if name.is_empty() && content.is_empty() {
                     continue;
                 }
@@ -1405,23 +1446,16 @@ async fn page(
             .map(Reading::program)
             .unwrap_or_default(),
         _ if listed.deleted_at.is_some() => Reading::default(),
-        _ => Reading::load(name, content(&state, p, id).await?).await,
+        _ => match content(&state, p, id).await {
+            Ok(bytes) => Reading::load(name, bytes).await,
+            Err(WebError(StatusCode::GONE)) => Reading::default(),
+            Err(other) => return Err(other),
+        },
     };
     let mut page = view(shell, p, now, &listed, &reading, query.page, &people);
     page.folder = tenant.sources(&[id]).await?.remove(&id);
     if let Some(folder) = page.folder.as_ref().filter(|_| page.decided) {
         page.next = crate::folders::next(&state, p, folder.folder).await?;
-    }
-    if page.can_download {
-        // Worth knowing before it's too late to download it.
-        if let Some(until) = tenant
-            .retention()
-            .await?
-            .zip(outcome::settled_at(&listed))
-            .and_then(|(r, signed)| r.until(true, signed.0))
-        {
-            page.outcome.kept_until(until);
-        }
     }
     let feeds = crate::threats::of(&state.portal.threats, org);
     if let Some(verdict) = &listed.intake.verdict {
@@ -1439,6 +1473,17 @@ async fn page(
         });
         page.can_download = false;
         page.steps[3].note = "Downloads stopped".into();
+    }
+    if page.can_download {
+        // Worth knowing before it's too late to download it.
+        if let Some(until) = tenant
+            .retention()
+            .await?
+            .zip(outcome::settled_at(&listed))
+            .and_then(|(r, signed)| r.until(true, signed.0))
+        {
+            page.outcome.kept_until(until);
+        }
     }
     page.render()
         .map(Html)
@@ -1536,7 +1581,7 @@ pub(crate) fn view(
             .intake
             .report
             .as_ref()
-            .is_some_and(|r| r.antivirus.infected.is_none())
+            .is_some_and(|r| r.antivirus.completed && r.antivirus.infected.is_none())
             && listed.deleted_at.is_none(),
         deleted: listed.deleted_at.map(When),
         decided: listed
@@ -1630,6 +1675,7 @@ pub(crate) fn view(
 }
 /// "840 KB" or "1.9 MB", for a total nobody needs to check.
 pub(crate) fn about(size: i64) -> String {
+    let size = size.max(0);
     match size {
         ..1024 => format!("{size} bytes"),
         1024..1_048_576 => format!("{} KB", (size + 1023) / 1024),
@@ -1664,24 +1710,26 @@ pub(crate) fn line_link(line: u32, showing: usize) -> String {
 }
 /// Shows bidirectional and invisible characters, which can make code read differently to how it runs.
 fn visible_line(line: &str) -> String {
-    let hidden = line.chars().skip(LONGEST_LINE).count();
-    let end = if hidden > 0 {
-        format!("\u{27e8}{hidden} more characters on this line. Download it to read them.\u{27e9}")
-    } else {
-        String::new()
-    };
-    let start: String = line
-        .chars()
-        .take(LONGEST_LINE)
-        .map(|c| {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(line.len().min(LONGEST_LINE));
+    let mut count = 0usize;
+    for c in line.chars() {
+        if count < LONGEST_LINE {
             if brigalow_core::text::disguises(c) {
-                format!("\u{27e8}U+{:04X}\u{27e9}", c as u32)
+                let _ = write!(&mut out, "\u{27e8}U+{:04X}\u{27e9}", c as u32);
             } else {
-                c.to_string()
+                out.push(c);
             }
-        })
-        .collect();
-    start + &end
+        }
+        count += 1;
+    }
+    if let Some(hidden) = count.checked_sub(LONGEST_LINE).filter(|&n| n > 0) {
+        let _ = write!(
+            &mut out,
+            "\u{27e8}{hidden} more characters on this line. Download it to read them.\u{27e9}"
+        );
+    }
+    out
 }
 /// The upload itself, for reading a long script in an editor. It's named so it can't be run by
 /// accident, and known malware is never handed out. For an Office file it's only the code: opening
@@ -1694,15 +1742,20 @@ async fn original_page(
     service(&state)?;
     let session = web::session(&state, &headers, org).await?;
     let p = &session.principal;
+    if !p.allows(Action::Read) {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
     let listed = visible(&state, p, id).await?;
     let report = listed
         .intake
         .report
         .as_ref()
         .ok_or(WebError(StatusCode::CONFLICT))?;
-    if report.antivirus.infected.is_some() {
+    if !report.antivirus.completed || report.antivirus.infected.is_some() {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
+    let name = &listed.intake.name;
+    let content = content(&state, p, id).await?;
     state
         .store
         .tenant(org)
@@ -1713,8 +1766,6 @@ async fn original_page(
             serde_json::json!({"sha256":listed.intake.sha256}),
         )
         .await?;
-    let name = &listed.intake.name;
-    let content = content(&state, p, id).await?;
     Ok(attachment(match intake::kind(name) {
         Kind::Script => (format!("{name}.txt"), content),
         Kind::Macros => {
@@ -1902,5 +1953,20 @@ mod tests {
             .starts_with(".docm"));
         let some = choices(none, Some(&only(&["ps1", "office", "program"])));
         assert!(some == (none, ".ps1".into()));
+    }
+
+    #[test]
+    fn visible_line_marks_disguises_and_reports_truncation() {
+        assert_eq!(visible_line("Write-Output 'ok'"), "Write-Output 'ok'");
+        assert_eq!(
+            visible_line("a\u{202e}b\u{200b}c"),
+            "a\u{27e8}U+202E\u{27e9}b\u{27e8}U+200B\u{27e9}c"
+        );
+        let long = "x".repeat(LONGEST_LINE + 7);
+        let shown = visible_line(&long);
+        assert!(shown.starts_with(&"x".repeat(LONGEST_LINE)));
+        assert!(shown.ends_with(
+            "\u{27e8}7 more characters on this line. Download it to read them.\u{27e9}"
+        ));
     }
 }

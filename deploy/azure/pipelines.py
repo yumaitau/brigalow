@@ -18,7 +18,7 @@ def web(value):
 
 
 def rule(name, issuer, claims):
-    if not isinstance(claims, dict) or not claims or not all(isinstance(v, str) and v for v in claims.values()):
+    if not isinstance(claims, dict) or not claims or not all(isinstance(k, str) and k and isinstance(v, str) and v for k, v in claims.items()):
         raise SystemExit(f"{name}: each entry in \"trust\" needs at least one claim, and every value must be text in quotes")
     if any("*" in v or "<" in v for v in claims.values()):
         raise SystemExit(f"{name}: write each value in full. Brigalow matches it exactly, so * doesn't stand for anything")
@@ -26,9 +26,11 @@ def rule(name, issuer, claims):
         return
     if missing := [c for c in GITHUB if c not in claims]:
         raise SystemExit(f"{name}: add {', '.join(missing)}. Without {'it' if len(missing) == 1 else 'them'}, Brigalow could trust a pipeline you didn't mean")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", claims["repository"]):
+        raise SystemExit(f"{name}: repository must be owner/name")
     if not claims["repository_id"].isdigit():
         raise SystemExit(f"{name}: repository_id is a number. Find it with: gh api repos/{claims['repository']} --jq .id")
-    if not re.match("refs/(heads|tags)/.", claims["ref"]):
+    if not re.fullmatch(r"refs/(heads|tags)/\S+", claims["ref"]):
         raise SystemExit(f"{name}: ref must start with refs/heads/ or refs/tags/")
     if not re.fullmatch(re.escape(claims["repository"]) + r"/\.github/workflows/[^/@]+\.ya?ml@refs/(heads|tags)/.+", claims["workflow_ref"]):
         raise SystemExit(f"{name}: workflow_ref must look like {claims['repository']}/.github/workflows/sign.yml@refs/heads/main")

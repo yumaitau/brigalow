@@ -2,7 +2,7 @@
 {% block title %}Audit log · Brigalow{% endblock %}
 {% block content %}
 <header class="page-header"><div class="page-heading"><h1>Audit log</h1><p>Everything people and Brigalow have done, newest first. Entries can’t be changed or removed. <a href="/orgs/{{ shell.org }}/help/audit">How to use the audit log</a></p></div>
-<div class="actions"><a data-slot="button" href="/orgs/{{ shell.org }}/audit/export?format=csv&{{ period }}">Download for Excel</a><a data-slot="button" href="/orgs/{{ shell.org }}/audit/export?format=jsonl">Download as evidence</a></div></header>
+<div class="actions"><a data-slot="button" href="/orgs/{{ shell.org }}/audit/export?format=csv{% if !period.is_empty() %}&{{ period }}{% endif %}">Download for Excel</a><a data-slot="button" href="/orgs/{{ shell.org }}/audit/export?format=jsonl">Download as evidence</a></div></header>
 <p class="hint">Excel is for reading, and has {% if period.is_empty() %}every entry{% else %}the dates you chose{% endif %}. Evidence is the whole log exactly as stored. An assessor can check that no entry was changed or taken out of the middle with <code>brig audit verify brigalow-audit.jsonl</code>.</p>
 <section class="panel" aria-labelledby="entries-heading">
 <div class="panel-header"><h2 id="entries-heading">Entries</h2></div>

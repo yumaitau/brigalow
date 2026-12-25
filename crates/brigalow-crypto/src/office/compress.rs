@@ -20,6 +20,9 @@ pub fn decompress(data: &[u8], limit: usize) -> Option<Vec<u8>> {
             return None;
         }
         if head & 0x8000 == 0 {
+            if out.len().saturating_add(chunk.len()) > limit {
+                return None;
+            }
             out.extend_from_slice(chunk);
         } else {
             unpack(chunk, &mut out, start)?;
@@ -38,6 +41,9 @@ fn unpack(chunk: &[u8], out: &mut Vec<u8>, start: usize) -> Option<()> {
                 break;
             };
             if flags >> bit & 1 == 0 {
+                if out.len() - start >= CHUNK {
+                    return None;
+                }
                 out.push(first);
                 continue;
             }
@@ -190,6 +196,47 @@ mod tests {
             b"\x01\x00\x00a",
         ] {
             assert!(decompress(bad, 100).is_none(), "{bad:?}");
+        }
+    }
+    #[test]
+    fn compress_decompress_roundtrip_and_corrupted_stream_invariants() {
+        let mut seed = 0x5eed_1234_9abc_def0u64;
+        let mut next = || {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) as u32
+        };
+        // Round-trip varied lengths (including chunk boundaries 4095..4098 and 8192) with compressible patterns.
+        let lengths = [
+            0, 1, 2, 3, 7, 15, 63, 255, 1024, 4095, 4096, 4097, 8192, 9001,
+        ];
+        for &len in &lengths {
+            for alphabet in [1u32, 2, 4, 16] {
+                let data: Vec<u8> = (0..len).map(|_| b'a' + (next() % alphabet) as u8).collect();
+                if let Some(packed) = compress(&data) {
+                    assert_eq!(decompress(&packed, len).unwrap(), data);
+                    if len > 0 {
+                        assert!(decompress(&packed, len - 1).is_none());
+                    }
+                }
+            }
+        }
+        // Mutated or random compressed byte streams never panic and never exceed limit.
+        let base = compress(&b"Sub AutoOpen()\r\nMsgBox 1\r\nEnd Sub\r\n".repeat(40)).unwrap();
+        for _ in 0..400 {
+            let mut mutated = base.clone();
+            let edits = (next() % 6) as usize + 1;
+            for _ in 0..edits {
+                if !mutated.is_empty() {
+                    let idx = (next() as usize) % mutated.len();
+                    mutated[idx] = (next() & 0xff) as u8;
+                }
+            }
+            let limit = (next() % 2048) as usize;
+            if let Some(out) = decompress(&mutated, limit) {
+                assert!(out.len() <= limit);
+            }
         }
     }
 }

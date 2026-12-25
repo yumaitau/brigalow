@@ -137,10 +137,16 @@ impl ArtifactSigning {
         )?;
         let operation: Uuid = body["id"]
             .as_str()
-            .and_then(|id| id.parse().ok())
+            .and_then(|id| id.parse::<Uuid>().ok())
+            .filter(|id| !id.is_nil())
             .ok_or(Error::Backend)?;
         let (started, mut wait) = (Instant::now(), Duration::from_millis(100));
         loop {
+            if let Some(id) = body["id"].as_str() {
+                if id.parse::<Uuid>().ok() != Some(operation) {
+                    return Err(Error::Backend);
+                }
+            }
             match body["status"].as_str() {
                 Some("Succeeded") => return certified(&body["result"], digest),
                 Some("NotStarted" | "Running" | "InProgress") if started.elapsed() < TIMEOUT => {}
@@ -200,6 +206,9 @@ fn chain(bytes: &[u8]) -> Result<Vec<Vec<u8>>> {
             .collect();
         STANDARD.decode(text).map_err(|_| Error::Certificate)?
     };
+    if der.len() > 131_072 {
+        return Err(Error::Certificate);
+    }
     let content = ContentInfo::from_der(&der).map_err(|_| Error::Certificate)?;
     if content.content_type != oid("1.2.840.113549.1.7.2") {
         return Err(Error::Certificate);
@@ -338,6 +347,11 @@ impl KeyBackend for Azure {
         if !self.managed(key) {
             return self.vault.disable(key);
         }
+        self.signing
+            .records
+            .get(&key.id)
+            .filter(|b| b.purpose == key.purpose && key.algorithm == Algorithm::Rsa3072)
+            .ok_or(Error::Unavailable)?;
         self.signing
             .disabled
             .lock()

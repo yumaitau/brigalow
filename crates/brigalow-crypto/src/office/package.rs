@@ -43,6 +43,12 @@ impl Link {
     }
     /// The part it points to, written the way `Package::part` expects.
     pub fn part(&self) -> String {
+        self.checked_part().unwrap_or_default()
+    }
+    fn checked_part(&self) -> Result<String> {
+        if self.target.is_empty() || self.target.contains(['\\', '\0']) {
+            return Err(DAMAGED);
+        }
         let base = self.from.rsplit_once('/').map_or("", |(folder, _)| folder);
         let mut path: Vec<&str> = match self.target.strip_prefix('/') {
             Some(_) => vec![],
@@ -52,12 +58,17 @@ impl Link {
             match step {
                 "" | "." => {}
                 ".." => {
-                    path.pop();
+                    if path.pop().is_none() {
+                        return Err(DAMAGED);
+                    }
                 }
                 _ => path.push(step),
             }
         }
-        path.join("/")
+        if path.is_empty() {
+            return Err(DAMAGED);
+        }
+        Ok(path.join("/"))
     }
 }
 #[derive(Debug, Default)]
@@ -90,14 +101,30 @@ impl Types {
         let mut out = Self::default();
         elements(xml, TYPES_NS, "Types", |name, values| {
             let kind = values.get("ContentType").ok_or(DAMAGED)?.clone();
+            if kind.is_empty() || kind.chars().any(char::is_control) {
+                return Err(DAMAGED);
+            }
             let twice = match name {
                 "Default" => {
                     let end = values.get("Extension").ok_or(DAMAGED)?.to_lowercase();
+                    if end.is_empty()
+                        || end.contains(['.', '/', '\\'])
+                        || end.chars().any(char::is_control)
+                    {
+                        return Err(DAMAGED);
+                    }
                     out.defaults.insert(end, kind).is_some()
                 }
                 "Override" => {
                     let part = values.get("PartName").ok_or(DAMAGED)?;
                     let part = part.strip_prefix('/').ok_or(DAMAGED)?;
+                    if part.is_empty()
+                        || part.contains(['\\', '\0'])
+                        || part.chars().any(char::is_control)
+                        || part.split('/').any(|s| matches!(s, "" | "." | ".."))
+                    {
+                        return Err(DAMAGED);
+                    }
                     let entry = (part.to_owned(), kind);
                     out.parts.insert(part.to_lowercase(), entry).is_some()
                 }
@@ -194,7 +221,9 @@ fn attributes(e: &BytesStart) -> Result<BTreeMap<String, String>> {
             .normalized_value(XmlVersion::Implicit1_0)
             .map_err(|_| DAMAGED)?;
         let name: &str = a.key.as_ref();
-        out.insert(name.to_owned(), value.into_owned());
+        if out.insert(name.to_owned(), value.into_owned()).is_some() {
+            return Err(DAMAGED);
+        }
     }
     Ok(out)
 }
@@ -261,6 +290,7 @@ impl<'a> Package<'a> {
             };
             let xml = out.xml(&list)?;
             let links = &mut out.links;
+            let mut ids = std::collections::BTreeSet::new();
             elements(&xml, LINKS_NS, "Relationships", |name, values| {
                 let get = |key: &str| values.get(key).cloned().ok_or(DAMAGED);
                 if name != "Relationship" {
@@ -269,17 +299,35 @@ impl<'a> Package<'a> {
                 if links.len() == MAX_LINKS {
                     return Err(OfficeError::TooBig);
                 }
-                links.push(Link {
+                let id = get("Id")?;
+                let kind = get("Type")?;
+                let target = get("Target")?;
+                if id.is_empty()
+                    || kind.is_empty()
+                    || target.is_empty()
+                    || id.chars().any(char::is_control)
+                    || kind.chars().any(char::is_control)
+                    || target.contains('\0')
+                    || !ids.insert(id.clone())
+                {
+                    return Err(DAMAGED);
+                }
+                let external = match values.get("TargetMode").map(String::as_str) {
+                    None | Some("Internal") => false,
+                    Some("External") => true,
+                    _ => return Err(DAMAGED),
+                };
+                let link = Link {
                     from: from.clone(),
-                    id: get("Id")?,
-                    kind: get("Type")?,
-                    target: get("Target")?,
-                    external: match values.get("TargetMode").map(String::as_str) {
-                        None | Some("Internal") => false,
-                        Some("External") => true,
-                        _ => return Err(DAMAGED),
-                    },
-                });
+                    id,
+                    kind,
+                    target,
+                    external,
+                };
+                if !link.external {
+                    link.checked_part()?;
+                }
+                links.push(link);
                 Ok(())
             })?;
         }

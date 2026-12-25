@@ -11,6 +11,7 @@ import os
 import pathlib
 import re
 import secrets
+import stat
 import subprocess
 import sys
 import time
@@ -18,198 +19,243 @@ import uuid
 
 import pipelines
 
-p = argparse.ArgumentParser()
-for name in ("subscription", "group", "work", "entra"):
-    p.add_argument("--" + name, required=True)
-p.add_argument("--allow", action="append", default=[], help="CIDR allowed to reach the portal; repeatable")
-p.add_argument("--organisation", help="name shown on every page; needed once, for the database stage")
-p.add_argument("--policies", default="scripts-auto,scripts-review", help="automatic and review policy names")
-p.add_argument("--macros", action="store_true", help="let people upload Office files with macros; a person approves every one")
-p.add_argument("--programs", action="store_true", help="let people upload .exe, .dll and .msi files; a person approves every one")
-p.add_argument("--tsa", help="folder with url, signer.pem and root.pem for an HTTPS RFC 3161 service")
-p.add_argument("--artifact-signing", help="JSON: url, root (PEM file) and profiles [{id, purpose, account, profile}]")
-p.add_argument("--sentinel", action="store_true", help="send the audit log to a Log Analytics table that Microsoft Sentinel can use")
-for name in ("name", "email", "phone", "url"):
-    p.add_argument("--support-" + name, help="shown on every page as the place to get help")
-p.add_argument("--email-from", help="mailbox Brigalow's managed identity may send from; see docs/guides/email.md")
-p.add_argument("--email-tenant", help="tenant ID the mailbox is in, if it isn't this one; needs --email-app too")
-p.add_argument("--email-app", help="client ID of the app that tenant approved; see docs/guides/email.md")
-p.add_argument("--time-zone", default="Australia/Sydney", help="time zone for the times in emails")
-p.add_argument("--threat-feeds", help="JSON list of TAXII 2.1 collections; see docs/guides/threat-lists.md")
-p.add_argument("--pipelines", help="JSON list of build systems that can upload with a short-lived identity; see docs/guides/pipelines.md")
-p.add_argument("--server", help="name of a restored database server, for the check-restore stage")
-p.add_argument("--feed", help="name of the threat feed, for the feed-password stage")
-p.add_argument("--stage", choices=["azure", "prepare", "database", "migrate", "passwords", "feed-password", "check-restore", "app"], required=True)
-a = p.parse_args()
-here, work = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.work)
-assert work.stat().st_mode & 0o077 == 0, "--work must be private (0700)"
-os.umask(0o077)
+
+def validate_work_dir(work: pathlib.Path) -> None:
+    st = work.lstat()
+    if not stat.S_ISDIR(st.st_mode) or (st.st_mode & 0o077) != 0:
+        raise SystemExit("--work must be a private directory (0700)")
 
 
-def az(*args, parse=True, quiet=False, stdin=None):
-    r = subprocess.run(["az", *args, "--subscription", a.subscription, "--only-show-errors", "-o", "json"], capture_output=True, text=True, input=stdin)
-    if r.returncode:
-        if quiet:
-            return None
-        raise SystemExit(f"az {' '.join(args[:3])} failed: {r.stderr.strip()[:600]}")
-    return json.loads(r.stdout) if parse and r.stdout.strip() else None
+def feed_secret(feed: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", feed.lower()).strip("-")
+    if not slug or len("threat-feed-" + slug) > 127:
+        raise SystemExit(f"Threat feed name {feed!r} cannot form a valid Key Vault secret name")
+    return "threat-feed-" + slug
 
 
-def deploy(template, values, name):
-    # Through a pipe, so passwords never touch the disk.
-    parameters = json.dumps({"$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#", "contentVersion": "1.0.0.0",
-                             "parameters": {k: {"value": v} for k, v in values.items()}})
-    for wait in (30, 60, 120, 0):
+def parse_policies(spec: str) -> tuple[str, str]:
+    parts = [s.strip() for s in spec.split(",")]
+    if len(parts) != 2 or not parts[0] or not parts[1]:
+        raise SystemExit("--policies must be two comma-separated names, e.g. scripts-auto,scripts-review")
+    return parts[0], parts[1]
+
+
+def validate_server_name(server: str | None, live_host: str) -> str:
+    live = live_host.split(".")[0]
+    if not server or server == live:
+        raise SystemExit("--server must name the restored copy, not the live database")
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", server):
+        raise SystemExit("--server must be a valid Azure PostgreSQL server name")
+    return server
+
+
+def render_threat_feed(org: str, feed: dict, secret_url: str | None = None, client_id: str | None = None) -> str:
+    if not isinstance(feed, dict):
+        raise SystemExit("Each threat feed entry must be a JSON object")
+    entry = dict(feed)
+    if "org" in entry or "secret_url" in entry or "client_id" in entry:
+        raise SystemExit("Threat feed JSON must not set org, secret_url or client_id directly")
+    if secret_url is not None and client_id is not None:
+        entry |= {"secret_url": secret_url, "client_id": client_id}
+    lines = [f"\n[[threat_feeds]]\norg = {json.dumps(org)}\n"]
+    for k, v in entry.items():
+        if v is None:
+            continue
+        if not isinstance(k, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", k):
+            raise SystemExit(f"Invalid threat feed setting key: {k!r}")
+        lines.append(f"{k} = {json.dumps(v)}\n")
+    return "".join(lines)
+
+
+def main():
+    p = argparse.ArgumentParser()
+    for name in ("subscription", "group", "work", "entra"):
+        p.add_argument("--" + name, required=True)
+    p.add_argument("--allow", action="append", default=[], help="CIDR allowed to reach the portal; repeatable")
+    p.add_argument("--organisation", help="name shown on every page; needed once, for the database stage")
+    p.add_argument("--policies", default="scripts-auto,scripts-review", help="automatic and review policy names")
+    p.add_argument("--macros", action="store_true", help="let people upload Office files with macros; a person approves every one")
+    p.add_argument("--programs", action="store_true", help="let people upload .exe, .dll and .msi files; a person approves every one")
+    p.add_argument("--tsa", help="folder with url, signer.pem and root.pem for an HTTPS RFC 3161 service")
+    p.add_argument("--artifact-signing", help="JSON: url, root (PEM file) and profiles [{id, purpose, account, profile}]")
+    p.add_argument("--sentinel", action="store_true", help="send the audit log to a Log Analytics table that Microsoft Sentinel can use")
+    for name in ("name", "email", "phone", "url"):
+        p.add_argument("--support-" + name, help="shown on every page as the place to get help")
+    p.add_argument("--email-from", help="mailbox Brigalow's managed identity may send from; see docs/guides/email.md")
+    p.add_argument("--email-tenant", help="tenant ID the mailbox is in, if it isn't this one; needs --email-app too")
+    p.add_argument("--email-app", help="client ID of the app that tenant approved; see docs/guides/email.md")
+    p.add_argument("--time-zone", default="Australia/Sydney", help="time zone for the times in emails")
+    p.add_argument("--threat-feeds", help="JSON list of TAXII 2.1 collections; see docs/guides/threat-lists.md")
+    p.add_argument("--pipelines", help="JSON list of build systems that can upload with a short-lived identity; see docs/guides/pipelines.md")
+    p.add_argument("--server", help="name of a restored database server, for the check-restore stage")
+    p.add_argument("--feed", help="name of the threat feed, for the feed-password stage")
+    p.add_argument("--stage", choices=["azure", "prepare", "database", "migrate", "passwords", "feed-password", "check-restore", "app"], required=True)
+    a = p.parse_args()
+    here, work = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.work)
+    validate_work_dir(work)
+    os.umask(0o077)
+
+
+    def az(*args, parse=True, quiet=False, stdin=None):
+        r = subprocess.run(["az", *args, "--subscription", a.subscription, "--only-show-errors", "-o", "json"], capture_output=True, text=True, input=stdin)
+        if r.returncode:
+            if quiet:
+                return None
+            raise SystemExit(f"az {' '.join(args[:3])} failed: {r.stderr.strip()[:600]}")
+        return json.loads(r.stdout) if parse and r.stdout.strip() else None
+
+
+    def deploy(template, values, name):
+        # Through a pipe, so passwords never touch the disk.
+        parameters = json.dumps({"$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#", "contentVersion": "1.0.0.0",
+                                 "parameters": {k: {"value": v} for k, v in values.items()}})
+        for wait in (30, 60, 120, 0):
+            try:
+                return az("deployment", "group", "create", "-g", a.group, "-n", name, "-f", str(here / template), "-p", "@/dev/stdin", "--query", "properties.outputs", stdin=parameters)
+            except SystemExit as error:
+                # A new permission can take a few minutes to work.
+                if "unable to fetch secret" not in str(error) or not wait:
+                    raise
+                print(f"Waiting {wait} seconds for Azure to let {name} read its passwords", flush=True)
+                time.sleep(wait)
+
+
+    location = az("group", "show", "-n", a.group)["location"]
+    assert location in ("australiaeast", "australiasoutheast"), "Australian regions only"
+    if a.stage == "azure":
+        # A vault's recovery period can't be changed once it's made, so keep whatever it has.
+        vaults = az("keyvault", "list", "-g", a.group, "--query", "[].properties.softDeleteRetentionInDays")
+        # The database owner gets a new password every time, set on the server and in the vault together.
+        deploy("main.bicep", {"location": location, "databaseOwnerPassword": secrets.token_hex(24), **({"vaultRecoveryDays": vaults[0]} if vaults else {})}, "brigalow")
+        print("created")
+        sys.exit()
+    out = {k: v["value"] for k, v in az("deployment", "group", "show", "-g", a.group, "-n", "brigalow", "--query", "properties.outputs").items()}
+    sandbox_group = a.group + "-sandbox"
+    state_file = work / "state.json"
+    state = json.loads(state_file.read_text()) if state_file.exists() else {k: str(uuid.uuid4()) for k in ("org", "project", "script_key", "file_key")}
+    state_file.write_text(json.dumps(state))
+    website, setup = out["identityPrincipalId"], out["setupPrincipalId"]
+
+
+    def in_vault(kind, name):
+        """What Azure says about a key or secret. It never includes a secret's value."""
+        return az("resource", "show", "-g", a.group, "--namespace", "Microsoft.KeyVault", "--parent", "vaults/" + out["vaultName"], "--resource-type", kind, "-n", name,
+                  "--query", "properties", quiet=True)
+
+
+    def store(name, value, about, *readers):
+        deploy("secret.bicep", {"vaultName": out["vaultName"], "secretName": name, "value": value, "about": about, "readers": list(readers)}, "brigalow-" + name)
+        print(f"{name}: stored in Key Vault", flush=True)
+
+
+    def new_app_password():
+        store("db-app-password", secrets.token_hex(24), "Brigalow website database login", website, setup)
+
+
+    def new_registry_password():
+        # This login can only fetch the sandbox image. Sandboxes have no identity of their own to use instead.
+        if not az("acr", "token", "show", "-r", out["registryName"], "-n", "sandbox-pull", quiet=True):
+            az("acr", "token", "create", "-r", out["registryName"], "-n", "sandbox-pull", "--repository", "brigalow-sandbox", "content/read", "--no-passwords", "true")
+        made = az("acr", "token", "credential", "generate", "-r", out["registryName"], "-n", "sandbox-pull", "--password1")
+        store("sandbox-registry-password", made["passwords"][0]["value"], "Fetches the Brigalow sandbox image", website)
+
+
+    def digest(repository):
+        return out["registryServer"] + "/" + repository + "@" + az("acr", "repository", "show", "-n", out["registryName"], "--image", repository + ":1", "--query", "digest")
+
+
+    def psql(name, sql):
+        job(name, out["registryServer"] + "/postgres:16-alpine",
+            ["sh", "-c", f'psql "host=$BRIGALOW_DB_HOST user=$BRIGALOW_DB_USER dbname=brigalow sslmode=require" -v ON_ERROR_STOP=1 -v app="$APP_PASSWORD" <<\'SQL\'\n{sql}\nSQL'], database)
+
+
+    def set_app_password():
+        psql("db-runtime", "SELECT 'CREATE ROLE brigalow_runtime LOGIN NOCREATEDB NOCREATEROLE' WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='brigalow_runtime')\\gexec\n"
+                           "ALTER ROLE brigalow_runtime PASSWORD :'app';\nGRANT brigalow_app TO brigalow_runtime;")
+
+
+    def job(name, image, command, settings=()):
+        deploy("job.bicep", {"jobName": name, "location": location, "image": image, "registryServer": out["registryServer"], "command": command,
+                             "settings": list(settings), "vaultName": out["vaultName"]}, name)
+        # The CLI's own job start sends an empty body, which the service rejects (415).
+        base = f"https://management.azure.com/subscriptions/{a.subscription}/resourceGroups/{a.group}/providers/Microsoft.App/jobs/{name}"
         try:
-            return az("deployment", "group", "create", "-g", a.group, "-n", name, "-f", str(here / template), "-p", "@/dev/stdin", "--query", "properties.outputs", stdin=parameters)
-        except SystemExit as error:
-            # A new permission can take a few minutes to work.
-            if "unable to fetch secret" not in str(error) or not wait:
-                raise
-            print(f"Waiting {wait} seconds for Azure to let {name} read its passwords", flush=True)
-            time.sleep(wait)
+            run = az("rest", "--method", "post", "--url", base + "/start?api-version=2024-03-01", "--body", "{}")["name"]
+            for _ in range(60):
+                status = az("rest", "--method", "get", "--url", f"{base}/executions/{run}?api-version=2024-03-01")["properties"]["status"]
+                if status not in ("Running", "Processing", "Unknown"):
+                    break
+                time.sleep(4)
+            print(name, status, flush=True)
+            if status != "Succeeded":
+                raise SystemExit(f"{name}: {status}; see the environment's Log Analytics workspace")
+        finally:
+            az("containerapp", "job", "delete", "-g", a.group, "-n", name, "--yes", parse=False, quiet=True)
 
 
-location = az("group", "show", "-n", a.group)["location"]
-assert location in ("australiaeast", "australiasoutheast"), "Australian regions only"
-if a.stage == "azure":
-    # A vault's recovery period can't be changed once it's made, so keep whatever it has.
-    vaults = az("keyvault", "list", "-g", a.group, "--query", "[].properties.softDeleteRetentionInDays")
-    # The database owner gets a new password every time, set on the server and in the vault together.
-    deploy("main.bicep", {"location": location, "databaseOwnerPassword": secrets.token_hex(24), **({"vaultRecoveryDays": vaults[0]} if vaults else {})}, "brigalow")
-    print("created")
-    sys.exit()
-out = {k: v["value"] for k, v in az("deployment", "group", "show", "-g", a.group, "-n", "brigalow", "--query", "properties.outputs").items()}
-sandbox_group = a.group + "-sandbox"
-state_file = work / "state.json"
-state = json.loads(state_file.read_text()) if state_file.exists() else {k: str(uuid.uuid4()) for k in ("org", "project", "script_key", "file_key")}
-state_file.write_text(json.dumps(state))
-website, setup = out["identityPrincipalId"], out["setupPrincipalId"]
-
-
-def in_vault(kind, name):
-    """What Azure says about a key or secret. It never includes a secret's value."""
-    return az("resource", "show", "-g", a.group, "--namespace", "Microsoft.KeyVault", "--parent", "vaults/" + out["vaultName"], "--resource-type", kind, "-n", name,
-              "--query", "properties", quiet=True)
-
-
-def store(name, value, about, *readers):
-    deploy("secret.bicep", {"vaultName": out["vaultName"], "secretName": name, "value": value, "about": about, "readers": list(readers)}, "brigalow-" + name)
-    print(f"{name}: stored in Key Vault", flush=True)
-
-
-def new_app_password():
-    store("db-app-password", secrets.token_hex(24), "Brigalow website database login", website, setup)
-
-
-def new_registry_password():
-    # This login can only fetch the sandbox image. Sandboxes have no identity of their own to use instead.
-    if not az("acr", "token", "show", "-r", out["registryName"], "-n", "sandbox-pull", quiet=True):
-        az("acr", "token", "create", "-r", out["registryName"], "-n", "sandbox-pull", "--repository", "brigalow-sandbox", "content/read", "--no-passwords", "true")
-    made = az("acr", "token", "credential", "generate", "-r", out["registryName"], "-n", "sandbox-pull", "--password1")
-    store("sandbox-registry-password", made["passwords"][0]["value"], "Fetches the Brigalow sandbox image", website)
-
-
-def feed_secret(feed):
-    return "threat-feed-" + re.sub(r"[^a-z0-9]+", "-", feed.lower()).strip("-")
-
-
-def digest(repository):
-    return out["registryServer"] + "/" + repository + "@" + az("acr", "repository", "show", "-n", out["registryName"], "--image", repository + ":1", "--query", "digest")
-
-
-def psql(name, sql):
-    job(name, out["registryServer"] + "/postgres:16-alpine",
-        ["sh", "-c", f'psql "host=$BRIGALOW_DB_HOST user=$BRIGALOW_DB_USER dbname=brigalow sslmode=require" -v ON_ERROR_STOP=1 -v app="$APP_PASSWORD" <<\'SQL\'\n{sql}\nSQL'], database)
-
-
-def set_app_password():
-    psql("db-runtime", "SELECT 'CREATE ROLE brigalow_runtime LOGIN NOCREATEDB NOCREATEROLE' WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='brigalow_runtime')\\gexec\n"
-                       "ALTER ROLE brigalow_runtime PASSWORD :'app';\nGRANT brigalow_app TO brigalow_runtime;")
-
-
-def job(name, image, command, settings=()):
-    deploy("job.bicep", {"jobName": name, "location": location, "image": image, "registryServer": out["registryServer"], "command": command,
-                         "settings": list(settings), "vaultName": out["vaultName"]}, name)
-    # The CLI's own job start sends an empty body, which the service rejects (415).
-    base = f"https://management.azure.com/subscriptions/{a.subscription}/resourceGroups/{a.group}/providers/Microsoft.App/jobs/{name}"
-    try:
-        run = az("rest", "--method", "post", "--url", base + "/start?api-version=2024-03-01", "--body", "{}")["name"]
-        for _ in range(60):
-            status = az("rest", "--method", "get", "--url", f"{base}/executions/{run}?api-version=2024-03-01")["properties"]["status"]
-            if status not in ("Running", "Processing", "Unknown"):
-                break
-            time.sleep(4)
-        print(name, status, flush=True)
-        if status != "Succeeded":
-            raise SystemExit(f"{name}: {status}; see the environment's Log Analytics workspace")
-    finally:
-        az("containerapp", "job", "delete", "-g", a.group, "-n", name, "--yes", parse=False, quiet=True)
-
-
-database = [{"name": "BRIGALOW_DB_HOST", "value": out["databaseHost"]}, {"name": "BRIGALOW_DB_USER", "value": "brigalow_owner"}, {"name": "BRIGALOW_BACKEND", "value": "disabled"}]
-# A replacement key needs a new name, because Azure won't make a second version of one from here.
-script_key, file_key = state.get("script_key_name", "script-signing"), state.get("file_key_name", "file-signing")
-if a.stage == "prepare":
-    az("group", "create", "-n", sandbox_group, "-l", location, "--tags", "app=brigalow", "purpose=signing-test")
-    az("role", "assignment", "create", "--assignee-object-id", website, "--assignee-principal-type", "ServicePrincipal",
-       "--role", out["containerInstancesRole"], "--scope", f"/subscriptions/{a.subscription}/resourceGroups/{sandbox_group}")
-    for name in (script_key, file_key):
-        deploy("key.bicep", {"vaultName": out["vaultName"], "keyName": name}, "brigalow-key-" + name)
-    if not in_vault("secrets", "sandbox-registry-password"):
-        new_registry_password()
-    if not (work / "root.pem").exists():
-        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:3072", "-nodes", "-keyout", str(work / "root.key"), "-out", str(work / "root.pem"), "-days", "730",
-                        "-subj", "/O=Yuma IT/CN=Yuma IT Brigalow Test Root", "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0", "-addext", "keyUsage=critical,keyCertSign,cRLSign"],
-                       check=True, capture_output=True)
-    print("prepared")
-elif a.stage == "migrate":
-    # Upgrades: apply new migrations before deploying the image that needs them.
-    job("db-migrate", digest("brigalow"), ["brigalow-admin", "migrate"], database)
-elif a.stage == "passwords":
-    # New ones for the website's database login and the sandbox's registry login.
-    # The website uses the old ones until the next app stage, so run that straight afterwards.
-    new_app_password()
-    set_app_password()
-    new_registry_password()
-    print("Now run the app stage. The website can't work properly until you do.")
-elif a.stage == "feed-password":
-    assert a.feed, "--feed is required"
-    value = (getpass.getpass(f"Password or token for {a.feed}: ") if sys.stdin.isatty() else sys.stdin.readline()).strip()
-    assert value, "nothing was typed"
-    store(feed_secret(a.feed), value, f"Threat feed: {a.feed}", website)
-elif a.stage == "check-restore":
-    # Reads a restored copy with the website's own limited login. Changes nothing.
-    assert a.server and a.server != out["databaseHost"].split(".")[0], "--server must name the restored copy, not the live database"
-    sql = (f"BEGIN; SELECT set_config('brigalow.org_id','{state['org']}',true); "
-           "SELECT 'Audit entries: '||count(*)||', last: '||max(seq) FROM brigalow.audit_entries; SELECT 'Scripts: '||count(*) FROM brigalow.script_intakes; COMMIT;")
-    job("db-check", out["registryServer"] + "/postgres:16-alpine", ["sh", "-c", f'PGPASSWORD="$APP_PASSWORD" psql "host=$DB user=brigalow_runtime dbname=brigalow sslmode=require" -v ON_ERROR_STOP=1 -At -c "{sql}"'],
-        [{"name": "DB", "value": a.server + ".postgres.database.azure.com"}])
-    print("The counts are in Log Analytics. See SOP 15 in docs/documents.")
-elif a.stage == "database":
-    assert a.organisation, "--organisation is required"
-    if not in_vault("secrets", "db-app-password"):
+    database = [{"name": "BRIGALOW_DB_HOST", "value": out["databaseHost"]}, {"name": "BRIGALOW_DB_USER", "value": "brigalow_owner"}, {"name": "BRIGALOW_BACKEND", "value": "disabled"}]
+    # A replacement key needs a new name, because Azure won't make a second version of one from here.
+    script_key, file_key = state.get("script_key_name", "script-signing"), state.get("file_key_name", "file-signing")
+    if a.stage == "prepare":
+        az("group", "create", "-n", sandbox_group, "-l", location, "--tags", "app=brigalow", "purpose=signing-test")
+        az("role", "assignment", "create", "--assignee-object-id", website, "--assignee-principal-type", "ServicePrincipal",
+           "--role", out["containerInstancesRole"], "--scope", f"/subscriptions/{a.subscription}/resourceGroups/{sandbox_group}")
+        for name in (script_key, file_key):
+            deploy("key.bicep", {"vaultName": out["vaultName"], "keyName": name}, "brigalow-key-" + name)
+        if not in_vault("secrets", "sandbox-registry-password"):
+            new_registry_password()
+        if not (work / "root.pem").exists():
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:3072", "-nodes", "-keyout", str(work / "root.key"), "-out", str(work / "root.pem"), "-days", "730",
+                            "-subj", "/O=Yuma IT/CN=Yuma IT Brigalow Test Root", "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0", "-addext", "keyUsage=critical,keyCertSign,cRLSign"],
+                           check=True, capture_output=True)
+        print("prepared")
+    elif a.stage == "migrate":
+        # Upgrades: apply new migrations before deploying the image that needs them.
+        job("db-migrate", digest("brigalow"), ["brigalow-admin", "migrate"], database)
+    elif a.stage == "passwords":
+        # New ones for the website's database login and the sandbox's registry login.
+        # The website uses the old ones until the next app stage, so run that straight afterwards.
         new_app_password()
-    # Azure's PostgreSQL 16 administrator already bypasses row security. Confirm it; never assume.
-    psql("db-owner", "SELECT 1/(rolbypassrls AND rolcreaterole)::int FROM pg_roles WHERE rolname=current_user;")
-    job("db-migrate", digest("brigalow"), ["sh", "-ec", "brigalow-admin migrate; brigalow-admin org-create --org $ORG --name \"$ORG_NAME\"; "
-                                           "brigalow-admin project-create --org $ORG --project $PROJECT --name 'Internal scripts'"],
-        database + [{"name": "ORG", "value": state["org"]}, {"name": "ORG_NAME", "value": a.organisation}, {"name": "PROJECT", "value": state["project"]}])
-    set_app_password()
-else:
-    entra = json.loads(pathlib.Path(a.entra).read_text())
-    # Before anything changes, so a mistake in the file leaves the site as it was.
-    trusted = pipelines.authorities(json.loads(pathlib.Path(a.pipelines).read_text()), state["org"], state["project"]) if a.pipelines else []
-    tenant = az("account", "show")["tenantId"]
-    version = lambda key: in_vault("keys", key)["keyUriWithVersion"].rsplit("/", 1)[1]
-    q = json.dumps
-    auto, review = a.policies.split(",")
-    certificates = [{"name": "root", "value": (work / "root.pem").read_text().strip() + "\n"}]
-    extra = ""
-    if a.artifact_signing:
-        signing = json.loads(pathlib.Path(a.artifact_signing).read_text())
-        certificates.append({"name": "signing-root", "value": pathlib.Path(signing["root"]).read_text()})
-        extra += f"""
+        set_app_password()
+        new_registry_password()
+        print("Now run the app stage. The website can't work properly until you do.")
+    elif a.stage == "feed-password":
+        assert a.feed, "--feed is required"
+        value = (getpass.getpass(f"Password or token for {a.feed}: ") if sys.stdin.isatty() else sys.stdin.readline()).strip()
+        assert value, "nothing was typed"
+        store(feed_secret(a.feed), value, f"Threat feed: {a.feed}", website)
+    elif a.stage == "check-restore":
+        # Reads a restored copy with the website's own limited login. Changes nothing.
+        server = validate_server_name(a.server, out["databaseHost"])
+        sql = (f"BEGIN; SELECT set_config('brigalow.org_id','{state['org']}',true); "
+               "SELECT 'Audit entries: '||count(*)||', last: '||max(seq) FROM brigalow.audit_entries; SELECT 'Scripts: '||count(*) FROM brigalow.script_intakes; COMMIT;")
+        job("db-check", out["registryServer"] + "/postgres:16-alpine", ["sh", "-c", f'PGPASSWORD="$APP_PASSWORD" psql "host=$DB user=brigalow_runtime dbname=brigalow sslmode=require" -v ON_ERROR_STOP=1 -At -c "{sql}"'],
+            [{"name": "DB", "value": server + ".postgres.database.azure.com"}])
+        print("The counts are in Log Analytics. See SOP 15 in docs/documents.")
+    elif a.stage == "database":
+        assert a.organisation, "--organisation is required"
+        if not in_vault("secrets", "db-app-password"):
+            new_app_password()
+        # Azure's PostgreSQL 16 administrator already bypasses row security. Confirm it; never assume.
+        psql("db-owner", "SELECT 1/(rolbypassrls AND rolcreaterole)::int FROM pg_roles WHERE rolname=current_user;")
+        job("db-migrate", digest("brigalow"), ["sh", "-ec", "brigalow-admin migrate; brigalow-admin org-create --org $ORG --name \"$ORG_NAME\"; "
+                                               "brigalow-admin project-create --org $ORG --project $PROJECT --name 'Internal scripts'"],
+            database + [{"name": "ORG", "value": state["org"]}, {"name": "ORG_NAME", "value": a.organisation}, {"name": "PROJECT", "value": state["project"]}])
+        set_app_password()
+    else:
+        entra = json.loads(pathlib.Path(a.entra).read_text())
+        # Before anything changes, so a mistake in the file leaves the site as it was.
+        trusted = pipelines.authorities(json.loads(pathlib.Path(a.pipelines).read_text()), state["org"], state["project"]) if a.pipelines else []
+        tenant = az("account", "show")["tenantId"]
+        version = lambda key: in_vault("keys", key)["keyUriWithVersion"].rsplit("/", 1)[1]
+        q = json.dumps
+        auto, review = parse_policies(a.policies)
+        certificates = [{"name": "root", "value": (work / "root.pem").read_text().strip() + "\n"}]
+        extra = ""
+        if a.artifact_signing:
+            signing = json.loads(pathlib.Path(a.artifact_signing).read_text())
+            certificates.append({"name": "signing-root", "value": pathlib.Path(signing["root"]).read_text()})
+            extra += f"""
 [[trust_anchors]]
 name = "Azure Artifact Signing"
 tier = "private"
@@ -227,21 +273,21 @@ purpose = {q(b["purpose"])}
 account = {q(b["account"])}
 profile = {q(b["profile"])}
 """ for b in signing["profiles"])
-    if a.tsa:
-        tsa = pathlib.Path(a.tsa)
-        certificates += [{"name": f"tsa-{n}", "value": (tsa / f"{n}.pem").read_text()} for n in ("signer", "root")]
-        extra += f"""
+        if a.tsa:
+            tsa = pathlib.Path(a.tsa)
+            certificates += [{"name": f"tsa-{n}", "value": (tsa / f"{n}.pem").read_text()} for n in ("signer", "root")]
+            extra += f"""
 [tsa]
 url = {q((tsa / "url").read_text().strip())}
 signer_file = "/run/brigalow/tsa-signer.pem"
 anchors = ["/run/brigalow/tsa-root.pem"]
 """
-    support = {k: getattr(a, "support_" + k) for k in ("name", "email", "phone", "url") if getattr(a, "support_" + k)}
-    if support:
-        extra += "\n[support]\n" + "".join(f"{k} = {q(v)}\n" for k, v in support.items())
-    if a.sentinel:
-        siem = deploy("sentinel.bicep", {"location": location, "workspaceName": out["workspaceName"], "identityName": out["identityId"].rsplit("/", 1)[1]}, "brigalow-sentinel")
-        extra += f"""
+        support = {k: getattr(a, "support_" + k) for k in ("name", "email", "phone", "url") if getattr(a, "support_" + k)}
+        if support:
+            extra += "\n[support]\n" + "".join(f"{k} = {q(v)}\n" for k, v in support.items())
+        if a.sentinel:
+            siem = deploy("sentinel.bicep", {"location": location, "workspaceName": out["workspaceName"], "identityName": out["identityId"].rsplit("/", 1)[1]}, "brigalow-sentinel")
+            extra += f"""
 [[siem]]
 org = {q(state["org"])}
 name = "Microsoft Sentinel"
@@ -253,30 +299,33 @@ rule_id = {q(siem["ruleId"]["value"])}
 stream = "Custom-Brigalow"
 client_id = {q(out["identityClientId"])}
 """
-    if bool(a.email_tenant) != bool(a.email_app) or a.email_app and not a.email_from:
-        raise SystemExit("A mailbox in another tenant needs --email-from, --email-tenant and --email-app")
-    if a.email_from:
-        extra += f"""
+        if bool(a.email_tenant) != bool(a.email_app) or a.email_app and not a.email_from:
+            raise SystemExit("A mailbox in another tenant needs --email-from, --email-tenant and --email-app")
+        if a.email_from:
+            extra += f"""
 [[email]]
 org = {q(state["org"])}
 from = {q(a.email_from)}
 client_id = {q(out["identityClientId"])}
 time_zone = {q(a.time_zone)}
 """ + (f"tenant_id = {q(a.email_tenant)}\napp_id = {q(a.email_app)}\n" if a.email_app else "")
-    used = set()
-    for feed in json.loads(pathlib.Path(a.threat_feeds).read_text()) if a.threat_feeds else []:
-        if password := feed.pop("password", None):
-            name = feed_secret(feed["name"])
-            if password != "key-vault":
-                raise SystemExit(f"{a.threat_feeds} mustn't hold a password. Write \"password\": \"key-vault\", and store the real one with --stage feed-password")
-            if name in used:
-                raise SystemExit("Two threat feeds have names that are too alike. Rename one")
-            if not in_vault("secrets", name):
-                raise SystemExit(f"{feed['name']} has no password yet. Run --stage feed-password --feed \"{feed['name']}\" first")
-            used.add(name)
-            feed |= {"secret_url": f"{out['vaultUrl'].rstrip('/')}/secrets/{name}", "client_id": out["identityClientId"]}
-        extra += f"\n[[threat_feeds]]\norg = {q(state['org'])}\n" + "".join(f"{k} = {q(v)}\n" for k, v in feed.items())
-    config = f"""mode = "production"
+        used = set()
+        for feed in json.loads(pathlib.Path(a.threat_feeds).read_text()) if a.threat_feeds else []:
+            secret_url = None
+            client_id = None
+            if password := feed.pop("password", None):
+                name = feed_secret(feed["name"])
+                if password != "key-vault":
+                    raise SystemExit(f"{a.threat_feeds} mustn't hold a password. Write \"password\": \"key-vault\", and store the real one with --stage feed-password")
+                if name in used:
+                    raise SystemExit("Two threat feeds have names that are too alike. Rename one")
+                if not in_vault("secrets", name):
+                    raise SystemExit(f"{feed['name']} has no password yet. Run --stage feed-password --feed \"{feed['name']}\" first")
+                used.add(name)
+                secret_url = f"{out['vaultUrl'].rstrip('/')}/secrets/{name}"
+                client_id = out["identityClientId"]
+            extra += render_threat_feed(state["org"], feed, secret_url, client_id)
+        config = f"""mode = "production"
 bind = "0.0.0.0:8080"
 db_host = {q(out["databaseHost"])}
 db_user = "brigalow_runtime"
@@ -319,14 +368,18 @@ review_policy = {q(review)}
 macros = {str(a.macros).lower()}
 programs = {str(a.programs).lower()}
 """ + extra
-    url = f"https://brigalow.{out['domain']}"
-    login = f"https://login.microsoftonline.com/{tenant}"
-    # Optional: people already signed in to the Azure CLI can use it instead of a browser.
-    cli = {"cli": {"scope": entra["cli_scope"], "clients": ["04b07795-8ddb-461a-bbee-02f9e1bf7b46"]}} if entra.get("cli_scope") else {}
-    identity = {"public_url": url, "authorities": [{
-        "org_id": state["org"], "name": "entra", "issuer": login + "/v2.0", "jwks_url": login + "/discovery/v2.0/keys",
-        "human": {"client_id": entra["client_id"], "scope": "openid profile", "subject_claim": "oid", **cli, "authorization_url": login + "/oauth2/v2.0/authorize", "token_url": login + "/oauth2/v2.0/token",
-                  "group_roles": {entra["admins"]: "org_admin", entra["custodians"]: "key_custodian", entra["submitters"]: "submitter", entra["approvers"]: "approver"}}}, *trusted]}
-    deploy("app.bicep", {"location": location, "image": digest("brigalow"), "registryServer": out["registryServer"], "allowedAddresses": a.allow, "config": config,
-                         "identityConfig": json.dumps(identity), "certificates": certificates, "vaultName": out["vaultName"]}, "brigalow-app")
-    print(url, "sign in at", f"{url}/auth/{state['org']}/entra/login")
+        url = f"https://brigalow.{out['domain']}"
+        login = f"https://login.microsoftonline.com/{tenant}"
+        # Optional: people already signed in to the Azure CLI can use it instead of a browser.
+        cli = {"cli": {"scope": entra["cli_scope"], "clients": ["04b07795-8ddb-461a-bbee-02f9e1bf7b46"]}} if entra.get("cli_scope") else {}
+        identity = {"public_url": url, "authorities": [{
+            "org_id": state["org"], "name": "entra", "issuer": login + "/v2.0", "jwks_url": login + "/discovery/v2.0/keys",
+            "human": {"client_id": entra["client_id"], "scope": "openid profile", "subject_claim": "oid", **cli, "authorization_url": login + "/oauth2/v2.0/authorize", "token_url": login + "/oauth2/v2.0/token",
+                      "group_roles": {entra["admins"]: "org_admin", entra["custodians"]: "key_custodian", entra["submitters"]: "submitter", entra["approvers"]: "approver"}}}, *trusted]}
+        deploy("app.bicep", {"location": location, "image": digest("brigalow"), "registryServer": out["registryServer"], "allowedAddresses": a.allow, "config": config,
+                             "identityConfig": json.dumps(identity), "certificates": certificates, "vaultName": out["vaultName"]}, "brigalow-app")
+        print(url, "sign in at", f"{url}/auth/{state['org']}/entra/login")
+
+
+if __name__ == "__main__":
+    main()

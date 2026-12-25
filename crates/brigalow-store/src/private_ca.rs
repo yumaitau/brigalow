@@ -81,12 +81,15 @@ impl CaStore {
             sqlx::query_scalar("SELECT floor(extract(epoch FROM clock_timestamp()))::bigint")
                 .fetch_one(&mut *tx)
                 .await?;
+        if at < 0 {
+            return Err(Error::Invalid);
+        }
         // Keep the MSB clear and non-zero so the 16-byte serial is a canonical positive ASN.1 INTEGER.
         let mut serial = *Uuid::new_v4().as_bytes();
         serial[0] = (serial[0] & 0x7f) | 0x01;
         let leaf = Leaf {
             profile,
-            day: at / 86400,
+            day: at.div_euclid(86400),
             issuer,
             serial,
             public_key,
@@ -174,17 +177,28 @@ impl CaStore {
         Ok(())
     }
     pub async fn reserve_crl(&self, issuer: Uuid) -> Result<CrlIntent, Error> {
+        if issuer.is_nil() {
+            return Err(Error::Invalid);
+        }
         let t = &self.tenant;
         let mut tx = t.begin().await?;
         t.lock_audit(&mut tx).await?;
         let (number,at):(i64,i64)=sqlx::query_as("SELECT coalesce(max(number),0)+1,floor(extract(epoch FROM clock_timestamp()))::bigint FROM brigalow.ca_crls WHERE org_id=$1 AND issuer=$2").bind(t.org_id).bind(issuer).fetch_one(&mut *tx).await?;
+        if at < 0 {
+            return Err(Error::Invalid);
+        }
         let rows:Vec<(Vec<u8>,i64)>=sqlx::query_as("SELECT serial,revoked_at FROM brigalow.ca_leaves WHERE org_id=$1 AND issuer=$2 AND revoked_at IS NOT NULL ORDER BY serial LIMIT 100001").bind(t.org_id).bind(issuer).fetch_all(&mut *tx).await?;
         if rows.len() > 100000 {
             return Err(Error::Invalid);
         }
         let revoked = rows
             .into_iter()
-            .map(|(s, at)| Ok((s.try_into().map_err(|_| Error::Invalid)?, at as u64)))
+            .map(|(s, at)| {
+                Ok((
+                    s.try_into().map_err(|_| Error::Invalid)?,
+                    u64::try_from(at).map_err(|_| Error::Invalid)?,
+                ))
+            })
             .collect::<Result<_, Error>>()?;
         sqlx::query(
             "INSERT INTO brigalow.ca_crls(org_id,issuer,number,created_at) VALUES($1,$2,$3,$4)",
@@ -216,6 +230,9 @@ impl CaStore {
         intent: &CrlIntent,
         der: Vec<u8>,
     ) -> Result<(), Error> {
+        if issuer.is_nil() || der.is_empty() || der.len() > 16 * 1_048_576 {
+            return Err(Error::Invalid);
+        }
         let t = &self.tenant;
         let mut tx = t.begin().await?;
         t.lock_audit(&mut tx).await?;

@@ -137,11 +137,13 @@ fn open<'a>(name: &str, file: &'a [u8]) -> Result<Opened<'a>, OfficeError> {
     if package.types.all().any(sheets) || package.links.iter().any(|l| sheets(&l.kind)) {
         return Err(MacroSheets);
     }
-    if package.names().any(|n| n.starts_with("_xmlsignatures/"))
-        || package
-            .types
-            .all()
-            .any(|t| t.contains("digital-signature-xmlsignature"))
+    if package
+        .names()
+        .any(|n| n.to_ascii_lowercase().starts_with("_xmlsignatures/"))
+        || package.types.all().any(|t| {
+            t.to_ascii_lowercase()
+                .contains("digital-signature-xmlsignature")
+        })
     {
         return Err(DocumentSigned);
     }
@@ -289,25 +291,49 @@ fn listing(project: &Project, file: &str) -> (String, Vec<Module>) {
 }
 /// A template or object that isn't in the file and isn't on this computer.
 fn remote(target: &str) -> bool {
-    let target = target.to_lowercase().replace('\\', "/");
-    let target = target.strip_prefix("file:").unwrap_or(&target);
-    let web = ["http:", "https:", "ftp:", "mhtml:", "ms-"];
+    let target = target.trim().to_lowercase().replace('\\', "/");
+    let target = target.strip_prefix("file:").unwrap_or(&target).trim();
+    let web = [
+        "http:",
+        "https:",
+        "ftp:",
+        "smb:",
+        "dav:",
+        "mhtml:",
+        "ms-",
+        "search-ms:",
+    ];
     web.iter().any(|w| target.starts_with(w))
-        // "//server/share", but not "///C:/Users".
+        // "//server/share" or "////server/share", but not "///C:/Users".
         || (target.starts_with("//") && !target.starts_with("///"))
-        || target.starts_with("/////")
+        || target.starts_with("////")
 }
 fn findings(opened: &Opened) -> Vec<Finding> {
     let mut out: Vec<Finding> = vec![];
+    let mut seen: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
     let mut add = |rule: &str, severity, detail: String| {
         let detail: String = detail.chars().map(visible).take(300).collect();
-        if out.len() < 200 && !out.iter().any(|f| f.rule == rule && f.detail == detail) {
-            out.push(Finding {
-                rule: rule.into(),
-                severity,
-                detail,
-                line: None,
-            });
+        let key = (rule.to_owned(), detail.clone());
+        if seen.contains(&key) {
+            return;
+        }
+        let finding = Finding {
+            rule: rule.into(),
+            severity,
+            detail,
+            line: None,
+        };
+        if out.len() < 200 {
+            seen.insert(key);
+            out.push(finding);
+        } else if let Some((at, existing)) =
+            out.iter().enumerate().rev().min_by_key(|(_, f)| f.severity)
+        {
+            if severity > existing.severity {
+                seen.remove(&(existing.rule.clone(), existing.detail.clone()));
+                seen.insert(key);
+                out[at] = finding;
+            }
         }
     };
     use Severity::{Info, Low, Medium};
@@ -391,6 +417,7 @@ fn findings(opened: &Opened) -> Vec<Finding> {
                 .into(),
         );
     }
+    out.sort_by_key(|f| std::cmp::Reverse(f.severity));
     out
 }
 
@@ -839,6 +866,44 @@ mod tests {
             .ends_with("\\\\server\\share\\Normal.dotm"));
         assert!(l.findings[4].detail.contains("embeddings/other.xlsm"));
     }
+    #[test]
+    fn medium_package_findings_survive_200_low_links() {
+        let bytes = sample().build();
+        let mut opened = open("a.xlsm", &bytes).unwrap();
+        for i in 0..220 {
+            opened.package.links.push(package::Link {
+                id: format!("rId{i}"),
+                from: "xl/workbook.xml".into(),
+                kind: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLinkPath".into(),
+                target: format!("https://intranet.example.invalid/book{i}.xlsx"),
+                external: true,
+            });
+        }
+        opened.package.links.push(package::Link {
+            id: "rId999".into(),
+            from: "xl/workbook.xml".into(),
+            kind: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate".into(),
+            target: "https://evil.example/drop.dotm".into(),
+            external: true,
+        });
+        let found = findings(&opened);
+        assert_eq!(found.len(), 200);
+        assert_eq!(found[0].rule, "macro-remote-template");
+        assert_eq!(found[0].severity, Severity::Medium);
+    }
+    #[test]
+    fn uppercase_xml_signature_folder_is_still_refused() {
+        let mut s = sample();
+        s.parts.push((
+            "_XMLSIGNATURES/sig1.xml",
+            "application/xml",
+            b"<Signature/>".to_vec(),
+        ));
+        assert_eq!(
+            check("a.xlsm", &s.build()),
+            Err(OfficeError::DocumentSigned)
+        );
+    }
     /// Files that Microsoft's own tool signed for this project.
     #[test]
     fn at_mac_04_agrees_with_office() {
@@ -859,6 +924,112 @@ mod tests {
             checked += 1;
         }
         assert_eq!(checked, 4);
+    }
+    #[test]
+    fn remote_templates_catch_whitespace_and_four_slash_unc_and_rels_reject_duplicate_ids() {
+        assert!(remote(" https://evil.example/a.dotm "));
+        assert!(remote("file:////server/share/a.dotm"));
+        assert!(remote("  \\\\server\\share\\a.dotm"));
+        assert!(remote("smb://server/share/a.dotm"));
+        assert!(!remote("file:///C:/Users/alice/Normal.dotm"));
+
+        let base = sample().build();
+        let dup = package::Package::open(&base)
+            .unwrap()
+            .write(vec![(
+                "_rels/.rels".into(),
+                Some(
+                    br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate" Target="https://evil.example/t.dotm" TargetMode="External"/>
+</Relationships>"#
+                        .to_vec(),
+                ),
+            )])
+            .unwrap();
+        assert!(matches!(
+            inspect("dup.docm", &dup),
+            Err(OfficeError::Damaged)
+        ));
+
+        let empty = package::Package::open(&base)
+            .unwrap()
+            .write(vec![(
+                "_rels/.rels".into(),
+                Some(
+                    br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>"#
+                        .to_vec(),
+                ),
+            )])
+            .unwrap();
+        assert!(matches!(
+            inspect("empty-id.docm", &empty),
+            Err(OfficeError::Damaged)
+        ));
+
+        let traversal = package::Package::open(&base)
+            .unwrap()
+            .write(vec![(
+                "xl/_rels/workbook.xml.rels".into(),
+                Some(
+                    br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.microsoft.com/office/2006/relationships/vbaProject" Target="../../xl/vbaProject.bin"/>
+</Relationships>"#
+                        .to_vec(),
+                ),
+            )])
+            .unwrap();
+        assert!(matches!(
+            inspect("traversal.xlsm", &traversal),
+            Err(OfficeError::Damaged)
+        ));
+
+        let bad_types = package::Package::open(&base)
+            .unwrap()
+            .write(vec![(
+                TYPES.into(),
+                Some(
+                    br#"<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="" ContentType="application/xml"/>
+</Types>"#
+                        .to_vec(),
+                ),
+            )])
+            .unwrap();
+        assert!(matches!(
+            inspect("bad-types.xlsm", &bad_types),
+            Err(OfficeError::Damaged)
+        ));
+
+        let ctrl_id = package::Package::open(&base)
+            .unwrap()
+            .write(vec![(
+                "_rels/.rels".into(),
+                Some(
+                    br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1&#10;x" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>"#
+                        .to_vec(),
+                ),
+            )])
+            .unwrap();
+        assert!(matches!(
+            inspect("ctrl-id.xlsm", &ctrl_id),
+            Err(OfficeError::Damaged)
+        ));
+
+        assert!(remote("dav://evil.example/t.dotm"));
+        assert!(remote("search-ms:query=evil"));
+        assert!(remote("file://server/share/t.dotm"));
+        assert!(remote("file:////server/share/t.dotm"));
+        assert!(!remote("file:///C:/Users/example/template.dotm"));
     }
     /// For other people's files, which can't go in this repository: point this at a folder of them. It also
     /// writes our version of each, for `deploy/dev/office_macros/reference.py` to check separately.

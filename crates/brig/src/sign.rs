@@ -1,4 +1,7 @@
-use brigalow_core::policy::{Format, Policy, RequestState, SignRequest, Submission, Timestamp};
+use brigalow_core::{
+    policy::{Format, Policy, RequestState, SignRequest, Submission, Timestamp},
+    Purpose,
+};
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
 use std::{
@@ -16,7 +19,7 @@ async fn bounded(response: reqwest::Response) -> Result<Vec<u8>, &'static str> {
     let mut stream = response.bytes_stream();
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|_| "cannot read server response")?;
-        if bytes.len() + chunk.len() > 1048576 {
+        if bytes.len().saturating_add(chunk.len()) > 1_048_576 {
             return Err("server response too large");
         }
         bytes.extend_from_slice(&chunk);
@@ -40,13 +43,38 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<(), &'static str> {
     }
     Ok(())
 }
+fn sidecar_path(output: &Path, suffix: &str) -> PathBuf {
+    let mut path = output.as_os_str().to_os_string();
+    path.push(suffix);
+    PathBuf::from(path)
+}
+
+fn path_occupied(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok()
+}
+
+fn validate_policy_name(selector: &str) -> Result<(), &'static str> {
+    if selector.is_empty()
+        || selector.len() > 64
+        || !selector
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return Err("invalid policy name");
+    }
+    Ok(())
+}
+
 fn check_policy(selector: &str, project: Uuid, policy: &Policy) -> Result<(), &'static str> {
     let matches = match Uuid::parse_str(selector) {
-        Ok(id) => policy.id == id,
+        Ok(id) => !id.is_nil() && policy.id == id,
         Err(_) => policy.name == selector,
     };
     if !matches || policy.project != project {
         return Err("policy response does not match requested policy and project");
+    }
+    if policy.purpose == Purpose::Intake {
+        return Err("intake policies require file submission rather than digest signing");
     }
     Ok(())
 }
@@ -69,13 +97,29 @@ fn check_sidecars(
     Ok(())
 }
 
-pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
+fn check_terminal_state(state: RequestState) -> Result<(), &'static str> {
+    match state {
+        RequestState::Signed => Ok(()),
+        RequestState::Rejected => Err("signing request was rejected"),
+        RequestState::Expired => Err("signing request expired before approval"),
+        RequestState::Failed => Err("signing request failed"),
+        _ => Err("signature response does not match request"),
+    }
+}
+
+fn parse_args(args: &[OsString]) -> Result<(BTreeMap<&str, &str>, PathBuf), &'static str> {
     let mut options = BTreeMap::new();
     let mut file = None;
     let mut i = 0;
+    let mut flags_done = false;
     while i < args.len() {
         let value = args[i].to_str().ok_or("arguments must be UTF-8")?;
-        if value.starts_with("--") {
+        if !flags_done && value == "--" {
+            flags_done = true;
+            i += 1;
+            continue;
+        }
+        if !flags_done && value.starts_with("--") {
             if ![
                 "--policy",
                 "--format",
@@ -104,6 +148,16 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
             i += 1;
         }
     }
+    let path = file.ok_or("artifact required")?;
+    Ok((options, path))
+}
+
+pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
+    if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
+        println!("usage: brig sign --server <https://origin> --org <uuid> --project <uuid> --policy <id|name> --output <file> [--format raw|cms] [--ca-file <pem>] [--] <artifact>");
+        return Ok(());
+    }
+    let (options, path) = parse_args(args)?;
     let required = |name| {
         options
             .get(name)
@@ -116,6 +170,12 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
     let project: Uuid = required("--project")?
         .parse()
         .map_err(|_| "invalid project")?;
+    if org.is_nil() {
+        return Err("invalid organisation");
+    }
+    if project.is_nil() {
+        return Err("invalid project");
+    }
     let base = reqwest::Url::parse(required("--server")?).map_err(|_| "invalid server URL")?;
     if base.scheme() != "https"
         || base.host_str().is_none()
@@ -128,8 +188,8 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
         return Err("server requires HTTPS origin without path or URL credentials");
     }
     let token = std::env::var("BRIGALOW_TOKEN").map_err(|_| "BRIGALOW_TOKEN required")?;
-    if token.is_empty() {
-        return Err("BRIGALOW_TOKEN must not be empty");
+    if token.is_empty() || token.chars().any(char::is_control) {
+        return Err("BRIGALOW_TOKEN must be non-empty without control characters");
     }
     let mut builder = reqwest::Client::builder()
         .https_only(true)
@@ -137,25 +197,35 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(120));
     if let Some(path) = options.get("--ca-file") {
-        let cert = std::fs::read(path).map_err(|_| "cannot read server CA")?;
-        builder = builder.add_root_certificate(
-            reqwest::Certificate::from_pem(&cert).map_err(|_| "invalid server CA")?,
-        );
+        let mut cert = Vec::new();
+        std::fs::File::open(path)
+            .map_err(|_| "cannot read server CA")?
+            .take(262_145)
+            .read_to_end(&mut cert)
+            .map_err(|_| "cannot read server CA")?;
+        if cert.len() > 262_144 {
+            return Err("invalid server CA");
+        }
+        let certs =
+            reqwest::Certificate::from_pem_bundle(&cert).map_err(|_| "invalid server CA")?;
+        if certs.is_empty() {
+            return Err("invalid server CA");
+        }
+        for root in certs {
+            builder = builder.add_root_certificate(root);
+        }
     }
     let client = builder
         .build()
         .map_err(|_| "cannot initialise HTTP client")?;
     let selector = required("--policy")?;
     let url = if let Ok(id) = selector.parse::<Uuid>() {
-        base.join(&format!("v1/orgs/{org}/policies/{id}"))
-    } else {
-        if selector.is_empty()
-            || !selector
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        {
+        if id.is_nil() {
             return Err("invalid policy name");
         }
+        base.join(&format!("v1/orgs/{org}/policies/{id}"))
+    } else {
+        validate_policy_name(selector)?;
         base.join(&format!(
             "v1/orgs/{org}/projects/{project}/policies/{selector}"
         ))
@@ -175,10 +245,13 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
     .map_err(|_| "invalid policy response")?;
     check_policy(selector, project, &policy)?;
     let output = PathBuf::from(required("--output")?);
-    if output.exists()
+    if output.as_os_str().is_empty() {
+        return Err("invalid output path");
+    }
+    if path_occupied(&output)
         || (policy.timestamp != brigalow_core::policy::Timestamp::Disabled
-            && PathBuf::from(format!("{}.tsr", output.display())).exists())
-        || (policy.attestation && PathBuf::from(format!("{}.dsse.json", output.display())).exists())
+            && path_occupied(&sidecar_path(&output, ".tsr")))
+        || (policy.attestation && path_occupied(&sidecar_path(&output, ".dsse.json")))
     {
         return Err("output already exists");
     }
@@ -187,13 +260,22 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
         "cms" => Format::Cms,
         _ => return Err("format must be raw or cms"),
     };
-    let path = file.ok_or("artifact required")?;
     let name = path
         .file_name()
         .and_then(|v| v.to_str())
         .ok_or("invalid artifact name")?
         .to_string();
+    if name.trim().is_empty() || name.chars().count() > 200 || name.chars().any(char::is_control) {
+        return Err("invalid artifact name");
+    }
     let mut reader = std::fs::File::open(path).map_err(|_| "cannot read artifact")?;
+    if reader
+        .metadata()
+        .map_err(|_| "cannot read artifact")?
+        .is_dir()
+    {
+        return Err("artifact path is a directory");
+    }
     let mut hash = Sha256::new();
     let mut buffer = [0u8; 65536];
     loop {
@@ -252,8 +334,9 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
         )
         .map_err(|_| "invalid request status")?;
     }
-    if result.state != RequestState::Signed
-        || result.submission.request_id != submission.request_id
+    check_terminal_state(result.state)?;
+    if result.submission.request_id != submission.request_id
+        || result.submission.digest_alg != submission.digest_alg
         || result.submission.digest != submission.digest
         || result.submission.policy != policy.id
         || result.submission.format != submission.format
@@ -273,16 +356,16 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
         .ok_or("signature missing")?;
     let mut files = vec![];
     if let Some(token) = result.timestamp {
-        files.push((PathBuf::from(format!("{}.tsr", output.display())), token));
+        files.push((sidecar_path(&output, ".tsr"), token));
     }
     if let Some(envelope) = result.attestation {
         files.push((
-            PathBuf::from(format!("{}.dsse.json", output.display())),
+            sidecar_path(&output, ".dsse.json"),
             serde_json::to_vec(&envelope).map_err(|_| "invalid attestation")?,
         ));
     }
     files.push((output, signature));
-    if files.iter().any(|(path, _)| path.exists()) {
+    if files.iter().any(|(path, _)| path_occupied(path)) {
         return Err("output already exists");
     }
     let mut created = vec![];
@@ -316,7 +399,43 @@ mod tests {
         assert!(check_policy(&id.to_string(), project, &policy).is_ok());
         assert!(check_policy("release", project, &policy).is_err());
         assert!(check_policy(&Uuid::new_v4().to_string(), project, &policy).is_err());
+        assert!(check_policy(&Uuid::nil().to_string(), project, &policy).is_err());
         assert!(check_policy("test", Uuid::new_v4(), &policy).is_err());
+
+        let intake_policy: Policy = serde_json::from_value(serde_json::json!({
+            "id": id, "project": project, "name": "scripts", "key": Uuid::new_v4(),
+            "purpose": "intake", "claims": {}, "algorithms": ["rsa3072"], "timestamp": "disabled"
+        }))
+        .unwrap();
+        assert_eq!(
+            check_policy("scripts", project, &intake_policy),
+            Err("intake policies require file submission rather than digest signing")
+        );
+        assert!(validate_policy_name("valid-policy-1").is_ok());
+        assert!(validate_policy_name("").is_err());
+        assert!(validate_policy_name(&"a".repeat(65)).is_err());
+        assert!(validate_policy_name("Bad_Name").is_err());
+    }
+
+    #[test]
+    fn path_occupied_detects_dangling_symlinks_and_sidecars() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("missing-target");
+        let link = dir.path().join("out.sig");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            assert!(!link.exists());
+            assert!(path_occupied(&link));
+        }
+        assert_eq!(
+            sidecar_path(Path::new("/tmp/release.sig"), ".tsr"),
+            PathBuf::from("/tmp/release.sig.tsr")
+        );
+        assert_eq!(
+            sidecar_path(Path::new("/tmp/release.sig"), ".dsse.json"),
+            PathBuf::from("/tmp/release.sig.dsse.json")
+        );
     }
 
     #[test]
@@ -328,5 +447,39 @@ mod tests {
         assert!(check_sidecars(Timestamp::Optional, None, false, true).is_err());
         assert!(check_sidecars(Timestamp::Optional, None, false, false).is_ok());
         assert!(check_sidecars(Timestamp::Required, Some(&[1]), true, true).is_ok());
+    }
+
+    #[test]
+    fn terminal_states_report_actionable_errors() {
+        assert!(check_terminal_state(RequestState::Signed).is_ok());
+        assert_eq!(
+            check_terminal_state(RequestState::Rejected),
+            Err("signing request was rejected")
+        );
+        assert_eq!(
+            check_terminal_state(RequestState::Expired),
+            Err("signing request expired before approval")
+        );
+        assert_eq!(
+            check_terminal_state(RequestState::Failed),
+            Err("signing request failed")
+        );
+    }
+
+    #[test]
+    fn parse_args_supports_double_dash_for_leading_dash_artifacts() {
+        let args: Vec<OsString> = ["--output", "out.sig", "--", "--weird.bin"]
+            .into_iter()
+            .map(OsString::from)
+            .collect();
+        let (opts, path) = parse_args(&args).unwrap();
+        assert_eq!(opts.get("--output"), Some(&"out.sig"));
+        assert_eq!(path, PathBuf::from("--weird.bin"));
+
+        let extra: Vec<OsString> = ["--", "a.bin", "b.bin"]
+            .into_iter()
+            .map(OsString::from)
+            .collect();
+        assert_eq!(parse_args(&extra), Err("expected one artifact"));
     }
 }

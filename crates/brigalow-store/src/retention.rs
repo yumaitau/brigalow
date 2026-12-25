@@ -26,7 +26,11 @@ impl Retention {
         } else {
             self.other_days
         };
-        days.map(|d| (ended + i64::from(d) * 86_400).max(self.starts_at))
+        days.map(|d| {
+            ended
+                .saturating_add(i64::from(d) * 86_400)
+                .max(self.starts_at)
+        })
     }
 }
 /// How many files are stored and how big they are.
@@ -148,27 +152,43 @@ impl Tenant {
     /// caller knows whether to come back for more.
     pub async fn delete_expired_files(&self) -> Result<usize, Error> {
         let mut tx = self.begin().await?;
+        let has_due: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM brigalow.expired_files WHERE org_id=$1)",
+        )
+        .bind(self.org_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !has_due {
+            tx.commit().await?;
+            return Ok(0);
+        }
+        self.lock_audit(&mut tx).await?;
         type Row = (Uuid, i32, i64, serde_json::Value, serde_json::Value);
         let due: Vec<Row> = sqlx::query_as(
             "SELECT e.id, e.days, e.bytes, i.record->'name', i.record->'sha256'
              FROM brigalow.expired_files e JOIN brigalow.script_intakes i ON i.org_id=e.org_id AND i.id=e.id
-             WHERE e.org_id=$1 LIMIT 10",
+             WHERE e.org_id=$1 ORDER BY e.id LIMIT 10 FOR UPDATE OF i",
         )
         .bind(self.org_id)
         .fetch_all(&mut *tx)
         .await?;
         if due.is_empty() {
+            tx.commit().await?;
             return Ok(0);
         }
-        self.lock_audit(&mut tx).await?;
+        let mut deleted = 0usize;
         for (id, days, bytes, name, sha256) in &due {
-            sqlx::query(
-                "UPDATE brigalow.script_intakes SET content=NULL WHERE org_id=$1 AND id=$2",
+            let changed = sqlx::query(
+                "UPDATE brigalow.script_intakes SET content=NULL WHERE org_id=$1 AND id=$2 AND content IS NOT NULL",
             )
             .bind(self.org_id)
             .bind(id)
             .execute(&mut *tx)
-            .await?;
+            .await?
+            .rows_affected();
+            if changed != 1 {
+                continue;
+            }
             sqlx::query("DELETE FROM brigalow.script_readings WHERE org_id=$1 AND intake_id=$2")
                 .bind(self.org_id)
                 .bind(id)
@@ -183,8 +203,9 @@ impl Tenant {
                 details,
             )
             .await?;
+            deleted += 1;
         }
         tx.commit().await?;
-        Ok(due.len())
+        Ok(deleted)
     }
 }

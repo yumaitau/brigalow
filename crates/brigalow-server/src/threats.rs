@@ -162,7 +162,15 @@ impl VaultSecret {
             _ => return Err("Key Vault answered with an error."),
         }
         let odd = "The feed\u{2019}s password in Key Vault can\u{2019}t be used.";
-        let answer: Answer = response.json().await.map_err(|_| odd)?;
+        let mut response = response;
+        let mut body = vec![];
+        while let Some(chunk) = response.chunk().await.map_err(|_| odd)? {
+            if body.len().saturating_add(chunk.len()) > 64 * 1024 {
+                return Err(odd);
+            }
+            body.extend_from_slice(&chunk);
+        }
+        let answer: Answer = serde_json::from_slice(&body).map_err(|_| odd)?;
         usable(answer.value).ok_or(odd)
     }
 }
@@ -185,10 +193,8 @@ fn client(
         .connect_timeout(Duration::from_secs(10))
         .timeout(timeout);
     if let Some(path) = tls_ca_file {
-        let bytes = std::fs::read(path).map_err(|_| "cannot read threat feed TLS CA")?;
-        client = client.add_root_certificate(
-            reqwest::Certificate::from_pem(&bytes).map_err(|_| "invalid threat feed TLS CA")?,
-        );
+        client =
+            crate::config::add_ca_bundle(client, path).map_err(|_| "invalid threat feed TLS CA")?;
     }
     client
         .build()
@@ -221,7 +227,10 @@ pub fn build(configs: &[Config]) -> Result<Vec<Arc<Feed>>, &'static str> {
                 (Some(url), None) => {
                     let (url, audience) = vault_address(url)
                         .ok_or("a threat feed secret URL must be one secret in Azure Key Vault")?;
-                    let id = c.client_id.ok_or("reading Key Vault needs a client_id")?;
+                    let id = c
+                        .client_id
+                        .filter(|id| !id.is_nil())
+                        .ok_or("reading Key Vault needs a client_id")?;
                     let identity = crate::config::managed_identity(id, &audience)
                         .map_err(|_| "reading Key Vault needs a managed identity")?;
                     Some(Secret::Vault(VaultSecret::new(url, identity, None)?))
@@ -251,20 +260,33 @@ impl Feed {
             return Err("invalid threat feed timing or confidence");
         }
         let url = url::Url::parse(&c.url).map_err(|_| "invalid threat feed URL")?;
+        let collection = url
+            .path()
+            .split_once("/collections/")
+            .map(|(_, rest)| rest.trim_end_matches('/'));
         if url.scheme() != "https"
             || url.host_str().is_none()
             || !url.username().is_empty()
             || url.password().is_some()
             || url.query().is_some()
             || url.fragment().is_some()
-            || !url.path().contains("/collections/")
+            || !collection.is_some_and(|id| !id.is_empty() && !id.contains('/'))
         {
             return Err(
                 "a threat feed URL must be an HTTPS address of one collection, without a password",
             );
         }
-        if c.username.is_some() && secret.is_none() {
-            return Err("a threat feed username needs a password");
+        if let Some(user) = &c.username {
+            if user.is_empty()
+                || user.len() > 256
+                || user.contains(':')
+                || user.chars().any(char::is_control)
+            {
+                return Err("invalid threat feed username");
+            }
+            if secret.is_none() {
+                return Err("a threat feed username needs a password");
+            }
         }
         let objects = format!("{}/objects/", url.as_str().trim_end_matches('/'));
         Ok(Self {
@@ -469,7 +491,7 @@ impl Feed {
             .await
             .map_err(|_| "The connection failed.")?
         {
-            if body.len() + chunk.len() > MAX_BODY {
+            if body.len().saturating_add(chunk.len()) > MAX_BODY {
                 return Err("It sent more in one page than Brigalow accepts.");
             }
             body.extend_from_slice(&chunk);
@@ -492,7 +514,9 @@ impl Feed {
             None => None,
         };
         let secret = secret.as_ref().map(|s| s.as_str());
-        let (mut next, mut latest, mut unused, mut changed) = (None::<String>, None, 0, false);
+        let (mut next, mut latest, mut unused, mut changed) = (None::<String>, None, 0i64, false);
+        let mut seen_cursors = std::collections::HashSet::new();
+        let mut finished = false;
         for _ in 0..MAX_PAGES {
             let (envelope, last) = self.page(secret, from.as_deref(), next.as_deref()).await?;
             let (min, kind) = (self.min_confidence, self.kind);
@@ -524,16 +548,23 @@ impl Feed {
                 }
                 .map_err(|_| STORE)?;
             }
-            unused += page.unused;
+            unused = unused.saturating_add(page.unused);
             latest = last.or(latest);
             if !more {
+                finished = true;
                 break;
             }
-            // Without somewhere to go next, the same page would come back for ever.
-            if after.is_none() || after == next {
+            // Without a new cursor, a loop or missing pointer could spin for ever.
+            let Some(cursor) = after else {
                 return Err("It said there was more, but not where to find it.");
+            };
+            if !seen_cursors.insert(cursor.clone()) {
+                return Err("It said there was more, but kept sending the same pages.");
             }
-            next = after;
+            next = Some(cursor);
+        }
+        if !finished {
+            return Err("It sent more pages than Brigalow accepts.");
         }
         tenant
             .threat_feed_checked(&self.name, Ok((latest.as_deref(), unused)))
@@ -552,14 +583,27 @@ impl Feed {
         }
     }
     pub(crate) fn ignores(&self, m: &Match) -> bool {
+        let same = |value: &str, ignored: &str| {
+            let value = value
+                .strip_prefix('[')
+                .and_then(|v| v.strip_suffix(']'))
+                .unwrap_or(value)
+                .trim_end_matches('.')
+                .to_ascii_lowercase();
+            let ignored = ignored.trim_end_matches('.').to_ascii_lowercase();
+            value == ignored
+                || value
+                    .strip_suffix(ignored.as_str())
+                    .is_some_and(|prefix| prefix.ends_with('.'))
+        };
         self.ignore.iter().any(|i| {
-            [&m.found, &m.listed]
-                .into_iter()
-                .any(|v| v == i || v.strip_suffix(i.as_str()).is_some_and(|v| v.ends_with('.')))
-                || url::Url::parse(&m.found)
-                    .ok()
-                    .and_then(|u| u.host_str().map(|h| h == i))
-                    .unwrap_or_default()
+            [&m.found, &m.listed].into_iter().any(|v| {
+                same(v, i)
+                    || url::Url::parse(v)
+                        .ok()
+                        .and_then(|u| u.host_str().map(|h| same(h, i)))
+                        .unwrap_or_default()
+            })
         })
     }
 }
@@ -747,14 +791,19 @@ pub async fn tick(tenant: &Tenant, feeds: &[Arc<Feed>]) -> Result<(), brigalow_s
         };
         let due = state
             .tried_at
-            .is_none_or(|t| t + wait <= crate::auth::now());
+            .is_none_or(|t| t.saturating_add(wait) <= crate::auth::now());
         if due {
             feed.refresh(tenant).await?;
         }
     }
-    tenant
-        .find_late_matches(&names(feeds, FeedKind::Indicators))
-        .await?;
+    let indicator_feeds = names(feeds, FeedKind::Indicators);
+    if !indicator_feeds.is_empty() {
+        tenant
+            .find_late_matches(&indicator_feeds, |m| {
+                feeds.iter().any(|f| f.name == m.feed && f.ignores(m))
+            })
+            .await?;
+    }
     Ok(())
 }
 
@@ -899,8 +948,11 @@ pub(crate) fn how_often(minutes: u32) -> String {
     }
 }
 pub(crate) fn thousands(number: i64) -> String {
-    let digits = number.to_string();
+    let digits = number.unsigned_abs().to_string();
     let mut out = String::new();
+    if number < 0 {
+        out.push('-');
+    }
     for (i, digit) in digits.chars().enumerate() {
         if i > 0 && (digits.len() - i).is_multiple_of(3) {
             out.push(',');
@@ -988,6 +1040,8 @@ mod tests {
             "http://taxii.example/api/collections/1/",
             "https://user:pass@taxii.example/api/collections/1/",
             "https://taxii.example/taxii2/",
+            "https://taxii.example/api/collections/",
+            "https://taxii.example/api/collections/1/extra/",
             "https://taxii.example/api/collections/1/?a=b",
         ] {
             let bad = Config {
@@ -995,6 +1049,16 @@ mod tests {
                 ..config()
             };
             assert!(build(&[bad]).is_err(), "{url}");
+        }
+        for bad_user in ["", "a:b", "user\nname"] {
+            let bad = Config {
+                username: Some(bad_user.into()),
+                ..config()
+            };
+            assert!(
+                Feed::new(&bad, Some(Secret::File(Zeroizing::new("secret".into())))).is_err(),
+                "{bad_user:?}"
+            );
         }
         let half = Config {
             username: Some("agency".into()),
@@ -1107,13 +1171,26 @@ mod tests {
         assert!(feed[0].ignores(&found("github.com")));
         assert!(feed[0].ignores(&found("api.github.com")));
         assert!(feed[0].ignores(&found("https://github.com/x")));
+        assert!(feed[0].ignores(&found("https://api.github.com/x")));
         assert!(!feed[0].ignores(&found("notgithub.com")));
+        assert!(!feed[0].ignores(&found("https://notgithub.com/x")));
+        let v6 = build(&[Config {
+            ignore: vec!["2001:db8::1".into()],
+            ..config()
+        }])
+        .unwrap();
+        assert!(v6[0].ignores(&found("https://[2001:db8::1]/a")));
     }
     #[test]
     fn numbers_and_times_read_naturally() {
         assert_eq!(
-            (thousands(7), thousands(48_213)),
-            ("7".into(), "48,213".into())
+            (
+                thousands(7),
+                thousands(48_213),
+                thousands(-100),
+                thousands(-1_234)
+            ),
+            ("7".into(), "48,213".into(), "-100".into(), "-1,234".into())
         );
         assert_eq!(how_often(60), "Every hour");
         assert_eq!(how_often(240), "Every 4 hours");

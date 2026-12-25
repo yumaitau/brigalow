@@ -57,22 +57,26 @@ impl CscMock {
             || url.path() != "/"
             || token.is_empty()
             || token.len() > 4096
+            || token.chars().any(char::is_control)
             || bindings.is_empty()
             || bindings.len() > 100
         {
             return Err(Error::Backend);
         }
-        let client = reqwest::blocking::Client::builder()
+        let ca_certs = reqwest::Certificate::from_pem_bundle(ca_pem).map_err(|_| Error::Backend)?;
+        if ca_certs.is_empty() {
+            return Err(Error::Backend);
+        }
+        let mut builder = reqwest::blocking::Client::builder()
             .https_only(true)
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(2))
-            .timeout(Duration::from_secs(5))
-            .add_root_certificate(
-                reqwest::Certificate::from_pem(ca_pem).map_err(|_| Error::Backend)?,
-            )
-            .build()
-            .map_err(|_| Error::Backend)?;
+            .timeout(Duration::from_secs(5));
+        for cert in ca_certs {
+            builder = builder.add_root_certificate(cert);
+        }
+        let client = builder.build().map_err(|_| Error::Backend)?;
         let mut remote = Self {
             origin: origin.trim_end_matches('/').into(),
             token,
@@ -92,6 +96,7 @@ impl CscMock {
                 || binding.project.is_nil()
                 || binding.credential_id.is_empty()
                 || binding.credential_id.len() > 200
+                || binding.credential_id.chars().any(char::is_control)
                 || !credentials.insert(binding.credential_id.clone())
                 || remote.records.contains_key(&binding.id)
                 || !ids

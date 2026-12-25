@@ -61,11 +61,14 @@ pub fn detached(
     if key.algorithm == Algorithm::Ed25519 {
         return Err(Error::Algorithm);
     }
-    if crate::artifact_signing::leaf_public_key(chain)? != backend.public_key(key)? {
+    let leaf_public = crate::artifact_signing::leaf_public_key(chain)?;
+    if leaf_public != backend.public_key(key)? {
         return Err(Error::Certificate);
     }
     let attrs = signed_attributes(digest)?;
-    let signature = backend.sign_message(key, &attrs.to_der().map_err(|_| Error::Certificate)?)?;
+    let attrs_der = attrs.to_der().map_err(|_| Error::Certificate)?;
+    let signature = backend.sign_message(key, &attrs_der)?;
+    crate::audit::verify_message(key.algorithm, &leaf_public, &attrs_der, &signature)?;
     assemble(attrs, signature, chain, key.algorithm)
 }
 /// For services that choose the certificate while signing. Returns the path they used.
@@ -75,6 +78,10 @@ pub fn detached_certified(
     digest: &[u8],
 ) -> Result<(Detached, Vec<Vec<u8>>)> {
     use sha2::Digest;
+    // RFC 8419 mandates SHA-512 for Ed25519 CMS; this API currently accepts SHA-256 only.
+    if key.algorithm == Algorithm::Ed25519 {
+        return Err(Error::Algorithm);
+    }
     let attrs = signed_attributes(digest)?;
     let message = attrs.to_der().map_err(|_| Error::Certificate)?;
     let Certified { signature, chain } =
@@ -152,6 +159,9 @@ pub fn attach_timestamp(cms: &[u8], token: &[u8]) -> Result<Vec<u8>> {
         return Err(Error::Certificate);
     }
     let token = ContentInfo::from_der(token).map_err(|_| Error::Certificate)?;
+    if token.content_type != oid("1.2.840.113549.1.7.2") {
+        return Err(Error::Certificate);
+    }
     signers[0].unsigned_attrs = Some(
         SetOfVec::try_from(vec![attribute(
             "1.2.840.113549.1.9.16.2.14",

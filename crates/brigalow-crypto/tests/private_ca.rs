@@ -546,6 +546,14 @@ fn exercise(backend: &dyn KeyBackend) {
         )
         .is_err());
     assert!(ca.crl(2, &[([0; 16], now)], now).is_err());
+    assert!(ca.crl(2, &[([1; 16], now), ([1; 16], now)], now).is_err());
+    assert!(Issuer::new(
+        backend,
+        &ca_key,
+        vec![intermediate.clone()],
+        vec![b"bad".to_vec()]
+    )
+    .is_err());
     let untrusted =
         Issuer::new(backend, &ca_key, vec![intermediate], vec![chain[0].clone()]).unwrap();
     assert!(untrusted

@@ -18,6 +18,9 @@ pub struct Hsm {
 impl Hsm {
     /// Never initialise/reset an operator token here. Select its exact label and log in.
     pub fn open(module: &Path, label: &str, pin: String) -> Result<Self> {
+        if label.is_empty() {
+            return Err(Error::Backend);
+        }
         let pin = AuthPin::new(pin.into());
         let context = Pkcs11::new(module).map_err(|_| Error::Backend)?;
         context
@@ -70,6 +73,80 @@ impl Hsm {
             attributes.contains(&Attribute::Sensitive(true)),
             !attributes.contains(&Attribute::Extractable(false)),
         ))
+    }
+    fn public_key_in(s: &Session, key: &Key) -> Result<Vec<u8>> {
+        let object = Self::find(s, key, ObjectClass::PUBLIC_KEY)?;
+        match key.algorithm {
+            Algorithm::Rsa3072 => {
+                let a = s
+                    .get_attributes(
+                        object,
+                        &[AttributeType::Modulus, AttributeType::PublicExponent],
+                    )
+                    .map_err(|_| Error::Backend)?;
+                let n = a
+                    .iter()
+                    .find_map(|a| {
+                        if let Attribute::Modulus(v) = a {
+                            Some(v)
+                        } else {
+                            None
+                        }
+                    })
+                    .ok_or(Error::Backend)?;
+                let e = a
+                    .iter()
+                    .find_map(|a| {
+                        if let Attribute::PublicExponent(v) = a {
+                            Some(v)
+                        } else {
+                            None
+                        }
+                    })
+                    .ok_or(Error::Backend)?;
+                if n.is_empty() || n.len() > 1024 || e.is_empty() || e.len() > 64 {
+                    return Err(Error::Backend);
+                }
+                let n_bits = u32::try_from(n.len().checked_mul(8).ok_or(Error::Backend)?)
+                    .map_err(|_| Error::Backend)?;
+                let e_bits = u32::try_from(e.len().checked_mul(8).ok_or(Error::Backend)?)
+                    .map_err(|_| Error::Backend)?;
+                let rsa = PublicKey::new(
+                    BoxedUint::from_be_slice(n, n_bits).map_err(|_| Error::Backend)?,
+                    BoxedUint::from_be_slice(e, e_bits).map_err(|_| Error::Backend)?,
+                )
+                .map_err(|_| Error::Backend)?;
+                use rsa::traits::PublicKeyParts;
+                if rsa.n().bit_width() != 3072 {
+                    return Err(Error::Algorithm);
+                }
+                rsa.to_public_key_der()
+                    .map(|d| d.as_bytes().to_vec())
+                    .map_err(|_| Error::Backend)
+            }
+            Algorithm::P256 => {
+                let a = s
+                    .get_attributes(object, &[AttributeType::EcPoint])
+                    .map_err(|_| Error::Backend)?;
+                let point = a
+                    .iter()
+                    .find_map(|a| {
+                        if let Attribute::EcPoint(v) = a {
+                            Some(v)
+                        } else {
+                            None
+                        }
+                    })
+                    .ok_or(Error::Backend)?;
+                let point = OctetString::from_der(point).map_err(|_| Error::Backend)?;
+                p256::PublicKey::from_sec1_bytes(point.as_bytes())
+                    .map_err(|_| Error::Backend)?
+                    .to_public_key_der()
+                    .map(|d| d.as_bytes().to_vec())
+                    .map_err(|_| Error::Backend)
+            }
+            Algorithm::Ed25519 => Err(Error::Algorithm),
+        }
     }
 }
 impl KeyBackend for Hsm {
@@ -143,75 +220,7 @@ impl KeyBackend for Hsm {
     }
     fn public_key(&self, key: &Key) -> Result<Vec<u8>> {
         let s = self.session.lock().map_err(|_| Error::Backend)?;
-        let object = Self::find(&s, key, ObjectClass::PUBLIC_KEY)?;
-        match key.algorithm {
-            Algorithm::Rsa3072 => {
-                let a = s
-                    .get_attributes(
-                        object,
-                        &[AttributeType::Modulus, AttributeType::PublicExponent],
-                    )
-                    .map_err(|_| Error::Backend)?;
-                let n = a
-                    .iter()
-                    .find_map(|a| {
-                        if let Attribute::Modulus(v) = a {
-                            Some(v)
-                        } else {
-                            None
-                        }
-                    })
-                    .ok_or(Error::Backend)?;
-                let e = a
-                    .iter()
-                    .find_map(|a| {
-                        if let Attribute::PublicExponent(v) = a {
-                            Some(v)
-                        } else {
-                            None
-                        }
-                    })
-                    .ok_or(Error::Backend)?;
-                let n_bits = u32::try_from(n.len().checked_mul(8).ok_or(Error::Backend)?)
-                    .map_err(|_| Error::Backend)?;
-                let e_bits = u32::try_from(e.len().checked_mul(8).ok_or(Error::Backend)?)
-                    .map_err(|_| Error::Backend)?;
-                let rsa = PublicKey::new(
-                    BoxedUint::from_be_slice(n, n_bits).map_err(|_| Error::Backend)?,
-                    BoxedUint::from_be_slice(e, e_bits).map_err(|_| Error::Backend)?,
-                )
-                .map_err(|_| Error::Backend)?;
-                use rsa::traits::PublicKeyParts;
-                if rsa.n().bit_width() != 3072 {
-                    return Err(Error::Algorithm);
-                }
-                rsa.to_public_key_der()
-                    .map(|d| d.as_bytes().to_vec())
-                    .map_err(|_| Error::Backend)
-            }
-            Algorithm::P256 => {
-                let a = s
-                    .get_attributes(object, &[AttributeType::EcPoint])
-                    .map_err(|_| Error::Backend)?;
-                let point = a
-                    .iter()
-                    .find_map(|a| {
-                        if let Attribute::EcPoint(v) = a {
-                            Some(v)
-                        } else {
-                            None
-                        }
-                    })
-                    .ok_or(Error::Backend)?;
-                let point = OctetString::from_der(point).map_err(|_| Error::Backend)?;
-                p256::PublicKey::from_sec1_bytes(point.as_bytes())
-                    .map_err(|_| Error::Backend)?
-                    .to_public_key_der()
-                    .map(|d| d.as_bytes().to_vec())
-                    .map_err(|_| Error::Backend)
-            }
-            Algorithm::Ed25519 => Err(Error::Algorithm),
-        }
+        Self::public_key_in(&s, key)
     }
     fn sign_digest(
         &self,
@@ -222,28 +231,40 @@ impl KeyBackend for Hsm {
         check_digest(digest)?;
         let s = self.session.lock().map_err(|_| Error::Backend)?;
         let object = Self::find(&s, key, ObjectClass::PRIVATE_KEY)?;
-        match key.algorithm {
+        let signature = match key.algorithm {
             Algorithm::Rsa3072 => s
                 .sign(&Mechanism::RsaPkcs, object, &digest_info(digest)?)
-                .map_err(|_| Error::Backend),
+                .map_err(|_| Error::Backend)?,
             Algorithm::P256 => {
                 let raw = s
                     .sign(&Mechanism::Ecdsa, object, digest)
                     .map_err(|_| Error::Backend)?;
-                Ok(p256::ecdsa::Signature::from_slice(&raw)
+                p256::ecdsa::Signature::from_slice(&raw)
                     .map_err(|_| Error::Backend)?
                     .to_der()
                     .as_bytes()
-                    .to_vec())
+                    .to_vec()
             }
-            Algorithm::Ed25519 => Err(Error::Algorithm),
-        }
+            Algorithm::Ed25519 => return Err(Error::Algorithm),
+        };
+        // Self-verify before returning so a faulty HSM signature (e.g. RSA CRT fault) never leaves the boundary.
+        let public = Self::public_key_in(&s, key)?;
+        crate::audit::verify_digest(key.algorithm, &public, digest, &signature)
+            .map_err(|_| Error::Backend)?;
+        Ok(signature)
     }
     fn disable(&self, key: &Key) -> Result<()> {
         let s = self.session.lock().map_err(|_| Error::Backend)?;
         let object = Self::find(&s, key, ObjectClass::PRIVATE_KEY)?;
         s.update_attributes(object, &[Attribute::Sign(false)])
-            .map_err(|_| Error::Backend)
+            .map_err(|_| Error::Backend)?;
+        let attributes = s
+            .get_attributes(object, &[AttributeType::Sign])
+            .map_err(|_| Error::Backend)?;
+        if !attributes.contains(&Attribute::Sign(false)) {
+            return Err(Error::Backend);
+        }
+        Ok(())
     }
     fn is_lab(&self) -> bool {
         false

@@ -529,18 +529,26 @@ pub async fn queue(
         .collect();
     let ids: Vec<_> = requests.iter().map(|r| r.submission.request_id).collect();
     let sources = state.store.tenant(org).sources(&ids).await?;
+    let now = crate::auth::now();
     let (mut mine, mut others) = (vec![], vec![]);
     for r in requests {
         let source = sources.get(&r.submission.request_id);
+        let can_decide = r.approval.as_ref().is_some_and(|a| a.may_decide(p, now));
+        let why_not = r.approval.as_ref().and_then(|a| {
+            why_not(a, p, &people).or_else(|| {
+                (a.status(now) == brigalow_core::approvals::Status::Expired)
+                    .then(|| "This request has expired.".into())
+            })
+        });
         let row = Pending {
             href: href(&r),
             who: people.short(&r.requester),
-            why_not: r.approval.as_ref().and_then(|a| why_not(a, p, &people)),
+            why_not,
             closes: r.approval.as_ref().map(|a| When(a.expires_at)),
             name: r.submission.artifact_name,
             files: None,
         };
-        if row.why_not.is_none() {
+        if can_decide {
             mine.push((row, source));
         } else {
             others.push((row, source));
@@ -574,6 +582,9 @@ pub async fn form(
     web::check_origin(&state, &headers)?;
     let session = web::session(&state, &headers, org).await?;
     web::csrf(&session, Some(&input.csrf))?;
+    if !session.principal.allows(Action::Approve) {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
     let reason = input.reason.as_deref();
     if brigalow_core::approvals::reason(input.decision, reason).is_err() {
         let back = crate::intake::page_for(&state, &session.principal, id).await;

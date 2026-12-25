@@ -59,6 +59,35 @@ pub fn certificate_der(bytes: Vec<u8>) -> Result<Vec<u8>, ConfigError> {
     Ok(der)
 }
 
+pub fn pem_file(path: &Path) -> Result<Vec<u8>, ConfigError> {
+    let file =
+        std::fs::File::open(path).map_err(|_| ConfigError("cannot read certificate file"))?;
+    let mut bytes = Vec::new();
+    file.take(262_145)
+        .read_to_end(&mut bytes)
+        .map_err(|_| ConfigError("cannot read certificate file"))?;
+    if bytes.len() > 262_144 {
+        return Err(ConfigError("certificate too large"));
+    }
+    Ok(bytes)
+}
+
+pub fn add_ca_bundle(
+    mut builder: reqwest::ClientBuilder,
+    path: &Path,
+) -> Result<reqwest::ClientBuilder, ConfigError> {
+    let bytes = pem_file(path)?;
+    let certs = reqwest::Certificate::from_pem_bundle(&bytes)
+        .map_err(|_| ConfigError("invalid PEM certificate"))?;
+    if certs.is_empty() {
+        return Err(ConfigError("invalid PEM certificate"));
+    }
+    for cert in certs {
+        builder = builder.add_root_certificate(cert);
+    }
+    Ok(builder)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TsaConfig {
@@ -69,16 +98,13 @@ pub struct TsaConfig {
 }
 impl TsaConfig {
     pub fn client(&self) -> Result<brigalow_crypto::timestamp::Client, ConfigError> {
-        let read = |path: &PathBuf| {
-            std::fs::read(path).map_err(|_| ConfigError("cannot read TSA certificate"))
-        };
-        let signer = certificate_der(read(&self.signer_file)?)?;
+        let signer = certificate_der(pem_file(&self.signer_file)?)?;
         let anchors = self
             .anchors
             .iter()
-            .map(|path| certificate_der(read(path)?))
+            .map(|path| certificate_der(pem_file(path)?))
             .collect::<Result<Vec<_>, _>>()?;
-        let ca = self.tls_ca_file.as_ref().map(read).transpose()?;
+        let ca = self.tls_ca_file.as_deref().map(pem_file).transpose()?;
         brigalow_crypto::timestamp::Client::new(&self.url, ca.as_deref(), signer, anchors)
             .map_err(|_| ConfigError("invalid TSA configuration"))
     }
@@ -402,8 +428,16 @@ impl Config {
         };
         let text = lookup("BRIGALOW_CONFIG")?
             .map(|path| {
-                std::fs::read_to_string(path)
-                    .map_err(|_| ConfigError("cannot read configuration file"))
+                let file = std::fs::File::open(path)
+                    .map_err(|_| ConfigError("cannot read configuration file"))?;
+                let mut text = String::new();
+                file.take(1_048_577)
+                    .read_to_string(&mut text)
+                    .map_err(|_| ConfigError("cannot read configuration file"))?;
+                if text.len() > 1_048_576 {
+                    return Err(ConfigError("configuration file too large"));
+                }
+                Ok(text)
             })
             .transpose()?;
         Self::from_sources(text.as_deref().unwrap_or(""), lookup)
@@ -480,6 +514,28 @@ impl Config {
         if !rate_limit.valid() {
             return Err(ConfigError("invalid rate limit"));
         }
+        let db_host = env("BRIGALOW_DB_HOST")?
+            .or(file.db_host)
+            .unwrap_or_else(|| "127.0.0.1".into());
+        let db_port = match env("BRIGALOW_DB_PORT")? {
+            Some(p) => p
+                .parse()
+                .map_err(|_| ConfigError("invalid database port"))?,
+            None => file.db_port.unwrap_or(5432),
+        };
+        let db_name = env("BRIGALOW_DB_NAME")?
+            .or(file.db_name)
+            .unwrap_or_else(|| "brigalow".into());
+        let db_user = env("BRIGALOW_DB_USER")?
+            .or(file.db_user)
+            .unwrap_or_else(|| "brigalow_runtime".into());
+        if db_port == 0
+            || db_host.trim().is_empty()
+            || db_name.trim().is_empty()
+            || db_user.trim().is_empty()
+        {
+            return Err(ConfigError("invalid database connection settings"));
+        }
         Ok(Self {
             rate_limit,
             backend,
@@ -510,21 +566,10 @@ impl Config {
             email: file.email.unwrap_or_default(),
             mode,
             bind,
-            db_host: env("BRIGALOW_DB_HOST")?
-                .or(file.db_host)
-                .unwrap_or_else(|| "127.0.0.1".into()),
-            db_port: match env("BRIGALOW_DB_PORT")? {
-                Some(p) => p
-                    .parse()
-                    .map_err(|_| ConfigError("invalid database port"))?,
-                None => file.db_port.unwrap_or(5432),
-            },
-            db_name: env("BRIGALOW_DB_NAME")?
-                .or(file.db_name)
-                .unwrap_or_else(|| "brigalow".into()),
-            db_user: env("BRIGALOW_DB_USER")?
-                .or(file.db_user)
-                .unwrap_or_else(|| "brigalow_runtime".into()),
+            db_host,
+            db_port,
+            db_name,
+            db_user,
             db_ca_file: env("BRIGALOW_DB_CA_FILE")?
                 .map(PathBuf::from)
                 .or(file.db_ca_file),
@@ -613,6 +658,8 @@ impl Config {
                         matches!(u.scheme(), "http" | "https")
                             && u.host_str().is_some()
                             && u.path() == "/"
+                            && u.query().is_none()
+                            && u.fragment().is_none()
                             && u.username().is_empty()
                             && u.password().is_none()
                     })
@@ -633,11 +680,25 @@ impl Config {
                 registry_username,
             } => {
                 // A mutable tag would let the sandbox change without review.
-                if !image.contains("@sha256:")
+                let pinned = image.split_once("@sha256:").is_some_and(|(name, digest)| {
+                    !name.is_empty()
+                        && digest.len() == 64
+                        && digest
+                            .bytes()
+                            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                });
+                if !pinned
+                    || client_id.is_nil()
+                    || subscription.is_nil()
                     || resource_group.is_empty()
+                    || resource_group.len() > 90
                     || !resource_group
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                    || location.trim().is_empty()
+                    || subnet_id.trim().is_empty()
+                    || registry_server.trim().is_empty()
+                    || registry_username.trim().is_empty()
                 {
                     return Err(ConfigError(
                         "sandbox requires a digest-pinned image and a valid resource group",
@@ -793,5 +854,47 @@ mod tests {
             .set_permissions(std::fs::Permissions::from_mode(0o644))
             .unwrap();
         assert!(load("", &[("BRIGALOW_DB_PASSWORD_FILE", path)]).is_err());
+    }
+    #[test]
+    fn rejects_invalid_db_and_sandbox_settings() {
+        let secret = uuid::Uuid::new_v4().to_string();
+        assert!(load("db_port = 0", &[("BRIGALOW_DB_PASSWORD", &secret)]).is_err());
+        assert!(load("db_host = '  '", &[("BRIGALOW_DB_PASSWORD", &secret)]).is_err());
+        assert!(load("db_name = ''", &[("BRIGALOW_DB_PASSWORD", &secret)]).is_err());
+        assert!(load("db_user = ''", &[("BRIGALOW_DB_PASSWORD", &secret)]).is_err());
+
+        let http_bad = load(
+            r#"
+[intake]
+bindings = []
+[intake.scanner]
+kind = "http"
+url = "http://127.0.0.1:8088/?extra=1"
+token_file = "/nonexistent"
+"#,
+            &[("BRIGALOW_DB_PASSWORD", &secret)],
+        )
+        .unwrap();
+        assert!(http_bad.script_intake().is_err());
+
+        let aci_bad_digest = load(
+            r#"
+[intake]
+bindings = []
+[intake.scanner]
+kind = "azure_container_instances"
+client_id = "00000000-0000-0000-0000-000000000001"
+subscription = "00000000-0000-0000-0000-000000000002"
+resource_group = "rg-brigalow"
+location = "australiaeast"
+subnet_id = "/subscriptions/x/resourceGroups/rg/providers/Microsoft.Network/virtualNetworks/v/subnets/s"
+image = "reg.azurecr.io/sandbox@sha256:not-64-hex"
+registry_server = "reg.azurecr.io"
+registry_username = "user"
+"#,
+            &[("BRIGALOW_DB_PASSWORD", &secret)],
+        )
+        .unwrap();
+        assert!(aci_bad_digest.script_intake().is_err());
     }
 }

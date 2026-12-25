@@ -29,7 +29,8 @@ pub struct Feed {
 impl Tenant {
     /// Newest first.
     pub async fn activity(&self, search: &Search, limit: i64) -> Result<Vec<Entry>, Error> {
-        let starts: Vec<String> = search.actions.iter().map(|a| format!("{a}%")).collect();
+        let from_ms = search.from.map(|s| s.saturating_mul(1000));
+        let to_ms = search.to.map(|s| s.saturating_mul(1000));
         let mut tx = self.begin().await?;
         let rows: Vec<Json<Entry>> = sqlx::query_scalar(
             "WITH people AS (SELECT actor FROM brigalow.people
@@ -40,9 +41,10 @@ impl Tenant {
                  WHERE org_id=$1 AND $3::text IS NOT NULL AND strpos(lower(record->'submission'->>'artifact_name'), lower($3)) > 0)
              SELECT entry FROM brigalow.audit_entries
              WHERE org_id=$1 AND ($2::bigint IS NULL OR seq < $2)
-               AND ($6::bigint IS NULL OR (entry->>'at')::bigint >= $6 * 1000)
-               AND ($7::bigint IS NULL OR (entry->>'at')::bigint < $7 * 1000)
-               AND (cardinality($4::text[]) = 0 OR entry->>'action' LIKE ANY ($4))
+               AND ($6::bigint IS NULL OR (entry->>'at')::bigint >= $6)
+               AND ($7::bigint IS NULL OR (entry->>'at')::bigint < $7)
+               AND (cardinality($4::text[]) = 0
+                    OR EXISTS (SELECT 1 FROM unnest($4::text[]) AS prefix WHERE starts_with(entry->>'action', prefix)))
                AND ($3::text IS NULL OR strpos(lower(entry::text), lower($3)) > 0
                     OR entry->>'actor' IN (SELECT actor FROM people)
                     OR entry->>'subject' IN (SELECT actor FROM people)
@@ -52,10 +54,10 @@ impl Tenant {
         .bind(self.org_id)
         .bind(search.before)
         .bind(&search.text)
-        .bind(&starts)
+        .bind(&search.actions)
         .bind(limit.clamp(1, 1000))
-        .bind(search.from)
-        .bind(search.to)
+        .bind(from_ms)
+        .bind(to_ms)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -63,6 +65,9 @@ impl Tenant {
     }
     /// File names for the requests and scripts among these IDs, and whether each is a script.
     pub async fn file_names(&self, ids: &[Uuid]) -> Result<HashMap<Uuid, (String, bool)>, Error> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
         let mut tx = self.begin().await?;
         let rows: Vec<(Uuid, Option<String>, bool)> = sqlx::query_as(
             "SELECT id, record->'submission'->>'artifact_name', false FROM brigalow.sign_requests WHERE org_id=$1 AND id=ANY($2)

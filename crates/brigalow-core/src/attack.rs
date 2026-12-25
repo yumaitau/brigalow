@@ -9,7 +9,8 @@ const POWERSHELL: &str = "T1059.001";
 const VISUAL_BASIC: &str = "T1059.005";
 
 pub fn techniques(finding: &Finding) -> &'static [&'static str] {
-    let mentions = |word: &str| finding.detail.contains(word);
+    let detail = finding.detail.to_ascii_lowercase();
+    let mentions = |word: &str| detail.contains(word);
     match finding.rule.as_str() {
         "encoded-command" => &["T1027.010", POWERSHELL],
         "child-powershell" | "dynamic-code" | "execution-policy" => &[POWERSHELL],
@@ -45,14 +46,17 @@ pub fn techniques(finding: &Finding) -> &'static [&'static str] {
         "installer-runs" => &["T1218.007"],
         "system-tool-abuse" if mentions("certutil") => &["T1140", "T1105"],
         "system-tool-abuse" if mentions("bitsadmin") => &["T1197"],
+        "system-tool-abuse" if mentions("cmstp") => &["T1218.003"],
+        "system-tool-abuse" if mentions("installutil") => &["T1218.004"],
         "system-tool-abuse" if mentions("mshta") => &["T1218.005"],
         "system-tool-abuse" if mentions("regsvr32") => &["T1218.010"],
         "system-tool-abuse" if mentions("rundll32") => &["T1218.011"],
+        "system-tool-abuse" if mentions("msbuild") => &["T1127.001"],
         "system-tool-abuse" if mentions("wmic") => &["T1047"],
         "system-tool-abuse" => &["T1059.005"],
-        "system-change" if mentions("ScheduledTask") => &["T1053.005"],
-        "system-change" if mentions("LocalUser") => &["T1136.001"],
-        "system-change" if mentions("LocalGroupMember") => &["T1098.007"],
+        "system-change" if mentions("scheduledtask") => &["T1053.005"],
+        "system-change" if mentions("localuser") => &["T1136.001"],
+        "system-change" if mentions("localgroupmember") => &["T1098.007"],
         "system-change" => &["T1543.003"],
         _ => &[],
     }
@@ -157,7 +161,12 @@ mod tests {
     fn ids_look_like_attack_ids() {
         for (rule, detail) in [
             ("system-change", "New-LocalUser"),
+            ("system-change", "register-scheduledtask"),
             ("system-tool-abuse", "mshta"),
+            ("system-tool-abuse", "CertUtil.exe"),
+            ("system-tool-abuse", "InstallUtil.exe"),
+            ("system-tool-abuse", "MSBuild.exe"),
+            ("system-tool-abuse", "CMSTP.exe"),
             ("log-tamper", ""),
         ] {
             for id in techniques(&finding(rule, detail)) {
@@ -170,5 +179,25 @@ mod tests {
                 assert!(main.bytes().chain(sub.bytes()).all(|b| b.is_ascii_digit()));
             }
         }
+        assert_eq!(
+            techniques(&finding("system-tool-abuse", "Runs CertUtil.exe")),
+            &["T1140", "T1105"]
+        );
+        assert_eq!(
+            techniques(&finding("system-tool-abuse", "Runs InstallUtil.exe")),
+            &["T1218.004"]
+        );
+        assert_eq!(
+            techniques(&finding("system-tool-abuse", "Runs MSBuild.exe")),
+            &["T1127.001"]
+        );
+        assert_eq!(
+            techniques(&finding("system-tool-abuse", "Runs CMSTP.exe")),
+            &["T1218.003"]
+        );
+        assert_eq!(
+            techniques(&finding("system-change", "register-scheduledtask")),
+            &["T1053.005"]
+        );
     }
 }

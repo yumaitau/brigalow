@@ -135,9 +135,12 @@ impl Identity {
         let mut pending = self.pending.lock().await;
         let key = hash(state);
         let p = pending.get(&key).ok_or(AuthError)?;
+        if p.expires <= Instant::now() {
+            pending.remove(&key);
+            return Err(AuthError);
+        }
         if p.org != org
             || p.provider != provider
-            || p.expires <= Instant::now()
             || !bool::from(p.browser_hash.as_bytes().ct_eq(hash(browser).as_bytes()))
         {
             return Err(AuthError);
@@ -213,6 +216,7 @@ fn validate_cli_claims(
     now: i64,
 ) -> Result<(), AuthError> {
     let issued = claims["iat"].as_i64().ok_or(AuthError)?;
+    let expires = claims["exp"].as_i64().ok_or(AuthError)?;
     let allowed = |value: &str| cli.clients.iter().any(|c| c == value);
     if claims["aud"].as_str() != Some(client)
         || !claims["azp"].as_str().is_some_and(allowed)
@@ -222,6 +226,7 @@ fn validate_cli_claims(
         || claims["idtyp"].as_str() == Some("app")
         || issued < 0
         || issued > now + 30
+        || issued >= expires
     {
         return Err(AuthError);
     }
@@ -326,5 +331,37 @@ mod tests {
             "openid"
         )
         .is_err());
+    }
+
+    #[test]
+    fn cli_claims_require_valid_exp_after_iat_and_delegated_scope() {
+        let cli = CliConfig {
+            clients: vec!["az-cli".into()],
+            scope: "user_impersonation".into(),
+        };
+        let valid = serde_json::json!({
+            "aud": "client-1",
+            "azp": "az-cli",
+            "scp": "openid user_impersonation",
+            "iat": 1000,
+            "exp": 4600,
+        });
+        assert!(validate_cli_claims(&valid, "client-1", &cli, 1010).is_ok());
+
+        let mut inverted = valid.clone();
+        inverted["exp"] = serde_json::json!(1000);
+        assert!(validate_cli_claims(&inverted, "client-1", &cli, 1010).is_err());
+
+        let mut app_only = valid.clone();
+        app_only["idtyp"] = serde_json::json!("app");
+        assert!(validate_cli_claims(&app_only, "client-1", &cli, 1010).is_err());
+
+        let mut wrong_client = valid.clone();
+        wrong_client["azp"] = serde_json::json!("other");
+        assert!(validate_cli_claims(&wrong_client, "client-1", &cli, 1010).is_err());
+
+        let mut missing_exp = valid.clone();
+        missing_exp.as_object_mut().unwrap().remove("exp");
+        assert!(validate_cli_claims(&missing_exp, "client-1", &cli, 1010).is_err());
     }
 }

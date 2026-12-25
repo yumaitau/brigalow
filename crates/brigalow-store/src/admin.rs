@@ -36,7 +36,11 @@ impl Admin {
     }
     /// Same UUID/name is idempotent; conflicts never rename an existing tenant.
     pub async fn create_org(&self, org_id: Uuid, name: &str) -> Result<bool, Error> {
-        if name.is_empty() || name.len() > 200 || org_id.is_nil() {
+        if name.trim().is_empty()
+            || name.chars().count() > 200
+            || name.chars().any(char::is_control)
+            || org_id.is_nil()
+        {
             return Err(Error::Invalid);
         }
         let mut tx = self.pool.begin().await?;
@@ -79,7 +83,12 @@ impl Admin {
     }
     /// Fixed-ID project so key and portal configuration can be written before first sign-in.
     pub async fn create_project(&self, org_id: Uuid, id: Uuid, name: &str) -> Result<bool, Error> {
-        if name.is_empty() || name.chars().count() > 200 || org_id.is_nil() || id.is_nil() {
+        if name.trim().is_empty()
+            || name.chars().count() > 200
+            || name.chars().any(char::is_control)
+            || org_id.is_nil()
+            || id.is_nil()
+        {
             return Err(Error::Invalid);
         }
         let tenant = Tenant {

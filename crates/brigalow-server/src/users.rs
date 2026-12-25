@@ -234,7 +234,7 @@ pub(crate) fn row(user: &User, provider: &str) -> Row {
             roles
                 .iter()
                 .map(|r| match &user.access.file_types {
-                    Some(types) if *r == Role::Submitter => {
+                    Some(types) if *r == Role::Submitter && !types.is_empty() => {
                         format!("Submitter ({} only)", endings(types))
                     }
                     _ => role_name(*r).into(),
@@ -419,6 +419,9 @@ pub async fn change(
 ) -> Result<Response> {
     web::check_origin(&state, &headers)?;
     let session = admin(&state, &headers, org).await?;
+    if fields.len() > 100 {
+        return Err(WebError(StatusCode::BAD_REQUEST));
+    }
     let all = |name: &str| {
         fields
             .iter()
@@ -437,10 +440,18 @@ pub async fn change(
                 .iter()
                 .map(|r| Role::parse(r).ok_or(WebError(StatusCode::BAD_REQUEST)))
                 .collect::<Result<Vec<_>>>()?;
+            if roles.iter().any(|role| !role.can_be_given()) {
+                return Err(WebError(StatusCode::UNPROCESSABLE_ENTITY));
+            }
             let types = all("type");
             if types.iter().any(|t| !FILE_TYPES.contains(&t.as_str())) {
                 return Err(WebError(StatusCode::BAD_REQUEST));
             }
+            let types: Vec<String> = FILE_TYPES
+                .into_iter()
+                .filter(|t| types.iter().any(|chosen| chosen == t))
+                .map(String::from)
+                .collect();
             let submits = roles
                 .iter()
                 .chain(&user.group_roles)
@@ -461,10 +472,12 @@ pub async fn change(
                     .into_iter()
                     .filter(|r| !user.group_roles.contains(r))
                     .collect(),
-                // Everything on offer means no limit, so a type added later is allowed too.
-                file_types: file_types(crate::intake::takes(&state, org))
-                    .any(|t| types.iter().all(|chosen| chosen != t))
-                    .then_some(types),
+                // Everything on offer (or nothing ticked for a non-submitter) means no limit,
+                // so a type added later is allowed too and an empty restriction is never stored.
+                file_types: (!types.is_empty()
+                    && file_types(crate::intake::takes(&state, org))
+                        .any(|t| types.iter().all(|chosen| chosen != t)))
+                .then_some(types),
                 ..access
             };
             tenant.set_access(by, &user.actor, &access).await?;

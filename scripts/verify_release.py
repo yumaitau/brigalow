@@ -2,8 +2,10 @@
 """Verify manifest signature and every payload digest. Pin the public key independently."""
 import argparse
 import hashlib
+import hmac
 import json
 import pathlib
+import re
 import subprocess
 def require(condition, message):
     if not condition:
@@ -26,5 +28,8 @@ files = manifest.get("files")
 require(isinstance(files, dict) and 0 < len(files) <= 20, "invalid manifest file list")
 for name, digest in files.items():
     require(isinstance(name, str) and isinstance(digest, str) and pathlib.Path(name).name == name and name not in [".", ".."], "invalid artifact path")
-    require(hashlib.sha256((a.directory / name).read_bytes()).hexdigest() == digest, "artifact digest mismatch")
+    require(re.fullmatch(r"[0-9a-f]{64}", digest), "invalid artifact digest")
+    target = a.directory / name
+    require(not target.is_symlink() and target.is_file(), "artifact must be a regular file")
+    require(hmac.compare_digest(hashlib.sha256(target.read_bytes()).hexdigest(), digest), "artifact digest mismatch")
 print("Lab release signature and payload digests verified; identity depends on independently trusting the public key")

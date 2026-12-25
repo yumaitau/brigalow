@@ -40,6 +40,9 @@ impl Tenant {
         Ok(())
     }
     pub async fn people(&self, actors: &[String]) -> Result<HashMap<String, Person>, Error> {
+        if actors.is_empty() {
+            return Ok(HashMap::new());
+        }
         let mut tx = self.begin().await?;
         let rows: Vec<(String, String, Option<String>, bool)> = sqlx::query_as(
             "SELECT p.actor, p.name, p.login, EXISTS (

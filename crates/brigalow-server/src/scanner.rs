@@ -47,6 +47,7 @@ impl Drop for Cleanup<'_> {
                 self.scanner
                     .client
                     .delete(&self.url)
+                    .timeout(Duration::from_secs(15))
                     .bearer_auth(token.as_str())
                     .send()
                     .is_ok_and(|r| r.status().is_success())
@@ -136,6 +137,7 @@ impl Scanner {
         json_body(
             self.client
                 .put(&url)
+                .timeout(Duration::from_secs(30))
                 .bearer_auth(bearer()?.as_str())
                 .json(&body)
                 .send()
@@ -152,6 +154,7 @@ impl Scanner {
             let Ok(group) = self
                 .client
                 .get(&url)
+                .timeout(Duration::from_secs(20))
                 .bearer_auth(bearer()?.as_str())
                 .send()
                 .map_err(|_| ())

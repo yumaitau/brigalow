@@ -109,10 +109,7 @@ fn client(ca: Option<&PathBuf>) -> Result<reqwest::Client, &'static str> {
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(20));
     if let Some(path) = ca {
-        let bytes = std::fs::read(path).map_err(|_| "cannot read SIEM TLS CA")?;
-        builder = builder.add_root_certificate(
-            reqwest::Certificate::from_pem(&bytes).map_err(|_| "invalid SIEM TLS CA")?,
-        );
+        builder = crate::config::add_ca_bundle(builder, path).map_err(|_| "invalid SIEM TLS CA")?;
     }
     builder.build().map_err(|_| "cannot build SIEM client")
 }
@@ -129,8 +126,9 @@ fn syslog_tls(ca: &std::path::Path) -> Result<tokio_rustls::TlsConnector, &'stat
         pki_types::{pem::PemObject, CertificateDer},
         ClientConfig, RootCertStore,
     };
+    let bytes = crate::config::pem_file(ca).map_err(|_| "cannot read SIEM TLS CA")?;
     let mut roots = RootCertStore::empty();
-    for cert in CertificateDer::pem_file_iter(ca).map_err(|_| "cannot read SIEM TLS CA")? {
+    for cert in CertificateDer::pem_slice_iter(&bytes) {
         roots
             .add(cert.map_err(|_| "invalid SIEM TLS CA")?)
             .map_err(|_| "invalid SIEM TLS CA")?;
@@ -150,6 +148,9 @@ pub fn build(configs: &[Config]) -> Result<Vec<Arc<Feed>>, &'static str> {
     configs
         .iter()
         .map(|config| {
+            if config.org.is_nil() {
+                return Err("SIEM requires a valid organisation");
+            }
             let named = !config.name.trim().is_empty()
                 && config.name.chars().count() <= 80
                 && !config.name.chars().any(char::is_control);
@@ -189,13 +190,17 @@ pub fn build(configs: &[Config]) -> Result<Vec<Arc<Feed>>, &'static str> {
                 } => {
                     let plain = |v: &str| {
                         !v.is_empty()
+                            && v.len() <= 256
                             && v.bytes()
                                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
                     };
-                    if !plain(rule_id) || !plain(stream) {
+                    if client_id.is_nil() || !plain(rule_id) || !plain(stream) {
                         return Err("invalid Sentinel rule or stream");
                     }
                     let mut url = https(endpoint)?;
+                    if url.path() != "/" {
+                        return Err("Sentinel endpoint must not include a path");
+                    }
                     url.set_path(&format!("/dataCollectionRules/{rule_id}/streams/{stream}"));
                     url.set_query(Some("api-version=2023-01-01"));
                     let identity =
@@ -214,14 +219,19 @@ pub fn build(configs: &[Config]) -> Result<Vec<Arc<Feed>>, &'static str> {
                     host,
                     port,
                     tls_ca_file,
-                } => (
-                    "Syslog",
-                    Route::Syslog {
-                        name: host.clone().try_into().map_err(|_| "invalid syslog host")?,
-                        address: (host.clone(), *port),
-                        tls: syslog_tls(tls_ca_file)?,
-                    },
-                ),
+                } => {
+                    if *port == 0 || host.is_empty() {
+                        return Err("invalid syslog host or port");
+                    }
+                    (
+                        "Syslog",
+                        Route::Syslog {
+                            name: host.clone().try_into().map_err(|_| "invalid syslog host")?,
+                            address: (host.clone(), *port),
+                            tls: syslog_tls(tls_ca_file)?,
+                        },
+                    )
+                }
             };
             Ok(Arc::new(Feed {
                 org: config.org,
@@ -417,8 +427,10 @@ impl Feed {
     ) -> Result<bool, brigalow_store::Error> {
         match self.send(batch).await {
             Ok(()) => {
-                let last = batch.last().map_or(0, |(e, _)| e.seq as i64);
-                tenant.feed_sent(&self.name, last).await?;
+                if let Some((e, _)) = batch.last() {
+                    let last = i64::try_from(e.seq).map_err(|_| brigalow_store::Error::Invalid)?;
+                    tenant.feed_sent(&self.name, last).await?;
+                }
                 Ok(true)
             }
             Err(problem) => {
@@ -497,5 +509,41 @@ mod tests {
             assert!(https(bad).is_err(), "{bad}");
         }
         assert!(https("https://siem.example:8088/services/collector/event").is_ok());
+    }
+    #[test]
+    fn rejects_zero_syslog_port_and_malformed_sentinel_config() {
+        let org = Uuid::from_u128(1);
+        assert!(build(&[Config {
+            org,
+            name: "syslog".into(),
+            to: To::Syslog {
+                host: "siem.example".into(),
+                port: 0,
+                tls_ca_file: PathBuf::from("/nonexistent"),
+            },
+        }])
+        .is_err());
+        assert!(build(&[Config {
+            org,
+            name: "sentinel".into(),
+            to: To::Sentinel {
+                endpoint: "https://dce.eastus-1.ingest.monitor.azure.com/unexpected".into(),
+                rule_id: "dcr-123".into(),
+                stream: "Custom-Brigalow".into(),
+                client_id: Uuid::from_u128(2),
+            },
+        }])
+        .is_err());
+        assert!(build(&[Config {
+            org,
+            name: "sentinel".into(),
+            to: To::Sentinel {
+                endpoint: "https://dce.eastus-1.ingest.monitor.azure.com".into(),
+                rule_id: "dcr-123".into(),
+                stream: "Custom-Brigalow".into(),
+                client_id: Uuid::nil(),
+            },
+        }])
+        .is_err());
     }
 }

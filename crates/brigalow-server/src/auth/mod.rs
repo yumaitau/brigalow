@@ -126,9 +126,11 @@ impl Identity {
         }
         let mut names = std::collections::HashSet::new();
         for a in &config.authorities {
-            if !valid(&a.issuer)
+            if a.org_id.is_nil()
+                || !valid(&a.issuer)
                 || !valid(&a.jwks_url)
                 || a.name.is_empty()
+                || a.name.len() > 64
                 || !a
                     .name
                     .bytes()
@@ -141,6 +143,8 @@ impl Identity {
                 if !valid(&h.authorization_url)
                     || !valid(&h.token_url)
                     || h.client_id.is_empty()
+                    || h.client_id.chars().any(char::is_control)
+                    || h.scope.chars().any(char::is_control)
                     || !h.scope.split(' ').any(|s| s == "openid")
                     || !["sub", "oid"].contains(&h.subject_claim.as_str())
                 {
@@ -149,9 +153,13 @@ impl Identity {
                 if h.cli.as_ref().is_some_and(|c| {
                     h.subject_claim != "oid"
                         || c.scope.is_empty()
-                        || c.scope.contains(' ')
+                        || c.scope
+                            .chars()
+                            .any(|ch| ch.is_whitespace() || ch.is_control())
                         || c.clients.is_empty()
-                        || c.clients.iter().any(String::is_empty)
+                        || c.clients
+                            .iter()
+                            .any(|cl| cl.is_empty() || cl.chars().any(char::is_control))
                 }) {
                     return Err(AuthError);
                 }
@@ -168,7 +176,11 @@ impl Identity {
                 }
             }
             for r in &a.workloads {
-                if r.claims.is_empty() {
+                if r.project.is_nil()
+                    || r.policy.is_nil()
+                    || r.claims.is_empty()
+                    || r.claims.iter().any(|(k, v)| k.is_empty() || v.is_empty())
+                {
                     return Err(AuthError);
                 }
             }
@@ -179,10 +191,7 @@ impl Identity {
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(5));
         if let Some(path) = &config.ca_file {
-            builder = builder.add_root_certificate(
-                reqwest::Certificate::from_pem(&std::fs::read(path).map_err(|_| AuthError)?)
-                    .map_err(|_| AuthError)?,
-            );
+            builder = crate::config::add_ca_bundle(builder, path).map_err(|_| AuthError)?;
         }
         Ok(Arc::new(Self {
             config,
@@ -209,7 +218,7 @@ impl Identity {
         let mut body = Vec::new();
         while let Some(chunk) = stream.next().await {
             let chunk = chunk.map_err(|_| AuthError)?;
-            if body.len() + chunk.len() > 1_048_576 {
+            if body.len().saturating_add(chunk.len()) > 1_048_576 {
                 return Err(AuthError);
             }
             body.extend_from_slice(&chunk);

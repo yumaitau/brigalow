@@ -90,11 +90,12 @@ pub(crate) fn verify_managed(
         .iter()
         .find(|a| Some(&a.name) == record.anchor.as_ref())
         .ok_or(brigalow_crypto::Error::Certificate)?;
+    let at = u64::try_from(crate::auth::now()).map_err(|_| brigalow_crypto::Error::Backend)?;
     let trust = certificates::validate_chain(
         &artifact_signing::leaf_public_key(chain)?,
         chain,
         std::slice::from_ref(&anchor.der),
-        crate::auth::now() as u64,
+        at,
     )?;
     if trust != TrustTier::Private
         || record.profile_ekus.is_empty()
@@ -254,7 +255,8 @@ pub async fn mutate(
             } else {
                 input.chain.ok_or(WebError(StatusCode::BAD_REQUEST))?
             };
-            let at = crate::auth::now() as u64;
+            let at = u64::try_from(crate::auth::now())
+                .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
             let all_roots: Vec<_> = service.anchors.iter().map(|a| a.der.clone()).collect();
             let mut trust =
                 certificates::validate_chain(&record.public_key, &chain, &all_roots, at)
@@ -336,7 +338,7 @@ pub async fn mutate(
             .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?
             .map_err(crypto)?;
     }
-    record.revision += 1;
+    record.revision = record.revision.saturating_add(1);
     Ok(Json(serde_json::to_value(record).map_err(|_| {
         WebError(StatusCode::INTERNAL_SERVER_ERROR)
     })?))

@@ -81,6 +81,22 @@ fn at_aud_02_signed_checkpoint_rejects_replacement_and_suffix_truncation() {
                 .success()
         };
         assert!(verify());
+        // Flag order between --checkpoint and --public-key does not matter.
+        assert!(Command::new(env!("CARGO_BIN_EXE_brig"))
+            .current_dir(d)
+            .args([
+                "audit",
+                "verify",
+                "audit.jsonl",
+                "--public-key",
+                "public.der",
+                "--checkpoint",
+                "checkpoint.json",
+            ])
+            .output()
+            .unwrap()
+            .status
+            .success());
         std::fs::write(
             d.join("audit.jsonl"),
             format!("{}\n", serde_json::to_string(&one).unwrap()),

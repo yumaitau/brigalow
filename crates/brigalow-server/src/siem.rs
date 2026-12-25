@@ -29,7 +29,7 @@ pub(crate) struct Connection {
 }
 impl Connection {
     pub fn behind(&self) -> i64 {
-        self.total - self.sent
+        self.total.saturating_sub(self.sent)
     }
     /// Searches to paste in, with what each one finds.
     pub fn searches(&self) -> Vec<(&'static str, String)> {

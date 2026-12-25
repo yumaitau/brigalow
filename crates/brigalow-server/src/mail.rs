@@ -124,7 +124,7 @@ impl Elsewhere {
             .await
             .map_err(|_| "Brigalow couldn\u{2019}t reach Microsoft\u{2019}s sign-in service.")?;
         if !response.status().is_success() {
-            let refusal: Refusal = response.json().await.unwrap_or_default();
+            let refusal: Refusal = bounded_json(response, 64 * 1024).await.unwrap_or_default();
             // Entra's two ways of saying the app isn't in that tenant.
             return Err(
                 if refusal
@@ -138,22 +138,58 @@ impl Elsewhere {
                 },
             );
         }
-        let answer: Answer = response.json().await.map_err(|_| {
-            "Microsoft\u{2019}s sign-in service gave an answer Brigalow can\u{2019}t use."
-        })?;
+        let answer: Answer = bounded_json(response, 64 * 1024)
+            .await
+            .filter(|a: &Answer| !a.access_token.is_empty() && a.expires_in > 0)
+            .ok_or(
+                "Microsoft\u{2019}s sign-in service gave an answer Brigalow can\u{2019}t use.",
+            )?;
         let token = Zeroizing::new(answer.access_token);
-        *cached = Some((token.clone(), now + answer.expires_in - 300));
+        let ttl = answer.expires_in.clamp(0, 86_400 * 30).saturating_sub(300);
+        *cached = Some((token.clone(), now.saturating_add(ttl)));
         Ok(token)
     }
 }
+async fn bounded_json<T: serde::de::DeserializeOwned>(
+    mut response: reqwest::Response,
+    max: usize,
+) -> Option<T> {
+    let mut body = vec![];
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if body.len().checked_add(chunk.len())? > max {
+            return None;
+        }
+        body.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&body).ok()
+}
 /// One plain address: no display name, no list, nothing that could add a header.
 pub(crate) fn address(value: &str) -> bool {
-    let plain = |c: char| c.is_ascii_alphanumeric() || "!#$%&'*+-/=?^_`{|}~.@".contains(c);
-    value.len() <= 254
-        && value.chars().all(plain)
-        && value.split_once('@').is_some_and(|(name, domain)| {
-            !name.is_empty() && domain.contains('.') && !domain.contains('@')
+    let local = |c: char| c.is_ascii_alphanumeric() || "!#$%&'*+-/=?^_`{|}~.".contains(c);
+    if value.len() > 254 {
+        return false;
+    }
+    let Some((name, domain)) = value.split_once('@') else {
+        return false;
+    };
+    if name.is_empty()
+        || name.len() > 64
+        || name.starts_with('.')
+        || name.ends_with('.')
+        || name.contains("..")
+        || !name.chars().all(local)
+    {
+        return false;
+    }
+    let labels: Vec<_> = domain.split('.').collect();
+    labels.len() >= 2
+        && labels.iter().all(|l| {
+            (1..=63).contains(&l.len())
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+                && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
         })
+        && labels.last().is_some_and(|tld| tld.len() >= 2)
 }
 pub fn build(configs: &[Config], site: Option<&str>) -> Result<Vec<Arc<Mailer>>, &'static str> {
     let mut seen = std::collections::BTreeSet::new();
@@ -226,10 +262,8 @@ impl Mailer {
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(20));
         if let Some(path) = &c.tls_ca_file {
-            let bytes = std::fs::read(path).map_err(|_| "cannot read Graph TLS CA")?;
-            client = client.add_root_certificate(
-                reqwest::Certificate::from_pem(&bytes).map_err(|_| "invalid Graph TLS CA")?,
-            );
+            client =
+                crate::config::add_ca_bundle(client, path).map_err(|_| "invalid Graph TLS CA")?;
         }
         Ok(Self {
             org: c.org,
@@ -736,6 +770,11 @@ impl Mailer {
                     });
                 }
             }
+            for mail in &due {
+                if !KINDS.iter().any(|(kind, _, _)| *kind == mail.kind) {
+                    stale.push(mail.id);
+                }
+            }
             tenant.mail_done(&stale, "not needed any more").await?;
             if sections.is_empty() {
                 tenant.mail_done(&used, "not needed any more").await?;
@@ -771,9 +810,10 @@ impl Mailer {
                     // Old news isn't worth sending when the mailbox comes back.
                     if first.tries >= 40 {
                         tenant.mail_done(&used, "gave up").await?;
+                    } else {
+                        let wait = (60_i64 << first.tries.clamp(0, 6)).min(HOUR);
+                        tenant.mail_later(&used, wait).await?;
                     }
-                    let wait = (60_i64 << first.tries.clamp(0, 6)).min(HOUR);
-                    tenant.mail_later(&used, wait).await?;
                     tenant.mail_result(Some(problem)).await?;
                     return Ok(());
                 }
@@ -897,10 +937,17 @@ async fn result(
     tenant: &Tenant,
     name: &impl Fn(&str) -> String,
 ) -> Result<Option<Vec<(&'static str, String)>>, brigalow_store::Error> {
-    use brigalow_core::approvals::Decision;
     let Some(progress) = tenant.progress(request.submission.request_id).await? else {
         return Ok(None);
     };
+    Ok(result_lines(request.state, &progress, name))
+}
+fn result_lines(
+    state: RequestState,
+    progress: &brigalow_store::approvals::Progress,
+    name: &impl Fn(&str) -> String,
+) -> Option<Vec<(&'static str, String)>> {
+    use brigalow_core::approvals::Decision;
     let by = |decision| {
         progress
             .decisions
@@ -910,7 +957,7 @@ async fn result(
             .collect::<Vec<_>>()
             .join(", ")
     };
-    Ok(Some(match request.state {
+    Some(match state {
         RequestState::Signed => vec![
             ("Result", "Signed".into()),
             ("Approved by", by(Decision::Approve)),
@@ -919,8 +966,12 @@ async fn result(
                 "Download the signed copy and use that one.".into(),
             ),
         ],
-        RequestState::Rejected if crate::outcome::by_a_person(&progress) => {
-            let reason = progress.decisions.iter().find_map(|d| d.reason.clone());
+        RequestState::Rejected if crate::outcome::by_a_person(progress) => {
+            let reason = progress
+                .decisions
+                .iter()
+                .find(|d| d.decision == Decision::Deny)
+                .and_then(|d| d.reason.clone());
             vec![
                 ("Result", "Rejected".into()),
                 ("Rejected by", by(Decision::Deny)),
@@ -945,8 +996,8 @@ async fn result(
             ("Result", "Couldn\u{2019}t be signed".into()),
             ("What to do next", "Open it to see why.".into()),
         ],
-        _ => return Ok(None),
-    }))
+        _ => return None,
+    })
 }
 /// Runs until the server stops.
 pub async fn run(state: AppState, mailer: Arc<Mailer>) {
@@ -1109,7 +1160,7 @@ mod tests {
             let identity = brigalow_crypto::azure::ManagedIdentity::new(
                 "http://127.0.0.1:1/token",
                 "h".into(),
-                Uuid::nil(),
+                Uuid::from_u128(1),
                 EXCHANGE,
             )
             .unwrap();
@@ -1177,5 +1228,57 @@ mod tests {
             section("Audit log", "Open the page", &["x"]),
         ];
         assert_eq!(subject(&mixed), "2 updates from Brigalow");
+    }
+    #[test]
+    fn address_rejects_malformed_domains_and_local_parts() {
+        for good in [
+            "brigalow@example.gov.au",
+            "first.last+tag@sub-1.example.test",
+        ] {
+            assert!(address(good), "{good}");
+        }
+        for bad in [
+            "a@.b",
+            "a@b.",
+            "a@..b",
+            "a@b/c.d",
+            "a@-b.example",
+            "a@b-.example",
+            ".a@example.com",
+            "a..b@example.com",
+            "a@example.c",
+            "a@b@c.com",
+            "Name <a@example.com>",
+        ] {
+            assert!(!address(bad), "{bad}");
+        }
+    }
+    #[test]
+    fn rejection_email_quotes_denial_reason_not_earlier_approval_note() {
+        use brigalow_core::approvals::Decision;
+        use brigalow_store::approvals::{Decided, Progress};
+        let progress = Progress {
+            state: "rejected".into(),
+            failure: Some("approval_denied".into()),
+            approval: None,
+            closed_at: Some(1_700_000_000),
+            decisions: vec![
+                Decided {
+                    actor: "alex".into(),
+                    decision: Decision::Approve,
+                    reason: Some("Looks fine to me".into()),
+                    at: 1_700_000_000,
+                },
+                Decided {
+                    actor: "sam".into(),
+                    decision: Decision::Deny,
+                    reason: Some("Contains hardcoded credential".into()),
+                    at: 1_700_000_010,
+                },
+            ],
+        };
+        let lines = result_lines(RequestState::Rejected, &progress, &|a| a.to_string()).unwrap();
+        assert!(lines.contains(&("Rejected by", "sam".into())));
+        assert!(lines.contains(&("Why", "Contains hardcoded credential".into())));
     }
 }
