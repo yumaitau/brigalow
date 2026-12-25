@@ -13,7 +13,7 @@
 <td data-label="For">{{ p.purpose }}</td>
 <td data-label="Key"><span class="note"><a href="/orgs/{{ shell.org }}/keys/{{ p.key_id }}"><code>{{ p.key_short }}</code></a><small>{{ p.key_trust_label }}, {{ p.algorithms }}</small></span></td>
 <td data-label="Who approves">{{ p.approval }}</td>
-<td data-label="Limits"><span class="note">{% if p.claims.is_empty() %}Any pipeline{% else %}{% for (k, v) in p.claims %}<code>{{ k }}={{ v }}</code> {% endfor %}{% endif %}<small>Timestamp: {{ p.timestamp|lower }}. {% if p.gates != "None" %}Extra checks: {{ p.gates }}. {% endif %}{% if p.attestation %}Keeps a build record.{% endif %}</small></span></td>
+<td data-label="Limits"><span class="note">{% if let Some(uploads) = p.uploads %}{{ uploads }}{% else if p.claims.is_empty() %}Any pipeline{% else %}{% for (k, v) in p.claims %}<code>{{ k }}={{ v }}</code> {% endfor %}{% endif %}<small>Timestamp: {{ p.timestamp|lower }}. {% if p.gates != "None" %}Extra checks: {{ p.gates }}. {% endif %}{% if p.attestation %}Keeps a build record.{% endif %}</small></span></td>
 </tr>{% endfor %}</tbody>
 </table>{% endif %}
 </section>

@@ -1758,6 +1758,10 @@ fn pages() -> Vec<(&'static str, String)> {
                         ]),
                     ],
                     &[window],
+                    &[
+                        (key.project, "uploads".into(), false),
+                        (key.project, "uploads-reviewed".into(), true),
+                    ],
                     vec![
                         reviewer("alex", "Alex Nguyen", "alex.nguyen@example.gov.au"),
                         reviewer("jo", "Jo Campbell", "jo.campbell@example.gov.au"),
@@ -2771,6 +2775,8 @@ fn keys_and_policies_pages_say_what_each_thing_does_before_someone_does_it() {
             "No reviewer",
             "1 approver, within 24 hours",
             "2 of 3 named people, within 24 hours",
+            "In use for uploads that pass every check",
+            "In use for uploads a person has to approve",
             "can\u{2019}t be changed or deleted afterwards",
             "Alex Nguyen",
             "Open now",

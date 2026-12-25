@@ -250,6 +250,8 @@ pub(crate) struct PolicyRow {
     pub algorithms: String,
     pub timestamp: &'static str,
     pub approval: String,
+    /// What uploads use it for, if it's a policy for uploads.
+    pub uploads: Option<&'static str>,
     pub claims: Vec<(String, String)>,
     pub gates: String,
     pub attestation: bool,
@@ -536,6 +538,7 @@ pub(crate) fn policies_view(
     keys: &[KeyRecord],
     policies: &[Policy],
     windows: &[ReleaseWindow],
+    in_use: &[(Uuid, String, bool)],
     reviewers: Vec<Reviewer>,
     (entered, entered_window): (Entered, Entered),
     can_manage_projects: bool,
@@ -571,7 +574,10 @@ pub(crate) fn policies_view(
                             }
                         )
                     } else {
-                        format!("{} of {} named people", rule.required, rule.approvers.len())
+                        match rule.approvers.len() {
+                            1 => "1 named person".into(),
+                            n => format!("{} of {n} named people", rule.required),
+                        }
                     };
                     let unit = if hours == 1 { "hour" } else { "hours" };
                     format!("{who}, within {hours} {unit}")
@@ -601,6 +607,16 @@ pub(crate) fn policies_view(
                     .join(", "),
                 timestamp,
                 approval,
+                uploads: (p.purpose == Purpose::Intake).then(|| {
+                    let used = |(project, name, _): &&(Uuid, String, bool)| {
+                        *project == p.project && *name == p.name
+                    };
+                    match in_use.iter().find(used) {
+                        Some((_, _, false)) => "In use for uploads that pass every check",
+                        Some((_, _, true)) => "In use for uploads a person has to approve",
+                        None => "Not in use for uploads",
+                    }
+                }),
                 claims: p
                     .claims
                     .iter()
@@ -1429,6 +1445,7 @@ pub async fn policies_list(
             &keys,
             &policies,
             &windows,
+            &crate::intake::policies_in_use(&state, org),
             reviewers(&tenant).await?,
             Default::default(),
             credential.principal.allows(Action::ManageProject),
@@ -1511,6 +1528,7 @@ pub async fn create_policy_form(
                         &keys,
                         &policies,
                         &windows,
+                        &crate::intake::policies_in_use(&state, org),
                         reviewers(&tenant).await?,
                         (Entered(entered.0.clone()), Entered::default()),
                         true,
@@ -1710,6 +1728,7 @@ pub async fn create_window_form(
                         &keys,
                         &policies,
                         &windows,
+                        &crate::intake::policies_in_use(&state, org),
                         reviewers(&tenant).await?,
                         (Entered::default(), Entered(entered.0.clone())),
                         can_manage_projects,

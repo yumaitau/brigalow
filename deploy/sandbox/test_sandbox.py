@@ -52,19 +52,25 @@ SAMPLES = {
 }
 
 
+# What scanner.rs asks Azure for.
+MEMORY = "4g"
+
+
 def docker(*command, **kwargs):
     return subprocess.run(["docker", "--context", args.context, *command], check=True, capture_output=True, **kwargs).stdout
 
 
 def scan(name):
     token, container = secrets.token_hex(24), "brigalow-sandbox-test-" + secrets.token_hex(6)
-    docker("run", "-d", "--name", container, "--network", "none", "--memory", "3g", "-e", "SANDBOX_TOKEN=" + token, "-e", "SANDBOX_RUN_SECONDS=8", tag)
+    docker("run", "-d", "--name", container, "--network", "none", "--memory", MEMORY, "-e", "SANDBOX_TOKEN=" + token, "-e", "SANDBOX_RUN_SECONDS=8", tag)
     try:
         content = SAMPLES[name] if isinstance(SAMPLES[name], bytes) else SAMPLES[name].encode()
         body = {"version": 1, "nonce": str(uuid.uuid4()), "name": name if "." in name else name + ".ps1", "content": base64.b64encode(content).decode()}
         docker("exec", container, "python3", "-c", "import time,socket\nfor _ in range(100):\n try: socket.create_connection(('127.0.0.1',8088),1); break\n except OSError: time.sleep(.1)")
         report = json.loads(docker("exec", "-i", container, "python3", "-I", "-c", CLIENT, token, input=json.dumps(body).encode()))
         assert report["nonce"] == body["nonce"] and report["antivirus"]["completed"], name
+        peak = docker("exec", container, "cat", "/sys/fs/cgroup/memory.peak")
+        print(f"{name}: used up to {int(peak) / 2**30:.1f} GB of {MEMORY}")
         return report
     finally:
         docker("rm", "-f", container)

@@ -190,6 +190,19 @@ pub(crate) async fn projects(state: &AppState, org: Uuid) -> Result<Vec<(Uuid, S
     Ok(projects)
 }
 /// Uploads hold a lot of memory while they're read, so they take turns.
+/// The policies uploads use now: the project, the policy's name, and whether it's the one with reviewers.
+pub(crate) fn policies_in_use(state: &AppState, org: Uuid) -> Vec<(Uuid, String, bool)> {
+    let bindings = state.intake.iter().flat_map(|s| s.bindings.iter());
+    bindings
+        .filter(|b| b.org == org)
+        .flat_map(|b| {
+            [
+                (b.project, b.auto_policy.clone(), false),
+                (b.project, b.review_policy.clone(), true),
+            ]
+        })
+        .collect()
+}
 pub(crate) async fn turn(state: &AppState) -> Result<tokio::sync::SemaphorePermit<'_>> {
     let turn = service(state)?.uploads.acquire().await;
     turn.map_err(|_| WebError(StatusCode::SERVICE_UNAVAILABLE))

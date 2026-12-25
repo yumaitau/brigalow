@@ -40,3 +40,50 @@ pub fn embed(
         Kind::Program => program::embed(name, content, chain, signature, timestamp),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        office::sample::Sample,
+        program::sample::{Installer, Program},
+    };
+    /// Brigalow keeps the signature and puts the signed file together again for each download. If what gets signed
+    /// ever changes, nobody can download files that were signed before. If one of these fails, keep the old way of
+    /// working it out as well, and use it for files signed with it.
+    #[test]
+    fn what_gets_signed_never_changes() {
+        let hex = |name: &str, file: &[u8]| -> String {
+            let digest = digest(name, file).unwrap();
+            digest.iter().map(|b| format!("{b:02x}")).collect()
+        };
+        let library = Program {
+            library: true,
+            ..Default::default()
+        };
+        let workbook = Sample::new("xlsm", "Sub Calc()\r\n    MsgBox 1\r\nEnd Sub\r\n").build();
+        let mut wide = vec![0xff, 0xfe];
+        wide.extend("Get-Date\r\n".encode_utf16().flat_map(u16::to_le_bytes));
+        let found = [
+            hex("a.ps1", b"Get-Service | Select-Object Name\r\n"),
+            hex("a.ps1", b"\xef\xbb\xbfWrite-Output 'caf\xc3\xa9'\r\n"),
+            hex("a.ps1", &wide),
+            hex("a.xlsm", &workbook),
+            hex("a.exe", &Program::default().build()),
+            hex("a.dll", &library.build()),
+            hex("a.msi", &Installer::default().build()),
+        ];
+        assert_eq!(
+            found,
+            [
+                "d798a6dce6fa23b3ccfc08dc70a0e4256a8b7f20c372db858430e978b50ca979",
+                "937ee3e7dbf42e288415f8e48ecb1e13968981afd8dc6645cd49f4f6516d5bed",
+                "f3d02d32e219ba7041709e5ce89b8a996d6c1ae2f83a7c0c2621fe4249ef9056",
+                "7f8542c98ce18ade6c2f6d0e93cde34371fa4c2394ffd70062c1d3d993c67551",
+                "446e7bfbf461e9f4eafa36aad1ce10e6564602602e3cc9c865d6cf4f137d14f0",
+                "2d7d592903f5eb2795460bbdb682d12662c54e768b39e30c58c46c4caaa05ada",
+                "181bc6b1c874d441735c2b850731e902d43fee737f4a3b57570522c2367c3bda",
+            ]
+        );
+    }
+}
