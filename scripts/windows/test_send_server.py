@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 ORG, PROJECT = sys.argv[1], sys.argv[2]
 TOKENS = {"Bearer brg_" + ORG + ".good": "one", "Bearer brg_" + ORG + ".newer": "two"}
+SESSIONS = {}
 SIGNED_MARK = b"# SIG # Begin signature block"
 folders, uploads, log = {}, {}, []
 trouble = {"429": 0, "503": 0, "401": 0}
@@ -29,6 +30,7 @@ def status(upload):
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    cookie = None
 
     def log_message(self, *args):
         pass
@@ -38,6 +40,9 @@ class Handler(BaseHTTPRequestHandler):
         body = body if isinstance(body, bytes) else json.dumps(body).encode()
         self.send_response(code)
         self.send_header("Content-Type", kind)
+        if self.cookie:
+            self.send_header("Set-Cookie", self.cookie)
+            self.cookie = None
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -59,10 +64,26 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 trouble[parts[1]] = int(parts[2])
             return self.answer(200, {})
+        if method == "POST" and url.path == f"/auth/{ORG}/entra/cli":
+            if self.headers.get("Authorization") != "Bearer proof-of-sam":
+                return self.answer(401, {})
+            session = uuid.uuid4().hex
+            SESSIONS[session] = csrf = uuid.uuid4().hex
+            note("sign in", "sam")
+            self.cookie = f"__Host-brigalow={session}; Path=/; Secure; HttpOnly; SameSite=Strict"
+            return self.answer(200, {"csrf": csrf, "roles": ["submitter"]})
         owner = TOKENS.get(self.headers.get("Authorization"))
+        session = (self.headers.get("Cookie") or "").removeprefix("__Host-brigalow=")
+        if session in SESSIONS and not self.headers.get("Authorization"):
+            # Like a browser's requests, these need to come from Brigalow's own address and carry the session's value.
+            if method == "POST" and (self.headers.get("X-CSRF-Token") != SESSIONS[session] or self.headers.get("Origin") != "http://" + self.headers["Host"]):
+                return self.answer(403, {})
+            owner = "sam"
         for code in ("401", "429", "503"):
             if trouble[code] and method == "POST" and url.path.endswith("/files"):
                 trouble[code] -= 1
+                if code == "401":
+                    SESSIONS.clear()
                 return self.answer(int(code), {})
         if not owner:
             return self.answer(401, {})

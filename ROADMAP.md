@@ -48,6 +48,7 @@ None of this was in the original phases.
 | **Webhooks** for every step of a request, not just approvals | AT-APR-05 | A local stand-in only |
 | **`brig verify`**, which checks a signed file without Windows | AT-VER-01 | Files signed on the test site |
 | **Signing report** for a folder or file share, which sorts unsigned files into batches | A Windows test on every change | [Windows 11](docs/proof/signing-report/README.md) |
+| **Sending a folder without a browser,** from PowerShell or a pipeline | AT-FLD-07 and AT-FLD-08 | REAL |
 | **Audit checkpoints** with a key in Azure Key Vault | Unit tests | Not yet |
 
 We also wrote the [PDF and Word documents](docs/documents/README.md), pages for [Confluence](docs/confluence/README.md), and notes on [ASD Essentials](docs/compliance/asd-essentials.md) and the [Essential Eight](docs/compliance/essential-eight.md).

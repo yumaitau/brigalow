@@ -53,9 +53,9 @@ This also copies every unsigned script and Office file, and every one with an ol
 ![A batch, with the same folders as the share](../proof/signing-report/report-batch.png)
 
 1. **Look through the copies first.** Delete what nobody uses, and take out any passwords.
-2. In Brigalow, open **Scripts**, then **Folders**, and send one batch.
-3. When it's done, download the signed copies. They come back in the same folders, so you can copy them over the originals.
-4. Send the next batch. Tell your reviewers first, because each risky file needs its own decision.
+2. Tell your reviewers, because each risky file needs its own decision.
+3. Send them. For one or two batches, open **Scripts**, then **Folders** in Brigalow, and send one at a time. For more, [use a script](send-a-folder.md). It sends every batch and saves the signed copies.
+4. The signed copies come back in the same folders, so you can copy them over the originals.
 5. Run the report again. What's left is what still needs work.
 6. Delete `D:\ToSign`.
 

@@ -9,8 +9,10 @@ Sends every file under -Folder, waits for the checks, and saves each signed copy
 Risky files wait for a reviewer in Brigalow, exactly as they do when you use the website. Run the same command again
 later to collect them. That also sends anything that's new or changed, and nothing twice. It's safe to stop at any time.
 
-It signs in with an API token from your Brigalow administrator. Put it in the BRIGALOW_TOKEN environment variable, or
-type it when you're asked. It isn't an option, because commands are often recorded.
+With -Application, it signs in as you, using the Azure CLI. Run 'az login' first.
+
+Without it, it needs an API token from your Brigalow administrator. Put the token in the BRIGALOW_TOKEN environment
+variable, or type it when you're asked. It isn't an option, because commands are often recorded.
 
 When it ends, $LASTEXITCODE is 0 if everything that can be signed is, 2 if some files are still waiting, 3 if some
 couldn't be signed, and 1 if it had to stop.
@@ -29,6 +31,13 @@ Your organisation's ID in Brigalow. Your administrator has it.
 
 .PARAMETER Project
 The ID of the project the files belong to. Your administrator has it.
+
+.PARAMETER Application
+Signs in as you, instead of using a token. It's the ID of Brigalow's app in Microsoft Entra. Your administrator has it.
+
+.PARAMETER Tenant
+Your organisation's Microsoft Entra tenant ID or domain name. Only needed with -Application, and only if your Azure CLI
+knows about more than one.
 
 .PARAMETER Ticket
 A change or ticket number to show with every file.
@@ -55,6 +64,11 @@ param(
     [Parameter(Mandatory = $true)]
     [guid] $Project,
 
+    [guid] $Application = [guid]::Empty,
+
+    [ValidatePattern('^[A-Za-z0-9.-]*$')]
+    [string] $Tenant = '',
+
     [ValidateLength(0, 100)]
     [string] $Ticket = '',
 
@@ -79,10 +93,39 @@ $waiting = $busy + 'awaiting_approval'
 
 class StopSending : Exception { StopSending([string] $why) : base($why) {} }
 
+function Connect-Person {
+    # Swaps the Azure CLI's proof of who you are for an ordinary Brigalow session, which lasts up to an hour.
+    $az = @(Get-Command az -CommandType Application -ErrorAction SilentlyContinue)
+    if (-not $az.Count) { throw [StopSending] 'Signing in as you needs the Azure CLI. Install it, or leave out -Application and use a token.' }
+    $scope = "api://$Application/cli"
+    $where = @(if ($Tenant) { '--tenant', $Tenant })
+    $proof = & $az[0].Source account get-access-token --scope $scope --query accessToken --output tsv @where
+    if ($LASTEXITCODE -or -not $proof) { throw [StopSending] "The Azure CLI couldn't sign you in. Run this, then try again: az login --scope $scope $where" }
+    $headers = $client.DefaultRequestHeaders
+    foreach ($name in 'Cookie', 'X-CSRF-Token', 'Origin') { [void] $headers.Remove($name) }
+    $request = New-Object Net.Http.HttpRequestMessage([Net.Http.HttpMethod]::Post, "$site/auth/$Organisation/entra/cli")
+    $request.Headers.Authorization = New-Object Net.Http.Headers.AuthenticationHeaderValue('Bearer', "$proof".Trim())
+    $proof = $null
+    try {
+        $response = $client.SendAsync($request).GetAwaiter().GetResult()
+        $status = [int] $response.StatusCode
+        $said = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+    } catch {
+        throw [StopSending] "Couldn't reach $site. $($_.Exception.GetBaseException().Message)"
+    } finally {
+        $request.Dispose()
+    }
+    if ($status -ne 200) { throw [StopSending] "Brigalow didn't let you in ($status). Check that you can sign in to the website, and that the application and organisation IDs are right." }
+    $cookie = @($response.Headers.GetValues('Set-Cookie') | Where-Object { $_ -like '__Host-brigalow=*' })[0]
+    $headers.Add('Cookie', $cookie.Split(';')[0])
+    $headers.Add('X-CSRF-Token', [string] ($said | ConvertFrom-Json).csrf)
+    $headers.Add('Origin', $site)
+}
 function Invoke-Brigalow {
     # One request. Waits while Brigalow is busy or the network is down, and stops for anything else.
     param([string] $Method, [string] $Path, [byte[]] $Body, [string] $Type = 'application/json', [int[]] $Expect = @(), [scriptblock] $WhileBusy)
     $failed = 0
+    $signedInAgain = $false
     while ($true) {
         $request = New-Object Net.Http.HttpRequestMessage((New-Object Net.Http.HttpMethod($Method)), "$site/v1/orgs/$Organisation/$Path")
         if ($null -ne $Body) {
@@ -105,7 +148,11 @@ function Invoke-Brigalow {
         if ($status -ge 200 -and $status -lt 300 -or $status -in $Expect) {
             return [pscustomobject] @{ Status = $status; Bytes = $bytes }
         }
-        if ($status -eq 429) {
+        if ($status -eq 401 -and $asMe -and -not $signedInAgain) {
+            # The session ended. The Azure CLI usually has a new proof ready without asking anyone anything.
+            $signedInAgain = $true
+            Connect-Person
+        } elseif ($status -eq 429) {
             if ($WhileBusy) { & $WhileBusy } else { Start-Sleep -Seconds 10 }
         } elseif (($status -eq 0 -or $status -ge 500) -and $failed -lt 6) {
             $failed++
@@ -113,9 +160,12 @@ function Invoke-Brigalow {
         } else {
             switch ($status) {
                 0 { throw [StopSending] "Couldn't reach $site. $why" }
-                401 { throw [StopSending] 'Brigalow didn''t accept the token. It may have expired, or been turned off. Ask your administrator for a new one.' }
-                403 { throw [StopSending] 'This token isn''t allowed to do that.' }
-                404 { throw [StopSending] 'Brigalow doesn''t know that organisation or project, or this token can''t use it. Check both IDs.' }
+                401 {
+                    if ($asMe) { throw [StopSending] 'Brigalow signed you out. An administrator may have changed your access.' }
+                    throw [StopSending] 'Brigalow didn''t accept the token. It may have expired, or been turned off. Ask your administrator for a new one.'
+                }
+                403 { throw [StopSending] "$(if ($asMe) { 'Your account' } else { 'This token' }) isn't allowed to upload files. Ask your administrator." }
+                404 { throw [StopSending] 'Brigalow doesn''t know that organisation or project, or you can''t use it. Check both IDs.' }
                 default { throw [StopSending] "Brigalow stopped answering properly ($status)." }
             }
         }
@@ -226,13 +276,16 @@ try {
         throw [StopSending] "$target isn't empty. Choose a new folder with -SignedFolder."
     }
 
-    $token = $env:BRIGALOW_TOKEN
-    if (-not $token) {
-        $typed = Read-Host -Prompt 'API token' -AsSecureString
-        $token = (New-Object Net.NetworkCredential('', $typed)).Password
+    $asMe = $Application -ne [guid]::Empty
+    if (-not $asMe) {
+        $token = $env:BRIGALOW_TOKEN
+        if (-not $token) {
+            $typed = Read-Host -Prompt 'API token' -AsSecureString
+            $token = (New-Object Net.NetworkCredential('', $typed)).Password
+        }
+        $token = $token.Trim()
+        if ($token -notmatch '^brg_[0-9a-f-]+\.\S+$') { throw [StopSending] 'That isn''t a Brigalow API token. It starts with brg_.' }
     }
-    $token = $token.Trim()
-    if ($token -notmatch '^brg_[0-9a-f-]+\.\S+$') { throw [StopSending] 'That isn''t a Brigalow API token. It starts with brg_.' }
 
     Add-Type -AssemblyName System.Net.Http
     if ($PSVersionTable.PSEdition -ne 'Core') {
@@ -241,10 +294,15 @@ try {
     $handler = New-Object Net.Http.HttpClientHandler
     # Never sent on to another address, because the token would go with it.
     $handler.AllowAutoRedirect = $false
+    $handler.UseCookies = $false
     $client = New-Object Net.Http.HttpClient($handler)
     $client.Timeout = [TimeSpan]::FromMinutes(5)
-    $client.DefaultRequestHeaders.Authorization = New-Object Net.Http.Headers.AuthenticationHeaderValue('Bearer', $token)
-    $token = $null
+    if ($asMe) {
+        Connect-Person
+    } else {
+        $client.DefaultRequestHeaders.Authorization = New-Object Net.Http.Headers.AuthenticationHeaderValue('Bearer', $token)
+        $token = $null
+    }
 
     # What's on this computer.
     $look = New-Object Collections.Generic.Stack[string]

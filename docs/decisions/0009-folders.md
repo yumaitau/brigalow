@@ -1,6 +1,6 @@
 # 0009: Sending a whole folder
 
-Status: accepted. Built, and on wherever the portal is. Date: 25 December 2026.
+Status: accepted. Built, and on wherever the portal is. Date: 25 December 2026. Sending without a browser was added later that day.
 
 ## Decision
 
@@ -14,6 +14,7 @@ Someone with the Submitter role can send a whole folder of scripts, and Office f
 6. **A folder waits behind people.** Its files use at most two thirds of the places for checking, and leave its owner room to upload something urgent.
 7. **One email a day, not one for each file.** Reviewers get one message a day about a folder, and another before the first file closes. Its owner gets one when it's finished.
 8. **The originals are never touched.** Signed copies come back as `.zip` files with the same folders inside.
+9. **The same rules without a browser.** An API token or a build system can send a folder too. It belongs to that token, which can't approve anything or see anyone else's. [`Send-ForSigning.ps1`](../guides/send-a-folder.md) uses this. It's a script people can read, not a program to install.
 
 ## Limits
 
@@ -21,11 +22,11 @@ A folder can have 1,000 files of up to 20 MB each. Bigger ones can be sent a par
 
 ## What this doesn't do
 
-- **It doesn't search computers.** Someone has to choose each folder.
+- **It doesn't search computers.** Someone has to choose each folder. [The signing report](../guides/signing-report.md) helps them find what isn't signed.
 - **It isn't fast.** Each file has a new sandbox to itself, which takes about a minute. On Azure, four files from folders are checked at once. Azure's own limit is about 300 checks an hour.
 - **It can't tell whether an existing signature is good.** It says the file is already signed, and to check it in Windows.
 
 ## Alternatives
 
 - **One big upload.** Simpler, but one failure loses everything, and it needs a lot of memory.
-- **A tool to install.** It could run unattended and read shares directly, but someone would have to install and trust it, and give it a password. It could still be added later, using the same rules.
+- **A tool to install.** It could run unattended and watch shares by itself, but someone would have to install and trust it, and give it a password that never ends. The script does most of this with a token that lasts 30 days at most.

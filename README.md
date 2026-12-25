@@ -24,6 +24,7 @@ Signing keys stay in a hardware security module (HSM), and every step goes into 
 - **Try one signature on your own computer.** A throwaway lab signs a test file, then checks it with OpenSSL. [First-signature guide](docs/getting-started.md)
 - **Connect a build.** [First client request](docs/getting-started.md#sign-your-own-artifact) · [GitHub Actions](docs/integrations/github-actions.md) · [osslsigncode, jsign, cosign and GPG](docs/integrations/pkcs11.md)
 - **Find out what isn't signed yet.** [A report on a folder or file share](docs/guides/signing-report.md)
+- **Sign thousands of files.** [Send a folder of any size from PowerShell](docs/guides/send-a-folder.md)
 - **Check a signed file without Windows.** [`brig verify`](docs/guides/check-signed-files.md)
 - **Run it on your own servers.** [Production setup](deploy/production/README.md) · [Operations](docs/operations.md) · [Threat map](docs/threat-model.md#operator-threat-map)
 

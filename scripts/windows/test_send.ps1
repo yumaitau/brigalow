@@ -21,6 +21,7 @@ $start.UseShellExecute = $false
 $start.RedirectStandardOutput = $true
 $server = [Diagnostics.Process]::Start($start)
 $before = $env:BRIGALOW_TOKEN
+$path = $env:PATH
 try {
     $site = "http://127.0.0.1:$($server.StandardOutput.ReadLine())"
     $write = { param($Name, $Text) [IO.File]::WriteAllText((Join-Path $from $Name), $Text) }
@@ -125,10 +126,34 @@ try {
 
     $other = & $run -In (Join-Path $from 'Old')
     Check 'signed copies of two folders never get mixed up' ($other.Code -eq 1 -and $other.Said -like '*Choose a new -SignedFolder*')
+    # As a person, with a stand-in for the Azure CLI. The session ends part way, as a real one does after an hour.
+    $env:BRIGALOW_TOKEN = $null
+    $app = [string] [guid]::NewGuid()
+    $bin = Join-Path $work 'bin'
+    [void] [IO.Directory]::CreateDirectory($bin)
+    if ($env:OS -eq 'Windows_NT') {
+        [IO.File]::WriteAllText((Join-Path $bin 'az.cmd'), "@echo %* > `"$bin\asked.txt`"`r`n@if exist `"$bin\out`" exit /b 1`r`n@echo proof-of-sam`r`n")
+    } else {
+        [IO.File]::WriteAllText((Join-Path $bin 'az'), "#!/bin/sh`necho `"`$@`" > '$bin/asked.txt'`n[ ! -e '$bin/out' ] || exit 1`necho proof-of-sam`n")
+        chmod +x (Join-Path $bin 'az')
+    }
+    $env:PATH = $bin + [IO.Path]::PathSeparator + $env:PATH
+    [void] (& $log)
+    [void] (& $control '401/1')
+    $mine = Join-Path $work 'Mine'
+    $person = & $run '-Application', $app, '-Tenant', 'example.gov.au' $mine
+    $did = & $log
+    Check 'a person can send files as themselves, without a token' ($person.Code -eq 2 -and (& $copy 'Get-Total.ps1' $mine) -like '*# SIG*' -and ([IO.File]::ReadAllText((Join-Path $bin 'asked.txt'))) -like "*get-access-token*api://$app/cli*--tenant example.gov.au*")
+    Check 'it signs in again when the session ends, and carries on' (@($did | Where-Object { $_.What -eq 'sign in' }).Count -eq 2 -and @($did | Where-Object { $_.What -eq 'folder' }).Count -eq 1)
+    [IO.File]::WriteAllText((Join-Path $bin 'out'), '')
+    $out = & $run '-Application', $app $mine
+    Check 'someone who isn''t signed in is told what to run' ($out.Code -eq 1 -and $out.Said -like "*az login --scope api://$app/cli*")
+
     $now = Get-ChildItem $from -Recurse -File -Force | ForEach-Object { (Get-FileHash -LiteralPath $_.FullName).Hash + $_.LastWriteTimeUtc.Ticks }
     Check 'the originals are never changed' (@($originals | Where-Object { $now -notcontains $_ }).Count -eq 3)
 } finally {
     $env:BRIGALOW_TOKEN = $before
+    $env:PATH = $path
     $server.Kill()
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }

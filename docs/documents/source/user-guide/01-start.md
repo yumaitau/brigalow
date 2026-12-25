@@ -115,103 +115,6 @@ If a file isn't accepted, the page says which one and what to fix. The others ca
 
 ![One script is being checked, and two files weren't accepted. This site takes only scripts](images/scripts-errors.png)
 
-## With GitLab and no token
-
-Your administrator has to tell Brigalow which project and branch to trust. Put this in `.gitlab-ci.yml`. The runner needs `curl` and `jq`:
-
-```yaml
-sign:
-  stage: build
-  timeout: 15 minutes
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_REF_PROTECTED == "true"
-  id_tokens:
-    BRIGALOW_TOKEN:
-      aud: brigalow:$BRIGALOW_ORG
-  variables:
-    BRIGALOW_SERVER: https://brigalow.example
-    BRIGALOW_ORG: <organisation ID>
-    BRIGALOW_PROJECT: <project ID>
-    FILE: Get-Report.ps1
-  script:
-    - |
-      ask() {
-        printf 'header = "Authorization: Bearer %s"\n' "$BRIGALOW_TOKEN" |
-          curl --config - --fail-with-body --silent --show-error "$@"
-      }
-      SCRIPTS="$BRIGALOW_SERVER/v1/orgs/$BRIGALOW_ORG/scripts"
-      ask --data-binary @"$FILE" -o upload.json \
-        "$BRIGALOW_SERVER/v1/orgs/$BRIGALOW_ORG/projects/$BRIGALOW_PROJECT/scripts?name=$FILE" \
-        || { cat upload.json; exit 1; }
-      jq -r '.warnings[] | "Warning: \(.message)"' upload.json
-      ID=$(jq -er .id upload.json)
-
-      for try in $(seq 40); do
-        STATUS=$(ask "$SCRIPTS/$ID" | jq -er .status)
-        echo "$FILE: $STATUS"
-        case $STATUS in scanning|signing|gating) sleep 15 ;; *) break ;; esac
-      done
-      [ "$STATUS" = signed ] || {
-        echo "Not signed yet. See $BRIGALOW_SERVER/orgs/$BRIGALOW_ORG/scripts/$ID"; exit 1; }
-
-      mkdir -p signed
-      ask -o "signed/$FILE" "$SCRIPTS/$ID/signed"
-  artifacts:
-    paths: [signed/]
-```
-
-- **Keep `timeout` at an hour or less.** GitLab's identity lasts as long as the job is allowed to run, and Brigalow refuses one that lasts more than an hour.
-- **It only works on the branch your administrator chose.** Merge requests and other branches are refused.
-
-![The job in GitLab](../proof/gitlab/job.png)
-
-## With Azure DevOps and no token
-
-**We haven't tried this with a real Azure DevOps organisation yet,** so start with one harmless script. Your administrator has to tell Brigalow which pipeline and branch to trust. Put this in `azure-pipelines.yml`. The agent needs `bash`, `curl` and `jq`:
-
-```yaml
-trigger: [main]
-pool: <your pool>
-variables:
-  B: https://brigalow.example
-  ORG: <organisation ID>
-  PROJECT: <project ID>
-  FILE: Get-Report.ps1
-steps:
-  - bash: |
-      set -euo pipefail
-      # A new identity for each request, because each lasts a few minutes
-      identity() {
-        curl --fail --silent --show-error --request POST --data "" \
-          -H "Authorization: Bearer $SYSTEM_ACCESSTOKEN" -H "Content-Type: application/json" \
-          "$SYSTEM_OIDCREQUESTURI?api-version=7.1" | jq -er .oidcToken
-      }
-      ask() { curl --fail-with-body --silent --show-error -H "Authorization: Bearer $(identity)" "$@"; }
-
-      ask --data-binary @"$FILE" -o upload.json \
-        "$B/v1/orgs/$ORG/projects/$PROJECT/scripts?name=$FILE" || { cat upload.json; exit 1; }
-      jq -r '.warnings[] | "##vso[task.logissue type=warning]\(.message)"' upload.json
-      ID=$(jq -er .id upload.json)
-
-      for try in $(seq 40); do
-        STATUS=$(ask "$B/v1/orgs/$ORG/scripts/$ID" | jq -er .status)
-        echo "$FILE: $STATUS"
-        case $STATUS in scanning|signing|gating) sleep 15 ;; *) break ;; esac
-      done
-      [ "$STATUS" = signed ] || {
-        echo "Not signed yet. See $B/orgs/$ORG/scripts/$ID"; exit 1; }
-
-      mkdir -p signed
-      ask -o "signed/$FILE" "$B/v1/orgs/$ORG/scripts/$ID/signed"
-    displayName: Sign
-    env:
-      SYSTEM_ACCESSTOKEN: $(System.AccessToken)
-  - publish: signed
-    artifact: signed
-```
-
-You don't need a service connection. If Azure DevOps answers 401 to its own request, `SYSTEM_ACCESSTOKEN` is missing from the step's `env`.
-
 ## Wait for the result
 
 The checks usually take a few minutes. The page updates by itself, so you can close it and come back later.
@@ -968,7 +871,7 @@ curl --fail -H "Authorization: Bearer $BRIGALOW_TOKEN" \
 | 404 | There's no such file, or this token can't see it |
 | 409 on the signed copy | It isn't signed, or its key has been turned off |
 | 422 | The file wasn't accepted. The answer says why. To see it, use `--fail-with-body` instead of `--fail` |
-| 429 | Too many requests. Wait a minute and try again |
+| 429 | You already have a lot waiting, or sent too many requests. Wait a minute and send it again |
 
 ## With GitHub Actions and no token
 
@@ -1031,6 +934,103 @@ jobs:
 - **`id-token: write` is needed.** Without it, GitHub won't give the job an identity.
 - **The runner has to be able to reach Brigalow.** If yours is private, run GitHub's runner on your own network. Never leave one connected to a public repository, because other people may be able to run their code on it.
 - **If the answer is 401,** ask your administrator to look in the audit log. It usually says what didn't match.
+
+## With GitLab and no token
+
+Your administrator has to tell Brigalow which project and branch to trust. Put this in `.gitlab-ci.yml`. The runner needs `curl` and `jq`:
+
+```yaml
+sign:
+  stage: build
+  timeout: 15 minutes
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_REF_PROTECTED == "true"
+  id_tokens:
+    BRIGALOW_TOKEN:
+      aud: brigalow:$BRIGALOW_ORG
+  variables:
+    BRIGALOW_SERVER: https://brigalow.example
+    BRIGALOW_ORG: <organisation ID>
+    BRIGALOW_PROJECT: <project ID>
+    FILE: Get-Report.ps1
+  script:
+    - |
+      ask() {
+        printf 'header = "Authorization: Bearer %s"\n' "$BRIGALOW_TOKEN" |
+          curl --config - --fail-with-body --silent --show-error "$@"
+      }
+      SCRIPTS="$BRIGALOW_SERVER/v1/orgs/$BRIGALOW_ORG/scripts"
+      ask --data-binary @"$FILE" -o upload.json \
+        "$BRIGALOW_SERVER/v1/orgs/$BRIGALOW_ORG/projects/$BRIGALOW_PROJECT/scripts?name=$FILE" \
+        || { cat upload.json; exit 1; }
+      jq -r '.warnings[] | "Warning: \(.message)"' upload.json
+      ID=$(jq -er .id upload.json)
+
+      for try in $(seq 40); do
+        STATUS=$(ask "$SCRIPTS/$ID" | jq -er .status)
+        echo "$FILE: $STATUS"
+        case $STATUS in scanning|signing|gating) sleep 15 ;; *) break ;; esac
+      done
+      [ "$STATUS" = signed ] || {
+        echo "Not signed yet. See $BRIGALOW_SERVER/orgs/$BRIGALOW_ORG/scripts/$ID"; exit 1; }
+
+      mkdir -p signed
+      ask -o "signed/$FILE" "$SCRIPTS/$ID/signed"
+  artifacts:
+    paths: [signed/]
+```
+
+- **Keep `timeout` at an hour or less.** GitLab's identity lasts as long as the job is allowed to run, and Brigalow refuses one that lasts more than an hour.
+- **It only works on the branch your administrator chose.** Merge requests and other branches are refused.
+
+![The job in GitLab](../proof/gitlab/job.png)
+
+## With Azure DevOps and no token
+
+**We haven't tried this with a real Azure DevOps organisation yet,** so start with one harmless script. Your administrator has to tell Brigalow which pipeline and branch to trust. Put this in `azure-pipelines.yml`. The agent needs `bash`, `curl` and `jq`:
+
+```yaml
+trigger: [main]
+pool: <your pool>
+variables:
+  B: https://brigalow.example
+  ORG: <organisation ID>
+  PROJECT: <project ID>
+  FILE: Get-Report.ps1
+steps:
+  - bash: |
+      set -euo pipefail
+      # A new identity for each request, because each lasts a few minutes
+      identity() {
+        curl --fail --silent --show-error --request POST --data "" \
+          -H "Authorization: Bearer $SYSTEM_ACCESSTOKEN" -H "Content-Type: application/json" \
+          "$SYSTEM_OIDCREQUESTURI?api-version=7.1" | jq -er .oidcToken
+      }
+      ask() { curl --fail-with-body --silent --show-error -H "Authorization: Bearer $(identity)" "$@"; }
+
+      ask --data-binary @"$FILE" -o upload.json \
+        "$B/v1/orgs/$ORG/projects/$PROJECT/scripts?name=$FILE" || { cat upload.json; exit 1; }
+      jq -r '.warnings[] | "##vso[task.logissue type=warning]\(.message)"' upload.json
+      ID=$(jq -er .id upload.json)
+
+      for try in $(seq 40); do
+        STATUS=$(ask "$B/v1/orgs/$ORG/scripts/$ID" | jq -er .status)
+        echo "$FILE: $STATUS"
+        case $STATUS in scanning|signing|gating) sleep 15 ;; *) break ;; esac
+      done
+      [ "$STATUS" = signed ] || {
+        echo "Not signed yet. See $B/orgs/$ORG/scripts/$ID"; exit 1; }
+
+      mkdir -p signed
+      ask -o "signed/$FILE" "$B/v1/orgs/$ORG/scripts/$ID/signed"
+    displayName: Sign
+    env:
+      SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+  - publish: signed
+    artifact: signed
+```
+
+You don't need a service connection. If Azure DevOps answers 401 to its own request, `SYSTEM_ACCESSTOKEN` is missing from the step's `env`.
 
 ## Wait for the result
 
@@ -1104,7 +1104,7 @@ Your own files are never changed.
 | Size of each file | 20 MB |
 | Files from folders being checked at once | 4 of the 6 places on Azure, so nobody else has to wait for yours |
 
-If yours is bigger, send the folders inside it one at a time. Or ask your administrator to run the signing report. It finds the files that need signing and sorts them into folders of 1,000.
+If yours is bigger, send the folders inside it one at a time, or use a script (see *Without a browser*).
 
 ## Send the folder
 
@@ -1116,7 +1116,7 @@ If yours is bigger, send the folders inside it one at a time. Or ask your admini
 3. Your browser may ask if you want to upload every file. Agree. Only the kinds Brigalow can check are sent.
 4. Read how many files it found. If your team uses tickets, type the number.
 5. Choose **Send and check**.
-6. Keep the page open and your computer awake until everything is sent. Brigalow takes about 40 files, then waits for some to be checked before it takes more. A few hundred can take hours.
+6. Keep the page open and your computer awake until everything is sent. Brigalow takes about 40 files, then waits for some to be checked before it takes more. In our test on Azure, 120 small scripts took 32 minutes.
 
 If it stops, open the folder in Brigalow and choose the same folder again. It carries on from there.
 
@@ -1180,6 +1180,31 @@ Don't delete the old folder. The `.zip` has only the signed files, so everything
 Files that haven't changed aren't sent again, unless they were left out, couldn't be finished or nobody reviewed them in time. Signed copies you've put back are skipped.
 
 You can't replace a file while someone is still reviewing it. Wait for their decision, or ask them to reject it.
+
+## Without a browser
+
+For thousands of files, or a folder that needs checking every week, use `Send-ForSigning.ps1`. It sends everything, splits a big folder into parts of 1,000, and saves each signed copy in the same place under a new folder. Your originals stay as they are.
+
+1. Ask your administrator for the script, and for the IDs of your organisation, your project and Brigalow's app in Microsoft Entra.
+2. Install the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli-windows) if you don't have it. The script uses it to sign in as you, so there's no password to look after.
+3. Open PowerShell in the folder with the script. Sign in, then send the folder:
+
+   ```powershell
+   az login --scope api://<app ID>/cli
+
+   .\Send-ForSigning.ps1 -Folder D:\ToSign -SignedFolder D:\Signed `
+     -Server https://brigalow.example.gov.au -Application <app ID> `
+     -Organisation <organisation ID> -Project <project ID>
+   ```
+
+4. Leave it running. It stops once every file has been checked, and says how many need a reviewer.
+5. When the reviewers have decided, run the same command again. It collects what they approved, and sends anything new or changed.
+
+`Signing results.csv` in the new folder lists every file, what happened to it and why. You can also watch in Brigalow, under **Scripts**, then **Folders**.
+
+If it stops part way, or you close it, run the same command again. Nothing is sent twice.
+
+**If you can't use the Azure CLI,** your administrator can give you an API token instead. Leave out `-Application`, and paste the token when it asks. Treat it like a password. A folder sent that way belongs to the token, so you can't open it on the website.
 
 ## If you review them
 

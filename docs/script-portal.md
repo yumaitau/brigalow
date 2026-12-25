@@ -152,6 +152,23 @@ The answer to an upload also has a list of `warnings`, usually empty. `unix-line
 
 For a program or installer, add where it came from: `&origin=https://builds.example/482`, with any spaces and symbols URL-encoded.
 
+422 means the file wasn't accepted, and the answer says why. 429 means *not yet*: that token already has 50 files waiting, or has sent too many requests in a minute. Send it again later.
+
+### Send a whole folder
+
+On Windows, [use the script](guides/send-a-folder.md). Anything else can use the same addresses, with a token or a pipeline's own identity:
+
+| Request | What it does |
+| --- | --- |
+| `POST /v1/orgs/$ORG/projects/$PROJECT/folders` with `{"name":"Finance scripts","files":120,"reference":"CHG0031337"}` | Starts a folder for up to 1,000 files, and gives back its `id` |
+| `POST /v1/orgs/$ORG/folders/$ID/files?path=Month%20end/Get-Total.ps1` with the file as the body, up to 20 MB | Sends one file. `result` is `sent`, `same` if nothing changed, `left_out` if Brigalow can't sign it, `kept` if the last version is still being reviewed, or `full` |
+| The same with `&skipped=big`, `unreadable` or `not_sent`, and no body | Lists a file without sending it |
+| `POST /v1/orgs/$ORG/folders/$ID` with `{}` | Says that was the last one |
+| `POST /v1/orgs/$ORG/folders/$ID` with `{"files":120}` | Starts sending again, for files that are new, changed or didn't finish |
+| `GET /v1/orgs/$ORG/folders/$ID` | Every file's `status`, and its `id` for downloading the signed copy |
+
+Only the token that started a folder can add to it. Reviewers see it on the **Folders** page like any other.
+
 ## Limits
 
 - A clean result means nothing bad was seen, not that a file is safe. A signature means the checks or a named person accepted that exact file.
