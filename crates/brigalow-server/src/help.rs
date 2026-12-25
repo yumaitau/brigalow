@@ -257,6 +257,7 @@ impl Editor {
                 format!("${{userHome}}\\Brigalow\\{SENDER}"),
                 "-OneFile".into(),
                 "${file}".into(),
+                "-ForEditor".into(),
                 "-Server".into(),
                 site.into(),
                 "-Organisation".into(),
@@ -284,7 +285,7 @@ impl Editor {
                     kind: "build",
                     default: at == 0,
                 },
-                presentation: json!({ "clear": true, "panel": "dedicated" }),
+                presentation: json!({ "clear": true, "echo": false, "panel": "dedicated" }),
                 problem_matcher: Matcher {
                     owner: "brigalow",
                     source: "Brigalow",

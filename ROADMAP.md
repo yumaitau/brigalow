@@ -49,6 +49,7 @@ None of this was in the original phases.
 | **`brig verify`**, which checks a signed file without Windows | AT-VER-01 | Files signed on the test site |
 | **Signing report** for a folder or file share, which sorts unsigned files into batches | A Windows test on every change | [Windows 11](docs/proof/signing-report/README.md) |
 | **Sending a folder without a browser,** from PowerShell or a pipeline | AT-FLD-07 and AT-FLD-08 | [Azure and Windows 11](docs/proof/folders/README.md#with-powershell-on-windows) |
+| **Formatting files** (`.ps1xml`), so a whole module works with `AllSigned` | AT-SCR-20 | [Windows Server 2025](docs/proof/formatting-files/README.md) |
 | **Signing from Visual Studio Code,** with what was found underlined in the script | AT-FLD-09 | [Windows Server 2025 and Azure](docs/proof/vs-code/README.md) |
 | **Checks that survive a restart,** and a new container when Azure gives a file a bad one | AT-SCR-14 and AT-SCR-15 | [Azure](docs/proof/folders/README.md#restarting-in-the-middle) |
 | **Replacing the signing key** without anyone having to stop | AT-KEY-05 | [Azure](docs/proof/key-change/README.md) |

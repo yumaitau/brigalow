@@ -151,7 +151,7 @@ A module is usually several files, and Windows checks each one. With `AllSigned`
 | `.psd1` | Its list of contents | The same. A reviewer reads it if it loads anything besides its own code |
 | `.ps1xml` | How its results look, and extra properties | Always a reviewer, because it can have code in it that runs when people use the module |
 
-If you miss a `.ps1xml` file, PowerShell says it "is not digitally signed", and may not load any of the module's commands. Send the whole folder (guide 12), and none get left behind.
+If you miss a `.ps1xml` file, PowerShell says it "is not digitally signed", and none of the module's commands work. Send the whole folder (guide 12), and none get left behind.
 
 ## Use the signed copy
 

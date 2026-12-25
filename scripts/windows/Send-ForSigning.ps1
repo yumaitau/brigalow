@@ -26,6 +26,10 @@ The folder to send, such as one made by Get-SigningReport.ps1.
 .PARAMETER OneFile
 One script or Office file to send, instead of a folder.
 
+.PARAMETER ForEditor
+For an editor's task. $LASTEXITCODE is 0 once Brigalow has answered, whatever the answer is. Otherwise Visual Studio Code
+covers the answer with an error of its own.
+
 .PARAMETER SignedFolder
 A new folder for the signed copies, or the one you used last time. With -OneFile you can leave it out, and the signed copy
 goes in a folder called Signed, next to the original.
@@ -61,6 +65,9 @@ param(
     [Parameter(Mandatory = $true, ParameterSetName = 'One')]
     [ValidateNotNullOrEmpty()]
     [string] $OneFile,
+
+    [Parameter(ParameterSetName = 'One')]
+    [switch] $ForEditor,
 
     [Parameter(Mandatory = $true, Position = 1, ParameterSetName = 'Folder')]
     [Parameter(ParameterSetName = 'One')]
@@ -434,7 +441,8 @@ try {
     if ($OneFile) {
         # A path can have any letters in it, and Visual Studio Code has to recognise it.
         try { $encoding = [Console]::OutputEncoding; [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch { $encoding = $null }
-        exit (Send-OneFile $source)
+        $code = Send-OneFile $source
+        exit $(if ($ForEditor) { 0 } else { $code })
     }
 
     # What's on this computer.

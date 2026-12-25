@@ -4,7 +4,7 @@ Status: accepted. Date: 26 December 2026.
 
 ## The problem
 
-Many PowerShell modules have `.ps1xml` files, which say how results look and add properties to them. With `AllSigned` on, Windows won't load a module until those are signed too. We proved it on Windows Server 2025: with the module's scripts signed and its `.ps1xml` files not, PowerShell 7 didn't load any of the module's commands. Brigalow couldn't sign them, so nobody who used it could run a module like that.
+Many PowerShell modules have `.ps1xml` files, which say how results look and add properties to them. With `AllSigned` on, Windows won't load a module until those are signed too. We proved it on Windows Server 2025: with the module's scripts signed and its `.ps1xml` files not, neither Windows PowerShell 5.1 nor PowerShell 7 loaded the module at all. Brigalow couldn't sign them, so nobody who used it could run a module like that.
 
 ## Decision
 

@@ -148,6 +148,9 @@ try {
     $two = & $one 'Code [1]/Two.ps1'
     Check 'each thing a reviewer should read is marked on its line' ($two.Code -eq 2 -and ((& $marks $two 'Two.ps1') -join '|') -eq '2 warning Uses a command that changes this computer: Restart-Service|4 warning Uses a command that changes this computer: Restart-Service')
     Check 'it says a reviewer has to read it, and where' (($two.Said -join ' ') -like "*A reviewer has to read it first*$site/orgs/$org/scripts/*")
+    $quiet = & $one 'Code [1]/Two.ps1' '-ForEditor'
+    $lost = & $one 'Code [1]/Not here.ps1' '-ForEditor'
+    Check 'an editor only hears about an error if there was one' ($quiet.Code -eq 0 -and ($quiet.Said -join ' ') -like '*A reviewer has to read it first*' -and $lost.Code -eq 1)
     [void] (& $log)
     $still = & $one 'Code [1]/Two.ps1'
     Check 'running it again doesn''t send it twice' ($still.Code -eq 2 -and -not @(& $log | Where-Object { $_.What -eq 'one' }).Count)

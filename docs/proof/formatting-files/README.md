@@ -6,9 +6,9 @@ We made a small module with four files: its code (`.psm1`), its manifest (`.psd1
 
 | What was signed | Windows PowerShell 5.1 | PowerShell 7 |
 |---|---|---|
-| The code and the manifest, but not the formatting files | Loaded without the extra property, with an error | **Nothing loaded.** The module's command didn't exist |
-| All four, by Brigalow | Loaded, and everything worked | Loaded, and everything worked |
-| All four, then one letter of a formatting file changed | An error: the file "might have been changed by an unauthorized user" | **Nothing loaded** |
+| The code and the manifest, but not the formatting files | **Not loaded.** The module's command didn't exist | **Not loaded.** The same |
+| All four, by Brigalow | Loaded. The results looked right, and the extra property worked | The same |
+| All four, then one letter of a formatting file changed | **Not loaded** | **Not loaded** |
 
 `Get-AuthenticodeSignature` said `Valid` for all four files that Brigalow signed, and `HashMismatch` for the changed one. `osslsigncode`, an independent tool, agreed.
 
