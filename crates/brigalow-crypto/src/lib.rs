@@ -14,6 +14,7 @@ pub mod private_ca;
 pub mod program;
 pub mod software;
 pub mod timestamp;
+pub mod verify;
 pub use brigalow_core::keys::{Algorithm, DigestAlgorithm, Key};
 use brigalow_core::Purpose;
 use der::{

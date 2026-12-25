@@ -421,6 +421,34 @@ fn findings(opened: &Opened) -> Vec<Finding> {
     out
 }
 
+/// Extracts the Office V3 agile VBA source SHA-256 hash and embedded CMS SignedData DER bytes.
+/// Refuses unsigned files and files carrying only legacy V1/V2 signatures.
+pub(crate) fn extract_v3_signed(name: &str, file: &[u8]) -> crate::Result<([u8; 32], Vec<u8>)> {
+    let mut opened = open(name, file).map_err(|_| Error::Certificate)?;
+    let v3_part = opened
+        .package
+        .names()
+        .find(|n| opened.package.types.of(n).eq_ignore_ascii_case(V3_TYPE))
+        .map(str::to_owned)
+        .ok_or(Error::Certificate)?;
+    let blob = opened
+        .package
+        .read(&v3_part, 1_048_576)
+        .map_err(|_| Error::Certificate)?;
+    if blob.len() < 36 {
+        return Err(Error::Certificate);
+    }
+    let cb_sig =
+        u32::from_le_bytes(blob[0..4].try_into().map_err(|_| Error::Certificate)?) as usize;
+    let sig_offset =
+        u32::from_le_bytes(blob[4..8].try_into().map_err(|_| Error::Certificate)?) as usize;
+    let start = sig_offset.checked_sub(8).ok_or(Error::Certificate)?;
+    let end = start.checked_add(cb_sig).ok_or(Error::Certificate)?;
+    let cms_der = blob.get(start..end).ok_or(Error::Certificate)?.to_vec();
+    let expected_hash: [u8; 32] = Sha256::digest(&opened.project.covers).into();
+    Ok((expected_hash, cms_der))
+}
+
 /// Whether Brigalow could sign this file, and if not, what the person who uploaded it should do.
 pub fn check(name: &str, file: &[u8]) -> Result<(), OfficeError> {
     open(name, file).map(|_| ())

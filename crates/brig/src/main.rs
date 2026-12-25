@@ -56,8 +56,237 @@ fn verify(
 const USAGE: &str = "\
 usage:
   brig sign --server <https://origin> --org <uuid> --project <uuid> --policy <id|name> --output <file> [--format raw|cms] [--ca-file <pem>] [--] <artifact>
+  brig verify --ca-file <anchor.pem|der> [--signature <detached.p7s>] [--json] [--] <artifact>
+  brig attestation verify --public-key <key.der> [--algorithm p256|rsa3072|ed25519] [--artifact <file>] [--] <envelope.dsse.json>
   brig audit verify [--checkpoint <checkpoint.json> --public-key <trusted.der>] [--] <export.jsonl>
   brig --version";
+
+fn verify_artifact(args: &[std::ffi::OsString]) -> Result<String, String> {
+    use brigalow_core::intake::{self, Kind};
+    use brigalow_crypto::verify;
+
+    let mut ca_file: Option<&std::ffi::OsStr> = None;
+    let mut sig_file: Option<&std::ffi::OsStr> = None;
+    let mut as_json = false;
+    let mut artifact_path: Option<&std::ffi::OsStr> = None;
+    let mut i = 0;
+    let mut flags_done = false;
+    while i < args.len() {
+        let arg = args[i].as_os_str();
+        if !flags_done && arg == "--" {
+            flags_done = true;
+            i += 1;
+            continue;
+        }
+        if !flags_done && arg == "--json" {
+            as_json = true;
+            i += 1;
+            continue;
+        }
+        if !flags_done && arg.to_str().is_some_and(|s| s.starts_with("--")) {
+            if i + 1 >= args.len() {
+                return Err(USAGE.into());
+            }
+            match arg.to_str() {
+                Some("--ca-file") if ca_file.is_none() => ca_file = Some(args[i + 1].as_os_str()),
+                Some("--signature") if sig_file.is_none() => {
+                    sig_file = Some(args[i + 1].as_os_str());
+                }
+                _ => return Err(USAGE.into()),
+            }
+            i += 2;
+        } else {
+            if artifact_path.replace(arg).is_some() {
+                return Err(USAGE.into());
+            }
+            i += 1;
+        }
+    }
+    let ca_path = ca_file.ok_or_else(|| USAGE.to_string())?;
+    let artifact_path = artifact_path.ok_or_else(|| USAGE.to_string())?;
+
+    let read_capped =
+        |path: &std::ffi::OsStr, max: usize, label: &str| -> Result<Vec<u8>, String> {
+            let mut buf = Vec::new();
+            std::fs::File::open(path)
+                .map_err(|_| format!("cannot open {label}"))?
+                .take(u64::try_from(max).unwrap_or(u64::MAX).saturating_add(1))
+                .read_to_end(&mut buf)
+                .map_err(|_| format!("cannot read {label}"))?;
+            if buf.len() > max {
+                return Err(format!("{label} exceeds size limit"));
+            }
+            Ok(buf)
+        };
+
+    let ca_bytes = read_capped(ca_path, 262_144, "CA file")?;
+    let anchors = verify::parse_anchors(&ca_bytes)
+        .map_err(|_| "invalid PEM or DER trust anchor in --ca-file".to_string())?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "system clock before Unix epoch".to_string())?
+        .as_secs();
+
+    let name = std::path::Path::new(artifact_path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("");
+    let artifact = read_capped(artifact_path, 50 * 1_048_576, "artifact")?;
+
+    let verified = if let Some(sig_path) = sig_file {
+        let sig_bytes = read_capped(sig_path, 1_048_576, "signature file")?;
+        verify::verify_detached_cms(&artifact, &sig_bytes, &anchors, now).map_err(|_| {
+            "detached CMS signature or certificate chain verification failed".to_string()
+        })?
+    } else if intake::file_type(name).is_some() {
+        match intake::kind(name) {
+            Kind::Script => verify::verify_powershell(&artifact, &anchors, now)
+                .map_err(|_| "PowerShell Authenticode verification failed".to_string())?,
+            Kind::Macros => verify::verify_office_macro(name, &artifact, &anchors, now)
+                .map_err(|_| "Office Macro V3 signature verification failed (unsigned, legacy V1/V2, tampered, or untrusted CA)".to_string())?,
+            Kind::Program => verify::verify_program(name, &artifact, &anchors, now)
+                .map_err(|_| "Windows Authenticode signature verification failed".to_string())?,
+        }
+    } else {
+        return Err(
+            "unsupported embedded format; pass --signature <file.p7s> for detached CMS verification"
+                .into(),
+        );
+    };
+
+    if as_json {
+        let payload = serde_json::json!({
+            "verified": true,
+            "kind": verified.kind.as_str(),
+            "kind_label": verified.kind.label(),
+            "subject": verified.subject,
+            "issuer": verified.issuer,
+            "serial_hex": verified.serial_hex,
+            "cert_sha256_hex": verified.cert_sha256_hex,
+            "not_after": verified.not_after,
+            "algorithm": format!("{:?}", verified.algorithm),
+            "has_timestamp": verified.has_timestamp,
+            "artifact_sha256": verified.artifact_sha256,
+        });
+        Ok(serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".into()))
+    } else {
+        Ok(format!(
+            "Verified {} signature\n  Subject:   {}\n  Issuer:    {}\n  Algorithm: {:?}\n  Timestamp: {}\n  SHA-256:   {}",
+            verified.kind.label(),
+            verified.subject,
+            verified.issuer,
+            verified.algorithm,
+            if verified.has_timestamp { "RFC 3161 present" } else { "none" },
+            verified.artifact_sha256
+        ))
+    }
+}
+
+fn verify_attestation(args: &[std::ffi::OsString]) -> Result<String, String> {
+    use brigalow_core::keys::Algorithm;
+    use sha2::{Digest, Sha256};
+    let mut public_key: Option<&std::ffi::OsStr> = None;
+    let mut artifact: Option<&std::ffi::OsStr> = None;
+    let mut algorithm = Algorithm::P256;
+    let mut envelope_path: Option<&std::ffi::OsStr> = None;
+    let mut i = 0;
+    let mut flags_done = false;
+    while i < args.len() {
+        let arg = args[i].as_os_str();
+        if !flags_done && arg == "--" {
+            flags_done = true;
+            i += 1;
+            continue;
+        }
+        if !flags_done && arg.to_str().is_some_and(|s| s.starts_with("--")) {
+            if i + 1 >= args.len() {
+                return Err(USAGE.into());
+            }
+            match arg.to_str() {
+                Some("--public-key") if public_key.is_none() => {
+                    public_key = Some(args[i + 1].as_os_str());
+                }
+                Some("--artifact") if artifact.is_none() => {
+                    artifact = Some(args[i + 1].as_os_str());
+                }
+                Some("--algorithm") => {
+                    algorithm = match args[i + 1].to_str() {
+                        Some("p256") => Algorithm::P256,
+                        Some("rsa3072") => Algorithm::Rsa3072,
+                        Some("ed25519") => Algorithm::Ed25519,
+                        _ => return Err("algorithm must be p256, rsa3072, or ed25519".into()),
+                    };
+                }
+                _ => return Err(USAGE.into()),
+            }
+            i += 2;
+        } else {
+            if envelope_path.replace(arg).is_some() {
+                return Err(USAGE.into());
+            }
+            i += 1;
+        }
+    }
+    let public_key_path = public_key.ok_or_else(|| USAGE.to_string())?;
+    let envelope_path = envelope_path.ok_or_else(|| USAGE.to_string())?;
+
+    let mut pub_bytes = Vec::new();
+    std::fs::File::open(public_key_path)
+        .map_err(|_| "cannot open public key")?
+        .take(65537)
+        .read_to_end(&mut pub_bytes)
+        .map_err(|_| "cannot read public key")?;
+    if pub_bytes.is_empty() || pub_bytes.len() > 65536 {
+        return Err("invalid public key file".into());
+    }
+
+    let mut env_bytes = Vec::new();
+    std::fs::File::open(envelope_path)
+        .map_err(|_| "cannot open DSSE envelope")?
+        .take(2_097_153)
+        .read_to_end(&mut env_bytes)
+        .map_err(|_| "cannot read DSSE envelope")?;
+    if env_bytes.len() > 2_097_152 {
+        return Err("DSSE envelope too large".into());
+    }
+    let envelope: serde_json::Value =
+        serde_json::from_slice(&env_bytes).map_err(|_| "DSSE envelope is not valid JSON")?;
+
+    let expected_sha256 = if let Some(art_path) = artifact {
+        let mut reader =
+            std::fs::File::open(art_path).map_err(|_| "cannot open artifact for hashing")?;
+        let mut hash = Sha256::new();
+        let mut buf = [0u8; 65536];
+        loop {
+            let n = reader.read(&mut buf).map_err(|_| "cannot hash artifact")?;
+            if n == 0 {
+                break;
+            }
+            hash.update(&buf[..n]);
+        }
+        let digest = hash.finalize();
+        Some(
+            digest
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>(),
+        )
+    } else {
+        None
+    };
+
+    let verified = brigalow_crypto::attestation::verify_dsse(
+        &envelope,
+        algorithm,
+        &pub_bytes,
+        expected_sha256.as_deref(),
+    )
+    .map_err(|_| "DSSE attestation signature or digest verification failed".to_string())?;
+    Ok(format!(
+        "Verified DSSE v1 attestation ({}) for {} [sha256:{}] signed by key {}",
+        verified.predicate_type, verified.subject_name, verified.subject_sha256, verified.key_id
+    ))
+}
 
 type AuditVerifyArgs<'a> = (
     &'a std::ffi::OsStr,
@@ -117,6 +346,44 @@ async fn main() -> std::process::ExitCode {
     if args.first().is_some_and(|arg| arg == "sign") {
         return match sign::run(&args[1..]).await {
             Ok(()) => std::process::ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::ExitCode::FAILURE
+            }
+        };
+    }
+    if args.first().is_some_and(|arg| arg == "verify") {
+        if args.len() == 2 && (args[1] == "--help" || args[1] == "-h") {
+            println!("{USAGE}");
+            return std::process::ExitCode::SUCCESS;
+        }
+        return match verify_artifact(&args[1..]) {
+            Ok(msg) => {
+                println!("{msg}");
+                std::process::ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::ExitCode::FAILURE
+            }
+        };
+    }
+    if args.first().is_some_and(|arg| arg == "attestation") {
+        if (args.len() == 2 && (args[1] == "--help" || args[1] == "-h"))
+            || (args.len() == 3 && args[1] == "verify" && (args[2] == "--help" || args[2] == "-h"))
+        {
+            println!("{USAGE}");
+            return std::process::ExitCode::SUCCESS;
+        }
+        if args.len() < 3 || args[1] != "verify" {
+            eprintln!("{USAGE}");
+            return std::process::ExitCode::FAILURE;
+        }
+        return match verify_attestation(&args[2..]) {
+            Ok(msg) => {
+                println!("{msg}");
+                std::process::ExitCode::SUCCESS
+            }
             Err(error) => {
                 eprintln!("{error}");
                 std::process::ExitCode::FAILURE

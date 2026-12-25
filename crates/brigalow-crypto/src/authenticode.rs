@@ -28,6 +28,71 @@ const POWERSHELL_SIP: [u8; 16] = [
     0x1f, 0xcc, 0x3b, 0x60, 0x59, 0x4b, 0x08, 0x4e, 0xb7, 0x24, 0xd2, 0xc6, 0x29, 0x7e, 0xf3, 0x51,
 ];
 const MARKER: &str = "# SIG # Begin signature block";
+const END_MARKER: &str = "# SIG # End signature block";
+
+fn decode_text(script: &[u8]) -> std::result::Result<Text, ScriptError> {
+    let text = if script.starts_with(&[0xef, 0xbb, 0xbf]) {
+        Text::Bytes(String::from_utf8(script.to_vec()).map_err(|_| ScriptError::Encoding)?)
+    } else if script.starts_with(&[0xff, 0xfe]) {
+        if !script.len().is_multiple_of(2) {
+            return Err(ScriptError::Encoding);
+        }
+        let units: Vec<u16> = script
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
+            .collect();
+        Text::Utf16(String::from_utf16(&units).map_err(|_| ScriptError::Encoding)?)
+    } else if script.is_ascii() {
+        Text::Bytes(String::from_utf8(script.to_vec()).map_err(|_| ScriptError::Encoding)?)
+    } else {
+        return Err(ScriptError::Encoding);
+    };
+    let (Text::Bytes(body) | Text::Utf16(body)) = &text;
+    if body.contains('\0') {
+        return Err(ScriptError::Encoding);
+    }
+    Ok(text)
+}
+
+/// Extracts the UTF-16LE Authenticode SHA-256 hash over the script body before the signature
+/// block, together with the decoded CMS SignedData DER bytes from the signature block.
+pub(crate) fn extract_signed_script(script: &[u8]) -> Result<([u8; 32], Vec<u8>)> {
+    let (Text::Bytes(body) | Text::Utf16(body)) =
+        decode_text(script).map_err(|_| Error::Algorithm)?;
+    let (head, tail) = if let Some((h, t)) = body.split_once(&format!("\r\n{MARKER}")) {
+        (h, t)
+    } else if let Some((h, t)) = body.split_once(&format!("\n{MARKER}")) {
+        (h, t)
+    } else {
+        return Err(Error::Certificate);
+    };
+    let block = tail.trim_start_matches(['\r', '\n']);
+    let mut b64 = String::new();
+    let mut ended = false;
+    for line in block.lines() {
+        let trimmed = line.trim();
+        if trimmed == END_MARKER {
+            ended = true;
+            break;
+        }
+        let chunk = trimmed.strip_prefix("# ").ok_or(Error::Certificate)?;
+        if b64.len().saturating_add(chunk.len()) > 262_144 {
+            return Err(Error::Certificate);
+        }
+        b64.push_str(chunk);
+    }
+    if !ended || b64.is_empty() {
+        return Err(Error::Certificate);
+    }
+    let cms_der = STANDARD.decode(&b64).map_err(|_| Error::Certificate)?;
+    let mut hash = Sha256::new();
+    for unit in head.encode_utf16() {
+        hash.update(unit.to_le_bytes());
+    }
+    Ok((hash.finalize().into(), cms_der))
+}
 
 #[derive(Sequence)]
 struct SipInfo {
@@ -72,28 +137,8 @@ enum Text {
 }
 // The byte-order mark stays in the text: PowerShell signatures cover it.
 fn text(script: &[u8]) -> std::result::Result<Text, ScriptError> {
-    let text = if script.starts_with(&[0xef, 0xbb, 0xbf]) {
-        Text::Bytes(String::from_utf8(script.to_vec()).map_err(|_| ScriptError::Encoding)?)
-    } else if script.starts_with(&[0xff, 0xfe]) {
-        if !script.len().is_multiple_of(2) {
-            return Err(ScriptError::Encoding);
-        }
-        let units: Vec<u16> = script
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| u16::from_le_bytes(*pair))
-            .collect();
-        Text::Utf16(String::from_utf16(&units).map_err(|_| ScriptError::Encoding)?)
-    } else if script.is_ascii() {
-        Text::Bytes(String::from_utf8(script.to_vec()).map_err(|_| ScriptError::Encoding)?)
-    } else {
-        return Err(ScriptError::Encoding);
-    };
+    let text = decode_text(script)?;
     let (Text::Bytes(body) | Text::Utf16(body)) = &text;
-    if body.contains('\0') {
-        return Err(ScriptError::Encoding);
-    }
     if body.contains(MARKER) {
         return Err(ScriptError::AlreadySigned);
     }
