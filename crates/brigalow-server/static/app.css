@@ -729,6 +729,19 @@ fieldset {
   list-style: none;
 }
 
+fieldset.choices {
+  border: 0;
+}
+
+fieldset.choices > legend {
+  margin-block-end: var(--space-3);
+}
+
+/* Belongs to the choice above it. */
+.choice[data-under] {
+  margin-inline-start: 2rem;
+}
+
 .panel-header[data-next] {
   border-top: 1px solid var(--ui-border);
 }
@@ -1020,6 +1033,16 @@ a.tile:hover {
 
 .table[data-auto] code {
   overflow-wrap: anywhere;
+}
+
+/* Key IDs and buttons stay on one line. */
+.table[data-keys] :is(code, [data-slot="button"]),
+.table[data-policies] td:nth-child(3) code {
+  white-space: nowrap;
+}
+
+.table[data-policies] th:last-child {
+  width: 34%;
 }
 
 /* A button in a row must not make the row taller than its neighbours. */

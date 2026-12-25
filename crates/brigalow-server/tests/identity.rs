@@ -2114,7 +2114,7 @@ async fn at_apr_01_03_and_rel_01_02_individual_decisions_and_atomic_caps() {
     assert_eq!(result.0, 202);
     let pending: SignRequest = serde_json::from_str(&result.2).unwrap();
     let events_file = notification_dir.path().join("events.jsonl");
-    let delivered = std::fs::read_to_string(&events_file).unwrap();
+    let delivered = webhook_events(&events_file, 1).await;
     let event: Value = serde_json::from_str(delivered.trim()).unwrap();
     assert_eq!(event["org"], json!(org));
     assert_eq!(event["request"], json!(pending.submission.request_id));
@@ -2123,10 +2123,8 @@ async fn at_apr_01_03_and_rel_01_02_individual_decisions_and_atomic_caps() {
     // A foreign tenant has no endpoint; never disclose its requests to this receiver.
     let mut foreign = pending.clone();
     foreign.principal.as_mut().unwrap().org_id = f.orgs[1];
-    notifications
-        .requested(&f.store.tenant(f.orgs[1]), &foreign)
-        .await
-        .unwrap();
+    notifications.requested(&f.store.tenant(f.orgs[1]), &foreign);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     assert_eq!(std::fs::read_to_string(&events_file).unwrap(), delivered);
     // Redirect must not be followed. Delivery failure leaves signing authority unchanged.
     std::fs::write(&status_file, "302").unwrap();
@@ -2540,9 +2538,9 @@ async fn at_apr_01_03_and_rel_01_02_individual_decisions_and_atomic_caps() {
         .0,
         404
     );
+    audited(&f, org, "notification.delivered", "approval.requested").await;
+    audited(&f, org, "notification.failed", "approval.requested").await;
     let events = f.store.tenant(org).audit_page(0, 1000).await.unwrap();
-    assert!(events.iter().any(|e| e.action == "notification.delivered"));
-    assert!(events.iter().any(|e| e.action == "notification.failed"));
     assert!(events.iter().any(|e| e.action == "request.expired"));
     assert!(events.iter().any(|e| e.action == "approval.decided"
         && e.details["decision"] == "deny"
@@ -3499,6 +3497,36 @@ async fn keys_and_policies_web_ui_enforces_custodian_and_admin_roles() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
+    // People who only send files or approve them don't see how releases are protected.
+    let approver = role_session(&f, "approver-ui", vec![Role::Approver]).await;
+    let auditor = role_session(&f, "auditor-ui", vec![Role::Auditor]).await;
+    let open = |path: String, cookie: String| {
+        let router = f.router.clone();
+        async move {
+            let request = Request::builder().uri(path).header("cookie", cookie);
+            let response = router
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let status = response.status();
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            (status, String::from_utf8_lossy(&body).into_owned())
+        }
+    };
+    for page in ["keys", "policies"] {
+        let path = format!("/orgs/{org}/{page}");
+        for (who, allowed) in [
+            (&submitter, false),
+            (&approver, false),
+            (&auditor, true),
+            (&admin, true),
+            (&custodian, true),
+        ] {
+            let (status, _) = open(path.clone(), who.0.clone()).await;
+            assert_eq!(status == StatusCode::OK, allowed, "{page}: {status}");
+        }
+    }
+
     // KeyCustodian registers an offline test key via the web UI.
     let body = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("csrf", &custodian.1)
@@ -3556,6 +3584,111 @@ async fn keys_and_policies_web_ui_enforces_custodian_and_admin_roles() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
+    let (status, _) = open(key_url.clone(), submitter.0.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // The form says what's wrong instead of saving something nobody could use.
+    let try_policy = |extra: Vec<(&'static str, String)>| {
+        let mut fields = vec![
+            ("csrf", admin.1.clone()),
+            ("name", "ui-named-policy".to_string()),
+            ("key", key_id.to_string()),
+            ("purpose", "test".into()),
+            ("timestamp", "disabled".into()),
+            ("required", "1".into()),
+            ("hours", "24".into()),
+        ];
+        for (name, value) in extra {
+            if !matches!(name, "approver") {
+                fields.retain(|(n, _)| *n != name);
+            }
+            fields.push((name, value));
+        }
+        let body = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(fields)
+            .finish();
+        form_post(
+            f.router.clone(),
+            format!("/orgs/{org}/policies"),
+            &admin.0,
+            body,
+        )
+    };
+    let someone = json!(["https://idp.test", "nobody"]).to_string();
+    for (extra, says) in [
+        (vec![], "Choose who approves requests"),
+        (
+            vec![("review", "named".to_string())],
+            "Tick at least as many people",
+        ),
+        (
+            vec![("review", "named".into()), ("approver", someone)],
+            "no longer has the Approver role",
+        ),
+        (
+            vec![("review", "anyone".into()), ("required", "0".into())],
+            "At least 1 person",
+        ),
+        (
+            vec![("review", "anyone".into()), ("hours", "169".into())],
+            "from 1 to 168 hours",
+        ),
+        (
+            vec![("review", "none".into()), ("name", "Has Spaces".into())],
+            "small letters, numbers and dashes",
+        ),
+        (
+            vec![("review", "none".into()), ("claims", "ref=a\nref=b".into())],
+            "the same name twice",
+        ),
+        (
+            vec![("review", "none".into()), ("purpose", "release".into())],
+            "which pipelines can use it",
+        ),
+        (
+            vec![("review", "none".into()), ("purpose", "attestation".into())],
+            "Choose what the policy is for",
+        ),
+    ] {
+        let (status, _, page) = try_policy(extra).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{says}");
+        assert!(page.contains(says), "{says}");
+    }
+    // Someone with the Approver role can be named, and their ID is kept whole even though it has a comma in it.
+    let pat = json!(["https://idp.test", "pat"]).to_string();
+    f.store
+        .tenant(org)
+        .remember_person(&pat, "Pat Lee", None, &[Role::Approver])
+        .await
+        .unwrap();
+    let (status, _, _) = try_policy(vec![
+        ("name", "ui-one-person".into()),
+        ("review", "named".into()),
+        ("approver", pat.clone()),
+    ])
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let made = f
+        .store
+        .tenant(org)
+        .policy_named(project, "ui-one-person")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(made.approval.unwrap().approvers, [pat]);
+    let (status, _, _) =
+        try_policy(vec![("review", "anyone".into()), ("required", "2".into())]).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let made = f
+        .store
+        .tenant(org)
+        .policy_named(project, "ui-named-policy")
+        .await
+        .unwrap()
+        .unwrap();
+    let rule = made.approval.unwrap();
+    assert!(rule.any_reviewer() && rule.required == 2);
+
     // OrgAdmin creates a policy and opens a release window via the web UI.
     let pol_body = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("csrf", &admin.1)
@@ -3564,6 +3697,7 @@ async fn keys_and_policies_web_ui_enforces_custodian_and_admin_roles() {
         .append_pair("key", &key_id.to_string())
         .append_pair("purpose", "test")
         .append_pair("timestamp", "disabled")
+        .append_pair("review", "none")
         .finish();
     let (status, loc, _) = form_post(
         f.router.clone(),
@@ -3922,6 +4056,30 @@ async fn at_id_06_gitlab_ci_oidc_protected_ref_and_pipeline_source() {
     f.admin.close().await;
 }
 
+/// Webhooks go out in the background, so wait for them.
+async fn webhook_events(file: &std::path::Path, wanted: usize) -> String {
+    for _ in 0..200 {
+        let text = std::fs::read_to_string(file).unwrap_or_default();
+        if text.lines().count() >= wanted && text.ends_with('\n') {
+            return text;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("fewer than {wanted} webhook events arrived");
+}
+async fn audited(f: &Fixture, org: Uuid, action: &str, event: &str) {
+    for _ in 0..200 {
+        let entries = f.store.tenant(org).audit_page(0, 1000).await.unwrap();
+        if entries
+            .iter()
+            .any(|e| e.action == action && e.details["event"] == event)
+        {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("no {action} entry for {event}");
+}
 #[tokio::test]
 async fn at_apr_05_lifecycle_webhooks_hmac_filter_and_audit() {
     use brigalow_core::{
@@ -4086,6 +4244,9 @@ async fn at_apr_05_lifecycle_webhooks_hmac_filter_and_audit() {
     let rejected: SignRequest = serde_json::from_str(&dec2_body).unwrap();
     assert_eq!(rejected.state, RequestState::Rejected);
 
+    // Both requests' events are in before the receiver starts to fail.
+    let events_file = notification_dir.path().join("events.jsonl");
+    webhook_events(&events_file, 6).await;
     // 3. Receiver returns 500 -> signing STILL succeeds and audit logs notification.failed.
     std::fs::write(&status_file, "500").unwrap();
     let req3_id = Uuid::new_v4();
@@ -4118,9 +4279,8 @@ async fn at_apr_05_lifecycle_webhooks_hmac_filter_and_audit() {
     let signed3: SignRequest = serde_json::from_str(&dec3_body).unwrap();
     assert_eq!(signed3.state, RequestState::Signed);
 
-    // Verify independent Python HMAC verifier accepted every single lifecycle event with minimal 7-field envelope!
-    let events_file = notification_dir.path().join("events.jsonl");
-    let raw = std::fs::read_to_string(&events_file).unwrap();
+    // The receiver, written separately in Python, accepted the signature on every event. Each has only 7 fields.
+    let raw = webhook_events(&events_file, 9).await;
     let events: Vec<Value> = raw
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
@@ -4144,16 +4304,9 @@ async fn at_apr_05_lifecycle_webhooks_hmac_filter_and_audit() {
     assert!(pairs.contains(&(&r2, "approval.decided")));
     assert!(pairs.contains(&(&r2, "request.rejected")));
 
-    let audit = f.store.tenant(org).audit_page(0, 1000).await.unwrap();
-    assert!(audit
-        .iter()
-        .any(|e| e.action == "notification.delivered" && e.details["event"] == "request.signed"));
-    assert!(audit
-        .iter()
-        .any(|e| e.action == "notification.delivered" && e.details["event"] == "request.rejected"));
-    assert!(audit
-        .iter()
-        .any(|e| e.action == "notification.failed" && e.details["event"] == "request.signed"));
+    audited(&f, org, "notification.delivered", "request.signed").await;
+    audited(&f, org, "notification.delivered", "request.rejected").await;
+    audited(&f, org, "notification.failed", "request.signed").await;
 
     f.store.close().await;
     f.admin.close().await;

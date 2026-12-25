@@ -20,15 +20,17 @@ pub enum Event {
     RequestSigned,
     RequestRejected,
     RequestFailed,
+    RequestExpired,
 }
 
 impl Event {
-    pub const ALL: [Event; 5] = [
+    pub const ALL: [Event; 6] = [
         Event::ApprovalRequested,
         Event::ApprovalDecided,
         Event::RequestSigned,
         Event::RequestRejected,
         Event::RequestFailed,
+        Event::RequestExpired,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -38,18 +40,12 @@ impl Event {
             Event::RequestSigned => "request.signed",
             Event::RequestRejected => "request.rejected",
             Event::RequestFailed => "request.failed",
+            Event::RequestExpired => "request.expired",
         }
     }
 
     pub fn parse(name: &str) -> Option<Event> {
-        match name {
-            "approval.requested" => Some(Event::ApprovalRequested),
-            "approval.decided" => Some(Event::ApprovalDecided),
-            "request.signed" => Some(Event::RequestSigned),
-            "request.rejected" => Some(Event::RequestRejected),
-            "request.failed" => Some(Event::RequestFailed),
-            _ => None,
-        }
+        Self::ALL.into_iter().find(|e| e.as_str() == name)
     }
 }
 
@@ -82,7 +78,12 @@ pub struct Config {
     #[serde(default)]
     pub events: Vec<String>,
 }
+/// How many events for one organisation can wait while its receiver is slow. After that they're recorded as failed.
+const WAITING: usize = 500;
 struct Endpoint {
+    /// One at a time, so a slow receiver holds up only its own organisation's events.
+    sending: tokio::sync::Semaphore,
+    room: Arc<tokio::sync::Semaphore>,
     url: url::Url,
     client: reqwest::Client,
     secret: Zeroizing<String>,
@@ -133,6 +134,8 @@ impl Notifications {
                 .insert(
                     config.org,
                     Endpoint {
+                        sending: tokio::sync::Semaphore::new(1),
+                        room: Arc::new(tokio::sync::Semaphore::new(WAITING)),
                         url,
                         client,
                         secret,
@@ -147,89 +150,87 @@ impl Notifications {
         Ok(Self(Arc::new(endpoints)))
     }
 
-    async fn emit(
-        &self,
-        tenant: &brigalow_store::Tenant,
-        request: &SignRequest,
-        event: Event,
-    ) -> Result<(), brigalow_store::Error> {
-        let org = request
-            .principal
-            .as_ref()
-            .ok_or(brigalow_store::Error::Invalid)?
-            .org_id;
-        let Some(endpoint) = self.0.get(&org) else {
-            return Ok(());
+    /// Sends in the background: whoever is signing never waits for a receiver.
+    fn emit(&self, tenant: &brigalow_store::Tenant, request: &SignRequest, event: Event) {
+        let Some(org) = request.principal.as_ref().map(|p| p.org_id) else {
+            return;
         };
-        if !endpoint.events.contains(&event) {
-            return Ok(());
+        if !self.0.get(&org).is_some_and(|e| e.events.contains(&event)) {
+            return;
         }
-        let event_name = event.as_str();
-        // Minimal event: no identity claims, artifacts, credentials or output leave this boundary.
-        let body = serde_json::to_vec(&serde_json::json!({
-            "version":1,"event":event_name,"org":org,
-            "request":request.submission.request_id,"project":request.project,
-            "event_id":Uuid::new_v4(),"at":crate::auth::now()
-        }))
-        .map_err(|_| brigalow_store::Error::Invalid)?;
-        let mut mac = Hmac::<Sha256>::new_from_slice(endpoint.secret.as_bytes())
-            .map_err(|_| brigalow_store::Error::Invalid)?;
-        mac.update(b"brigalow.notification.v1\n");
-        mac.update(&body);
-        let tag = STANDARD.encode(mac.finalize().into_bytes());
-        // Best effort, one bounded attempt. Never retry the sign submission for delivery failures.
-        let delivered = endpoint
-            .client
-            .post(endpoint.url.clone())
-            .header("content-type", "application/json")
-            .header("x-brigalow-signature", tag)
-            .body(body)
-            .send()
-            .await
-            .is_ok_and(|response| response.status().is_success());
-        tenant
-            .record(
-                "system",
-                if delivered {
-                    "notification.delivered"
-                } else {
-                    "notification.failed"
-                },
-                &request.submission.request_id.to_string(),
-                serde_json::json!({"event":event_name}),
-            )
-            .await?;
-        Ok(())
+        let (endpoints, tenant) = (self.0.clone(), tenant.clone());
+        let (id, project) = (request.submission.request_id, request.project);
+        tokio::spawn(async move {
+            let Some(endpoint) = endpoints.get(&org) else {
+                return;
+            };
+            let delivered = match endpoint.room.clone().try_acquire_owned() {
+                Ok(_room) => endpoint.send(org, id, project, event).await,
+                Err(_) => false,
+            };
+            let action = if delivered {
+                "notification.delivered"
+            } else {
+                "notification.failed"
+            };
+            let details = serde_json::json!({"event":event.as_str()});
+            if tenant
+                .record("system", action, &id.to_string(), details)
+                .await
+                .is_err()
+            {
+                tracing::warn!(%org, %id, "couldn't record whether a webhook event was delivered");
+            }
+        });
     }
 
-    pub async fn requested(
-        &self,
-        tenant: &brigalow_store::Tenant,
-        request: &SignRequest,
-    ) -> Result<(), brigalow_store::Error> {
-        self.emit(tenant, request, Event::ApprovalRequested).await
+    pub fn requested(&self, tenant: &brigalow_store::Tenant, request: &SignRequest) {
+        self.emit(tenant, request, Event::ApprovalRequested);
     }
 
-    pub async fn decided(
-        &self,
-        tenant: &brigalow_store::Tenant,
-        request: &SignRequest,
-    ) -> Result<(), brigalow_store::Error> {
-        self.emit(tenant, request, Event::ApprovalDecided).await
+    pub fn decided(&self, tenant: &brigalow_store::Tenant, request: &SignRequest) {
+        self.emit(tenant, request, Event::ApprovalDecided);
     }
 
-    pub async fn finished(
-        &self,
-        tenant: &brigalow_store::Tenant,
-        request: &SignRequest,
-    ) -> Result<(), brigalow_store::Error> {
+    pub fn finished(&self, tenant: &brigalow_store::Tenant, request: &SignRequest) {
         let event = match request.state {
             RequestState::Signed => Event::RequestSigned,
             RequestState::Rejected => Event::RequestRejected,
             RequestState::Failed => Event::RequestFailed,
-            _ => return Ok(()),
+            RequestState::Expired => Event::RequestExpired,
+            _ => return,
         };
-        self.emit(tenant, request, event).await
+        self.emit(tenant, request, event);
+    }
+}
+impl Endpoint {
+    /// One attempt. The event says which request to look at and nothing about its contents.
+    async fn send(&self, org: Uuid, id: Uuid, project: Uuid, event: Event) -> bool {
+        let Ok(_turn) = self.sending.acquire().await else {
+            return false;
+        };
+        let body = serde_json::json!({
+            "version":1,"event":event.as_str(),"org":org,"request":id,"project":project,
+            // When it was sent, not when it happened: receivers refuse old messages, and this may have waited.
+            "event_id":Uuid::new_v4(),"at":crate::auth::now()
+        })
+        .to_string();
+        let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(self.secret.as_bytes()) else {
+            return false;
+        };
+        mac.update(b"brigalow.notification.v1\n");
+        mac.update(body.as_bytes());
+        self.client
+            .post(self.url.clone())
+            .header("content-type", "application/json")
+            .header(
+                "x-brigalow-signature",
+                STANDARD.encode(mac.finalize().into_bytes()),
+            )
+            .body(body)
+            .send()
+            .await
+            .is_ok_and(|response| response.status().is_success())
     }
 }
 
@@ -243,7 +244,7 @@ mod tests {
         assert_eq!(default, BTreeSet::from([Event::ApprovalRequested]));
 
         let all = parse_events(&["all".into()]).unwrap();
-        assert_eq!(all.len(), 5);
+        assert_eq!(all.len(), 6);
         assert!(all.contains(&Event::RequestSigned));
         assert!(all.contains(&Event::RequestRejected));
         assert!(all.contains(&Event::ApprovalDecided));

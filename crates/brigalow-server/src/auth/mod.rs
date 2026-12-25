@@ -345,8 +345,8 @@ impl Identity {
         Ok(claims)
     }
 }
-/// Reads a verified claim by name, falling back to documented CI-provider aliases only when
-/// the canonical claim is absent in the signed token. Never overwrites an explicit claim.
+/// What a pipeline's claims are recorded as once a rule has let it in. GitLab has its own names for some of them, and
+/// policies and build records use GitHub's. A claim in the token always wins. Never use this to decide who gets in.
 pub(super) fn raw_claim<'a>(
     claims: &'a serde_json::Value,
     name: &str,

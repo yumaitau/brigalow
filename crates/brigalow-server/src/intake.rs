@@ -286,7 +286,7 @@ pub(crate) fn refusal(name: &str, takes: Takes) -> Option<String> {
     match end.as_str() {
         "sys" if takes.programs => return Some("Windows drivers need Microsoft\u{2019}s own signature, so Brigalow can\u{2019}t sign them.".into()),
         "zip" | "7z" | "cab" | "iso" if takes.programs => return Some(format!("Brigalow can\u{2019}t sign a .{end} file. Take out the programs and installers inside it, and upload those.")),
-        "msix" | "appx" | "msixbundle" | "msp" | "ocx" | "cat" if takes.programs => return Some(format!("Brigalow can\u{2019}t sign .{end} files yet. It can sign .exe, .dll and .msi files.")),
+        "msix" | "appx" | "msixbundle" | "msp" | "cat" if takes.programs => return Some(format!("Brigalow can\u{2019}t sign .{end} files yet. It can sign .exe, .dll, .ocx and .msi files.")),
         _ => {}
     }
     let only = || {
@@ -295,7 +295,7 @@ pub(crate) fn refusal(name: &str, takes: Takes) -> Option<String> {
             all.push("Office files with macros (such as .docm, .xlsm or .pptm)");
         }
         if takes.programs {
-            all.push("programs and installers (.exe, .dll or .msi)");
+            all.push("programs and installers (.exe, .dll, .ocx or .msi)");
         }
         let last = all.pop().unwrap_or_default();
         match all.is_empty() {
@@ -628,9 +628,9 @@ async fn submit(
         .map_err(|_| "signing_request_failed")?;
     match request.state {
         RequestState::AwaitingApproval => {
-            let _ = state.notifications.requested(&tenant, &request).await;
+            state.notifications.requested(&tenant, &request);
         }
-        RequestState::Rejected => {}
+        RequestState::Rejected => state.notifications.finished(&tenant, &request),
         _ => {
             let _ = crate::signing::complete(state, request).await;
         }

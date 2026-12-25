@@ -17,7 +17,7 @@ impl Tenant {
         tx.commit().await?;
         Ok(ids)
     }
-    /// Commit exclusive dispatch before external I/O. An expired dispatch is never replayed.
+    /// Commit exclusive dispatch before external I/O. An expired dispatch is never replayed: it comes back failed.
     pub async fn claim_signing_job(&self, id: Uuid) -> Result<Option<SignRequest>, Error> {
         let mut tx = self.begin().await?;
         self.lock_audit(&mut tx).await?;
@@ -47,7 +47,7 @@ impl Tenant {
             self.persist_request(&mut tx, &request, "system", "request.failed")
                 .await?;
             tx.commit().await?;
-            return Ok(None);
+            return Ok(Some(request));
         }
         sqlx::query(
             "UPDATE brigalow.sign_requests SET dispatched=true,

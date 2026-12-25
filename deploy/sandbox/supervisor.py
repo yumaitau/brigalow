@@ -27,7 +27,7 @@ HOME = "/home/sample"
 # Office files with macros, and Windows programs. Linux can't open or run them, so they're only scanned for
 # malware here: Brigalow reads what it can itself, and a person always decides.
 MACROS = (".docm", ".dotm", ".xlsm", ".xltm", ".xlam", ".pptm", ".potm", ".ppam")
-PROGRAMS = (".exe", ".dll", ".msi")
+PROGRAMS = (".exe", ".dll", ".ocx", ".msi")
 MAX_BYTES = 20 * 1_048_576  # Brigalow enforces the same limits.
 MAX_PROGRAM_BYTES = 50 * 1_048_576
 # Files PowerShell and .NET create for themselves on every start.

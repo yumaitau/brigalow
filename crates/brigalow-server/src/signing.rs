@@ -160,7 +160,7 @@ pub async fn submit(
         .await?;
     if request.state == RequestState::Rejected {
         if request.policy.is_some() {
-            let _ = state.notifications.finished(&tenant, &request).await;
+            state.notifications.finished(&tenant, &request);
         }
         return Err(WebError(
             if matches!(
@@ -174,7 +174,7 @@ pub async fn submit(
         ));
     }
     if request.state == RequestState::AwaitingApproval {
-        state.notifications.requested(&tenant, &request).await?;
+        state.notifications.requested(&tenant, &request);
         return Ok((StatusCode::ACCEPTED, Json(request)));
     }
     complete(&state, request).await
@@ -269,6 +269,10 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
         if request.state == RequestState::Signing {
             break request;
         }
+        if request.state == RequestState::Failed {
+            state.notifications.finished(&tenant, &request);
+            return Ok(Some(request));
+        }
         let name = request
             .policy
             .as_ref()
@@ -287,7 +291,7 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
             )
             .await?;
         if next.state == RequestState::Rejected {
-            let _ = state.notifications.finished(&tenant, &next).await;
+            state.notifications.finished(&tenant, &next);
             return Ok(Some(next));
         }
     };
@@ -312,7 +316,7 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
         }
     }
     tenant.finish_sign(&request).await?;
-    let _ = state.notifications.finished(&tenant, &request).await;
+    state.notifications.finished(&tenant, &request);
     Ok(Some(request))
 }
 type Produced = (

@@ -11,7 +11,7 @@ fn claim_matches(value: Option<&serde_json::Value>, expected: &str) -> bool {
 fn rule_matches(rule: &WorkloadRule, claims: &serde_json::Value) -> bool {
     rule.claims
         .iter()
-        .all(|(k, v)| claim_matches(raw_claim(claims, k), v))
+        .all(|(k, v)| claim_matches(claims.get(k), v))
 }
 
 /// Why a pipeline was turned away. For the audit log only: it never lets anyone in.
@@ -24,7 +24,7 @@ pub(crate) struct Refusal {
 }
 /// Claims come from someone Brigalow has just refused, so they're short and plain before they're kept.
 fn kept(claims: &serde_json::Value, name: &str) -> Option<String> {
-    match raw_claim(claims, name)? {
+    match claims.get(name)? {
         serde_json::Value::String(s) => crate::people::clean(s, 300),
         serde_json::Value::Bool(b) => Some(b.to_string()),
         serde_json::Value::Number(n) => Some(n.to_string()),
@@ -50,7 +50,7 @@ impl Identity {
             .map(|rule| {
                 let wrong = rule.claims.iter();
                 wrong
-                    .filter(|(k, v)| !claim_matches(raw_claim(&claims, k), v))
+                    .filter(|(k, v)| !claim_matches(claims.get(*k), v))
                     .map(|(k, _)| k)
                     .collect::<Vec<_>>()
             })
@@ -213,7 +213,7 @@ mod tests {
             project: Uuid::from_u128(1),
             policy: Uuid::from_u128(2),
             claims: BTreeMap::from([
-                ("repository".into(), "acme/payments".into()),
+                ("project_path".into(), "acme/payments".into()),
                 ("ref".into(), "main".into()),
                 ("ref_type".into(), "branch".into()),
                 ("ref_protected".into(), "true".into()),
@@ -222,6 +222,21 @@ mod tests {
             ]),
         };
         assert!(rule_matches(&rule, &gitlab));
+        // A rule says exactly which claims to look at. One that names GitHub's claims doesn't start to match GitLab's.
+        for (name, value) in [
+            ("repository", "acme/payments"),
+            ("run_id", "4201"),
+            (
+                "workflow",
+                "gitlab.example/acme/payments//.gitlab-ci.yml@refs/heads/main",
+            ),
+        ] {
+            let named = WorkloadRule {
+                claims: BTreeMap::from([(name.into(), value.into())]),
+                ..rule.clone()
+            };
+            assert!(!rule_matches(&named, &gitlab), "{name}");
+        }
 
         // Explicit claim always takes precedence over alias (even when empty).
         let explicit_empty = serde_json::json!({

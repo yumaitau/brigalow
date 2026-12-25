@@ -105,6 +105,11 @@ impl<'a> Image<'a> {
         let cms_der = super::trim(&win_cert[8..declared_len])
             .ok_or(DAMAGED)?
             .to_vec();
+        // Windows doesn't hash this area, so the only thing allowed after the signature is its padding.
+        let padding = &win_cert[8 + cms_der.len()..];
+        if padding.len() >= 8 || padding.iter().any(|b| *b != 0) {
+            return Err(DAMAGED);
+        }
         let checksum = start + 64;
         let mut hash = Sha256::new();
         hash.update(&file[..checksum]);

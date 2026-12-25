@@ -48,6 +48,7 @@ SAMPLES = {
     # Close to the 50 MB limit for programs. Random data takes the longest to scan.
     "big.exe": b"MZ" + secrets.token_bytes(49 * 1_048_576),
     "infected.msi": EICAR,
+    "infected.ocx": EICAR,
 }
 
 
@@ -94,7 +95,8 @@ try:
     assert reports["infected.docm"]["antivirus"]["infected"], "malware inside an Office file was missed"
     # Nor are programs.
     assert not reports["big.exe"]["antivirus"]["infected"] and not run["big.exe"]["completed"] and not run["big.exe"]["events"], reports["big.exe"]
-    assert reports["infected.msi"]["antivirus"]["infected"] and not run["infected.msi"]["completed"]
+    for name in ("infected.msi", "infected.ocx"):
+        assert reports[name]["antivirus"]["infected"] and not run[name]["completed"], name
     print("AT-SCR-06: sandbox evidence, timeout, isolation and malware detection verified")
 finally:
     docker("rmi", "-f", tag)

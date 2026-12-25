@@ -212,8 +212,13 @@ async fn run() -> Result<(), &'static str> {
                             Err(_) => tracing::warn!("deleting old files failed; will retry"),
                         }
                     }
-                    if tenant.expire_requests().await.is_err() {
-                        tracing::warn!("approval expiry maintenance failed");
+                    match tenant.expire_requests().await {
+                        Ok(expired) => {
+                            for request in &expired {
+                                state.notifications.finished(&tenant, request);
+                            }
+                        }
+                        Err(_) => tracing::warn!("approval expiry maintenance failed"),
                     }
                 }
             }

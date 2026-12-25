@@ -131,9 +131,45 @@ fn width(kind: u16, wide: bool) -> usize {
         _ => 4,
     }
 }
+/// Whether an installer ends in space it says is unused. The signature covers what's in the installer's streams, not
+/// the file around them, so something added to the end would go unnoticed. Unused space in the middle isn't covered.
+fn loose_end(file: &[u8]) -> bool {
+    let number = |at: usize| {
+        let bytes = file.get(at..at.checked_add(4)?)?;
+        usize::try_from(u32::from_le_bytes(bytes.try_into().ok()?)).ok()
+    };
+    let check = || {
+        let shift = u32::from(u16::from_le_bytes(file.get(30..32)?.try_into().ok()?));
+        if !matches!(shift, 9 | 12) || !file.len().is_multiple_of(1 << shift) {
+            return None;
+        }
+        let size = 1usize << shift;
+        // The header takes up the first sector, and sectors are numbered from the one after it.
+        let last = (file.len() / size).checked_sub(2)?;
+        let per_sector = size / 4;
+        let mut nth = last / per_sector;
+        // The header lists the first 109 sectors of the table. The rest are in a chain of further lists.
+        let table = if nth < 109 {
+            number(76 + nth * 4)?
+        } else {
+            nth -= 109;
+            let mut list = number(68)?;
+            for _ in 0..nth / (per_sector - 1) {
+                list = number((list.checked_add(2)?).checked_mul(size)? - 4)?;
+            }
+            number((list.checked_add(1)?).checked_mul(size)? + nth % (per_sector - 1) * 4)?
+        };
+        number((table.checked_add(1)?).checked_mul(size)? + last % per_sector * 4)
+    };
+    const UNUSED: usize = 0xffff_ffff;
+    check().is_none_or(|sector| sector == UNUSED)
+}
 impl Installer {
     /// Extracts the MSI Authenticode SHA-256 hash and embedded DigitalSignature PKCS#7 DER.
     pub fn extract_signed(file: &[u8]) -> Read<([u8; 32], Vec<u8>)> {
+        if loose_end(file) {
+            return Err(DAMAGED);
+        }
         let file_len = file.len() as u64;
         let mut cfb = CompoundFile::open(Cursor::new(file.to_vec())).map_err(|_| DAMAGED)?;
         let class = cfb.root_entry().clsid().to_string();
@@ -144,16 +180,14 @@ impl Installer {
             }
             _ => return Err(DAMAGED),
         }
-        if !cfb.exists(root(SIGNATURE)) {
+        // Without the second stream, the signature doesn't cover the streams' names or where each one ends,
+        // so what's inside could be moved around. Brigalow and Windows' own signtool both write it.
+        if !cfb.exists(root(SIGNATURE)) || !cfb.exists(root(SIGNATURE_EX)) {
             return Err(DAMAGED);
         }
         let mut budget = file_len.max(1_048_576);
         let cms_der = stream(&mut cfb, &root(SIGNATURE), &mut budget)?;
-        let sig_ex = if cfb.exists(root(SIGNATURE_EX)) {
-            Some(stream(&mut cfb, &root(SIGNATURE_EX), &mut budget)?)
-        } else {
-            None
-        };
+        let details = stream(&mut cfb, &root(SIGNATURE_EX), &mut budget)?;
         let mut inst = Self {
             file: cfb,
             file_len,
@@ -163,13 +197,11 @@ impl Installer {
             tables: HashMap::new(),
         };
         let mut hash = Sha256::new();
-        if let Some(ex_bytes) = sig_ex {
-            let expected_ex = inst.details_hash()?;
-            if ex_bytes.as_slice() != expected_ex.as_slice() {
-                return Err(DAMAGED);
-            }
-            hash.update(expected_ex);
+        let expected = inst.details_hash()?;
+        if details.as_slice() != expected.as_slice() {
+            return Err(DAMAGED);
         }
+        hash.update(expected);
         let mut entries_left = MAX_ENTRIES;
         let mut bytes_left = inst.file_len.saturating_add(65_536);
         inst.contents(

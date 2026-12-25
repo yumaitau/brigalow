@@ -131,6 +131,11 @@ fn trim(der: &[u8]) -> Option<&[u8]> {
     der.get(..start.checked_add(length)?)
 }
 
+/// The part of Windows that checks installers, as a signature names it.
+pub(crate) const INSTALLER_SIP: [u8; 16] = [
+    0xf1, 0x10, 0x0c, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46,
+];
+
 enum File<'a> {
     Pe(pe::Image<'a>),
     Msi(msi::Installer),

@@ -359,7 +359,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(request)
     }
-    pub async fn expire_requests(&self) -> Result<(), Error> {
+    /// Closes requests nobody decided in time, and returns them.
+    pub async fn expire_requests(&self) -> Result<Vec<SignRequest>, Error> {
         let mut tx = self.begin().await?;
         let now = Self::now(&mut tx).await?;
         let has_expired: bool = sqlx::query_scalar(
@@ -371,18 +372,20 @@ impl Tenant {
         .await?;
         if !has_expired {
             tx.commit().await?;
-            return Ok(());
+            return Ok(vec![]);
         }
         self.lock_audit(&mut tx).await?;
         let now = Self::now(&mut tx).await?;
         let rows:Vec<Json<SignRequest>>=sqlx::query_scalar("SELECT record FROM brigalow.sign_requests WHERE org_id=$1 AND state='awaiting_approval' AND (record->'approval'->>'expires_at')::bigint<=$2 ORDER BY id LIMIT 100 FOR UPDATE").bind(self.org_id).bind(now).fetch_all(&mut *tx).await?;
+        let mut expired = vec![];
         for row in rows {
             let mut request = row.0;
             request.state = RequestState::Expired;
             self.persist_request(&mut tx, &request, "system", "request.expired")
                 .await?;
+            expired.push(request);
         }
         tx.commit().await?;
-        Ok(())
+        Ok(expired)
     }
 }

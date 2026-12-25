@@ -5,51 +5,51 @@
 <header class="page-header"><div class="page-heading"><h1>Key <code>{{ short_id }}</code></h1><p class="state"><span class="badge"{% if !state_tone.is_empty() %} data-tone="{{ state_tone }}"{% endif %}>{{ state_label }}</span> <span class="badge" data-tone="{{ trust_tone }}">{{ trust_label }}</span></p><p>{{ project }} · {{ purpose }} · {{ algorithm }}{% if offline %} · Offline{% endif %}</p></div></header>
 {% if let Some((heading, detail)) = &notice %}<section class="panel" data-tone="ok"><div class="panel-header" role="status"><h2>{{ heading }}</h2><p>{{ detail }}</p></div></section>{% endif %}
 {% if let Some(msg) = &error %}<section class="panel" data-tone="bad"><div class="panel-header" role="alert"><h2>That didn’t work</h2><p>{{ msg }}</p></div></section>{% endif %}
-{% if let Some(pem) = &csr_pem %}<section class="panel" aria-labelledby="csr-out-heading"><div class="panel-header"><h2 id="csr-out-heading">Certificate signing request (PKCS#10)</h2><p>Copy this PEM block and submit it to your internal or external certificate authority.</p></div><pre class="panel-body pem-block"><code>{{ pem }}</code></pre></section>{% endif %}
+{% if let Some(pem) = &csr_pem %}<section class="panel" aria-labelledby="csr-out-heading"><div class="panel-header"><h2 id="csr-out-heading">Certificate request</h2><p>Copy all of this, including the first and last lines, and send it to whoever issues your certificates.</p></div><pre class="panel-body pem-block"><code>{{ pem }}</code></pre></section>{% endif %}
 <section class="panel" aria-labelledby="key-details-heading">
-<div class="panel-header"><h2 id="key-details-heading">Key details</h2><p>Public metadata only. Brigalow has no private key export operation.</p></div>
+<div class="panel-header"><h2 id="key-details-heading">Key details</h2><p>The key itself stays in the HSM. Brigalow can’t show it or copy it out.</p></div>
 <dl class="details">
 <dt>Key ID</dt><dd><code>{{ id }}</code></dd>
 <dt>Project</dt><dd>{{ project }}</dd>
-<dt>Backend</dt><dd><code>{{ backend }}</code></dd>
+<dt>Kept in</dt><dd><code>{{ backend }}</code></dd>
 <dt>Algorithm</dt><dd>{{ algorithm }}</dd>
-<dt>Purpose</dt><dd>{{ purpose }}{% if offline %} (offline — requires an open release window){% endif %}</dd>
-<dt>Trust tier</dt><dd><span class="badge" data-tone="{{ trust_tone }}">{{ trust_label }}</span>{% if let Some(a) = &anchor %} · Anchor: {{ a }}{% else %} · Not anchored to a configured trust root{% endif %}<p class="hint">Trust tiers reflect your server’s configured anchors. Brigalow never claims public trust.</p></dd>
-<dt>Public key SHA-256</dt><dd><code>{{ public_fingerprint }}</code></dd>
-<dt>Revision</dt><dd>{{ revision }}</dd>
+<dt>For</dt><dd>{{ purpose }}{% if offline %}. Offline: it only signs while a release window is open{% endif %}</dd>
+<dt>Trust</dt><dd><span class="badge" data-tone="{{ trust_tone }}">{{ trust_label }}</span>{% if let Some(a) = &anchor %} {{ a }}{% endif %}</dd>
+<dt>Public key’s SHA-256</dt><dd><code>{{ public_fingerprint }}</code></dd>
 </dl>
 </section>
 <section class="panel" aria-labelledby="certs-heading">
-<div class="panel-header"><h2 id="certs-heading">Certificate chain</h2><p>{% if certs.is_empty() %}No certificate chain has been imported for this key yet.{% else %}{{ certs.len() }} {% if certs.len() == 1 %}certificate{% else %}certificates{% endif %} stored, leaf first.{% endif %}</p></div>
+<div class="panel-header"><h2 id="certs-heading">Certificate</h2><p>{% if certs.is_empty() %}{% if attests %}This kind of key doesn’t need one.{% else %}This key doesn’t have one yet.{% endif %}{% else if renews %}Microsoft replaces this certificate every day, so nobody needs to renew it. These are the details from when the key was added.{% else %}The key’s own certificate comes first, then the ones that vouch for it.{% endif %}</p></div>
 {% for c in certs %}<dl class="details">
-<dt>Position</dt><dd><strong>{{ c.role }}</strong> <span class="badge" data-tone="{{ c.expiry_tone }}">{{ c.expiry_label }}</span>{% if c.is_ca %} · CA certificate{% endif %}</dd>
-<dt>Subject</dt><dd><code>{{ c.subject }}</code></dd>
-<dt>Issuer</dt><dd><code>{{ c.issuer }}</code></dd>
-<dt>Serial</dt><dd><code>{{ c.serial }}</code></dd>
+<dt>{{ c.role }}</dt><dd><span class="badge" data-tone="{{ c.expiry_tone }}">{{ c.expiry_label }}</span></dd>
+<dt>Issued to</dt><dd><code>{{ c.subject }}</code></dd>
+<dt>Issued by</dt><dd><code>{{ c.issuer }}</code></dd>
+<dt>Serial number</dt><dd><code>{{ c.serial }}</code></dd>
 <dt>SHA-256</dt><dd><code>{{ c.sha256 }}</code></dd>
 <dt>Valid</dt><dd>{{ c.not_before }} to {{ c.not_after }}</dd>
-<dt>Extended key usage</dt><dd>{{ c.ekus }}</dd>
+<dt>Allowed to</dt><dd>{{ c.ekus }}</dd>
 </dl>{% endfor %}
 </section>
 <section class="panel" aria-labelledby="bound-policies-heading">
-<div class="panel-header"><h2 id="bound-policies-heading">Signing policies using this key</h2><p><a href="/orgs/{{ shell.org }}/policies">View all policies</a></p></div>
-{% if policies.is_empty() %}<p class="empty">No signing policy is bound to this key yet.</p>{% else %}<table class="table" data-even><thead><tr><th scope="col">Policy</th><th scope="col">Purpose</th><th scope="col">Policy ID</th></tr></thead><tbody>{% for p in policies %}<tr><td data-label="Policy">{{ p.name }}</td><td data-label="Purpose">{{ p.purpose }}</td><td data-label="Policy ID"><code>{{ p.id }}</code></td></tr>{% endfor %}</tbody></table>{% endif %}
+<div class="panel-header"><h2 id="bound-policies-heading">Policies that use this key</h2><p>If you disable the key, none of these can sign. <a href="/orgs/{{ shell.org }}/policies">See all policies</a></p></div>
+{% if policies.is_empty() %}<p class="empty">No policy uses this key yet.</p>{% else %}<table class="table" data-even><thead><tr><th scope="col">Policy</th><th scope="col">For</th><th scope="col">Policy ID</th></tr></thead><tbody>{% for p in policies %}<tr><td data-label="Policy">{{ p.name }}</td><td data-label="For">{{ p.purpose }}</td><td data-label="Policy ID"><code>{{ p.id }}</code></td></tr>{% endfor %}</tbody></table>{% endif %}
 </section>
 {% if can_manage_keys %}<section class="panel" aria-labelledby="lifecycle-heading">
-<div class="panel-header"><h2 id="lifecycle-heading">Custodian actions</h2><p>Every action is recorded in the tamper-evident audit log.</p></div>
+<div class="panel-header"><h2 id="lifecycle-heading">Manage this key</h2><p>Everything you do here goes in the audit log.</p></div>
 {% if can_csr %}<form method="post" action="/orgs/{{ shell.org }}/keys/{{ id }}" class="panel-body form"><input type="hidden" name="csrf" value="{{ shell.csrf }}"><input type="hidden" name="do" value="csr">
-<div data-slot="field"><label data-slot="field-label" for="subject">Certificate subject (X.509 DN)</label><input data-slot="input" id="subject" name="subject" autocomplete="off" placeholder="CN=Code Signing, O=Example Organisation"><p data-slot="field-description">Brigalow asks the key backend to sign a PKCS#10 request without exposing private key material.</p></div>
-<div class="actions"><button data-slot="button" type="submit">Create CSR</button></div>
+<div data-slot="field"><label data-slot="field-label" for="subject">Name for the certificate</label><input data-slot="input" id="subject" name="subject" autocomplete="off" placeholder="CN=Example Code Signing, O=Example"><p data-slot="field-description">CN is the publisher name people see in Windows. O is your organisation.</p></div>
+<div class="actions"><button data-slot="button" type="submit">Create certificate request</button></div>
 </form>{% endif %}
 {% if can_import %}<form method="post" action="/orgs/{{ shell.org }}/keys/{{ id }}" class="panel-body form"><input type="hidden" name="csrf" value="{{ shell.csrf }}"><input type="hidden" name="do" value="import">
-{% if !managed %}<div data-slot="field"><label data-slot="field-label" for="chain_pem">Import certificate chain (PEM, leaf first)</label><textarea data-slot="input" id="chain_pem" name="chain_pem" rows="6" placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"></textarea><p data-slot="field-description">Brigalow verifies that the leaf matches this key, has the Code Signing EKU, and checks the path against your configured trust anchors.</p></div>{% endif %}
-<div class="actions"><button data-slot="button" type="submit">{% if managed %}Refresh managed certificate{% else %}Import certificate chain{% endif %}</button></div>
+{% if !managed %}<div data-slot="field"><label data-slot="field-label" for="chain_pem">Certificate you were sent</label><textarea data-slot="input" id="chain_pem" name="chain_pem" rows="6" placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"></textarea><p data-slot="field-description">Paste this key’s certificate first, then any others you were sent. Brigalow checks that it matches this key and is allowed to sign code.</p></div>{% endif %}
+<div class="actions"><button data-slot="button" type="submit">{% if managed %}Get the certificate from Artifact Signing{% else %}Import certificate{% endif %}</button></div>
 </form>{% endif %}
+{% if can_disable && state_label == "Active" %}<div class="panel-body"><p class="hint">Disabling a key can’t be undone. Files it signed stay signed, but nobody can download them from Brigalow while it’s disabled.</p></div>{% endif %}{% if can_retire %}<div class="panel-body"><p class="hint">Brigalow doesn’t use this key any more. Retire it once you’re sure nothing needs it.</p></div>{% endif %}
 <div class="panel-body actions">
 {% if can_activate %}<form method="post" action="/orgs/{{ shell.org }}/keys/{{ id }}"><input type="hidden" name="csrf" value="{{ shell.csrf }}"><input type="hidden" name="do" value="activate"><button data-slot="button" data-variant="solid" type="submit">Activate key</button></form>{% endif %}
-{% if can_disable %}<form method="post" action="/orgs/{{ shell.org }}/keys/{{ id }}"><input type="hidden" name="csrf" value="{{ shell.csrf }}"><input type="hidden" name="do" value="disable"><button data-slot="button" data-variant="destructive" type="submit">Disable key</button></form>{% endif %}
+{% if can_disable %}<form method="post" action="/orgs/{{ shell.org }}/keys/{{ id }}"><input type="hidden" name="csrf" value="{{ shell.csrf }}"><input type="hidden" name="do" value="disable"><button data-slot="button" data-variant="destructive" type="submit">{% if can_retire %}Disable in the HSM again{% else %}Disable key{% endif %}</button></form>{% endif %}
 {% if can_retire %}<form method="post" action="/orgs/{{ shell.org }}/keys/{{ id }}"><input type="hidden" name="csrf" value="{{ shell.csrf }}"><input type="hidden" name="do" value="retire"><button data-slot="button" data-variant="destructive" type="submit">Retire key</button></form>{% endif %}
 </div>
 {% if let Some(hint) = &activate_hint %}<p class="panel-body hint">{{ hint }}</p>{% endif %}
-</section>{% else %}<section class="panel" aria-labelledby="custodian-only"><div class="panel-header"><h2 id="custodian-only">Custodian actions</h2><p>Only a key custodian can create a CSR, import certificates, or change this key’s state.</p></div></section>{% endif %}
+</section>{% else %}<section class="panel" aria-labelledby="custodian-only"><div class="panel-header"><h2 id="custodian-only">Managing this key</h2><p>Only a key custodian can change it.</p></div></section>{% endif %}
 {% endblock %}

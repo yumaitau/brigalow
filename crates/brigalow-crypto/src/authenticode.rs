@@ -24,7 +24,7 @@ use x509_cert::{attr::Attributes, Certificate};
 
 const INDIRECT_DATA: &str = "1.3.6.1.4.1.311.2.1.4";
 // Subject Interface Package {603BCC1F-4B59-4E08-B724-D2C6297EF351}, in GUID byte order.
-const POWERSHELL_SIP: [u8; 16] = [
+pub(crate) const POWERSHELL_SIP: [u8; 16] = [
     0x1f, 0xcc, 0x3b, 0x60, 0x59, 0x4b, 0x08, 0x4e, 0xb7, 0x24, 0xd2, 0xc6, 0x29, 0x7e, 0xf3, 0x51,
 ];
 const MARKER: &str = "# SIG # Begin signature block";
@@ -68,22 +68,20 @@ pub(crate) fn extract_signed_script(script: &[u8]) -> Result<([u8; 32], Vec<u8>)
     } else {
         return Err(Error::Certificate);
     };
-    let block = tail.trim_start_matches(['\r', '\n']);
+    // The signature doesn't cover anything after its own block, so nothing may follow it.
+    let (block, after) = tail.split_once(END_MARKER).ok_or(Error::Certificate)?;
+    if !matches!(after, "" | "\n" | "\r\n") {
+        return Err(Error::Certificate);
+    }
     let mut b64 = String::new();
-    let mut ended = false;
-    for line in block.lines() {
-        let trimmed = line.trim();
-        if trimmed == END_MARKER {
-            ended = true;
-            break;
-        }
-        let chunk = trimmed.strip_prefix("# ").ok_or(Error::Certificate)?;
+    for line in block.trim_start_matches(['\r', '\n']).lines() {
+        let chunk = line.strip_prefix("# ").ok_or(Error::Certificate)?;
         if b64.len().saturating_add(chunk.len()) > 262_144 {
             return Err(Error::Certificate);
         }
         b64.push_str(chunk);
     }
-    if !ended || b64.is_empty() {
+    if b64.is_empty() {
         return Err(Error::Certificate);
     }
     let cms_der = STANDARD.decode(&b64).map_err(|_| Error::Certificate)?;

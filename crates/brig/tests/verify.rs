@@ -408,4 +408,51 @@ fn brig_verify_verifies_detached_cms_and_powershell_and_rejects_tampering_or_wro
     )
     .expect("timestamped signature must verify after cert expiry via LTV");
     assert!(ltv.timestamp_verified_at.unwrap() < leaf_not_after);
+
+    // Windows doesn't let a timestamp extend a certificate marked for lifetime signing, so neither does this.
+    std::fs::write(
+        d.join("lifetime.cnf"),
+        "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=codeSigning,1.3.6.1.4.1.311.10.3.13\n",
+    )
+    .unwrap();
+    run_openssl(
+        d,
+        &[
+            "x509",
+            "-req",
+            "-in",
+            "leaf.csr",
+            "-CA",
+            "ca.pem",
+            "-CAkey",
+            "ca.key",
+            "-CAcreateserial",
+            "-outform",
+            "DER",
+            "-out",
+            "lifetime.der",
+            "-days",
+            "3",
+            "-extfile",
+            "lifetime.cnf",
+        ],
+    );
+    let lifetime = vec![
+        std::fs::read(d.join("lifetime.der")).unwrap(),
+        chain[1].clone(),
+    ];
+    let file = authenticode::embed(script, &lifetime, &ps_sig, Some(&ps_tst)).unwrap();
+    let at = |time| {
+        brigalow_crypto::verify::verify_powershell_with(
+            &file,
+            &anchors,
+            time,
+            &brigalow_crypto::verify::VerifyOptions {
+                tsa_anchors: Some(&tsa_anchors),
+                detached_timestamp: None,
+            },
+        )
+    };
+    assert!(at(leaf_not_after - 4 * 86_400).is_ok());
+    assert!(at(leaf_not_after - 86_400).is_err());
 }

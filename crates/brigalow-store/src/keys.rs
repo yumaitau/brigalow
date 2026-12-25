@@ -24,6 +24,23 @@ impl Tenant {
         tx.commit().await?;
         Ok(rows.into_iter().flatten().map(|v| v.0).collect())
     }
+    /// The first certificate of every key in use, leaving out keys whose service replaces the certificate itself.
+    pub async fn certificates_in_use(&self) -> Result<Vec<Vec<u8>>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<serde_json::Value> = sqlx::query_scalar(
+            "SELECT record->'chain'->0 FROM brigalow.signing_keys WHERE org_id=$1 AND record->>'state'='active'
+             AND jsonb_typeof(record->'chain'->0)='array'
+             AND coalesce(record->'profile_ekus','[]'::jsonb)='[]'::jsonb",
+        )
+        .bind(self.org_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|row| serde_json::from_value(row).ok())
+            .collect())
+    }
     pub async fn insert_key(
         &self,
         actor: &str,

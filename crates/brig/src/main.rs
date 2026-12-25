@@ -57,9 +57,30 @@ const USAGE: &str = "\
 usage:
   brig sign --server <https://origin> --org <uuid> --project <uuid> --policy <id|name> --output <file> [--format raw|cms] [--ca-file <pem>] [--] <artifact>
   brig verify --ca-file <anchor.pem|der> [--signature <detached.p7s>] [--tsa-ca-file <tsa-anchor.pem|der>] [--timestamp <token.tst>] [--json] [--] <artifact>
-  brig attestation verify --public-key <key.der> [--algorithm p256|rsa3072|ed25519] [--artifact <file>] [--] <envelope.dsse.json>
   brig audit verify [--checkpoint <checkpoint.json> --public-key <trusted.der>] [--] <export.jsonl>
   brig --version";
+
+const FAILED: &str = "didn\u{2019}t pass. Either it isn\u{2019}t signed, it changed after it was signed, or its certificate has expired or doesn\u{2019}t come from the certificate in --ca-file.";
+
+/// A time as people write it, such as 2026-12-25 04:10:00.
+fn utc(at: u64) -> String {
+    let (days, rest) = (at / 86_400, at % 86_400);
+    // Howard Hinnant's civil_from_days, for dates after 1970.
+    let z = days + 719_468;
+    let (era, of_era) = (z / 146_097, z % 146_097);
+    let year = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * year + year / 4 - year / 100);
+    let m = (5 * of_year + 2) / 153;
+    let day = of_year - (153 * m + 2) / 5 + 1;
+    let month = if m < 10 { m + 3 } else { m - 9 };
+    let year = year + era * 400 + u64::from(month <= 2);
+    format!(
+        "{year}-{month:02}-{day:02} {:02}:{:02}:{:02}",
+        rest / 3600,
+        rest / 60 % 60,
+        rest % 60
+    )
+}
 
 fn verify_artifact(args: &[std::ffi::OsString]) -> Result<String, String> {
     use brigalow_core::intake::{self, Kind};
@@ -113,7 +134,7 @@ fn verify_artifact(args: &[std::ffi::OsString]) -> Result<String, String> {
     let ca_path = ca_file.ok_or_else(|| USAGE.to_string())?;
     let artifact_path = artifact_path.ok_or_else(|| USAGE.to_string())?;
     if ts_file.is_some() && tsa_ca_file.is_none() {
-        return Err("--timestamp requires --tsa-ca-file to verify the RFC 3161 token".into());
+        return Err("--timestamp also needs --tsa-ca-file, the timestamp service\u{2019}s root certificate.".into());
     }
 
     let read_capped =
@@ -164,28 +185,25 @@ fn verify_artifact(args: &[std::ffi::OsString]) -> Result<String, String> {
 
     let verified = if let Some(sig_path) = sig_file {
         let sig_bytes = read_capped(sig_path, 1_048_576, "signature file")?;
-        verify::verify_detached_cms_with(&artifact, &sig_bytes, &anchors, now, &opts).map_err(
-            |_| {
-                "detached CMS signature, timestamp, or certificate chain verification failed"
-                    .to_string()
-            },
-        )?
+        verify::verify_detached_cms_with(&artifact, &sig_bytes, &anchors, now, &opts)
+            .map_err(|_| format!("This file {FAILED}"))?
     } else if intake::file_type(name).is_some() {
         match intake::kind(name) {
             Kind::Script => verify::verify_powershell_with(&artifact, &anchors, now, &opts)
-                .map_err(|_| "PowerShell Authenticode verification failed".to_string())?,
+                .map_err(|_| format!("This script {FAILED}"))?,
             Kind::Macros => verify::verify_office_macro_with(name, &artifact, &anchors, now, &opts)
-                .map_err(|_| "Office Macro V3 signature verification failed (unsigned, legacy V1/V2, tampered, or untrusted CA)".to_string())?,
+                .map_err(|_| format!("This file\u{2019}s macros {FAILED} An older (V1 or V2) macro signature isn\u{2019}t enough."))?,
             Kind::Program => verify::verify_program_with(name, &artifact, &anchors, now, &opts)
-                .map_err(|_| "Windows Authenticode signature verification failed".to_string())?,
+                .map_err(|_| format!("This program {FAILED}"))?,
         }
     } else {
         return Err(
-            "unsupported embedded format; pass --signature <file.p7s> for detached CMS verification"
+            "This type of file doesn\u{2019}t hold its own signature. Add --signature with the .p7s file that came with it."
                 .into(),
         );
     };
 
+    let macros = verified.kind == verify::VerifiedKind::OfficeMacroV3;
     if as_json {
         let payload = serde_json::json!({
             "verified": true,
@@ -201,19 +219,28 @@ fn verify_artifact(args: &[std::ffi::OsString]) -> Result<String, String> {
             "timestamp_verified_at": verified.timestamp_verified_at,
             "tsa_subject": verified.tsa_subject,
             "artifact_sha256": verified.artifact_sha256,
+            "covers": if macros { "macros" } else { "file" },
+            "revocation_checked": false,
         });
         Ok(serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".into()))
     } else {
         let ts_line = match (verified.timestamp_verified_at, &verified.tsa_subject) {
-            (Some(at), Some(tsa)) => format!("RFC 3161 verified (gen_time={at}, TSA={tsa})"),
-            (Some(at), None) => format!("RFC 3161 verified (gen_time={at})"),
+            (Some(at), tsa) => {
+                let by = tsa.as_deref().unwrap_or("the timestamp service");
+                format!("checked: signed before {} UTC, says {by}", utc(at))
+            }
             (None, _) if verified.has_timestamp => {
-                "RFC 3161 present (unverified; pass --tsa-ca-file)".into()
+                "there is one, but it wasn\u{2019}t checked. Add --tsa-ca-file to check it".into()
             }
             (None, _) => "none".into(),
         };
+        let covers = if macros {
+            "\nOnly the macros are signed. Anyone can change the rest of the document without breaking the signature."
+        } else {
+            ""
+        };
         Ok(format!(
-            "Verified {} signature\n  Subject:   {}\n  Issuer:    {}\n  Algorithm: {:?}\n  Timestamp: {}\n  SHA-256:   {}",
+            "Verified {} signature\n  Subject:   {}\n  Issuer:    {}\n  Algorithm: {:?}\n  Timestamp: {}\n  SHA-256:   {}{covers}\nThis doesn\u{2019}t check whether the certificate has been revoked.",
             verified.kind.label(),
             verified.subject,
             verified.issuer,
@@ -222,112 +249,6 @@ fn verify_artifact(args: &[std::ffi::OsString]) -> Result<String, String> {
             verified.artifact_sha256
         ))
     }
-}
-
-fn verify_attestation(args: &[std::ffi::OsString]) -> Result<String, String> {
-    use brigalow_core::keys::Algorithm;
-    use sha2::{Digest, Sha256};
-    let mut public_key: Option<&std::ffi::OsStr> = None;
-    let mut artifact: Option<&std::ffi::OsStr> = None;
-    let mut algorithm = Algorithm::P256;
-    let mut envelope_path: Option<&std::ffi::OsStr> = None;
-    let mut i = 0;
-    let mut flags_done = false;
-    while i < args.len() {
-        let arg = args[i].as_os_str();
-        if !flags_done && arg == "--" {
-            flags_done = true;
-            i += 1;
-            continue;
-        }
-        if !flags_done && arg.to_str().is_some_and(|s| s.starts_with("--")) {
-            if i + 1 >= args.len() {
-                return Err(USAGE.into());
-            }
-            match arg.to_str() {
-                Some("--public-key") if public_key.is_none() => {
-                    public_key = Some(args[i + 1].as_os_str());
-                }
-                Some("--artifact") if artifact.is_none() => {
-                    artifact = Some(args[i + 1].as_os_str());
-                }
-                Some("--algorithm") => {
-                    algorithm = match args[i + 1].to_str() {
-                        Some("p256") => Algorithm::P256,
-                        Some("rsa3072") => Algorithm::Rsa3072,
-                        Some("ed25519") => Algorithm::Ed25519,
-                        _ => return Err("algorithm must be p256, rsa3072, or ed25519".into()),
-                    };
-                }
-                _ => return Err(USAGE.into()),
-            }
-            i += 2;
-        } else {
-            if envelope_path.replace(arg).is_some() {
-                return Err(USAGE.into());
-            }
-            i += 1;
-        }
-    }
-    let public_key_path = public_key.ok_or_else(|| USAGE.to_string())?;
-    let envelope_path = envelope_path.ok_or_else(|| USAGE.to_string())?;
-
-    let mut pub_bytes = Vec::new();
-    std::fs::File::open(public_key_path)
-        .map_err(|_| "cannot open public key")?
-        .take(65537)
-        .read_to_end(&mut pub_bytes)
-        .map_err(|_| "cannot read public key")?;
-    if pub_bytes.is_empty() || pub_bytes.len() > 65536 {
-        return Err("invalid public key file".into());
-    }
-
-    let mut env_bytes = Vec::new();
-    std::fs::File::open(envelope_path)
-        .map_err(|_| "cannot open DSSE envelope")?
-        .take(2_097_153)
-        .read_to_end(&mut env_bytes)
-        .map_err(|_| "cannot read DSSE envelope")?;
-    if env_bytes.len() > 2_097_152 {
-        return Err("DSSE envelope too large".into());
-    }
-    let envelope: serde_json::Value =
-        serde_json::from_slice(&env_bytes).map_err(|_| "DSSE envelope is not valid JSON")?;
-
-    let expected_sha256 = if let Some(art_path) = artifact {
-        let mut reader =
-            std::fs::File::open(art_path).map_err(|_| "cannot open artifact for hashing")?;
-        let mut hash = Sha256::new();
-        let mut buf = [0u8; 65536];
-        loop {
-            let n = reader.read(&mut buf).map_err(|_| "cannot hash artifact")?;
-            if n == 0 {
-                break;
-            }
-            hash.update(&buf[..n]);
-        }
-        let digest = hash.finalize();
-        Some(
-            digest
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect::<String>(),
-        )
-    } else {
-        None
-    };
-
-    let verified = brigalow_crypto::attestation::verify_dsse(
-        &envelope,
-        algorithm,
-        &pub_bytes,
-        expected_sha256.as_deref(),
-    )
-    .map_err(|_| "DSSE attestation signature or digest verification failed".to_string())?;
-    Ok(format!(
-        "Verified DSSE v1 attestation ({}) for {} [sha256:{}] signed by key {}",
-        verified.predicate_type, verified.subject_name, verified.subject_sha256, verified.key_id
-    ))
 }
 
 type AuditVerifyArgs<'a> = (
@@ -410,28 +331,6 @@ async fn main() -> std::process::ExitCode {
             }
         };
     }
-    if args.first().is_some_and(|arg| arg == "attestation") {
-        if (args.len() == 2 && (args[1] == "--help" || args[1] == "-h"))
-            || (args.len() == 3 && args[1] == "verify" && (args[2] == "--help" || args[2] == "-h"))
-        {
-            println!("{USAGE}");
-            return std::process::ExitCode::SUCCESS;
-        }
-        if args.len() < 3 || args[1] != "verify" {
-            eprintln!("{USAGE}");
-            return std::process::ExitCode::FAILURE;
-        }
-        return match verify_attestation(&args[2..]) {
-            Ok(msg) => {
-                println!("{msg}");
-                std::process::ExitCode::SUCCESS
-            }
-            Err(error) => {
-                eprintln!("{error}");
-                std::process::ExitCode::FAILURE
-            }
-        };
-    }
     if args.len() == 1 && args[0] == "--version" {
         println!("brig {}", env!("CARGO_PKG_VERSION"));
         return std::process::ExitCode::SUCCESS;
@@ -478,6 +377,12 @@ mod tests {
         items.iter().map(OsString::from).collect()
     }
 
+    #[test]
+    fn times_are_shown_as_dates() {
+        assert_eq!(super::utc(0), "1970-01-01 00:00:00");
+        assert_eq!(super::utc(951_827_696), "2000-02-29 12:34:56");
+        assert_eq!(super::utc(1_798_161_000), "2026-12-25 01:10:00");
+    }
     #[test]
     fn parse_audit_verify_accepts_flexible_flag_order_and_double_dash() {
         let a = os(&["export.jsonl"]);

@@ -26,7 +26,9 @@ use brigalow_core::{
         Severity, State, Verdict,
     },
     intel::{Compared, Kind, ListUsed, Match, Mentioned},
+    keys::{KeyRecord, KeyState},
     rbac::{Principal, Role},
+    Purpose, TrustTier,
 };
 use brigalow_crypto::office;
 use brigalow_store::{
@@ -1658,158 +1660,102 @@ fn pages() -> Vec<(&'static str, String)> {
         ),
         ("audit-log", render(audit().render())),
         ("keys", {
-            let proj_id = Uuid::from_u128(2);
-            let active_key = brigalow_core::keys::KeyRecord {
-                key: brigalow_core::keys::Key {
-                    id: Uuid::from_u128(100),
-                    algorithm: brigalow_core::keys::Algorithm::Rsa3072,
-                    purpose: brigalow_core::Purpose::Release,
-                },
-                project: proj_id,
-                backend: "aws-kms-sydney".into(),
-                state: brigalow_core::keys::KeyState::Active,
-                offline: true,
-                trust: brigalow_core::TrustTier::Private,
-                anchor: Some("Internal Root CA".into()),
-                public_key: vec![0x30, 0x82, 0x01, 0x22],
-                chain: vec![],
-                profile_ekus: vec![],
-                revision: 2,
-            };
-            let draft_key = brigalow_core::keys::KeyRecord {
-                key: brigalow_core::keys::Key {
-                    id: Uuid::from_u128(101),
-                    algorithm: brigalow_core::keys::Algorithm::P256,
-                    purpose: brigalow_core::Purpose::Test,
-                },
-                project: proj_id,
-                backend: "azure-key-vault-aue".into(),
-                state: brigalow_core::keys::KeyState::Generated,
-                offline: false,
-                trust: brigalow_core::TrustTier::Untrusted,
-                anchor: None,
-                public_key: vec![0x30, 0x59],
-                chain: vec![],
-                profile_ekus: vec![],
-                revision: 0,
-            };
-            render(
-                crate::manage::keys_view(
-                    Shell {
-                        role: "Key custodian".into(),
-                        ..administrator("keys")
-                    },
-                    &[active_key, draft_key],
-                    &[(proj_id, "Internal scripts".into())],
-                    "aws-kms-sydney".into(),
-                    true,
-                    NOW,
-                    None,
-                    None,
-                )
-                .render(),
-            )
+            let mut soon = signing_key(100, KeyState::Active, Purpose::Release);
+            soon.offline = true;
+            let mut renews = signing_key(102, KeyState::Active, Purpose::Intake);
+            renews.profile_ekus = vec!["1.3.6.1.4.1.311.97.1".into()];
+            renews.trust = TrustTier::ExternalCa;
+            renews.anchor = Some("Microsoft Identity Verification".into());
+            let mut fresh = signing_key(101, KeyState::Generated, Purpose::Test);
+            (fresh.trust, fresh.anchor) = (TrustTier::Untrusted, None);
+            let mut page = crate::manage::keys_view(
+                Shell { role: "Key custodian".into(), expiring_keys: 1, ..administrator("keys") },
+                &[signing_key(103, KeyState::Active, Purpose::Intake), soon, renews, fresh],
+                &[(Uuid::from_u128(2), "Internal scripts".into())],
+                "hsm-sydney".into(),
+                true,
+                NOW,
+                None,
+                None,
+            );
+            (page.rows[0].expiry_tone, page.rows[0].expiry_label) = ("ok", "212 days left".into());
+            (page.rows[1].expiry_tone, page.rows[1].expiry_label) =
+                ("warn", "Expires in 9 days".into());
+            page.expiring_count = 1;
+            render(page.render())
         }),
         ("key-detail", {
-            let proj_id = Uuid::from_u128(2);
-            let key_id = Uuid::from_u128(101);
-            let record = brigalow_core::keys::KeyRecord {
-                key: brigalow_core::keys::Key {
-                    id: key_id,
-                    algorithm: brigalow_core::keys::Algorithm::Rsa3072,
-                    purpose: brigalow_core::Purpose::Release,
-                },
-                project: proj_id,
-                backend: "aws-kms-sydney".into(),
-                state: brigalow_core::keys::KeyState::Certified,
-                offline: true,
-                trust: brigalow_core::TrustTier::Private,
-                anchor: Some("Internal Root CA".into()),
-                public_key: vec![0x30, 0x82, 0x01, 0x22],
-                chain: vec![],
-                profile_ekus: vec![],
-                revision: 1,
-            };
-            render(
-                crate::manage::key_detail_view(
-                    Shell {
-                        role: "Key custodian".into(),
-                        ..administrator("keys")
-                    },
-                    &record,
-                    "Internal scripts".into(),
-                    &[],
-                    true,
-                    false,
-                    NOW,
-                    None,
-                    None,
-                    None,
-                )
-                .render(),
-            )
+            render(key_page(&signing_key(101, KeyState::Certified, Purpose::Release), false).render())
+        }),
+        ("key-disabled", {
+            let mut page = key_page(&signing_key(103, KeyState::Disabled, Purpose::Intake), false);
+            page.notice = Some(("Key disabled".into(), "Brigalow won\u{2019}t sign anything with it from now on.".into()));
+            render(page.render())
+        }),
+        ("key-artifact-signing", {
+            let mut key = signing_key(102, KeyState::Generated, Purpose::Intake);
+            key.profile_ekus = vec!["1.3.6.1.4.1.311.97.1".into()];
+            render(key_page(&key, true).render())
         }),
         ("policies", {
-            let proj_id = Uuid::from_u128(2);
-            let key_id = Uuid::from_u128(100);
-            let active_key = brigalow_core::keys::KeyRecord {
-                key: brigalow_core::keys::Key {
-                    id: key_id,
-                    algorithm: brigalow_core::keys::Algorithm::Rsa3072,
-                    purpose: brigalow_core::Purpose::Release,
-                },
-                project: proj_id,
-                backend: "aws-kms-sydney".into(),
-                state: brigalow_core::keys::KeyState::Active,
-                offline: true,
-                trust: brigalow_core::TrustTier::Private,
-                anchor: Some("Internal Root CA".into()),
-                public_key: vec![0x30, 0x82, 0x01, 0x22],
-                chain: vec![],
-                profile_ekus: vec![],
-                revision: 2,
-            };
-            let policy = brigalow_core::policy::Policy {
-                id: Uuid::from_u128(200),
-                name: "windows-release".into(),
-                project: proj_id,
-                key: key_id,
-                purpose: brigalow_core::Purpose::Release,
-                claims: [
-                    ("repository".into(), "yumaitau/brigalow".into()),
-                    ("ref".into(), "refs/heads/main".into()),
-                ]
-                .into_iter()
-                .collect(),
+            let key = signing_key(100, KeyState::Active, Purpose::Release);
+            let mut offline = signing_key(104, KeyState::Active, Purpose::Release);
+            offline.offline = true;
+            let policy = |id, name: &str, approval, claims: &[(&str, &str)]| brigalow_core::policy::Policy {
+                id: Uuid::from_u128(id),
+                name: name.into(),
+                project: key.project,
+                key: key.key.id,
+                purpose: if claims.is_empty() { Purpose::Intake } else { Purpose::Release },
+                claims: claims.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect(),
                 algorithms: vec![brigalow_core::keys::Algorithm::Rsa3072],
                 timestamp: brigalow_core::policy::Timestamp::Required,
-                approval: Some(Rule {
-                    approvers: vec!["alex".into(), "jo".into()],
-                    required: 1,
-                    ttl_seconds: 86400,
-                }),
-                gates: vec!["malware-scan".into()],
-                attestation: true,
+                approval,
+                gates: vec![],
+                attestation: false,
                 attestation_key: None,
             };
+            let rule = |approvers: &[&str], required| Some(Rule {
+                approvers: approvers.iter().map(|a| (*a).into()).collect(),
+                required,
+                ttl_seconds: 86400,
+            });
             let window = brigalow_core::windows::ReleaseWindow {
                 id: Uuid::from_u128(300),
                 name: "Release 1.4.0".into(),
-                project: proj_id,
-                key: key_id,
+                project: key.project,
+                key: offline.key.id,
                 starts_at: NOW - 1800,
                 ends_at: NOW + 7200,
                 cap: Some(10),
                 used: 2,
                 closed: false,
             };
+            let reviewer = |actor: &str, name: &str, login: &str| crate::manage::Reviewer {
+                actor: actor.into(),
+                name: name.into(),
+                login: login.into(),
+            };
             render(
                 crate::manage::policies_view(
                     administrator("policies"),
-                    &[(proj_id, "Internal scripts".into())],
-                    &[active_key],
-                    &[policy],
+                    &[(key.project, "Internal scripts".into())],
+                    &[key.clone(), offline],
+                    &[
+                        policy(200, "uploads", None, &[]),
+                        policy(201, "uploads-reviewed", rule(&["role:approver"], 1), &[]),
+                        policy(202, "windows-release", rule(&["alex", "jo", "sam"], 2), &[
+                            ("repository", "example/tools"),
+                            ("ref", "refs/heads/main"),
+                            ("environment", "production"),
+                            ("ref_protected", "true"),
+                        ]),
+                    ],
                     &[window],
+                    vec![
+                        reviewer("alex", "Alex Nguyen", "alex.nguyen@example.gov.au"),
+                        reviewer("jo", "Jo Campbell", "jo.campbell@example.gov.au"),
+                    ],
                     true,
                     true,
                     NOW,
@@ -1895,6 +1841,69 @@ fn pages() -> Vec<(&'static str, String)> {
             ),
         ),
     ]
+}
+fn signing_key(id: u128, state: KeyState, purpose: Purpose) -> KeyRecord {
+    KeyRecord {
+        key: brigalow_core::keys::Key {
+            id: Uuid::from_u128(id << 96 | id),
+            algorithm: brigalow_core::keys::Algorithm::Rsa3072,
+            purpose,
+        },
+        project: Uuid::from_u128(2),
+        backend: "hsm-sydney".into(),
+        state,
+        offline: false,
+        trust: TrustTier::Private,
+        anchor: Some("Example Code Signing Root".into()),
+        public_key: vec![0x30, 0x82, 0x01, 0x22],
+        chain: vec![],
+        profile_ekus: vec![],
+        revision: 1,
+    }
+}
+fn key_page(record: &KeyRecord, managed: bool) -> crate::manage::KeyTemplate {
+    let mut page = crate::manage::key_detail_view(
+        Shell {
+            role: "Key custodian".into(),
+            ..administrator("keys")
+        },
+        record,
+        "Internal scripts".into(),
+        &[],
+        true,
+        managed,
+        NOW,
+        None,
+        None,
+        None,
+    );
+    let certificate = |role, subject: &str, days: i64| crate::manage::CertView {
+        role,
+        subject: subject.into(),
+        issuer: "CN=Example Code Signing Root,O=Example".into(),
+        serial: "4A:1F:09:C2:77".into(),
+        sha256: vec!["9F"; 32].join(":"),
+        not_before: When(NOW - 86_400),
+        not_after: When(NOW + days * 86_400),
+        expiry_tone: "ok",
+        expiry_label: format!("{days} days left"),
+        ekus: "Code signing (1.3.6.1.5.5.7.3.3)".into(),
+    };
+    if !managed {
+        page.certs = vec![
+            certificate(
+                "Signing certificate",
+                "CN=Example Code Signing,O=Example",
+                212,
+            ),
+            certificate(
+                "Issuer\u{2019}s certificate",
+                "CN=Example Code Signing Root,O=Example",
+                3400,
+            ),
+        ];
+    }
+    page
 }
 #[test]
 fn long_scripts_are_split_and_say_so() {
@@ -2700,43 +2709,78 @@ fn every_ending_says_why_who_when_and_what_next() {
     assert_eq!(every, sam.len());
 }
 #[test]
-fn keys_and_policies_pages_enforce_trust_tiers_and_custodian_boundaries() {
+fn keys_and_policies_pages_say_what_each_thing_does_before_someone_does_it() {
     let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
-    let keys = page("keys");
-    for text in [
-        "Self-hosted trust",
-        "Untrusted",
-        "Brigalow never claims public trust",
-        "Register key",
-        "aws-kms-sydney",
-    ] {
-        assert!(keys.contains(text), "keys: {text}");
-    }
-    assert!(!keys.to_lowercase().contains("export private key"));
-
-    let detail = page("key-detail");
-    for text in [
-        "Create CSR",
-        "Import certificate chain",
-        "Activate key",
-        "Disable key",
-        "Brigalow has no private key export operation",
-    ] {
-        assert!(detail.contains(text), "key-detail: {text}");
-    }
-
-    let policies = page("policies");
-    for text in [
-        "windows-release",
-        "Release 1.4.0",
-        "Open now",
-        "2 / 10",
-        "Create policy",
-        "Open release window",
-        "Close window",
-    ] {
-        assert!(policies.contains(text), "policies: {text}");
-    }
+    let has = |name: &str, texts: &[&str]| {
+        let html = page(name);
+        for text in texts {
+            assert!(html.contains(text), "{name}: {text}");
+        }
+        // Keys never leave the HSM, and trust is only ever what the operator set up.
+        let html = html.to_lowercase();
+        for text in ["export", "publicly trusted", "public trust"] {
+            assert!(!html.contains(text), "{name}: {text}");
+        }
+    };
+    has(
+        "keys",
+        &[
+            "can\u{2019}t be copied out",
+            "A certificate ends soon",
+            "Expires in 9 days",
+            "Renews itself",
+            "Untrusted",
+            "with a certificate ending soon",
+        ],
+    );
+    has(
+        "key-detail",
+        &[
+            ">Create certificate request<",
+            ">Import certificate<",
+            ">Activate key<",
+            ">Disable key<",
+            "can\u{2019}t show it or copy it out",
+        ],
+    );
+    has(
+        "key-disabled",
+        &[">Retire key<", ">Disable in the HSM again<"],
+    );
+    assert!(!page("key-disabled").contains(">Activate key<"));
+    has(
+        "key-artifact-signing",
+        &[">Get the certificate from Artifact Signing<"],
+    );
+    assert!(!page("key-artifact-signing").contains(">Create certificate request<"));
+    has(
+        "policies",
+        &[
+            "No reviewer",
+            "1 approver, within 24 hours",
+            "2 of 3 named people, within 24 hours",
+            "can\u{2019}t be changed or deleted afterwards",
+            "Alex Nguyen",
+            "Open now",
+            "2 of 10",
+            ">Close window<",
+        ],
+    );
+}
+#[test]
+fn a_certificate_that_renews_itself_never_asks_anyone_to_renew_it() {
+    let mut key = signing_key(1, KeyState::Active, Purpose::Intake);
+    assert_eq!(crate::manage::expiry_status(&key, NOW).1, "None yet");
+    key.profile_ekus = vec!["1.3.6.1.4.1.311.97.1".into()];
+    assert_eq!(
+        crate::manage::expiry_status(&key, NOW),
+        ("ok", "Renews itself".to_string(), false)
+    );
+    // The menu is on every page, so one odd record can't be allowed to break it.
+    assert_eq!(
+        crate::manage::ending_soon(vec![vec![], vec![1, 2, 3]], NOW),
+        0
+    );
 }
 
 #[test]

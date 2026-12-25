@@ -1,5 +1,5 @@
 //! Operator-only audit checkpoint signing; dedicated HSM key, never a policy key.
-//! Supports PKCS#11 HSMs as well as cloud HSM backends (Azure Key Vault HSM and AWS KMS).
+//! Works with a PKCS#11 HSM or Azure Key Vault.
 use brigalow_core::{audit::Verifier, Purpose};
 use brigalow_crypto::{Algorithm, Key};
 use brigalow_server::config::{Backend, Config};
@@ -22,13 +22,13 @@ enum Command {
     Init {
         #[arg(long)]
         output: PathBuf,
-        /// Required for cloud HSM backends (Azure Key Vault, AWS KMS): pre-provisioned dedicated audit key UUID from config.
+        /// Azure Key Vault only: the ID your configuration gives the audit key. Its purpose must be attestation.
         #[arg(long)]
         remote_key: Option<Uuid>,
-        /// Required with --remote-key: organisation UUID from the backend key binding.
+        /// Azure Key Vault only: the organisation in that key's configuration.
         #[arg(long)]
         org: Option<Uuid>,
-        /// Required with --remote-key: project UUID from the backend key binding.
+        /// Azure Key Vault only: the project in that key's configuration.
         #[arg(long)]
         project: Option<Uuid>,
     },
@@ -54,10 +54,13 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), ()> {
 }
 
 fn supported_backend(backend: Backend) -> bool {
-    matches!(
-        backend,
-        Backend::Pkcs11 | Backend::AzureKeyVault | Backend::AwsKms
-    )
+    matches!(backend, Backend::Pkcs11 | Backend::AzureKeyVault)
+}
+
+/// A key in Key Vault can also be named in the server's settings, where a custodian could start using it to sign
+/// files. An attestation key never signs a file's hash directly, so it can't be used to forge a checkpoint.
+fn audit_only(backend: Backend, key: &Key) -> bool {
+    backend == Backend::Pkcs11 || key.purpose == Purpose::Attestation
 }
 
 fn execute(args: Args) -> Result<(), ()> {
@@ -78,6 +81,8 @@ fn execute(args: Args) -> Result<(), ()> {
             org,
             project,
         } => {
+            // First, so that a folder that's already there doesn't leave an unused key behind in the HSM.
+            std::fs::create_dir(&output).map_err(|_| ())?;
             let key = match config.backend {
                 Backend::Pkcs11 => {
                     if remote_key.is_some() || org.is_some() || project.is_some() {
@@ -87,7 +92,7 @@ fn execute(args: Args) -> Result<(), ()> {
                         .generate(Algorithm::P256, Purpose::Release)
                         .map_err(|_| ())?
                 }
-                Backend::AzureKeyVault | Backend::AwsKms => {
+                Backend::AzureKeyVault => {
                     let (Some(id), Some(org_id), Some(project_id)) = (remote_key, org, project)
                     else {
                         return Err(());
@@ -97,7 +102,7 @@ fn execute(args: Args) -> Result<(), ()> {
                     }
                     let key = backend.remote_key(id, org_id, project_id).map_err(|_| ())?;
                     // Ephemeral managed-certificate profiles cannot be pinned as long-lived audit keys.
-                    if backend.managed(&key) {
+                    if backend.managed(&key) || !audit_only(config.backend, &key) {
                         return Err(());
                     }
                     // Refuse any key already registered in brigalow.signing_keys.
@@ -115,7 +120,6 @@ fn execute(args: Args) -> Result<(), ()> {
                 _ => return Err(()),
             };
             let public = backend.public_key(&key).map_err(|_| ())?;
-            std::fs::create_dir(&output).map_err(|_| ())?;
             write(
                 &output.join("audit-key.json"),
                 &serde_json::to_vec(&key).map_err(|_| ())?,
@@ -135,7 +139,7 @@ fn execute(args: Args) -> Result<(), ()> {
                 return Err(());
             }
             let key: Key = serde_json::from_slice(&bytes).map_err(|_| ())?;
-            if backend.managed(&key) {
+            if backend.managed(&key) || !audit_only(config.backend, &key) {
                 return Err(());
             }
             let checkpoint = rt.block_on(async {
@@ -214,13 +218,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn supports_pkcs11_azure_key_vault_and_aws_kms_only() {
+    fn only_real_hsms_can_sign_checkpoints() {
         assert!(supported_backend(Backend::Pkcs11));
         assert!(supported_backend(Backend::AzureKeyVault));
-        assert!(supported_backend(Backend::AwsKms));
         assert!(!supported_backend(Backend::Disabled));
         assert!(!supported_backend(Backend::Software));
         assert!(!supported_backend(Backend::CscMock));
+    }
+
+    #[test]
+    fn a_vault_key_that_could_sign_files_is_refused() {
+        let key = |purpose| Key {
+            id: Uuid::from_u128(1),
+            algorithm: Algorithm::P256,
+            purpose,
+        };
+        assert!(audit_only(
+            Backend::AzureKeyVault,
+            &key(Purpose::Attestation)
+        ));
+        for purpose in [Purpose::Release, Purpose::Intake, Purpose::Test] {
+            assert!(!audit_only(Backend::AzureKeyVault, &key(purpose)));
+        }
+        assert!(audit_only(Backend::Pkcs11, &key(Purpose::Release)));
     }
 
     #[test]

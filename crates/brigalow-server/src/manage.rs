@@ -14,10 +14,10 @@ use axum::{
     Form,
 };
 use brigalow_core::{
-    approvals::Rule as ApprovalRule,
+    approvals::{Rule as ApprovalRule, ANY_REVIEWER},
     keys::{Algorithm, KeyRecord, KeyState},
     policy::{Policy, Timestamp},
-    rbac::Action,
+    rbac::{Action, Principal, Role},
     windows::ReleaseWindow,
     Purpose, TrustTier,
 };
@@ -39,10 +39,10 @@ pub(crate) fn algorithm_label(alg: Algorithm) -> &'static str {
 
 pub(crate) fn purpose_label(purpose: Purpose) -> &'static str {
     match purpose {
-        Purpose::Test => "Test",
-        Purpose::Release => "Release",
-        Purpose::Attestation => "Attestation",
-        Purpose::Intake => "Portal intake",
+        Purpose::Test => "Tests",
+        Purpose::Release => "Releases",
+        Purpose::Attestation => "Build records",
+        Purpose::Intake => "Uploaded files",
     }
 }
 
@@ -58,41 +58,63 @@ pub(crate) fn trust_view(tier: TrustTier) -> (&'static str, &'static str) {
 pub(crate) fn state_view(state: KeyState) -> (&'static str, &'static str) {
     match state {
         KeyState::Active => ("ok", "Active"),
-        KeyState::Certified => ("", "Certified"),
-        KeyState::Generated => ("", "Generated"),
+        KeyState::Certified => ("", "Ready to activate"),
+        KeyState::Generated => ("", "Not active yet"),
         KeyState::Disabled => ("warn", "Disabled"),
         KeyState::Retired => ("", "Retired"),
     }
 }
 
-/// Evaluates certificate validity for the leaf cert in `chain`.
-/// Returns `(badge_tone, label, needs_attention)`.
-pub(crate) fn expiry_status(chain: &[Vec<u8>], now: i64) -> (&'static str, String, bool) {
-    let certs = certificates::inspect_chain(chain);
-    let Some(leaf) = certs.first() else {
-        return ("", "No certificate".into(), false);
-    };
-    if now >= leaf.not_after {
-        return ("bad", "Expired".into(), true);
-    }
-    if now < leaf.not_before {
-        return ("warn", "Not yet valid".into(), true);
-    }
-    let remaining = leaf.not_after.saturating_sub(now);
-    let days = (remaining / 86_400).max(1);
-    if remaining <= EXPIRY_WARN_SECS {
-        let unit = if days == 1 { "day" } else { "days" };
-        ("warn", format!("Expires in {days} {unit}"), true)
-    } else {
-        ("ok", format!("Valid ({days} days left)"), false)
-    }
+/// Keys and policies say how releases are protected, so only people who look after them, and auditors, see them.
+pub(crate) fn may_see(principal: &Principal) -> bool {
+    [Action::Audit, Action::ManageKey, Action::ManageProject]
+        .into_iter()
+        .any(|action| principal.allows(action))
+}
+fn readable(principal: &Principal) -> Result<()> {
+    may_see(principal)
+        .then_some(())
+        .ok_or(WebError(StatusCode::FORBIDDEN))
 }
 
-/// Counts active keys whose leaf certificate is expired or expiring within 30 days.
-pub(crate) fn expiring_active_keys(keys: &[KeyRecord], now: i64) -> usize {
-    keys.iter()
-        .filter(|k| k.state == KeyState::Active && !k.chain.is_empty())
-        .filter(|k| expiry_status(&k.chain, now).2)
+/// A badge's colour and words for a certificate's dates, and whether someone needs to act.
+fn dates(from: i64, to: i64, now: i64) -> (&'static str, String, bool) {
+    if now >= to {
+        return ("bad", "Expired".into(), true);
+    }
+    if now < from {
+        return ("warn", "Not valid yet".into(), true);
+    }
+    let remaining = to.saturating_sub(now);
+    let days = (remaining / 86_400).max(1);
+    let unit = if days == 1 { "day" } else { "days" };
+    if remaining <= EXPIRY_WARN_SECS {
+        ("warn", format!("Expires in {days} {unit}"), true)
+    } else {
+        ("ok", format!("{days} {unit} left"), false)
+    }
+}
+/// Microsoft replaces an Artifact Signing certificate every day, so the stored one's dates mean nothing.
+fn renews_itself(key: &KeyRecord) -> bool {
+    !key.profile_ekus.is_empty()
+}
+pub(crate) fn expiry_status(key: &KeyRecord, now: i64) -> (&'static str, String, bool) {
+    if renews_itself(key) {
+        return ("ok", "Renews itself".into(), false);
+    }
+    match certificates::inspect_chain(&key.chain).first() {
+        Some(leaf) => dates(leaf.not_before, leaf.not_after, now),
+        // Attestation keys never have one.
+        None if key.key.purpose == Purpose::Attestation => ("", "Not needed".into(), false),
+        None => ("", "None yet".into(), false),
+    }
+}
+/// How many of these certificates have ended, or will within 30 days.
+pub(crate) fn ending_soon(certificates_in_use: Vec<Vec<u8>>, now: i64) -> usize {
+    certificates_in_use
+        .into_iter()
+        .filter_map(|der| certificates::inspect_chain(&[der]).into_iter().next())
+        .filter(|leaf| dates(leaf.not_before, leaf.not_after, now).2)
         .count()
 }
 
@@ -161,7 +183,6 @@ pub(crate) struct CertView {
     pub expiry_tone: &'static str,
     pub expiry_label: String,
     pub ekus: String,
-    pub is_ca: bool,
 }
 
 pub(crate) struct BoundPolicy {
@@ -187,11 +208,13 @@ pub(crate) struct KeyTemplate {
     pub trust_label: &'static str,
     pub anchor: Option<String>,
     pub public_fingerprint: String,
-    pub revision: i64,
     pub certs: Vec<CertView>,
     pub policies: Vec<BoundPolicy>,
     pub can_manage_keys: bool,
     pub managed: bool,
+    /// The certificate is replaced by the service that holds the key.
+    pub renews: bool,
+    pub attests: bool,
     pub can_csr: bool,
     pub can_import: bool,
     pub can_activate: bool,
@@ -209,7 +232,6 @@ pub(crate) struct PolicyRow {
     pub purpose: &'static str,
     pub key_id: Uuid,
     pub key_short: String,
-    pub key_trust_tone: &'static str,
     pub key_trust_label: &'static str,
     pub algorithms: String,
     pub timestamp: &'static str,
@@ -233,6 +255,12 @@ pub(crate) struct WindowRow {
     pub can_close: bool,
 }
 
+pub(crate) struct Reviewer {
+    pub actor: String,
+    pub name: String,
+    pub login: String,
+}
+
 pub(crate) struct KeyOption {
     pub id: Uuid,
     pub label: String,
@@ -244,10 +272,10 @@ pub(crate) struct PoliciesTemplate {
     pub shell: Shell,
     pub policies: Vec<PolicyRow>,
     pub windows: Vec<WindowRow>,
-    pub projects: Vec<ProjectOption>,
     pub active_keys: Vec<KeyOption>,
     pub attestation_keys: Vec<KeyOption>,
     pub offline_keys: Vec<KeyOption>,
+    pub reviewers: Vec<Reviewer>,
     pub can_manage_projects: bool,
     pub can_manage_keys: bool,
     pub notice: Option<(String, String)>,
@@ -281,7 +309,7 @@ pub(crate) fn keys_view(
         .map(|k| {
             let (state_tone, state_label) = state_view(k.state);
             let (trust_tone, trust_label) = trust_view(k.trust);
-            let (expiry_tone, expiry_label, needs_attention) = expiry_status(&k.chain, now);
+            let (expiry_tone, expiry_label, needs_attention) = expiry_status(k, now);
             if k.state == KeyState::Active && needs_attention {
                 if expiry_tone == "bad" {
                     expired_count += 1;
@@ -305,7 +333,7 @@ pub(crate) fn keys_view(
                 state_label,
                 trust_tone,
                 trust_label,
-                anchor: k.anchor.clone().unwrap_or_else(|| "None".into()),
+                anchor: k.anchor.clone().unwrap_or_default(),
                 expiry_tone,
                 expiry_label,
             }
@@ -350,25 +378,16 @@ pub(crate) fn key_detail_view(
         .into_iter()
         .enumerate()
         .map(|(idx, c)| {
-            let (expiry_tone, expiry_label) = if now >= c.not_after {
-                ("bad", "Expired".into())
-            } else if now < c.not_before {
-                ("warn", "Not yet valid".into())
+            let (expiry_tone, expiry_label, _) = if renews_itself(record) {
+                ("ok", "Renews itself".to_string(), false)
             } else {
-                let rem = c.not_after.saturating_sub(now);
-                let days = (rem / 86_400).max(1);
-                if rem <= EXPIRY_WARN_SECS {
-                    let unit = if days == 1 { "day" } else { "days" };
-                    ("warn", format!("Expires in {days} {unit}"))
-                } else {
-                    ("ok", format!("Valid ({days} days left)"))
-                }
+                dates(c.not_before, c.not_after, now)
             };
             CertView {
                 role: if idx == 0 {
-                    "Leaf signing certificate"
+                    "Signing certificate"
                 } else {
-                    "Intermediate certificate"
+                    "Issuer\u{2019}s certificate"
                 },
                 subject: c.subject,
                 issuer: c.issuer,
@@ -383,26 +402,17 @@ pub(crate) fn key_detail_view(
                 } else {
                     c.ekus.join(", ")
                 },
-                is_ca: c.is_ca,
             }
         })
         .collect();
     let can_certify = matches!(record.state, KeyState::Generated | KeyState::Certified)
         && record.key.purpose != Purpose::Attestation;
     let can_activate = record.clone().activate();
-    let activate_hint = if !can_activate
-        && matches!(record.state, KeyState::Generated | KeyState::Certified)
-    {
-        if record.key.purpose == Purpose::Release {
-            Some("Import a certificate chained to a configured trust anchor before activating a release key.".into())
-        } else if record.key.purpose == Purpose::Intake && record.trust == TrustTier::Untrusted {
-            Some("Import a certificate chained to a configured trust anchor before activating a portal intake key.".into())
-        } else {
-            None
-        }
-    } else {
-        None
-    };
+    let waiting = matches!(record.state, KeyState::Generated | KeyState::Certified);
+    let activate_hint = (waiting && !can_activate).then(|| {
+        "Import a certificate from an issuer this server trusts. Then you can activate the key."
+            .to_string()
+    });
     let bound: Vec<BoundPolicy> = policies
         .iter()
         .filter(|p| p.key == record.key.id || p.attestation_key == Some(record.key.id))
@@ -431,19 +441,17 @@ pub(crate) fn key_detail_view(
         } else {
             sha256_colon_hex(&record.public_key)
         },
-        revision: record.revision,
         certs,
         policies: bound,
         can_manage_keys,
         managed,
+        renews: renews_itself(record),
+        attests: record.key.purpose == Purpose::Attestation,
         can_csr: can_certify && !managed,
         can_import: can_certify,
         can_activate,
         activate_hint,
-        can_disable: matches!(
-            record.state,
-            KeyState::Generated | KeyState::Certified | KeyState::Active
-        ),
+        can_disable: record.state != KeyState::Retired,
         can_retire: record.state == KeyState::Disabled,
         csr_pem,
         notice,
@@ -458,6 +466,7 @@ pub(crate) fn policies_view(
     keys: &[KeyRecord],
     policies: &[Policy],
     windows: &[ReleaseWindow],
+    reviewers: Vec<Reviewer>,
     can_manage_projects: bool,
     can_manage_keys: bool,
     now: i64,
@@ -473,22 +482,28 @@ pub(crate) fn policies_view(
     let policy_rows = policies
         .iter()
         .map(|p| {
-            let (key_trust_tone, key_trust_label) = key_map
+            let key_trust_label = key_map
                 .get(&p.key)
-                .map(|k| trust_view(k.trust))
-                .unwrap_or(("bad", "Missing key"));
+                .map_or("Key missing", |k| trust_view(k.trust).1);
             let approval = match &p.approval {
-                None => "Automatic (no human approval)".into(),
+                None => "No reviewer".to_string(),
                 Some(rule) => {
-                    let hrs = (rule.ttl_seconds / 3600).max(1);
-                    let unit = if hrs == 1 { "hour" } else { "hours" };
-                    format!(
-                        "{} of {} approvers · expires in {} {}",
-                        rule.required,
-                        rule.approvers.len(),
-                        hrs,
-                        unit
-                    )
+                    let hours = (rule.ttl_seconds / 3600).max(1);
+                    let who = if rule.any_reviewer() {
+                        format!(
+                            "{} {}",
+                            rule.required,
+                            if rule.required == 1 {
+                                "approver"
+                            } else {
+                                "approvers"
+                            }
+                        )
+                    } else {
+                        format!("{} of {} named people", rule.required, rule.approvers.len())
+                    };
+                    let unit = if hours == 1 { "hour" } else { "hours" };
+                    format!("{who}, within {hours} {unit}")
                 }
             };
             let timestamp = match p.timestamp {
@@ -506,7 +521,6 @@ pub(crate) fn policies_view(
                 purpose: purpose_label(p.purpose),
                 key_id: p.key,
                 key_short: short_id(p.key),
-                key_trust_tone,
                 key_trust_label,
                 algorithms: p
                     .algorithms
@@ -541,13 +555,13 @@ pub(crate) fn policies_view(
             } else if now >= w.ends_at {
                 ("", "Ended")
             } else if w.cap.is_some_and(|c| w.used >= c) {
-                ("warn", "Cap reached")
+                ("warn", "Limit reached")
             } else {
                 ("ok", "Open now")
             };
             let usage = match w.cap {
-                Some(cap) => format!("{} / {}", w.used, cap),
-                None => format!("{} (no cap)", w.used),
+                Some(cap) => format!("{} of {}", w.used, cap),
+                None => format!("{}, no limit", w.used),
             };
             WindowRow {
                 id: w.id,
@@ -617,16 +631,10 @@ pub(crate) fn policies_view(
         shell,
         policies: policy_rows,
         windows: window_rows,
-        projects: projects
-            .iter()
-            .map(|(id, name)| ProjectOption {
-                id: *id,
-                name: name.clone(),
-            })
-            .collect(),
         active_keys,
         attestation_keys,
         offline_keys,
+        reviewers,
         can_manage_projects,
         can_manage_keys,
         notice,
@@ -640,9 +648,7 @@ pub async fn keys_list(
     headers: HeaderMap,
 ) -> Result<Html<String>> {
     let credential = web::session(&state, &headers, org).await?;
-    if !credential.principal.allows(Action::Read) {
-        return Err(WebError(StatusCode::FORBIDDEN));
-    }
+    readable(&credential.principal)?;
     let tenant = state.store.tenant(org);
     let shell = Shell::load(&state, org, &credential, "keys").await?;
     let keys = tenant.keys().await?;
@@ -744,10 +750,10 @@ pub async fn create_key_form(
         return render_err("Choose an existing project.".into()).await;
     }
     let Some(algorithm) = parse_algorithm(&input.algorithm) else {
-        return render_err("Choose a supported algorithm.".into()).await;
+        return render_err("Choose an algorithm from the list.".into()).await;
     };
     let Some(purpose) = parse_purpose(&input.purpose) else {
-        return render_err("Choose a valid key purpose.".into()).await;
+        return render_err("Choose what the key is for.".into()).await;
     };
     let offline = input.offline.is_some();
     let remote_trimmed = input.remote_key.trim();
@@ -756,17 +762,22 @@ pub async fn create_key_form(
     } else {
         match Uuid::parse_str(remote_trimmed) {
             Ok(id) if !id.is_nil() => Some(id),
-            _ => return render_err("Remote key ID must be a valid UUID.".into()).await,
+            _ => return render_err("That isn\u{2019}t a key ID. It looks like 0171630d-0000-4000-8000-000000000000 and is in your server\u{2019}s settings.".into()).await,
         }
     };
     if state.mode == crate::config::Mode::Lab && purpose == Purpose::Release {
-        return render_err("Release keys are not available in lab mode.".into()).await;
+        return render_err("This is a test server, so it can\u{2019}t have release keys.".into())
+            .await;
     }
     if purpose == Purpose::Attestation && offline {
-        return render_err("Attestation keys must be online.".into()).await;
+        return render_err("An attestation key can\u{2019}t be offline.".into()).await;
     }
     let Some(service) = state.keys.as_ref() else {
-        return render_err("No signing key backend is configured on this server.".into()).await;
+        return render_err(
+            "This server has nowhere to keep keys yet. Whoever runs it needs to connect an HSM."
+                .into(),
+        )
+        .await;
     };
     let backend = service.backend.clone();
     let remote = remote_key.is_some();
@@ -806,10 +817,10 @@ pub async fn create_key_form(
         Ok(pair) => pair,
         Err(_) => {
             return render_err(if remote {
-                "That remote key binding was not found for this project, algorithm and purpose."
+                "The server\u{2019}s settings have no key with that ID for this project, algorithm and purpose."
                     .into()
             } else {
-                "The key backend could not generate that key. Cloud HSM backends require registering an operator-bound remote key ID.".into()
+                "The HSM couldn\u{2019}t make that key. With Azure Key Vault, make the key there first, add it to the server\u{2019}s settings, then enter its ID here.".into()
             })
             .await;
         }
@@ -843,7 +854,7 @@ pub async fn create_key_form(
         }
         return match e {
             brigalow_store::Error::Conflict => {
-                render_err("That key is already registered.".into()).await
+                render_err("That key has been added already.".into()).await
             }
             other => Err(other.into()),
         };
@@ -857,9 +868,7 @@ pub async fn key_page(
     headers: HeaderMap,
 ) -> Result<Html<String>> {
     let credential = web::session(&state, &headers, org).await?;
-    if !credential.principal.allows(Action::Read) {
-        return Err(WebError(StatusCode::FORBIDDEN));
-    }
+    readable(&credential.principal)?;
     let tenant = state.store.tenant(org);
     let record = tenant
         .key(id)
@@ -910,28 +919,49 @@ pub(crate) fn parse_pem_chain(pem: &str) -> std::result::Result<Vec<Vec<u8>>, &'
     while let Some(start) = rest.find("-----BEGIN CERTIFICATE-----") {
         let after_start = &rest[start..];
         let Some(end_rel) = after_start.find("-----END CERTIFICATE-----") else {
-            return Err("Certificate PEM is missing an END CERTIFICATE marker.");
+            return Err("Part of the certificate is missing. Copy it again, including the END CERTIFICATE line.");
         };
         let end = end_rel + "-----END CERTIFICATE-----".len();
         let block = &after_start[..end];
         if chain.len() >= 10 {
-            return Err("At most 10 certificates may be imported in one chain.");
+            return Err("Paste 10 certificates or fewer.");
         }
         let cert = x509_cert::Certificate::from_pem(block)
-            .map_err(|_| "One of the PEM certificates could not be parsed.")?;
+            .map_err(|_| "One of those certificates can\u{2019}t be read. Copy it again.")?;
         let der = cert
             .to_der()
-            .map_err(|_| "Certificate could not be encoded as DER.")?;
+            .map_err(|_| "One of those certificates can\u{2019}t be read. Copy it again.")?;
         if der.len() > 65_536 {
-            return Err("Certificate exceeds the 64 KiB limit.");
+            return Err("One of those certificates is too big.");
         }
         chain.push(der);
         rest = &after_start[end..];
     }
     if chain.is_empty() {
-        return Err("Paste at least one PEM certificate (leaf first).");
+        return Err(
+            "Paste the certificate, including its BEGIN CERTIFICATE and END CERTIFICATE lines.",
+        );
     }
     Ok(chain)
+}
+
+/// Brigalow has already stopped using the key. This stops it in the HSM too, and says so if that didn't work.
+async fn stopped(
+    service: &crate::keys::KeyService,
+    record: &KeyRecord,
+    heading: &str,
+    detail: &str,
+) -> Result<(Option<(String, String)>, Option<String>)> {
+    let (backend, key) = (service.backend.clone(), record.key.clone());
+    let refused = tokio::task::spawn_blocking(move || backend.disable(&key))
+        .await
+        .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?
+        .is_err();
+    let notice = Some((heading.to_string(), detail.to_string()));
+    let warning = refused.then(|| {
+        "The HSM didn\u{2019}t confirm that the key is disabled there. Brigalow won\u{2019}t use it, but check the key in the HSM itself.".to_string()
+    });
+    Ok((notice, warning))
 }
 
 pub async fn mutate_key_form(
@@ -1004,10 +1034,7 @@ pub async fn mutate_key_form(
             &record,
             None,
             None,
-            Some(
-                "This key belongs to a different key backend than the one running on this server."
-                    .into(),
-            ),
+            Some("This key is in a different HSM from the one this server uses.".into()),
         )
         .await;
     }
@@ -1023,7 +1050,7 @@ pub async fn mutate_key_form(
                     &record,
                     None,
                     None,
-                    Some("A certificate request can only be generated for an unretired, non-managed signing key before activation.".into()),
+                    Some("You can only make a certificate request for a signing key that isn\u{2019}t active yet.".into()),
                 )
                 .await;
             }
@@ -1034,10 +1061,7 @@ pub async fn mutate_key_form(
                     &record,
                     None,
                     None,
-                    Some(
-                        "Enter a valid X.509 subject, such as CN=Example Code Signing, O=Example."
-                            .into(),
-                    ),
+                    Some("Enter a name such as CN=Example Code Signing, O=Example.".into()),
                 )
                 .await;
             }
@@ -1063,8 +1087,8 @@ pub async fn mutate_key_form(
                         &record,
                         Some(pem),
                         Some((
-                            "Certificate request created".into(),
-                            "Send this PKCS#10 request to your certificate authority, then import the issued certificate chain below.".into(),
+                            "Certificate request ready".into(),
+                            "Send it to whoever issues your certificates. When they send the certificate back, import it below.".into(),
                         )),
                         None,
                     )
@@ -1076,7 +1100,7 @@ pub async fn mutate_key_form(
                     None,
                     None,
                     Some(
-                        "Could not create a certificate request. Check the X.509 subject syntax."
+                        "That didn\u{2019}t work. Write the name like this: CN=Example Code Signing, O=Example."
                             .into(),
                     ),
                 )
@@ -1092,7 +1116,7 @@ pub async fn mutate_key_form(
                     &record,
                     None,
                     None,
-                    Some("Certificates can only be imported before activation.".into()),
+                    Some("You can only import a certificate before the key is active.".into()),
                 )
                 .await;
             }
@@ -1110,7 +1134,7 @@ pub async fn mutate_key_form(
                         &record,
                         None,
                         None,
-                        Some("Could not fetch the current managed certificate chain.".into()),
+                        Some("Artifact Signing didn\u{2019}t send its certificate. Try again in a few minutes.".into()),
                     )
                     .await;
                 };
@@ -1123,7 +1147,10 @@ pub async fn mutate_key_form(
                         &record,
                         None,
                         None,
-                        Some("The managed certificate chain could not be verified.".into()),
+                        Some(
+                            "Artifact Signing sent a certificate Brigalow couldn\u{2019}t check."
+                                .into(),
+                        ),
                     )
                     .await;
                 };
@@ -1156,7 +1183,7 @@ pub async fn mutate_key_form(
                     &record,
                     None,
                     None,
-                    Some("Certificate rejected. Ensure the leaf matches this key, is currently valid, has the Code Signing EKU, and is ordered leaf-first.".into()),
+                    Some("That certificate can\u{2019}t be used. It must be for this key, in date and allowed to sign code. Put it first, then its issuers in order.".into()),
                 )
                 .await;
             };
@@ -1183,7 +1210,10 @@ pub async fn mutate_key_form(
                     &record,
                     None,
                     None,
-                    Some("Managed certificates must chain to a configured trust anchor.".into()),
+                    Some(
+                        "That certificate comes from an issuer this server doesn\u{2019}t trust."
+                            .into(),
+                    ),
                 )
                 .await;
             }
@@ -1207,21 +1237,22 @@ pub async fn mutate_key_form(
                 &record,
                 None,
                 Some((
-                    "Certificate chain imported".into(),
-                    "Review the certificate details and trust tier below, then activate the key when ready.".into(),
+                    "Certificate imported".into(),
+                    "Check its details below. If they\u{2019}re right, activate the key.".into(),
                 )),
                 None,
             )
             .await
         }
         "activate" => {
-            if !record.activate() {
+            let mut activated = record.clone();
+            if !activated.activate() {
                 return render_page(
                     StatusCode::CONFLICT,
                     &record,
                     None,
                     None,
-                    Some("This key cannot be activated in its current state or trust tier.".into()),
+                    Some("This key can\u{2019}t be activated yet. Import a certificate from an issuer this server trusts first.".into()),
                 )
                 .await;
             }
@@ -1233,7 +1264,7 @@ pub async fn mutate_key_form(
                 })
                 .await
                 .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
-                chain.is_ok_and(|c| crate::keys::verify_managed(service, &record, &c).is_ok())
+                chain.is_ok_and(|c| crate::keys::verify_managed(service, &activated, &c).is_ok())
             } else {
                 let backend = service.backend.clone();
                 let key = record.key.clone();
@@ -1249,13 +1280,14 @@ pub async fn mutate_key_form(
                     &record,
                     None,
                     None,
-                    Some("The key backend could not verify this key’s public material.".into()),
+                    Some("Nothing changed. The key\u{2019}s HSM or service didn\u{2019}t confirm it holds this key, so check that it\u{2019}s available and try again.".into()),
                 )
                 .await;
             }
             tenant
-                .update_key(&credential.principal.actor, "key.activated", &record)
+                .update_key(&credential.principal.actor, "key.activated", &activated)
                 .await?;
+            record = activated;
             record.revision = record.revision.saturating_add(1);
             render_page(
                 StatusCode::OK,
@@ -1263,7 +1295,7 @@ pub async fn mutate_key_form(
                 None,
                 Some((
                     "Key activated".into(),
-                    "Project administrators can now bind this key to a signing policy.".into(),
+                    "An administrator can now use it in a signing policy.".into(),
                 )),
                 None,
             )
@@ -1276,7 +1308,7 @@ pub async fn mutate_key_form(
                     &record,
                     None,
                     None,
-                    Some("A retired key cannot be disabled.".into()),
+                    Some("This key is retired already.".into()),
                 )
                 .await;
             }
@@ -1284,21 +1316,15 @@ pub async fn mutate_key_form(
             tenant
                 .update_key(&credential.principal.actor, "key.disabled", &record)
                 .await?;
-            let backend = service.backend.clone();
-            let key = record.key.clone();
-            let _ = tokio::task::spawn_blocking(move || backend.disable(&key)).await;
             record.revision = record.revision.saturating_add(1);
-            render_page(
-                StatusCode::OK,
+            let (notice, error) = stopped(
+                service,
                 &record,
-                None,
-                Some((
-                    "Key disabled".into(),
-                    "Brigalow will refuse all new signing requests for this key.".into(),
-                )),
-                None,
+                "Key disabled",
+                "Brigalow won\u{2019}t sign anything with it from now on.",
             )
-            .await
+            .await?;
+            render_page(StatusCode::OK, &record, None, notice, error).await
         }
         "retire" => {
             if record.state != KeyState::Disabled {
@@ -1307,7 +1333,7 @@ pub async fn mutate_key_form(
                     &record,
                     None,
                     None,
-                    Some("Disable the key before retiring it.".into()),
+                    Some("Disable the key first, then retire it.".into()),
                 )
                 .await;
             }
@@ -1315,21 +1341,15 @@ pub async fn mutate_key_form(
             tenant
                 .update_key(&credential.principal.actor, "key.retired", &record)
                 .await?;
-            let backend = service.backend.clone();
-            let key = record.key.clone();
-            let _ = tokio::task::spawn_blocking(move || backend.disable(&key)).await;
             record.revision = record.revision.saturating_add(1);
-            render_page(
-                StatusCode::OK,
+            let (notice, error) = stopped(
+                service,
                 &record,
-                None,
-                Some((
-                    "Key retired".into(),
-                    "This key is permanently retired and cannot be reactivated.".into(),
-                )),
-                None,
+                "Key retired",
+                "It can\u{2019}t be used again.",
             )
-            .await
+            .await?;
+            render_page(StatusCode::OK, &record, None, notice, error).await
         }
         _ => Err(WebError(StatusCode::BAD_REQUEST)),
     }
@@ -1341,9 +1361,7 @@ pub async fn policies_list(
     headers: HeaderMap,
 ) -> Result<Html<String>> {
     let credential = web::session(&state, &headers, org).await?;
-    if !credential.principal.allows(Action::Read) {
-        return Err(WebError(StatusCode::FORBIDDEN));
-    }
+    readable(&credential.principal)?;
     let tenant = state.store.tenant(org);
     let shell = Shell::load(&state, org, &credential, "policies").await?;
     let projects = tenant.projects().await?;
@@ -1357,6 +1375,7 @@ pub async fn policies_list(
             &keys,
             &policies,
             &windows,
+            reviewers(&tenant).await?,
             credential.principal.allows(Action::ManageProject),
             credential.principal.allows(Action::ManageKey),
             auth::now(),
@@ -1367,28 +1386,6 @@ pub async fn policies_list(
     )
 }
 
-#[derive(Deserialize)]
-pub struct CreatePolicyForm {
-    csrf: String,
-    project: Uuid,
-    name: String,
-    key: Uuid,
-    purpose: String,
-    timestamp: String,
-    #[serde(default)]
-    required_approvals: String,
-    #[serde(default)]
-    approvers: String,
-    #[serde(default)]
-    approval_hours: String,
-    #[serde(default)]
-    claims: String,
-    #[serde(default)]
-    gates: String,
-    #[serde(default)]
-    attestation_key: String,
-}
-
 fn parse_claims_lines(raw: &str) -> std::result::Result<BTreeMap<String, String>, &'static str> {
     let mut map = BTreeMap::new();
     for line in raw.lines() {
@@ -1397,26 +1394,55 @@ fn parse_claims_lines(raw: &str) -> std::result::Result<BTreeMap<String, String>
             continue;
         }
         let Some((k, v)) = line.split_once('=') else {
-            return Err("Each workload claim must be written as name=value on its own line.");
+            return Err("Write each line under Only these pipelines as name=value, such as ref=refs/heads/main.");
         };
         let (k, v) = (k.trim(), v.trim());
         if k.is_empty() || v.is_empty() {
-            return Err("Workload claim names and values cannot be blank.");
+            return Err("Each line under Only these pipelines needs a name and a value, such as ref=refs/heads/main.");
         }
-        map.insert(k.to_string(), v.to_string());
+        if map.insert(k.to_string(), v.to_string()).is_some() {
+            return Err(
+                "Only these pipelines has the same name twice. Each name can have one value.",
+            );
+        }
     }
     Ok(map)
+}
+
+/// People who could be named as a reviewer: they have the Approver role and aren't blocked.
+async fn reviewers(tenant: &brigalow_store::Tenant) -> Result<Vec<Reviewer>> {
+    Ok(tenant
+        .users()
+        .await?
+        .into_iter()
+        .filter(|u| !u.access.blocked && u.roles().contains(&Role::Approver))
+        .map(|u| Reviewer {
+            login: u.login.unwrap_or_default(),
+            actor: u.actor,
+            name: u.name,
+        })
+        .collect())
 }
 
 pub async fn create_policy_form(
     State(state): State<AppState>,
     Path(org): Path<Uuid>,
     headers: HeaderMap,
-    Form(input): Form<CreatePolicyForm>,
+    // The form repeats a field for each ticked box, so it's read as pairs.
+    Form(fields): Form<Vec<(String, String)>>,
 ) -> Result<Response> {
     web::check_origin(&state, &headers)?;
     let credential = web::session(&state, &headers, org).await?;
-    web::csrf(&credential, Some(&input.csrf))?;
+    if fields.len() > 100 {
+        return Err(WebError(StatusCode::BAD_REQUEST));
+    }
+    let one = |name: &str| {
+        fields
+            .iter()
+            .find(|(n, _)| n == name)
+            .map_or("", |(_, v)| v.trim())
+    };
+    web::csrf(&credential, Some(one("csrf")))?;
     if !credential.principal.allows(Action::ManageProject) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
@@ -1438,6 +1464,7 @@ pub async fn create_policy_form(
                         &keys,
                         &policies,
                         &windows,
+                        reviewers(&tenant).await?,
                         true,
                         can_manage_keys,
                         auth::now(),
@@ -1450,59 +1477,79 @@ pub async fn create_policy_form(
                 .into_response(),
         )
     };
-    let Some(purpose) = parse_purpose(&input.purpose) else {
-        return render_err("Choose a valid policy purpose.".into()).await;
+    let Some(purpose) = parse_purpose(one("purpose")).filter(|p| *p != Purpose::Attestation) else {
+        return render_err("Choose what the policy is for.".into()).await;
     };
-    let timestamp = match input.timestamp.as_str() {
+    let timestamp = match one("timestamp") {
         "required" => Timestamp::Required,
         "optional" => Timestamp::Optional,
         "disabled" => Timestamp::Disabled,
-        _ => return render_err("Choose a valid timestamp setting.".into()).await,
+        _ => return render_err("Choose whether signatures need a timestamp.".into()).await,
     };
     if timestamp == Timestamp::Required && state.tsa.is_none() {
         return render_err(
-            "Timestamping cannot be required until a TSA is configured on the server.".into(),
+            "This server has no timestamp service, so a policy can\u{2019}t insist on timestamps."
+                .into(),
         )
         .await;
     }
-    let claims = match parse_claims_lines(&input.claims) {
+    let claims = match parse_claims_lines(one("claims")) {
         Ok(c) => c,
         Err(msg) => return render_err(msg.into()).await,
     };
-    let approval = if !input.required_approvals.trim().is_empty()
-        || !input.approvers.trim().is_empty()
-    {
-        let Ok(required) = input.required_approvals.trim().parse::<u16>() else {
-            return render_err("Required approvals must be a whole number.".into()).await;
-        };
-        let approvers: Vec<String> = input
-            .approvers
-            .split([',', '\n'])
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .collect();
-        let hours: u32 = if input.approval_hours.trim().is_empty() {
-            24
-        } else {
-            match input.approval_hours.trim().parse::<u32>() {
-                Ok(h) if (1..=168).contains(&h) => h,
-                _ => {
-                    return render_err("Approval expiry must be between 1 and 168 hours.".into())
-                        .await
-                }
+    let approval = match one("review") {
+        "none" => None,
+        review @ ("anyone" | "named") => {
+            let Ok(required) = one("required").parse::<u16>() else {
+                return render_err("Enter how many people must approve.".into()).await;
+            };
+            let hours = one("hours").parse::<u32>().unwrap_or(0);
+            if !(1..=168).contains(&hours) {
+                return render_err("Give reviewers from 1 to 168 hours (a week) to decide.".into())
+                    .await;
             }
-        };
-        Some(ApprovalRule {
-            required,
-            approvers,
-            ttl_seconds: hours * 3600,
-        })
-    } else {
-        None
+            let approvers = if review == "anyone" {
+                vec![ANY_REVIEWER.to_string()]
+            } else {
+                let mut chosen: Vec<String> = fields
+                    .iter()
+                    .filter(|(n, _)| n == "approver")
+                    .map(|(_, v)| v.clone())
+                    .collect();
+                chosen.sort_unstable();
+                chosen.dedup();
+                let able = reviewers(&tenant).await?;
+                if chosen.iter().any(|c| !able.iter().any(|a| a.actor == *c)) {
+                    return render_err(
+                        "Someone you chose no longer has the Approver role. Choose again.".into(),
+                    )
+                    .await;
+                }
+                chosen
+            };
+            let rule = ApprovalRule {
+                required,
+                approvers,
+                ttl_seconds: hours * 3600,
+            };
+            if !rule.valid() {
+                return render_err(
+                    if required == 0 {
+                        "At least 1 person must approve."
+                    } else if review == "named" {
+                        "Tick at least as many people as must approve, and no more than 32."
+                    } else {
+                        "No more than 32 people can be asked to approve."
+                    }
+                    .into(),
+                )
+                .await;
+            }
+            Some(rule)
+        }
+        _ => return render_err("Choose who approves requests.".into()).await,
     };
-    let gates: Vec<String> = input
-        .gates
+    let gates: Vec<String> = one("gates")
         .split([',', '\n'])
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -1510,29 +1557,53 @@ pub async fn create_policy_form(
         .collect();
     if !state.gates.configured(org, &gates) {
         return render_err(
-            "One or more named pre-sign gates are not configured on this server.".into(),
+            "This server has no check with one of those names. Whoever runs it can tell you which ones it has.".into(),
         )
         .await;
     }
-    let attestation_key = if input.attestation_key.trim().is_empty() {
-        None
-    } else {
-        match Uuid::parse_str(input.attestation_key.trim()) {
+    let attestation_key = match one("attestation_key") {
+        "" => None,
+        id => match Uuid::parse_str(id) {
             Ok(id) if !id.is_nil() => Some(id),
-            _ => return render_err("Invalid attestation key selection.".into()).await,
-        }
+            _ => return render_err("Choose an attestation key from the list.".into()).await,
+        },
     };
-    let Some(key_record) = tenant.key(input.key).await? else {
-        return render_err("Selected signing key was not found.".into()).await;
+    let key_record = match Uuid::parse_str(one("key")) {
+        Ok(id) => tenant.key(id).await?,
+        Err(_) => None,
     };
+    let Some(key_record) = key_record else {
+        return render_err("Choose a signing key.".into()).await;
+    };
+    let name = one("name").to_string();
+    let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
+    if name.is_empty() || name.len() > 64 || !name.bytes().all(plain) {
+        return render_err(
+            "Give the policy a name using only small letters, numbers and dashes, such as windows-release.".into(),
+        )
+        .await;
+    }
+    let missing: Vec<&str> = ["repository", "ref", "environment"]
+        .into_iter()
+        .filter(|c| !claims.contains_key(*c))
+        .collect();
+    let protected = claims.get("ref_protected").is_some_and(|v| v == "true");
+    if purpose == Purpose::Release && !(missing.is_empty() && protected) {
+        return render_err("A release policy must say which pipelines can use it. Under Only these pipelines, add lines for repository, ref and environment, and the line ref_protected=true.".into()).await;
+    }
     let Some(backend) = state.keys.as_ref() else {
-        return render_err("No signing key backend is configured.".into()).await;
+        return render_err(
+            "This server has nowhere to keep keys yet. Whoever runs it needs to connect an HSM."
+                .into(),
+        )
+        .await;
     };
     let policy = Policy {
         id: Uuid::new_v4(),
-        name: input.name.trim().to_string(),
-        project: input.project,
-        key: input.key,
+        name,
+        // A key belongs to one project, and so do its policies.
+        project: key_record.project,
+        key: key_record.key.id,
         purpose,
         claims,
         algorithms: vec![key_record.key.algorithm],
@@ -1549,10 +1620,10 @@ pub async fn create_policy_form(
     {
         Ok(()) => Ok(Redirect::to(&format!("/orgs/{org}/policies")).into_response()),
         Err(brigalow_store::Error::Conflict) => {
-            render_err("A policy with that name already exists in this project.".into()).await
+            render_err("This project already has a policy with that name.".into()).await
         }
         Err(brigalow_store::Error::Invalid | brigalow_store::Error::NotFound) => {
-            render_err("Policy rejected. Check that the key is active, belongs to the chosen project, matches the policy purpose, and meets production trust requirements.".into()).await
+            render_err("That key can\u{2019}t be used for this. It must be active, made for the same purpose, and have a certificate from an issuer this server trusts.".into()).await
         }
         Err(other) => Err(other.into()),
     }
@@ -1598,6 +1669,7 @@ pub async fn create_window_form(
                         &keys,
                         &policies,
                         &windows,
+                        reviewers(&tenant).await?,
                         can_manage_projects,
                         true,
                         auth::now(),
@@ -1611,20 +1683,25 @@ pub async fn create_window_form(
         )
     };
     let Some(key) = tenant.key(input.key).await? else {
-        return render_err("Selected offline key was not found.".into()).await;
+        return render_err("Choose an offline key.".into()).await;
     };
     let Ok(hours) = input.duration_hours.trim().parse::<i64>() else {
-        return render_err("Duration must be a whole number of hours (1 to 720).".into()).await;
+        return render_err("Enter how many hours to open it for, from 1 to 168 (a week).".into())
+            .await;
     };
-    if !(1..=720).contains(&hours) {
-        return render_err("Duration must be between 1 and 720 hours.".into()).await;
+    if !(1..=168).contains(&hours) {
+        return render_err("A release window can be open for 1 to 168 hours (a week).".into())
+            .await;
     }
     let cap = if input.cap.trim().is_empty() {
         None
     } else {
         match input.cap.trim().parse::<u32>() {
             Ok(c) if (1..=10_000).contains(&c) => Some(c),
-            _ => return render_err("Signature cap must be between 1 and 10,000.".into()).await,
+            _ => {
+                return render_err("The most signatures must be a number from 1 to 10,000.".into())
+                    .await
+            }
         }
     };
     let starts_at = auth::now();
@@ -1645,13 +1722,15 @@ pub async fn create_window_form(
     {
         Ok(()) => Ok(Redirect::to(&format!("/orgs/{org}/policies")).into_response()),
         Err(brigalow_store::Error::Conflict) => {
-            render_err("That key already has an overlapping release window.".into()).await
+            render_err("That key already has a release window at that time.".into()).await
         }
-        Err(brigalow_store::Error::Invalid | brigalow_store::Error::NotFound) => render_err(
-            "Release window rejected. Check the name and confirm the key is active and offline."
-                .into(),
-        )
-        .await,
+        Err(brigalow_store::Error::Invalid | brigalow_store::Error::NotFound) => {
+            render_err(
+                "Give the window a name of up to 200 characters, and choose an active offline key."
+                    .into(),
+            )
+            .await
+        }
         Err(other) => Err(other.into()),
     }
 }

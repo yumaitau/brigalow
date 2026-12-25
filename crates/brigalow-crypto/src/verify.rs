@@ -10,7 +10,7 @@ use ::cms::{
 use brigalow_core::TrustTier;
 use der::{
     asn1::{ObjectIdentifier, OctetString},
-    Any, Decode, DecodePem, Encode, Sequence,
+    Any, Decode, DecodePem, Encode, Sequence, Tagged,
 };
 use sha2::{Digest, Sha256};
 use spki::AlgorithmIdentifierOwned;
@@ -27,6 +27,11 @@ const OID_RSA_SHA256: &str = "1.2.840.113549.1.1.11";
 const OID_ECDSA_SHA256: &str = "1.2.840.10045.4.3.2";
 const OID_RFC3161_TOKEN: &str = "1.2.840.113549.1.9.16.2.14";
 const OID_MS_RFC3161_TOKEN: &str = "1.3.6.1.4.1.311.3.3.1";
+const OID_PE_IMAGE: &str = "1.3.6.1.4.1.311.2.1.15";
+const OID_SIP_INFO: &str = "1.3.6.1.4.1.311.2.1.30";
+const OID_OFFICE: &str = "1.3.6.1.4.1.311.2.1.31";
+/// Windows never lets a timestamp extend a certificate with this usage.
+const OID_LIFETIME_SIGNING: &str = "1.3.6.1.4.1.311.10.3.13";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VerifiedKind {
@@ -92,8 +97,38 @@ struct AuthenticodeDigestInfo {
 
 #[derive(Sequence)]
 struct AuthenticodeIndirectData {
-    _data: Any,
+    data: AuthenticodeSubject,
     digest: AuthenticodeDigestInfo,
+}
+/// What kind of file the signature was made for. Windows picks the code that checks the file from this.
+#[derive(Sequence)]
+struct AuthenticodeSubject {
+    kind: ObjectIdentifier,
+    value: Option<Any>,
+}
+/// The first two fields of SpcSipInfo. The rest are always zero, and Windows ignores them.
+fn subject_id(value: Option<&Any>) -> Option<Vec<u8>> {
+    let any = value?;
+    let mut reader = der::SliceReader::new(any.value()).ok()?;
+    if any.tag() != der::Tag::Sequence {
+        return None;
+    }
+    u32::decode(&mut reader).ok()?;
+    Some(OctetString::decode(&mut reader).ok()?.into_bytes())
+}
+/// Without this, a signature for one kind of file could be moved to a file of another kind with the same hash.
+fn made_for(subject: &AuthenticodeSubject, kind: VerifiedKind) -> bool {
+    let named = |id: &[u8]| {
+        subject.kind == oid(OID_SIP_INFO)
+            && subject_id(subject.value.as_ref()).is_some_and(|found| found == id)
+    };
+    match kind {
+        VerifiedKind::PowerShellAuthenticode => named(&authenticode::POWERSHELL_SIP),
+        VerifiedKind::MsiAuthenticode => named(&program::INSTALLER_SIP),
+        VerifiedKind::PeAuthenticode => subject.kind == oid(OID_PE_IMAGE),
+        VerifiedKind::OfficeMacroV3 => subject.kind == oid(OID_OFFICE),
+        VerifiedKind::DetachedCms => false,
+    }
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -282,7 +317,13 @@ fn verify_cms_core(
         if vt.gen_time > at.saturating_add(300) {
             return Err(Error::Certificate);
         }
-        (vt.gen_time, Some(vt.gen_time), Some(vt.tsa_subject))
+        let lifetime = leaf
+            .tbs_certificate
+            .get::<x509_cert::ext::pkix::ExtendedKeyUsage>()
+            .map_err(|_| Error::Certificate)?
+            .is_some_and(|(_, usage)| usage.0.contains(&oid(OID_LIFETIME_SIGNING)));
+        let check_time = if lifetime { at } else { vt.gen_time };
+        (check_time, Some(vt.gen_time), Some(vt.tsa_subject))
     } else {
         (at, None, None)
     };
@@ -341,6 +382,9 @@ fn verify_authenticode_cms(
         econtent.decode_as().map_err(|_| Error::Certificate)?;
     if indirect.digest.algorithm.oid != oid(OID_SHA256) {
         return Err(Error::Algorithm);
+    }
+    if !made_for(&indirect.data, kind) {
+        return Err(Error::Certificate);
     }
     if is_office_v3 {
         // Office V3 IndirectDataV2 packs the SHA-256 OID string + 32-byte source digest at the end.
@@ -630,6 +674,25 @@ mod tests {
         let v = verify_powershell(&signed_ps, &anchors, now).unwrap();
         assert_eq!(v.kind, VerifiedKind::PowerShellAuthenticode);
         assert!(v.subject.contains("Brigalow Test Signer"));
+        for more in ["Invoke-Evil", "\r\nInvoke-Evil\r\n", "\r\n", " "] {
+            let longer = [signed_ps.as_slice(), more.as_bytes()].concat();
+            assert!(
+                verify_powershell(&longer, &anchors, now).is_err(),
+                "accepted {more:?} after the signature"
+            );
+        }
+        // A signature says what kind of file it was made for, and can't be moved to another kind.
+        let (ps_hash, ps_cms) = authenticode::extract_signed_script(&signed_ps).unwrap();
+        let as_kind = |kind| {
+            let options = VerifyOptions::default();
+            let hash = String::new();
+            verify_authenticode_cms(
+                &ps_cms, &ps_hash, false, &anchors, now, &options, kind, hash,
+            )
+        };
+        assert!(as_kind(VerifiedKind::PowerShellAuthenticode).is_ok());
+        assert!(as_kind(VerifiedKind::MsiAuthenticode).is_err());
+        assert!(as_kind(VerifiedKind::PeAuthenticode).is_err());
         let mut tampered_ps = signed_ps.clone();
         tampered_ps[0] ^= 0x20;
         assert!(verify_powershell(&tampered_ps, &anchors, now).is_err());
@@ -661,6 +724,25 @@ mod tests {
         let mut tampered_pe = signed_pe.clone();
         tampered_pe.push(0x41);
         assert!(verify_program("tool.exe", &tampered_pe, &anchors, now).is_err());
+        // Windows doesn't hash the signature area or its size, so something could be hidden there.
+        let start = u32::from_le_bytes(signed_pe[0x3c..0x40].try_into().unwrap()) as usize + 24;
+        let wide = signed_pe[start + 1] == 2;
+        let directory = start + if wide { 112 } else { 96 } + 4 * 8;
+        let area = u32::from_le_bytes(signed_pe[directory..directory + 4].try_into().unwrap());
+        for (hidden, header_too) in [
+            (&b"payload!"[..], false),
+            (b"payload!", true),
+            (&[0; 8], true),
+        ] {
+            let mut stuffed = signed_pe.clone();
+            stuffed.extend_from_slice(hidden);
+            let size = (stuffed.len() as u32 - area).to_le_bytes();
+            stuffed[directory + 4..directory + 8].copy_from_slice(&size);
+            if header_too {
+                stuffed[area as usize..area as usize + 4].copy_from_slice(&size);
+            }
+            assert!(verify_program("tool.exe", &stuffed, &anchors, now).is_err());
+        }
         assert!(verify_program("tool.exe", &signed_pe, &wrong_anchors, now).is_err());
 
         // 4b. Windows ActiveX control (.ocx) Authenticode (PE DLL; rejects .exe mismatch)
@@ -689,5 +771,15 @@ mod tests {
         let v = verify_program("setup.msi", &signed_msi, &anchors, now).unwrap();
         assert_eq!(v.kind, VerifiedKind::MsiAuthenticode);
         assert!(verify_program("setup.msi", &signed_msi, &wrong_anchors, now).is_err());
+        // Something added to the end, such as a .jar, which reads its contents from there.
+        for extra in [&[7; 512][..], &[7; 4096], &[7; 100], &[0; 512]] {
+            let longer = [signed_msi.as_slice(), extra].concat();
+            assert!(verify_program("setup.msi", &longer, &anchors, now).is_err());
+        }
+        // Without its second stream, the signature doesn't cover the other streams' names or where each one ends.
+        let mut file = cfb::CompoundFile::open(std::io::Cursor::new(signed_msi.clone())).unwrap();
+        file.remove_stream("/\u{5}MsiDigitalSignatureEx").unwrap();
+        let partly = file.into_inner().into_inner();
+        assert!(verify_program("setup.msi", &partly, &anchors, now).is_err());
     }
 }

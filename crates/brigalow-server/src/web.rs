@@ -138,11 +138,9 @@ impl Shell {
         let scripts = crate::intake::enabled(state, org);
         let (tenant, actor) = (state.store.tenant(org), &session.principal.actor);
         let can_audit = session.principal.allows(Action::Audit);
-        let can_see_keys = can_audit
-            || session.principal.allows(Action::ManageKey)
-            || session.principal.allows(Action::ManageProject);
+        let can_see_keys = crate::manage::may_see(&session.principal);
         let expiring_keys = if can_see_keys {
-            crate::manage::expiring_active_keys(&tenant.keys().await?, auth::now())
+            crate::manage::ending_soon(tenant.certificates_in_use().await?, auth::now())
         } else {
             0
         };
