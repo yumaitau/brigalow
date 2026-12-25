@@ -175,6 +175,13 @@ class Collector : System.Management.Automation.Language.AstVisitor2 {
         if ($a.Member -isnot [System.Management.Automation.Language.StringConstantExpressionAst]) { $this.DynamicMembers.Add($a) }
         return 'Continue'
     }
+    [System.Management.Automation.Language.AstVisitAction] VisitUnaryExpression([System.Management.Automation.Language.UnaryExpressionAst]$a) {
+        if ($a.TokenKind -match 'PlusPlus|MinusMinus') {
+            $this.CheckAssignTarget($a.Child)
+            if ($a.Child -is [System.Management.Automation.Language.VariableExpressionAst]) { $this.Named($a.Child) } else { $this.Part($a.Child, $a) }
+        }
+        return 'Continue'
+    }
     [System.Management.Automation.Language.AstVisitAction] VisitBinaryExpression([System.Management.Automation.Language.BinaryExpressionAst]$a) {
         if ($a.Operator -in [System.Management.Automation.Language.TokenKind]::As, [System.Management.Automation.Language.TokenKind]::Is, [System.Management.Automation.Language.TokenKind]::IsNot) { $this.TypeTests.Add($a) }
         return 'Continue'
@@ -293,11 +300,12 @@ $safeStatics = '^(System\.)?(Environment::(MachineName|UserName|UserDomainName|O
 # file, a certificate or a running program.
 $ownData = '^(System\.)?(Management\.Automation\.)?(pscustomobject|psobject|ordered|hashtable|Collections\.Hashtable|Collections\.Specialized\.OrderedDictionary)$'
 # --- Where a path leads -------------------------------------------------------------------------------------------
-# A script can only be signed without a person if it's plain where each path starts: on this computer, on one with an
-# ordinary name, or wherever whoever runs the script chose. "Get-Starts" follows a value back and gives every way it can
-# begin: the text it starts with, and what comes next. That's "none" if that's all of it, "given" if a whole path comes
-# from outside the script, "made" if it's text the script works out in a way this can't follow, and "object" for anything
-# else, whose fields could be anything. Whatever this doesn't know is an "object", and needs a person.
+# A script can only be signed without a person if it's plain where each path starts: on this computer, or wherever whoever
+# runs the script chose. Even reading a file on another one sends it your name and proof of your password.
+# "Get-Starts" follows a value back and gives every way it can begin: the text it starts with, and what comes next. That's
+# "none" if that's all of it, "given" if a whole path comes from outside the script, "made" if it's text the script works
+# out in a way this can't follow, and "object" for anything else, whose fields could be anything. Whatever this doesn't
+# know is an "object", and needs a person.
 $setsByName = $seen.SetsVariable.Count -gt 0 -or [bool]($seen.Commands | Where-Object { $_.GetCommandName() -match '(^|[\\/])(Set-Variable|sv|set|New-Variable|nv)$' } | Select-Object -First 1)
 # How much following it's done. A script that needs more than this isn't plain, whatever's in it.
 $script:steps = 0; $most = 20000 + 20 * $seen.Commands.Count
@@ -487,6 +495,7 @@ function Get-PipedStarts($Elements, [int]$Depth, $Chain) {
                 break
             }
             '^ForEach-Object$' {
+                if ($options.Count -eq 1 -and $options[0].value -is [System.Management.Automation.Language.StringConstantExpressionAst]) { Get-Field $starts $options[0].value.Value; break }
                 if ($options.Count -eq 1 -and $options[0].value -is [System.Management.Automation.Language.ScriptBlockExpressionAst] -and $options[0].value.ScriptBlock.EndBlock -and $options[0].value.ScriptBlock.EndBlock.Unnamed -and -not $options[0].value.ScriptBlock.ProcessBlock -and -not $options[0].value.ScriptBlock.BeginBlock) { Get-BlockStarts $options[0].value.ScriptBlock.EndBlock $Depth $Chain } else { New-Start '' 'object' }
                 break
             }
@@ -517,6 +526,8 @@ function Get-PipedStarts($Elements, [int]$Depth, $Chain) {
     return $starts
 }
 $shortFields = '^(Name|BaseName|Extension|PSChildName|ProcessName|Length|Count|Id|Date|Year|Month|Day|Hour|Minute|Second|Millisecond|Ticks|DayOfWeek|DayOfYear|(Total)?(Days|Hours|Minutes|Seconds)|(LastWrite|Creation|LastAccess)Time(Utc)?)$'
+# Fields anyone can ask every item for by name. None of these is also the name of something that can be done.
+$plainFields = '^(FullName|DirectoryName|Directory|Parent|Path|Value|Key|Version|Status|Line|Message|ToString|ToUpper|ToLower|Trim)$'
 # A field of something: a file's own path, or a short piece of text.
 function Get-Field($Base, [string]$Field) {
     foreach ($b in $Base) {
@@ -539,6 +550,8 @@ function Get-ArgumentStarts($Function, $Parameter, [int]$Depth, $Chain) {
     $name = $Parameter.Name.VariablePath.UserPath
     if ($Parameter.Attributes | Where-Object { $_.Extent.Text -match '(?i)pipeline|remaining' }) { return New-Start '' 'object' }
     $calls = @($seen.Commands | Where-Object { $_.GetCommandName() -eq $Function.Name })
+    # A function can say which parameter comes first. If it does, this leaves that to a person.
+    $ordered = [bool](@($all.Attributes; $Function.Body.ParamBlock.Attributes) | Where-Object { $_ -is [System.Management.Automation.Language.AttributeAst] -and ($_.NamedArguments | Where-Object { $_.ArgumentName -match '^(Position|PositionalBinding|ParameterSetName)$' }) } | Select-Object -First 1)
     # Nothing here calls it, so whoever does is outside.
     if (-not $calls.Count) { return New-Start '' 'given' '' (Test-Sure $Parameter) }
     $isSwitch = @($all | Where-Object { $_.StaticType -eq [switch] } | ForEach-Object { $_.Name.VariablePath.UserPath })
@@ -552,6 +565,7 @@ function Get-ArgumentStarts($Function, $Parameter, [int]$Depth, $Chain) {
                 if ($null -eq $value -and $which -notin $isSwitch) { $i++; $value = if ($i -lt $parts.Count) { $parts[$i] } }
                 $named[$which] = $value
             } elseif ($parts[$i] -is [System.Management.Automation.Language.VariableExpressionAst] -and $parts[$i].Splatted) { return New-Start '' 'object' }
+            elseif ($ordered) { return New-Start '' 'object' }
             else { $rest.Enqueue($parts[$i]) }
         }
         foreach ($p in $all) { $n = $p.Name.VariablePath.UserPath; if (-not $named.ContainsKey($n) -and $n -notin $isSwitch -and $rest.Count) { $named[$n] = $rest.Dequeue() } }
@@ -778,7 +792,7 @@ function Read-Starts($Node, [int]$Depth, $Chain) {
     return New-Start '' 'object'
 }
 # Nothing if it's plain where a path starts, or what's wrong with it. No starts at all means there's nothing to open.
-$whole = '^([A-Za-z]:\\|(env|hklm|hkcu|cert|temp):|~\\|\.{1,2}\\|\\[^\\?:]+\\|\\\\[A-Za-z][\w-]*\\)'
+$whole = '^([A-Za-z]:\\|(env|hklm|hkcu|cert|temp):|~\\|\.{1,2}\\|\\[^\\?:]+\\)'
 function Test-Start($Starts) {
     if (-not @($Starts).Count) { return "Works out a path as it runs, so nobody can see where it leads" }
     foreach ($s in $Starts) {
@@ -791,11 +805,7 @@ function Test-Start($Starts) {
             if ($where.Substring(0, $cut) -notmatch '^(Microsoft\.PowerShell\.(Core|Security)\\)?(FileSystem|Registry|Certificate)$') { return 'Reaches something other than files' }
             $where = $where.Substring($cut + 2)
         }
-        if ($where.StartsWith('\\') -or $where.StartsWith('\?')) {
-            # A full address, a number or a port could be outside your network. A plain name, such as \\files, can't be.
-            if ($where -match '^\\\\[A-Za-z][\w-]*\\' -or ($s.rest -eq 'given' -and $where -eq '\\' -and $s.tail -match '^([\\/]|$)') -or ($s.rest -eq 'none' -and $where -match '^\\\\[A-Za-z][\w-]*$')) { continue }
-            return 'Reaches another computer'
-        }
+        if ($where.StartsWith('\\') -or $where.StartsWith('\?')) { return 'Reaches another computer' }
         $colon = $where.IndexOf(':')
         if ($colon -gt 0 -and $where.IndexOf('\') -notin 0..$colon -and $where.Substring(0, $colon) -notmatch '^([A-Za-z]|env|hklm|hkcu|cert|temp)$') { return 'Reaches something other than files' }
         if ($s.rest -ne 'none' -and $where -notmatch $whole) { return "Works out a path as it runs, so nobody can see where it leads" }
@@ -1072,6 +1082,7 @@ foreach ($c in $seen.Commands) {
             }
             $callsByName = $true; break
         }
+        if ($elems.Count -eq 1 -and $elems[0] -is [System.Management.Automation.Language.StringConstantExpressionAst] -and ($elems[0].Value -match $shortFields -or $elems[0].Value -match $plainFields)) { $callsByName = $false }
         if ($callsByName) {
             Add-Finding 'method-by-name' 'medium' 'Calls a method by name on every item' $line
         }
@@ -1218,12 +1229,7 @@ foreach ($a in $seen.Attributes) {
         Add-Finding 'dotnet-object' 'medium' "Uses .NET attribute: $type" $a.Extent.StartLineNumber
     }
 }
-foreach ($w in $seen.StaticWrites) {
-    $type = if ($w.Expression -is [System.Management.Automation.Language.TypeExpressionAst]) { $w.Expression.TypeName.FullName } else { '' }
-    if (-not (Test-SafeType $type)) {
-        Add-Finding 'dotnet-call' 'medium' "Changes .NET state: $($w.Extent.Text)" $w.Extent.StartLineNumber
-    }
-}
+foreach ($w in $seen.StaticWrites) { Add-Finding 'dotnet-call' 'medium' "Changes .NET state: $($w.Extent.Text)" $w.Extent.StartLineNumber }
 foreach ($v in $seen.DriveWrites) {
     Add-Finding 'drive-variable' 'medium' "Changes $($v.Extent.Text)" $v.Extent.StartLineNumber
 }
@@ -1259,11 +1265,12 @@ if ([IO.Path]::GetExtension($Path) -eq '.psd1') {
     $table = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.HashtableAst] }, $false)
     foreach ($pair in $table.KeyValuePairs) {
         $key = if ($pair.Item1 -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $pair.Item1.Value } else { '' }
-        if ($key -notmatch '^(?i)(RootModule|ModuleToProcess|NestedModules|RequiredModules|RequiredAssemblies|ScriptsToProcess)$') { continue }
+        if (-not $key) { Add-Finding 'loads-code' 'medium' "Works out the name of a setting: $($pair.Item1.Extent.Text)" $pair.Item1.Extent.StartLineNumber }
+        if ($key -notmatch '^(?i)(RootModule|ModuleToProcess|NestedModules|RequiredModules|RequiredAssemblies|ScriptsToProcess|TypesToProcess|FormatsToProcess)$') { continue }
         foreach ($text in $pair.Item2.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] -or $n -is [System.Management.Automation.Language.ExpandableStringExpressionAst] }, $true)) {
             if (-not $text.Value) { continue }
             # The usual case: a script module beside the manifest, which needs a signature of its own.
-            if ($key -match '^(?i)(RootModule|ModuleToProcess|NestedModules)$' -and $text.Value -match '^(\.[\\/])?[\w .-]+\.psm1$') { continue }
+            if ($key -match '^(?i)(RootModule|ModuleToProcess|NestedModules)$' -and $text.Value -match '^(\.[\\/])?((?!\.+[\\/])[\w .-]+[\\/])*[\w .-]+\.psm1$') { continue }
             Add-Finding 'loads-code' 'medium' "Importing this module also loads $($text.Value) ($key)" $text.Extent.StartLineNumber
         }
     }
@@ -1297,6 +1304,8 @@ $patterns = @(
     @('log-tamper', 'high', '(?i)(wevtutil(\.exe)?\s+[''"]?(cl|clear-log)[''"]?\b|Clear-EventLog|Remove-EventLog)', 'Clears or removes event logs')
 )
 foreach ($t in $seen.Texts) {
+    # Nor is a message.
+    if ($t.Parent -is [System.Management.Automation.Language.CommandAst] -and $t.Parent.GetCommandName() -match '^Write-(Host|Verbose|Warning|Error|Information|Debug|Progress)$' -and -not $seen.Functions.Contains($t.Parent.GetCommandName())) { continue }
     # Text to look for isn't a path, and is full of slashes.
     if ($t.Parent -is [System.Management.Automation.Language.BinaryExpressionAst] -and $t.Parent.Right -eq $t -and $t.Parent.Operator.ToString() -match 'match|replace|split') { continue }
     if ($t.Parent -is [System.Management.Automation.Language.ArrayLiteralAst] -and $t.Parent.Parent -is [System.Management.Automation.Language.BinaryExpressionAst] -and $t.Parent.Parent.Operator.ToString() -match 'replace|split') { continue }

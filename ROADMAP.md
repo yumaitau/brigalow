@@ -52,6 +52,7 @@ None of this was in the original phases.
 | **Checks that survive a restart,** and a new container when Azure gives a file a bad one | AT-SCR-14 and AT-SCR-15 | [Azure](docs/proof/folders/README.md#restarting-in-the-middle) |
 | **Replacing the signing key** without anyone having to stop | AT-KEY-05 | [Azure](docs/proof/key-change/README.md) |
 | **What changed since a file was last signed,** for reviewers | AT-SCR-16 | Not yet |
+| **Plain PowerShell only** for scripts signed without a person | AT-SCR-13, AT-SCR-18 and AT-SCR-19 | Not yet |
 | **Audit checkpoints** with a key in Azure Key Vault | Unit tests | Not yet |
 
 We also wrote the [PDF and Word documents](docs/documents/README.md), pages for [Confluence](docs/confluence/README.md), and notes on [ASD Essentials](docs/compliance/asd-essentials.md) and the [Essential Eight](docs/compliance/essential-eight.md).

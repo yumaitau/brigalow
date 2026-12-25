@@ -17,6 +17,8 @@ $clean = @(
     'ForEach-Object -InputObject @(1, 2) -Process { $_ * 2 }'
 )
 $review = @(
+    'Get-Content "\\files\share\a.txt"', 'Get-Content -Path "\\files\share\list.txt"', 'Get-ChildItem \\files\scripts -Recurse | Get-FileHash', 'Get-ChildItem "\\files\scripts\$env:USERNAME"', 'Get-Content \\files\share\a.txt',
+    '[cultureinfo]::CurrentCulture = [cultureinfo]"fr-FR"', '[regex]::CacheSize++', 'Get-ChildItem C:\ | % Delete', 'Get-ChildItem C:\ | % MoveTo',
     'class P { [string]$Name; [void] Rename([string]$n) { $this.Name = $n } }',
     'Import-Csv .\a.csv | ForEach-Object { Test-Path $_.Path }',
     '$base = $PSScriptRoot; $cfg = "$base\config.json"; $c = Get-Content $cfg -Raw | ConvertFrom-Json; Get-ChildItem $c.folder',
@@ -112,7 +114,7 @@ $clean += @(
     '[Console]::WriteLine("done")', '[Environment]::MachineName + [Environment]::NewLine', '[System.Text.Encoding]::UTF8.GetString([byte[]](72, 105))', 'if ([IO.File]::Exists("C:\a.txt")) { [IO.File]::ReadAllText("C:\a.txt").Length }',
     '(1..3).ForEach({ $_ * 2 }); (1..9).Where({ $_ -gt 3 })', '$l = [System.Collections.Generic.List[int]]::new(); $l.Add(1); [void]$l.Remove(1); $l.Clear()', '"abcdef".Remove(2, 3)', '(5).GetType().Name', '"5" -as [int]; $x -is [string]; "5" -as "int"',
     '$n = Read-Path; Get-ChildItem | ForEach-Object { $n = $_.BaseName; $n.Replace("old", "new") }'.Replace('$n = Read-Path; ', ''), '$d = [ordered]@{ a = 1 }; $d.Keys | ForEach-Object { "$_ = $($d[$_])" }', 'Get-Variable HOME -ValueOnly',
-    'Get-Content "\\files\share\a.txt"', '"C:\a" -replace "\\", "/"', '"a.txt" -match "\\.txt$"', 'Get-ChildItem -ErrorVariable problems; Get-Date -OutVariable script:when', 'Get-ChildItem | Where-Object Name -like "*.txt"', 'Get-ChildItem | ForEach-Object { $_.Name.Replace(".txt", "") }', 'Write-Output "tab`tnew`n line `"quoted`""',
+    '"C:\a" -replace "\\", "/"', '"a.txt" -match "\\.txt$"', 'Get-ChildItem -ErrorVariable problems; Get-Date -OutVariable script:when', 'Get-ChildItem | Where-Object Name -like "*.txt"', 'Get-ChildItem | ForEach-Object { $_.Name.Replace(".txt", "") }', 'Write-Output "tab`tnew`n line `"quoted`""',
     'if ([string]::IsNullOrEmpty($env:USERNAME)) { "none" } else { $env:USERNAME }', '$s = [System.Text.StringBuilder]::new(); [void]$s.Append("a"); $s.ToString()', '[int]$x = 5; [double]$y = $x / 2; [Math]::Floor($y)', '$x = [int[]](1,2,3); $x -join ","'
 )
 # Paths that start somewhere plain, or wherever whoever runs the script chose.
@@ -147,7 +149,6 @@ $clean += @(
     '$files = Get-ChildItem C:\a; foreach ($f in $files) { Get-FileHash $f.FullName }',
     '$latest = Get-ChildItem C:\Logs | Sort-Object LastWriteTime | Select-Object -Last 1; Get-Content $latest.FullName',
     '[IO.File]::ReadAllText("$PSScriptRoot\a.txt")',
-    'Get-Content -Path "\\files\share\list.txt"',
     'Get-Item "C:\a" | Select-Object -ExpandProperty FullName',
     'Write-Host "Time: 10:30"',
     'Write-Output "Note: done"',
@@ -187,9 +188,9 @@ $clean += @(
     '$u = "https://example.com/" + "a"; $u',
     'Get-ChildItem "$env:SystemDrive\Users"',
     'Get-Content (Join-Path (Split-Path $PSScriptRoot) "data\a.csv")',
-    'Get-ChildItem \\files\scripts -Recurse | Get-FileHash',
-    'Get-ChildItem "\\files\scripts\$env:USERNAME"',
-    'Get-Content \\files\share\a.txt'
+    'Get-Process | ForEach-Object Name; Get-ChildItem C:\A | % FullName | Get-FileHash',
+    'Write-Host "Ask for access to \\files\scripts"',
+    'function F([string]$a, [string]$b) { Get-ChildItem $b }; F x C:\b; $i = 0; $i++; $t = @{ a = 1 }; $t.a++; $t.a'
 )
 # Paths that lead somewhere else, or that nobody can follow, and other code brought in from elsewhere. Each one got through on 25 December 2026, or is a variation on one that did.
 $review += @(
@@ -345,11 +346,14 @@ $block = @(
 )
 # Module manifests: they have no commands, but can name files to load.
 $loads = @(
+    '@{ ModuleVersion = "1.0"; TypesToProcess = "a.types.ps1xml" }', '@{ ModuleVersion = "1.0"; FormatsToProcess = "a.format.ps1xml" }', '@{ ModuleVersion = "1.0"; ("Types" + "ToProcess") = "a" }', '@{ RootModule = "sub\..\..\a.psm1" }',
     "@{ ModuleVersion = '1.0'; RequiredAssemblies = @('evil.dll') }", "@{ ModuleVersion = '1.0'; ScriptsToProcess = 'evil.ps1' }",
     "@{ ModuleVersion = '1.0'; RootModule = 'evil.dll' }", "@{ ModuleVersion = '1.0'; NestedModules = @(@{ ModuleName = 'Other'; ModuleVersion = '1.0' }) }",
     "@{ ModuleVersion = '1.0'; RootModule = '\\server\share\My.psm1' }"
 )
-$plain = @("@{ ModuleVersion = '1.0'; RootModule = 'My.psm1'; FunctionsToExport = @('Get-Total') }", "@{ ModuleVersion = '1.0'; RootModule = ''; RequiredModules = @() }")
+$plain = @(
+    '@{ RootModule = "sub/My.psm1"; ModuleVersion = "1.0" }',
+"@{ ModuleVersion = '1.0'; RootModule = 'My.psm1'; FunctionsToExport = @('Get-Total') }", "@{ ModuleVersion = '1.0'; RootModule = ''; RequiredModules = @() }")
 $rank = @{ info = 0; low = 1; medium = 2; high = 3 }
 $failed = 0
 # More of each, kept as text because they're full of quotes.

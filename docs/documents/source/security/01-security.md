@@ -76,7 +76,7 @@ The last column names the automated test for each threat, where there is one. We
 | Reviewers wave things through | They see the findings, the author, and the code or whatever else Brigalow can read. There's no approve-all. Rejecting needs a reason | A careless reviewer | AT-SCR-03, AT-SCR-07 |
 | Someone poses as a colleague with a similar name | Sign-in names are shown beside shared names. Hidden characters are removed. Names never decide anything | A reviewer who only reads the name | AT-ID-05 |
 | A dangerous finding is hidden among hundreds of small ones | The most serious are always kept and shown first | None known | AT-SCR-08 |
-| A script behaves itself in the sandbox | Clean behaviour isn't enough. Every command must be on a list of harmless ones, or a person decides | Something new that looks harmless | AT-SCR-06 |
+| A script behaves itself in the sandbox | Clean behaviour isn't enough. Every command must be on a list of harmless ones, and the script has to be written in plain PowerShell, or a person decides | A trick we haven't thought of | AT-SCR-06, AT-SCR-13, AT-SCR-18 and AT-SCR-19 |
 | A script attacks the sandbox | No way out, no Azure identity, no rights, one use, then deleted | A flaw in Azure's container isolation | AT-SCR-06, and a probe on Azure |
 | A fake or replayed scan result | Each report is tied to one upload by a random number and the file's fingerprint. Scanning finishes before the script runs | A file that takes over the scanner itself could fake a clean report | AT-SCR-05 |
 | Someone goes around the checks and asks for a signature directly | The portal's key refuses anything that didn't come through the portal | None known | AT-SCR-04 |
@@ -124,6 +124,8 @@ The riskiest thing Brigalow does is run a script it knows nothing about.
 | **45 seconds** | Then it's stopped, and a person reviews it |
 
 The sandbox runs Linux, so a script that only does harm on Windows can look quiet there. That's why a quiet run never leads to a signature by itself.
+
+**A script signed without a person has been checked, not read.** The check reads only a plain part of PowerShell and sends everything else to a reviewer. On 25 December 2026 we had three separate attempts made to get past it. The first two found about 25 ways, and we rebuilt the check because of them. The third found three more in the rebuilt one. All of them are fixed, and the tricks are now tests that run on every change. All three attempts were our own, and someone determined on the inside may still find another. An independent security test should include this.
 
 **Office files, programs and installers are never run or opened.** The sandbox only scans them for malware. Brigalow's own server reads them, and a person decides unless the checks block the file. That means the server handles hostile files, so the code that reads them is kept small, has fixed limits and is tested with damaged files in every build.
 

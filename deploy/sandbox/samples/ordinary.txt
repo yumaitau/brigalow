@@ -10,7 +10,7 @@ $stamp = [DateTime]::Now.ToString('yyyy-MM'); Get-ChildItem "C:\Logs\$stamp"
 === 5
 $files = @(); $files += Get-ChildItem C:\A; $files += Get-ChildItem C:\B; $files | ForEach-Object { Get-FileHash $_.FullName }
 === 6
-$servers = 'files1', 'files2'; foreach ($s in $servers) { Test-Path "\\$s\share" }
+$folders = 'Logs', 'Data'; foreach ($s in $folders) { Test-Path "C:\$s\share" }
 === 7
 $path = 'C:\Logs\app.log'; $backup = $path.Replace('.log', '.bak'); Test-Path $backup
 === 8
@@ -97,7 +97,7 @@ $params = @{ Path = 'C:\Logs'; Filter = '*.log'; Recurse = $true }; Get-ChildIte
 === 43
 $ErrorActionPreference = 'Stop'; try { $text = Get-Content C:\a.txt } catch { Write-Warning $_.Exception.Message; exit 1 } finally { Write-Verbose 'done' }; $text.Count
 === 44
-$old = Get-ChildItem \\files\archive -File | Where-Object LastWriteTime -lt (Get-Date).AddYears(-1); "$($old.Count) old files"
+$old = Get-ChildItem D:\Archive -File | Where-Object LastWriteTime -lt (Get-Date).AddYears(-1); "$($old.Count) old files"
 === 45
 switch ((Get-Date).DayOfWeek) { 'Monday' { 'Start of week' } default { "It's $_" } }
 === 46

@@ -69,7 +69,7 @@ PowerShell scripts run much of a Windows organisation, and attackers use them to
 
 **The sandbox reports, and Brigalow decides.** Scanning and rating finish before the script runs. Brigalow then turns the ratings into a result, and refuses a report that doesn't match the file.
 
-**Automatic signing is an allowlist.** A script is signed without a person only when every command is known to read, calculate or print. Anything Brigalow doesn't recognise goes to a reviewer.
+**Automatic signing is an allowlist.** A script is signed without a person only when every command is known to read, calculate or print, and it's written plainly enough to follow. Anything else goes to a reviewer.
 
 **The key only signs what came through the portal.** A key set up for the portal refuses any other request, so there's no side door.
 
