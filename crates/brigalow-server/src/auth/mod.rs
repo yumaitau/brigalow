@@ -175,6 +175,9 @@ impl Identity {
                     return Err(AuthError);
                 }
             }
+            if !workload::strict_enough(a) {
+                return Err(AuthError);
+            }
             for r in &a.workloads {
                 if r.project.is_nil()
                     || r.policy.is_nil()
@@ -345,7 +348,7 @@ impl Identity {
         Ok(claims)
     }
 }
-/// What a pipeline's claims are recorded as once a rule has let it in. GitLab has its own names for some of them, and
+/// What a pipeline's claims are recorded as once a rule has let it in. GitLab and Azure DevOps have their own names, and
 /// policies and build records use GitHub's. A claim in the token always wins. Never use this to decide who gets in.
 pub(super) fn raw_claim<'a>(
     claims: &'a serde_json::Value,
@@ -354,12 +357,16 @@ pub(super) fn raw_claim<'a>(
     if let Some(value) = claims.get(name) {
         return Some(value);
     }
-    match name {
-        "repository" => claims.get("project_path"),
-        "workflow" => claims.get("ci_config_ref_uri"),
-        "run_id" => claims.get("pipeline_id"),
-        _ => None,
-    }
+    // GitLab's names, then Azure DevOps'.
+    let also: &[&str] = match name {
+        "repository" => &["project_path", "rpo_uri"],
+        "workflow" => &["ci_config_ref_uri"],
+        "run_id" => &["pipeline_id"],
+        "ref" => &["rpo_ref"],
+        "sha" => &["rpo_ver"],
+        _ => &[],
+    };
+    also.iter().find_map(|name| claims.get(*name))
 }
 
 const KEPT_CLAIMS: &[&str] = &[
@@ -382,6 +389,13 @@ const KEPT_CLAIMS: &[&str] = &[
     "pipeline_source",
     "ref_protected",
     "runner_environment",
+    "org_id",
+    "prj_id",
+    "def_id",
+    "rpo_id",
+    "rpo_uri",
+    "rpo_ref",
+    "rpo_ver",
 ];
 
 impl Identity {

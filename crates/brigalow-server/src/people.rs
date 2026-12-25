@@ -15,7 +15,7 @@ pub(crate) fn clean(value: &str, max: usize) -> Option<String> {
     let short: String = joined.chars().take(max).collect();
     (!short.is_empty()).then_some(short)
 }
-/// The repository behind a GitHub Actions or GitLab CI workload identity.
+/// The repository or pipeline behind a build system's identity.
 fn repository(issuer: &str, subject: &str) -> Option<String> {
     // The issuer comes from the server's own settings, and its signature was checked.
     if issuer.starts_with("https://token.actions.") {
@@ -26,6 +26,15 @@ fn repository(issuer: &str, subject: &str) -> Option<String> {
             .split_once('/')?;
         let plain = |part: &str| part.split('@').next().and_then(|p| clean(p, 100));
         return Some(format!("{}/{} on GitHub", plain(owner)?, plain(name)?));
+    }
+    // "p://organisation/project/pipeline". The names can have spaces in them.
+    if issuer.starts_with("https://vstoken.dev.azure.com/") {
+        let mut parts = subject.strip_prefix("p://")?.splitn(3, '/');
+        let mut next = || parts.next().and_then(|p| clean(p, 100));
+        let (organisation, project, pipeline) = (next()?, next()?, next()?);
+        return Some(format!(
+            "{pipeline} in {organisation}/{project} on Azure DevOps"
+        ));
     }
     let host = url::Url::parse(issuer)
         .ok()
@@ -229,6 +238,15 @@ mod tests {
         assert_eq!(named(github, "environment:release"), "environment:\u{2026}");
         assert_eq!(named(github, "repo:acme"), "repo:acme");
 
+        let azure = "https://vstoken.dev.azure.com/0ca3ddd9-f0b0-4635-a98c-5866526961b6";
+        assert_eq!(
+            named(azure, "p://example/Internal tools/Sign scripts"),
+            "Sign scripts in example/Internal tools on Azure DevOps"
+        );
+        assert_eq!(
+            named(azure, "sc://example/tools/connection"),
+            "sc://example\u{2026}"
+        );
         // GitLab CI (gitlab.com and self-hosted gitlab.* issuers), including nested subgroups.
         for gitlab in ["https://gitlab.com", "https://gitlab.internal.example"] {
             assert_eq!(

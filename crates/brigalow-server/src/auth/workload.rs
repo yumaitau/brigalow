@@ -14,6 +14,50 @@ fn rule_matches(rule: &WorkloadRule, claims: &serde_json::Value) -> bool {
         .all(|(k, v)| claim_matches(claims.get(k), v))
 }
 
+/// Azure DevOps signs every organisation's identities with the same keys, so the address says whose they are.
+const AZURE_DEVOPS: &str = "https://vstoken.dev.azure.com/";
+/// Azure DevOps puts this in every identity, whoever it's for, and nobody can change it. So one that a pipeline made
+/// for something else would pass here too, for the few minutes it lasts. That's why a rule has to name the exact
+/// organisation, project, pipeline, repository and branch.
+const AZURE_DEVOPS_AUDIENCE: &str = "api://AzureADTokenExchange";
+const AZURE_DEVOPS_CLAIMS: [&str; 5] = ["org_id", "prj_id", "def_id", "rpo_id", "rpo_ref"];
+
+fn from_azure_devops(issuer: &str) -> bool {
+    issuer
+        .get(..AZURE_DEVOPS.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(AZURE_DEVOPS))
+}
+/// Whether an authority's rules are strict enough for the build system it's for.
+pub(super) fn strict_enough(a: &Authority) -> bool {
+    if !from_azure_devops(&a.issuer) {
+        return true;
+    }
+    let organisation = a.issuer.strip_prefix(AZURE_DEVOPS).unwrap_or_default();
+    Uuid::parse_str(organisation).is_ok_and(|id| !id.is_nil() && id.to_string() == organisation)
+        && a.human.is_none()
+        && a.workloads.iter().all(|rule| {
+            AZURE_DEVOPS_CLAIMS
+                .iter()
+                .all(|claim| rule.claims.contains_key(*claim))
+                && rule.claims["org_id"] == organisation
+        })
+}
+/// Who an identity from this build system has to be made for.
+fn audience(a: &Authority) -> String {
+    if from_azure_devops(&a.issuer) {
+        AZURE_DEVOPS_AUDIENCE.into()
+    } else {
+        format!("brigalow:{}", a.org_id)
+    }
+}
+/// Azure DevOps also makes identities for its service connections (`sc://`). Those aren't a pipeline's own.
+fn is_a_pipeline(a: &Authority, claims: &serde_json::Value) -> bool {
+    !from_azure_devops(&a.issuer)
+        || claims["sub"]
+            .as_str()
+            .is_some_and(|sub| sub.starts_with("p://"))
+}
+
 /// Why a pipeline was turned away. For the audit log only: it never lets anyone in.
 pub(crate) struct Refusal {
     pub actor: String,
@@ -63,7 +107,7 @@ impl Identity {
         }) || time("nbf").is_some_and(|t| t > now());
         let reason = if !closest.is_empty() {
             "not_trusted"
-        } else if !Self::exact_audience(&claims, &format!("brigalow:{org}")) {
+        } else if !Self::exact_audience(&claims, &audience(a)) || !is_a_pipeline(a, &claims) {
             "audience"
         } else if expired {
             "expired"
@@ -119,7 +163,10 @@ impl Identity {
         token: &str,
     ) -> Result<(&Authority, serde_json::Value), AuthError> {
         let a = self.workload_authority(org, token)?;
-        let claims = self.verified(a, token, &format!("brigalow:{org}")).await?;
+        let claims = self.verified(a, token, &audience(a)).await?;
+        if !is_a_pipeline(a, &claims) {
+            return Err(AuthError);
+        }
         // CI identity must be short-lived; an exp-only, arbitrarily long token is insufficient.
         let issued = claims["iat"].as_i64().ok_or(AuthError)?;
         let expires = claims["exp"].as_i64().ok_or(AuthError)?;
@@ -166,6 +213,59 @@ impl Identity {
 mod tests {
     use super::*;
 
+    #[test]
+    fn azure_devops_needs_a_rule_for_exactly_one_pipeline() {
+        const ORGANISATION: &str = "0ca3ddd9-f0b0-4635-a98c-5866526961b6";
+        let rule = WorkloadRule {
+            project: Uuid::from_u128(1),
+            policy: Uuid::from_u128(2),
+            claims: AZURE_DEVOPS_CLAIMS
+                .map(|c| (c.to_string(), "1".to_string()))
+                .into_iter()
+                .chain([("org_id".to_string(), ORGANISATION.to_string())])
+                .collect(),
+        };
+        let made = |issuer: &str, rule: &WorkloadRule| Authority {
+            org_id: Uuid::from_u128(3),
+            name: "azure-devops".into(),
+            issuer: issuer.into(),
+            jwks_url: "https://vstoken.dev.azure.com/.well-known/jwks".into(),
+            human: None,
+            workloads: vec![rule.clone()],
+        };
+        let issuer = format!("{AZURE_DEVOPS}{ORGANISATION}");
+        assert!(strict_enough(&made(&issuer, &rule)));
+        assert_eq!(audience(&made(&issuer, &rule)), AZURE_DEVOPS_AUDIENCE);
+        for claim in AZURE_DEVOPS_CLAIMS {
+            let mut loose = rule.clone();
+            loose.claims.remove(claim);
+            assert!(!strict_enough(&made(&issuer, &loose)), "{claim}");
+        }
+        let mut another = rule.clone();
+        another
+            .claims
+            .insert("org_id".into(), Uuid::from_u128(9).to_string());
+        assert!(!strict_enough(&made(&issuer, &another)));
+        // Written differently, it's still Azure DevOps, so it doesn't get past the check.
+        for odd in [
+            AZURE_DEVOPS.to_string(),
+            format!("{issuer}/"),
+            format!("{AZURE_DEVOPS}{}", ORGANISATION.to_uppercase()),
+            issuer.replace("vstoken", "VSTOKEN"),
+        ] {
+            assert!(!strict_enough(&made(&odd, &rule)), "{odd}");
+        }
+        // Nobody else gets the shared audience.
+        for other in [
+            "https://token.actions.githubusercontent.com",
+            "https://vstoken.dev.azure.com.example/x",
+        ] {
+            assert_eq!(
+                audience(&made(other, &rule)),
+                format!("brigalow:{}", Uuid::from_u128(3))
+            );
+        }
+    }
     #[test]
     fn workload_claim_matching_accepts_strings_and_booleans() {
         assert!(claim_matches(

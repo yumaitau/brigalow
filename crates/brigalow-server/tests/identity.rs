@@ -627,6 +627,123 @@ async fn mint(f: &Fixture, claims: Value, bad: bool, alg: &str) -> String {
     result["token"].as_str().unwrap().into()
 }
 #[tokio::test]
+async fn at_id_07_azure_devops_pipelines_are_told_apart_despite_one_shared_audience() {
+    const ORGANISATION: &str = "0ca3ddd9-f0b0-4635-a98c-5866526961b6";
+    const SHARED: &str = "api://AzureADTokenExchange";
+    let f = fixture().await;
+    let org = f.orgs[0];
+    let (project, policy) = (f.objects[0][0], f.objects[0][2]);
+    let issuer = format!("https://vstoken.dev.azure.com/{ORGANISATION}");
+    let mut config = f.identity.config.clone();
+    let rule = WorkloadRule {
+        project,
+        policy,
+        claims: BTreeMap::from(
+            [
+                ("org_id", ORGANISATION),
+                ("prj_id", "271ef6f7-5998-4b0f-86fb-4b54d9129990"),
+                ("def_id", "12"),
+                ("rpo_id", "5c1f0d5e-3f0b-4a57-9d0e-0f4c9c1f7a10"),
+                ("rpo_ref", "refs/heads/main"),
+            ]
+            .map(|(k, v)| (k.to_string(), v.to_string())),
+        ),
+    };
+    let authority = brigalow_server::auth::Authority {
+        name: "azure-devops".into(),
+        issuer: issuer.clone(),
+        human: None,
+        workloads: vec![rule],
+        ..config.authorities[0].clone()
+    };
+    // A rule that would let in other pipelines stops the server from starting.
+    let mut loose = config.clone();
+    loose.authorities.push(authority.clone());
+    let last = loose.authorities.last_mut().unwrap();
+    last.workloads[0].claims.remove("def_id");
+    assert!(Identity::new(loose, Mode::Lab).is_err());
+    config.authorities.push(authority);
+    let identity = Identity::new(config, Mode::Lab).unwrap();
+
+    // The shape Azure DevOps really sends, from a published example.
+    let sent = |change: Value| {
+        let mut claims = json!({
+            "jti": Uuid::new_v4(),
+            "iss": issuer,
+            "sub": "p://example/Internal tools/Sign scripts",
+            "aud": SHARED,
+            "org_id": ORGANISATION,
+            "prj_id": "271ef6f7-5998-4b0f-86fb-4b54d9129990",
+            "def_id": "12",
+            "rpo_id": "5c1f0d5e-3f0b-4a57-9d0e-0f4c9c1f7a10",
+            "rpo_uri": "https://example@dev.azure.com/example/Internal%20tools/_git/scripts",
+            "rpo_ver": "c291ea713801eb300054d353d279e7b02331f671",
+            "rpo_ref": "refs/heads/main",
+            "run_id": "77",
+        });
+        for (name, value) in change.as_object().unwrap() {
+            claims[name] = value.clone();
+        }
+        claims
+    };
+    let token = mint(&f, sent(json!({})), false, "RS256").await;
+    let who = identity.verify_workload(org, &token, None).await.unwrap();
+    assert!(!who.human && who.roles == [Role::Submitter]);
+    assert_eq!(
+        who.actor,
+        json!([issuer, "p://example/Internal tools/Sign scripts"]).to_string()
+    );
+    for (name, value) in [
+        ("ref", "refs/heads/main"),
+        ("sha", "c291ea713801eb300054d353d279e7b02331f671"),
+        ("run_id", "77"),
+        ("def_id", "12"),
+    ] {
+        assert_eq!(who.claims[name], value, "{name}");
+    }
+    let other = "11111111-2222-4333-8444-555555555555";
+    for (what, change) in [
+        ("another pipeline", json!({"def_id": "13"})),
+        ("another project", json!({"prj_id": other})),
+        ("another repository", json!({"rpo_id": other})),
+        ("another branch", json!({"rpo_ref": "refs/heads/test"})),
+        ("a pull request", json!({"rpo_ref": "refs/pull/5/merge"})),
+        // Every organisation's identities are signed with the same keys.
+        (
+            "another organisation",
+            json!({"iss": format!("https://vstoken.dev.azure.com/{other}"), "org_id": other}),
+        ),
+        (
+            "one that only claims to be ours",
+            json!({"iss": format!("https://vstoken.dev.azure.com/{other}")}),
+        ),
+        (
+            "a service connection",
+            json!({"sub": "sc://example/Internal tools/production"}),
+        ),
+        (
+            "another audience",
+            json!({"aud": format!("brigalow:{org}")}),
+        ),
+        ("two audiences", json!({"aud": [SHARED, "another"]})),
+        ("an expired one", json!({"exp": 1})),
+    ] {
+        let token = mint(&f, sent(change), false, "RS256").await;
+        let result = identity.verify_workload(org, &token, None).await;
+        assert!(result.is_err(), "{what} was let in");
+    }
+    let forged = mint(&f, sent(json!({})), true, "RS256").await;
+    assert!(identity.verify_workload(org, &forged, None).await.is_err());
+    // The shared audience is only ever accepted from Azure DevOps.
+    let github = json!({"aud": SHARED, "repository": "acme/app", "ref": "refs/heads/main", "environment": "release", "workflow": "build"});
+    let token = mint(&f, github, false, "RS256").await;
+    assert!(identity.verify_workload(org, &token, None).await.is_err());
+
+    f.store.close().await;
+    f.admin.close().await;
+}
+
+#[tokio::test]
 async fn at_id_02_workload_claims_and_at_id_03_expiry_rechecked() {
     let f = fixture().await;
     let org = f.orgs[0];

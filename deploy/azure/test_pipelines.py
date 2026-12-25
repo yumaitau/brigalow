@@ -85,6 +85,28 @@ class Pipelines(unittest.TestCase):
                 authorities(bad, ORG, PROJECT)
             self.assertIn("gitlab: ", str(stopped.exception))
 
+    def test_an_azure_devops_rule_names_exactly_one_pipeline(self):
+        organisation = "0ca3ddd9-f0b0-4635-a98c-5866526961b6"
+        azure = {
+            "name": "azure-devops",
+            "issuer": f"https://vstoken.dev.azure.com/{organisation}",
+            "jwks_url": "https://vstoken.dev.azure.com/.well-known/jwks",
+            "policy": POLICY,
+            "trust": [{"org_id": organisation, "prj_id": "271ef6f7-5998-4b0f-86fb-4b54d9129990", "def_id": "12", "rpo_id": "5c1f0d5e-3f0b-4a57-9d0e-0f4c9c1f7a10", "rpo_ref": "refs/heads/main"}],
+        }
+        self.assertEqual(authorities([azure], ORG, PROJECT)[0]["workloads"][0]["claims"]["def_id"], "12")
+        for claim in azure["trust"][0]:
+            bad = copy.deepcopy(azure)
+            bad["trust"][0].pop(claim)
+            with self.assertRaises(SystemExit) as stopped:
+                authorities([bad], ORG, PROJECT)
+            self.assertIn(claim, str(stopped.exception))
+        for claim, value in (("org_id", POLICY), ("prj_id", "Internal tools"), ("def_id", "Sign scripts"), ("rpo_ref", "main")):
+            bad = copy.deepcopy(azure)
+            bad["trust"][0][claim] = value
+            with self.assertRaises(SystemExit):
+                authorities([bad], ORG, PROJECT)
+
 
 if __name__ == "__main__":
     unittest.main()

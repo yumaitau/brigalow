@@ -122,9 +122,13 @@ fn refused(d: &Value) -> String {
                 .map(|(name, sent)| {
                     let name = match name.as_str() {
                         "repository_id" => "repository number",
+                        "org_id" => "organisation ID",
+                        "prj_id" => "project ID",
+                        "def_id" => "pipeline number",
+                        "rpo_id" => "repository",
                         "project_path" => "project",
                         "project_id" => "project number",
-                        "ref" => "branch or tag",
+                        "ref" | "rpo_ref" => "branch or tag",
                         "ref_type" => "ref type",
                         "ref_protected" => "protected branch or tag",
                         "pipeline_source" => "pipeline trigger",

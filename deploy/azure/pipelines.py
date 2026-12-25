@@ -6,11 +6,16 @@ import uuid
 # Everyone on GitHub or GitLab gets identities from the same place, so a loose rule would trust strangers.
 # The numeric ID matters as well as the path, because someone else can take a deleted repo/project's name.
 GITHUB = ("repository", "repository_id", "ref", "workflow_ref")
+AZURE_DEVOPS = ("org_id", "prj_id", "def_id", "rpo_id", "rpo_ref")
 GITLAB = ("project_path", "project_id", "ref", "ref_type", "ref_protected", "pipeline_source")
 
 
 def github(issuer):
     return (urllib.parse.urlsplit(issuer).hostname or "").startswith("token.actions.")
+
+
+def azure_devops(issuer):
+    return (urllib.parse.urlsplit(issuer).hostname or "").lower() == "vstoken.dev.azure.com"
 
 
 def gitlab(issuer, claims):
@@ -22,6 +27,13 @@ def gitlab(issuer, claims):
 def web(value):
     parts = urllib.parse.urlsplit(value if isinstance(value, str) else "")
     return parts.scheme == "https" and bool(parts.hostname) and not (parts.username or parts.password or parts.query or parts.fragment)
+
+
+def guid(value):
+    try:
+        return str(uuid.UUID(value)) == value and uuid.UUID(value).int != 0
+    except ValueError:
+        return False
 
 
 def rule(name, issuer, claims):
@@ -40,6 +52,19 @@ def rule(name, issuer, claims):
             raise SystemExit(f"{name}: ref must start with refs/heads/ or refs/tags/")
         if not re.fullmatch(re.escape(claims["repository"]) + r"/\.github/workflows/[^/@]+\.ya?ml@refs/(heads|tags)/.+", claims["workflow_ref"]):
             raise SystemExit(f"{name}: workflow_ref must look like {claims['repository']}/.github/workflows/sign.yml@refs/heads/main")
+        return
+    if azure_devops(issuer):
+        if missing := [c for c in AZURE_DEVOPS if c not in claims]:
+            raise SystemExit(f"{name}: add {', '.join(missing)}. Without {'it' if len(missing) == 1 else 'them'}, Brigalow could trust a pipeline you didn't mean")
+        for claim in ("org_id", "prj_id"):
+            if not guid(claims[claim]):
+                raise SystemExit(f"{name}: {claim} is an ID such as 0171630d-0000-4000-8000-000000000000, in small letters")
+        if issuer != f"https://vstoken.dev.azure.com/{claims['org_id']}":
+            raise SystemExit(f"{name}: issuer must be https://vstoken.dev.azure.com/ followed by the same ID as org_id")
+        if not claims["def_id"].isdigit():
+            raise SystemExit(f"{name}: def_id is the pipeline's number. It's after definitionId= in the pipeline's address")
+        if not re.fullmatch(r"refs/(heads|tags)/\S+", claims["rpo_ref"]):
+            raise SystemExit(f"{name}: rpo_ref must start with refs/heads/ or refs/tags/")
         return
     if gitlab(issuer, claims):
         if missing := [c for c in GITLAB if c not in claims]:
