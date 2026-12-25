@@ -32,7 +32,8 @@
 | Many files couldn’t finish | *Administrator Guide*, “When something goes wrong” |
 | **Not getting through** on the SIEM page | SOP 11 |
 | A warning on **Email** or **Threat lists** | SOP 16 |
-| **Signed files now on a threat list** | SOP 17, straight away |
+| **Signed files now on a threat list**, or **now blocked** on the Overview | SOP 17, straight away |
+| Signed files that **need a reviewer** on the Overview | Ask a reviewer who didn’t upload them to read them |
 | An access change nobody can explain | Block the person who made it (SOP 3) and tell your security team |
 | A blocked file that matched malware | Tell your security team, and check the computer it was uploaded from |
 

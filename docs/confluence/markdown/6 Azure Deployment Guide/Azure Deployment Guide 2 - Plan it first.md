@@ -49,7 +49,7 @@ Use the [Azure pricing calculator](https://azure.microsoft.com/pricing/calculato
 | Key Vault Premium | Each HSM key per month, plus a little per signature |
 | PostgreSQL | The server, all the time, and its storage and backups |
 | Container Apps | CPU and memory, all the time, because one copy always runs |
-| Container Instances | Seconds used by each scan |
+| Container Instances | Seconds used by each scan. Checking signed files again uses one container a day, and one for every 100 files after you rebuild the sandbox image |
 | Container Registry | A daily rate for the size you choose |
 | Log Analytics and Sentinel | Each GB collected, and keeping it past the included period |
 | Private endpoint | Each hour it exists, plus a little for the data through it |

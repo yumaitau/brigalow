@@ -28,11 +28,11 @@ Where we haven’t rehearsed a procedure on Azure, it says so. Rehearse those on
 | [SOP 14 - Upgrade Brigalow](SOP%2014%20-%20Upgrade%20Brigalow.md) |
 | [SOP 15 - Practise restoring the database](SOP%2015%20-%20Practise%20restoring%20the%20database.md) |
 | [SOP 16 - Get email or a threat list working again](SOP%2016%20-%20Get%20email%20or%20a%20threat%20list%20working%20again.md) |
-| [SOP 17 - Deal with a threat list match](SOP%2017%20-%20Deal%20with%20a%20threat%20list%20match.md) |
+| [SOP 17 - Deal with a threat list match or a blocked file](SOP%2017%20-%20Deal%20with%20a%20threat%20list%20match%20or%20a%20blocked%20file.md) |
 | [SOP 18 - Replace the passwords](SOP%2018%20-%20Replace%20the%20passwords.md) |
 | [SOP 19 - Turn on Office macros](SOP%2019%20-%20Turn%20on%20Office%20macros.md) |
 | [SOP 20 - Turn on programs and installers](SOP%2020%20-%20Turn%20on%20programs%20and%20installers.md) |
 | [SOP 21 - Choose how long to keep files](SOP%2021%20-%20Choose%20how%20long%20to%20keep%20files.md) |
 | [SOP 22 - Choose what’s signed without a person](SOP%2022%20-%20Choose%20what%27s%20signed%20without%20a%20person.md) |
 
-Version 1.21, 26 December 2026. Describes Brigalow 0.0.1, as at 26 December 2026.
+Version 1.22, 26 December 2026. Describes Brigalow 0.0.1, as at 26 December 2026.

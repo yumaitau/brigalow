@@ -1,8 +1,8 @@
-# SOP 17 - Deal with a threat list match
+# SOP 17 - Deal with a threat list match or a blocked file
 
 | Procedure |  |
 |----|----|
-| Purpose | Act on a file that’s on a threat list, or that mentions something attackers use |
+| Purpose | Act on a file that’s on a threat list, that mentions something attackers use, or that was blocked after it was signed |
 | Who | Security team, with an administrator |
 | When | Straight away for a signed file. The same day for a blocked one |
 | Time | Depends on what you find |
@@ -11,7 +11,7 @@
 
 Brigalow has stopped anyone downloading it, but copies on computers still run.
 
-1.  Open **Threat lists** and choose the file. Its page says which list, what it matched and when.
+1.  Open **Scripts**, choose **Signed files**, then **Now blocked**. Choose the file. Its page says what was found and when. If a reviewer stopped it, it says who and why.
 
     ![A signed script that’s now on a threat list](images/listed.png)
 
@@ -23,7 +23,7 @@ Brigalow has stopped anyone downloading it, but copies on computers still run.
 
 4.  Look at the other files they uploaded. In **Audit log**, search for their name.
 
-**If the file was blocked**
+**If the file was blocked before it was signed**
 
 1.  Open its page and read **What the checks found**. It names the list and what matched.
 
@@ -43,6 +43,13 @@ Do this only when your security team agrees that the address is safe.
 2.  In `$W/threat-feeds.json`, add the domain or address to that feed’s `ignore` list, such as `"ignore": ["github.com"]`. This covers every name under it too.
 3.  Run `source "$W/app-command"`, then store the private folder again.
 4.  Tell the feed’s owner, so they can correct it.
+
+**If the malware match is wrong**
+
+Scanners sometimes match harmless files. Do this only when your security team agrees.
+
+1.  Report it to ClamAV, at `https://www.clamav.net/reports/fp`. Don’t send a file that has anything private in it.
+2.  Once they’ve corrected it, rebuild the sandbox image with SOP 12. Brigalow checks the file again within a day, and clears it if nothing is found.
 
 **Check it worked.** The signed file can be downloaded again, or the blocked one isn’t blocked when it’s uploaded again.
 

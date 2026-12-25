@@ -93,14 +93,30 @@ The author sees your reason, your name and the time. Everyone else who can open 
 
 One rejection stops the request, even if someone else has approved it.
 
-## 5.8 If you can’t see the buttons
+## 5.8 If a signed file needs a reviewer
+
+Brigalow checks signed files again each day. When its rules change, a script it signed by itself may be one that would now go to a person. It asks you to read those.
+
+![A signed script that needs a reviewer](images/needs-a-reviewer.png)
+
+*Figure 6. A signed script that needs a reviewer*
+
+1.  Open **Scripts**, choose **Signed files**, then **Needs a reviewer**.
+2.  Open one and read all of it. **What we found** links to the line. You can’t do this for your own.
+3.  If it’s fine, choose **I’ve read it, and it’s fine** at the bottom.
+4.  If it isn’t, choose **Stop it** and say why. Whoever uploaded it sees your reason.
+5.  Tell your IT security team about one you stopped. Copies already on computers still run.
+
+Nobody can download a file you’ve stopped, and you can’t undo it. If it turns out to be fine, ask for it to be uploaded again.
+
+## 5.9 If you can’t see the buttons
 
 - It’s your own script. The page says who can decide.
 - Your organisation has named particular reviewers, and you aren’t one of them.
 - It was blocked. Nobody can approve a blocked script.
 - You’re a key custodian. Custodians can’t approve anything.
 
-## 5.9 If you make a mistake
+## 5.10 If you make a mistake
 
 You can’t change a decision after it’s made.
 

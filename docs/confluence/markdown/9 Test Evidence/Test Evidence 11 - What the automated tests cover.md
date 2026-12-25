@@ -1,6 +1,6 @@
 # Test Evidence 11 - What the automated tests cover
 
-All 255 passed on 26 December 2026, on GitHub, which now runs them for every change. They run against a real database, a software HSM and a test sign-in service. The list is in `docs/acceptance-tests.md` in the repository.
+All 260 passed on 26 December 2026, on GitHub, which now runs them for every change. They run against a real database, a software HSM and a test sign-in service. The list is in `docs/acceptance-tests.md` in the repository.
 
 | Area | Examples |
 |----|----|

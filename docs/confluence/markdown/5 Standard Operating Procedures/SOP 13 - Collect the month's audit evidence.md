@@ -29,10 +29,12 @@
 
     If you run your own HSM instead of Azure Key Vault, use a signed checkpoint from `brigalow-audit checkpoint`.
 
-4.  Save the file, named with the date, where only auditors can change it.
+4.  Get the month’s list of signed files. Open **Scripts** and choose **Signed files**. Set **From** and **To** to the month, choose **Search**, then **Download for Excel**. Look through **Automatic checks only** for anything you didn’t expect, and check that **Needs a reviewer** is empty.
+
+5.  Save both files, named with the date, where only auditors can change them.
 
 **Check it worked.** The tool says how many entries it verified, and both hashes are the same.
 
 **If it goes wrong.** If verification fails or the hashes differ, **treat it as a security incident**. Keep the file, don’t change anything, and compare it with last month’s copy to find where they first differ.
 
-**Record.** The file, the number of entries, the last hash, and who checked it.
+**Record.** The files, the number of entries, the last hash, how many files were signed, and who checked them.

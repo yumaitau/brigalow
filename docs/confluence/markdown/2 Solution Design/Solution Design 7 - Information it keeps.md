@@ -23,6 +23,7 @@
 | `threat_feeds`, `indicators`, `techniques` | Each list, and how far it has got | Yes, as each list says |
 | `script_observables` | The fingerprints of each file, and the addresses it mentions | Add only |
 | `late_matches` | Signed files that were listed later | Add only |
+| `rechecks` | When each signed file was last checked again, what was found, and who read it | Yes, by the scheduler and by reviewers |
 | `rate_limits` | Recent request counts | Yes, and old ones are cleared |
 
 Some names say *script* because scripts came first. Those tables hold every kind of upload. A few tables aren’t listed: used request IDs, release windows, signed checkpoints, and records for the optional certificate authority.

@@ -49,6 +49,7 @@ For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment to
 | A policy was created | `policy.created` | It could lower the number of approvals |
 | Someone changed how long files are kept | `retention.changed` | You have 24 hours before anything is deleted |
 | A signed file turned up on a threat list | `threat.found_later` | It may already be on computers |
+| A signed file is now blocked | `script.found_later`, with `Details.concern` equal to `harmful`, or `script.stopped` | It may already be on computers |
 | A file used a particular technique | `script.scanned`, with the ATT&CK number in `Details.techniques` | For example, `T1685` is turning off security tools |
 | No entries for a day | none | Brigalow or the feed may have stopped |
 

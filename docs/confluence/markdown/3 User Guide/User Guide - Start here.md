@@ -24,4 +24,4 @@ Each guide stands alone, so go straight to the one you need. The pictures use ma
 | [User Guide 12 - Get a whole folder signed](User%20Guide%2012%20-%20Get%20a%20whole%20folder%20signed.md) |
 | [User Guide 13 - Questions people ask](User%20Guide%2013%20-%20Questions%20people%20ask.md) |
 
-Version 1.21, 26 December 2026. Describes Brigalow 0.0.1, as at 26 December 2026.
+Version 1.22, 26 December 2026. Describes Brigalow 0.0.1, as at 26 December 2026.

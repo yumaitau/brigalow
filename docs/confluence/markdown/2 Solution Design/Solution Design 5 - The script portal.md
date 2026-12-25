@@ -108,6 +108,13 @@ The report must carry the random number Brigalow made for this scan and the file
 
 Brigalow keeps a note of what each file mentions. When a threat list changes, it compares signed files again. A match stops downloads, adds an audit entry and emails administrators. It can’t reach copies that are already on computers.
 
+Each day, Brigalow also checks the signed files it still keeps against its newest rules and list of malware. One sandbox reads up to 100 at once, and never runs them.
+
+| What it finds | What happens |
+|----|----|
+| Malware, or something that’s always blocked | **Now blocked.** Nobody can download it. Administrators and whoever uploaded it get an email |
+| A script it signed by itself, which would now go to a person | **Needs a reviewer.** It can still be downloaded. A reviewer reads it, then says it’s fine or stops it |
+
 ## 5.8 Rejections and other explanations
 
 Every finished upload shows a panel that says what happened, why, who decided, when, and what to do next. A rejection can’t be saved without a reason of up to 1,000 characters. Decisions are stored in a table that can only be added to.

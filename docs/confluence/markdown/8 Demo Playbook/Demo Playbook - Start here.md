@@ -16,4 +16,4 @@ Everything in this script works on the test site today. Practise once from start
 | [Demo Playbook 4 - Questions they’ll ask](Demo%20Playbook%204%20-%20Questions%20they%27ll%20ask.md) |
 | [Demo Playbook 5 - After the demonstration](Demo%20Playbook%205%20-%20After%20the%20demonstration.md) |
 
-Version 1.21, 26 December 2026. Describes Brigalow 0.0.1, as at 26 December 2026.
+Version 1.22, 26 December 2026. Describes Brigalow 0.0.1, as at 26 December 2026.

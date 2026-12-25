@@ -20,6 +20,8 @@ The sandbox runs Linux, so a script that only does harm on Windows can look quie
 
 **A script signed without a person has been checked, not read.** The check reads only a plain part of PowerShell and sends everything else to a reviewer. On 25 and 26 December 2026 we had four separate attempts made to get past it. The first two found about 25 ways, and we rebuilt the check because of them. In the rebuilt one, the third found three more and the fourth found one. All of them are fixed, and the tricks are now tests that run on every change. All four attempts were our own, and someone determined on the inside may still find another. An independent security test should include this.
 
+**When the rules improve, old signatures are checked too.** Each day, Brigalow looks again at the signed files it still keeps. A script it signed by itself that would now go to a person is given to one. Anything harmful can’t be downloaded any more.
+
 **If you can’t accept that, have a person read every script.** It’s one setting, `--without-review nothing`. The *Administrator Guide* explains the choice.
 
 **Office files, programs and installers are never run or opened.** The sandbox only scans them for malware. Brigalow’s own server reads them, and a person decides unless the checks block the file. That means the server handles hostile files, so the code that reads them is kept small, has fixed limits and is tested with damaged files in every build.

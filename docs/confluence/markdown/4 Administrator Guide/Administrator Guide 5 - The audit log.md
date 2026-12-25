@@ -18,11 +18,37 @@ Every important action adds an entry: sign-ins, uploads, results, decisions, dow
 4.  Choose **Decisions**, **Sign-ins and access** or another filter to narrow it down.
 5.  Choose **Entry** and its number to see everything that was stored.
 
-## 5.2 Give an assessor evidence
+## 5.2 List what’s been signed
+
+Assessors often ask for this first. **Signed files** lists every file Brigalow has signed, who approved it, or that only the automatic checks did.
+
+![Every signed file, and who approved it](images/signed-files.png)
+
+*Figure 3. Every signed file, and who approved it*
+
+1.  Open **Scripts** and choose **Signed files** at the top.
+2.  Choose **Automatic checks only** for files nobody read before they were signed, or **Approved by a person** for the rest.
+3.  To look at a period, set **From** and **To** before you search. You can also search for a file’s name or a ticket number.
+4.  Choose **Download for Excel** for everything the search found. It has the approvers’ full names, the ticket number, what the checks found, and the fingerprint of each original.
+
+Files stay on the list after Brigalow deletes its copies. People who only upload see their own files here.
+
+**Brigalow checks these files again every day,** with its newest rules and list of malware. Two labels can appear:
+
+| Label | What it means | What to do |
+|----|----|----|
+| **Now blocked** | Something harmful was found after it was signed, a threat list named it, or a reviewer stopped it. Nobody can download it | SOP 17, straight away |
+| **Needs a reviewer** | Brigalow signed it by itself, and its rules have changed. Today it would go to a person. People can still download it | Ask a reviewer who didn’t upload it to read it. The *User Guide*, guide 5, has the steps |
+
+New malware signatures arrive only when you rebuild the sandbox image (SOP 12). `docs/decisions/0011-checking-again.md` explains how it works.
+
+To see what one key signed, open **Keys**, choose the key, then **See the files it signed**. The list covers files people upload. Signatures your build system asked for are in **Approvals** and the audit log.
+
+## 5.3 Give an assessor evidence
 
 ![Giving an assessor evidence](images/guide-audit.png)
 
-*Figure 3. Giving an assessor evidence*
+*Figure 4. Giving an assessor evidence*
 
 1.  Choose **Download as evidence**. This is the whole log, exactly as stored.
 2.  Choose **Download for Excel** for a copy that’s easy to read.
@@ -35,7 +61,7 @@ The assessor checks the evidence file with the `brig` tool:
 brig audit verify brigalow-audit.jsonl
 ```
 
-## 5.3 What that check proves, and what it doesn’t
+## 5.4 What that check proves, and what it doesn’t
 
 | Question | Does it answer it? |
 |----|----|
