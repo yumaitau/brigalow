@@ -464,8 +464,10 @@ async fn at_mail_02_email_can_come_from_another_tenant() {
         }
     };
     let again = || async {
-        sqlx::query("UPDATE brigalow.outbox SET next_try=clock_timestamp() WHERE org_id=$1")
-            .bind(org)
+        sqlx::query(
+            "UPDATE brigalow.outbox SET next_try=clock_timestamp()-interval '1 second' WHERE org_id=$1",
+        )
+        .bind(org)
             .execute(&f.admin)
             .await
             .unwrap();

@@ -15,20 +15,39 @@ pub(crate) fn clean(value: &str, max: usize) -> Option<String> {
     let short: String = joined.chars().take(max).collect();
     (!short.is_empty()).then_some(short)
 }
-/// The repository behind a GitHub Actions identity, such as "repo:acme/scripts:ref:refs/heads/main".
-/// Newer repositories have IDs in it too: "repo:acme@12/scripts@34:ref:refs/heads/main".
+/// The repository behind a GitHub Actions or GitLab CI workload identity.
 fn repository(issuer: &str, subject: &str) -> Option<String> {
     // The issuer comes from the server's own settings, and its signature was checked.
-    if !issuer.starts_with("https://token.actions.") {
-        return None;
+    if issuer.starts_with("https://token.actions.") {
+        let (owner, name) = subject
+            .strip_prefix("repo:")?
+            .split(':')
+            .next()?
+            .split_once('/')?;
+        let plain = |part: &str| part.split('@').next().and_then(|p| clean(p, 100));
+        return Some(format!("{}/{} on GitHub", plain(owner)?, plain(name)?));
     }
-    let (owner, name) = subject
-        .strip_prefix("repo:")?
-        .split(':')
-        .next()?
-        .split_once('/')?;
-    let plain = |part: &str| part.split('@').next().and_then(|p| clean(p, 100));
-    Some(format!("{}/{} on GitHub", plain(owner)?, plain(name)?))
+    let host = url::Url::parse(issuer)
+        .ok()
+        .filter(|u| u.scheme() == "https")
+        .and_then(|u| u.host_str().map(str::to_ascii_lowercase))?;
+    if host == "gitlab.com" || host.ends_with(".gitlab.com") || host.starts_with("gitlab.") {
+        let rest = subject.strip_prefix("project_path:")?;
+        let (path, tail) = rest.split_once(":ref_type:")?;
+        let (ref_type, ref_name) = tail.split_once(":ref:")?;
+        if !matches!(ref_type, "branch" | "tag") || ref_name.is_empty() {
+            return None;
+        }
+        let parts: Vec<String> = path
+            .split('/')
+            .map(|part| clean(part, 100))
+            .collect::<Option<Vec<_>>>()?;
+        if parts.len() < 2 {
+            return None;
+        }
+        return Some(format!("{} on GitLab", parts.join("/")));
+    }
+    None
 }
 /// OIDC actors are stored as a JSON [issuer, subject] pair. Show just enough to tell people apart.
 pub(crate) fn short_id(actor: &str) -> String {
@@ -209,6 +228,38 @@ mod tests {
         assert_eq!(named("https://idp.test", subject), "repo:acme/sc\u{2026}");
         assert_eq!(named(github, "environment:release"), "environment:\u{2026}");
         assert_eq!(named(github, "repo:acme"), "repo:acme");
+
+        // GitLab CI (gitlab.com and self-hosted gitlab.* issuers), including nested subgroups.
+        for gitlab in ["https://gitlab.com", "https://gitlab.internal.example"] {
+            assert_eq!(
+                named(
+                    gitlab,
+                    "project_path:acme/payments:ref_type:branch:ref:main"
+                ),
+                "acme/payments on GitLab"
+            );
+            assert_eq!(
+                named(
+                    gitlab,
+                    "project_path:acme/platform/payments:ref_type:tag:ref:v1.2.3"
+                ),
+                "acme/platform/payments on GitLab"
+            );
+        }
+        assert_eq!(
+            named(
+                "https://idp.test",
+                "project_path:acme/payments:ref_type:branch:ref:main"
+            ),
+            "project_path\u{2026}"
+        );
+        assert_eq!(
+            named(
+                "https://gitlab.com",
+                "project_path:onlyone:ref_type:branch:ref:main"
+            ),
+            "project_path\u{2026}"
+        );
     }
     #[test]
     fn disguising_characters_are_removed() {

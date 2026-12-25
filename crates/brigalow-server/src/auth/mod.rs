@@ -344,6 +344,47 @@ impl Identity {
         }
         Ok(claims)
     }
+}
+/// Reads a verified claim by name, falling back to documented CI-provider aliases only when
+/// the canonical claim is absent in the signed token. Never overwrites an explicit claim.
+pub(super) fn raw_claim<'a>(
+    claims: &'a serde_json::Value,
+    name: &str,
+) -> Option<&'a serde_json::Value> {
+    if let Some(value) = claims.get(name) {
+        return Some(value);
+    }
+    match name {
+        "repository" => claims.get("project_path"),
+        "workflow" => claims.get("ci_config_ref_uri"),
+        "run_id" => claims.get("pipeline_id"),
+        _ => None,
+    }
+}
+
+const KEPT_CLAIMS: &[&str] = &[
+    "iss",
+    "sub",
+    "repository",
+    "project_path",
+    "namespace_path",
+    "ref",
+    "ref_type",
+    "workflow",
+    "ci_config_ref_uri",
+    "environment",
+    "environment_protected",
+    "sha",
+    "job_workflow_ref",
+    "run_id",
+    "pipeline_id",
+    "job_id",
+    "pipeline_source",
+    "ref_protected",
+    "runner_environment",
+];
+
+impl Identity {
     fn principal(
         a: &Authority,
         claims: &serde_json::Value,
@@ -356,6 +397,7 @@ impl Identity {
             .as_str()
             .filter(|s| !s.is_empty())
             .ok_or(AuthError)?;
+        let is_workload = human.is_none();
         Ok(Principal {
             org_id: a.org_id,
             credential_owner: None,
@@ -363,30 +405,23 @@ impl Identity {
             roles,
             scope,
             human: human.is_some(),
-            claims: [
-                "iss",
-                "sub",
-                "repository",
-                "ref",
-                "workflow",
-                "environment",
-                "sha",
-                "job_workflow_ref",
-                "run_id",
-                "ref_protected",
-            ]
-            .into_iter()
-            .filter_map(|name| {
-                claims
-                    .get(name)
-                    .and_then(|v| match v {
-                        serde_json::Value::String(s) => Some(s.clone()),
-                        serde_json::Value::Bool(b) => Some(b.to_string()),
-                        _ => None,
-                    })
-                    .map(|v| (name.to_string(), v))
-            })
-            .collect(),
+            claims: KEPT_CLAIMS
+                .iter()
+                .filter_map(|&name| {
+                    let value = if is_workload {
+                        raw_claim(claims, name)
+                    } else {
+                        claims.get(name)
+                    };
+                    value
+                        .and_then(|v| match v {
+                            serde_json::Value::String(s) => Some(s.clone()),
+                            serde_json::Value::Bool(b) => Some(b.to_string()),
+                            _ => None,
+                        })
+                        .map(|v| (name.to_string(), v))
+                })
+                .collect(),
         })
     }
 }

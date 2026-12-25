@@ -122,8 +122,14 @@ fn refused(d: &Value) -> String {
                 .map(|(name, sent)| {
                     let name = match name.as_str() {
                         "repository_id" => "repository number",
+                        "project_path" => "project",
+                        "project_id" => "project number",
                         "ref" => "branch or tag",
-                        "workflow_ref" => "workflow file",
+                        "ref_type" => "ref type",
+                        "ref_protected" => "protected branch or tag",
+                        "pipeline_source" => "pipeline trigger",
+                        "workflow_ref" | "ci_config_ref_uri" => "workflow file",
+                        "environment_protected" => "protected environment",
                         other => other,
                     };
                     let sent = sent.as_str().filter(|s| !s.is_empty());

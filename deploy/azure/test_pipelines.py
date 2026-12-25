@@ -45,6 +45,46 @@ class Pipelines(unittest.TestCase):
         # The server only reads the first authority for an issuer, so a second would never work.
         self.refused("only be used once", lambda s: s.append({**GITHUB, "name": "github-2"}))
 
+    def test_a_gitlab_com_rule_requires_protected_ref_and_safe_trigger(self):
+        gitlab = {
+            "name": "gitlab",
+            "issuer": "https://gitlab.com",
+            "jwks_url": "https://gitlab.com/oauth/discovery/keys",
+            "policy": POLICY,
+            "trust": [{
+                "project_path": "acme/platform/scripts",
+                "project_id": "9981",
+                "ref": "main",
+                "ref_type": "branch",
+                "ref_protected": "true",
+                "pipeline_source": "push",
+            }],
+        }
+        made = authorities([gitlab], ORG, PROJECT)
+        self.assertEqual(made[0]["name"], "gitlab")
+        self.assertEqual(made[0]["workloads"][0]["claims"]["project_path"], "acme/platform/scripts")
+
+        for claim in gitlab["trust"][0]:
+            bad = [copy.deepcopy(gitlab)]
+            bad[0]["trust"][0].pop(claim)
+            with self.assertRaises(SystemExit) as stopped:
+                authorities(bad, ORG, PROJECT)
+            self.assertIn(claim, str(stopped.exception))
+
+        for claim, value in (
+            ("project_path", "onlyone"),
+            ("project_id", "not-a-number"),
+            ("ref", "main extra"),
+            ("ref_type", "merge_request"),
+            ("ref_protected", "false"),
+            ("pipeline_source", "merge_request_event"),
+        ):
+            bad = [copy.deepcopy(gitlab)]
+            bad[0]["trust"][0][claim] = value
+            with self.assertRaises(SystemExit) as stopped:
+                authorities(bad, ORG, PROJECT)
+            self.assertIn("gitlab: ", str(stopped.exception))
+
 
 if __name__ == "__main__":
     unittest.main()
