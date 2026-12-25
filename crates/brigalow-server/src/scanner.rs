@@ -41,6 +41,31 @@ fn patiently<T>(mut ask: impl FnMut() -> Answer<T>, mut wait: impl FnMut(Duratio
         }
     }
 }
+/// How long a container has to start. Nearly all take less than a minute, and one that hasn't by now never will.
+const START: Duration = Duration::from_secs(180);
+
+/// Checks a file, in another new container if the first one lets it down. Now and then Azure picks a computer that never
+/// starts it, or is too slow to finish. A failed check decides nothing, so trying again can't turn it into a clean one.
+fn try_again<T>(mut check: impl FnMut() -> Result<T>) -> Result<T> {
+    // A file that breaks the sandbox on purpose doesn't get to keep trying.
+    let (mut starts, mut checks) = (3, 2);
+    loop {
+        let why = match check() {
+            Ok(report) => return Ok(report),
+            Err(why) => why,
+        };
+        let left = match why {
+            "sandbox_start" | "sandbox_start_timeout" => &mut starts,
+            "sandbox_unavailable" | "sandbox_failed" => &mut checks,
+            _ => return Err(why),
+        };
+        *left -= 1;
+        if *left == 0 {
+            return Err(why);
+        }
+        tracing::warn!(why, "a sandbox let a file down, so a new one will check it");
+    }
+}
 /// Whether Azure refused only because of how much is in use just now.
 fn busy(status: u16, body: &serde_json::Value) -> bool {
     let code = body["error"]["code"].as_str().unwrap_or_default();
@@ -114,7 +139,7 @@ impl Scanner {
     pub fn scan(&self, nonce: Uuid, name: &str, content: &[u8]) -> Result<Report> {
         match &self.target {
             Target::Http { url, token } => self.submit(url, token, nonce, name, content),
-            Target::Azure(azure) => self.scan_azure(azure, nonce, name, content),
+            Target::Azure(azure) => try_again(|| self.scan_azure(azure, nonce, name, content)),
         }
     }
     fn submit(
@@ -193,10 +218,12 @@ impl Scanner {
                 tracing::info!("Azure can't start another sandbox yet, so a file is waiting");
                 return Answer::Busy(after.map(Duration::from_secs));
             }
-            Answer::Failed("sandbox_start")
+            // Something needs fixing, so asking again won't help.
+            tracing::warn!(status = status.as_u16(), "Azure refused to start a sandbox");
+            Answer::Failed("sandbox_refused")
         };
         patiently(start, std::thread::sleep)?;
-        let deadline = Instant::now() + Duration::from_secs(600);
+        let deadline = Instant::now() + START;
         let address = loop {
             if Instant::now() > deadline {
                 return Err("sandbox_start_timeout");
@@ -252,6 +279,33 @@ impl Scanner {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_container_that_lets_a_file_down_is_replaced() {
+        let run = |outcomes: &[Result<&'static str>]| {
+            let mut left = outcomes.iter();
+            let mut used = 0;
+            let ended = try_again(|| {
+                used += 1;
+                *left.next().expect("too many containers")
+            });
+            (ended, used)
+        };
+        let (slow, broke) = (Err("sandbox_start_timeout"), Err("sandbox_failed"));
+        assert_eq!(run(&[Ok("report")]), (Ok("report"), 1));
+        assert_eq!(run(&[slow, slow, Ok("report")]), (Ok("report"), 3));
+        assert_eq!(run(&[broke, Ok("report")]), (Ok("report"), 2));
+        // It never becomes a clean result, and a file can't keep breaking one sandbox after another.
+        assert_eq!(run(&[slow, slow, slow]), (slow, 3));
+        assert_eq!(run(&[broke, broke]), (broke, 2));
+        // An answer that can't be trusted, or a setting that needs fixing, is final.
+        for why in [
+            "sandbox_report_invalid",
+            "sandbox_refused",
+            "sandbox_identity",
+        ] {
+            assert_eq!(run(&[Err(why)]), (Err(why), 1));
+        }
+    }
     #[test]
     fn a_file_waits_when_azure_is_busy_and_only_then() {
         let quota = json!({"error":{"code":"ContainerGroupQuotaReached"}});
