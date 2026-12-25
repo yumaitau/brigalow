@@ -60,7 +60,7 @@ The *Test Evidence* document has the full results and more pictures.
 | Other makers’ software, signed and run on Windows | We wrote the program and installers we ran there |
 | Splunk, syslog and HTTPS feeds with real products | We used a stand-in |
 | A real feed of harmful files and addresses | We used a stand-in, including outages and wrong answers. MITRE ATT&CK is connected for real, but has no files or addresses |
-| Heavy use by many people at once | We’ve tested size and limits, not hundreds of users. In the Windows test, one person made ten uploads |
+| Heavy use by many people at once | We’ve tested size and limits, and one person sending 120 files. We haven’t tested hundreds of users |
 | The production design in the *Azure Deployment Guide* | It’s a recommendation, not something we’ve built |
 | Physical HSMs from other vendors | We tested with software that behaves like one |
 

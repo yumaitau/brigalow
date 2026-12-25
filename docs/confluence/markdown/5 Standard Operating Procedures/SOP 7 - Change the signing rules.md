@@ -9,7 +9,7 @@
 
 Policies can’t be edited, so you create new ones and switch to them.
 
-**Before you start.** Open a working session and sign in to Brigalow from it, with an account that has the **Administrator** role (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**, because this restarts Brigalow and interrupts any checks.
+**Before you start.** Open a working session and sign in to Brigalow from it, with an account that has the **Administrator** role (*Azure Deployment Guide*, section 12). This restarts Brigalow. Files being checked start again by themselves, so they take a few minutes longer.
 
 1.  Choose new names. Adding the month helps, such as `scripts-auto-2027-02` and `scripts-review-2027-02`.
 2.  Open **Policies** and create both, even if only one is changing (*Administrator Guide*, guide 3). For the automatic one, choose **Nobody** under **Who approves requests**.

@@ -28,9 +28,10 @@ The picture shows scripts. An Office file, program or installer never goes strai
 | Upload size and count | 100 MB and 20 files. A folder can have 1,000 files, sent one at a time |
 | Uploads being received at the same time | 2\. Others wait their turn |
 | Files being checked, or waiting to be, for each person | 50 |
-| Files being checked at the same time | 3\. A program or installer uses all three places, because checking one holds a few copies of it in memory |
-| Time a file can wait to be checked | No limit. One that a restart interrupted is marked **Couldn’t finish** 30 minutes after its upload |
-| Time to start a sandbox | 10 minutes at most |
+| Files being checked at the same time | 6 on Azure, and 3 elsewhere, unless you change it. Folders use two thirds of the places. A program or installer uses them all, because checking one holds a few copies of it in memory |
+| Checks an hour | About 300. That’s how many containers Azure lets a subscription create, unless Microsoft raises it. After that, files wait |
+| Time a file can wait to be checked | No limit. If a restart interrupts its checks, they start again |
+| Time to start a sandbox | 3 minutes. After that, Brigalow starts another, up to three in all |
 | Time a script may run | 45 seconds |
 | Findings kept | 200, most serious first |
 | Source shown on one page | 5,000 lines |
@@ -92,7 +93,7 @@ A reviewer can download a copy to test on a spare computer. Its name ends in `.u
 | Evidence | Result |
 |----|----|
 | Malware, a match with a threat list, or any other high finding | **Block** |
-| Any medium finding, any recorded behaviour, a run that didn’t finish, or a command the sandbox doesn’t have | **Review** |
+| Any medium finding, any recorded behaviour, a run that didn’t finish, or a command the sandbox doesn’t have | **Review**. You can choose to trust 40 Windows commands that only read, or to have a person read every script |
 | An Office file, program or installer with no high finding | **Review**, always |
 | A script with only low findings, or none | **Sign** |
 | The report is missing, late, too large, or doesn’t match this file | **Fail.** Nothing is signed |

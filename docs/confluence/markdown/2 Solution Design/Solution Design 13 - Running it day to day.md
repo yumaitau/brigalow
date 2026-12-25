@@ -2,10 +2,11 @@
 
 | If this fails | What happens | Is anything signed wrongly? |
 |----|----|----|
-| Brigalow restarts while it’s checking a file | The file says **Checking** until 30 minutes after the upload, then **Couldn’t finish**. The person uploads it again | No |
+| Brigalow restarts while it’s checking a file | The new copy starts the checks again from the beginning. After a crash, that takes about two minutes. A file cut off three times is marked **Couldn’t finish**, in case it’s the cause | No |
 | Brigalow restarts while something waits for approval | Nothing is lost | No |
 | The connection drops while the HSM is signing | The file couldn’t finish, and it isn’t tried again | No. The vault’s log may show an extra signature |
-| The sandbox can’t start | The file couldn’t finish | No |
+| A sandbox doesn’t start, or fails during a check | Brigalow tries again in a new one. If that doesn’t work either, the file couldn’t finish | No |
+| The timestamp service doesn’t answer | Brigalow asks up to four times within a minute. Then the file couldn’t finish | No |
 | The database stops | The site is down | No |
 | The SIEM stops | Entries wait and catch up later | No |
 

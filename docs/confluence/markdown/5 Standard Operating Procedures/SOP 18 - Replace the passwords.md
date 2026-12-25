@@ -9,7 +9,7 @@
 
 Nobody has to choose, type or see these passwords. The tool makes new ones and puts them straight into Key Vault. The signing key isn’t a password, so use SOP 8 for that.
 
-**Before you start.** Tell people when it will happen. Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**, because this restarts Brigalow and interrupts any checks.
+**Before you start.** Tell people when it will happen. Open a working session (*Azure Deployment Guide*, section 12). This restarts Brigalow. Files being checked start again by themselves, so they take a few minutes longer.
 
 1.  Replace the database owner’s password. This also puts the template’s other settings back, so repeat any changes you made in section 11 of the *Azure Deployment Guide*:
 

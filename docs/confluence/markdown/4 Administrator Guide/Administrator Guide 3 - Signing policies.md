@@ -11,7 +11,29 @@ A policy is a rule for one kind of signing: which key to use, who may ask, who h
 
 *Figure 1. The Policies page*
 
-## 3.1 Create a policy
+## 3.1 Choose what gets signed without a person
+
+Brigalow can sign the simplest scripts by itself. You choose how far that goes:
+
+| Setting | Signed without a person | Choose it if |
+|----|----|----|
+| **`nothing`** | Nothing. Someone reads every script | You want two people behind every signature |
+| **`plain`** | Scripts that only read, calculate or print | You want harmless scripts signed in minutes. This is how a new site starts |
+| **`reports`** | Those, and everyday Windows reports, such as *list the stopped services* | Your reviewers mostly see harmless reports, and have started waving them through |
+
+Office files, programs and installers always need a person. Dangerous files are always blocked.
+
+**With `plain` or `reports`, some signed scripts have been checked but never read.** The check sends anything it can’t follow to a person, and we test it with every trick we know. Someone determined on the inside could still find a new one. If you can’t accept that, choose `nothing`.
+
+**With `reports`, the sandbox can’t try the extra commands,** because it runs Linux. Only the code review rules check them. There are 40, such as `Get-Service` and `Get-ADUser`, and they can’t reach another computer or domain, use another account or show a password. A signed report can read more about your computers and people than before, but it can only print it.
+
+Your Azure operator changes this with SOP 22. **Agree it with your security team first,** and write down who decided. `docs/decisions/0010-without-review.md` has the details.
+
+![A harmless script, waiting because this organisation reads everything](images/review-by-choice.png)
+
+*Figure 2. A harmless script, waiting because this organisation reads everything*
+
+## 3.2 Create a policy
 
 1.  Open **Policies** and go to **Create a policy**.
 2.  Give it a name. Adding the month helps, such as `scripts-review-2027-02`.
@@ -30,6 +52,6 @@ A policy is a rule for one kind of signing: which key to use, who may ask, who h
 
 One rejection always stops a request, however many people must approve.
 
-## 3.2 Policies can’t be edited
+## 3.3 Policies can’t be edited
 
 This is deliberate. Each signature records the policy that allowed it, so changing a policy would change history. To change a rule, create a new policy with a new name and switch to it.

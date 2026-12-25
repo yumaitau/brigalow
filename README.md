@@ -287,7 +287,7 @@ We did the things people do with signed files on Windows 11, and [this is what h
 | The same from a real GitLab server, with no password. Another branch, a merge request and a tag were refused | [GitLab](docs/proof/gitlab/README.md) |
 | The audit log reaching Microsoft Sentinel with no gaps, a changed copy being refused, restoring the database, the closed password vault, and email | [Running it day to day](docs/proof/operations/README.md) |
 
-There are also 240 automated tests. GitHub runs them on every change, against a real database and local stand-ins for the HSM and sign-in service. The [acceptance tests](docs/acceptance-tests.md) say what each one proves.
+There are also 255 automated tests. GitHub runs them on every change, against a real database and local stand-ins for the HSM and sign-in service. The [acceptance tests](docs/acceptance-tests.md) say what each one proves.
 
 ### What this doesn't show
 

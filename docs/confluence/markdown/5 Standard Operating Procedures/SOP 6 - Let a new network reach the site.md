@@ -9,7 +9,7 @@
 
 **Before you start.** Get the exact public range from your network team, such as `203.0.113.0/28`. Don’t use a range that belongs to a mobile or home internet provider, because other people share it.
 
-1.  Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**, because this restarts Brigalow and interrupts any checks.
+1.  Open a working session (*Azure Deployment Guide*, section 12). This restarts Brigalow. Files being checked start again by themselves, so they take a few minutes longer.
 
 2.  Open `$W/app-command`. Add another `--allow <range>` and leave everything else as it is.
 

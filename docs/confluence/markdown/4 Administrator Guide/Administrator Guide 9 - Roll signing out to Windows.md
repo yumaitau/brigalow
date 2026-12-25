@@ -87,7 +87,7 @@ Now run the script. If Windows asks whether to trust the publisher, the signing 
 
 ## 9.3 Step 2. Sign what you already use
 
-List your scripts before you turn anything on: login scripts, scheduled tasks, monitoring agents, deployment tools and anything in shared folders. Upload each one, or replace it.
+List your scripts before you turn anything on: login scripts, scheduled tasks, monitoring agents, deployment tools and anything in shared folders. Upload each one, or replace it. For a lot of them, see *Let someone send thousands of files* in guide 12.
 
 App Control covers programs and installers too, so list those as well. Get the ones your own teams made signed (guide 11).
 

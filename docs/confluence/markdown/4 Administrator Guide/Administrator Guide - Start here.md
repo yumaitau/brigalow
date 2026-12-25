@@ -25,4 +25,4 @@ This explains how each part works and how to use it. For step-by-step checklists
 | [Administrator Guide 13 - Looking after Brigalow](Administrator%20Guide%2013%20-%20Looking%20after%20Brigalow.md) |
 | [Administrator Guide 14 - When something goes wrong](Administrator%20Guide%2014%20-%20When%20something%20goes%20wrong.md) |
 
-Version 1.20, 25 December 2026. Describes Brigalow 0.0.1, as at 25 December 2026.
+Version 1.21, 26 December 2026. Describes Brigalow 0.0.1, as at 26 December 2026.

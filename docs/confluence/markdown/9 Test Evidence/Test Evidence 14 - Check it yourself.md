@@ -6,6 +6,7 @@ Everything here is in the repository, in `docs/proof`. Each folder has a `README
 |----|----|
 | `windows-lab` | The five computers, with 26 pictures |
 | `folders` | Sending a whole folder |
+| `key-change` | Replacing the signing key without stopping |
 | `windows-11` | Windows 11 and PowerShell 7 |
 | `downloads-and-changes` | Downloading, saving and changing signed files |
 | `office-macros` | Every macro test in Office 2024, with pictures |

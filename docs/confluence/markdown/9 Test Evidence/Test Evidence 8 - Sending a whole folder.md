@@ -22,3 +22,16 @@ We then opened the `.zip` on Windows 11, with only signed scripts allowed. All f
 ![Every signature is valid, and a signed script runs](images/folders-zip-check-and-run.png)
 
 *Figure 2. Every signature is valid, and a signed script runs*
+
+## 8.1 A bigger folder
+
+| What we tested | What happened |
+|----|----|
+| 120 small scripts at once | 115 were signed in 32 minutes. Azure or the timestamp service let the other five down |
+| 120 more, after we’d fixed that | **All 120 were signed,** in 28 minutes |
+| Restarting Brigalow while it checked 12 files | All 12 were signed. It started eight interrupted checks again by itself |
+| Sending a folder from PowerShell on Windows 11, with no browser | It saved the signed copies in the same places. Windows said they were all `Valid` |
+
+![The script on Windows. We’ve covered our address and IDs](images/folders-send-console.png)
+
+*Figure 3. The script on Windows. We’ve covered our address and IDs*

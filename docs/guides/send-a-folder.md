@@ -16,7 +16,7 @@ You need:
 | | As yourself | With an API token |
 | --- | --- | --- |
 | Best for | A person sending a folder now and then | A scheduled task |
-| What you need | The [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli-windows), and the ID of Brigalow's app in Microsoft Entra | A token from an administrator, who [creates it](../confluence/markdown/4%20Administrator%20Guide/Administrator%20Guide%2012%20-%20Build%20pipelines.md#create-an-api-token) |
+| What you need | The [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli-windows), and the ID of Brigalow's app in Microsoft Entra | A token from an administrator, who [creates it](../confluence/markdown/4%20Administrator%20Guide/Administrator%20Guide%2012%20-%20Build%20pipelines.md#126-create-an-api-token) |
 | Passwords to look after | None | One, for up to 30 days |
 | Whose folder it is | Yours. You can open it on the website, and you get the usual emails | The token's. Only reviewers, auditors and administrators can open it |
 

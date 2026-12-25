@@ -18,9 +18,9 @@ Your own files are never changed.
 |----|----|
 | Files in one folder, including the folders inside it | 1,000 |
 | Size of each file | 20 MB |
-| Files from folders being checked at once | 2, so nobody else has to wait for yours |
+| Files from folders being checked at once | 4 of the 6 places on Azure, so nobody else has to wait for yours |
 
-If yours is bigger, send the folders inside it one at a time. Or ask your administrator to run the signing report. It finds the files that need signing and sorts them into folders of 1,000.
+If yours is bigger, send the folders inside it one at a time, or use a script (see *Without a browser*).
 
 ## 12.3 Send the folder
 
@@ -38,7 +38,7 @@ If yours is bigger, send the folders inside it one at a time. Or ask your admini
 
 5.  Choose **Send and check**.
 
-6.  Keep the page open and your computer awake until everything is sent. Brigalow takes about 40 files, then waits for some to be checked before it takes more. A few hundred can take hours.
+6.  Keep the page open and your computer awake until everything is sent. Brigalow takes about 40 files, then waits for some to be checked before it takes more. In our test on Azure, 120 small scripts took about half an hour.
 
 If it stops, open the folder in Brigalow and choose the same folder again. It carries on from there.
 
@@ -108,7 +108,45 @@ Files that haven’t changed aren’t sent again, unless they were left out, cou
 
 You can’t replace a file while someone is still reviewing it. Wait for their decision, or ask them to reject it.
 
-## 12.7 If you review them
+## 12.7 Without a browser
+
+For thousands of files, or a folder that needs checking every week, use `Send-ForSigning.ps1`. It sends everything, splits a big folder into parts of 1,000, and saves each signed copy in the same place under a new folder. Your originals stay as they are.
+
+1.  Ask your administrator for the script, and for the IDs of your organisation, your project and Brigalow’s app in Microsoft Entra.
+
+2.  Install the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli-windows) if you don’t have it. The script uses it to sign in as you, so there’s no password to look after.
+
+3.  Open PowerShell in the folder with the script. Sign in, then send the folder:
+
+    ``` powershell
+    az login --scope api://<app ID>/cli
+
+    .\Send-ForSigning.ps1 -Folder D:\ToSign -SignedFolder D:\Signed `
+      -Server https://brigalow.example.gov.au -Application <app ID> `
+      -Organisation <organisation ID> -Project <project ID>
+    ```
+
+4.  Leave it running. It stops once every file has been checked, and says how many need a reviewer.
+
+    ![When it finishes. This one used a token, and we’ve covered our address and IDs](images/folders-send-console.png)
+
+    *Figure 6. When it finishes. This one used a token, and we’ve covered our address and IDs*
+
+5.  When the reviewers have decided, run the same command again. It collects what they approved, and sends anything new or changed.
+
+`Signing results.csv` in the new folder lists every file, what happened to it and why. Check that Windows accepts the signed copies, as in guide 6:
+
+![Windows says each signed copy is valid](images/folders-send-valid.png)
+
+*Figure 7. Windows says each signed copy is valid*
+
+You can also watch in Brigalow, under **Scripts**, then **Folders**.
+
+If it stops part way, or you close it, run the same command again. Nothing is sent twice.
+
+**If you can’t use the Azure CLI,** your administrator can give you an API token instead. Leave out `-Application`, and paste the token when it asks. Treat it like a password. A folder sent that way belongs to the token, so you can’t open it on the website.
+
+## 12.8 If you review them
 
 1.  Open **Approvals**. A folder with several files waiting shows once, with how many. Choose **Open folder**.
 2.  Choose **Review the next file**. Read it and decide, as in guide 5.

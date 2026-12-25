@@ -181,7 +181,25 @@ A token can upload the same types of file as the person who made it. For a progr
 
 4.  Keep `id` somewhere. You need it to turn the token off.
 
-## 12.7 Turn a token off
+## 12.7 Let someone send thousands of files
+
+`Send-ForSigning.ps1` sends a folder of any size from PowerShell, and saves the signed copies. Give the person who runs it:
+
+- the script, from `scripts/windows` in the Brigalow source. If their computer only runs signed scripts, get it signed in Brigalow first. A reviewer has to approve it, because it saves files
+- three IDs: `$ORG`, `$PROJECT` and `$APP`, which is Brigalow’s app in Microsoft Entra
+
+They need the Submitter role and the Azure CLI, and then sign in as themselves. The *User Guide*, guide 12, shows them how. If they can’t use the Azure CLI, make them a token that lasts only as long as the work, and turn it off afterwards. Anyone who has it can send files as you until then, but can’t approve anything.
+
+To run it every night, use a scheduled task with its own service account and a token. Keep the token in that account’s `BRIGALOW_TOKEN` environment variable. `$LASTEXITCODE` says how it went:
+
+| Code | What it means |
+|----|----|
+| 0 | Everything that can be signed is signed |
+| 1 | It had to stop. The message says why, and running it again carries on |
+| 2 | Some files are waiting for a reviewer |
+| 3 | Some files were blocked or rejected, or couldn’t be finished |
+
+## 12.8 Turn a token off
 
 ``` bash
 api "$B/v1/orgs/$ORG/tokens/<id>" --request DELETE

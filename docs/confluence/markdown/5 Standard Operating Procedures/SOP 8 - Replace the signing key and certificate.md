@@ -3,63 +3,66 @@
 | Procedure |  |
 |----|----|
 | Purpose | Move to a new key and certificate before the old certificate expires |
-| Who | Key custodian, Azure operator, certificate authority, Windows team |
+| Who | Key custodian, administrator, Azure operator, certificate authority, Windows team |
 | When | Start two months before the certificate expires |
-| Time | A maintenance window, plus waiting for the certificate authority |
+| Time | About an hour of work, spread over a few weeks. Nobody has to stop signing |
 
-> **Warning:** **We haven’t rehearsed this on Azure yet.** Do it on your test site first and correct these steps if you need to. The deployment tool works with one script key at a time, so nobody can get anything signed between steps 4 and 9. Ask your certificate authority for a quick turnaround on the day.
+Both keys are connected during the change. Everything is signed with the old one until you switch, so it doesn’t matter how long your certificate authority takes.
 
-**Two months before**
+> **Note:** We rehearsed these steps on a test site in Azure, with a throwaway certificate authority. Scripts were uploaded the whole time and none was refused. The new key took over within minutes of step 10. `docs/proof/key-change` has the results. We haven’t rehearsed going back to the old key.
 
-1.  Check the expiry date. On any computer with a signed script:
+**Set up the new key**
 
-    ``` powershell
-    (Get-AuthenticodeSignature .\Any-Signed-Script.ps1).SignerCertificate.NotAfter
-    ```
+1.  Open **Keys** and check when the certificate ends. From 30 days before, there’s also a number next to **Keys** in the menu.
 
 2.  Find out whether your signed files have timestamps. If they don’t, every one has to be signed again before that date. Make a list now.
 
-**In the maintenance window**
+3.  Open a working session (*Azure Deployment Guide*, section 12). Step 4 restarts Brigalow. Files being checked start again by themselves, so they take a few minutes longer.
 
-3.  Tell people that signing is paused. In **Approvals**, approve or reject everything that’s waiting. Then open a working session (*Azure Deployment Guide*, section 12).
-
-4.  Make a new key in the vault, with its own name and a new ID in Brigalow. Put the month in the name:
+4.  Make the new key in the vault and connect it. Put the month in its name:
 
     ``` bash
-    cp "$W/state.json" "$W/state-before.json"
-    python3 - "$W/state.json" <<'PY'
-    import json, sys, uuid
-    path = sys.argv[1]
-    state = json.load(open(path))
-    state["script_key"] = str(uuid.uuid4())
-    state["script_key_name"] = "script-signing-2027-02"
-    json.dump(state, open(path, "w"))
-    PY
-    KEY=$(field state script_key)
-    deploy --stage prepare
+    deploy --stage new-key --key-name script-signing-2027-02
+    source "$W/app-command"
     ```
 
-5.  Choose new policy names and put them in `--policies` in `$W/app-command`. Run it.
+    The first command ends with the new key’s ID. Give it to your key custodian. **Store the private folder again**, because the ID is now in it.
 
-6.  As a key custodian, open **Keys**, add the new key with its ID, and create a certificate request (*Administrator Guide*, guide 4). Use the same name as last time, so App Control rules that go by name keep working.
+5.  As a key custodian, open **Keys**, add the new key with that ID, and create a certificate request (*Administrator Guide*, guide 4). Use the same name as last time, so App Control rules that go by name keep working.
 
-7.  Send the request to your certificate authority. When the certificate comes back, have the Windows team add it to *Trusted Publishers* **before** you go on. **Leave the old one there**, because files signed with it still need it.
+6.  Send the request to your certificate authority.
+
+7.  When the certificate comes back, have the Windows team add it to *Trusted Publishers*. **Leave the old one there**, because files signed with it still need it. Wait until it’s on every computer.
 
     ![Where the certificates go in Group Policy. You should see both, the old one and the new one](images/group-policy-gp-trusted-publishers.png)
 
     *Figure 1. Where the certificates go in Group Policy. You should see both, the old one and the new one*
 
-8.  On the key’s page, import the certificate, check its dates and activate the key. Then, as an administrator, open **Policies** and create the two new policies with the new key. If pipelines use Brigalow, put the new automatic policy’s ID in `pipelines.json` and run `$W/app-command` again, and replace any API tokens.
+8.  As a key custodian, import the certificate on the key’s page. Check who it’s issued to and when it ends, then activate the key. Nothing uses it yet.
 
-9.  Upload a harmless script and check that it’s signed with the new certificate. Tell people that signing is back.
+**Switch to it**
 
-**Afterwards**
+9.  As an administrator, open **Policies** and create two policies with the new key, such as `scripts-auto-2027-02` and `scripts-review-2027-02`. Copy the other settings from the ones you use now, which say **In use for uploads**.
+10. Put the new names in `--policies` in `$W/app-command`. If pipelines use Brigalow, put the new automatic policy’s ID in `pipelines.json` too. Then run `source "$W/app-command"`. New uploads now use the new key.
+11. Upload a harmless script and check that it’s signed with the new certificate. Replace any API tokens, because the old ones stop working.
 
-10. If your old files have no timestamps, sign them again. Upload the originals, because Brigalow doesn’t accept a script, program or installer that’s already signed.
-11. Leave the old key **active** in Brigalow for as long as people need to download files it signed. It can’t sign anything new, because it’s no longer connected to the vault.
+**A week later**
 
-**Check it worked.** A newly signed script and an old one both show `Valid` on a normal computer. If you sign programs, a new one and an old one both run where App Control is on.
+12. Files that were already waiting for a reviewer still use the old key. When none are left, disconnect it from the vault:
 
-**If it goes wrong.** Copy `state-before.json` over `state.json`, put the old names back in `--policies`, and run the app command. Brigalow goes back to the old key, which is still in the vault. We haven’t rehearsed that either.
+    ``` bash
+    deploy --stage finish-key
+    source "$W/app-command"
+    ```
+
+    Then store the private folder again.
+
+13. Leave the old key **active** on the **Keys** page for as long as people need to download files it signed. It can’t sign anything new, because it’s no longer connected.
+
+14. If your old files have no timestamps, sign them again. Upload the originals, because Brigalow doesn’t accept a script, program or installer that’s already signed.
+
+**Check it worked.** A newly signed script and an old one both show `Valid` on a normal computer. If you sign programs, a new one and an old one both run where App Control is on. **Policies** shows the new ones as **In use for uploads**.
+
+**If it goes wrong.** Before step 10, nothing has changed for anyone. After it, put the old names back in `--policies` and run the app command. Brigalow signs with the old key again, as long as you haven’t done step 12.
 
 **Record.** Both certificates’ serial numbers and dates, the key IDs, and who took part.

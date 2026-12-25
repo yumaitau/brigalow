@@ -40,7 +40,28 @@ Then ask yourself:
 
 If the answer to any of these is no, reject it or talk to the author first.
 
-## 5.4 What to look for
+## 5.4 If an earlier version was signed
+
+Brigalow compares the new script with the last version that was signed. The two need to have the same name. If both came in folders, they also need to have been in the same place.
+
+![What changed, and which finding is new](images/review-changes.png)
+
+*Figure 4. What changed, and which finding is new*
+
+- **What changed since it was last signed** shows every line that was added or removed. The part of a line that’s different is underlined, even if it’s only a space or a letter that looks the same.
+- **Nobody has read that version** means it was signed automatically. Read the whole script, not only what changed.
+- **New** beside a finding means the last version didn’t have it. Read the other findings too, because the code they’re about may have changed.
+- **A reviewer rejected an earlier version** says who and why. Check that it’s been fixed. If it hasn’t, reject this one too.
+
+![An earlier version was rejected, and why](images/review-refused.png)
+
+*Figure 5. An earlier version was rejected, and why*
+
+> **Warning:** **A small change can use something that was already there.** A new line that deletes `$folder` looks harmless until you see what `$folder` is. The whole script is always further down the page.
+
+For an Office file, only the code and forms are compared. Cells, text and pictures aren’t.
+
+## 5.5 What to look for
 
 | Look for | Why it matters | Ask |
 |----|----|----|
@@ -52,12 +73,12 @@ If the answer to any of these is no, reject it or talk to the author first.
 | Text you can’t read | It may be hiding something | What does this part do, in plain words? |
 | Something the ticket doesn’t mention | It may have been slipped in | Why is this here? |
 
-## 5.5 Approve a script
+## 5.6 Approve a script
 
 1.  Choose **Approve this script** at the bottom of the screen.
 2.  It’s signed in a few seconds, unless your organisation needs a second approval.
 
-## 5.6 Reject a script
+## 5.7 Reject a script
 
 1.  Choose **Reject this script**.
 2.  Type your **Reason**. Say what’s wrong and what would fix it.
@@ -72,14 +93,14 @@ The author sees your reason, your name and the time. Everyone else who can open 
 
 One rejection stops the request, even if someone else has approved it.
 
-## 5.7 If you can’t see the buttons
+## 5.8 If you can’t see the buttons
 
 - It’s your own script. The page says who can decide.
 - Your organisation has named particular reviewers, and you aren’t one of them.
 - It was blocked. Nobody can approve a blocked script.
 - You’re a key custodian. Custodians can’t approve anything.
 
-## 5.8 If you make a mistake
+## 5.9 If you make a mistake
 
 You can’t change a decision after it’s made.
 

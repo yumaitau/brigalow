@@ -59,19 +59,28 @@ A number such as **T1059.001 PowerShell** is a technique from MITRE ATT&CK, a pu
 
 ## 3.5 What gets signed straight away
 
+Your organisation may have a person read every script. If so, the page says that while it waits, and the rest of this section doesn’t apply.
+
 Scripts that only read files, calculate or print, in ways Brigalow recognises. These always need a reviewer:
 
 - changing, creating or deleting files, settings, services or users
-- using the network or other computers
+- using the network or other computers, even just to read a file from a share such as `\\files\scripts`
 - starting programs, or using .NET beyond simple things like text, dates and lists
 - changing a property of something the script looked up, such as a file
 - reading event logs or Windows system details, with commands such as `Get-WinEvent` and `Get-CimInstance`
-- commands the sandbox doesn’t have, such as `Get-ADUser`
+- commands the sandbox doesn’t have, such as `Get-ADUser`. Your organisation may have chosen to trust common ones that only read. Brigalow’s **Help** says which applies to you
+- anything that isn’t plain to read, such as a path the script works out as it runs, a class, or a command it finds with `Get-Command`
 - handling passwords. `Get-Credential` is safer than writing one in the script, but it still needs a reviewer
 
 So does every Office file, program and installer, whatever the checks find.
 
 Needing a review isn’t a mark against your script. The sandbox runs Linux, so it can’t try most Windows commands. A person has to look at those.
+
+A few habits help a harmless script get through on its own:
+
+- **Write options in full.** Use `-Recurse`, not `-rec`.
+- **Start each path with something plain:** a folder such as `C:\Logs`, a parameter, or `$PSScriptRoot`.
+- **Save the file as “UTF-8 with BOM”** if it has a long dash, a curly quote or an accented letter in it. Without the BOM, Windows PowerShell 5.1 can read those as something else, and the script may break.
 
 ## 3.6 While you wait for a reviewer
 

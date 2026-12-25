@@ -78,7 +78,7 @@
 
 **Get going again**
 
-8.  Follow SOP 8 from step 3 to make a new key, then sign the files people need most.
+8.  Follow SOP 8 from step 3 to make a new key and switch to it, then sign the files people need most.
 
 **Check it worked.** Uploading a script no longer gets a signature. If you removed trust, an old signed script is refused on a test computer, and an old signed program is blocked where App Control is on. Windows now says `NotTrusted` about the script:
 

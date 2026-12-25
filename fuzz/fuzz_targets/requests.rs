@@ -10,7 +10,10 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
         let _ = policy.valid();
     }
     if let Ok(report) = serde_json::from_slice::<brigalow_core::intake::Report>(data) {
-        let _ = report.verdict(report.nonce, "fuzz.ps1", &report.sha256);
+        use brigalow_core::intake::WithoutReview::*;
+        for choice in [Nothing, Plain, Reports] {
+            let _ = report.verdict(report.nonce, "fuzz.ps1", &report.sha256, choice);
+        }
     }
     if let Ok(rule) = serde_json::from_slice::<brigalow_core::approvals::Rule>(data) {
         let _ = rule.valid();
