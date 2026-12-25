@@ -40,7 +40,7 @@ Brigalow never claims a signature is publicly trusted. It reports the trust tier
 11. Digest signing API and `brig` CLI that hashes locally. Outputs: raw signature, detached CMS/PKCS#7, and RFC 3161 timestamp tokens from a configured TSA.
 12. Append-only, hash-chained audit log with signed checkpoints and an offline verifier.
 13. Server-rendered admin web UI. No Node.js toolchain.
-14. Opt-in portal: upload, scan, approve, sign, download. PowerShell scripts run in a sandbox first ([decision 0004](../decisions/0004-script-intake.md)). [Office macros](../decisions/0006-office-macros.md) and [programs and installers](../decisions/0007-programs.md) are separate options, off by default, and a person approves every one.
+14. Opt-in portal: upload one file or [a whole folder](../decisions/0009-folders.md), scan, approve, sign, download. PowerShell scripts run in a sandbox first ([decision 0004](../decisions/0004-script-intake.md)). [Office macros](../decisions/0006-office-macros.md) and [programs and installers](../decisions/0007-programs.md) are separate options, off by default, and a person approves every one.
 15. User management in the browser: roles, file types, blocking and signing people out.
 16. Audit log in the browser, with search and download, and delivery to a SIEM.
 17. Email when something needs a person, and comparison with threat lists.

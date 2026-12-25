@@ -1,6 +1,6 @@
 # Macrosine compared with Brigalow
 
-Reviewed 22 December 2026, and again on 23 December against its [features page](https://www.macrosine.com.au/features), from Macrosine's public website, brochure, case study and product screenshots. We have not used the product. Brigalow's side was updated on 24 December. "Not stated" means its public material doesn't say, not that the feature is missing.
+Reviewed 22 December 2026, and again on 23 December against its [features page](https://www.macrosine.com.au/features), from Macrosine's public website, brochure, case study and product screenshots. We have not used the product. Brigalow's side was updated on 25 December. "Not stated" means its public material doesn't say, not that the feature is missing.
 
 ## What it is
 
@@ -18,7 +18,7 @@ Its [case study](https://docs.fujitsu/documents/apac-adauntingtaskofofficemacrom
 | Sandbox | FortiSandbox or Trellix IVX, bought separately (shown in screenshots) | Built in; Linux only, so Windows-only behaviour goes to a reviewer |
 | Risk levels | Clean, Low, Medium, High | Same levels, each with a plain reason and, where there is one, a line number |
 | Risky result | An administrator can override the rating | Someone other than the author must approve. High risk can't be overridden |
-| Bulk upload | Yes, used at 900,000-file scale | 20 files and 100 MB at a time, plus an API |
+| Bulk upload | Yes, used at 900,000-file scale | [A whole folder](../decisions/0009-folders.md) of up to 1,000 files, with a report and the signed copies in one download, plus an API. Not used at a large scale yet |
 | Signing key | "Public and private digital certificate support"; HSM use not stated | HSM only in production; keys can't be exported |
 | Stops the signing key being used on unscanned files | Not stated | Yes, enforced by key purpose |
 | Tamper-evident audit you can verify offline | "Detailed logging and auditing" | Yes, with search and download in the browser |
@@ -47,7 +47,7 @@ Its [case study](https://docs.fujitsu/documents/apac-adauntingtaskofofficemacrom
 ## Where Macrosine is ahead
 
 1. **Experience with Office macros.** This is most of its market. Brigalow now checks and signs them without Windows, using the newest "V3" signature that ASD asks for, and [Office 2024 accepts the result](../proof/office-macros/README.md). But it's new, and nobody uses it for real work yet. Macrosine also runs macros in a commercial sandbox, and Brigalow can't run them at all.
-2. **Backlog tools.** Finding, queueing and re-signing thousands of existing files.
+2. **Very large backlogs.** Brigalow can now take a folder of 1,000 files and carry on if it's interrupted. But someone has to choose each folder, it checks two at a time, and nobody has used it on hundreds of thousands of files.
 3. **Ready-made integrations** with ServiceNow and commercial sandboxes.
 4. **More script types.** It says it supports "a range of scripting files". Brigalow accepts `.ps1`, `.psm1` and `.psd1`, Office files with macros, and `.exe`, `.dll` and `.msi` files.
 5. **A supported product** with a vendor to call and government customers already using it.
@@ -56,5 +56,5 @@ Its [case study](https://docs.fujitsu/documents/apac-adauntingtaskofofficemacrom
 
 1. **Finish testing macros in Microsoft 365 Apps**, which most customers use. [Excel works](../proof/microsoft-365-apps/README.md). Word and PowerPoint presentations need a computer with a licence.
 2. **A Windows sandbox**, so fewer ordinary admin scripts need a reviewer.
-3. **Folder scan and bulk signing**, with a report of what is unsigned, signed with an old format, or risky.
-4. **A ServiceNow app.**
+3. **A ServiceNow app.**
+4. **A command-line tool for folders**, for backlogs too big for a browser.

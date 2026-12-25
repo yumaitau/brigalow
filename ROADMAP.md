@@ -62,11 +62,11 @@ First, in the [recommended order](docs/research/macrosine.md#recommended-order):
 
 1. Finish [testing macros in Microsoft 365 Apps](docs/proof/microsoft-365-apps/README.md). Excel works. Word, presentations, and editing or downloading a signed file need a computer with a licence.
 2. A Windows sandbox, so fewer ordinary scripts need a reviewer. It could also give reviewers more to go on for programs.
-3. Scan folders and sign in bulk, with a report of what's unsigned or risky. Every risky file would still need its own decision.
-4. A ServiceNow app.
+3. A ServiceNow app.
 
 Also planned, in no order:
 
+- A command-line tool for sending folders without a browser, for backlogs much bigger than 1,000 files.
 - More file types: `.msix`, `.appx`, `.cab`, `.ocx` and `.msp` ([decision 0007](docs/decisions/0007-programs.md)), and signing the files inside a package.
 - GitLab build identities, and other cloud key services.
 - A signed software bill of materials for what people sign.

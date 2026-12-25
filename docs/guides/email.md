@@ -12,6 +12,8 @@ An email never approves anything. It links to the file's page, where the reviewe
 | Whoever uploaded it | A reviewer approves or rejects it, or nobody decides in time |
 | Administrators | Someone is waiting for access. Nobody can approve a file. A signed file turns up on a threat list. Someone chooses when old files will be deleted. The audit log has failed to reach your SIEM for an hour, or a threat list to update for a day. The signing certificate expires in 60, 30, 14, 7 or 1 days |
 
+**A [folder](../decisions/0009-folders.md) counts as one thing.** Reviewers get one message a day about it while files are waiting for them, and another before the first one closes. Whoever sent it gets one at the end.
+
 Several things for one person go in one email, and nobody gets the same one twice. An email has the file's name, who uploaded it and any reviewer's reason. One about a threat list also says what matched. No email ever has the file itself.
 
 People are written to at their sign-in name, so that has to be their email address. The **Email** page lists anyone Brigalow can't reach.

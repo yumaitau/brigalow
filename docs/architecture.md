@@ -117,7 +117,7 @@ Most keys have one certificate that a custodian imports. Azure Artifact Signing 
 ## Deliberate non-features
 
 - No private key export endpoint, even for admins.
-- No "approve all" bulk action.
+- No "approve all" bulk action. [Sending a folder](decisions/0009-folders.md) groups files on a page, but each one is still decided by itself.
 - No silent fallback from HSM to software keys.
 
 ## Production reference and dependency boundaries
