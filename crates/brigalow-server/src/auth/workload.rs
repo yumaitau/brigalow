@@ -50,6 +50,15 @@ fn audience(a: &Authority) -> String {
         format!("brigalow:{}", a.org_id)
     }
 }
+/// Whose identity this is. Azure DevOps only gives names here, and two pipelines can have the same one, or take it
+/// from each other. Their numbers can't be reused, so those go on the end.
+pub(super) fn subject(a: &Authority, sub: &str, claims: &serde_json::Value) -> String {
+    if !from_azure_devops(&a.issuer) {
+        return sub.into();
+    }
+    let id = |name: &str| kept(claims, name).unwrap_or_default();
+    format!("{sub}#{}/{}", id("prj_id"), id("def_id"))
+}
 /// Azure DevOps also makes identities for its service connections (`sc://`). Those aren't a pipeline's own.
 fn is_a_pipeline(a: &Authority, claims: &serde_json::Value) -> bool {
     !from_azure_devops(&a.issuer)
@@ -117,7 +126,7 @@ impl Identity {
             // Nothing's wrong with it, so the build system's keys couldn't be fetched the first time.
             return None;
         };
-        let subject = kept(&claims, "sub")?;
+        let subject = subject(a, &kept(&claims, "sub")?, &claims);
         Some(Refusal {
             actor: serde_json::to_string(&(&a.issuer, subject)).ok()?,
             reason,

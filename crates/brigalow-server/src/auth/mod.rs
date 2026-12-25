@@ -412,6 +412,11 @@ impl Identity {
             .filter(|s| !s.is_empty())
             .ok_or(AuthError)?;
         let is_workload = human.is_none();
+        let sub = if is_workload {
+            workload::subject(a, sub, claims)
+        } else {
+            sub.into()
+        };
         Ok(Principal {
             org_id: a.org_id,
             credential_owner: None,
@@ -421,6 +426,8 @@ impl Identity {
             human: human.is_some(),
             claims: KEPT_CLAIMS
                 .iter()
+                // A person's sign-in can have an org_id of its own, which means something else.
+                .filter(|name| is_workload || **name != "org_id")
                 .filter_map(|&name| {
                     let value = if is_workload {
                         raw_claim(claims, name)

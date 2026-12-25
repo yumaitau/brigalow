@@ -32,31 +32,29 @@ fn repository(issuer: &str, subject: &str) -> Option<String> {
         let mut parts = subject.strip_prefix("p://")?.splitn(3, '/');
         let mut next = || parts.next().and_then(|p| clean(p, 100));
         let (organisation, project, pipeline) = (next()?, next()?, next()?);
+        // Brigalow adds the pipeline's number, to tell apart two with the same name.
+        let pipeline = pipeline
+            .rsplit_once('#')
+            .map_or(&*pipeline, |(name, _)| name);
         return Some(format!(
             "{pipeline} in {organisation}/{project} on Azure DevOps"
         ));
     }
-    let host = url::Url::parse(issuer)
-        .ok()
-        .filter(|u| u.scheme() == "https")
-        .and_then(|u| u.host_str().map(str::to_ascii_lowercase))?;
-    if host == "gitlab.com" || host.ends_with(".gitlab.com") || host.starts_with("gitlab.") {
-        let rest = subject.strip_prefix("project_path:")?;
-        let (path, tail) = rest.split_once(":ref_type:")?;
-        let (ref_type, ref_name) = tail.split_once(":ref:")?;
-        if !matches!(ref_type, "branch" | "tag") || ref_name.is_empty() {
-            return None;
-        }
-        let parts: Vec<String> = path
-            .split('/')
-            .map(|part| clean(part, 100))
-            .collect::<Option<Vec<_>>>()?;
-        if parts.len() < 2 {
-            return None;
-        }
-        return Some(format!("{} on GitLab", parts.join("/")));
+    // Any GitLab, because most organisations run their own at an address of their choice.
+    let rest = subject.strip_prefix("project_path:")?;
+    let (path, tail) = rest.split_once(":ref_type:")?;
+    let (ref_type, ref_name) = tail.split_once(":ref:")?;
+    if !matches!(ref_type, "branch" | "tag") || ref_name.is_empty() {
+        return None;
     }
-    None
+    let parts: Vec<String> = path
+        .split('/')
+        .map(|part| clean(part, 100))
+        .collect::<Option<Vec<_>>>()?;
+    if parts.len() < 2 {
+        return None;
+    }
+    Some(format!("{} on GitLab", parts.join("/")))
 }
 /// OIDC actors are stored as a JSON [issuer, subject] pair. Show just enough to tell people apart.
 pub(crate) fn short_id(actor: &str) -> String {
@@ -240,15 +238,23 @@ mod tests {
 
         let azure = "https://vstoken.dev.azure.com/0ca3ddd9-f0b0-4635-a98c-5866526961b6";
         assert_eq!(
-            named(azure, "p://example/Internal tools/Sign scripts"),
+            named(azure, "p://example/Internal tools/Sign scripts#271ef6f7/12"),
             "Sign scripts in example/Internal tools on Azure DevOps"
+        );
+        assert_eq!(
+            named(azure, "p://example/tools/C# build#271ef6f7/13"),
+            "C# build in example/tools on Azure DevOps"
         );
         assert_eq!(
             named(azure, "sc://example/tools/connection"),
             "sc://example\u{2026}"
         );
         // GitLab CI (gitlab.com and self-hosted gitlab.* issuers), including nested subgroups.
-        for gitlab in ["https://gitlab.com", "https://gitlab.internal.example"] {
+        for gitlab in [
+            "https://gitlab.com",
+            "https://gitlab.internal.example",
+            "https://git.example.gov.au",
+        ] {
             assert_eq!(
                 named(
                     gitlab,
@@ -264,13 +270,6 @@ mod tests {
                 "acme/platform/payments on GitLab"
             );
         }
-        assert_eq!(
-            named(
-                "https://idp.test",
-                "project_path:acme/payments:ref_type:branch:ref:main"
-            ),
-            "project_path\u{2026}"
-        );
         assert_eq!(
             named(
                 "https://gitlab.com",

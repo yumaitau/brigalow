@@ -691,7 +691,11 @@ async fn at_id_07_azure_devops_pipelines_are_told_apart_despite_one_shared_audie
     assert!(!who.human && who.roles == [Role::Submitter]);
     assert_eq!(
         who.actor,
-        json!([issuer, "p://example/Internal tools/Sign scripts"]).to_string()
+        json!([
+            issuer,
+            "p://example/Internal tools/Sign scripts#271ef6f7-5998-4b0f-86fb-4b54d9129990/12"
+        ])
+        .to_string()
     );
     for (name, value) in [
         ("ref", "refs/heads/main"),
