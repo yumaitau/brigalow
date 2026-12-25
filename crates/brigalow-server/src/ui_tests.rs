@@ -66,6 +66,8 @@ fn shell(at: &'static str) -> Shell {
         to_review: 1,
         can_manage_users: false,
         to_admit: 0,
+        can_see_keys: false,
+        expiring_keys: 0,
         can_audit: false,
         failing_feeds: vec![],
         threat_problems: 0,
@@ -98,6 +100,8 @@ fn administrator(at: &'static str) -> Shell {
         can_upload: false,
         can_manage_users: true,
         to_admit: 1,
+        can_see_keys: true,
+        expiring_keys: 0,
         can_audit: true,
         ..shell(at)
     }
@@ -1438,6 +1442,168 @@ fn pages() -> Vec<(&'static str, String)> {
             }),
         ),
         ("audit-log", render(audit().render())),
+        ("keys", {
+            let proj_id = Uuid::from_u128(2);
+            let active_key = brigalow_core::keys::KeyRecord {
+                key: brigalow_core::keys::Key {
+                    id: Uuid::from_u128(100),
+                    algorithm: brigalow_core::keys::Algorithm::Rsa3072,
+                    purpose: brigalow_core::Purpose::Release,
+                },
+                project: proj_id,
+                backend: "aws-kms-sydney".into(),
+                state: brigalow_core::keys::KeyState::Active,
+                offline: true,
+                trust: brigalow_core::TrustTier::Private,
+                anchor: Some("Internal Root CA".into()),
+                public_key: vec![0x30, 0x82, 0x01, 0x22],
+                chain: vec![],
+                profile_ekus: vec![],
+                revision: 2,
+            };
+            let draft_key = brigalow_core::keys::KeyRecord {
+                key: brigalow_core::keys::Key {
+                    id: Uuid::from_u128(101),
+                    algorithm: brigalow_core::keys::Algorithm::P256,
+                    purpose: brigalow_core::Purpose::Test,
+                },
+                project: proj_id,
+                backend: "azure-key-vault-aue".into(),
+                state: brigalow_core::keys::KeyState::Generated,
+                offline: false,
+                trust: brigalow_core::TrustTier::Untrusted,
+                anchor: None,
+                public_key: vec![0x30, 0x59],
+                chain: vec![],
+                profile_ekus: vec![],
+                revision: 0,
+            };
+            render(
+                crate::manage::keys_view(
+                    Shell {
+                        role: "Key custodian".into(),
+                        ..administrator("keys")
+                    },
+                    &[active_key, draft_key],
+                    &[(proj_id, "Internal scripts".into())],
+                    "aws-kms-sydney".into(),
+                    true,
+                    NOW,
+                    None,
+                    None,
+                )
+                .render(),
+            )
+        }),
+        ("key-detail", {
+            let proj_id = Uuid::from_u128(2);
+            let key_id = Uuid::from_u128(101);
+            let record = brigalow_core::keys::KeyRecord {
+                key: brigalow_core::keys::Key {
+                    id: key_id,
+                    algorithm: brigalow_core::keys::Algorithm::Rsa3072,
+                    purpose: brigalow_core::Purpose::Release,
+                },
+                project: proj_id,
+                backend: "aws-kms-sydney".into(),
+                state: brigalow_core::keys::KeyState::Certified,
+                offline: true,
+                trust: brigalow_core::TrustTier::Private,
+                anchor: Some("Internal Root CA".into()),
+                public_key: vec![0x30, 0x82, 0x01, 0x22],
+                chain: vec![],
+                profile_ekus: vec![],
+                revision: 1,
+            };
+            render(
+                crate::manage::key_detail_view(
+                    Shell {
+                        role: "Key custodian".into(),
+                        ..administrator("keys")
+                    },
+                    &record,
+                    "Internal scripts".into(),
+                    &[],
+                    true,
+                    false,
+                    NOW,
+                    None,
+                    None,
+                    None,
+                )
+                .render(),
+            )
+        }),
+        ("policies", {
+            let proj_id = Uuid::from_u128(2);
+            let key_id = Uuid::from_u128(100);
+            let active_key = brigalow_core::keys::KeyRecord {
+                key: brigalow_core::keys::Key {
+                    id: key_id,
+                    algorithm: brigalow_core::keys::Algorithm::Rsa3072,
+                    purpose: brigalow_core::Purpose::Release,
+                },
+                project: proj_id,
+                backend: "aws-kms-sydney".into(),
+                state: brigalow_core::keys::KeyState::Active,
+                offline: true,
+                trust: brigalow_core::TrustTier::Private,
+                anchor: Some("Internal Root CA".into()),
+                public_key: vec![0x30, 0x82, 0x01, 0x22],
+                chain: vec![],
+                profile_ekus: vec![],
+                revision: 2,
+            };
+            let policy = brigalow_core::policy::Policy {
+                id: Uuid::from_u128(200),
+                name: "windows-release".into(),
+                project: proj_id,
+                key: key_id,
+                purpose: brigalow_core::Purpose::Release,
+                claims: [
+                    ("repository".into(), "yumaitau/brigalow".into()),
+                    ("ref".into(), "refs/heads/main".into()),
+                ]
+                .into_iter()
+                .collect(),
+                algorithms: vec![brigalow_core::keys::Algorithm::Rsa3072],
+                timestamp: brigalow_core::policy::Timestamp::Required,
+                approval: Some(Rule {
+                    approvers: vec!["alex".into(), "jo".into()],
+                    required: 1,
+                    ttl_seconds: 86400,
+                }),
+                gates: vec!["malware-scan".into()],
+                attestation: true,
+                attestation_key: None,
+            };
+            let window = brigalow_core::windows::ReleaseWindow {
+                id: Uuid::from_u128(300),
+                name: "Release 1.4.0".into(),
+                project: proj_id,
+                key: key_id,
+                starts_at: NOW - 1800,
+                ends_at: NOW + 7200,
+                cap: Some(10),
+                used: 2,
+                closed: false,
+            };
+            render(
+                crate::manage::policies_view(
+                    administrator("policies"),
+                    &[(proj_id, "Internal scripts".into())],
+                    &[active_key],
+                    &[policy],
+                    &[window],
+                    true,
+                    true,
+                    NOW,
+                    None,
+                    None,
+                )
+                .render(),
+            )
+        }),
         (
             "siem",
             render(
@@ -1737,6 +1903,8 @@ fn guides_name_only_buttons_links_and_messages_that_exist() {
                     "",
                     "/scripts",
                     "/requests",
+                    "/keys",
+                    "/policies",
                     "/users",
                     "/audit",
                     "/siem",
@@ -1976,7 +2144,16 @@ fn help_puts_your_own_guides_first() {
     );
     assert_eq!(
         slugs(&sam.others),
-        ["review", "people", "audit", "siem", "threats", "retention"]
+        [
+            "review",
+            "people",
+            "keys",
+            "policies",
+            "audit",
+            "siem",
+            "threats",
+            "retention"
+        ]
     );
     assert!(help::topic(developer("help"), &person("sam"), "nope", ENTRA).is_none());
     // Someone who signs in another way isn't told to go to Microsoft.
@@ -2236,6 +2413,46 @@ fn every_ending_says_why_who_when_and_what_next() {
         .sum();
     assert_eq!(every, sam.len());
 }
+#[test]
+fn keys_and_policies_pages_enforce_trust_tiers_and_custodian_boundaries() {
+    let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+    let keys = page("keys");
+    for text in [
+        "Self-hosted trust",
+        "Untrusted",
+        "Brigalow never claims public trust",
+        "Register key",
+        "aws-kms-sydney",
+    ] {
+        assert!(keys.contains(text), "keys: {text}");
+    }
+    assert!(!keys.to_lowercase().contains("export private key"));
+
+    let detail = page("key-detail");
+    for text in [
+        "Create CSR",
+        "Import certificate chain",
+        "Activate key",
+        "Disable key",
+        "Brigalow has no private key export operation",
+    ] {
+        assert!(detail.contains(text), "key-detail: {text}");
+    }
+
+    let policies = page("policies");
+    for text in [
+        "windows-release",
+        "Release 1.4.0",
+        "Open now",
+        "2 / 10",
+        "Create policy",
+        "Open release window",
+        "Close window",
+    ] {
+        assert!(policies.contains(text), "policies: {text}");
+    }
+}
+
 #[test]
 fn every_page_uses_one_frame_and_no_inline_styles() {
     let guides = guides()

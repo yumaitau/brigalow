@@ -238,6 +238,13 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
         }
         "project.created" => ("created a project".into(), text("name")),
         "policy.created" => said("created a signing policy"),
+        "key.generated" => ("generated a signing key".into(), text("backend")),
+        "key.remote_registered" => ("registered a remote signing key".into(), text("backend")),
+        "key.csr" => said("created a certificate signing request"),
+        "key.certificate_imported" => said("imported a certificate chain"),
+        "key.activated" => said("activated a signing key"),
+        "key.disabled" => said("disabled a signing key"),
+        "key.retired" => said("retired a signing key"),
         "organisation.created" => said("set up the organisation"),
         "window.opened" => ("opened a release window".into(), text("name")),
         "window.closed" => said("closed a release window"),

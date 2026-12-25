@@ -72,6 +72,17 @@ impl Tenant {
         tx.commit().await?;
         Ok(row.flatten().map(|v| v.0))
     }
+    pub async fn policies(&self) -> Result<Vec<Policy>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<Option<Json<Policy>>> = sqlx::query_scalar(
+            "SELECT record FROM brigalow.policies WHERE org_id=$1 ORDER BY project_id, name, id LIMIT 500",
+        )
+        .bind(self.org_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().flatten().map(|v| v.0).collect())
+    }
     pub async fn policy_named(&self, project: Uuid, name: &str) -> Result<Option<Policy>, Error> {
         let mut tx = self.begin().await?;
         let row: Option<Option<Json<Policy>>> = sqlx::query_scalar(

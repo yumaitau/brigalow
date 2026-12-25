@@ -1,0 +1,62 @@
+{% extends "app.html" %}
+{% block title %}Policies · Brigalow{% endblock %}
+{% block content %}
+<header class="page-header"><div class="page-heading"><h1>Policies</h1><p>Signing policies bind a key, purpose, verified build claims, approvals and pre-sign gates. Release keys can never be bound to test policies. <a href="/orgs/{{ shell.org }}/help/policies">How policies and release windows work</a></p></div></header>
+{% if let Some((heading, detail)) = &notice %}<section class="panel" data-tone="ok"><div class="panel-header" role="status"><h2>{{ heading }}</h2><p>{{ detail }}</p></div></section>{% endif %}
+{% if let Some(msg) = &error %}<section class="panel" data-tone="bad"><div class="panel-header" role="alert"><h2>That didn’t work</h2><p>{{ msg }}</p></div></section>{% endif %}
+<section class="panel" aria-labelledby="policies-heading">
+<div class="panel-header"><h2 id="policies-heading">Signing policies</h2><p>Every signing request is checked against its policy before the key backend is ever called.</p></div>
+{% if policies.is_empty() %}<p class="empty">No signing policies yet.{% if can_manage_projects %} Create one below once a key is active.{% else %} Ask a project or organisation administrator to create one.{% endif %}</p>{% else %}<table class="table">
+<thead><tr><th scope="col">Policy</th><th scope="col">Purpose</th><th scope="col">Key</th><th scope="col">Approvals</th><th scope="col">Claims and checks</th></tr></thead>
+<tbody>{% for p in policies %}<tr>
+<td data-label="Policy"><span class="note"><strong>{{ p.name }}</strong><small>{{ p.project }}</small></span></td>
+<td data-label="Purpose">{{ p.purpose }}</td>
+<td data-label="Key"><span class="note"><a href="/orgs/{{ shell.org }}/keys/{{ p.key_id }}"><code>{{ p.key_short }}</code></a><small><span class="badge" data-tone="{{ p.key_trust_tone }}">{{ p.key_trust_label }}</span> · {{ p.algorithms }}</small></span></td>
+<td data-label="Approvals">{{ p.approval }}</td>
+<td data-label="Claims and checks"><span class="note">{% if p.claims.is_empty() %}Any authorised submitter{% else %}{% for (k, v) in p.claims %}<code>{{ k }}={{ v }}</code> {% endfor %}{% endif %}<small>Timestamp: {{ p.timestamp }} · Gates: {{ p.gates }}{% if p.attestation %} · SLSA provenance on{% endif %}</small></span></td>
+</tr>{% endfor %}</tbody>
+</table>{% endif %}
+</section>
+<section class="panel" aria-labelledby="windows-heading">
+<div class="panel-header"><h2 id="windows-heading">Release windows</h2><p>Offline keys only sign while a release window is open and below its signature cap.</p></div>
+{% if windows.is_empty() %}<p class="empty">No release windows yet.</p>{% else %}<table class="table">
+<thead><tr><th scope="col">Window</th><th scope="col">Project</th><th scope="col">Key</th><th scope="col">Status</th><th scope="col">Active between</th><th scope="col">Signatures</th><th scope="col">Action</th></tr></thead>
+<tbody>{% for w in windows %}<tr>
+<td data-label="Window">{{ w.name }}</td>
+<td data-label="Project">{{ w.project }}</td>
+<td data-label="Key"><a href="/orgs/{{ shell.org }}/keys/{{ w.key_id }}"><code>{{ w.key_short }}</code></a></td>
+<td data-label="Status"><span class="badge"{% if !w.status_tone.is_empty() %} data-tone="{{ w.status_tone }}"{% endif %}>{{ w.status_label }}</span></td>
+<td data-label="Active between">{{ w.starts_at }} to {{ w.ends_at }}</td>
+<td data-label="Signatures">{{ w.usage }}</td>
+<td data-label="Action">{% if w.can_close %}<form method="post" action="/orgs/{{ shell.org }}/windows/{{ w.id }}/close"><input type="hidden" name="csrf" value="{{ shell.csrf }}"><button data-slot="button" data-variant="destructive" type="submit">Close window</button></form>{% else %}—{% endif %}</td>
+</tr>{% endfor %}</tbody>
+</table>{% endif %}
+</section>
+{% if can_manage_projects %}<section class="panel" aria-labelledby="create-policy-heading">
+<div class="panel-header"><h2 id="create-policy-heading">Create a signing policy</h2><p>Policies are immutable once created so past approvals and audit entries always match the exact rules that ran.</p></div>
+{% if projects.is_empty() || active_keys.is_empty() %}<p class="empty">You need a project and at least one active signing key before creating a policy.</p>{% else %}<form method="post" action="/orgs/{{ shell.org }}/policies" class="panel-body form"><input type="hidden" name="csrf" value="{{ shell.csrf }}">
+<div data-slot="field"><label data-slot="field-label" for="project">Project</label><select data-slot="input" id="project" name="project">{% for p in projects %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></div>
+<div data-slot="field"><label data-slot="field-label" for="name">Policy name</label><input data-slot="input" id="name" name="name" required autocomplete="off" placeholder="e.g. windows-release"></div>
+<div data-slot="field"><label data-slot="field-label" for="key">Active signing key</label><select data-slot="input" id="key" name="key">{% for k in active_keys %}<option value="{{ k.id }}">{{ k.label }}</option>{% endfor %}</select></div>
+<div data-slot="field"><label data-slot="field-label" for="purpose">Purpose</label><select data-slot="input" id="purpose" name="purpose"><option value="release">Release</option><option value="test">Test</option><option value="intake">Portal intake</option></select></div>
+<div data-slot="field"><label data-slot="field-label" for="timestamp">RFC 3161 timestamp</label><select data-slot="input" id="timestamp" name="timestamp"><option value="optional">Optional</option><option value="required">Required (fail closed)</option><option value="disabled">Disabled</option></select></div>
+<div data-slot="field"><label data-slot="field-label" for="required_approvals">Required approvals (optional)</label><input data-slot="input" id="required_approvals" name="required_approvals" inputmode="numeric" autocomplete="off" placeholder="Leave blank for automatic"><p data-slot="field-description">Leave both approval boxes blank if requests do not need a reviewer.</p></div>
+<div data-slot="field"><label data-slot="field-label" for="approvers">Eligible approvers (optional)</label><input data-slot="input" id="approvers" name="approvers" autocomplete="off" placeholder="role:approver or comma-separated actors"></div>
+<div data-slot="field"><label data-slot="field-label" for="approval_hours">Approval expiry in hours</label><input data-slot="input" id="approval_hours" name="approval_hours" value="24" inputmode="numeric" autocomplete="off"></div>
+<div data-slot="field"><label data-slot="field-label" for="claims">Verified OIDC claims (optional, one name=value per line)</label><textarea data-slot="input" id="claims" name="claims" rows="4" placeholder="repository=org/app&#10;ref=refs/heads/main&#10;environment=production&#10;ref_protected=true"></textarea><p data-slot="field-description">Release policies require repository, ref, environment and ref_protected=true.</p></div>
+<div data-slot="field"><label data-slot="field-label" for="gates">Pre-sign gates (optional, comma-separated)</label><input data-slot="input" id="gates" name="gates" autocomplete="off" placeholder="malware-scan, rebuild-check"></div>
+{% if !attestation_keys.is_empty() %}<div data-slot="field"><label data-slot="field-label" for="attestation_key">SLSA provenance attestation key (optional)</label><select data-slot="input" id="attestation_key" name="attestation_key"><option value="">None</option>{% for k in attestation_keys %}<option value="{{ k.id }}">{{ k.label }}</option>{% endfor %}</select></div>{% endif %}
+<div class="actions"><button data-slot="button" data-variant="solid" type="submit">Create policy</button></div>
+</form>{% endif %}
+</section>{% else %}<section class="panel" aria-labelledby="admin-note"><div class="panel-header"><h2 id="admin-note">Managing policies</h2><p>Only a project administrator or organisation administrator can create signing policies.</p></div></section>{% endif %}
+{% if can_manage_keys && !offline_keys.is_empty() %}<section class="panel" aria-labelledby="open-window-heading">
+<div class="panel-header"><h2 id="open-window-heading">Open a release window</h2><p>Only a key custodian can time-box an offline key and set a signature cap.</p></div>
+<form method="post" action="/orgs/{{ shell.org }}/windows" class="panel-body form"><input type="hidden" name="csrf" value="{{ shell.csrf }}">
+<div data-slot="field"><label data-slot="field-label" for="win_name">Release window name</label><input data-slot="input" id="win_name" name="name" required autocomplete="off" placeholder="e.g. Release 2.4.0"></div>
+<div data-slot="field"><label data-slot="field-label" for="win_key">Offline key</label><select data-slot="input" id="win_key" name="key">{% for k in offline_keys %}<option value="{{ k.id }}">{{ k.label }}</option>{% endfor %}</select></div>
+<div data-slot="field"><label data-slot="field-label" for="duration_hours">Duration (hours)</label><input data-slot="input" id="duration_hours" name="duration_hours" value="4" inputmode="numeric" autocomplete="off"></div>
+<div data-slot="field"><label data-slot="field-label" for="cap">Maximum signatures (optional)</label><input data-slot="input" id="cap" name="cap" inputmode="numeric" autocomplete="off" placeholder="e.g. 5"></div>
+<div class="actions"><button data-slot="button" type="submit">Open release window</button></div>
+</form>
+</section>{% else if !can_manage_keys %}<section class="panel" aria-labelledby="window-custodian-note"><div class="panel-header"><h2 id="window-custodian-note">Managing release windows</h2><p>Only a key custodian can open or close release windows for offline keys.</p></div></section>{% endif %}
+{% endblock %}

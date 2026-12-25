@@ -103,6 +103,23 @@ impl Tenant {
         })
         .transpose()
     }
+    pub async fn windows(&self) -> Result<Vec<ReleaseWindow>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<(Json<ReleaseWindow>, i64, bool)> = sqlx::query_as(
+            "SELECT record,used,closed FROM brigalow.release_windows WHERE org_id=$1 ORDER BY closed ASC, (record->>'ends_at')::bigint DESC, id LIMIT 500",
+        )
+        .bind(self.org_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        rows.into_iter()
+            .map(|(mut w, used, closed)| {
+                w.0.used = used.try_into().map_err(|_| Error::Invalid)?;
+                w.0.closed = closed;
+                Ok(w.0)
+            })
+            .collect()
+    }
     pub async fn create_window(&self, actor: &str, window: &ReleaseWindow) -> Result<(), Error> {
         if !window.valid() || window.used != 0 || window.closed {
             return Err(Error::Invalid);
