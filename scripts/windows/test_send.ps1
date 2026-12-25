@@ -44,8 +44,10 @@ try {
     # Each run is a new process, like the real thing, so its exit code is what a scheduled task would see.
     $shell = (Get-Process -Id $PID).Path
     $run = {
-        param([string[]] $More = @(), [string] $Out = $to)
-        $said = & $shell -NoProfile -ExecutionPolicy Bypass -File $tool -Folder $from -SignedFolder $Out -Server $site -Organisation $org -Project $project -Every 1 @More 2>&1 | Out-String
+        param([string[]] $More = @(), [string] $Out = $to, [string] $In = $from, [string] $At = $site)
+        # Windows PowerShell stops at anything a program writes to its error output, even when it's being collected.
+        $ErrorActionPreference = 'Continue'
+        $said = & $shell -NoProfile -ExecutionPolicy Bypass -File $tool -Folder $In -SignedFolder $Out -Server $At -Organisation $org -Project $project -Every 1 @More 2>&1 | Out-String
         [pscustomobject] @{ Said = $said; Code = $LASTEXITCODE }
     }
     $results = { param($In = $to) $all = @{}; foreach ($row in Import-Csv -LiteralPath (Join-Path $In 'Signing results.csv')) { $all[$row.File] = $row }; $all }
@@ -59,10 +61,12 @@ try {
     Check 'an expired token says so' ($bad.Code -eq 1 -and $bad.Said -like '*Ask your administrator for a new one*')
     Check 'the token is never shown' ($bad.Said -notlike '*expired.*brg_*' -and $bad.Said -notlike "*brg_$org*")
     $env:BRIGALOW_TOKEN = "brg_$org.good"
-    $bad = & $shell -NoProfile -ExecutionPolicy Bypass -File $tool -Folder $from -SignedFolder (Join-Path $from 'Signed') -Server $site -Organisation $org -Project $project 2>&1 | Out-String
-    Check 'signed copies can''t go inside the folder being sent' ($bad -like '*isn''t inside*')
-    $bad = & $shell -NoProfile -ExecutionPolicy Bypass -File $tool -Folder $from -SignedFolder $to -Server 'http://brigalow.example' -Organisation $org -Project $project 2>&1 | Out-String
-    Check 'the token never goes over plain http' ($bad -like '*https://*')
+    $bad = & $run -Out (Join-Path $from 'Signed')
+    Check 'signed copies can''t go inside the folder being sent' ($bad.Code -eq 1 -and $bad.Said -like '*isn''t inside*')
+    $bad = & $run -At 'http://brigalow.example'
+    Check 'the token never goes over plain http' ($bad.Code -eq 1 -and $bad.Said -like '*https://*')
+    $bad = & $run -In (Join-Path $work 'Not here')
+    Check 'a folder that isn''t there says so, in plain words' ($bad.Code -eq 1 -and $bad.Said -like '*isn''t a folder*' -and $bad.Said -notlike '*Exception*' -and $bad.Said -notlike '*At line*')
     [void] (& $log)
 
     # Busy for a moment, and then not answering for a moment.
@@ -119,8 +123,8 @@ try {
     Check 'a big folder goes in parts' ($split.Code -eq 2 -and ($names -join '|') -eq 'To sign, part 1 of 3: 5|To sign, part 2 of 3: 5|To sign, part 3 of 3: 3')
     Check 'every part comes back' ((& $copy 'Newest.ps1' $parts) -and (& $copy 'Get-Total.ps1' $parts) -and (& $copy 'Zz two.ps1' $parts))
 
-    $other = & $shell -NoProfile -ExecutionPolicy Bypass -File $tool -Folder (Join-Path $from 'Old') -SignedFolder $to -Server $site -Organisation $org -Project $project 2>&1 | Out-String
-    Check 'signed copies of two folders never get mixed up' ($other -like '*Choose a new -SignedFolder*')
+    $other = & $run -In (Join-Path $from 'Old')
+    Check 'signed copies of two folders never get mixed up' ($other.Code -eq 1 -and $other.Said -like '*Choose a new -SignedFolder*')
     $now = Get-ChildItem $from -Recurse -File -Force | ForEach-Object { (Get-FileHash -LiteralPath $_.FullName).Hash + $_.LastWriteTimeUtc.Ticks }
     Check 'the originals are never changed' (@($originals | Where-Object { $now -notcontains $_ }).Count -eq 3)
 } finally {
@@ -131,3 +135,5 @@ try {
 ''
 if ($fails.Count) { throw "$($fails.Count) failed: $($fails -join '; ')" }
 "Everything passed in PowerShell $($PSVersionTable.PSVersion)."
+# Otherwise it ends with the exit code of the last thing it ran.
+exit 0

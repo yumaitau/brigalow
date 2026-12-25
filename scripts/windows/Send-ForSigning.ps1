@@ -77,47 +77,6 @@ $biggest = 20MB
 $busy = 'scanning', 'signing', 'gating'
 $waiting = $busy + 'awaiting_approval'
 
-if ($Server.Scheme -ne 'https' -and -not $Server.IsLoopback) { throw '-Server has to start with https://.' }
-$site = $Server.GetLeftPart([UriPartial]::Authority)
-$source = (Get-Item -LiteralPath $Folder -Force).FullName.TrimEnd('\', '/')
-if (-not [IO.Directory]::Exists($source)) { throw "$Folder isn't a folder." }
-$target = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($SignedFolder).TrimEnd('\', '/')
-$slash = [IO.Path]::DirectorySeparatorChar
-foreach ($pair in @($source, $target), @($target, $source)) {
-    if (($pair[0] + $slash).StartsWith($pair[1] + $slash, 'OrdinalIgnoreCase')) { throw 'Choose a -SignedFolder that isn''t inside -Folder, or around it.' }
-}
-$stateFile = Join-Path $target 'brigalow.json'
-$report = Join-Path $target 'Signing results.csv'
-$state = $null
-if ([IO.File]::Exists($stateFile)) {
-    $state = [IO.File]::ReadAllText($stateFile) | ConvertFrom-Json
-    if ($state.server -ne $site -or $state.project -ne "$Project" -or $state.folder -ne $source) {
-        throw "$target has the signed copies of $($state.folder), from $($state.server). Choose a new -SignedFolder."
-    }
-} elseif ([IO.Directory]::Exists($target) -and @([IO.Directory]::GetFileSystemEntries($target)).Count) {
-    throw "$target isn't empty. Choose a new folder with -SignedFolder."
-}
-
-$token = $env:BRIGALOW_TOKEN
-if (-not $token) {
-    $typed = Read-Host -Prompt 'API token' -AsSecureString
-    $token = (New-Object Net.NetworkCredential('', $typed)).Password
-}
-$token = $token.Trim()
-if ($token -notmatch '^brg_[0-9a-f-]+\.\S+$') { throw 'That isn''t a Brigalow API token. It starts with brg_.' }
-
-Add-Type -AssemblyName System.Net.Http
-if ($PSVersionTable.PSEdition -ne 'Core') {
-    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-}
-$handler = New-Object Net.Http.HttpClientHandler
-# Never sent on to another address, because the token would go with it.
-$handler.AllowAutoRedirect = $false
-$client = New-Object Net.Http.HttpClient($handler)
-$client.Timeout = [TimeSpan]::FromMinutes(5)
-$client.DefaultRequestHeaders.Authorization = New-Object Net.Http.Headers.AuthenticationHeaderValue('Bearer', $token)
-$token = $null
-
 class StopSending : Exception { StopSending([string] $why) : base($why) {} }
 
 function Invoke-Brigalow {
@@ -243,7 +202,50 @@ function Send-File {
 }
 
 $code = 1
+$client = $null
+$source = $Folder
 try {
+    if ($Server.Scheme -ne 'https' -and -not $Server.IsLoopback) { throw [StopSending] '-Server has to start with https://.' }
+    $site = $Server.GetLeftPart([UriPartial]::Authority)
+    $source = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Folder).TrimEnd('\', '/')
+    if (-not [IO.Directory]::Exists($source)) { throw [StopSending] "$Folder isn't a folder." }
+    $target = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($SignedFolder).TrimEnd('\', '/')
+    $slash = [IO.Path]::DirectorySeparatorChar
+    foreach ($pair in @($source, $target), @($target, $source)) {
+        if (($pair[0] + $slash).StartsWith($pair[1] + $slash, 'OrdinalIgnoreCase')) { throw [StopSending] 'Choose a -SignedFolder that isn''t inside -Folder, or around it.' }
+    }
+    $stateFile = Join-Path $target 'brigalow.json'
+    $report = Join-Path $target 'Signing results.csv'
+    $state = $null
+    if ([IO.File]::Exists($stateFile)) {
+        $state = [IO.File]::ReadAllText($stateFile) | ConvertFrom-Json
+        if ($state.server -ne $site -or $state.project -ne "$Project" -or $state.folder -ne $source) {
+            throw [StopSending] "$target has the signed copies of $($state.folder), from $($state.server). Choose a new -SignedFolder."
+        }
+    } elseif ([IO.Directory]::Exists($target) -and @([IO.Directory]::GetFileSystemEntries($target)).Count) {
+        throw [StopSending] "$target isn't empty. Choose a new folder with -SignedFolder."
+    }
+
+    $token = $env:BRIGALOW_TOKEN
+    if (-not $token) {
+        $typed = Read-Host -Prompt 'API token' -AsSecureString
+        $token = (New-Object Net.NetworkCredential('', $typed)).Password
+    }
+    $token = $token.Trim()
+    if ($token -notmatch '^brg_[0-9a-f-]+\.\S+$') { throw [StopSending] 'That isn''t a Brigalow API token. It starts with brg_.' }
+
+    Add-Type -AssemblyName System.Net.Http
+    if ($PSVersionTable.PSEdition -ne 'Core') {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    }
+    $handler = New-Object Net.Http.HttpClientHandler
+    # Never sent on to another address, because the token would go with it.
+    $handler.AllowAutoRedirect = $false
+    $client = New-Object Net.Http.HttpClient($handler)
+    $client.Timeout = [TimeSpan]::FromMinutes(5)
+    $client.DefaultRequestHeaders.Authorization = New-Object Net.Http.Headers.AuthenticationHeaderValue('Bearer', $token)
+    $token = $null
+
     # What's on this computer.
     $look = New-Object Collections.Generic.Stack[string]
     $look.Push($source)
@@ -386,6 +388,6 @@ try {
     Write-Host "$($_.Exception.Message)" -ForegroundColor Red
     if ($batches.Count) { Write-Host 'Nothing you sent is lost. Run the same command again to carry on.' }
 } finally {
-    $client.Dispose()
+    if ($client) { $client.Dispose() }
 }
 exit $code
