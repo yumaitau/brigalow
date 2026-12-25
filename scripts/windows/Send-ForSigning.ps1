@@ -1,0 +1,391 @@
+<#
+.SYNOPSIS
+Sends a folder of scripts and Office files to Brigalow, and saves the signed copies.
+
+.DESCRIPTION
+Sends every file under -Folder, waits for the checks, and saves each signed copy in the same place under
+-SignedFolder. The originals are never changed. A folder of more than 1,000 files goes as several.
+
+Risky files wait for a reviewer in Brigalow, exactly as they do when you use the website. Run the same command again
+later to collect them. That also sends anything that's new or changed, and nothing twice. It's safe to stop at any time.
+
+It signs in with an API token from your Brigalow administrator. Put it in the BRIGALOW_TOKEN environment variable, or
+type it when you're asked. It isn't an option, because commands are often recorded.
+
+When it ends, $LASTEXITCODE is 0 if everything that can be signed is, 2 if some files are still waiting, 3 if some
+couldn't be signed, and 1 if it had to stop.
+
+.PARAMETER Folder
+The folder to send, such as one made by Get-SigningReport.ps1.
+
+.PARAMETER SignedFolder
+A new folder for the signed copies, or the one you used last time.
+
+.PARAMETER Server
+Brigalow's address, such as https://brigalow.example.gov.au.
+
+.PARAMETER Organisation
+Your organisation's ID in Brigalow. Your administrator has it.
+
+.PARAMETER Project
+The ID of the project the files belong to. Your administrator has it.
+
+.PARAMETER Ticket
+A change or ticket number to show with every file.
+
+.EXAMPLE
+.\Send-ForSigning.ps1 -Folder D:\ToSign -SignedFolder D:\Signed -Server https://brigalow.example.gov.au -Organisation 11111111-1111-1111-1111-111111111111 -Project 22222222-2222-2222-2222-222222222222
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory = $true, Position = 0)]
+    [ValidateNotNullOrEmpty()]
+    [string] $Folder,
+
+    [Parameter(Mandatory = $true, Position = 1)]
+    [ValidateNotNullOrEmpty()]
+    [string] $SignedFolder,
+
+    [Parameter(Mandatory = $true)]
+    [uri] $Server,
+
+    [Parameter(Mandatory = $true)]
+    [guid] $Organisation,
+
+    [Parameter(Mandatory = $true)]
+    [guid] $Project,
+
+    [ValidateLength(0, 100)]
+    [string] $Ticket = '',
+
+    [ValidateRange(1, 1000)]
+    [int] $BatchSize = 1000,
+
+    # How often to look for results, in seconds.
+    [ValidateRange(1, 600)]
+    [int] $Every = 15
+)
+
+Set-StrictMode -Version 2
+$ErrorActionPreference = 'Stop'
+
+$sendTypes = '.ps1', '.psm1', '.psd1', '.docm', '.dotm', '.xlsm', '.xltm', '.xlam', '.pptm', '.potm', '.ppam', '.ppsm'
+# These can run things too, but can't be sent from here. Brigalow's report lists them, so nobody forgets them.
+$listTypes = '.bat', '.cmd', '.vbs', '.vbe', '.js', '.jse', '.wsf', '.wsh', '.hta', '.reg', '.ps1xml', '.scr', '.com',
+    '.doc', '.dot', '.xls', '.xlt', '.xla', '.xlsb', '.ppt', '.pot', '.pps', '.ppa', '.exe', '.dll', '.ocx', '.msi'
+$biggest = 20MB
+$busy = 'scanning', 'signing', 'gating'
+$waiting = $busy + 'awaiting_approval'
+
+if ($Server.Scheme -ne 'https' -and -not $Server.IsLoopback) { throw '-Server has to start with https://.' }
+$site = $Server.GetLeftPart([UriPartial]::Authority)
+$source = (Get-Item -LiteralPath $Folder -Force).FullName.TrimEnd('\', '/')
+if (-not [IO.Directory]::Exists($source)) { throw "$Folder isn't a folder." }
+$target = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($SignedFolder).TrimEnd('\', '/')
+$slash = [IO.Path]::DirectorySeparatorChar
+foreach ($pair in @($source, $target), @($target, $source)) {
+    if (($pair[0] + $slash).StartsWith($pair[1] + $slash, 'OrdinalIgnoreCase')) { throw 'Choose a -SignedFolder that isn''t inside -Folder, or around it.' }
+}
+$stateFile = Join-Path $target 'brigalow.json'
+$report = Join-Path $target 'Signing results.csv'
+$state = $null
+if ([IO.File]::Exists($stateFile)) {
+    $state = [IO.File]::ReadAllText($stateFile) | ConvertFrom-Json
+    if ($state.server -ne $site -or $state.project -ne "$Project" -or $state.folder -ne $source) {
+        throw "$target has the signed copies of $($state.folder), from $($state.server). Choose a new -SignedFolder."
+    }
+} elseif ([IO.Directory]::Exists($target) -and @([IO.Directory]::GetFileSystemEntries($target)).Count) {
+    throw "$target isn't empty. Choose a new folder with -SignedFolder."
+}
+
+$token = $env:BRIGALOW_TOKEN
+if (-not $token) {
+    $typed = Read-Host -Prompt 'API token' -AsSecureString
+    $token = (New-Object Net.NetworkCredential('', $typed)).Password
+}
+$token = $token.Trim()
+if ($token -notmatch '^brg_[0-9a-f-]+\.\S+$') { throw 'That isn''t a Brigalow API token. It starts with brg_.' }
+
+Add-Type -AssemblyName System.Net.Http
+if ($PSVersionTable.PSEdition -ne 'Core') {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+}
+$handler = New-Object Net.Http.HttpClientHandler
+# Never sent on to another address, because the token would go with it.
+$handler.AllowAutoRedirect = $false
+$client = New-Object Net.Http.HttpClient($handler)
+$client.Timeout = [TimeSpan]::FromMinutes(5)
+$client.DefaultRequestHeaders.Authorization = New-Object Net.Http.Headers.AuthenticationHeaderValue('Bearer', $token)
+$token = $null
+
+class StopSending : Exception { StopSending([string] $why) : base($why) {} }
+
+function Invoke-Brigalow {
+    # One request. Waits while Brigalow is busy or the network is down, and stops for anything else.
+    param([string] $Method, [string] $Path, [byte[]] $Body, [string] $Type = 'application/json', [int[]] $Expect = @(), [scriptblock] $WhileBusy)
+    $failed = 0
+    while ($true) {
+        $request = New-Object Net.Http.HttpRequestMessage((New-Object Net.Http.HttpMethod($Method)), "$site/v1/orgs/$Organisation/$Path")
+        if ($null -ne $Body) {
+            $request.Content = New-Object Net.Http.ByteArrayContent(, $Body)
+            $request.Content.Headers.ContentType = New-Object Net.Http.Headers.MediaTypeHeaderValue($Type)
+        }
+        $status = 0
+        $bytes = [byte[]] @()
+        try {
+            $response = $client.SendAsync($request).GetAwaiter().GetResult()
+            $status = [int] $response.StatusCode
+            $bytes = $response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
+            $response.Dispose()
+        } catch {
+            $why = $_.Exception.GetBaseException().Message
+            $status = 0
+        } finally {
+            $request.Dispose()
+        }
+        if ($status -ge 200 -and $status -lt 300 -or $status -in $Expect) {
+            return [pscustomobject] @{ Status = $status; Bytes = $bytes }
+        }
+        if ($status -eq 429) {
+            if ($WhileBusy) { & $WhileBusy } else { Start-Sleep -Seconds 10 }
+        } elseif (($status -eq 0 -or $status -ge 500) -and $failed -lt 6) {
+            $failed++
+            Start-Sleep -Seconds (5 * $failed)
+        } else {
+            switch ($status) {
+                0 { throw [StopSending] "Couldn't reach $site. $why" }
+                401 { throw [StopSending] 'Brigalow didn''t accept the token. It may have expired, or been turned off. Ask your administrator for a new one.' }
+                403 { throw [StopSending] 'This token isn''t allowed to do that.' }
+                404 { throw [StopSending] 'Brigalow doesn''t know that organisation or project, or this token can''t use it. Check both IDs.' }
+                default { throw [StopSending] "Brigalow stopped answering properly ($status)." }
+            }
+        }
+    }
+}
+function ConvertTo-Body { param($Value) , [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json $Value -Compress)) }
+function ConvertFrom-Answer { param($Answer) [Text.Encoding]::UTF8.GetString($Answer.Bytes) | ConvertFrom-Json }
+function Get-Sha256 {
+    param([byte[]] $Bytes)
+    $hasher = [Security.Cryptography.SHA256]::Create()
+    try { [BitConverter]::ToString($hasher.ComputeHash($Bytes)).Replace('-', '').ToLowerInvariant() } finally { $hasher.Dispose() }
+}
+function Save-State {
+    # Written somewhere else first, so stopping half way through never loses it.
+    [void] [IO.Directory]::CreateDirectory($target)
+    $all = [ordered] @{ server = $site; organisation = "$Organisation"; project = "$Project"; folder = $source; batches = @($batches | ForEach-Object { $_.Id }) }
+    [IO.File]::WriteAllText("$stateFile.new", (ConvertTo-Json $all))
+    if ([IO.File]::Exists($stateFile)) { [IO.File]::Replace("$stateFile.new", $stateFile, [NullString]::Value) } else { [IO.File]::Move("$stateFile.new", $stateFile) }
+}
+function Protect-Cell {
+    # Excel runs text that starts like a formula, and a file's name can be anything.
+    param([string] $Text)
+    '"' + $(if ($Text -match '^[=+\-@\t\r]') { "'" } else { '' }) + $Text.Replace('"', '""') + '"'
+}
+function Get-Place { param([string] $Path) [IO.Path]::Combine($target, $Path.Replace('/', $slash)) }
+
+# Everything this run knows about each file: what's on this computer, and what Brigalow last said about it.
+$files = New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
+$batches = New-Object Collections.Generic.List[object]
+$missed = @()
+# Signed copies saved by this run, and by earlier ones.
+$saved = 0
+$already = 0
+
+function Update-Batch {
+    # Asks what's happened to a batch, and saves any signed copies that are new. Gives back how many are still being checked.
+    param($Batch)
+    $answer = Invoke-Brigalow GET "folders/$($Batch.Id)" -Expect 404
+    if ($answer.Status -eq 404) { $Batch.Gone = $true; return }
+    $said = ConvertFrom-Answer $answer
+    $Batch.Counts = $said.counts
+    foreach ($one in $said.files) {
+        # Only ever a file this computer has. An answer can't choose where anything is written.
+        if (-not $files.ContainsKey($one.path)) { continue }
+        $file = $files[$one.path]
+        $file.Batch = $Batch
+        $file.Answer = $one
+        if ($one.status -ne 'signed' -or $file.Saved -or $one.sha256 -ne $file.Sha256) { continue }
+        $place = Get-Place $file.Path
+        $copy = Invoke-Brigalow GET "scripts/$($one.id)/signed" -Expect 404, 409, 410
+        if ($copy.Status -ne 200) { continue }
+        [void] [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($place))
+        # A copy that was only half written is replaced next time, because it was never counted.
+        [IO.File]::WriteAllBytes($place, $copy.Bytes)
+        $file.Saved = $true
+        $script:saved++
+    }
+}
+function Show-Progress {
+    param([string] $What)
+    $done = $already + $saved
+    Write-Progress -Activity "Signing $source" -Status "$What $done of $($files.Count) signed copies saved." -PercentComplete ([Math]::Min(100, 100 * $done / [Math]::Max(1, $files.Count)))
+}
+function Send-File {
+    param($Batch, $File)
+    $path = "folders/$($Batch.Id)/files?path=$([uri]::EscapeDataString($File.Path))"
+    $body = [byte[]] @()
+    if (-not $File.Send) { $path += '&skipped=not_sent' }
+    elseif ($File.Size -gt $biggest) { $path += '&skipped=big' }
+    else {
+        try { $body = [IO.File]::ReadAllBytes($File.FullName) } catch { $path += '&skipped=unreadable' }
+    }
+    if ($body.Length) { $File.Sha256 = Get-Sha256 $body }
+    # Brigalow only takes so many at a time. While it catches up, collect what's ready.
+    $busyNow = { Update-Batch $Batch; Show-Progress 'Waiting for Brigalow to check earlier files.'; Start-Sleep -Seconds $Every }
+    $answer = Invoke-Brigalow POST $path $body 'application/octet-stream' -Expect 413 -WhileBusy $busyNow
+    if ($answer.Status -eq 413) {
+        # Something between here and Brigalow has a lower limit.
+        $answer = Invoke-Brigalow POST ($path + '&skipped=big') ([byte[]] @()) 'application/octet-stream' -WhileBusy $busyNow
+    }
+    $said = ConvertFrom-Answer $answer
+    if ($said.result -eq 'kept') { $File.Note = $said.message }
+    $File.Sent = $true
+}
+
+$code = 1
+try {
+    # What's on this computer.
+    $look = New-Object Collections.Generic.Stack[string]
+    $look.Push($source)
+    while ($look.Count) {
+        $here = $look.Pop()
+        foreach ($item in Get-ChildItem -LiteralPath $here -Force -ErrorAction SilentlyContinue -ErrorVariable +missed) {
+            if ($item.PSIsContainer) {
+                # A link can lead back to where it started. Folders like these hold other people's code.
+                if (-not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $item.Name -notin 'node_modules', '.git') { $look.Push($item.FullName) }
+                continue
+            }
+            $type = $item.Extension.ToLowerInvariant()
+            $send = $type -in $sendTypes
+            if (-not ($send -or $type -in $listTypes) -or $item.Name.StartsWith('~$')) { continue }
+            $path = $item.FullName.Substring($source.Length + 1).Replace('\', '/')
+            $files[$path] = [pscustomobject] @{
+                Path = $path; FullName = $item.FullName; Size = $item.Length; Send = $send
+                Sha256 = ''; Batch = $null; Answer = $null; Saved = $false; Sent = $false; Note = ''
+            }
+        }
+    }
+    foreach ($one in $missed) { Write-Warning "Couldn't look in part of the folder: $($one.Exception.Message)" }
+    if (-not @($files.Values | Where-Object { $_.Send }).Count) { throw [StopSending] "There's nothing in $source that Brigalow can sign." }
+
+    # What was sent last time, and what's become of it.
+    foreach ($id in $(if ($state) { $state.batches })) { $batches.Add([pscustomobject] @{ Id = $id; Gone = $false; Done = $false; Counts = $null }) }
+    if ($batches.Count) {
+        foreach ($file in $files.Values) {
+            if (-not $file.Send -or $file.Size -gt $biggest) { continue }
+            try { $file.Sha256 = Get-Sha256 ([IO.File]::ReadAllBytes($file.FullName)) } catch { continue }
+        }
+        # The last run may have saved a copy already. It's only worth having if the original hasn't changed since.
+        if ([IO.File]::Exists($report)) {
+            foreach ($row in Import-Csv -LiteralPath $report) {
+                $path = $row.File -replace "^'(?=[=+\-@])"
+                if ($files.ContainsKey($path) -and $row.Result -eq 'Signed' -and $row.'SHA-256 of the original' -eq $files[$path].Sha256 -and [IO.File]::Exists((Get-Place $path))) { $files[$path].Saved = $true; $already++ }
+            }
+        }
+        foreach ($batch in $batches) { Show-Progress 'Looking at what was sent last time.'; Update-Batch $batch }
+        # A new token can't see what an old one sent, so those start again.
+        foreach ($batch in @($batches | Where-Object { $_.Gone })) { [void] $batches.Remove($batch) }
+    }
+
+    # Which files still have to go, and where.
+    $isNew = @($files.Values | Where-Object { $_.Send -and -not $_.Saved -and -not $_.Batch } | Sort-Object Path)
+    $listOnly = @(if (-not $batches.Count) { $files.Values | Where-Object { -not $_.Send } | Sort-Object Path })
+    $go = @($isNew + $listOnly)
+    $again = @($files.Values | Where-Object { $_.Send -and $_.Batch -and -not $_.Saved -and -not ($_.Answer.settled -and $_.Answer.sha256 -eq $_.Sha256) -and $_.Answer.status -notin $busy })
+    $plan = New-Object Collections.Generic.List[object]
+    foreach ($batch in $batches) {
+        if (@($again | Where-Object { $_.Batch.Id -eq $batch.Id }).Count) {
+            $plan.Add(@{ Batch = $batch; Files = @($files.Values | Where-Object { $_.Batch -and $_.Batch.Id -eq $batch.Id } | Sort-Object Path) })
+        }
+    }
+    $many = [int] [Math]::Ceiling($go.Count / $BatchSize)
+    $name = Split-Path -Leaf $source
+    for ($n = 0; $n -lt $many; $n++) {
+        $called = if ($many -eq 1) { $name } else { "$name, part $($n + 1) of $many" }
+        $plan.Add(@{ Batch = $null; Name = $called; Files = @($go[($n * $BatchSize)..([Math]::Min($go.Count, ($n + 1) * $BatchSize) - 1)]) })
+    }
+
+    foreach ($step in $plan) {
+        if ($step.Batch) {
+            $batch = $step.Batch
+            [void] (Invoke-Brigalow POST "folders/$($batch.Id)" (ConvertTo-Body @{ files = $step.Files.Count }))
+        } else {
+            $made = ConvertFrom-Answer (Invoke-Brigalow POST "projects/$Project/folders" (ConvertTo-Body @{ name = $step.Name; files = $step.Files.Count; reference = $Ticket }))
+            $batch = [pscustomobject] @{ Id = [string] [guid] $made.id; Gone = $false; Done = $false; Counts = $null }
+            $batches.Add($batch)
+            Save-State
+            "Sending $($step.Files.Count) files as `"$($step.Name)`". Watch it at $site/orgs/$Organisation/folders/$($batch.Id)"
+        }
+        $n = 0
+        foreach ($file in $step.Files) {
+            $n++
+            Show-Progress "Sending $n of $($step.Files.Count)."
+            if ($step.Batch -and ($file.Saved -or ($file.Answer.settled -and $file.Answer.sha256 -eq $file.Sha256) -or $file.Answer.status -in $busy)) { continue }
+            Send-File $batch $file
+        }
+        [void] (Invoke-Brigalow POST "folders/$($batch.Id)" (ConvertTo-Body @{}))
+        $batch.Done = $false
+    }
+
+    # Wait for the checks, but not for people.
+    while ($true) {
+        $left = 0
+        foreach ($batch in $batches) {
+            # One that's finished being checked only changes when a person decides something.
+            if ($batch.Gone -or ($batch.Done -and $batch.Counts -and -not $batch.Counts.busy)) { continue }
+            Update-Batch $batch
+            $batch.Done = $true
+            if (-not $batch.Gone) { $left += $batch.Counts.busy }
+        }
+        if (-not $left) { break }
+        Show-Progress "Brigalow is checking $left files."
+        Start-Sleep -Seconds $Every
+    }
+
+    $names = @{ scanning = 'Being checked'; signing = 'Being signed'; gating = 'Being signed'; awaiting_approval = 'Needs review'; signed = 'Signed'; blocked = 'Blocked'; rejected = 'Rejected'; expired = 'Not reviewed in time'; failed = 'Couldn''t finish'; left_out = 'Can''t be signed' }
+    $counts = [ordered] @{}
+    $rows = foreach ($file in $files.Values | Sort-Object Path) {
+        $said = $file.Answer
+        $result = if ($file.Send) { 'Not sent' } else { 'Can''t be signed' }
+        $details = $file.Note
+        $link = ''
+        $trusted = ''
+        if ($said) {
+            $result = if ($names.ContainsKey($said.status)) { $names[$said.status] } else { $said.status }
+            if (-not $details) { $details = $said.message }
+            if ($said.id) { $link = "$site/orgs/$Organisation/scripts/$($said.id)" }
+        }
+        if ($file.Saved) {
+            $result = 'Signed'
+            if ([IO.Path]::GetExtension($file.Path) -in '.ps1', '.psm1', '.psd1' -and (Get-Command Get-AuthenticodeSignature -ErrorAction Ignore)) {
+                $trusted = [string] (Get-AuthenticodeSignature -LiteralPath (Get-Place $file.Path)).Status
+            }
+        } elseif ($result -eq 'Signed') {
+            # Signed, but not here: it was changed after it was sent, or the copy couldn't be downloaded.
+            $result = 'Couldn''t finish'
+            $details = 'The signed copy couldn''t be downloaded. Run this again'
+        }
+        $counts[$result] = 1 + $counts[$result]
+        ($file.Path, $result, $details, $trusted, $file.Sha256, $link | ForEach-Object { Protect-Cell $_ }) -join ','
+    }
+    $lines = @('"File","Result","Details","What Windows says here","SHA-256 of the original","Link"') + $rows
+    [IO.File]::WriteAllLines($report, [string[]] $lines, (New-Object Text.UTF8Encoding($true)))
+
+    Write-Progress -Activity "Signing $source" -Completed
+    ''
+    "$($files.Count) files. $saved new signed copies saved in $target"
+    ''
+    foreach ($result in $counts.Keys) { '{0,9:N0}  {1}' -f $counts[$result], $result }
+    ''
+    "Full report: $report"
+    if ($counts['Needs review']) { "$($counts['Needs review']) need a reviewer. Run this again when they've decided." }
+    $lost = @('Blocked', 'Rejected', 'Not reviewed in time', 'Couldn''t finish', 'Not sent' | Where-Object { $counts[$_] }).Count
+    $code = if ($counts['Needs review']) { 2 } elseif ($lost) { 3 } else { 0 }
+} catch [StopSending] {
+    Write-Progress -Activity "Signing $source" -Completed
+    Write-Host "$($_.Exception.Message)" -ForegroundColor Red
+    if ($batches.Count) { Write-Host 'Nothing you sent is lost. Run the same command again to carry on.' }
+} finally {
+    $client.Dispose()
+}
+exit $code

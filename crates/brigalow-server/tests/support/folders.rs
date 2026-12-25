@@ -347,3 +347,121 @@ pub(crate) async fn a_folder_is_only_a_list(
     assert_eq!(uploaded["path"], "Print/Restart-Spooler.ps1");
     assert!(log.iter().any(|e| e.action == "folder.created"));
 }
+
+/// AT-FLD-07: a script with a token can send a folder. The rules are the browser's, and only a person decides.
+pub(crate) async fn a_token_can_send_one(f: &Fixture, tokens: [&str; 2], reviewer: &Who) {
+    let (org, project) = (f.orgs[0], f.objects[0][0]);
+    let ask = |token: String, method: &'static str, path: String, body: Vec<u8>| async move {
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .unwrap();
+        let response = f.router.clone().oneshot(request).await.unwrap();
+        let status = response.status().as_u16();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let answer: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+        (status, answer, bytes)
+    };
+    let [ours, other] = tokens.map(str::to_string);
+    let make = |token: &str, project: Uuid, new: Value| {
+        let path = format!("/v1/orgs/{org}/projects/{project}/folders");
+        ask(token.into(), "POST", path, new.to_string().into())
+    };
+    let good = json!({"name":"Batch 001","files":4,"reference":"CHG0031338"});
+    assert_eq!(make("brg_nobody", project, good.clone()).await.0, 401);
+    assert_eq!(make(&ours, Uuid::new_v4(), good.clone()).await.0, 404);
+    let many = json!({"name":"Batch 001","files":1001});
+    assert_eq!(make(&ours, project, many).await.0, 422);
+    let (status, made, _) = make(&ours, project, good).await;
+    assert_eq!(status, 201);
+    let folder: Uuid = made["id"].as_str().unwrap().parse().unwrap();
+    let base = format!("/v1/orgs/{org}/folders/{folder}");
+
+    // Another token can't tell that it exists.
+    let clean: &[u8] = b"Write-Output 'batch'\r\n";
+    let files = |query: &str| format!("{base}/files?{query}");
+    for (method, path) in [
+        ("GET", base.clone()),
+        ("POST", base.clone()),
+        ("POST", files("path=a.ps1")),
+    ] {
+        let answer = ask(other.clone(), method, path, b"{}".into()).await;
+        assert_eq!(answer.0, 404, "{method}");
+    }
+    let too_big = vec![b'#'; 20 * 1024 * 1024 + 1];
+    let answer = ask(ours.clone(), "POST", files("path=Big.ps1"), too_big).await;
+    assert_eq!(answer.0, 413);
+    for (query, content, result) in [
+        ("path=Print%2FGet-Batch.ps1", clean, "sent"),
+        ("path=Print%2FGet-Batch.ps1", clean, "same"),
+        ("path=Restart-Batch.ps1", b"RISKY batch\r\n", "sent"),
+        ("path=Big.ps1&skipped=big", b"", "left_out"),
+        ("path=..%2FEscape.ps1", clean, "left_out"),
+        ("path=Tools%2Fagent.exe", b"MZ", "left_out"),
+    ] {
+        let (status, answer, _) = ask(ours.clone(), "POST", files(query), content.into()).await;
+        assert_eq!(status, 200, "{query}");
+        assert_eq!(answer["result"], result, "{query} {answer}");
+    }
+    let look = || async {
+        let (status, all, _) = ask(ours.clone(), "GET", base.clone(), vec![]).await;
+        assert_eq!(status, 200);
+        all
+    };
+    let settled = |all: &Value| all["counts"]["busy"] == 0;
+    let mut all = look().await;
+    assert_eq!(all["all_sent"], false);
+    let done = ask(ours.clone(), "POST", base.clone(), b"{}".into()).await;
+    assert_eq!(done.0, 200);
+    for _ in 0..300 {
+        if settled(&all) && all["all_sent"] == true {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        all = look().await;
+    }
+    let counts = json!({"files":5,"busy":0,"review":1,"signed":1,"stopped":0,"left_out":3});
+    assert_eq!(all["counts"], counts, "{all}");
+    let file = |all: &Value, path: &str| {
+        let files = all["files"].as_array().unwrap();
+        files.iter().find(|x| x["path"] == path).unwrap().clone()
+    };
+    let (signed, risky) = (
+        file(&all, "Print/Get-Batch.ps1"),
+        file(&all, "Restart-Batch.ps1"),
+    );
+    assert_eq!(
+        (&signed["status"], &risky["status"]),
+        (&json!("signed"), &json!("awaiting_approval"))
+    );
+    assert_eq!(file(&all, "Tools/agent.exe")["status"], "left_out");
+    let copy = |file: &Value| {
+        format!(
+            "/v1/orgs/{org}/scripts/{}/signed",
+            file["id"].as_str().unwrap()
+        )
+    };
+    let fetched = ask(ours.clone(), "GET", copy(&signed), vec![]).await;
+    assert!(fetched.0 == 200 && fetched.2.starts_with(clean));
+    // A person has to read the risky one. The token can't download it, and can't approve it.
+    assert_eq!(ask(ours.clone(), "GET", copy(&risky), vec![]).await.0, 409);
+    let id: Uuid = risky["id"].as_str().unwrap().parse().unwrap();
+    let decide = format!("/v1/orgs/{org}/requests/{id}/decisions");
+    let approve = json!({"decision":"approve"});
+    let tried = ask(
+        ours.clone(),
+        "POST",
+        decide.clone(),
+        approve.to_string().into(),
+    )
+    .await;
+    assert_eq!(tried.0, 403);
+    let (status, page) = text(f, reviewer, &format!("/orgs/{org}/folders/{folder}")).await;
+    assert!(status == 200 && page.contains("Batch 001") && page.contains("Restart-Batch.ps1"));
+    assert!(json_as(f, &decide, reviewer, approve).await.0.is_success());
+    settle(f, reviewer, id).await;
+    assert_eq!(ask(ours, "GET", copy(&risky), vec![]).await.0, 200);
+}

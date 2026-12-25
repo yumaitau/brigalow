@@ -114,3 +114,11 @@ jobs:
         if: always()
         shell: pwsh
         run: scripts/windows/test_report.ps1
+      - name: Sending a folder, in Windows PowerShell 5.1
+        if: always()
+        shell: powershell
+        run: scripts/windows/test_send.ps1
+      - name: Sending a folder, in PowerShell 7
+        if: always()
+        shell: pwsh
+        run: scripts/windows/test_send.ps1

@@ -539,6 +539,8 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
         assert_eq!(fetched.status(), wanted);
     }
 
+    folders::a_token_can_send_one(&f, [&tokens[1], &tokens[0]], &reviewer).await;
+
     // AT-SCR-10: a pipeline hears about line endings when it uploads, and the script is still signed as it is.
     for (name, script, codes) in [
         ("Linux.ps1", &b"Get-Date\n"[..], vec!["unix-line-endings"]),

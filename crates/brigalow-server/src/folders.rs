@@ -53,8 +53,15 @@ const STALLED: Duration = Duration::from_secs(60);
 const ALREADY_SIGNED: &str =
     "It already has a signature. Check in Windows that it\u{2019}s one you trust.";
 
+pub const API_NEW: &str = "/v1/orgs/{org}/projects/{id}/folders";
+pub const API_FOLDER: &str = "/v1/orgs/{org}/folders/{id}";
+pub const API_FILES: &str = "/v1/orgs/{org}/folders/{id}/files";
+
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route(API_NEW, post(api_create))
+        .route(API_FOLDER, get(api_folder).post(api_progress))
+        .route(API_FILES, post(api_add))
         .route("/orgs/{org}/folders", get(index).post(create))
         .route("/orgs/{org}/folders/{id}", get(page).post(progress))
         .route("/orgs/{org}/folders/{id}/sent", get(sent))
@@ -227,22 +234,38 @@ async fn create(
     web::check_origin(&state, &headers)?;
     let session = viewer(&state, &headers, org).await?;
     web::csrf(&session, Some(&form.csrf))?;
-    let p = &session.principal;
+    let new = NewFolder {
+        name: form.name,
+        files: form.files,
+        reference: form.reference,
+    };
+    start(&state, &session.principal, form.project, new).await
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewFolder {
+    name: String,
+    /// How many files there are to send.
+    files: i32,
+    #[serde(default)]
+    reference: String,
+}
+async fn start(state: &AppState, p: &Principal, project: Uuid, new: NewFolder) -> Result<Response> {
     if !p.allows(Action::Submit) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
-    if !intake::takes_uploads(&state, org, form.project) || !p.permits_scope(form.project, None) {
+    if !intake::takes_uploads(state, p.org_id, project) || !p.permits_scope(project, None) {
         return Err(WebError(StatusCode::NOT_FOUND));
     }
     let id = state
         .store
-        .tenant(org)
+        .tenant(p.org_id)
         .create_folder(
             &p.actor,
-            form.project,
-            &named(&form.name),
-            clean(&form.reference, 100).as_deref(),
-            fits(form.files)?,
+            project,
+            &named(&new.name),
+            clean(&new.reference, 100).as_deref(),
+            fits(new.files)?,
         )
         .await?;
     Ok((StatusCode::CREATED, Json(serde_json::json!({ "id": id }))).into_response())
@@ -253,6 +276,14 @@ async fn visible(state: &AppState, p: &Principal, id: Uuid) -> Result<Folder> {
     folder
         .filter(|f| p.permits_scope(f.project, None) && (intake::sees_all(p) || f.owner == p.actor))
         .ok_or(WebError(StatusCode::NOT_FOUND))
+}
+/// The same, for someone who wants to add to it.
+async fn own(state: &AppState, p: &Principal, id: Uuid) -> Result<Folder> {
+    let folder = visible(state, p, id).await?;
+    match p.allows(Action::Submit) && folder.owner == p.actor {
+        true => Ok(folder),
+        false => Err(WebError(StatusCode::FORBIDDEN)),
+    }
 }
 #[derive(Deserialize)]
 struct ProgressForm {
@@ -270,13 +301,17 @@ async fn progress(
     web::check_origin(&state, &headers)?;
     let session = viewer(&state, &headers, org).await?;
     web::csrf(&session, Some(&form.csrf))?;
-    let p = &session.principal;
-    let folder = visible(&state, p, id).await?;
-    if !p.allows(Action::Submit) || folder.owner != p.actor {
-        return Err(WebError(StatusCode::FORBIDDEN));
-    }
-    let tenant = state.store.tenant(org);
-    match form.files {
+    moved(&state, &session.principal, id, form.files).await
+}
+async fn moved(
+    state: &AppState,
+    p: &Principal,
+    id: Uuid,
+    files: Option<i32>,
+) -> Result<Json<serde_json::Value>> {
+    own(state, p, id).await?;
+    let tenant = state.store.tenant(p.org_id);
+    match files {
         Some(files) => tenant.resume_folder(&p.actor, id, fits(files)?).await?,
         None => tenant.finish_folder(&p.actor, id).await?,
     }
@@ -314,10 +349,7 @@ async fn add(
     web::check_origin(&state, &headers)?;
     let session = viewer(&state, &headers, org).await?;
     let p = &session.principal;
-    let folder = visible(&state, p, id).await?;
-    if !p.allows(Action::Submit) || folder.owner != p.actor {
-        return Err(WebError(StatusCode::FORBIDDEN));
-    }
+    let folder = own(&state, p, id).await?;
     let _turn = intake::turn(&state).await?;
     let mut part = Part::default();
     while let Some(field) = form.next_field().await.map_err(bad)? {
@@ -335,6 +367,17 @@ async fn add(
     }
     web::csrf(&session, part.csrf.as_deref())?;
     let path = part.path.ok_or(WebError(StatusCode::BAD_REQUEST))?;
+    put(&state, p, &folder, path, part.skipped, part.content).await
+}
+/// Puts one file in its place in a folder, or says why it can't go there.
+async fn put(
+    state: &AppState,
+    p: &Principal,
+    folder: &Folder,
+    path: String,
+    skipped: Option<String>,
+    content: Option<Vec<u8>>,
+) -> Result<Response> {
     let answer = |result: &str, message: &str| {
         let body = serde_json::json!({ "result": result, "message": message });
         Ok(Json(body).into_response())
@@ -345,10 +388,10 @@ async fn add(
         folder: folder.id,
         path: &path,
     };
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.tenant(p.org_id);
     let sent = match odd {
         true => Err(Refused::Because("Its name, or a folder\u{2019}s name, has something in it that Windows doesn\u{2019}t allow. It\u{2019}s shown here with _ instead. Rename it, then choose the folder again.".into())),
-        false => one(&state, p, &folder, place, part.skipped, part.content).await,
+        false => one(state, p, folder, place, skipped, content).await,
     };
     match sent {
         Ok(true) => answer("sent", ""),
@@ -372,6 +415,110 @@ async fn add(
         Err(Refused::Broken) => Err(WebError(StatusCode::SERVICE_UNAVAILABLE)),
     }
 }
+// The same folders, for a script or a build system that signs in with a token. They follow the browser's rules, and
+// reviewers see them on the same pages.
+
+async fn api_create(
+    State(state): State<AppState>,
+    Path((org, project)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    Json(new): Json<NewFolder>,
+) -> Result<Response> {
+    let p = intake::caller(&state, &headers, org, Some(project), true).await?;
+    start(&state, &p, project, new).await
+}
+async fn api_caller(
+    state: &AppState,
+    headers: &HeaderMap,
+    org: Uuid,
+    id: Uuid,
+    mutating: bool,
+) -> Result<Principal> {
+    let folder = state.store.tenant(org).folder(id).await?;
+    intake::caller(state, headers, org, folder.map(|f| f.project), mutating).await
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Progress {
+    /// How many files there are to send this time. Left out at the end.
+    #[serde(default)]
+    files: Option<i32>,
+}
+async fn api_progress(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    Json(progress): Json<Progress>,
+) -> Result<Json<serde_json::Value>> {
+    let p = api_caller(&state, &headers, org, id, true).await?;
+    moved(&state, &p, id, progress.files).await
+}
+#[derive(Deserialize)]
+struct AddQuery {
+    path: String,
+    /// Why the contents aren't here: `big`, `unreadable` or `not_sent`.
+    skipped: Option<String>,
+}
+async fn api_add(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(Uuid, Uuid)>,
+    Query(query): Query<AddQuery>,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Response> {
+    let p = api_caller(&state, &headers, org, id, true).await?;
+    let folder = own(&state, &p, id).await?;
+    let _turn = intake::turn(&state).await?;
+    let content = match query.skipped {
+        Some(_) => None,
+        None => Some(intake::read(body, MAX_SCRIPT_BYTES).await?),
+    };
+    put(&state, &p, &folder, query.path, query.skipped, content).await
+}
+/// Everything about a folder in one answer, so waiting for a thousand files doesn't take a thousand questions.
+async fn api_folder(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>> {
+    let p = api_caller(&state, &headers, org, id, false).await?;
+    if !intake::enabled(&state, org) {
+        return Err(WebError(StatusCode::NOT_FOUND));
+    }
+    if !p.allows(Action::Read) {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    let folder = visible(&state, &p, id).await?;
+    let files = state.store.tenant(org).folder_files(id).await?;
+    let people = people_in(&state, &p, &folder, &files).await?;
+    let now = crate::auth::now();
+    let each = files.into_iter().map(|file| {
+        let settled = file.settled;
+        let listed = file.file.as_ref().ok();
+        let status = listed.map_or(LEFT_OUT, crate::outcome::state).to_string();
+        let sha256 = listed.map(|l| l.intake.sha256.clone());
+        let line = line(file, &p, now, &people);
+        serde_json::json!({
+            "path": line.path,
+            "id": line.id,
+            "status": status,
+            "message": line.note,
+            "sha256": sha256,
+            "settled": settled,
+        })
+    });
+    let c = folder.counts;
+    Ok(Json(serde_json::json!({
+        "id": id,
+        "name": folder.name,
+        "reference": folder.reference,
+        "expected": folder.expected,
+        "all_sent": folder.sent_at.is_some(),
+        "counts": {"files": c.files, "busy": c.busy, "review": c.review, "signed": c.signed, "stopped": c.stopped, "left_out": c.left_out},
+        "files": each.collect::<Vec<_>>(),
+    })))
+}
+
 /// Sends one file for checking. False if an identical one is already in the folder.
 async fn one(
     state: &AppState,

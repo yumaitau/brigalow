@@ -9,7 +9,7 @@ use crate::{
 };
 use askama::Template;
 use axum::{
-    body::Bytes,
+    body::Body,
     extract::{DefaultBodyLimit, Multipart, Path, Query, State},
     http::{header, HeaderMap, StatusCode},
     response::{Html, IntoResponse, Redirect, Response},
@@ -208,7 +208,6 @@ pub(crate) async fn projects(state: &AppState, org: Uuid) -> Result<Vec<(Uuid, S
     }
     Ok(projects)
 }
-/// Uploads hold a lot of memory while they're read, so they take turns.
 /// The policies uploads use now: the project, the policy's name, and whether it's the one with reviewers.
 pub(crate) fn policies_in_use(state: &AppState, org: Uuid) -> Vec<(Uuid, String, bool)> {
     let bindings = state.intake.iter().flat_map(|s| s.bindings.iter());
@@ -222,6 +221,7 @@ pub(crate) fn policies_in_use(state: &AppState, org: Uuid) -> Vec<(Uuid, String,
         })
         .collect()
 }
+/// Uploads hold a lot of memory while they're read, so they take turns.
 pub(crate) async fn turn(state: &AppState) -> Result<tokio::sync::SemaphorePermit<'_>> {
     let turn = service(state)?.uploads.acquire().await;
     turn.map_err(|_| WebError(StatusCode::SERVICE_UNAVAILABLE))
@@ -259,10 +259,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/orgs/{org}/scripts/{id}/download", get(download_page))
         .route("/orgs/{org}/scripts/{id}/original", get(original_page))
-        .route(
-            UPLOAD,
-            post(upload_api).layer(DefaultBodyLimit::max(MAX_PROGRAM_BYTES)),
-        )
+        .route(UPLOAD, post(upload_api))
         .route(STATUS, get(status_api))
         .route(SIGNED, get(download_api))
 }
@@ -1864,21 +1861,17 @@ async fn upload_api(
     Path((org, project)): Path<(Uuid, Uuid)>,
     Query(query): Query<UploadQuery>,
     headers: HeaderMap,
-    body: Bytes,
+    body: Body,
 ) -> Result<Response> {
-    let binding = state
-        .intake
-        .as_ref()
-        .and_then(|s| s.binding(org, project))
-        .cloned();
-    let scope = scope(&state, org, binding.as_ref()).await?;
-    let p = web::authenticate(&state, &headers, org, scope.as_ref(), true).await?;
-    if binding.is_none() || !p.permits_scope(project, None) {
+    let p = caller(&state, &headers, org, Some(project), true).await?;
+    if !takes_uploads(&state, org, project) || !p.permits_scope(project, None) {
         return Err(WebError(StatusCode::NOT_FOUND));
     }
     if !p.allows(Action::Submit) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
+    let _turn = turn(&state).await?;
+    let content = read(body, MAX_PROGRAM_BYTES).await?;
     Ok(
         match accept(
             &state,
@@ -1886,7 +1879,7 @@ async fn upload_api(
             project,
             &query.name,
             Said::new(query.reference.as_deref(), query.origin.as_deref()),
-            body.into(),
+            content,
             None,
         )
         .await
@@ -1897,13 +1890,38 @@ async fn upload_api(
                 let answer = serde_json::json!({"id":id,"warnings":warnings});
                 (StatusCode::ACCEPTED, Json(answer)).into_response()
             }
-            Err(refused) => (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                Json(serde_json::json!({"error":refused.message()})),
-            )
-                .into_response(),
+            Err(refused) => {
+                // A pipeline has to tell "not this file" from "not yet".
+                let status = match refused {
+                    Refused::Because(_) => StatusCode::UNPROCESSABLE_ENTITY,
+                    Refused::Full => StatusCode::TOO_MANY_REQUESTS,
+                    Refused::Broken | Refused::Undecided => StatusCode::SERVICE_UNAVAILABLE,
+                };
+                let answer = Json(serde_json::json!({"error":refused.message()}));
+                (status, answer).into_response()
+            }
         },
     )
+}
+/// A whole request, once whoever sent it is known. Nothing is kept for anyone else.
+pub(crate) async fn read(body: Body, most: usize) -> Result<Vec<u8>> {
+    let bytes = axum::body::to_bytes(body, most).await;
+    bytes
+        .map(Vec::from)
+        .map_err(|_| WebError(StatusCode::PAYLOAD_TOO_LARGE))
+}
+/// Who is using the API, about files in this project.
+pub(crate) async fn caller(
+    state: &AppState,
+    headers: &HeaderMap,
+    org: Uuid,
+    project: Option<Uuid>,
+    mutating: bool,
+) -> Result<Principal> {
+    // Workload tokens are scoped by server-owned configuration, never by the caller.
+    let binding = project.and_then(|p| state.intake.as_ref()?.binding(org, p));
+    let scope = scope(state, org, binding).await?;
+    web::authenticate(state, headers, org, scope.as_ref(), mutating).await
 }
 /// Workload tokens act within the automatic policy, chosen by server configuration.
 async fn scope(state: &AppState, org: Uuid, binding: Option<&Binding>) -> Result<Option<Scope>> {
@@ -1924,16 +1942,9 @@ async fn api_principal(
     org: Uuid,
     id: Uuid,
 ) -> Result<Principal> {
-    // Workload tokens are scoped by server-owned configuration, never by the caller.
-    let project = state
-        .store
-        .tenant(org)
-        .intake_only(id)
-        .await?
-        .map(|l| l.intake.project);
-    let binding = project.and_then(|p| state.intake.as_ref()?.binding(org, p));
-    let scope = scope(state, org, binding).await?;
-    let p = web::authenticate(state, headers, org, scope.as_ref(), false).await?;
+    let listed = state.store.tenant(org).intake_only(id).await?;
+    let project = listed.map(|l| l.intake.project);
+    let p = caller(state, headers, org, project, false).await?;
     service(state)?;
     if !p.allows(Action::Read) {
         return Err(WebError(StatusCode::FORBIDDEN));
