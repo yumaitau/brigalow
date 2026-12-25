@@ -287,6 +287,61 @@ pub fn valid_name(name: &str) -> bool {
             .chars()
             .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '.' | '-' | '_' | '(' | ')'))
 }
+/// The most files one folder can have. A bigger one can be sent a part at a time.
+pub const MAX_FOLDER_FILES: usize = 1000;
+fn not_in_names(c: char) -> bool {
+    let reserved = matches!(c, '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|');
+    c.is_control() || reserved || crate::text::disguises(c)
+}
+/// A path that's safe to show in place of one that isn't. Every part that had to change has an underscore.
+pub fn safe_path(path: &str) -> String {
+    let part = |part: &str| {
+        let clean: String = part
+            .chars()
+            .map(|c| if not_in_names(c) { '_' } else { c })
+            .collect();
+        let clean = clean.trim_matches(' ').trim_end_matches(['.', ' ']);
+        match clean == part && valid_path(clean) {
+            true => clean.to_string(),
+            false => format!("_{clean}"),
+        }
+    };
+    let parts: Vec<_> = path
+        .split('/')
+        .filter(|p| !p.is_empty())
+        .map(part)
+        .collect();
+    let whole = parts.join("/");
+    match valid_path(&whole) {
+        true => whole,
+        false => "_".into(),
+    }
+}
+/// Whether a file's place in a folder is safe to show, and to use again in a .zip file on Windows. The browser
+/// sends it, so it could say anything.
+pub fn valid_path(path: &str) -> bool {
+    let bad = not_in_names;
+    // Windows treats these as devices, whatever comes after the dot.
+    let device = |part: &str| {
+        let name = part.split('.').next().unwrap_or_default().trim_end();
+        let name = name.to_ascii_uppercase();
+        let numbered = |start| {
+            let rest = name.strip_prefix(start);
+            rest.is_some_and(|n| {
+                n.chars().count() == 1 && n != "0" && n.chars().all(char::is_numeric)
+            })
+        };
+        matches!(name.as_str(), "CON" | "PRN" | "AUX" | "NUL") || numbered("COM") || numbered("LPT")
+    };
+    path.chars().count() <= 1000
+        && path.split('/').all(|part| {
+            !part.is_empty()
+                && !part.contains(bad)
+                && !part.starts_with(' ')
+                && !part.ends_with(['.', ' '])
+                && !device(part)
+        })
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -420,5 +475,52 @@ mod tests {
         ] {
             assert!(!valid_name(bad), "{bad}");
         }
+    }
+    #[test]
+    fn a_path_cannot_leave_its_folder_or_fool_windows() {
+        for good in [
+            "Get-Report.ps1",
+            "Finance scripts/Month end/Get-Report.ps1",
+            "Finance scripts/..old/Get-Report.ps1",
+            "Bücher/v1.2/Get-Report (copy).ps1",
+            "console/com10/Get-Report.ps1",
+        ] {
+            assert!(valid_path(good), "{good}");
+        }
+        for bad in [
+            "",
+            "/Get-Report.ps1",
+            "../Get-Report.ps1",
+            "a/../../Get-Report.ps1",
+            "a/./Get-Report.ps1",
+            "a//Get-Report.ps1",
+            "a/",
+            "a\\Get-Report.ps1",
+            "C:/Get-Report.ps1",
+            "a/Get-Report.ps1:hidden",
+            "a /Get-Report.ps1",
+            "a/ Get-Report.ps1",
+            "a./Get-Report.ps1",
+            "a/Get-\u{202e}1sp.ps1",
+            "a/Get\nReport.ps1",
+            "nul/Get-Report.ps1",
+            "a/COM1.ps1",
+            "a/lpt\u{b9}.ps1",
+        ] {
+            assert!(!valid_path(bad), "{bad:?}");
+        }
+        assert!(!valid_path(&"a".repeat(1001)));
+        for (bad, shown) in [
+            ("../Get-Report.ps1", "_/Get-Report.ps1"),
+            ("a/What?.ps1", "a/_What_.ps1"),
+            ("/a//b.ps1", "a/b.ps1"),
+            ("nul/b.ps1", "_nul/b.ps1"),
+            ("a /b.ps1", "_a/b.ps1"),
+            ("///", "_"),
+        ] {
+            assert_eq!(safe_path(bad), shown);
+        }
+        assert_eq!(safe_path(&"a".repeat(1001)), "_");
+        assert_eq!(safe_path("Fine/b.ps1"), "Fine/b.ps1");
     }
 }

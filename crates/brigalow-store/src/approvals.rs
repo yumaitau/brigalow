@@ -71,12 +71,18 @@ impl Tenant {
         tx.commit().await?;
         Ok(rows.into_iter().map(|(r, p)| (r.0, p.0)).collect())
     }
-    /// Soonest deadline first.
+    /// Soonest deadline first, without their keys, which are long and which nobody needs until it's signed. Folders
+    /// can have thousands of files between them, so if there's ever a limit to hit, they hit it first.
     pub async fn pending_requests(&self) -> Result<Vec<SignRequest>, Error> {
         let mut tx = self.begin().await?;
-        let rows:Vec<Json<SignRequest>>=sqlx::query_scalar("SELECT record FROM brigalow.sign_requests WHERE org_id=$1 AND state='awaiting_approval' AND (record->'approval'->>'expires_at')::bigint>floor(extract(epoch FROM clock_timestamp()))::bigint ORDER BY (record->'approval'->>'expires_at')::bigint, id LIMIT 100").bind(self.org_id).fetch_all(&mut *tx).await?;
+        let rows:Vec<Json<SignRequest>>=sqlx::query_scalar("SELECT r.record || '{\"key\":null,\"output\":null,\"timestamp\":null}' FROM brigalow.sign_requests r
+             LEFT JOIN brigalow.script_intakes i ON i.org_id=r.org_id AND i.id=r.id
+             WHERE r.org_id=$1 AND r.state='awaiting_approval' AND (r.record->'approval'->>'expires_at')::bigint>floor(extract(epoch FROM clock_timestamp()))::bigint
+             ORDER BY i.folder_id IS NOT NULL, (r.record->'approval'->>'expires_at')::bigint, r.id LIMIT 5000").bind(self.org_id).fetch_all(&mut *tx).await?;
         tx.commit().await?;
-        Ok(rows.into_iter().map(|r| r.0).collect())
+        let mut rows: Vec<_> = rows.into_iter().map(|r| r.0).collect();
+        rows.sort_by_key(|r| r.approval.as_ref().map(|a| a.expires_at));
+        Ok(rows)
     }
 
     pub(crate) async fn now(tx: &mut Transaction<'_, Postgres>) -> Result<i64, Error> {

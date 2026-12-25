@@ -13,6 +13,7 @@ pub mod activity;
 pub mod admin;
 pub mod approvals;
 mod checkpoints;
+pub mod folders;
 pub mod identity;
 pub mod intake;
 pub mod intel;
@@ -44,6 +45,8 @@ pub enum Error {
     Audit,
     #[error("object not found")]
     NotFound,
+    #[error("an earlier version is still being decided")]
+    Kept,
 }
 impl From<sqlx::Error> for Error {
     fn from(_: sqlx::Error) -> Self {

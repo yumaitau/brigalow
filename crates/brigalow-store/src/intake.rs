@@ -1,5 +1,6 @@
 use crate::{
     approvals::{progress, Progress},
+    folders::Place,
     *,
 };
 use brigalow_core::{
@@ -26,7 +27,13 @@ type Stored = (
     Option<Json<Progress>>,
 );
 impl Tenant {
-    pub async fn create_intake(&self, intake: &Intake, content: &[u8]) -> Result<(), Error> {
+    /// `place` is where it goes in its owner's folder, if it came with one.
+    pub async fn create_intake(
+        &self,
+        intake: &Intake,
+        content: &[u8],
+        place: Option<Place<'_>>,
+    ) -> Result<(), Error> {
         if intake.state != State::Scanning || intake.principal.org_id != self.org_id {
             return Err(Error::Invalid);
         }
@@ -40,10 +47,11 @@ impl Tenant {
         .bind(&intake.principal.actor)
         .fetch_one(&mut *tx)
         .await?;
-        if active >= 50 {
+        // A folder leaves some room, so its owner can still upload something urgent.
+        if active >= if place.is_some() { 40 } else { 50 } {
             return Err(Error::Conflict);
         }
-        sqlx::query("INSERT INTO brigalow.script_intakes (org_id,id,project_id,submitter,content,state,record) VALUES ($1,$2,$3,$4,$5,$6,$7)")
+        sqlx::query("INSERT INTO brigalow.script_intakes (org_id,id,project_id,submitter,content,state,record,folder_id,folder_path) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)")
             .bind(self.org_id)
             .bind(intake.id)
             .bind(intake.project)
@@ -51,14 +59,27 @@ impl Tenant {
             .bind(content)
             .bind(intake.state.as_str())
             .bind(Json(intake))
+            .bind(place.map(|p| p.folder))
+            .bind(place.map(|p| p.path))
             .execute(&mut *tx)
             .await?;
+        let mut details = serde_json::json!({"name":intake.name,"sha256":intake.sha256,"size":intake.size,"reference":intake.reference,"origin":intake.origin});
+        if let Some(place) = place {
+            let placed = self
+                .place(&mut tx, &intake.principal.actor, place, Ok(intake.id))
+                .await?;
+            if placed == folders::Placed::Kept {
+                return Err(Error::Kept);
+            }
+            details["folder"] = place.folder.to_string().into();
+            details["path"] = place.path.into();
+        }
         self.append(
             &mut tx,
             &intake.principal.actor,
             "script.uploaded",
             &intake.id.to_string(),
-            serde_json::json!({"name":intake.name,"sha256":intake.sha256,"size":intake.size,"reference":intake.reference,"origin":intake.origin}),
+            details,
         )
         .await?;
         tx.commit().await?;

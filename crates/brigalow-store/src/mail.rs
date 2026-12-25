@@ -170,13 +170,14 @@ impl Tenant {
         tx.commit().await?;
         Ok(())
     }
-    /// Requests that needed a person and closed in the last day.
+    /// Requests that needed a person and closed in the last day. Folders have a message of their own.
     pub async fn just_closed(&self) -> Result<Vec<SignRequest>, Error> {
         let mut tx = self.begin().await?;
         let rows: Vec<Json<SignRequest>> = sqlx::query_scalar(
-            "SELECT record FROM brigalow.sign_requests WHERE org_id=$1 AND closed_at>clock_timestamp()-interval '1 day'
-             AND jsonb_typeof(record->'approval')='object' AND state IN ('signed','rejected','expired','failed')
-             ORDER BY closed_at, id LIMIT 500",
+            "SELECT r.record FROM brigalow.sign_requests r WHERE r.org_id=$1 AND r.closed_at>clock_timestamp()-interval '1 day'
+             AND jsonb_typeof(r.record->'approval')='object' AND r.state IN ('signed','rejected','expired','failed')
+             AND NOT EXISTS (SELECT 1 FROM brigalow.script_intakes i WHERE i.org_id=r.org_id AND i.id=r.id AND i.folder_id IS NOT NULL)
+             ORDER BY r.closed_at, r.id LIMIT 500",
         )
         .bind(self.org_id)
         .fetch_all(&mut *tx)
