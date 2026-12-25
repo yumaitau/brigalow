@@ -99,8 +99,14 @@ function Connect-Person {
     if (-not $az.Count) { throw [StopSending] 'Signing in as you needs the Azure CLI. Install it, or leave out -Application and use a token.' }
     $scope = "api://$Application/cli"
     $where = @(if ($Tenant) { '--tenant', $Tenant })
+    if ($Tenant) {
+        # Someone can be signed in to the Azure CLI with several accounts. On its own, a tenant doesn't choose between them.
+        $known = & $az[0].Source account list --all --output json | Out-String | ConvertFrom-Json
+        $mine = @($known | ForEach-Object { $_ } | Where-Object { $_ -and $_.tenantId -eq $Tenant })
+        if ($mine.Count) { $where = '--subscription', $mine[0].id }
+    }
     $proof = & $az[0].Source account get-access-token --scope $scope --query accessToken --output tsv @where
-    if ($LASTEXITCODE -or -not $proof) { throw [StopSending] "The Azure CLI couldn't sign you in. Run this, then try again: az login --scope $scope $where" }
+    if ($LASTEXITCODE -or -not $proof) { throw [StopSending] "The Azure CLI couldn't sign you in. Run this, then try again: az login --scope $scope$(if ($Tenant) { " --tenant $Tenant" })" }
     $headers = $client.DefaultRequestHeaders
     foreach ($name in 'Cookie', 'X-CSRF-Token', 'Origin') { [void] $headers.Remove($name) }
     $request = New-Object Net.Http.HttpRequestMessage([Net.Http.HttpMethod]::Post, "$site/auth/$Organisation/entra/cli")

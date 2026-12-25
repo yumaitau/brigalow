@@ -129,21 +129,23 @@ try {
     # As a person, with a stand-in for the Azure CLI. The session ends part way, as a real one does after an hour.
     $env:BRIGALOW_TOKEN = $null
     $app = [string] [guid]::NewGuid()
+    $tenant = [string] [guid]::NewGuid()
+    $accounts = '[{"id":"not-this-one","tenantId":"' + [guid]::NewGuid() + '"},{"id":"this-one","tenantId":"' + $tenant + '"}]'
     $bin = Join-Path $work 'bin'
     [void] [IO.Directory]::CreateDirectory($bin)
     if ($env:OS -eq 'Windows_NT') {
-        [IO.File]::WriteAllText((Join-Path $bin 'az.cmd'), "@echo %* > `"$bin\asked.txt`"`r`n@if exist `"$bin\out`" exit /b 1`r`n@echo proof-of-sam`r`n")
+        [IO.File]::WriteAllText((Join-Path $bin 'az.cmd'), "@echo %* > `"$bin\asked.txt`"`r`n@if exist `"$bin\out`" exit /b 1`r`n@if `"%2`"==`"list`" (echo $accounts) else echo proof-of-sam`r`n")
     } else {
-        [IO.File]::WriteAllText((Join-Path $bin 'az'), "#!/bin/sh`necho `"`$@`" > '$bin/asked.txt'`n[ ! -e '$bin/out' ] || exit 1`necho proof-of-sam`n")
+        [IO.File]::WriteAllText((Join-Path $bin 'az'), "#!/bin/sh`necho `"`$@`" > '$bin/asked.txt'`n[ ! -e '$bin/out' ] || exit 1`nif [ `"`$2`" = list ]; then echo '$accounts'; else echo proof-of-sam; fi`n")
         chmod +x (Join-Path $bin 'az')
     }
     $env:PATH = $bin + [IO.Path]::PathSeparator + $env:PATH
     [void] (& $log)
     [void] (& $control '401/1')
     $mine = Join-Path $work 'Mine'
-    $person = & $run '-Application', $app, '-Tenant', 'example.gov.au' $mine
+    $person = & $run '-Application', $app, '-Tenant', $tenant $mine
     $did = & $log
-    Check 'a person can send files as themselves, without a token' ($person.Code -eq 2 -and (& $copy 'Get-Total.ps1' $mine) -like '*# SIG*' -and ([IO.File]::ReadAllText((Join-Path $bin 'asked.txt'))) -like "*get-access-token*api://$app/cli*--tenant example.gov.au*")
+    Check 'a person can send files as themselves, without a token' ($person.Code -eq 2 -and (& $copy 'Get-Total.ps1' $mine) -like '*# SIG*' -and ([IO.File]::ReadAllText((Join-Path $bin 'asked.txt'))) -like "*get-access-token*api://$app/cli*--subscription this-one*")
     Check 'it signs in again when the session ends, and carries on' (@($did | Where-Object { $_.What -eq 'sign in' }).Count -eq 2 -and @($did | Where-Object { $_.What -eq 'folder' }).Count -eq 1)
     [IO.File]::WriteAllText((Join-Path $bin 'out'), '')
     $out = & $run '-Application', $app $mine
