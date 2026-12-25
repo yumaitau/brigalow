@@ -251,3 +251,6 @@ if __name__ == "__main__":
     if os.environ.get("SANDBOX_REUSABLE") != "1":
         threading.Thread(target=lambda: (time.sleep(IDLE_SECONDS), os._exit(0)), daemon=True).start()
     http.server.ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+    # It has answered, and won't answer again. The container stops when this does, which on a busy computer could cut
+    # the answer off before it was read.
+    time.sleep(2)

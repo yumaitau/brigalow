@@ -99,3 +99,18 @@ jobs:
           echo "$RUNNER_TEMP/linux-amd64" >> "$GITHUB_PATH"
       - name: Render draft chart locally only
         run: python3 scripts/test_helm.py
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Signing report, in Windows PowerShell 5.1
+        shell: powershell
+        run: scripts/windows/test_report.ps1
+      - name: Signing report, in PowerShell 7
+        if: always()
+        shell: pwsh
+        run: scripts/windows/test_report.ps1

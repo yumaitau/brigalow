@@ -18,7 +18,9 @@ here = pathlib.Path(__file__).resolve().parent
 tag = "brigalow-sandbox-test:" + secrets.token_hex(4)
 CLIENT = """import json,sys,urllib.request
 r=urllib.request.Request('http://127.0.0.1:8088/scan',data=sys.stdin.buffer.read(),headers={'authorization':'Bearer '+sys.argv[1]})
-print(urllib.request.urlopen(r,timeout=230).read().decode())"""
+report=urllib.request.urlopen(r,timeout=230).read().decode()
+# The sandbox stops as soon as it has answered, so this has to come from in here.
+print(json.dumps({"report":json.loads(report),"memory":int(open('/sys/fs/cgroup/memory.peak').read())}))"""
 # Assembled at run time: endpoint protection on developer machines quarantines the literal string.
 EICAR = "X5O!P%@AP[4\\PZX54(P^)7CC)7}$" + "EICAR-STANDARD-" + "ANTIVIRUS-TEST-FILE!$H+H*"
 
@@ -67,10 +69,10 @@ def scan(name):
         content = SAMPLES[name] if isinstance(SAMPLES[name], bytes) else SAMPLES[name].encode()
         body = {"version": 1, "nonce": str(uuid.uuid4()), "name": name if "." in name else name + ".ps1", "content": base64.b64encode(content).decode()}
         docker("exec", container, "python3", "-c", "import time,socket\nfor _ in range(100):\n try: socket.create_connection(('127.0.0.1',8088),1); break\n except OSError: time.sleep(.1)")
-        report = json.loads(docker("exec", "-i", container, "python3", "-I", "-c", CLIENT, token, input=json.dumps(body).encode()))
+        answer = json.loads(docker("exec", "-i", container, "python3", "-I", "-c", CLIENT, token, input=json.dumps(body).encode()))
+        report = answer["report"]
         assert report["nonce"] == body["nonce"] and report["antivirus"]["completed"], name
-        peak = docker("exec", container, "cat", "/sys/fs/cgroup/memory.peak")
-        print(f"{name}: used up to {int(peak) / 2**30:.1f} GB of {MEMORY}")
+        print(f"{name}: used up to {answer['memory'] / 2**30:.1f} GB of {MEMORY}")
         return report
     finally:
         docker("rm", "-f", container)

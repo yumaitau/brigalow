@@ -1,0 +1,125 @@
+<#
+Tests Get-SigningReport.ps1 on a real Windows computer. It adds two test certificates to this computer's stores and
+takes them out again, so run it as an administrator on a computer you can throw away, such as a GitHub runner.
+#>
+Set-StrictMode -Version 2
+$ErrorActionPreference = 'Stop'
+$tool = Join-Path $PSScriptRoot 'Get-SigningReport.ps1'
+$work = Join-Path ([IO.Path]::GetTempPath()) ('report-' + [guid]::NewGuid())
+$share = Join-Path $work 'scripts'
+[void] (New-Item -ItemType Directory -Path "$share\Finance\Month end", "$share\Old", "$share\Locked", "$share\Odd [names]")
+$fails = @()
+function Check([string] $What, [bool] $Good) {
+    if ($Good) { "ok    $What" } else { "FAIL  $What"; $script:fails += $What }
+}
+$old = @{ CertStoreLocation = 'Cert:\CurrentUser\My'; Type = 'CodeSigningCert'; NotAfter = (Get-Date).AddDays(3) }
+$ours = New-SelfSignedCertificate @old -Subject 'CN=Example Department, O=Example'
+$theirs = New-SelfSignedCertificate @old -Subject 'CN=Somebody Else, O=Elsewhere'
+$public = Join-Path $work 'ours.cer'
+[void] (Export-Certificate -Cert $ours -FilePath $public)
+$trusted = foreach ($store in 'Root', 'TrustedPublisher') { Import-Certificate -FilePath $public -CertStoreLocation "Cert:\LocalMachine\$store" }
+try {
+    $script = "Get-Date`r`n"
+    $write = { param($File, $Text = $script) [IO.File]::WriteAllText($File, $Text, (New-Object Text.UTF8Encoding($true))) }
+    $zip = {
+        param($File, [string[]] $Parts)
+        Add-Type -AssemblyName System.IO.Compression
+        $stream = [IO.File]::Create($File)
+        $archive = New-Object IO.Compression.ZipArchive($stream, [IO.Compression.ZipArchiveMode]::Create)
+        foreach ($part in $Parts) { $entry = $archive.CreateEntry("xl/$part").Open(); $entry.WriteByte(1); $entry.Dispose() }
+        $archive.Dispose()
+    }
+    $odd = 'caf' + [char] 0xe9 + ' ' + [char] 0x65e5 + '.ps1'
+    & $write "$share\plain.ps1"
+    & $write "$share\module.psm1"
+    & $write "$share\signed.ps1"
+    & $write "$share\changed.ps1"
+    & $write "$share\theirs.ps1"
+    & $write "$share\Finance\Month end\plain.ps1"
+    & $write "$share\Odd [names]\[a] 'b', c.ps1"
+    & $write "$share\Odd [names]\$odd"
+    & $write "$share\Odd [names]\=1+1.ps1"
+    & $write "$share\Old\start.bat"
+    & $write "$share\Old\notes.txt"
+    & $write "$share\Old\figures.xls"
+    & $write "$share\Old\password.xlsm" 'not a zip file'
+    & $write "$share\Locked\hidden.ps1"
+    [IO.File]::WriteAllText("$share\wide.ps1", $script, [Text.Encoding]::Unicode)
+    & $zip "$share\none.xlsm" 'workbook.xml'
+    & $zip "$share\macros.xlsm" 'vbaProject.bin'
+    & $zip "$share\older.xlsm" 'vbaProject.bin', 'vbaProjectSignature.bin', 'vbaProjectSignatureAgile.bin'
+    & $zip "$share\newest.xlsm" 'vbaProject.bin', 'vbaProjectSignature.bin', 'vbaProjectSignatureV3.bin'
+    [IO.File]::Copy("$env:SystemRoot\System32\whoami.exe", "$share\tool.exe")
+    foreach ($name in 'signed', 'changed') { [void] (Set-AuthenticodeSignature "$share\$name.ps1" $ours -HashAlgorithm SHA256) }
+    [void] (Set-AuthenticodeSignature "$share\theirs.ps1" $theirs -HashAlgorithm SHA256)
+    $text = [IO.File]::ReadAllText("$share\changed.ps1")
+    [IO.File]::WriteAllText("$share\changed.ps1", $text.Replace('Get-Date', 'Get-Host'), (New-Object Text.UTF8Encoding($true)))
+    # A link that leads back to where it started, which would never end if it were followed.
+    [void] (cmd /c mklink /J "$share\Finance\back" "$share")
+    # Somewhere even an administrator can't look.
+    [void] (icacls "$share\Locked" /deny 'Everyone:(RD)')
+
+    $before = Get-ChildItem $share -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notlike '*\back\*' } | ForEach-Object { (Get-FileHash -LiteralPath $_.FullName).Hash + $_.LastWriteTimeUtc.Ticks }
+
+    $report = Join-Path $work 'report.csv'
+    $said = & $tool -Path $share -Report $report -BatchFolder "$work\ToSign" -BatchSize 4 | Out-String
+    $rows = Import-Csv -LiteralPath $report
+    $result = { param($Name, $Folder = $share) $rows | Where-Object { $_.File -eq $Name -and $_.Folder -eq $Folder } | ForEach-Object { $_.Result } }
+
+    Check 'an unsigned script' ((& $result 'plain.ps1') -eq 'Not signed')
+    Check 'an unsigned module' ((& $result 'module.psm1') -eq 'Not signed')
+    Check 'an unsigned script saved as UTF-16' ((& $result 'wide.ps1') -eq 'Not signed')
+    Check 'a script in a folder with a space' ((& $result 'plain.ps1' "$share\Finance\Month end") -eq 'Not signed')
+    Check 'a script we signed' ((& $result 'signed.ps1') -eq 'Signed')
+    Check 'who signed it' (($rows | Where-Object File -eq 'signed.ps1').'Signed by' -eq 'Example Department')
+    Check 'a script changed after signing' ((& $result 'changed.ps1') -eq 'Changed after signing')
+    Check 'a script signed by someone else' ((& $result 'theirs.ps1') -eq 'Signed, but not trusted here')
+    Check 'brackets, quotes and commas in a name' ((& $result "[a] 'b', c.ps1" "$share\Odd [names]") -eq 'Not signed')
+    Check 'letters from other languages' ((& $result $odd "$share\Odd [names]") -eq 'Not signed')
+    Check 'a name Excel would run as a formula' ((& $result "'=1+1.ps1" "$share\Odd [names]") -eq 'Not signed')
+    Check 'a batch file' ((& $result 'start.bat' "$share\Old") -eq "Can't be signed")
+    Check 'an old workbook' ((& $result 'figures.xls' "$share\Old") -eq "Can't be signed")
+    Check 'a workbook with a password' ((& $result 'password.xlsm' "$share\Old") -eq "Couldn't be read")
+    Check 'a workbook without macros' ((& $result 'none.xlsm') -eq 'No macros')
+    Check 'unsigned macros' ((& $result 'macros.xlsm') -eq 'Not signed')
+    Check 'an older macro signature' ((& $result 'older.xlsm') -eq 'Has an older macro signature')
+    Check 'the newest macro signature' ((& $result 'newest.xlsm') -eq 'Has the newest macro signature')
+    Check 'other files are left out' (-not (& $result 'notes.txt' "$share\Old"))
+    Check 'programs are left out unless asked for' (-not (& $result 'tool.exe'))
+    Check 'a link is listed and not followed' ((& $result 'back' "$share\Finance") -eq 'Not followed' -and -not ($rows | Where-Object { $_.Folder -like '*\back*' }))
+    Check 'a folder it can''t open is listed' (@($rows | Where-Object { $_.Kind -eq 'Folder' -and $_.Folder -eq "$share\Locked" -and $_.Result -eq "Couldn't be read" }).Count -eq 1)
+    Check 'the summary counts the unsigned files' ($said -match '(?m)^\s+8\s+Not signed')
+
+    $copies = @(Get-ChildItem -LiteralPath "$work\ToSign" -Recurse -File)
+    $batches = @(Get-ChildItem -LiteralPath "$work\ToSign" -Directory)
+    Check 'unsigned files and older macros are copied, and nothing else' ($copies.Count -eq 9 -and -not ($copies | Where-Object { $_.Name -in 'signed.ps1', 'changed.ps1', 'theirs.ps1', 'none.xlsm', 'newest.xlsm', 'start.bat' }))
+    Check 'in batches of the size asked for' ($batches.Count -eq 3 -and -not ($batches | Where-Object { @(Get-ChildItem -LiteralPath $_.FullName -Recurse -File).Count -gt 4 }))
+    Check 'each keeps its folders' (@($copies | Where-Object { $_.FullName -match '\\Batch \d{3}\\scripts\\Finance\\Month end\\plain\.ps1$' }).Count -eq 1)
+
+    $after = Get-ChildItem $share -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notlike '*\back\*' } | ForEach-Object { (Get-FileHash -LiteralPath $_.FullName).Hash + $_.LastWriteTimeUtc.Ticks }
+    Check 'no original was touched' (-not (Compare-Object $before $after))
+
+    $refused = { param([hashtable] $With) try { [void] (& $tool @With); $false } catch { $true } }
+    Check 'an existing report is never replaced' (& $refused @{ Path = $share; Report = $report })
+    Check 'a batch folder inside the share is refused' (& $refused @{ Path = $share; Report = "$work\b.csv"; BatchFolder = "$share\ToSign" })
+    Check 'a batch folder with files in it is refused' (& $refused @{ Path = $share; Report = "$work\c.csv"; BatchFolder = "$work\ToSign" })
+    Check 'a folder that isn''t there is refused' (& $refused @{ Path = "$work\nothing"; Report = "$work\d.csv" })
+
+    [void] (& $tool -Path $share -Programs -Report "$work\programs.csv")
+    Check 'programs are checked when asked for' ((Import-Csv "$work\programs.csv" | Where-Object File -eq 'tool.exe').Result -in 'Signed', 'Not signed')
+
+    # Enough files to show that it keeps going, and roughly how fast.
+    $many = Join-Path $work 'many'
+    foreach ($n in 0..39) { [void] (New-Item -ItemType Directory "$many\$n"); foreach ($m in 0..49) { [IO.File]::WriteAllText("$many\$n\s$m.ps1", "Get-Date # $n $m`r`n") } }
+    $time = Measure-Command { $said = & $tool -Path $many -Report "$work\many.csv" | Out-String }
+    Check '2,000 files' (@(Import-Csv "$work\many.csv").Count -eq 2000 -and $said -match '2,000  Not signed')
+    '      2,000 files took {0:N1} seconds in PowerShell {1}' -f $time.TotalSeconds, $PSVersionTable.PSVersion
+} finally {
+    [void] (icacls "$share\Locked" /remove:d Everyone)
+    cmd /c rmdir "$share\Finance\back"
+    foreach ($one in $trusted) { Remove-Item -LiteralPath $one.PSPath }
+    foreach ($one in $ours, $theirs) { Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($one.Thumbprint)" }
+    Remove-Item -LiteralPath $work -Recurse -Force
+}
+if ($fails) { throw "$($fails.Count) of the checks failed" }
+'Every check passed.'
