@@ -70,6 +70,34 @@ class DeployHelpersTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 deploy.render_threat_feed("00000000-0000-0000-0000-000000000001", bad)
 
+    def test_a_new_key_works_next_to_the_old_one_until_it_takes_over(self):
+        first = {"org": "o", "project": "p", "script_key": "id-1", "file_key": "id-f"}
+        self.assertEqual(deploy.key_bindings(first), [("id-1", "intake", "script-signing"), ("id-f", "test", "file-signing")])
+        for bad in (None, "", "has spaces", "a/b", "script-signing", "file-signing"):
+            with self.assertRaises(SystemExit):
+                deploy.start_new_key(first, bad)
+        with self.assertRaises(SystemExit):
+            deploy.finish_new_key(first)
+
+        both = deploy.start_new_key(first, "script-signing-2027-02")
+        self.assertNotIn("next_script_key", first)
+        new = both["next_script_key"]["id"]
+        self.assertEqual([k[0] for k in deploy.key_bindings(both)], ["id-1", new, "id-f"])
+        # Running it again carries on with the same key. Another name would leave one half made.
+        self.assertEqual(deploy.start_new_key(both, "script-signing-2027-02"), both)
+        with self.assertRaises(SystemExit):
+            deploy.start_new_key(both, "another")
+
+        after = deploy.finish_new_key(both)
+        self.assertEqual(deploy.key_bindings(after), [(new, "intake", "script-signing-2027-02"), ("id-f", "test", "file-signing")])
+        self.assertNotIn("next_script_key", after)
+        for used in ("script-signing", "script-signing-2027-02"):
+            with self.assertRaises(SystemExit):
+                deploy.start_new_key(after, used)
+        # The year after that.
+        again = deploy.finish_new_key(deploy.start_new_key(after, "script-signing-2028-02"))
+        self.assertEqual(again["old_script_key_names"], ["script-signing", "script-signing-2027-02"])
+
 
 if __name__ == "__main__":
     unittest.main()

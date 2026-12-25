@@ -169,9 +169,7 @@ A key for Azure Artifact Signing has no request to send. Choose **Get the certif
 
 Brigalow never puts a second certificate on a key that's in use. When a certificate is due to expire, you make a new key, get a certificate for it, and move the policies across. Start **two months** before it expires, because your certificate authority and your Windows team both need time.
 
-::: warning
-On Azure, the deployment tool works with one script key at a time. Nobody can get anything signed between switching to the new key and loading its certificate, so plan a maintenance window. SOP 8 covers it. We haven't rehearsed that procedure on Azure yet.
-:::
+On Azure, both keys can be connected at once, so nobody has to stop signing while you wait for the certificate. SOP 8 has the steps.
 
 ## If a key might be compromised
 

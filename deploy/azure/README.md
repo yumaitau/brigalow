@@ -41,6 +41,17 @@ To set it up, follow the [step-by-step guide](../../docs/guides/azure-setup.md).
 
 `--tsa` takes a folder with three files: `url`, `signer.pem` and `root.pem`. Each `.pem` holds one certificate and nothing else, or the new version won't start and the old one keeps running. The service must use HTTPS and always sign with the same certificate. Sectigo's works. Microsoft's rotates between several certificates, so Brigalow refuses it.
 
+### Replace the signing key
+
+Start two months before its certificate ends. Both keys work side by side, so nobody has to stop signing:
+
+1. `--stage new-key --key-name script-signing-2027-02` makes the new key in the vault and prints its ID. Then run the `app` stage to connect it.
+2. Add it on the **Keys** page, get its certificate, and create two policies with it. Take as long as you need.
+3. Run the `app` stage with the new names in `--policies`. New uploads now use the new key.
+4. `--stage finish-key`, then the `app` stage, disconnects the old one.
+
+SOP 8 in the [operating procedures](../../docs/documents/Brigalow-Standard-Operating-Procedures.pdf) has every step, including what to do on Windows. [What happened when we rehearsed it](../../docs/proof/key-change/README.md)
+
 ### Send the audit log to Microsoft Sentinel
 
 Add `--sentinel` to the `app` stage. Brigalow signs in as its managed identity and sends entries to a data collection endpoint. A data collection rule then puts them in a `Brigalow_CL` table in the same Log Analytics workspace, in Australia. No other identity is given permission to use that rule. See [the SIEM guide](../../docs/guides/siem.md).

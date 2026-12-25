@@ -463,7 +463,6 @@ A fingerprint can't be turned back into a file.
 | Files are kept until an administrator chooses a period | Uploads build up | Agree a period with your records team, then set it (SOP 21) |
 | Signed checkpoints with a Key Vault key have only been tested with a stand-in | Our Azure templates don't set them up | Connect a SIEM |
 | Malware signatures refresh only when the image is rebuilt | They can go out of date | SOP 12 |
-| Changing the signing certificate on Azure needs a pause | Nobody can sign during it | SOP 8 |
 | Not fully tested with Word and PowerPoint in Microsoft 365 Apps, or with App Control sent by Group Policy or Intune | They may behave differently | Test with yours in a pilot |
 | Macros, programs and installers can't be run in the sandbox | A person has to decide on every one | Allow time for reviews. Choose reviewers who read VBA, and agree how they'll check where a program came from |
 | Brigalow doesn't read the files inside an installer | A reviewer can't see what they do | Get each program signed before it goes in an installer |

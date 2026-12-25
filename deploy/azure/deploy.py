@@ -69,6 +69,36 @@ def render_threat_feed(org: str, feed: dict, secret_url: str | None = None, clie
     return "".join(lines)
 
 
+def start_new_key(state, name):
+    """Adds a second script key next to the one in use, so signing never stops while the new one gets its certificate."""
+    if not name or not re.fullmatch(r"[A-Za-z0-9-]{1,100}", name):
+        raise SystemExit("--key-name is required: letters, numbers and dashes only, such as script-signing-2027-02")
+    waiting = state.get("next_script_key")
+    if waiting and waiting["name"] != name:
+        raise SystemExit(f"{waiting['name']} is already being set up. Finish that one first, with --stage finish-key")
+    # Azure won't make a second version of a key from here, and an old name could bring back an old certificate.
+    if name in {state.get("script_key_name", "script-signing"), state.get("file_key_name", "file-signing"), *state.get("old_script_key_names", [])}:
+        raise SystemExit(f"{name} has been used before. A new key needs a new name")
+    return {**state, "next_script_key": waiting or {"id": str(uuid.uuid4()), "name": name}}
+
+
+def finish_new_key(state):
+    """Makes the new script key the only one. The old one stays in the vault, but Brigalow can't use it any more."""
+    if not state.get("next_script_key"):
+        raise SystemExit("There's no new key to finish. Start with --stage new-key")
+    rest = {k: v for k, v in state.items() if k != "next_script_key"}
+    old = [*state.get("old_script_key_names", []), state.get("script_key_name", "script-signing")]
+    return {**rest, "script_key": state["next_script_key"]["id"], "script_key_name": state["next_script_key"]["name"], "old_script_key_names": old}
+
+
+def key_bindings(state):
+    """The keys Brigalow can use: its ID for each, what it's for, and its name in the vault."""
+    keys = [(state["script_key"], "intake", state.get("script_key_name", "script-signing"))]
+    if state.get("next_script_key"):
+        keys.append((state["next_script_key"]["id"], "intake", state["next_script_key"]["name"]))
+    return [*keys, (state["file_key"], "test", state.get("file_key_name", "file-signing"))]
+
+
 def main():
     p = argparse.ArgumentParser()
     for name in ("subscription", "group", "work", "entra"):
@@ -90,9 +120,10 @@ def main():
     p.add_argument("--time-zone", default="Australia/Sydney", help="time zone for the times in emails")
     p.add_argument("--threat-feeds", help="JSON list of TAXII 2.1 collections; see docs/guides/threat-lists.md")
     p.add_argument("--pipelines", help="JSON list of build systems that can upload with a short-lived identity; see docs/guides/pipelines.md")
+    p.add_argument("--key-name", help="name for the new script key, for the new-key stage, such as script-signing-2027-02")
     p.add_argument("--server", help="name of a restored database server, for the check-restore stage")
     p.add_argument("--feed", help="name of the threat feed, for the feed-password stage")
-    p.add_argument("--stage", choices=["azure", "prepare", "database", "migrate", "passwords", "feed-password", "check-restore", "app"], required=True)
+    p.add_argument("--stage", choices=["azure", "prepare", "database", "migrate", "passwords", "feed-password", "check-restore", "new-key", "finish-key", "app"], required=True)
     a = p.parse_args()
     here, work = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.work)
     validate_work_dir(work)
@@ -197,13 +228,11 @@ def main():
 
 
     database = [{"name": "BRIGALOW_DB_HOST", "value": out["databaseHost"]}, {"name": "BRIGALOW_DB_USER", "value": "brigalow_owner"}, {"name": "BRIGALOW_BACKEND", "value": "disabled"}]
-    # A replacement key needs a new name, because Azure won't make a second version of one from here.
-    script_key, file_key = state.get("script_key_name", "script-signing"), state.get("file_key_name", "file-signing")
     if a.stage == "prepare":
         az("group", "create", "-n", sandbox_group, "-l", location, "--tags", "app=brigalow", "purpose=signing-test")
         az("role", "assignment", "create", "--assignee-object-id", website, "--assignee-principal-type", "ServicePrincipal",
            "--role", out["containerInstancesRole"], "--scope", f"/subscriptions/{a.subscription}/resourceGroups/{sandbox_group}")
-        for name in (script_key, file_key):
+        for _, _, name in key_bindings(state):
             deploy("key.bicep", {"vaultName": out["vaultName"], "keyName": name}, "brigalow-key-" + name)
         if not in_vault("secrets", "sandbox-registry-password"):
             new_registry_password()
@@ -212,6 +241,17 @@ def main():
                             "-subj", "/O=Yuma IT/CN=Yuma IT Brigalow Test Root", "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0", "-addext", "keyUsage=critical,keyCertSign,cRLSign"],
                            check=True, capture_output=True)
         print("prepared")
+    elif a.stage == "new-key":
+        state = start_new_key(state, a.key_name)
+        # Saved first, so running this again after a problem carries on with the same key.
+        state_file.write_text(json.dumps(state))
+        new = state["next_script_key"]
+        deploy("key.bicep", {"vaultName": out["vaultName"], "keyName": new["name"]}, "brigalow-key-" + new["name"])
+        print(f"{new['name']} is in the vault. Run the app stage, then add it on Brigalow's Keys page with this ID: {new['id']}")
+    elif a.stage == "finish-key":
+        state = finish_new_key(state)
+        state_file.write_text(json.dumps(state))
+        print(f"{state['script_key_name']} is now the only script key. Run the app stage to disconnect {state['old_script_key_names'][-1]}. Leave that one active in Brigalow, so people can still download files it signed.")
     elif a.stage == "migrate":
         # Upgrades: apply new migrations before deploying the image that needs them.
         job("db-migrate", digest("brigalow"), ["brigalow-admin", "migrate"], database)
@@ -345,13 +385,13 @@ url = {q(out["vaultUrl"])}
 client_id = {q(out["identityClientId"])}
 """ + "".join(f"""
 [[key_vault.bindings]]
-id = {q(state[key])}
+id = {q(key)}
 org = {q(state["org"])}
 project = {q(state["project"])}
 purpose = {q(purpose)}
 key_name = {q(vault_key)}
 key_version = {q(version(vault_key))}
-""" for key, purpose, vault_key in (("script_key", "intake", script_key), ("file_key", "test", file_key))) + f"""
+""" for key, purpose, vault_key in key_bindings(state)) + f"""
 [intake]
 checks_at_once = {a.checks_at_once}
 
