@@ -58,6 +58,17 @@ impl VerifiedKind {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct VerifyOptions<'a> {
+    /// Pinned TSA trust anchors (DER). When set, an RFC 3161 timestamp token (either embedded as a
+    /// countersignature or provided via `detached_timestamp`) MUST be cryptographically valid, and
+    /// the code-signing certificate chain is evaluated at the verified timestamp `gen_time` (LTV).
+    pub tsa_anchors: Option<&'a [Vec<u8>]>,
+    /// Optional standalone RFC 3161 `TimeStampToken` DER bytes (e.g., sidecar `.tst` file).
+    /// Requires `tsa_anchors` to be provided.
+    pub detached_timestamp: Option<&'a [u8]>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedSignature {
     pub kind: VerifiedKind,
@@ -68,6 +79,8 @@ pub struct VerifiedSignature {
     pub not_after: i64,
     pub algorithm: Algorithm,
     pub has_timestamp: bool,
+    pub timestamp_verified_at: Option<u64>,
+    pub tsa_subject: Option<String>,
     pub artifact_sha256: String,
 }
 
@@ -130,16 +143,44 @@ fn parse_signed_data(cms_der: &[u8]) -> Result<SignedData> {
     info.content.decode_as().map_err(|_| Error::Certificate)
 }
 
+fn extract_embedded_timestamp(signer: &::cms::signed_data::SignerInfo) -> Result<Option<Vec<u8>>> {
+    let Some(ua) = signer.unsigned_attrs.as_ref() else {
+        return Ok(None);
+    };
+    let matches: Vec<_> = ua
+        .iter()
+        .filter(|a| a.oid == oid(OID_RFC3161_TOKEN) || a.oid == oid(OID_MS_RFC3161_TOKEN))
+        .collect();
+    if matches.is_empty() {
+        return Ok(None);
+    }
+    if matches.len() != 1 || matches[0].values.len() != 1 {
+        return Err(Error::Certificate);
+    }
+    let der = matches[0]
+        .values
+        .get(0)
+        .ok_or(Error::Certificate)?
+        .to_der()
+        .map_err(|_| Error::Certificate)?;
+    Ok(Some(der))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn verify_cms_core(
     data: &SignedData,
     expected_content_type: &str,
     expected_message_digest: &[u8; 32],
     anchors: &[Vec<u8>],
     at: u64,
+    opts: &VerifyOptions<'_>,
     kind: VerifiedKind,
     artifact_sha256: String,
 ) -> Result<VerifiedSignature> {
     if anchors.is_empty() {
+        return Err(Error::Certificate);
+    }
+    if opts.detached_timestamp.is_some() && opts.tsa_anchors.is_none() {
         return Err(Error::Certificate);
     }
     let signers = data.signer_infos.0.as_slice();
@@ -227,20 +268,35 @@ fn verify_cms_core(
         signer.signature.as_bytes(),
     )?;
 
+    let embedded_ts = extract_embedded_timestamp(signer)?;
+    let has_timestamp = embedded_ts.is_some() || opts.detached_timestamp.is_some();
+
+    let (check_time, timestamp_verified_at, tsa_subject) = if let Some(tsa_roots) = opts.tsa_anchors
+    {
+        let token_der = opts
+            .detached_timestamp
+            .or(embedded_ts.as_deref())
+            .ok_or(Error::Certificate)?;
+        let vt = crate::timestamp::verify_token(token_der, signer.signature.as_bytes(), tsa_roots)?;
+        // Refuse future-dated timestamps beyond a small clock-skew allowance.
+        if vt.gen_time > at.saturating_add(300) {
+            return Err(Error::Certificate);
+        }
+        (vt.gen_time, Some(vt.gen_time), Some(vt.tsa_subject))
+    } else {
+        (at, None, None)
+    };
+
     let mut chain = Vec::with_capacity(certs.len() + 1);
     chain.push(leaf.to_der().map_err(|_| Error::Certificate)?);
     for rest in &certs {
         chain.push(rest.to_der().map_err(|_| Error::Certificate)?);
     }
-    let tier = certificates::validate_chain(&leaf_spki, &chain, anchors, at)?;
+    let tier = certificates::validate_chain(&leaf_spki, &chain, anchors, check_time)?;
     if tier != TrustTier::Private {
         return Err(Error::Certificate);
     }
 
-    let has_timestamp = signer.unsigned_attrs.as_ref().is_some_and(|ua| {
-        ua.iter()
-            .any(|a| a.oid == oid(OID_RFC3161_TOKEN) || a.oid == oid(OID_MS_RFC3161_TOKEN))
-    });
     let info = certificates::inspect_chain(&chain)
         .into_iter()
         .next()
@@ -255,16 +311,20 @@ fn verify_cms_core(
         not_after: info.not_after,
         algorithm,
         has_timestamp,
+        timestamp_verified_at,
+        tsa_subject,
         artifact_sha256,
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn verify_authenticode_cms(
     cms_der: &[u8],
     expected_digest: &[u8; 32],
     is_office_v3: bool,
     anchors: &[Vec<u8>],
     at: u64,
+    opts: &VerifyOptions<'_>,
     kind: VerifiedKind,
     artifact_sha256: String,
 ) -> Result<VerifiedSignature> {
@@ -298,6 +358,7 @@ fn verify_authenticode_cms(
         &content_digest,
         anchors,
         at,
+        opts,
         kind,
         artifact_sha256,
     )
@@ -309,6 +370,17 @@ pub fn verify_detached_cms(
     cms_der: &[u8],
     anchors: &[Vec<u8>],
     at: u64,
+) -> Result<VerifiedSignature> {
+    verify_detached_cms_with(artifact, cms_der, anchors, at, &VerifyOptions::default())
+}
+
+/// Cryptographically verifies a detached CMS signature with optional RFC 3161 LTV verification.
+pub fn verify_detached_cms_with(
+    artifact: &[u8],
+    cms_der: &[u8],
+    anchors: &[Vec<u8>],
+    at: u64,
+    opts: &VerifyOptions<'_>,
 ) -> Result<VerifiedSignature> {
     let data = parse_signed_data(cms_der)?;
     if data.encap_content_info.econtent_type != oid(OID_DATA)
@@ -323,6 +395,7 @@ pub fn verify_detached_cms(
         &digest,
         anchors,
         at,
+        opts,
         VerifiedKind::DetachedCms,
         hex(&digest),
     )
@@ -330,6 +403,16 @@ pub fn verify_detached_cms(
 
 /// Cryptographically verifies an embedded PowerShell Authenticode signature against `anchors`.
 pub fn verify_powershell(script: &[u8], anchors: &[Vec<u8>], at: u64) -> Result<VerifiedSignature> {
+    verify_powershell_with(script, anchors, at, &VerifyOptions::default())
+}
+
+/// Cryptographically verifies a PowerShell Authenticode signature with optional RFC 3161 LTV.
+pub fn verify_powershell_with(
+    script: &[u8],
+    anchors: &[Vec<u8>],
+    at: u64,
+    opts: &VerifyOptions<'_>,
+) -> Result<VerifiedSignature> {
     let (expected_digest, cms_der) = authenticode::extract_signed_script(script)?;
     let file_hash = hex(&Sha256::digest(script));
     verify_authenticode_cms(
@@ -338,6 +421,7 @@ pub fn verify_powershell(script: &[u8], anchors: &[Vec<u8>], at: u64) -> Result<
         false,
         anchors,
         at,
+        opts,
         VerifiedKind::PowerShellAuthenticode,
         file_hash,
     )
@@ -351,6 +435,17 @@ pub fn verify_office_macro(
     anchors: &[Vec<u8>],
     at: u64,
 ) -> Result<VerifiedSignature> {
+    verify_office_macro_with(name, file, anchors, at, &VerifyOptions::default())
+}
+
+/// Cryptographically verifies an Office Macro V3 signature with optional RFC 3161 LTV.
+pub fn verify_office_macro_with(
+    name: &str,
+    file: &[u8],
+    anchors: &[Vec<u8>],
+    at: u64,
+    opts: &VerifyOptions<'_>,
+) -> Result<VerifiedSignature> {
     let (expected_digest, cms_der) = office::extract_v3_signed(name, file)?;
     let file_hash = hex(&Sha256::digest(file));
     verify_authenticode_cms(
@@ -359,6 +454,7 @@ pub fn verify_office_macro(
         true,
         anchors,
         at,
+        opts,
         VerifiedKind::OfficeMacroV3,
         file_hash,
     )
@@ -371,6 +467,17 @@ pub fn verify_program(
     anchors: &[Vec<u8>],
     at: u64,
 ) -> Result<VerifiedSignature> {
+    verify_program_with(name, file, anchors, at, &VerifyOptions::default())
+}
+
+/// Cryptographically verifies a Windows PE/MSI Authenticode signature with optional RFC 3161 LTV.
+pub fn verify_program_with(
+    name: &str,
+    file: &[u8],
+    anchors: &[Vec<u8>],
+    at: u64,
+    opts: &VerifyOptions<'_>,
+) -> Result<VerifiedSignature> {
     let (is_msi, expected_digest, cms_der) = program::extract_signed(name, file)?;
     let file_hash = hex(&Sha256::digest(file));
     verify_authenticode_cms(
@@ -379,6 +486,7 @@ pub fn verify_program(
         false,
         anchors,
         at,
+        opts,
         if is_msi {
             VerifiedKind::MsiAuthenticode
         } else {

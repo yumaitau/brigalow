@@ -56,7 +56,7 @@ fn verify(
 const USAGE: &str = "\
 usage:
   brig sign --server <https://origin> --org <uuid> --project <uuid> --policy <id|name> --output <file> [--format raw|cms] [--ca-file <pem>] [--] <artifact>
-  brig verify --ca-file <anchor.pem|der> [--signature <detached.p7s>] [--json] [--] <artifact>
+  brig verify --ca-file <anchor.pem|der> [--signature <detached.p7s>] [--tsa-ca-file <tsa-anchor.pem|der>] [--timestamp <token.tst>] [--json] [--] <artifact>
   brig attestation verify --public-key <key.der> [--algorithm p256|rsa3072|ed25519] [--artifact <file>] [--] <envelope.dsse.json>
   brig audit verify [--checkpoint <checkpoint.json> --public-key <trusted.der>] [--] <export.jsonl>
   brig --version";
@@ -67,6 +67,8 @@ fn verify_artifact(args: &[std::ffi::OsString]) -> Result<String, String> {
 
     let mut ca_file: Option<&std::ffi::OsStr> = None;
     let mut sig_file: Option<&std::ffi::OsStr> = None;
+    let mut tsa_ca_file: Option<&std::ffi::OsStr> = None;
+    let mut ts_file: Option<&std::ffi::OsStr> = None;
     let mut as_json = false;
     let mut artifact_path: Option<&std::ffi::OsStr> = None;
     let mut i = 0;
@@ -92,6 +94,12 @@ fn verify_artifact(args: &[std::ffi::OsString]) -> Result<String, String> {
                 Some("--signature") if sig_file.is_none() => {
                     sig_file = Some(args[i + 1].as_os_str());
                 }
+                Some("--tsa-ca-file") if tsa_ca_file.is_none() => {
+                    tsa_ca_file = Some(args[i + 1].as_os_str());
+                }
+                Some("--timestamp") if ts_file.is_none() => {
+                    ts_file = Some(args[i + 1].as_os_str());
+                }
                 _ => return Err(USAGE.into()),
             }
             i += 2;
@@ -104,6 +112,9 @@ fn verify_artifact(args: &[std::ffi::OsString]) -> Result<String, String> {
     }
     let ca_path = ca_file.ok_or_else(|| USAGE.to_string())?;
     let artifact_path = artifact_path.ok_or_else(|| USAGE.to_string())?;
+    if ts_file.is_some() && tsa_ca_file.is_none() {
+        return Err("--timestamp requires --tsa-ca-file to verify the RFC 3161 token".into());
+    }
 
     let read_capped =
         |path: &std::ffi::OsStr, max: usize, label: &str| -> Result<Vec<u8>, String> {
@@ -122,6 +133,24 @@ fn verify_artifact(args: &[std::ffi::OsString]) -> Result<String, String> {
     let ca_bytes = read_capped(ca_path, 262_144, "CA file")?;
     let anchors = verify::parse_anchors(&ca_bytes)
         .map_err(|_| "invalid PEM or DER trust anchor in --ca-file".to_string())?;
+    let tsa_anchors = match tsa_ca_file {
+        Some(path) => {
+            let bytes = read_capped(path, 262_144, "TSA CA file")?;
+            Some(
+                verify::parse_anchors(&bytes)
+                    .map_err(|_| "invalid PEM or DER trust anchor in --tsa-ca-file".to_string())?,
+            )
+        }
+        None => None,
+    };
+    let detached_timestamp = match ts_file {
+        Some(path) => Some(read_capped(path, 262_144, "timestamp token")?),
+        None => None,
+    };
+    let opts = verify::VerifyOptions {
+        tsa_anchors: tsa_anchors.as_deref(),
+        detached_timestamp: detached_timestamp.as_deref(),
+    };
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|_| "system clock before Unix epoch".to_string())?
@@ -135,16 +164,19 @@ fn verify_artifact(args: &[std::ffi::OsString]) -> Result<String, String> {
 
     let verified = if let Some(sig_path) = sig_file {
         let sig_bytes = read_capped(sig_path, 1_048_576, "signature file")?;
-        verify::verify_detached_cms(&artifact, &sig_bytes, &anchors, now).map_err(|_| {
-            "detached CMS signature or certificate chain verification failed".to_string()
-        })?
+        verify::verify_detached_cms_with(&artifact, &sig_bytes, &anchors, now, &opts).map_err(
+            |_| {
+                "detached CMS signature, timestamp, or certificate chain verification failed"
+                    .to_string()
+            },
+        )?
     } else if intake::file_type(name).is_some() {
         match intake::kind(name) {
-            Kind::Script => verify::verify_powershell(&artifact, &anchors, now)
+            Kind::Script => verify::verify_powershell_with(&artifact, &anchors, now, &opts)
                 .map_err(|_| "PowerShell Authenticode verification failed".to_string())?,
-            Kind::Macros => verify::verify_office_macro(name, &artifact, &anchors, now)
+            Kind::Macros => verify::verify_office_macro_with(name, &artifact, &anchors, now, &opts)
                 .map_err(|_| "Office Macro V3 signature verification failed (unsigned, legacy V1/V2, tampered, or untrusted CA)".to_string())?,
-            Kind::Program => verify::verify_program(name, &artifact, &anchors, now)
+            Kind::Program => verify::verify_program_with(name, &artifact, &anchors, now, &opts)
                 .map_err(|_| "Windows Authenticode signature verification failed".to_string())?,
         }
     } else {
@@ -166,17 +198,27 @@ fn verify_artifact(args: &[std::ffi::OsString]) -> Result<String, String> {
             "not_after": verified.not_after,
             "algorithm": format!("{:?}", verified.algorithm),
             "has_timestamp": verified.has_timestamp,
+            "timestamp_verified_at": verified.timestamp_verified_at,
+            "tsa_subject": verified.tsa_subject,
             "artifact_sha256": verified.artifact_sha256,
         });
         Ok(serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".into()))
     } else {
+        let ts_line = match (verified.timestamp_verified_at, &verified.tsa_subject) {
+            (Some(at), Some(tsa)) => format!("RFC 3161 verified (gen_time={at}, TSA={tsa})"),
+            (Some(at), None) => format!("RFC 3161 verified (gen_time={at})"),
+            (None, _) if verified.has_timestamp => {
+                "RFC 3161 present (unverified; pass --tsa-ca-file)".into()
+            }
+            (None, _) => "none".into(),
+        };
         Ok(format!(
             "Verified {} signature\n  Subject:   {}\n  Issuer:    {}\n  Algorithm: {:?}\n  Timestamp: {}\n  SHA-256:   {}",
             verified.kind.label(),
             verified.subject,
             verified.issuer,
             verified.algorithm,
-            if verified.has_timestamp { "RFC 3161 present" } else { "none" },
+            ts_line,
             verified.artifact_sha256
         ))
     }
