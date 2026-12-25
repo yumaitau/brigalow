@@ -63,10 +63,11 @@ pub fn pem_file(path: &Path) -> Result<Vec<u8>, ConfigError> {
     let file =
         std::fs::File::open(path).map_err(|_| ConfigError("cannot read certificate file"))?;
     let mut bytes = Vec::new();
-    file.take(262_145)
+    // A computer's whole list of trusted certificates is about 300 KB.
+    file.take(4_194_305)
         .read_to_end(&mut bytes)
         .map_err(|_| ConfigError("cannot read certificate file"))?;
-    if bytes.len() > 262_144 {
+    if bytes.len() > 4_194_304 {
         return Err(ConfigError("certificate too large"));
     }
     Ok(bytes)

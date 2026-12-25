@@ -292,14 +292,17 @@ fn names(text: &str, name: &str) -> bool {
     })
 }
 fn encoded(text: &str) -> bool {
-    (names(text, "powershell") || names(text, "pwsh"))
+    // Not always a word of its own: "cmd /cpowershell" works too.
+    (text.contains("powershell") || names(text, "pwsh"))
         && text.split_whitespace().any(|w| {
             let w = w.trim_matches(['"', '\'']);
             let w = w.split_once(':').map_or(w, |(flag, _)| flag);
             let Some(flag) = w.strip_prefix(['-', '/', '\u{2013}', '\u{2014}', '\u{2015}']) else {
                 return false;
             };
-            matches!(flag, "e" | "ec") || (flag.len() >= 2 && "encodedcommand".starts_with(flag))
+            matches!(flag, "e" | "ec")
+                || (flag.len() >= 2 && "encodedcommand".starts_with(flag))
+                || (flag.len() >= 8 && "encodedarguments".starts_with(flag))
         })
 }
 
@@ -479,15 +482,15 @@ pub fn review(source: &str) -> Vec<Finding> {
             if [
                 "accessvbom",
                 "vbawarnings",
-                "trusted locations",
+                "\\trusted locations",
                 "disableinternetfilesinpv",
                 "disableattachmentsinpv",
                 "disableunsafelocationsinpv",
                 "blockcontentexecutionfrominternet",
-                "vbaoff",
             ]
             .iter()
             .any(|t| text.contains(t))
+                || names(&text, "vbaoff")
             {
                 found.add(
                     "macro-security-tamper",
@@ -607,7 +610,7 @@ pub fn review(source: &str) -> Vec<Finding> {
                     found.add(
                         "macro-dynamic-code",
                         Medium,
-                        "Uses another program, but works out which one as it runs",
+                        "Uses another program, named by its ID or by an address",
                         at,
                     );
                 }
@@ -901,5 +904,29 @@ mod tests {
             "hostile unmatched parens took {:?}",
             started.elapsed()
         );
+    }
+    #[test]
+    fn ordinary_messages_pass_and_joined_up_commands_do_not() {
+        let worst = |code: &str| {
+            let all = review(&format!("Sub A()\n{code}\nEnd Sub"));
+            all.iter()
+                .map(|f| f.severity)
+                .max()
+                .unwrap_or(Severity::Info)
+        };
+        for fine in [
+            "MsgBox \"Please save this workbook in one of your Trusted Locations\"",
+            "Path = \"C:\\Tools\\VBAOffice\\Reports\"",
+        ] {
+            assert!(worst(fine) < Severity::High, "{fine}");
+        }
+        for bad in [
+            "Shell \"cmd /cpowershell -enc SQBFAFgA\"",
+            "Shell \"powershell -Command x -EncodedArguments SQBFAFgA\"",
+            "x.RegWrite \"HKCU\\Software\\Microsoft\\Office\\16.0\\Excel\\Security\\Trusted Locations\\L1\\Path\", 1",
+            "x.RegWrite \"HKCU\\Software\\Policies\\Microsoft\\Office\\16.0\\Common\\VBAOff\", 1",
+        ] {
+            assert_eq!(worst(bad), Severity::High, "{bad}");
+        }
     }
 }

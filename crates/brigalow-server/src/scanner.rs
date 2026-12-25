@@ -137,7 +137,7 @@ impl Scanner {
         json_body(
             self.client
                 .put(&url)
-                .timeout(Duration::from_secs(30))
+                .timeout(Duration::from_secs(120))
                 .bearer_auth(bearer()?.as_str())
                 .json(&body)
                 .send()

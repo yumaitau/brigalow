@@ -404,6 +404,25 @@ mod tests {
         }
     }
     #[test]
+    fn a_library_named_like_a_system_tool_is_not_a_command() {
+        // What Visual Studio writes to install a Windows service made with .NET.
+        let file = Installer {
+            maker: "Example",
+            actions: vec![
+                ("Install", 1025, "InstallUtil", "ManagedInstall"),
+                ("Bundled", 2, "certutil.exe", "-L"),
+            ],
+            ..Default::default()
+        }
+        .build();
+        let found = inspect("a.msi", &file).unwrap().findings;
+        assert!(
+            found.iter().all(|f| f.severity < Severity::High),
+            "{found:?}"
+        );
+        assert!(found.iter().any(|f| f.rule == "installer-runs"));
+    }
+    #[test]
     fn installer_scans_padded_commands_split_source_target_and_property_scripts() {
         // 1. Source + Target split across columns.
         let split = Installer {

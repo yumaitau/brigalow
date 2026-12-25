@@ -304,7 +304,8 @@ impl<'a> Package<'a> {
                 let target = get("Target")?;
                 if id.is_empty()
                     || kind.is_empty()
-                    || target.is_empty()
+                    // Office can leave a link to somewhere else blank.
+                    || (target.is_empty() && values.get("TargetMode").map(String::as_str) != Some("External"))
                     || id.chars().any(char::is_control)
                     || kind.chars().any(char::is_control)
                     || target.contains('\0')

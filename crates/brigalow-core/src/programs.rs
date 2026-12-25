@@ -104,7 +104,9 @@ fn extract_addresses(text: &str, out: &mut BTreeSet<String>) {
                     .map_or(authority, |(h, _)| h)
                     .trim_end_matches('.')
                     .to_ascii_lowercase();
-                host.contains('.') && !FORMATS.contains(&host.as_str())
+                // An address can also be written as one number.
+                let number = !host.is_empty() && host.bytes().all(|b| b.is_ascii_digit());
+                (host.contains('.') || number) && !FORMATS.contains(&host.as_str())
             };
             if real {
                 out.insert(found);
@@ -186,14 +188,17 @@ pub fn links(listing: &str) -> String {
     each.collect::<Vec<_>>().join("\n")
 }
 fn hidden_command(text: &str) -> bool {
-    (names(text, "powershell") || names(text, "pwsh"))
+    // Not always a word of its own: "cmd /cpowershell" works too.
+    (text.contains("powershell") || names(text, "pwsh"))
         && text.split_whitespace().any(|w| {
             let w = w.trim_matches(['"', '\'']);
             let w = w.split_once(':').map_or(w, |(flag, _)| flag);
             let Some(flag) = w.strip_prefix(['-', '/', '\u{2013}', '\u{2014}', '\u{2015}']) else {
                 return false;
             };
-            matches!(flag, "e" | "ec") || (flag.len() >= 2 && "encodedcommand".starts_with(flag))
+            matches!(flag, "e" | "ec")
+                || (flag.len() >= 2 && "encodedcommand".starts_with(flag))
+                || (flag.len() >= 8 && "encodedarguments".starts_with(flag))
         })
 }
 const THIEVES: [&str; 3] = ["mimikatz", "sekurlsa", "lsadump"];
@@ -541,5 +546,16 @@ mod tests {
     fn a_borrowed_name_is_pointed_out() {
         assert!(impersonates("Microsoft Corporation").is_some());
         assert!(impersonates("Applegate Farms").is_none());
+    }
+    #[test]
+    fn hidden_commands_block_without_a_space_and_numbers_are_addresses() {
+        for bad in [
+            "cmd /cpowershell -enc SQBFAFgA",
+            "powershell -Command x -EncodedArguments SQBFAFgA",
+        ] {
+            assert!(command(bad).iter().any(|f| f.severity == High), "{bad}");
+        }
+        assert!(command("ManagedInstall").is_empty());
+        assert!(links("see http://3405803785/a.exe now").contains("http://3405803785/a.exe"));
     }
 }

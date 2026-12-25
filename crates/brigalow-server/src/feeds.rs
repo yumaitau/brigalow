@@ -198,9 +198,6 @@ pub fn build(configs: &[Config]) -> Result<Vec<Arc<Feed>>, &'static str> {
                         return Err("invalid Sentinel rule or stream");
                     }
                     let mut url = https(endpoint)?;
-                    if url.path() != "/" {
-                        return Err("Sentinel endpoint must not include a path");
-                    }
                     url.set_path(&format!("/dataCollectionRules/{rule_id}/streams/{stream}"));
                     url.set_query(Some("api-version=2023-01-01"));
                     let identity =

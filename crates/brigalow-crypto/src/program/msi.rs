@@ -20,7 +20,7 @@ const SIGNATURE: &str = "\u{5}DigitalSignature";
 const SIGNATURE_EX: &str = "\u{5}MsiDigitalSignatureEx";
 const MAX_STREAM: u64 = 64 * 1_048_576;
 const MAX_ROWS: usize = 100_000;
-const MAX_STRINGS: usize = 250_000;
+const MAX_STRINGS: usize = 1_000_000;
 const MAX_DEPTH: usize = 32;
 const MAX_ENTRIES: usize = 100_000;
 const MAX_SCRIPT_TOTAL: usize = 20 * 1_048_576;
@@ -559,7 +559,8 @@ impl Installer {
         }
         let action_count = lines.len();
         let start = out.part("What it runs", "", &shown(lines));
-        let mut scanned_commands: HashSet<(*const u8, usize, *const u8, usize)> = HashSet::new();
+        let mut scanned_commands: HashSet<(i32, *const u8, usize, *const u8, usize)> =
+            HashSet::new();
         for (i, (note, row)) in notes.into_iter().zip(&actions).enumerate() {
             let line = if i < MAX_LINES.min(action_count) {
                 start + i
@@ -571,6 +572,7 @@ impl Installer {
             }
             let (raw_from, raw_to) = (row[2].text(), row[3].text());
             let key = (
+                row[1].number() & 0x3f,
                 raw_from.as_ptr(),
                 raw_from.len(),
                 raw_to.as_ptr(),
@@ -579,12 +581,10 @@ impl Installer {
             if !scanned_commands.insert(key) {
                 continue;
             }
-            let combined = if raw_from.is_empty() {
-                unscathed(raw_to)
-            } else if raw_to.is_empty() {
-                unscathed(raw_from)
-            } else {
-                format!("{} {}", unscathed(raw_from), unscathed(raw_to))
+            // Only these name a program in Source. Elsewhere it's a label, such as "InstallUtil" for a library.
+            let combined = match row[1].number() & 0x3f {
+                34 | 50 => format!("{} {}", unscathed(raw_from), unscathed(raw_to)),
+                _ => unscathed(raw_to).to_string(),
             };
             for f in programs::command(&combined) {
                 add(&f.rule, f.severity, f.detail, line);

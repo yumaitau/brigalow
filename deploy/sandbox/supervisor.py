@@ -83,13 +83,16 @@ def events(trace):
             if "= -1 ENOENT" in line and "connect(" not in line and "sendto(" not in line:
                 continue
             if match := re.search(
-                r'execve(?:at)?\((?:[^"]*, )?"((?:[^"\\]|\\.)*)", \[((?:"(?:[^"\\]|\\.)*"(?:, )?)*(?:, \.\.\.)?)\]',
+                r'execve(?:at)?\((?:[^"]*, )?"((?:[^"\\]|\\.)*)"(?:\.\.\.)?, \[((?:"(?:[^"\\]|\\.)*"(?:\.\.\.)?(?:, )?)*(?:\.\.\.)?)\]',
                 line,
             ):
                 # setpriv, prlimit and pwsh are our own launch chain; the sample starts after pwsh.
                 if started:
                     add("process", " ".join(re.findall(r'"((?:[^"\\]|\\.)*)"', match.group(2))) or match.group(1))
                 started = started or (match.group(1).endswith("/pwsh") and line.rstrip().endswith("= 0"))
+            elif started and "execve" in line:
+                # Whatever it is, never let a program start without saying so.
+                add("process", line.strip())
             elif match := re.search(r"(?:connect|sendto)\(.*?sin6?_port=htons\((\d+)\).*?\"([0-9a-fA-F:.]+)\"", line):
                 port, address = match.groups()
                 add("network", "DNS lookup" if port == "53" else f"{address} port {port}")

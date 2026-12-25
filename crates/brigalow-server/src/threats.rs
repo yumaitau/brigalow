@@ -563,7 +563,8 @@ impl Feed {
             }
             next = Some(cursor);
         }
-        if !finished {
+        // A long list carries on from here next time. Without a new place to start, it would never end.
+        if !finished && latest.as_deref().is_none_or(|l| Some(l) == from.as_deref()) {
             return Err("It sent more pages than Brigalow accepts.");
         }
         tenant

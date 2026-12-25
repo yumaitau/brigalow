@@ -291,7 +291,6 @@ pub fn valid_name(name: &str) -> bool {
         && !name.starts_with('.')
         && !name.starts_with(' ')
         && !name.ends_with(' ')
-        && !name.contains("..")
         && !stem.trim_matches(|c| matches!(c, ' ' | '.')).is_empty()
         && name
             .chars()
@@ -469,6 +468,7 @@ mod tests {
     }
     #[test]
     fn names_cannot_carry_paths_or_markup() {
+        assert!(valid_name("Acme Pty. Ltd..xlsm") && valid_name("Deploy..v2.ps1"));
         assert!(valid_name("Get-Report.ps1"));
         assert!(valid_name("Budget (2027).xlsm") && kind("a.DocM") == Kind::Macros);
         assert!(valid_name("Setup 2.1.MSI") && kind("tool.exe") == Kind::Program);
@@ -480,8 +480,6 @@ mod tests {
             "   .ps1",
             " a.ps1",
             "a.ps1 ",
-            "a..b.ps1",
-            "a..ps1",
             "../x.ps1",
             "a/b.ps1",
             "a\"b.ps1",

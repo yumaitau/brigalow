@@ -83,7 +83,7 @@ resource sandboxRules 'Microsoft.Network/networkSecurityGroups@2024-05-01' = {
       {
         name: 'deny-all-out'
         properties: {
-          priority: 4000, direction: 'Outbound', access: 'Deny', protocol: '*'
+          priority: 100, direction: 'Outbound', access: 'Deny', protocol: '*'
           sourceAddressPrefix: '*', sourcePortRange: '*', destinationAddressPrefix: '*', destinationPortRange: '*'
         }
       }

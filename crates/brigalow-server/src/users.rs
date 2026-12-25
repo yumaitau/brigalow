@@ -234,7 +234,10 @@ pub(crate) fn row(user: &User, provider: &str) -> Row {
             roles
                 .iter()
                 .map(|r| match &user.access.file_types {
-                    Some(types) if *r == Role::Submitter && !types.is_empty() => {
+                    Some(types) if *r == Role::Submitter && types.is_empty() => {
+                        "Submitter (no file types)".into()
+                    }
+                    Some(types) if *r == Role::Submitter => {
                         format!("Submitter ({} only)", endings(types))
                     }
                     _ => role_name(*r).into(),
@@ -472,12 +475,11 @@ pub async fn change(
                     .into_iter()
                     .filter(|r| !user.group_roles.contains(r))
                     .collect(),
-                // Everything on offer (or nothing ticked for a non-submitter) means no limit,
-                // so a type added later is allowed too and an empty restriction is never stored.
-                file_types: (!types.is_empty()
-                    && file_types(crate::intake::takes(&state, org))
-                        .any(|t| types.iter().all(|chosen| chosen != t)))
-                .then_some(types),
+                // Everything on offer means no limit, so a type added later is allowed too. Nothing ticked means
+                // nothing, in case this person becomes a submitter through a group.
+                file_types: file_types(crate::intake::takes(&state, org))
+                    .any(|t| types.iter().all(|chosen| chosen != t))
+                    .then_some(types),
                 ..access
             };
             tenant.set_access(by, &user.actor, &access).await?;

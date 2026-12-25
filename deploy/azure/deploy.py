@@ -53,8 +53,10 @@ def render_threat_feed(org: str, feed: dict, secret_url: str | None = None, clie
     if not isinstance(feed, dict):
         raise SystemExit("Each threat feed entry must be a JSON object")
     entry = dict(feed)
-    if "org" in entry or "secret_url" in entry or "client_id" in entry:
-        raise SystemExit("Threat feed JSON must not set org, secret_url or client_id directly")
+    if "org" in entry:
+        raise SystemExit("Threat feed JSON must not set org")
+    if ("secret_url" in entry) != ("client_id" in entry):
+        raise SystemExit("Threat feed JSON needs both secret_url and client_id, or neither")
     if secret_url is not None and client_id is not None:
         entry |= {"secret_url": secret_url, "client_id": client_id}
     lines = [f"\n[[threat_feeds]]\norg = {json.dumps(org)}\n"]

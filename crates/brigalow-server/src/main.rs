@@ -58,14 +58,12 @@ async fn run() -> Result<(), &'static str> {
             "key backend startup failed"
         })?
         .map(|backend| -> Result<_, &'static str> {
-            let mut seen_anchors = std::collections::BTreeSet::new();
             let anchors = config
                 .trust_anchors
                 .iter()
                 .map(|path| {
                     if path.name.is_empty()
                         || path.name.len() > 200
-                        || !seen_anchors.insert(path.name.as_str())
                         || !matches!(
                             path.tier,
                             brigalow_core::TrustTier::Private

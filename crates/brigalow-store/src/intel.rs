@@ -349,8 +349,6 @@ current!(),
         if feeds.is_empty() {
             return Ok(vec![]);
         }
-        let mut tx = self.begin().await?;
-        self.lock_audit(&mut tx).await?;
         type Row = (
             Uuid,
             String,
@@ -363,42 +361,70 @@ current!(),
             Option<i32>,
             i64,
         );
-        let rows: Vec<Row> = sqlx::query_as(concat!(
-"SELECT DISTINCT ON (o.intake_id, i.feed, i.kind, i.value, o.value)
-                    o.intake_id, s.record->>'name', i.feed, i.id, i.name, i.kind, i.value, o.value, o.line,
-                    floor(extract(epoch FROM clock_timestamp()))::bigint
-             FROM brigalow.indicators i
-             JOIN brigalow.script_observables o ON o.org_id=i.org_id
-                  AND (
-                      (o.kind=i.kind AND o.value=i.value)
-                      OR (i.kind='domain' AND o.kind='domain' AND right(o.value, length(i.value) + 1) = '.' || i.value)
-                      OR (i.kind='range' AND o.kind='ip' AND family(o.value::inet)=family(i.value::inet) AND o.value::inet<<=i.value::inet)
-                  )
-             JOIN brigalow.sign_requests r ON r.org_id=o.org_id AND r.id=o.intake_id AND r.state='signed'
-             JOIN brigalow.script_intakes s ON s.org_id=o.org_id AND s.id=o.intake_id
-             WHERE i.org_id=$1 AND i.feed=ANY($2) AND ",
-current!(),
-"
-               AND NOT coalesce(s.record->'verdict'->'reasons', '[]'::jsonb) @> '[{\"rule\":\"threat-list\"}]'::jsonb
-               AND NOT EXISTS (SELECT 1 FROM brigalow.late_matches l WHERE l.org_id=o.org_id AND l.intake_id=o.intake_id)
-             ORDER BY o.intake_id, i.feed, i.kind, i.value, o.value, i.id LIMIT 500"
-))
-        .bind(self.org_id)
-        .bind(feeds)
-        .fetch_all(&mut *tx)
-        .await?;
-        let mut candidates: Vec<LateMatch> = rows
-            .into_iter()
-            .filter_map(
-                |(intake, script, feed, indicator, name, kind, listed, found, line, found_at)| {
-                    let kind = Kind::parse(&kind)?;
+        const PAGE: usize = 2000;
+        const MOST: usize = 100;
+        let mut tx = self.begin().await?;
+        let (mut after, mut found): (Uuid, Vec<LateMatch>) = (Uuid::nil(), vec![]);
+        // Reading needs no lock, and usually finds nothing. A listed domain covers the ones under it, so each
+        // domain in a script is also looked up by its parents. That way an index does the work.
+        while found.len() < MOST {
+            let mut rows: Vec<Row> = sqlx::query_as(concat!(
+                "WITH said AS (
+                     SELECT o.intake_id, o.kind, o.value, o.line, s.record->>'name' AS script
+                     FROM brigalow.script_observables o
+                     JOIN brigalow.sign_requests r ON r.org_id=o.org_id AND r.id=o.intake_id AND r.state='signed'
+                     JOIN brigalow.script_intakes s ON s.org_id=o.org_id AND s.id=o.intake_id
+                     WHERE o.org_id=$1 AND o.intake_id>$3
+                       AND NOT coalesce(s.record->'verdict'->'reasons', '[]'::jsonb) @> '[{\"rule\":\"threat-list\"}]'::jsonb
+                       AND NOT EXISTS (SELECT 1 FROM brigalow.late_matches l WHERE l.org_id=o.org_id AND l.intake_id=o.intake_id)
+                 ), looked AS (
+                     SELECT intake_id, script, line, value, kind, value AS wanted FROM said
+                     UNION ALL
+                     SELECT d.intake_id, d.script, d.line, d.value, d.kind, array_to_string(d.parts[n:], '.')
+                     FROM (SELECT said.*, string_to_array(value, '.') AS parts FROM said WHERE kind='domain') d
+                     CROSS JOIN LATERAL generate_series(2, cardinality(d.parts) - 1) n
+                 ), hits AS (
+                     SELECT a.intake_id, a.script, i.feed, i.id, i.name, i.kind, i.value AS listed, a.value, a.line
+                     FROM looked a JOIN brigalow.indicators i ON i.kind=a.kind AND i.value=a.wanted
+                     WHERE i.org_id=$1 AND i.feed=ANY($2) AND ",
+                current!(),
+                "    UNION ALL
+                     SELECT a.intake_id, a.script, i.feed, i.id, i.name, i.kind, i.value, a.value, a.line
+                     FROM said a JOIN brigalow.indicators i ON i.kind='range' AND a.kind='ip'
+                     WHERE i.org_id=$1 AND i.feed=ANY($2)
+                       AND CASE WHEN i.kind='range' AND a.kind='ip' THEN a.value::inet<<=i.value::inet ELSE false END AND ",
+                current!(),
+                "
+                 )
+                 SELECT DISTINCT ON (intake_id, feed, kind, listed, value)
+                        intake_id, script, feed, id, name, kind, listed, value, line,
+                        floor(extract(epoch FROM clock_timestamp()))::bigint
+                 FROM hits ORDER BY intake_id, feed, kind, listed, value, id LIMIT 2000"
+            ))
+            .bind(self.org_id)
+            .bind(feeds)
+            .bind(after)
+            .fetch_all(&mut *tx)
+            .await?;
+            let more = rows.len() == PAGE;
+            let Some(last) = rows.last().map(|r| r.0) else {
+                break;
+            };
+            after = last;
+            // The last script on a full page may have more to come, so it's read again with the next one.
+            if more && rows[0].0 != last {
+                rows.retain(|r| r.0 != last);
+                after = rows.last().map_or(last, |r| r.0);
+            }
+            let page = rows.into_iter().filter_map(
+                |(intake, script, feed, indicator, name, kind, listed, said, line, found_at)| {
                     let found = Match {
                         feed,
                         indicator,
                         name,
-                        kind,
+                        kind: Kind::parse(&kind)?,
                         listed,
-                        found,
+                        found: said,
                         line: line.and_then(|l| u32::try_from(l).ok()),
                     };
                     (!ignored(&found)).then_some(LateMatch {
@@ -408,34 +434,42 @@ current!(),
                         found,
                     })
                 },
-            )
-            .collect();
-        candidates.sort_by(|a, b| {
-            a.intake
-                .cmp(&b.intake)
-                .then_with(|| {
-                    (a.found.listed != a.found.found).cmp(&(b.found.listed != b.found.found))
-                })
-                .then_with(|| a.found.feed.cmp(&b.found.feed))
-                .then_with(|| a.found.indicator.cmp(&b.found.indicator))
-        });
-        let mut seen = std::collections::HashSet::new();
-        let mut out = vec![];
-        for item in candidates {
-            if out.len() >= 100 {
+            );
+            let mut page: Vec<_> = page.collect();
+            // An exact match says more than one for a domain or range it's in.
+            page.sort_by(|a, b| {
+                let near = |m: &LateMatch| m.found.listed != m.found.found;
+                (a.intake, near(a), &a.found.feed, &a.found.indicator).cmp(&(
+                    b.intake,
+                    near(b),
+                    &b.found.feed,
+                    &b.found.indicator,
+                ))
+            });
+            page.dedup_by_key(|m| m.intake);
+            found.extend(page);
+            if !more {
                 break;
             }
-            if !seen.insert(item.intake) {
-                continue;
-            }
-            sqlx::query(
-                "INSERT INTO brigalow.late_matches (org_id,intake_id,match) VALUES ($1,$2,$3)",
+        }
+        found.truncate(MOST);
+        if found.is_empty() {
+            return Ok(vec![]);
+        }
+        self.lock_audit(&mut tx).await?;
+        let mut out = vec![];
+        for item in found {
+            let new = sqlx::query(
+                "INSERT INTO brigalow.late_matches (org_id,intake_id,match) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING",
             )
             .bind(self.org_id)
             .bind(item.intake)
             .bind(Json(&item.found))
             .execute(&mut *tx)
             .await?;
+            if new.rows_affected() != 1 {
+                continue;
+            }
             self.append(
                 &mut tx,
                 "system",

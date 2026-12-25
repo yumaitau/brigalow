@@ -19,6 +19,9 @@ class SupervisorTests(unittest.TestCase):
             '100 execve("/usr/bin/pwsh", ["pwsh", "-File", "/work/sample.ps1"], 0x0) = 0',
             '101 execve("/bin/sh", ["sh", "-c", "echo [pwn] && id"], 0x0) = 0',
             '102 execveat(3, "/tmp/payload", ["/tmp/payload", "--quiet"], 0x0, 0) = 0',
+            # strace shortens a long argument, and can fail to read any of them.
+            '103 execve("/bin/sh", ["sh", "-c", "' + "a" * 50 + '"..., "x"], 0x0) = 0',
+            '104 execve(0x7ffd, [0x1], 0x0) = 0',
             '102 connect(4, {sa_family=AF_INET, sin_port=htons(53), sin_addr=inet_addr("1.1.1.1")}, 16) = 0',
             '102 connect(5, {sa_family=AF_INET6, sin6_port=htons(443), inet_pton(AF_INET6, "2001:db8::1", &sin6_addr)}, 28) = -1 ENOENT',
             '102 sendto(6, "hi", 2, 0, {sa_family=AF_INET, sin_port=htons(8443), sin_addr=inet_addr("198.51.100.7")}, 16) = 2',
@@ -42,6 +45,8 @@ class SupervisorTests(unittest.TestCase):
             [
                 {"kind": "process", "detail": "sh -c echo [pwn] && id"},
                 {"kind": "process", "detail": "/tmp/payload --quiet"},
+                {"kind": "process", "detail": "sh -c " + "a" * 50 + " x"},
+                {"kind": "process", "detail": "104 execve(0x7ffd, [0x1], 0x0) = 0"},
                 {"kind": "network", "detail": "DNS lookup"},
                 {"kind": "network", "detail": "2001:db8::1 port 443"},
                 {"kind": "network", "detail": "198.51.100.7 port 8443"},
