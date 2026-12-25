@@ -1,6 +1,7 @@
 //! Opt-in script portal: upload, scan, detonate, decide, sign, download.
 //! The browser never supplies a digest here; Brigalow derives it from the scanned bytes.
 use crate::{
+    changes::{Before, Changes, Found, TurnedDown},
     outcome::{self, Mark, Outcome, Step, Value, When},
     people::People,
     scanner::Scanner,
@@ -42,7 +43,7 @@ const MAX_FILES: usize = 20;
 const MAX_UPLOAD_BYTES: usize = 100 * 1_048_576;
 /// How much source one page shows. Longer scripts are split into pages, never cut short.
 const PAGE_LINES: usize = 5000;
-const LONGEST_LINE: usize = 5000;
+pub(crate) const LONGEST_LINE: usize = 5000;
 pub const UPLOAD: &str = "/v1/orgs/{org}/projects/{id}/scripts";
 pub const STATUS: &str = "/v1/orgs/{org}/scripts/{id}";
 pub const SIGNED: &str = "/v1/orgs/{org}/scripts/{id}/signed";
@@ -1220,6 +1221,8 @@ pub(crate) struct Reason {
     pub href: String,
     /// Related ATT&CK techniques: what to call each one, and where to read about it.
     pub techniques: Vec<(String, String)>,
+    /// The last version that was signed didn't have it.
+    pub fresh: bool,
 }
 #[derive(Template)]
 #[template(path = "script.html")]
@@ -1283,6 +1286,9 @@ pub(crate) struct PageTemplate {
     pub pages: Vec<SourcePage>,
     /// What this page shows, when that isn't the whole script.
     pub part: Option<String>,
+    /// What's different since the last version that was signed, if there is one.
+    pub changes: Option<Changes>,
+    pub refused: Option<TurnedDown>,
 }
 pub(crate) struct ModuleRow {
     pub name: String,
@@ -1442,6 +1448,14 @@ impl Reading {
             _ => format!("line {line}"),
         }
     }
+    /// A line's own number, counted the way `place` does. `None` for a line that hasn't got one.
+    pub(crate) fn number(&self, index: usize) -> Option<usize> {
+        match self.spots.get(index) {
+            None => Some(index + 1),
+            Some(Spot::Code { number, .. }) => Some(*number),
+            Some(_) => None,
+        }
+    }
     /// The lines on one page, split where one module ends and the next begins.
     fn sections(&self, skipped: usize) -> Vec<Section> {
         let lines = self.text.lines().enumerate().skip(skipped).take(PAGE_LINES);
@@ -1554,6 +1568,10 @@ async fn page(
     if let Some(folder) = page.folder.as_ref().filter(|_| page.decided) {
         page.next = crate::folders::next(&state, p, folder.folder).await?;
     }
+    if page.kind != Kind::Program && page.checked && page.deleted.is_none() {
+        let before = crate::changes::before(&state, p, &listed, reading, query.page.max(1));
+        page.remember(before.await?);
+    }
     let feeds = crate::threats::of(&state.portal.threats, org);
     if let Some(verdict) = &listed.intake.verdict {
         let known = crate::threats::explain(&feeds, &tenant, &verdict.reasons).await?;
@@ -1593,6 +1611,16 @@ async fn page(
         .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))
 }
 impl PageTemplate {
+    /// Adds what's known about earlier versions. The findings are in the same order as the verdict's.
+    pub(crate) fn remember(&mut self, before: Before) {
+        for (reason, fresh) in self.reasons.iter_mut().zip(before.fresh) {
+            reason.fresh = fresh;
+        }
+        (self.changes, self.refused) = (before.changes, before.refused);
+    }
+    fn any_fresh(&self) -> bool {
+        self.reasons.iter().any(|r| r.fresh)
+    }
     /// On hold, and nobody has ended it.
     fn on_hold(&self) -> bool {
         self.hold.as_ref().is_some_and(|h| h.ends.is_none())
@@ -1667,6 +1695,7 @@ pub(crate) fn view(
             }),
             href: r.line.map(|l| line_link(l, page)).unwrap_or_default(),
             techniques: vec![],
+            fresh: false,
         })
         .collect();
     let outcome = outcome::script(listed, p, now, (page, reading), people);
@@ -1691,6 +1720,8 @@ pub(crate) fn view(
             .is_some_and(|r| r.antivirus.completed && r.antivirus.infected.is_none())
             && listed.deleted_at.is_none(),
         deleted: listed.deleted_at.map(When),
+        changes: None,
+        refused: None,
         decided: listed
             .request
             .as_ref()
@@ -1818,25 +1849,34 @@ pub(crate) fn line_link(line: u32, showing: usize) -> String {
     }
 }
 /// Shows bidirectional and invisible characters, which can make code read differently to how it runs.
-fn visible_line(line: &str) -> String {
+pub(crate) fn visible_line(line: &str) -> String {
+    let pieces = visible_pieces(&[(false, line)]).into_iter();
+    pieces.map(|(_, text)| text).collect()
+}
+/// The same, for a line in pieces. The limit is for the whole line.
+pub(crate) fn visible_pieces(pieces: &[(bool, &str)]) -> Vec<(bool, String)> {
     use std::fmt::Write as _;
-    let mut out = String::with_capacity(line.len().min(LONGEST_LINE));
     let mut count = 0usize;
-    for c in line.chars() {
-        if count < LONGEST_LINE {
-            if brigalow_core::text::disguises(c) {
-                let _ = write!(&mut out, "\u{27e8}U+{:04X}\u{27e9}", c as u32);
-            } else {
-                out.push(c);
+    let mut out: Vec<(bool, String)> = vec![];
+    for (changed, piece) in pieces {
+        let mut text = String::with_capacity(piece.len().min(LONGEST_LINE));
+        for c in piece.chars() {
+            if count < LONGEST_LINE {
+                if brigalow_core::text::disguises(c) {
+                    let _ = write!(&mut text, "\u{27e8}U+{:04X}\u{27e9}", c as u32);
+                } else {
+                    text.push(c);
+                }
             }
+            count += 1;
         }
-        count += 1;
+        out.push((*changed, text));
     }
     if let Some(hidden) = count.checked_sub(LONGEST_LINE).filter(|&n| n > 0) {
-        let _ = write!(
-            &mut out,
+        let more = format!(
             "\u{27e8}{hidden} more characters on this line. Download it to read them.\u{27e9}"
         );
+        out.push((false, more));
     }
     out
 }

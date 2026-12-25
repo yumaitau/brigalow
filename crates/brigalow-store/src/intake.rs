@@ -18,6 +18,13 @@ pub struct Listed {
     /// When the file itself was deleted, because it was older than the organisation keeps them.
     pub deleted_at: Option<i64>,
 }
+/// Which earlier version of a file to look for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Earlier {
+    Signed,
+    /// Turned down by a person, not by a rule.
+    Refused,
+}
 type Stored = (
     Json<Intake>,
     Option<Vec<u8>>,
@@ -26,6 +33,17 @@ type Stored = (
     Option<i64>,
     Option<Json<Progress>>,
 );
+fn listed(row: Stored) -> (Listed, Option<Vec<u8>>) {
+    let (Json(intake), content, created_at, checked_at, deleted_at, request) = row;
+    let listed = Listed {
+        intake,
+        created_at,
+        checked_at,
+        request: request.map(|r| r.0),
+        deleted_at,
+    };
+    (listed, content)
+}
 /// Files nobody has decided about, and that no server has said it has in hand for two minutes. Servers say so every
 /// 20 seconds.
 macro_rules! lost {
@@ -153,20 +171,41 @@ impl Tenant {
         .fetch_optional(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(row.map(
-            |(Json(intake), content, created_at, checked_at, deleted_at, request)| {
-                (
-                    Listed {
-                        intake,
-                        created_at,
-                        checked_at,
-                        request: request.map(|r| r.0),
-                        deleted_at,
-                    },
-                    content,
-                )
-            },
+        Ok(row.map(listed))
+    }
+    /// The last earlier version of a file that was signed, or that a person rejected, and its contents if they're still
+    /// here. A version has the same name in the same project. If both came in folders, they were in the same place
+    /// there, and that beats a file which came by itself. `submitter` limits it to one person's own uploads.
+    pub async fn earlier(
+        &self,
+        of: Uuid,
+        which: Earlier,
+        submitter: Option<&str>,
+    ) -> Result<Option<(Listed, Option<Vec<u8>>)>, Error> {
+        let mut tx = self.begin().await?;
+        let row: Option<Stored> = sqlx::query_as(concat!(
+            "SELECT i.record, i.content, floor(extract(epoch FROM i.created_at))::bigint,
+                    floor(extract(epoch FROM i.checked_at))::bigint, floor(extract(epoch FROM i.deleted_at))::bigint, ",
+            progress!(),
+            " FROM brigalow.script_intakes n
+             JOIN brigalow.script_intakes i ON i.org_id=n.org_id AND i.project_id=n.project_id
+                  AND lower(i.record->>'name')=lower(n.record->>'name') AND i.created_at < n.created_at
+             JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
+             WHERE n.org_id=$1 AND n.id=$2 AND ($3::text IS NULL OR i.submitter=$3)
+               AND CASE WHEN $4 THEN r.state='signed' AND i.content IS NOT NULL
+                   ELSE r.state='rejected' AND r.record->>'failure'='approval_denied' END
+               AND lower(coalesce(i.folder_path,n.folder_path,''))=lower(coalesce(n.folder_path,i.folder_path,''))
+             ORDER BY lower(coalesce(i.folder_path,''))=lower(coalesce(n.folder_path,'')) DESC, r.closed_at DESC, i.id
+             LIMIT 1"
         ))
+        .bind(self.org_id)
+        .bind(of)
+        .bind(submitter)
+        .bind(matches!(which, Earlier::Signed))
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(row.map(listed))
     }
     /// Newest first. `submitter` limits the list to one person's own uploads, and `search` to names,
     /// ticket numbers and SHA-256 hashes that contain it.

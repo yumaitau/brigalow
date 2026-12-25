@@ -944,6 +944,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     ] {
         assert!(entries.iter().any(|e| e.action == action), "{action}");
     }
+    reviewers_see_what_changed(&f, &author, &other, &reviewer).await;
     a_restart_loses_nothing(&f, &service, &author).await;
     folders::a_folder_is_only_a_list(&f, &author, &other, &reviewer, &admin).await;
     macros::office_files_need_a_person(&mut f, &service, &author, &reviewer).await;
@@ -1130,4 +1131,109 @@ async fn a_restart_loses_nothing(f: &Fixture, service: &Service, author: &(Strin
         .iter()
         .filter(|e| e.subject == half.to_string() && e.action == "script.scanned");
     assert_eq!(scans.count(), 2);
+}
+
+/// AT-SCR-16: a reviewer sees what's different since the last version that was signed, and whether one was rejected,
+/// but only from versions they may see. None of it hides the rest of the script.
+async fn reviewers_see_what_changed(
+    f: &Fixture,
+    author: &(String, String),
+    other: &(String, String),
+    reviewer: &(String, String),
+) {
+    let org = f.orgs[0];
+    let send = |who: (String, String), text: &'static [u8]| async move {
+        let (_, headers, _) = upload(f, &who, &[("Get-Backups.ps1", text)]).await;
+        let id = id_from(&headers);
+        (id, settle(f, &who, id).await["status"].clone())
+    };
+    let page = |who: (String, String), id: Uuid| async move {
+        let (status, _, body) = fetch(f, &who, &format!("/orgs/{org}/scripts/{id}")).await;
+        assert_eq!(status, 200);
+        String::from_utf8(body).unwrap()
+    };
+    let decide = |id: Uuid, how: Value| async move {
+        let path = format!("/v1/orgs/{org}/requests/{id}/decisions");
+        json_as(f, &path, reviewer, how).await.0.is_success()
+    };
+    let (changes, refused) = ("id=\"changes-heading\"", "id=\"refused-heading\"");
+    let to = |id: Uuid| format!("/scripts/{id}\">the version signed");
+    let (first, status) = send(author.clone(), b"Get-Date\r\nGet-ChildItem D:\\Backups\r\n").await;
+    assert_eq!(status, "signed");
+    assert!(!page(reviewer.clone(), first).await.contains(changes));
+
+    let risky = b"Get-Date\r\nGet-ChildItem D:\\Backups\r\n# RISKY now\r\n";
+    let (second, status) = send(author.clone(), risky).await;
+    assert_eq!(status, "awaiting_approval");
+    let seen = page(reviewer.clone(), second).await;
+    for part in [
+        "What changed since it was last signed",
+        "1 line added, and none removed",
+        "signed automatically",
+        "Nobody has read that version.",
+        ">New</span>",
+        "href=\"#changes-heading\"",
+        "data-mark=\"added\" value=\"3\"",
+        // The whole script is still there.
+        "id=\"L1\"",
+        &to(first),
+    ] {
+        assert!(seen.contains(part), "{part}");
+    }
+
+    // Rejected, then sent again. The next reviewer is told, and it's still compared with what was signed.
+    let no = json!({"decision":"deny","reason":"Say which folder it lists."});
+    assert!(decide(second, no).await);
+    let (third, _) = send(
+        author.clone(),
+        b"Get-Date\r\nGet-ChildItem E:\\Backups\r\n# RISKY\r\n",
+    )
+    .await;
+    let seen = page(reviewer.clone(), third).await;
+    assert!(
+        seen.contains(refused)
+            && seen.contains("Say which folder it lists.")
+            && seen.contains(&to(first))
+    );
+    // Once a person approves one, that's what the next is compared with, and the rejection is history.
+    // Times are to the second, and a tie counts as rejected.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert!(decide(third, json!({"decision":"approve"})).await);
+    assert_eq!(settle(f, author, third).await["status"], "signed");
+    let (fourth, _) = send(author.clone(), risky).await;
+    let seen = page(reviewer.clone(), fourth).await;
+    assert!(seen.contains(&to(third)) && seen.contains("approved by you"));
+    assert!(!seen.contains(refused) && !seen.contains("Nobody has read"));
+
+    // Someone else who sends a file with that name isn't told what's in the others, or that there are any.
+    let (theirs, _) = send(other.clone(), risky).await;
+    let seen = page(other.clone(), theirs).await;
+    assert!(!seen.contains(changes) && !seen.contains(refused));
+    assert!(page(reviewer.clone(), theirs).await.contains(changes));
+
+    // In a folder, a file is compared with what was in the same place, whatever came by itself since. A file from
+    // somewhere else in a folder is never used.
+    let tenant = f.store.tenant(org);
+    let project = f.objects[0][0];
+    let owner = tenant
+        .intake_only(first)
+        .await
+        .unwrap()
+        .unwrap()
+        .intake
+        .principal
+        .actor;
+    let folder = tenant
+        .create_folder(&owner, project, "Tools", None, 9)
+        .await
+        .unwrap();
+    let place = |id: Uuid, path: &'static str| async move {
+        sqlx::query("UPDATE brigalow.script_intakes SET folder_id=$3, folder_path=$4 WHERE org_id=$1 AND id=$2")
+            .bind(org).bind(id).bind(folder).bind(path).execute(&f.admin).await.unwrap();
+    };
+    place(first, "Nightly/Get-Backups.ps1").await;
+    place(fourth, "nightly/get-backups.ps1").await;
+    assert!(page(reviewer.clone(), fourth).await.contains(&to(first)));
+    place(first, "Weekly/Get-Backups.ps1").await;
+    assert!(page(reviewer.clone(), fourth).await.contains(&to(third)));
 }

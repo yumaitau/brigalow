@@ -1324,6 +1324,42 @@ fn pages() -> Vec<(&'static str, String)> {
             "script-review",
             render(script(Sample::Waiting, "alex").render()),
         ),
+        ("script-review-changes", {
+            let (listed, content) = sample(Sample::Waiting);
+            let mut page = shown(&listed, &content, "alex");
+            let old = content.replace("-WhatIf:$WhatIf", "").replace("param([switch]$WhatIf)\r\n", "");
+            let new = Reading::of("a.ps1", content.as_bytes());
+            page.remember(crate::changes::Before {
+                changes: Some(crate::changes::sample(&old, &new, false)),
+                refused: Some(crate::changes::TurnedDown {
+                    id: Uuid::from_u128(8),
+                    who: "Priya Nair (priya.nair@example.gov.au)".into(),
+                    at: When(NOW - 86_400),
+                    reason: Some("Add a way to test it without restarting anything.".into()),
+                }),
+                fresh: vec![true],
+            });
+            render(page.render())
+        }),
+        ("script-review-unlike", {
+            let (listed, content) = sample(Sample::Waiting);
+            let mut page = shown(&listed, &content, "alex");
+            let new = Reading::of("a.ps1", content.as_bytes());
+            page.changes = Some(crate::changes::sample(&"Get-Date\r\n".repeat(60), &new, true));
+            render(page.render())
+        }),
+        ("macros-review-changes", {
+            let mut page = macros(Sample::Waiting, "alex");
+            let file = |report: &str| {
+                let file = office::sample::Sample::new("xlsm", "Private Sub Workbook_Open()\r\nEnd Sub\r\n");
+                let file = file.with("Reports", office::Kind::Module, report).build();
+                Reading::of("a.xlsm", &file)
+            };
+            let old = "Option Explicit\r\n\r\nPublic Sub SendMonthlyReport()\r\n    message.Display\r\nEnd Sub\r\n";
+            let new = file(&old.replace("Display", "Send"));
+            page.changes = Some(crate::changes::sample(&file(old).text, &new, false));
+            render(page.render())
+        }),
         ("script-own", render(script(Sample::Waiting, "sam").render())),
         (
             "script-signed",

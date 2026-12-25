@@ -1231,6 +1231,47 @@ a.tile:hover {
   list-style: none;
 }
 
+/* What changed since the last signed version. Green would mean signed, so a new line is gold: it's there to be read.
+   The sign says it too, so nothing depends on colour. */
+.changes li[data-mark="added"],
+.key[data-mark="added"] {
+  background: var(--warn-bg);
+}
+
+.changes li[data-mark="removed"],
+.key[data-mark="removed"] {
+  background: var(--ui-muted);
+}
+
+.key {
+  margin-inline-end: 0.5rem;
+  padding: 0.125rem 0.5rem;
+  font-family: var(--ui-font-mono);
+}
+
+/* A long line that wraps stays clear of the signs. */
+.changes li {
+  padding-inline-start: 2em;
+  text-indent: -1.5em;
+}
+
+.changes .sign {
+  display: inline-block;
+  width: 1.5em;
+  text-indent: 0;
+  color: var(--ui-foreground);
+  user-select: none;
+}
+
+/* The part of a line that changed. The underline shows spaces, and letters that only look the same. */
+.changes mark {
+  background: none;
+  color: inherit;
+  font-weight: var(--weight-semibold);
+  text-decoration: underline 2px;
+  text-underline-offset: 0.2em;
+}
+
 /* Sign-in and errors: one panel under the night sky, dark in both modes. */
 html:has(.gate) {
   color-scheme: dark;

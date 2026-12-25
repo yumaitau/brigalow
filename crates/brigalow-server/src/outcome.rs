@@ -89,7 +89,7 @@ pub(crate) fn state(listed: &Listed) -> &str {
 pub(crate) fn by_a_person(progress: &Progress) -> bool {
     progress.failure.as_deref() == Some("approval_denied")
 }
-fn denial(p: &Progress) -> Option<&Decided> {
+pub(crate) fn denial(p: &Progress) -> Option<&Decided> {
     p.decisions.iter().find(|d| d.decision == Decision::Deny)
 }
 fn approvals(p: &Progress) -> impl Iterator<Item = &Decided> {
@@ -103,6 +103,12 @@ fn all_of(names: Vec<String>) -> String {
         Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
         None => String::new(),
     }
+}
+/// Who approved something, or `None` if no person had to.
+pub(crate) fn approved_by(listed: &Listed, people: &People) -> Option<String> {
+    let approved = listed.request.iter().flat_map(approvals);
+    let names: Vec<_> = approved.map(|d| people.mention(&d.actor)).collect();
+    (!names.is_empty()).then(|| all_of(names))
 }
 /// What to call an upload. An Office file is more than its macros, so it's never a script.
 pub(crate) fn noun(name: &str) -> &'static str {
