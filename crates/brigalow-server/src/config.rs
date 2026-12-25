@@ -332,6 +332,7 @@ pub struct Config {
     pub rate_limit: crate::rate_limit::RateLimit,
     pub mode: Mode,
     pub bind: SocketAddr,
+    pub metrics_bind: Option<SocketAddr>,
     db_host: String,
     db_port: u16,
     db_name: String,
@@ -375,6 +376,7 @@ struct FileConfig {
     rate_limit: Option<crate::rate_limit::RateLimit>,
     mode: Option<Mode>,
     bind: Option<SocketAddr>,
+    metrics_bind: Option<SocketAddr>,
     db_host: Option<String>,
     db_port: Option<u16>,
     db_name: Option<String>,
@@ -508,6 +510,14 @@ impl Config {
                 .bind
                 .unwrap_or_else(|| "127.0.0.1:8080".parse().unwrap()),
         };
+        let metrics_bind = match env("BRIGALOW_METRICS_BIND")? {
+            Some(value) => Some(
+                value
+                    .parse()
+                    .map_err(|_| ConfigError("invalid metrics bind address"))?,
+            ),
+            None => file.metrics_bind,
+        };
         let read_secret = |value_name: &str,
                            path_name: &str,
                            configured: Option<PathBuf>|
@@ -611,6 +621,7 @@ impl Config {
             email: file.email.unwrap_or_default(),
             mode,
             bind,
+            metrics_bind,
             db_host,
             db_port,
             db_name,

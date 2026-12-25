@@ -4480,6 +4480,197 @@ async fn at_apr_05_lifecycle_webhooks_hmac_filter_and_audit() {
     f.admin.close().await;
 }
 
+#[tokio::test]
+async fn at_ops_05_prometheus_metrics_auth_isolation_and_counts() {
+    use brigalow_core::{keys::KeyRecord, policy::Policy};
+    use tower::ServiceExt;
+
+    let f = fixture().await;
+    let org = f.orgs[0];
+    let other_org = f.orgs[1];
+    let project = f.objects[0][0];
+
+    // 1. Access control & cross-tenant isolation on /v1/orgs/{org}/metrics.
+    let (st, _, _) = request(
+        &f,
+        "GET",
+        &format!("/v1/orgs/{org}/metrics"),
+        None,
+        None,
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+
+    let submitter = role_session(&f, "sub-m", vec![Role::Submitter]).await;
+    let (st, _, _) = request(
+        &f,
+        "GET",
+        &format!("/v1/orgs/{org}/metrics"),
+        Some(&submitter.0),
+        None,
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    let auditor = role_session(&f, "aud-m", vec![Role::Auditor]).await;
+    let (st, _, _) = request(
+        &f,
+        "GET",
+        &format!("/v1/orgs/{other_org}/metrics"),
+        Some(&auditor.0),
+        None,
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+
+    // 2. Populate org 0 with a key, a policy, and a pending approval request.
+    let admin = login(&f, org).await;
+    let custodian = role_session(&f, "cust-m", vec![Role::KeyCustodian]).await;
+    let (st, _, key_body) = json_as(
+        &f,
+        &format!("/v1/orgs/{org}/projects/{project}/keys"),
+        &custodian,
+        json!({"algorithm":"p256","purpose":"test","offline":false}),
+    )
+    .await;
+    assert_eq!(st, 201);
+    let key: KeyRecord = serde_json::from_str(&key_body).unwrap();
+    assert_eq!(
+        json_as(
+            &f,
+            &format!("/v1/orgs/{org}/keys/{}/activate", key.key.id),
+            &custodian,
+            json!({})
+        )
+        .await
+        .0,
+        200
+    );
+    let (st, _, pol_body) = json_as(
+        &f,
+        &format!("/v1/orgs/{org}/projects/{project}/policies"),
+        &admin,
+        json!({
+            "name": "metrics-pol",
+            "key": key.key.id,
+            "purpose": "test",
+            "claims": {},
+            "algorithms": ["p256"],
+            "timestamp": "disabled",
+            "approval": {"approvers": ["rev-m"], "required": 1, "ttl_seconds": 600}
+        }),
+    )
+    .await;
+    assert_eq!(st, 201);
+    let policy: Policy = serde_json::from_str(&pol_body).unwrap();
+    assert_eq!(
+        json_as(
+            &f,
+            &format!("/v1/orgs/{org}/projects/{project}/sign-requests"),
+            &submitter,
+            json!({
+                "request_id": Uuid::new_v4(),
+                "policy": policy.id,
+                "digest_alg": "sha256",
+                "digest": vec![3; 32],
+                "artifact_name": "secret-artifact-name-never-in-metrics.bin",
+                "format": "raw"
+            })
+        )
+        .await
+        .0,
+        202
+    );
+
+    // 3. Auditor scrapes /v1/orgs/{org}/metrics and gets live RLS-scoped counts without PII/names.
+    let (st, hdrs, body) = request(
+        &f,
+        "GET",
+        &format!("/v1/orgs/{org}/metrics"),
+        Some(&auditor.0),
+        None,
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(
+        hdrs.get("content-type").and_then(|v| v.to_str().ok()),
+        Some("text/plain; version=0.0.4; charset=utf-8")
+    );
+    for expected in [
+        "brigalow_up 1\n",
+        "brigalow_database_healthy 1\n",
+        "brigalow_keys_total{state=\"active\"} 1\n",
+        "brigalow_policies_total{purpose=\"test\"} 1\n",
+        "brigalow_sign_requests_total{state=\"awaiting_approval\"} 1\n",
+        "brigalow_signed_sboms_total 0\n",
+    ] {
+        assert!(body.contains(expected), "missing {expected:?} in:\n{body}");
+    }
+    assert!(!body.contains("secret-artifact-name-never-in-metrics.bin"));
+
+    // 4. Other org sees zero keys/policies/requests (strict tenant isolation).
+    let (other_cookie, _) = login(&f, other_org).await;
+    let (st, _, other_body) = request(
+        &f,
+        "GET",
+        &format!("/v1/orgs/{other_org}/metrics"),
+        Some(&other_cookie),
+        None,
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(other_body.contains("brigalow_keys_total{state=\"active\"} 0\n"));
+    assert!(other_body.contains("brigalow_sign_requests_total{state=\"awaiting_approval\"} 0\n"));
+
+    // 5. Process-only internal metrics router exposes SRE gauges and zero tenant counters.
+    let proc_router = brigalow_server::metrics::process_router(AppState {
+        workers: Default::default(),
+        rate_limit: Default::default(),
+        store: f.store.clone(),
+        mode: Mode::Lab,
+        identity: Some(f.identity.clone()),
+        keys: Some(f.keys.clone()),
+        tsa: Some(f.tsa.clone()),
+        notifications: Default::default(),
+        gates: Default::default(),
+        intake: None,
+        portal: Default::default(),
+    });
+    let resp = proc_router
+        .oneshot(
+            Request::builder()
+                .uri("/metrics")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let proc_body = String::from_utf8(
+        axum::body::to_bytes(resp.into_body(), 65_536)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(proc_body.contains("brigalow_up 1\n"));
+    assert!(proc_body.contains("brigalow_signing_workers_capacity 8\n"));
+    assert!(!proc_body.contains("brigalow_keys_total"));
+
+    f.store.close().await;
+    f.admin.close().await;
+}
+
 #[path = "support/alerts.rs"]
 mod alerts;
 #[cfg(feature = "tool-tests")]

@@ -195,6 +195,12 @@ impl Default for Workers {
     }
 }
 impl Workers {
+    pub fn capacity(&self) -> u32 {
+        MAX_WORKERS
+    }
+    pub fn available(&self) -> usize {
+        self.0.available_permits()
+    }
     pub async fn drain(&self) {
         // Listener and queue scanner have stopped. Give active workers time to commit.
         if tokio::time::timeout(

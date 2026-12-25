@@ -72,6 +72,18 @@ Only one server replica is supported. Pending OIDC state is process-local, so re
 
 The chart requires a digest-pinned provider image, runtime-only Secret and explicit egress rules. It supplies a default-deny NetworkPolicy, private ClusterIP service and restricted container. Projected secrets are copied into memory-backed regular 0600 files; changes require rollout. A real cluster must enforce the policy through its CNI and supply trusted TLS ingress. Local rendering and disposable Compose tests do not establish cluster or vendor-device readiness. We've run Brigalow on Azure, but not on a real cluster or with a vendor's PKCS#11 HSM.
 
+## Prometheus metrics and alerting
+
+Brigalow exposes Prometheus text-format metrics (`text/plain; version=0.0.4; charset=utf-8`) on two strictly separated surfaces:
+
+1. **Per-organisation authenticated metrics (`GET /v1/orgs/{org}/metrics`):** Requires an `Auditor` or `OrgAdmin` session/bearer token and is strictly tenant-isolated via Postgres RLS. Reports key counts by state, expiring (`brigalow_keys_expiring_30d`) and expired (`brigalow_keys_expired`) active leaf certificates, policy counts by purpose, open release windows, signing request counts by state, signed SBOM count (`brigalow_signed_sboms_total`), audit log entry count, failing SIEM feeds (`brigalow_siem_feeds_failing`), and pending alert emails (`brigalow_mail_outbox_pending`). No secrets, artifact names, or user PII are included.
+2. **Optional internal process listener (`metrics_bind = "127.0.0.1:9090"` or `BRIGALOW_METRICS_BIND`):** Disabled by default. When bound on loopback or an internal scrape network, serves `GET /metrics` with process-level SRE gauges only (`brigalow_up`, `brigalow_mode_production`, `brigalow_database_healthy`, `brigalow_signing_backend_healthy`, `brigalow_tsa_configured`, `brigalow_signing_workers_capacity`, `brigalow_signing_workers_available`) and zero tenant data.
+
+Recommended alerts:
+- `brigalow_signing_backend_healthy == 0` or `brigalow_database_healthy == 0`
+- `brigalow_keys_expired > 0` (critical) or `brigalow_keys_expiring_30d > 0` (warning)
+- `brigalow_siem_feeds_failing > 0` or `brigalow_mail_outbox_pending > 0` for > 15m
+
 ## Parser fuzzing
 
 Application code builds on stable Rust. Fuzz instrumentation alone uses nightly and pinned `cargo-fuzz 0.13.2`. Run `python3 scripts/fuzz.py` after installing those tools. The five targets cover request/policy JSON, X.509/CMS/CSR wrappers, audit/checkpoint parsing, Office files, and programs and installers. The last two damage good sample files, because Brigalow's server reads those itself. Public certificate seeds are generated at run time; private generation material is temporary and discarded. Inputs are capped at 64 KiB with time/memory limits. CI gives each target 15 seconds; extend locally with `BRIGALOW_FUZZ_SECONDS` (maximum 300). Bounded fuzzing is regression evidence, not proof of parser safety. Reproduce/minimise crashes before committing a regression fixture, and ensure it contains no secrets.

@@ -9,6 +9,7 @@ pub mod keys;
 mod log;
 pub mod mail;
 pub mod manage;
+pub mod metrics;
 pub mod notifications;
 mod outcome;
 mod people;
@@ -169,6 +170,7 @@ pub fn application(state: AppState) -> Router {
         .route("/orgs/{org}/requests/{id}/decisions", post(approvals::form))
         .route("/orgs/{org}/sboms", get(sboms::page))
         .route("/v1/orgs/{org}/sboms", get(sboms::api_search))
+        .route("/v1/orgs/{org}/metrics", get(metrics::org_metrics))
         .route(web::TENANT_MUTATIONS[0].1, post(web::create_project))
         .route(web::TENANT_MUTATIONS[1].1, post(web::issue_token))
         .route(web::TENANT_MUTATIONS[2].1, delete(web::revoke_token))
@@ -185,9 +187,9 @@ pub fn application(state: AppState) -> Router {
         .layer(middleware::from_fn(web::security))
         .with_state(state)
 }
-async fn health(State(state): State<AppState>) -> (StatusCode, Json<serde_json::Value>) {
+pub(crate) async fn backend_healthy(state: &AppState) -> bool {
     let signing_available = state.keys.is_some() && state.identity.is_some();
-    let backend_healthy = if state.mode == Mode::Production {
+    if state.mode == Mode::Production {
         if let Some(keys) = state.keys.as_ref().filter(|_| signing_available) {
             let backend = keys.backend.clone();
             tokio::time::timeout(
@@ -201,7 +203,12 @@ async fn health(State(state): State<AppState>) -> (StatusCode, Json<serde_json::
         }
     } else {
         true
-    };
+    }
+}
+
+async fn health(State(state): State<AppState>) -> (StatusCode, Json<serde_json::Value>) {
+    let signing_available = state.keys.is_some() && state.identity.is_some();
+    let backend_healthy = backend_healthy(&state).await;
     let healthy = state.store.healthy().await && backend_healthy;
     (
         if healthy {

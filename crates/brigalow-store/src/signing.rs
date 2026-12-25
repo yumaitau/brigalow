@@ -4,6 +4,13 @@ use brigalow_core::{
     policy::{Policy, RequestState, SignRequest, Submission},
     rbac::Principal,
 };
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RequestCounts {
+    pub by_state: BTreeMap<String, i64>,
+    pub signed_with_sbom: i64,
+}
 impl Tenant {
     pub async fn due_signing_jobs(&self) -> Result<Vec<Uuid>, Error> {
         let mut tx = self.begin().await?;
@@ -170,6 +177,31 @@ impl Tenant {
         .await?;
         tx.commit().await?;
         Ok(rows.into_iter().flatten().map(|v| v.0).collect())
+    }
+    pub async fn request_counts(&self) -> Result<RequestCounts, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT state, count(*) FROM brigalow.sign_requests
+             WHERE org_id=$1
+             GROUP BY state",
+        )
+        .bind(self.org_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let signed_with_sbom: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM brigalow.sign_requests
+             WHERE org_id=$1
+               AND state='signed'
+               AND jsonb_typeof(record->'sbom_attestation')='object'",
+        )
+        .bind(self.org_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(RequestCounts {
+            by_state: rows.into_iter().collect(),
+            signed_with_sbom,
+        })
     }
     pub async fn request_status(&self, id: Uuid) -> Result<Option<(SignRequest, bool)>, Error> {
         let mut tx = self.begin().await?;

@@ -221,6 +221,23 @@ async fn run() -> Result<(), &'static str> {
             }
         })
     });
+    let metrics_listener = match config.metrics_bind {
+        Some(addr) => Some(tokio::net::TcpListener::bind(addr).await.map_err(|_| {
+            tracing::error!(?config, "metrics listener startup failed");
+            "metrics listener startup failed"
+        })?),
+        None => None,
+    };
+    if let Some(metrics_listener) = metrics_listener {
+        let addr = metrics_listener
+            .local_addr()
+            .map_err(|_| "cannot inspect metrics listener")?;
+        tracing::info!(address = %addr, "metrics listener ready");
+        let metrics_router = brigalow_server::metrics::process_router(app.clone());
+        background.push(tokio::spawn(async move {
+            let _ = axum::serve(metrics_listener, metrics_router).await;
+        }));
+    }
     let workers = app.workers.clone();
     let result = axum::serve(listener, application(app))
         .with_graceful_shutdown(shutdown())
