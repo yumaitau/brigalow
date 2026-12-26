@@ -1114,7 +1114,15 @@ fn folder_list(viewer: &str, takes: Takes) -> folders::IndexTemplate {
     let row = |name: &str, counts: [i64; 5]| folders::FolderRow {
         id: Uuid::from_u128(21),
         name: name.into(),
-        who: if viewer == "sam" { "You" } else { "Sam Riley" }.into(),
+        who: match viewer {
+            "sam" => "You",
+            // As long as a real one, because short names hid a squashed column.
+            _ if name.starts_with("Login") => {
+                "Sign scripts in Contoso/login-scripts on Azure DevOps"
+            }
+            _ => "Sam Riley",
+        }
+        .into(),
         when: When(NOW - 86400),
         counts: Counts {
             files: counts.iter().sum(),

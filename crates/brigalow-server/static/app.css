@@ -972,7 +972,7 @@ summary {
 }
 
 @media (min-width: 60rem) {
-  .table[data-notes] td:first-child {
+  .table:is([data-notes], [data-folders]) td:first-child {
     min-width: 13rem;
   }
 }
@@ -983,8 +983,7 @@ summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .table time,
-  .table[data-log] td:nth-child(2) {
+  .table time {
     white-space: normal;
   }
 
@@ -1055,14 +1054,6 @@ summary {
   width: 26%;
 }
 
-.table[data-folders] td {
-  white-space: nowrap;
-}
-
-.table[data-folders] td:first-child {
-  white-space: normal;
-}
-
 /* A path in a folder is longer than a name. */
 .table[data-files] :is(th, td):first-child {
   width: 46%;
@@ -1073,7 +1064,25 @@ summary {
 }
 
 .table[data-log] td:nth-child(2) {
-  white-space: nowrap;
+  width: 26%;
+}
+
+/* What happened, with the stored entry beside it. Opened, it takes the whole width underneath. */
+.entry {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-4);
+}
+
+.entry > .note {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.entry > details[open] {
+  flex: 1 0 100%;
+  min-width: 0;
 }
 
 .table[data-auto] {
