@@ -812,7 +812,7 @@ fieldset.choices > legend {
 .how {
   display: grid;
   gap: var(--space-3);
-  max-width: 75ch;
+  max-width: 100ch;
   padding: 0 var(--space-5) var(--space-5);
   counter-reset: how;
   list-style: none;
@@ -849,7 +849,7 @@ b {
 .bullets {
   display: grid;
   gap: var(--space-2);
-  max-width: 75ch;
+  max-width: 100ch;
   margin: 0;
   padding-block-start: 0;
   padding-inline-start: 2.5rem;
@@ -1125,6 +1125,7 @@ summary {
 .details {
   display: grid;
   grid-template-columns: 10rem minmax(0, 1fr);
+  column-gap: var(--space-3);
   padding: var(--space-2) var(--space-5);
 }
 
