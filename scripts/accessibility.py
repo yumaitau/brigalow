@@ -9,6 +9,7 @@ It uses the sample pages that the tests write, and needs only Chrome. An automat
 others, so it doesn't show that Brigalow meets WCAG. docs/compliance/accessibility.md says what else we've tried.
 """
 import base64
+import concurrent.futures
 import hashlib
 import http.server
 import io
@@ -51,16 +52,17 @@ function cutOff(e, view, width) {
   return true;
 }
 (async () => {
-  const pages = %s, widths = %s, between = %s, found = [];
+  const pages = %s, width = %s, between = %s, found = [];
   let checked = 0;
   const soon = (what, wait) => Promise.race([wait, new Promise((_, fail) => setTimeout(() => fail(what + ' took too long'), 20000))]);
-  for (const width of widths) for (const page of pages) {
+  for (const page of pages) {
     const frame = document.createElement('iframe');
     frame.style.width = width + 'px';
     frame.src = '/pages/' + page;
     try {
       await soon('Opening it', new Promise(done => { frame.onload = done; document.body.append(frame); }));
       const inside = frame.contentDocument;
+      if ([...inside.querySelectorAll('link[rel=stylesheet]')].some(l => !l.sheet)) throw 'Its styles did not load';
       await soon('Loading axe-core', new Promise((done, fail) => { const s = inside.createElement('script'); s.src = '/axe.js'; s.onload = done; s.onerror = fail; inside.head.append(s); }));
       const tags = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'];
       const look = async part => {
@@ -76,7 +78,7 @@ function cutOff(e, view, width) {
     } catch (error) { found.push({ page, width, rule: 'could-not-check', help: String(error), html: '' }); }
     frame.remove();
   }
-  await fetch('/done', { method: 'POST', body: JSON.stringify({ checked, found }) });
+  await fetch('/done?' + width, { method: 'POST', body: JSON.stringify({ checked, found }) });
 })();
 </script>"""
 
@@ -107,7 +109,8 @@ def main():
     chrome = os.environ.get("CHROME") or next((c for c in CHROMES if shutil.which(c)), None)
     if not chrome:
         raise SystemExit("This needs Chrome. Set CHROME to where it is")
-    axe, answer, finished = fetch_axe(), {}, threading.Event()
+    axe, answers = fetch_axe(), {}
+    opened, finished = ({width: threading.Event() for width in WIDTHS} for _ in range(2))
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def reply(self, body, kind="text/html; charset=utf-8", status=200):
@@ -121,7 +124,9 @@ def main():
             path = self.path.split("?")[0]
             name = pathlib.PurePosixPath(path).name
             if path == "/":
-                return self.reply((RUNNER % (json.dumps(pages), json.dumps(WIDTHS), BETWEEN)).encode())
+                width = int(self.path.split("?")[1])
+                opened[width].set()
+                return self.reply((RUNNER % (json.dumps(pages), width, BETWEEN)).encode())
             if path == "/axe.js":
                 return self.reply(axe, KINDS[".js"])
             if path.startswith("/pages/"):
@@ -133,24 +138,42 @@ def main():
             self.reply(b"", status=404)
 
         def do_POST(self):
-            answer.update(json.loads(self.rfile.read(int(self.headers["content-length"]))))
+            width = int(self.path.split("?")[1])
+            answers[width] = json.loads(self.rfile.read(int(self.headers["content-length"])))
             self.reply(b"")
-            finished.set()
+            finished[width].set()
 
         def log_message(self, *_):
             pass
 
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    class Server(http.server.ThreadingHTTPServer):
+        # Three browsers ask at once. One that's turned away would show a page without its styles.
+        request_queue_size = 512
+        daemon_threads = True
+
+        def handle_error(self, *_):
+            pass  # A browser that closes a page early isn't a problem. A page that didn't load is, and it's reported.
+
+    server = Server(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
-        browser = subprocess.Popen([chrome, "--headless=new", "--disable-gpu", "--no-first-run", "--window-size=1400,1000", f"--user-data-dir={profile}", *(["--no-sandbox"] if os.environ.get("CI") else []),
-                                    f"http://127.0.0.1:{server.server_port}/"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        try:
-            if not finished.wait(600):
-                raise SystemExit("Chrome didn't finish in 10 minutes")
-        finally:
-            browser.terminate()
-            browser.wait(30)
+    def check(width):
+        # On a busy computer, Chrome sometimes starts and never opens the page.
+        for _ in range(3):
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
+                browser = subprocess.Popen([chrome, "--headless=new", "--disable-gpu", "--no-first-run", "--window-size=1400,1000", f"--user-data-dir={profile}", *(["--no-sandbox"] if os.environ.get("CI") else []),
+                                            f"http://127.0.0.1:{server.server_port}/?{width}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                try:
+                    if opened[width].wait(45):
+                        return finished[width].wait(600)
+                finally:
+                    browser.kill()
+                    browser.wait(30)
+        return False
+
+    with concurrent.futures.ThreadPoolExecutor(len(WIDTHS)) as pool:
+        if not all(pool.map(check, WIDTHS)):
+            raise SystemExit("Chrome didn't open the pages, or didn't finish in 10 minutes")
+    answer = {"checked": sum(a["checked"] for a in answers.values()), "found": [one for a in answers.values() for one in a["found"]]}
     problems = {}
     for one in answer["found"]:
         if one["page"].startswith("mail-") and one["rule"] in EMAIL_RULES:
