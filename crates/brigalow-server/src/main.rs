@@ -97,7 +97,13 @@ async fn run() -> Result<(), &'static str> {
         .transpose()
         .map_err(|_| "invalid TSA configuration")?;
     let gates = brigalow_server::gates::Gates::new(&config.gates)?;
-    let notifications = brigalow_server::notifications::Notifications::new(&config.notifications)?;
+    // Signing in to Key Vault uses a blocking client, which can't be made on an async thread.
+    let webhooks = config.notifications.clone();
+    let notifications = tokio::task::spawn_blocking(move || {
+        brigalow_server::notifications::Notifications::new(&webhooks)
+    })
+    .await
+    .map_err(|_| "webhook startup failed")??;
     let portal_config = config.clone();
     let site = identity.as_ref().map(|i| i.config.public_url.clone());
     let portal = tokio::task::spawn_blocking(move || {

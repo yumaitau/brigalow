@@ -3,6 +3,7 @@
 use crate::{
     intake::Reading,
     outcome::When,
+    secret::Secret,
     web::{self, WebError},
     AppState,
 };
@@ -26,7 +27,6 @@ use serde_json::Value;
 use sha2::Digest;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use uuid::Uuid;
-use zeroize::Zeroizing;
 
 const TAXII: &str = "application/taxii+json;version=2.1";
 const PAGE: usize = 1000;
@@ -74,114 +74,6 @@ pub enum FeedKind {
 fn hourly() -> u32 {
     60
 }
-/// A feed's password or token.
-pub enum Secret {
-    File(Zeroizing<String>),
-    Vault(VaultSecret),
-}
-/// Read from Key Vault each time a list is updated, so changing it there is enough. Brigalow keeps no
-/// copy between updates.
-pub struct VaultSecret {
-    url: url::Url,
-    client: reqwest::Client,
-    identity: Arc<brigalow_crypto::azure::ManagedIdentity>,
-}
-/// Where Azure and its national clouds keep secrets. The end of the name is the token's audience.
-const VAULTS: [&str; 3] = [
-    "vault.azure.net",
-    "vault.usgovcloudapi.net",
-    "vault.azure.cn",
-];
-
-/// A vault secret's address, and the audience its token needs. Nothing else may receive that token.
-fn vault_address(text: &str) -> Option<(url::Url, String)> {
-    let url = url::Url::parse(text).ok()?;
-    let (vault, cloud) = url.host_str()?.split_once('.')?;
-    let name = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
-    let mut path = url.path().trim_matches('/').split('/');
-    let secret = path.next() == Some("secrets") && path.next().is_some_and(name);
-    // A version is allowed, but then a new password needs a new address.
-    let version = path.next().is_none_or(name) && path.next().is_none();
-    let plain = url.scheme() == "https"
-        && url.port().is_none()
-        && url.username().is_empty()
-        && url.password().is_none()
-        && url.query().is_none()
-        && url.fragment().is_none();
-    (plain && secret && version && name(vault) && VAULTS.contains(&cloud))
-        .then(|| (url.clone(), format!("https://{cloud}")))
-}
-/// Accepts only something that can safely go in a header.
-fn usable(secret: String) -> Option<Zeroizing<String>> {
-    let secret = Zeroizing::new(secret);
-    (!secret.is_empty() && secret.len() <= 25_600 && !secret.chars().any(char::is_control))
-        .then_some(secret)
-}
-impl VaultSecret {
-    pub fn new(
-        url: url::Url,
-        identity: brigalow_crypto::azure::ManagedIdentity,
-        tls_ca_file: Option<&PathBuf>,
-    ) -> Result<Self, &'static str> {
-        Ok(Self {
-            url,
-            client: client(tls_ca_file, Duration::from_secs(20))?,
-            identity: Arc::new(identity),
-        })
-    }
-    async fn read(&self) -> Result<Zeroizing<String>, &'static str> {
-        #[derive(Deserialize)]
-        struct Answer {
-            value: String,
-        }
-        let identity = self.identity.clone();
-        let token = tokio::task::spawn_blocking(move || identity.token())
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .ok_or("Azure didn\u{2019}t give Brigalow a sign-in token.")?;
-        let mut url = self.url.clone();
-        url.set_query(Some("api-version=7.4"));
-        let response = self
-            .client
-            .get(url)
-            .bearer_auth(token.as_str())
-            .send()
-            .await
-            .map_err(|_| {
-                "Brigalow couldn\u{2019}t reach Key Vault for the feed\u{2019}s password."
-            })?;
-        match response.status().as_u16() {
-            200 => {}
-            401 | 403 => {
-                return Err(
-                    "Key Vault doesn\u{2019}t let Brigalow read the feed\u{2019}s password.",
-                )
-            }
-            404 => return Err("The feed\u{2019}s password isn\u{2019}t in Key Vault."),
-            _ => return Err("Key Vault answered with an error."),
-        }
-        let odd = "The feed\u{2019}s password in Key Vault can\u{2019}t be used.";
-        let mut response = response;
-        let mut body = vec![];
-        while let Some(chunk) = response.chunk().await.map_err(|_| odd)? {
-            if body.len().saturating_add(chunk.len()) > 64 * 1024 {
-                return Err(odd);
-            }
-            body.extend_from_slice(&chunk);
-        }
-        let answer: Answer = serde_json::from_slice(&body).map_err(|_| odd)?;
-        usable(answer.value).ok_or(odd)
-    }
-}
-impl Secret {
-    async fn read(&self) -> Result<Zeroizing<String>, &'static str> {
-        match self {
-            Self::File(secret) => Ok(secret.clone()),
-            Self::Vault(vault) => vault.read().await,
-        }
-    }
-}
 fn client(
     tls_ca_file: Option<&PathBuf>,
     timeout: Duration,
@@ -222,28 +114,11 @@ pub fn build(configs: &[Config]) -> Result<Vec<Arc<Feed>>, &'static str> {
             if !seen.insert((c.org, &c.name)) {
                 return Err("each threat feed needs its own name");
             }
-            let secret = match (&c.secret_url, &c.secret_file) {
-                (Some(_), Some(_)) => return Err("choose one place for each threat feed secret"),
-                (Some(url), None) => {
-                    let (url, audience) = vault_address(url)
-                        .ok_or("a threat feed secret URL must be one secret in Azure Key Vault")?;
-                    let id = c
-                        .client_id
-                        .filter(|id| !id.is_nil())
-                        .ok_or("reading Key Vault needs a client_id")?;
-                    let identity = crate::config::managed_identity(id, &audience)
-                        .map_err(|_| "reading Key Vault needs a managed identity")?;
-                    Some(Secret::Vault(VaultSecret::new(url, identity, None)?))
-                }
-                (None, Some(path)) => {
-                    let text = crate::config::secret_file(path)
-                        .map_err(|_| "cannot read threat feed secret")?;
-                    Some(Secret::File(
-                        usable(text).ok_or("invalid threat feed secret")?,
-                    ))
-                }
-                (None, None) => None,
-            };
+            let secret = Secret::new(
+                c.secret_url.as_deref(),
+                c.secret_file.as_deref(),
+                c.client_id,
+            )?;
             Feed::new(c, secret).map(Arc::new)
         })
         .collect()
@@ -1071,7 +946,11 @@ mod tests {
                 ..config()
             };
             assert!(
-                Feed::new(&bad, Some(Secret::File(Zeroizing::new("secret".into())))).is_err(),
+                Feed::new(
+                    &bad,
+                    Some(Secret::File(zeroize::Zeroizing::new("secret".into())))
+                )
+                .is_err(),
                 "{bad_user:?}"
             );
         }
@@ -1081,38 +960,6 @@ mod tests {
         };
         assert!(build(&[half]).is_err());
         assert!(build(&[config(), config()]).is_err());
-    }
-    #[test]
-    fn only_a_key_vault_secret_can_receive_the_vault_token() {
-        let (url, audience) =
-            vault_address("https://brigalow-kv.vault.azure.net/secrets/threat-feed-example")
-                .unwrap();
-        assert_eq!(url.path(), "/secrets/threat-feed-example");
-        assert_eq!(audience, "https://vault.azure.net");
-        assert!(vault_address("https://kv.vault.azure.net/secrets/a/0123abcd").is_some());
-        for bad in [
-            "http://kv.vault.azure.net/secrets/a",
-            "https://kv.vault.azure.net.evil.example/secrets/a",
-            "https://evil.example/secrets/a",
-            "https://vault.azure.net/secrets/a",
-            "https://a.kv.vault.azure.net/secrets/a",
-            "https://kv.vault.azure.net:8443/secrets/a",
-            "https://user@kv.vault.azure.net/secrets/a",
-            "https://kv.vault.azure.net/keys/script-signing",
-            "https://kv.vault.azure.net/secrets/",
-            "https://kv.vault.azure.net/secrets/a/b/c",
-            "https://kv.vault.azure.net/secrets/a?api-version=1",
-        ] {
-            assert!(vault_address(bad).is_none(), "{bad}");
-        }
-        // A vault secret needs to know which identity reads it.
-        let half = Config {
-            secret_url: Some("https://kv.vault.azure.net/secrets/a".into()),
-            ..config()
-        };
-        assert!(build(&[half]).is_err());
-        assert!(usable("fine".into()).is_some());
-        assert!(usable("two\nlines".into()).is_none() && usable(String::new()).is_none());
     }
     #[test]
     fn a_page_keeps_what_it_can_use_and_forgets_what_was_withdrawn() {

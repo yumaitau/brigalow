@@ -2197,7 +2197,9 @@ async fn at_apr_01_03_and_rel_01_02_individual_decisions_and_atomic_caps() {
     let config = brigalow_server::notifications::Config {
         org: f.orgs[0],
         url: format!("https://127.0.0.1:{}/notify", port.trim()),
-        secret_file,
+        secret_url: None,
+        client_id: None,
+        secret_file: Some(secret_file),
         tls_ca_file: Some(std::env::var("BRIGALOW_TEST_DB_CA_FILE").unwrap().into()),
         events: vec![],
     };
@@ -4201,13 +4203,15 @@ async fn at_apr_05_lifecycle_webhooks_hmac_filter_and_audit() {
         policy::{Policy, RequestState, SignRequest},
     };
     use std::io::BufRead;
-    use std::os::unix::fs::PermissionsExt;
 
     let mut f = fixture().await;
     let notification_dir = tempfile::tempdir().unwrap();
-    let secret_file = notification_dir.path().join("secret");
-    std::fs::write(&secret_file, auth::random_secret()).unwrap();
-    std::fs::set_permissions(&secret_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    // The receiver has the key in a file. Brigalow reads it from a stand-in for Azure Key Vault.
+    let key = auth::random_secret();
+    std::fs::write(notification_dir.path().join("secret"), &key).unwrap();
+    let azure = alerts::Outside::start();
+    azure.say("vault", &format!("200 {key}"));
+    let vault = std::thread::scope(|s| s.spawn(|| azure.vault()).join().unwrap());
     let status_file = notification_dir.path().join("status");
     std::fs::write(&status_file, "204").unwrap();
     let mut receiver = ChildGuard(
@@ -4231,11 +4235,14 @@ async fn at_apr_05_lifecycle_webhooks_hmac_filter_and_audit() {
     let config = brigalow_server::notifications::Config {
         org: f.orgs[0],
         url: format!("https://127.0.0.1:{}/notify", port.trim()),
-        secret_file,
+        secret_url: None,
+        client_id: None,
+        secret_file: None,
         tls_ca_file: Some(std::env::var("BRIGALOW_TEST_DB_CA_FILE").unwrap().into()),
         events: vec!["all".into()],
     };
-    let notifications = brigalow_server::notifications::Notifications::new(&[config]).unwrap();
+    let notifications =
+        brigalow_server::notifications::Notifications::with(vec![(&config, vault)]).unwrap();
     f.router = application(AppState {
         intake: None,
         portal: Default::default(),
@@ -4421,6 +4428,34 @@ async fn at_apr_05_lifecycle_webhooks_hmac_filter_and_audit() {
     audited(&f, org, "notification.delivered", "request.signed").await;
     audited(&f, org, "notification.delivered", "request.rejected").await;
     audited(&f, org, "notification.failed", "request.signed").await;
+
+    // 4. If the vault won't give up the key, or it's too short to trust, nothing goes out. The request still works.
+    std::fs::write(&status_file, "204").unwrap();
+    for (n, answer) in ["403 no", "200 short"].into_iter().enumerate() {
+        azure.say("vault", answer);
+        let id = Uuid::new_v4();
+        let request = json!({"request_id": id, "policy": policy.id, "digest_alg": "sha256", "digest": vec![20 + n; 32], "artifact_name": "app-no-key.bin", "format": "raw"});
+        assert_eq!(json_as(&f, &submit_path, &requester, request).await.0, 202);
+        let mut failed = false;
+        for _ in 0..100 {
+            let log = f.store.tenant(org).audit_page(0, 5000).await.unwrap();
+            failed = log
+                .iter()
+                .any(|e| e.action == "notification.failed" && e.subject == id.to_string());
+            if failed {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        assert!(failed, "{answer}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(&events_file)
+            .unwrap()
+            .lines()
+            .count(),
+        9
+    );
 
     f.store.close().await;
     f.admin.close().await;

@@ -1,4 +1,5 @@
 //! Informational lifecycle webhooks. Delivery never confers approval or signing authority.
+use crate::secret::Secret;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use brigalow_core::policy::{RequestState, SignRequest};
 use hmac::{Hmac, Mac};
@@ -11,7 +12,6 @@ use std::{
     time::Duration,
 };
 use uuid::Uuid;
-use zeroize::Zeroizing;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Event {
@@ -68,12 +68,16 @@ fn parse_events(configured: &[String]) -> Result<BTreeSet<Event>, &'static str> 
     Ok(set)
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub org: Uuid,
     pub url: String,
-    pub secret_file: PathBuf,
+    /// The key both sides know. On Azure, a Key Vault secret's address, read as this managed identity.
+    pub secret_url: Option<String>,
+    pub client_id: Option<Uuid>,
+    /// Anywhere else, a file only Brigalow can read.
+    pub secret_file: Option<PathBuf>,
     pub tls_ca_file: Option<PathBuf>,
     #[serde(default)]
     pub events: Vec<String>,
@@ -86,15 +90,30 @@ struct Endpoint {
     room: Arc<tokio::sync::Semaphore>,
     url: url::Url,
     client: reqwest::Client,
-    secret: Zeroizing<String>,
+    secret: Secret,
     events: BTreeSet<Event>,
 }
+/// Shorter keys could be guessed.
+const SHORTEST_KEY: usize = 32;
 #[derive(Clone, Default)]
 pub struct Notifications(Arc<BTreeMap<Uuid, Endpoint>>);
 impl Notifications {
     pub fn new(configs: &[Config]) -> Result<Self, &'static str> {
+        let secret = |c: &Config| {
+            Secret::new(
+                c.secret_url.as_deref(),
+                c.secret_file.as_deref(),
+                c.client_id,
+            )?
+            .ok_or("notification requires a secret")
+        };
+        let ready = configs.iter().map(|c| Ok((c, secret(c)?)));
+        Self::with(ready.collect::<Result<_, &'static str>>()?)
+    }
+    /// With secrets that have been found already.
+    pub fn with(configs: Vec<(&Config, Secret)>) -> Result<Self, &'static str> {
         let mut endpoints = BTreeMap::new();
-        for config in configs {
+        for (config, secret) in configs {
             if config.org.is_nil() {
                 return Err("notification requires a valid organisation");
             }
@@ -111,11 +130,8 @@ impl Notifications {
                 );
             }
             let events = parse_events(&config.events)?;
-            let secret = Zeroizing::new(
-                crate::config::secret_file(&config.secret_file)
-                    .map_err(|_| "cannot read notification secret")?,
-            );
-            if secret.len() < 32 {
+            // One in Key Vault can change, so it's checked each time it's used.
+            if matches!(&secret, Secret::File(key) if key.len() < SHORTEST_KEY) {
                 return Err("notification secret requires at least 32 bytes");
             }
             let mut builder = reqwest::Client::builder()
@@ -215,7 +231,18 @@ impl Endpoint {
             "event_id":Uuid::new_v4(),"at":crate::auth::now()
         })
         .to_string();
-        let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(self.secret.as_bytes()) else {
+        let key = match self.secret.read().await {
+            Ok(key) if key.len() >= SHORTEST_KEY => key,
+            Ok(_) => {
+                tracing::warn!(%org, "the webhook's secret is shorter than 32 characters, so nothing was sent");
+                return false;
+            }
+            Err(why) => {
+                tracing::warn!(%org, why, "couldn't read the webhook's secret, so nothing was sent");
+                return false;
+            }
+        };
+        let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(key.as_bytes()) else {
             return false;
         };
         mac.update(b"brigalow.notification.v1\n");

@@ -1,7 +1,7 @@
 //! Email through Graph and threat lists over TAXII, against stand-ins for both.
 use super::*;
 use brigalow_core::intel::{Kind, OnMatch};
-use brigalow_server::{intake::Service, mail, portal::Portal, threats};
+use brigalow_server::{intake::Service, mail, portal::Portal, secret, threats};
 use std::{io::BufRead, os::unix::fs::PermissionsExt, path::PathBuf};
 
 pub(crate) struct Outside {
@@ -77,6 +77,10 @@ impl Outside {
         let mut config = self.feed(org);
         config.secret_file = None;
         config.name = "Vaulted".into();
+        threats::Feed::new(&config, Some(self.vault())).unwrap()
+    }
+    /// What `say("vault", ..)` last put in the stand-in for Key Vault: the answer's status, then the secret.
+    pub(crate) fn vault(&self) -> secret::Secret {
         let identity = brigalow_crypto::azure::ManagedIdentity::new(
             &self.identity,
             "test-header".into(),
@@ -85,9 +89,9 @@ impl Outside {
         )
         .unwrap();
         let url = format!("{}/secrets/threat-feed", self.https);
-        let secret =
-            threats::VaultSecret::new(url.parse().unwrap(), identity, Self::ca().as_ref()).unwrap();
-        threats::Feed::new(&config, Some(threats::Secret::Vault(secret))).unwrap()
+        secret::Secret::Vault(
+            secret::VaultSecret::new(url.parse().unwrap(), identity, Self::ca().as_ref()).unwrap(),
+        )
     }
     fn mailer(&self, org: Uuid) -> Arc<mail::Mailer> {
         self.mailer_in(org, None)

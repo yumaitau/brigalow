@@ -21,6 +21,7 @@ mod refusals;
 mod register;
 pub mod retention;
 pub mod scanner;
+pub mod secret;
 mod siem;
 pub mod signing;
 pub mod threats;
