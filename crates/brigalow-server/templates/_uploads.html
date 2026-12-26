@@ -1,4 +1,4 @@
 <table class="table" data-notes>
-<thead><tr><th scope="col">File</th><th scope="col">Status</th><th scope="col">Details</th>{% if all %}<th scope="col">Uploaded by</th>{% endif %}<th scope="col">Uploaded</th></tr></thead>
-<tbody>{% for row in rows %}<tr><td data-label="File"><a class="cell-link" href="/orgs/{{ shell.org }}/scripts/{{ row.id }}">{{ row.name }}</a></td><td data-label="Status"><span class="badge"{% if !row.status.tone.is_empty() %} data-tone="{{ row.status.tone }}"{% endif %}>{{ row.status.label }}</span></td><td data-label="Details">{{ row.note }}</td>{% if all %}<td data-label="Uploaded by">{{ row.who }}</td>{% endif %}<td data-label="Uploaded">{{ row.when }}</td></tr>{% endfor %}</tbody>
+<thead><tr><th scope="col">File</th><th scope="col">Status</th><th scope="col">Details</th><th scope="col">Uploaded</th></tr></thead>
+<tbody>{% for row in rows %}<tr><td data-label="File"><a class="cell-link" href="/orgs/{{ shell.org }}/scripts/{{ row.id }}">{{ row.name }}</a></td><td data-label="Status"><span class="badge"{% if !row.status.tone.is_empty() %} data-tone="{{ row.status.tone }}"{% endif %}>{{ row.status.label }}</span></td><td data-label="Details">{{ row.note }}</td><td data-label="Uploaded"><span class="note">{{ row.when }}{% if all %}<small>{{ row.who }}</small>{% endif %}</span></td></tr>{% endfor %}</tbody>
 </table>

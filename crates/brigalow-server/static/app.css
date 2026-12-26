@@ -978,7 +978,7 @@ summary {
 }
 
 /* On a tablet, or zoomed in on a laptop, four steps don't fit beside the menu. */
-@media (min-width: 48.01rem) and (max-width: 64rem) {
+@media (min-width: 48.01rem) and (max-width: 58rem) {
   .steps {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
