@@ -6,7 +6,7 @@ use crate::{
 };
 use brigalow_core::{
     approvals::{Approval, Decision, WhyNot},
-    intake::{kind, Kind, Severity, State},
+    intake::{self, kind, Kind, Severity, State},
     rbac::Principal,
 };
 use brigalow_store::{
