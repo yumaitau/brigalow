@@ -442,7 +442,8 @@ pub(crate) struct Pending {
     pub name: String,
     pub who: String,
     pub closes: Option<When>,
-    pub why_not: Option<String>,
+    /// Who can decide, when this person can't. The request's own page says why.
+    pub who_can: Option<String>,
     /// How many files, when this is a folder with several waiting.
     pub files: Option<usize>,
 }
@@ -511,6 +512,19 @@ pub(crate) fn why_not(approval: &Approval, p: &Principal, people: &People) -> Op
         None => format!(
             "{reason} Nobody else is set up to approve it, so ask your administrator to add a reviewer."
         ),
+    })
+}
+/// The same in a list, where "requested by you" is already on the row.
+fn who_can(approval: &Approval, p: &Principal, people: &People) -> Option<String> {
+    let reason = approval.why_not(p)?;
+    let others = approval.remaining().filter(|a| **a != p.actor);
+    Some(match (people.any_of(others), reason) {
+        (None, _) => "Nobody yet. Ask your administrator to add a reviewer.".into(),
+        (Some(names), WhyNot::AlreadyDecided) => format!(
+            "{}. You\u{2019}ve already decided.",
+            crate::people::sentence(&names)
+        ),
+        (Some(names), _) => crate::people::sentence(&names),
     })
 }
 /// Everyone whose name the approval pages may need.
@@ -584,16 +598,16 @@ pub async fn queue(
     for r in requests {
         let source = sources.get(&r.submission.request_id);
         let can_decide = r.approval.as_ref().is_some_and(|a| a.may_decide(p, now));
-        let why_not = r.approval.as_ref().and_then(|a| {
-            why_not(a, p, &people).or_else(|| {
+        let who_can = r.approval.as_ref().and_then(|a| {
+            who_can(a, p, &people).or_else(|| {
                 (a.status(now) == brigalow_core::approvals::Status::Expired)
-                    .then(|| "This request has expired.".into())
+                    .then(|| "Nobody now. It has expired.".into())
             })
         });
         let row = Pending {
             href: href(&r),
             who: people.short(&r.requester),
-            why_not,
+            who_can,
             closes: r.approval.as_ref().map(|a| When(a.expires_at)),
             name: r.submission.artifact_name,
             files: None,

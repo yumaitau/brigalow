@@ -116,6 +116,12 @@ pub(crate) struct Entry {
     /// Who has read it since, if nobody had before, or who stopped it.
     pub later: Option<String>,
 }
+impl Entry {
+    /// The folder it was in. Its name is already beside this.
+    pub fn folder(&self) -> Option<&str> {
+        Some(self.path.as_deref()?.rsplit_once('/')?.0)
+    }
+}
 /// Everyone who approved it, oldest decision first.
 fn approvers(file: &SignedFile) -> impl Iterator<Item = &str> {
     let request = file.listed.request.iter();

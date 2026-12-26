@@ -1158,13 +1158,13 @@ fn overview(viewer: &str) -> HomeTemplate {
         }),
     }
 }
-fn waiting(name: &str, who: &str, why_not: Option<&str>) -> Pending {
+fn waiting(name: &str, who: &str, who_can: Option<&str>) -> Pending {
     Pending {
         href: "/orgs/x/scripts/y".into(),
         name: name.into(),
         who: who.into(),
         closes: Some(When(NOW + 86400 * 7 - 3600)),
-        why_not: why_not.map(Into::into),
+        who_can: who_can.map(Into::into),
         files: None,
     }
 }
@@ -1613,8 +1613,8 @@ fn pages() -> Vec<(&'static str, String)> {
                     is_approver: true,
                     mine: vec![waiting("Restart-PrintSpooler.ps1", "Sam Riley", None)],
                     others: vec![
-                        waiting("Remove-StaleProfiles.ps1", "You", Some("This is your own request, so you can\u{2019}t approve it. Jo Nguyen can.")),
-                        waiting("agent-2.4.1-x64-installer.msi", "Sam Riley", Some("You aren\u{2019}t one of its named reviewers. Jo Nguyen or Priya Shah can.")),
+                        waiting("Remove-StaleProfiles.ps1", "You", Some("Jo Nguyen")),
+                        waiting("agent-2.4.1-x64-installer.msi", "Sam Riley", Some("Jo Nguyen or Priya Shah")),
                     ],
                     decided: vec![
                         settled("Remove-OldProfiles.ps1", Sample::Rejected),

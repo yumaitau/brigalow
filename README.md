@@ -103,7 +103,7 @@ Anything that changes a computer, such as restarting a service or deleting a fil
 
 **1. Open Approvals.** A number in the sidebar shows how many are waiting for you. Choose the one you want, or **Review the next file**.
 
-![The Approvals page. One script is waiting for you, with a button that opens it. Two others are waiting for someone else, with the reason](docs/documents/images/approvals.png)
+![The Approvals page. One script is waiting for you, with a button that opens it. Two others are waiting for someone else, and it says who](docs/documents/images/approvals.png)
 
 **2. Read the evidence, top to bottom.** Check who uploaded it, what the checks found, and the full source. Select a line number to jump to that line.
 

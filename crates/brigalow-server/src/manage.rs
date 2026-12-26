@@ -248,8 +248,7 @@ pub(crate) struct PolicyRow {
     pub purpose: &'static str,
     pub key_id: Uuid,
     pub key_short: String,
-    pub key_trust_label: &'static str,
-    pub algorithms: String,
+    pub key_note: &'static str,
     pub timestamp: &'static str,
     pub approval: String,
     /// What uploads use it for, if it's a policy for uploads.
@@ -300,6 +299,23 @@ pub(crate) struct PoliciesTemplate {
     pub can_manage_keys: bool,
     pub notice: Option<(String, String)>,
     pub error: Option<String>,
+}
+
+/// With only one project, its name on every row would say nothing.
+fn several<'a>(mut projects: impl Iterator<Item = &'a String>) -> bool {
+    let first = projects.next();
+    projects.any(|p| Some(p) != first)
+}
+impl KeysTemplate {
+    fn several_projects(&self) -> bool {
+        several(self.rows.iter().map(|k| &k.project))
+    }
+}
+impl PoliciesTemplate {
+    fn several_projects(&self) -> bool {
+        let windows = self.windows.iter().map(|w| &w.project);
+        several(self.policies.iter().map(|p| &p.project).chain(windows))
+    }
 }
 
 /// What someone typed into a form, so they don't lose it when something needs fixing.
@@ -563,9 +579,13 @@ pub(crate) fn policies_view(
     let policy_rows = policies
         .iter()
         .map(|p| {
-            let key_trust_label = key_map
+            // The key's own page has the rest. Here, only what someone should notice.
+            let key_note = key_map
                 .get(&p.key)
-                .map_or("Key missing", |k| trust_view(k).1);
+                .map_or("Key missing", |k| match trust_view(k) {
+                    ("ok", ..) => "",
+                    (_, label, ..) => label,
+                });
             let approval = match &p.approval {
                 None => "No reviewer".to_string(),
                 Some(rule) => {
@@ -605,13 +625,7 @@ pub(crate) fn policies_view(
                 purpose: purpose_label(p.purpose),
                 key_id: p.key,
                 key_short: short_id(p.key),
-                key_trust_label,
-                algorithms: p
-                    .algorithms
-                    .iter()
-                    .map(|a| algorithm_label(*a))
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                key_note,
                 timestamp,
                 approval,
                 uploads: (p.purpose == Purpose::Intake).then(|| {
@@ -1832,6 +1846,16 @@ pub async fn close_window_form(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_project_is_only_named_when_there_are_several() {
+        let several = |names: &[&str]| {
+            let names: Vec<_> = names.iter().map(|n| n.to_string()).collect();
+            several(names.iter())
+        };
+        assert!(!several(&[]) && !several(&["a"]) && !several(&["a", "a"]));
+        assert!(several(&["a", "b"]) && several(&["a", "a", "b"]));
+    }
 
     #[test]
     fn pem_chain_parser_validates_and_rejects_malformed_input() {

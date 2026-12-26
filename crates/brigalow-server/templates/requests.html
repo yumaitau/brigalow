@@ -17,7 +17,7 @@
 {% if others.is_empty() %}<p class="empty">Nothing is waiting for a decision.</p>{% else %}
 <table class="table" data-even>
 <thead><tr><th scope="col">File</th><th scope="col">Requested by</th><th scope="col">Who can approve it</th></tr></thead>
-<tbody>{% for r in others %}<tr><td data-label="File"><a class="cell-link" href="{{ r.href }}">{{ r.name }}</a>{% if let Some(n) = r.files %} <span class="hint">folder, {{ n }} files</span>{% endif %}</td><td data-label="Requested by">{{ r.who }}</td><td data-label="Who can approve it">{% if let Some(why) = &r.why_not %}{{ why }}{% endif %}</td></tr>{% endfor %}</tbody>
+<tbody>{% for r in others %}<tr><td data-label="File"><a class="cell-link" href="{{ r.href }}">{{ r.name }}</a>{% if let Some(n) = r.files %} <span class="hint">folder, {{ n }} files</span>{% endif %}</td><td data-label="Requested by">{{ r.who }}</td><td data-label="Who can approve it">{% if let Some(who) = &r.who_can %}{{ who }}{% endif %}</td></tr>{% endfor %}</tbody>
 </table>
 {% endif %}
 </section>{% endif %}

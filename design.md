@@ -61,7 +61,8 @@ A shield with a leaf inside, amber on the left half and deeper orange on the rig
 - Every status in a list has a few words beside it saying why.
 - Times show in the reader's own time zone, and in UTC if scripts are off.
 - Every page links to the guide for what people do there, and **Help** is at the top of every page. Guides use the exact words on the buttons, and explain what the page itself no longer does. A test fails if a guide names a button, link or status that doesn't exist, so change the guide with the screen.
-- If someone can't do something, say why and who can. Never just leave the button out.
+- If someone can't do something, say why and who can. Never just leave the button out. In a list, say only who. The reason is on the page it opens.
+- Try a page with real data before calling it done. What reads well once can be noise on twenty rows: leave out a project's name when there's only one, or a file's name when it's already in the row.
 - Work waiting for this person shows as a count in the sidebar and a prompt on the overview.
 - Lab mode must be impossible to miss.
 - No inline styles: the content security policy blocks them.

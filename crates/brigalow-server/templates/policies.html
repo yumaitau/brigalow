@@ -9,9 +9,9 @@
 {% if policies.is_empty() %}<p class="empty">No policies yet.{% if can_manage_projects %} Create one below once a key is active.{% else %} Ask an administrator to create one.{% endif %}</p>{% else %}<table class="table" data-auto data-policies>
 <thead><tr><th scope="col">Policy</th><th scope="col">For</th><th scope="col">Key</th><th scope="col">Who approves</th><th scope="col">Limits</th></tr></thead>
 <tbody>{% for p in policies %}<tr>
-<td data-label="Policy"><span class="note"><strong>{{ p.name }}</strong><small>{{ p.project }}</small></span></td>
+<td data-label="Policy"><span class="note"><strong>{{ p.name }}</strong>{% if self.several_projects() %}<small>{{ p.project }}</small>{% endif %}</span></td>
 <td data-label="For">{{ p.purpose }}</td>
-<td data-label="Key"><span class="note"><a href="/orgs/{{ shell.org }}/keys/{{ p.key_id }}"><code>{{ p.key_short }}</code></a><small>{{ p.key_trust_label }}, {{ p.algorithms }}</small></span></td>
+<td data-label="Key"><span class="note"><a href="/orgs/{{ shell.org }}/keys/{{ p.key_id }}"><code>{{ p.key_short }}</code></a>{% if !p.key_note.is_empty() %}<small>{{ p.key_note }}</small>{% endif %}</span></td>
 <td data-label="Who approves">{{ p.approval }}</td>
 <td data-label="Limits"><span class="note">{% if let Some(uploads) = p.uploads %}{{ uploads }}{% else if p.claims.is_empty() %}Any pipeline{% else %}{% for (k, v) in p.claims %}<code>{{ k }}={{ v }}</code> {% endfor %}{% endif %}<small>{% if p.timestamp != "Required" %}Timestamp: {{ p.timestamp|lower }}. {% endif %}{% if p.gates != "None" %}Extra checks: {{ p.gates }}. {% endif %}{% if p.attestation %}Keeps a build record.{% endif %}</small></span></td>
 </tr>{% endfor %}</tbody>
@@ -20,10 +20,10 @@
 {% if !windows.is_empty() %}<section class="panel" aria-labelledby="windows-heading">
 <div class="panel-header"><h2 id="windows-heading">Release windows</h2></div>
 <table class="table" data-auto data-keys>
-<thead><tr><th scope="col">Window</th><th scope="col">Project</th><th scope="col">Key</th><th scope="col">Status</th><th scope="col">Open</th><th scope="col">Signatures</th><th scope="col"><span class="unseen">Close</span></th></tr></thead>
+<thead><tr><th scope="col">Window</th>{% if self.several_projects() %}<th scope="col">Project</th>{% endif %}<th scope="col">Key</th><th scope="col">Status</th><th scope="col">Open</th><th scope="col">Signatures</th><th scope="col"><span class="unseen">Close</span></th></tr></thead>
 <tbody>{% for w in windows %}<tr>
 <td data-label="Window">{{ w.name }}</td>
-<td data-label="Project">{{ w.project }}</td>
+{% if self.several_projects() %}<td data-label="Project">{{ w.project }}</td>{% endif %}
 <td data-label="Key"><a href="/orgs/{{ shell.org }}/keys/{{ w.key_id }}"><code>{{ w.key_short }}</code></a></td>
 <td data-label="Status"><span class="badge"{% if !w.status_tone.is_empty() %} data-tone="{{ w.status_tone }}"{% endif %}>{{ w.status_label }}</span></td>
 <td data-label="Open"><span>{{ w.starts_at }} to {{ w.ends_at }}</span></td>

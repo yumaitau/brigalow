@@ -11,10 +11,10 @@
 </table>
 </section>{% endif %}
 <section class="panel" aria-labelledby="people-heading">
-<div class="panel-header"><h2 id="people-heading">People with a role</h2><p>To add someone, ask them to sign in once.</p></div>
-{% if people.is_empty() %}<p class="empty">{% if search.is_empty() %}Nobody yet.{% else %}Nobody matches “{{ search }}”.{% endif %}</p>{% else %}<table class="table" data-even>
+<div class="panel-header"><h2 id="people-heading">People</h2><p>To add someone, ask them to sign in once.</p></div>
+{% if people.is_empty() %}<p class="empty">{% if search.is_empty() %}Nobody yet.{% else %}Nobody matches “{{ search }}”.{% endif %}</p>{% else %}<table class="table">
 <thead><tr><th scope="col">Name</th><th scope="col">Roles</th><th scope="col">Last signed in</th></tr></thead>
-<tbody>{% for r in people %}<tr><td data-label="Name"><span class="note"><a class="cell-link" href="/orgs/{{ shell.org }}/users/{{ r.key }}">{{ r.name }}</a><small>{{ r.login }}</small>{% if r.tone == "bad" %}<span class="badge" data-tone="bad">{{ r.status }}</span>{% endif %}</span></td><td data-label="Roles"><span class="note">{{ r.roles }}<small>{{ r.source }}</small></span></td><td data-label="Last signed in">{{ r.seen }}</td></tr>{% endfor %}</tbody>
+<tbody>{% for r in people %}<tr><td data-label="Name"><span class="note"><span><a class="cell-link" href="/orgs/{{ shell.org }}/users/{{ r.key }}">{{ r.name }}</a>{% if r.tone == "bad" %} <span class="badge" data-tone="bad">{{ r.status }}</span>{% endif %}</span><small>{{ r.login }}</small></span></td><td data-label="Roles"><span class="note">{{ r.roles }}<small>{{ r.source }}</small></span></td><td data-label="Last signed in">{{ r.seen }}</td></tr>{% endfor %}</tbody>
 </table>{% endif %}
 </section>
 {% endblock %}

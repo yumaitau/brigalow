@@ -7,10 +7,10 @@
 <section class="panel" aria-labelledby="keys-heading">
 <div class="panel-header"><h2 id="keys-heading">Signing keys</h2></div>
 {% if rows.is_empty() %}<p class="empty">No keys yet.{% if can_manage_keys %} Add one below.{% else %} Ask a key custodian to add one.{% endif %}</p>{% else %}<table class="table" data-auto data-keys>
-<thead><tr><th scope="col">Key</th><th scope="col">Project</th><th scope="col">For</th><th scope="col">Trust</th><th scope="col">Status</th><th scope="col">Certificate</th></tr></thead>
+<thead><tr><th scope="col">Key</th>{% if self.several_projects() %}<th scope="col">Project</th>{% endif %}<th scope="col">For</th><th scope="col">Trust</th><th scope="col">Status</th><th scope="col">Certificate</th></tr></thead>
 <tbody>{% for k in rows %}<tr>
 <td data-label="Key"><span class="note"><a class="cell-link" href="/orgs/{{ shell.org }}/keys/{{ k.id }}"><code>{{ k.short_id }}</code></a>{% if k.backend != backend_id %}<small>{{ k.backend }}</small>{% endif %}</span></td>
-<td data-label="Project">{{ k.project }}</td>
+{% if self.several_projects() %}<td data-label="Project">{{ k.project }}</td>{% endif %}
 <td data-label="For"><span class="note">{{ k.purpose }}<small>{{ k.algorithm }}{% if k.offline %}. Offline: needs a release window{% endif %}</small></span></td>
 <td data-label="Trust"><span class="note"><span><span class="badge"{% if !k.trust_tone.is_empty() %} data-tone="{{ k.trust_tone }}"{% endif %}>{{ k.trust_label }}</span></span>{% if !k.anchor.is_empty() %}<small>{{ k.anchor }}</small>{% endif %}</span></td>
 <td data-label="Status"><span class="badge"{% if !k.state_tone.is_empty() %} data-tone="{{ k.state_tone }}"{% endif %}>{{ k.state_label }}</span></td>
