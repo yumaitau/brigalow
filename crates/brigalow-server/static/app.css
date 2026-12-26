@@ -1570,6 +1570,11 @@ body:has(.gate) {
 
 /* Windows high contrast mode takes away the colours that show which one is chosen. */
 @media (forced-colors: active) {
+  /* The night sky behind it goes, so white could end up on white. */
+  .logo-word {
+    fill: CanvasText;
+  }
+
   .nav [aria-current],
   .filters [aria-current] {
     /* Not Highlight, which shows where the keyboard is. */

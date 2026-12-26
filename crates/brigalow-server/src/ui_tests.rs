@@ -184,7 +184,8 @@ fn threat_lists(trouble: bool) -> ThreatsTemplate {
         kind: FeedKind::Indicators,
         host: host.into(),
         blocks: true,
-        checked: Some(When(NOW - 900)),
+        // One that's failing was last updated before it started to.
+        checked: Some(When(NOW - if failing { 86400 + 3600 } else { 900 })),
         failing: failing.then(|| {
             (
                 When(NOW - 90_000),

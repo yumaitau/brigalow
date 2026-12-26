@@ -15,7 +15,7 @@ On 26 December 2026 we checked all 133 of Brigalow's sample pages, from signing 
 | Contrast | Measured against the real pixels, where axe-core couldn't tell | Passes. Text sliding behind the bar at the bottom of a review page is harder to read until you scroll |
 | Very narrow screens, the same as zooming in to 400% | 320 pixels wide | Nothing is cut off. Long commands scroll by themselves |
 | What a screen reader is told | We read what the browser passes on for the upload and review pages | Every control has a name, and the order makes sense |
-| Windows high contrast mode | Chrome's imitation of it, on three pages | Everything can be read. You couldn't tell which menu item or filter was chosen, and now you can |
+| Windows high contrast mode | Chrome's imitation of it, on six pages, light and dark | Everything can be read. You couldn't tell which menu item or filter was chosen, and now you can |
 | PDF documents | Made as tagged PDF/UA files | Not checked with a separate tool |
 
 **The first and fourth checks run on every change,** so a new problem stops the build. [`scripts/accessibility.py`](../../scripts/accessibility.py) does it, and you can run it yourself.
@@ -30,6 +30,7 @@ On 26 December 2026 we checked all 133 of Brigalow's sample pages, from signing 
 - The two sets of page links on a long script had the same name.
 - On a tablet, or a laptop zoomed in to about 160%, the last of the four steps and some table columns were cut off. That width is now checked too.
 - High contrast mode hid which menu item and filter were chosen.
+- In a light high contrast theme, the word Brigalow in the logo was white on white.
 
 ![The Scripts page in high contrast mode](accessibility-high-contrast.png)
 
