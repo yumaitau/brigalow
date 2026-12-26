@@ -216,6 +216,13 @@ impl Build {
                 r#"# Gets everything in this repository signed by Brigalow.
 trigger:
   - main
+# Every half hour until a build passes, to collect approvals.
+schedules:
+  - cron: '*/30 * * * *'
+    displayName: Collect approved files
+    branches:
+      include:
+        - main
 # Your own agents, because they have to reach Brigalow.
 pool: Default
 steps:

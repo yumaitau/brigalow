@@ -1086,6 +1086,12 @@ This gets **every** PowerShell and Office file in a repository signed, each time
 ```yaml
 trigger:
   - main
+schedules:
+  - cron: '*/30 * * * *'
+    displayName: Collect approved files
+    branches:
+      include:
+        - main
 pool: <your pool>
 steps:
   - checkout: self
@@ -1114,11 +1120,12 @@ After that:
 |---|---|
 | Haven't changed since they were signed | Collects the copy Brigalow signed before. Nobody approves it again |
 | New or changed, and harmless | Gets them signed, in about a minute |
-| New or changed, and could be risky | Fails, and lists the lines a reviewer has to read. Run it again once they've approved it |
+| New or changed, and could be risky | Fails, and lists the lines a reviewer has to read. It tries again every half hour, and passes once they've approved it |
 | Blocked or rejected | Fails, and says why, on the line itself |
 
 When everything's signed, the copies are in an artifact called **signed**. Deploy those, not the files in the repository. If the pipeline fails, there's no artifact, so nothing unsigned goes out by accident.
 
+- **It stops trying once a build passes,** until something changes. If you can't wait half an hour, run it yourself.
 - **To pass while files are waiting,** add `-AllowWaiting` after `-Pipeline`. Those files are left out of the artifact, and the run shows a warning.
 - **To leave files out on purpose,** such as another company's scripts, add `-Exclude 'vendor/*'`. Every other PowerShell and Office file has to be signed, or the pipeline fails.
 - **Azure DevOps Server,** the one you run yourself, can't prove which pipeline is running. Ask your administrator for an API token, and keep it in a secret variable called `BRIGALOW_TOKEN`. Then put `BRIGALOW_TOKEN: $(BRIGALOW_TOKEN)` under `env`, in place of the line above.

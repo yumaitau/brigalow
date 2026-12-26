@@ -237,6 +237,12 @@ This signs **every** PowerShell and Office file in the repository. **Help** in B
 ```yaml
 trigger:
   - main
+schedules:
+  - cron: '*/30 * * * *'
+    displayName: Collect approved files
+    branches:
+      include:
+        - main
 pool: <your pool>
 steps:
   - checkout: self
@@ -258,7 +264,8 @@ steps:
 - **Files that haven't changed aren't sent again.** Brigalow gives back the copy it signed before, so a person approves each version once. That lasts until Brigalow deletes its copy, after your retention period.
 - **Every PowerShell and Office file has to end up signed, or the run fails.** To leave some out on purpose, such as another company's scripts, add `-Exclude 'vendor/*'`.
 - **What it finds is in the run's own list of errors and warnings,** with the file and line.
-- **It fails while anything is waiting for a reviewer,** so nothing unsigned goes out by accident. Run it again once they've approved it. To pass with a warning instead, add `-AllowWaiting`.
+- **It fails while anything is waiting for a reviewer,** so nothing unsigned goes out by accident. To pass with a warning instead, add `-AllowWaiting`.
+- **It tries again every half hour, until a build passes.** That's what `schedules` is for, so nobody has to start it after an approval. Then it stops until something changes. Don't add `always: true`, or it never stops. Microsoft explains [how schedules work](https://learn.microsoft.com/en-us/azure/devops/pipelines/process/scheduled-triggers?view=azure-devops)
 
 The same script works on GitHub and GitLab, with the same options and the permissions shown above.
 

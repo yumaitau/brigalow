@@ -2401,9 +2401,12 @@ fn the_azure_devops_pipeline_has_everything_it_needs() {
         &Uuid::from_u128(2).to_string(),
         "SYSTEM_ACCESSTOKEN: $(System.AccessToken)",
         "artifact: signed",
+        "  - cron: '*/30 * * * *'\n",
     ] {
         assert!(text.contains(part), "{part}");
     }
+    // With this, Azure DevOps would never stop trying, even after a build has passed.
+    assert!(!text.contains("always"));
     assert!(!text.contains('\t') && text.is_ascii());
     assert!(help::Build::new("https://b.example", Uuid::nil(), &[]).is_none());
 }
