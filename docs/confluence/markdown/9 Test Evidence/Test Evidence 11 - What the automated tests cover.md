@@ -4,7 +4,7 @@ All 273 passed on 26 December 2026, on GitHub, which now runs them for every cha
 
 | Area | Examples |
 |----|----|
-| Checking scripts | 825 short scripts and formatting files with known answers, including ones that hide what they do |
+| Checking scripts | 914 short scripts and formatting files with known answers, including ones that hide what they do |
 | Deciding | Nobody approves their own file. A block can’t be overridden. A rejection needs a reason |
 | Signing | Signed scripts, programs and installers pass an independent checker, `osslsigncode`. Altered ones fail |
 | Macros | Brigalow works out the same hash as Microsoft’s own tool for four files made in Office 2024 |

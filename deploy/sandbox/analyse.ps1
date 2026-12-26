@@ -105,6 +105,7 @@ class Collector : System.Management.Automation.Language.AstVisitor2 {
     # Variables that turn whatever they're given into something other than text, such as a list or a file.
     $Typed = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $Odd = [System.Collections.Generic.List[object]]::new()
+    $Lasting = [System.Collections.Generic.List[object]]::new()
     $Defaults = [System.Collections.Generic.List[object]]::new()
     [string]$Own = ''
     [void] Strange($node, [string]$what) { $this.Odd.Add(@{ node = $node; what = $what }) }
@@ -205,6 +206,8 @@ class Collector : System.Management.Automation.Language.AstVisitor2 {
         $name = $a.VariablePath.UserPath -replace '^(?i)(global|local|script|private):', ''
         if (-not $this.Uses.ContainsKey($name)) { $this.Uses[$name] = [System.Collections.Generic.List[object]]::new() }
         $this.Uses[$name].Add($a)
+        # These are still there after the script ends, and PowerShell obeys some of them.
+        if ($a.VariablePath.IsGlobal -or $a.VariablePath.UserPath -match '^(?i)variable:') { $this.Lasting.Add($a) }
         if ($a.VariablePath.IsDriveQualified) { $this.Drives.Add($a) }
         elseif (($a.VariablePath.UserPath -replace '^(?i)(global|local|script|private):', '') -in 'ExecutionContext', 'PSDefaultParameterValues') { $this.SpecialVars.Add($a) }
         elseif ($a.VariablePath.UserPath -eq 'PSCmdlet') {
@@ -1166,7 +1169,8 @@ function Test-Use($Command, [string]$Name) {
         '^(Set|New|Get)-Variable$' {
             # A variable can only be set by name if the name is there to read, and isn't one PowerShell itself obeys.
             $target = @($options | Where-Object { $_.name -eq 'Name' })
-            $which = [string]$(if ($target.Count -eq 1 -and $target[0].value -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $target[0].value.Value -replace '^(?i)(global|local|script|private):', '' })
+            foreach ($o in $options) { if ($o.name -eq 'Scope' -and ($o.value -isnot [System.Management.Automation.Language.ConstantExpressionAst] -or [string]$o.value.Value -notmatch '^(?i)(Local|Script|0)$')) { return @('dynamic-code', "Uses $Name on a variable that's still there after the script ends") } }
+            $which = [string]$(if ($target.Count -eq 1 -and $target[0].value -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $target[0].value.Value -replace '^(?i)(local|script|private):', '' })
             if ($which -notmatch '^\w+$' -or $which -match '^(?i)(PSDefaultParameterValues|ExecutionContext|PSCmdlet)$' -or ($Name -ne 'Get-Variable' -and $which -match $ownVariables)) { return @('dynamic-code', "Uses $Name in a way that can't be checked") }
             return
         }
@@ -1315,7 +1319,7 @@ foreach ($c in $seen.Commands) {
 foreach ($n in $seen.SetsVariable) {
     $name = $n.Argument
     if ($null -eq $name) { $parts = @($n.Parent.CommandElements); $at = [array]::IndexOf($parts, $n); $name = if ($at -ge 0 -and $at + 1 -lt $parts.Count) { $parts[$at + 1] } }
-    if ($name -isnot [System.Management.Automation.Language.StringConstantExpressionAst] -or $name.Value -notmatch '^\+?((global|script|local|private):)?\w+$' -or ($name.Value -replace '^\+?((?i)(global|script|local|private):)?', '') -match $ownVariables) { Add-Finding 'dynamic-code' 'medium' "Sets a variable in a way that can't be checked: $($n.Extent.Text)" $n.Extent.StartLineNumber }
+    if ($name -isnot [System.Management.Automation.Language.StringConstantExpressionAst] -or $name.Value -notmatch '^\+?((script|local|private):)?\w+$' -or ($name.Value -replace '^\+?((?i)(script|local|private):)?', '') -match $ownVariables) { Add-Finding 'dynamic-code' 'medium' "Sets a variable in a way that can't be checked: $($n.Extent.Text)" $n.Extent.StartLineNumber }
 }
 # Whether something can only be text: worked out from text, or the name of a file.
 $makesFiles = $ast.Extent.Text -match '(?i)\b(File|Directory)Info\b'
@@ -1324,6 +1328,106 @@ function Test-OnlyText($Node) {
         return -not (@(Get-Starts $Node.Expression 0 @()) | Where-Object { $_.rest -ne 'given' -or $_.text })
     }
     return -not $makesFiles -and -not (@(Get-Starts $Node 0 @()) | Where-Object { $_.rest -notin 'none', 'made' })
+}
+# --- Characters made from numbers ---------------------------------------------------------------------------------
+# Some characters are orders to the window that shows them: they can change its title or what's been copied. So a
+# character made from a number, or from a code such as "\u001b", has to be there to read, and be one people can see.
+$charType = '^(System\.)?char(\[\])?$'
+function Test-Code($Value) {
+    if ($Value -isnot [int] -and $Value -isnot [long]) { return $false }
+    return $Value -in 9, 10, 13 -or ($Value -ge 32 -and $Value -le 126) -or ($Value -ge 161 -and $Value -le 0xD7FF -and $Value -notin 0xAD, 0x061C -and -not ($Value -ge 0x200B -and $Value -le 0x200F) -and -not ($Value -ge 0x2028 -and $Value -le 0x202E) -and -not ($Value -ge 0x2060 -and $Value -le 0x206F))
+}
+function Test-Seen($Node, [int]$Depth = 0) {
+    if ($null -eq $Node -or $Depth -gt 8) { return $false }
+    $next = $Depth + 1
+    if ($Node -is [System.Management.Automation.Language.StringConstantExpressionAst]) { return $true }
+    if ($Node -is [System.Management.Automation.Language.ConstantExpressionAst]) { return Test-Code $Node.Value }
+    if ($Node -is [System.Management.Automation.Language.CommandExpressionAst]) { return Test-Seen $Node.Expression $next }
+    if ($Node -is [System.Management.Automation.Language.PipelineAst]) { return $Node.PipelineElements.Count -eq 1 -and (Test-Seen $Node.PipelineElements[0] $next) }
+    if ($Node -is [System.Management.Automation.Language.ParenExpressionAst]) { return Test-Seen $Node.Pipeline $next }
+    if ($Node -is [System.Management.Automation.Language.ArrayExpressionAst]) { return -not ($Node.SubExpression.Statements | Where-Object { -not (Test-Seen $_ $next) }) }
+    if ($Node -is [System.Management.Automation.Language.ArrayLiteralAst]) { return -not ($Node.Elements | Where-Object { -not (Test-Seen $_ $next) }) }
+    if ($Node -is [System.Management.Automation.Language.ConvertExpressionAst]) { return $Node.Type.TypeName.FullName -match '^(System\.)?(char|int|byte|string)(\[\])?$' -and (Test-Seen $Node.Child $next) }
+    if ($Node -is [System.Management.Automation.Language.BinaryExpressionAst] -and $Node.Operator -eq [System.Management.Automation.Language.TokenKind]::DotDot) {
+        $ends = @($Node.Left, $Node.Right)
+        if ($ends | Where-Object { $_ -isnot [System.Management.Automation.Language.ConstantExpressionAst] -or -not (Test-Code $_.Value) }) { return $false }
+        return -not ($ends | Where-Object { $_.Value -lt 32 -or $_.Value -gt 126 })
+    }
+    if ($Node -is [System.Management.Automation.Language.VariableExpressionAst]) {
+        $name = $Node.VariablePath.UserPath
+        if ($name -in '_', 'PSItem') {
+            # "65..90 | ForEach-Object { [char]$_ }" says what each one is.
+            $up = $Node.Parent; while ($null -ne $up -and $up -isnot [System.Management.Automation.Language.ScriptBlockExpressionAst]) { $up = $up.Parent }
+            $by = $up.Parent
+            if ($by -isnot [System.Management.Automation.Language.CommandAst] -or (Get-CommandNamed $by) -ne 'ForEach-Object' -or $by.Parent -isnot [System.Management.Automation.Language.PipelineAst]) { return $false }
+            return $by.Parent.PipelineElements.IndexOf($by) -eq 1 -and (Test-Seen $by.Parent.PipelineElements[0] $next)
+        }
+        $loop = $Node.Parent; while ($null -ne $loop -and -not ($loop -is [System.Management.Automation.Language.ForEachStatementAst] -and $loop.Variable.VariablePath.UserPath -eq $name)) { $loop = $loop.Parent }
+        if ($setsByName -or -not $seen.Values.ContainsKey($name)) { return $false }
+        $given = $seen.Values[$name]
+        if ($loop) { return $given.Count -eq 1 -and (Test-Seen $loop.Condition $next) }
+        # Anything else that changes it, such as "$n++" or "$n -= 38", makes a number that isn't there to read.
+        if ($seen.Uses[$name] | Where-Object { $_.Parent -is [System.Management.Automation.Language.UnaryExpressionAst] -or ($_.Parent -is [System.Management.Automation.Language.AssignmentStatementAst] -and $_.Parent.Left -eq $_ -and $_.Parent.Operator -ne [System.Management.Automation.Language.TokenKind]::Equals) }) { return $false }
+        return -not ($given | Where-Object { -not (Test-Seen $_ $next) })
+    }
+    return $false
+}
+function Add-Unseen($Node) { Add-Finding 'control-codes' 'medium' "Makes text from numbers or codes, which can hide orders to the window: $(($Node.Extent.Text -split "`n")[0])" $Node.Extent.StartLineNumber }
+foreach ($c in $seen.Constraints) {
+    $type = $c.TypeName.FullName
+    if ($type -notmatch '(?i)\bchar\b' -or $c.Parent -is [System.Management.Automation.Language.CatchClauseAst]) { continue }
+    $what = $c.Parent
+    if ($type -notmatch $charType) { Add-Unseen $what; continue }
+    if ($what -is [System.Management.Automation.Language.ParameterAst]) {
+        # Whoever runs the script chooses what goes in its own options. Its functions are given whatever it likes.
+        $up = $what.Parent; while ($null -ne $up -and $up -isnot [System.Management.Automation.Language.FunctionDefinitionAst] -and $up -isnot [System.Management.Automation.Language.ScriptBlockExpressionAst]) { $up = $up.Parent }
+        if ($null -ne $up -or ($null -ne $what.DefaultValue -and -not (Test-Seen $what.DefaultValue))) { Add-Unseen $what }
+        continue
+    }
+    if ($what -isnot [System.Management.Automation.Language.ConvertExpressionAst]) { Add-Unseen $what; continue }
+    $set = $what; while ($set.Parent -is [System.Management.Automation.Language.AttributedExpressionAst]) { $set = $set.Parent }
+    if ($set.Parent -is [System.Management.Automation.Language.AssignmentStatementAst] -and $set.Parent.Left -eq $set) {
+        # It turns whatever it's given into a character from now on, not only here.
+        $kept = $what.Child
+        $name = if ($kept -is [System.Management.Automation.Language.VariableExpressionAst]) { $kept.VariablePath.UserPath -replace '^(?i)(local|script|private):', '' }
+        $all = if ($name) { $seen.Values[$name] }
+        $part = if ($name) { $seen.Uses[$name] | Where-Object { $_.Parent -is [System.Management.Automation.Language.IndexExpressionAst] -and $_.Parent.Parent -isnot [System.Management.Automation.Language.CommandExpressionAst] } | Select-Object -First 1 }
+        if (-not $all -or $part -or $setsByName -or $set.Parent.Operator -ne [System.Management.Automation.Language.TokenKind]::Equals -or ($all | Where-Object { -not (Test-Seen $_) })) { Add-Unseen $set.Parent }
+    } elseif (-not (Test-Seen $what.Child)) { Add-Unseen $what }
+}
+foreach ($t in $seen.Types) {
+    if ($t.TypeName.FullName -notmatch '(?i)\bchar\b') { continue }
+    $by = $t.Parent
+    $asks = $by -is [System.Management.Automation.Language.MemberExpressionAst] -and $by.Static -and $by.Expression -eq $t -and $by.Member.Extent.Text -match '^(?i)(Is\w+|GetNumericValue|GetUnicodeCategory)$'
+    $isOne = $by -is [System.Management.Automation.Language.BinaryExpressionAst] -and ($by.Operator -in [System.Management.Automation.Language.TokenKind]::Is, [System.Management.Automation.Language.TokenKind]::IsNot -or (Test-Seen $by.Left))
+    $given = $by -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and $by.Static -and $by.Expression -eq $t -and $t.TypeName.FullName -match '^(System\.)?char$' -and $by.Arguments.Count -and -not ($by.Arguments | Where-Object { -not (Test-Seen $_) })
+    if (-not ($asks -or $isOne -or $given)) { Add-Unseen $by }
+}
+foreach ($b in $seen.TypeTests) { if ($b.Operator -eq [System.Management.Automation.Language.TokenKind]::As -and $b.Right -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $b.Right.Value -match '(?i)\bchar\b' -and -not (Test-Seen $b.Left)) { Add-Unseen $b } }
+foreach ($m in $seen.Calls) {
+    if ($m.Member -isnot [System.Management.Automation.Language.StringConstantExpressionAst]) { continue }
+    $given = @($m.Arguments | Where-Object { $null -ne $_ }); $first = $given | Select-Object -First 1
+    $fine = switch -Regex ($m.Member.Value) {
+        '^(Unescape\w*|HexUnescape|ChangeType|ToType|GetChars)$' { $false }
+        '^ToChar$' { -not ($given | Where-Object { -not (Test-Seen $_) }) }
+        # What's in a file is no different from reading it with Get-Content.
+        '^GetString$' { $given.Count -eq 1 -and ((Test-Seen $first) -or ($first -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and $first.Extent.Text -match '^(?i)\[(System\.)?IO\.File\]::ReadAllBytes\(')) }
+        # These turn a number into a character when they're asked for some padding, or for several of one.
+        '^Pad(Left|Right)$' { $given.Count -lt 2 -or (Test-Seen $given[1]) -and $given[1] -isnot [System.Management.Automation.Language.VariableExpressionAst] }
+        '^(new|Append)$' { $given.Count -ne 2 -or ($m.Static -and $m.Expression.Extent.Text -notmatch '^(?i)\[(System\.)?string\]$') -or $first -is [System.Management.Automation.Language.StringConstantExpressionAst] -or ($first -is [System.Management.Automation.Language.ConvertExpressionAst] -and $first.Type.TypeName.FullName -match $charType) }
+        default { $true }
+    }
+    if (-not $fine) { Add-Unseen $m }
+}
+foreach ($c in $seen.Commands) {
+    if ((Get-CommandNamed $c) -ne 'New-Object') { continue }
+    if ($c.Extent.Text -match '(?i)\bchar\b' -or ($c.Extent.Text -match '(?i)[\s''":](System\.)?String\b(?!\w*\.)' -and $c.Extent.Text -notmatch '(?i)^New-Object\s+(-TypeName\s+)?[''"]?(System\.)?String[''"]?\s*(-ArgumentList\s+)?\(?\s*(\[char\]\s*)?[''"].[''"]\s*,\s*\d+\s*\)?$')) { Add-Unseen $c }
+}
+# JSON and "name=value" text have codes of their own. In a file they're somebody else's, but here they're the script's.
+if ($seen.Commands | Where-Object { (Get-CommandNamed $_) -in 'ConvertFrom-Json', 'ConvertFrom-StringData' }) {
+    foreach ($t in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] -or $n -is [System.Management.Automation.Language.ExpandableStringExpressionAst] }, $true)) {
+        if ($t.Value -match '(?i)\\u[0-9a-f]{0,3}$|\\u(00[01789][0-9a-f]|20[0-2][0-9a-f]|206)|^u?0{0,2}(0[0-8bcef]|1[0-9a-f]|7f|[89][0-9a-f])(?![0-9a-z])|^u0{0,2}$') { Add-Unseen $t }
+    }
 }
 $body = $ast.Extent.Text
 foreach ($m in $seen.Calls) {
@@ -1368,6 +1472,7 @@ foreach ($uses in $seen.Uses.Values) {
         if ($null -eq $table -or ($table.KeyValuePairs | Where-Object { $_.Item1 -isnot [System.Management.Automation.Language.StringConstantExpressionAst] -or $_.Item1.Value -match '^(?i)([a-z]v|pi\w*|(out|error|warning|information)v\w*)$' })) { Add-Finding 'unclear-option' 'medium' "Uses options that aren't plain to see: $($use.Extent.Text)" $use.Extent.StartLineNumber }
     }
 }
+foreach ($v in $seen.Lasting) { Add-Finding 'can-change-things' 'medium' "Uses $($v.Extent.Text), which is still there after the script ends and can change what runs next" $v.Extent.StartLineNumber }
 foreach ($o in $seen.Odd) { Add-Finding 'not-plain' 'medium' "This script $($o.what), which this check can't follow" $o.node.Extent.StartLineNumber }
 foreach ($m in $seen.DynamicMembers) {
     Add-Finding 'dynamic-method' 'medium' 'Uses a property whose name is worked out at run time' $m.Extent.StartLineNumber
@@ -1493,10 +1598,11 @@ $patterns = @(
     @('reflective-load', 'high', '(?i)(\[((System\.)?Reflection\.)?Assembly\]\s*::\s*Load\s*\(|CurrentDomain\s*\.\s*Load\s*\()', 'Loads a program straight from memory'),
     @('dynamic-code', 'medium', '(?i)\b(get_)?(InvokeProvider|InvokeCommand|SessionState|SessionStateProxy|ExecutionContext|PSDefaultParameterValues)\b|\bExpandP\w*\s+["'']?ScriptBlock\b', "Mentions PowerShell's own controls, which can change files or run other code"),
     @('control-codes', 'medium', '(?i)\[char\]\s*["''(]*(27|0x0*1b|0x0*9[0-9a-f]|14[4-9]|15[0-9])\b', 'Sends control codes to the window, which can do more than change colours'),
+    @('control-codes', 'medium', '(?i)(%|\\x|\\u\{?0*|&#x0*)(07|1b|9b)(?![0-9a-z])|&#0*(7|27|155);|\\(e\]|e\[|033)', 'Has a code for a character that gives the window an order'),
     @('hidden-characters', 'medium', '[\x00-\x08\x0B\x0E-\x1F\x7F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]', 'Has characters nobody can see, which can make code look like something else'),
     @('dynamic-code', 'medium', '(?i)\.(EXTERNALHELP|FORWARDHELP|REMOTEHELPRUNSPACE)', 'Gets its help from another file or command'),
     @('dynamic-code', 'medium', '`(e|u\{)', 'Uses a backtick code that Windows PowerShell reads as something else'),
-    @('drive-variable', 'medium', '(?i)\s-(ov|ev|wv|iv|pv|(Out|Error|Warning|Information|Pipeline)V\w*)[:\s]+["''(]*\+?(?!(global|script|local|private):\w+\b(?!:))[^\s;|)]*[:\\$(]', 'Saves output to something other than an ordinary variable'),
+    @('drive-variable', 'medium', '(?i)\s-(ov|ev|wv|iv|pv|(Out|Error|Warning|Information|Pipeline)V\w*)[:\s]+["''(]*\+?(?!(script|local|private):\w+\b(?!:))[^\s;|)]*[:\\$(]', 'Saves output to something other than an ordinary variable'),
     @('log-tamper', 'high', '(?i)(wevtutil(\.exe)?\s+[''"]?(cl|clear-log)[''"]?\b|Clear-EventLog|Remove-EventLog)', 'Clears or removes event logs')
 )
 foreach ($t in $seen.Texts) {

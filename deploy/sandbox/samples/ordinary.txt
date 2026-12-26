@@ -126,3 +126,53 @@ foreach ($line in Get-Content C:\a.txt) { $line.Replace('old', 'new') }; Get-Chi
 $lines = [System.Collections.Generic.List[string]]::new(); foreach ($f in Get-ChildItem C:\a) { $lines.Add($f.Name) }; $lines -join ', '
 === 58
 foreach ($e in [Environment]::GetEnvironmentVariables().GetEnumerator()) { $e.Key }
+=== 59
+[char]65
+=== 60
+[char]0x2713
+=== 61
+[char[]]'abc'
+=== 62
+65..90 | ForEach-Object { [char]$_ }
+=== 63
+[char]9 + 'a' + [char]10 + [char]13
+=== 64
+$WhatIfPreference = $true
+=== 65
+$script:x = 1
+=== 66
+$Error.Clear()
+=== 67
+$ErrorActionPreference = 'Stop'
+=== 68
+Get-Variable x -Scope 0
+=== 69
+Set-Variable x 1 -Scope Script
+=== 70
+foreach ($n in 65..90) { [char]$n }
+=== 71
+param([char]$Delimiter = ',') Import-Csv .\a.csv -Delimiter $Delimiter
+=== 72
+'a'.PadLeft(10, '0')
+=== 73
+[string]::new('-', 40)
+=== 74
+New-Object String('-', 40)
+=== 75
+[char]::IsDigit('7'[0])
+=== 76
+$tick = [char]0x2713; "$tick done"
+=== 77
+[Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes('C:\a.txt'))
+=== 78
+'{"a": "caf\u00e9"}' | ConvertFrom-Json
+=== 79
+$sb=[Text.StringBuilder]::new(); [void]$sb.Append('a'); [void]$sb.AppendLine('b'); $sb.ToString()
+=== 80
+'20%1a'
+=== 81
+ConvertFrom-StringData "a = 1`nb = 2"
+=== 82
+$script:Count = 0; $script:Count++
+=== 83
+[char]34 + 'a' + [char]34

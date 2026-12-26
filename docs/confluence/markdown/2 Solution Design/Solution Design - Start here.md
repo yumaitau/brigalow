@@ -28,4 +28,4 @@ This describes the script portal running in Azure. Brigalow can also run on your
 | [Solution Design 16 - Requirements and their tests](Solution%20Design%2016%20-%20Requirements%20and%20their%20tests.md) |
 | [Solution Design 17 - Settings and words](Solution%20Design%2017%20-%20Settings%20and%20words.md) |
 
-Version 1.27, 26 December 2026. Describes Brigalow 0.0.1, as at 26 December 2026.
+Version 1.28, 26 December 2026. Describes Brigalow 0.0.1, as at 26 December 2026.
