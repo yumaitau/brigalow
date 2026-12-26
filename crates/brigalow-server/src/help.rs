@@ -213,10 +213,11 @@ impl Build {
         let (project, name) = projects.first()?;
         Some(Self {
             pipeline: format!(
-                r#"# Gets every PowerShell and Office file in this repository signed by Brigalow.
+                r#"# Gets everything in this repository signed by Brigalow.
 trigger:
   - main
-pool: Default   # Your own agents, because they have to be able to reach Brigalow
+# Your own agents, because they have to reach Brigalow.
+pool: Default
 steps:
   - checkout: self
     clean: true
