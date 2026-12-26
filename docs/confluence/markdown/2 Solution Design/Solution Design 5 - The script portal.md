@@ -23,7 +23,7 @@ The picture shows scripts. An Office file, program or installer never goes strai
 
 | Limit | Value |
 |----|----|
-| File types | `.ps1`, `.psm1` and `.psd1`. Office files with macros, and `.exe`, `.dll` and `.msi` files, if they’re turned on. Administrators can limit these for each person |
+| File types | `.ps1`, `.psm1`, `.psd1` and `.ps1xml`. Office files with macros, and `.exe`, `.dll` and `.msi` files, if they’re turned on. Administrators can limit these for each person |
 | File size | 20 MB, or 50 MB for a program or installer |
 | Upload size and count | 100 MB and 20 files. A folder can have 1,000 files, sent one at a time |
 | Uploads being received at the same time | 2\. Others wait their turn |
@@ -54,7 +54,7 @@ This is how a script is checked. Office files, programs and installers get the s
 | MITRE ATT&CK | Links each finding to the techniques it’s related to | Technique numbers. They never change the result |
 | Behaviour | Runs it as an ordinary user with no network, and records system calls | Programs started, files written or deleted, connections tried, and commands the sandbox doesn’t have |
 
-Data files (`.psd1`) are parsed and scanned but not run.
+Data files (`.psd1`) are parsed and scanned but not run. Nor are formatting files (`.ps1xml`). Brigalow takes the code out of one and reads it with the same rules, and a person always approves it.
 
 ## 5.4 Office files with macros
 
@@ -108,7 +108,7 @@ The report must carry the random number Brigalow made for this scan and the file
 
 Brigalow keeps a note of what each file mentions. When a threat list changes, it compares signed files again. A match stops downloads, adds an audit entry and emails administrators. It can’t reach copies that are already on computers.
 
-Each day, Brigalow also checks the signed files it still keeps against its newest rules and list of malware. One sandbox reads up to 100 at once, and never runs them.
+Each day, Brigalow also checks the signed files it still keeps against its newest rules and list of malware. One sandbox scans up to 100 at once and reads the scripts. It never runs them. Brigalow reads the macros and programs itself.
 
 Brigalow can’t reach copies on computers, but it can make a **block list** for App Control for Business. That names exactly the files that are now blocked, so nobody has to stop trusting the certificate and everything else signed with it. Stopping a file covers every signed copy of it, and Brigalow won’t sign the same file again.
 

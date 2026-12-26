@@ -18,11 +18,17 @@ These were done from 23 to 26 December 2026, in Azure Australia East.
 | Checked what the audit log says about pipelines that were refused | It named both pipelines, what Brigalow didn’t trust and GitHub’s run numbers. An API token used after it was turned off was recorded too. All of them reached Microsoft Sentinel |
 | Had a real pipeline send five fingerprints and a script from a branch Brigalow doesn’t trust | It refused all six. The audit log has one entry for them, not six |
 | Ran four pipelines on a real GitLab server, made for the test, with no password | The one on the trusted branch had its script signed in 63 seconds. Another branch, a merge request and a tag were refused |
+| Had a real Azure DevOps pipeline sign every script in a repository, with no password | Two of six were signed straight away, and a reviewer approved four. The next build sent nothing again, and published all six. After one script changed, only that one was sent. When a file was approved later, the next scheduled build collected it by itself. Another branch was refused. `docs/proof/azure-devops` has the details |
 | Ran the signing report on a file share with 15 files, on Windows 11 | Every result was right. 20,000 files took under 4 minutes on the computer’s own disk, and 10 over the network |
 | Let Brigalow check its signed files again by itself, for the first time | Of 304 files, one now needs a reviewer: the same script we’d found by checking them ourselves. None was harmful |
 | Stopped one of two identical signed scripts | Both were blocked, and the same script was refused when we uploaded it again. The block list had the hash that `osslsigncode` works out from the signed copy |
+| Sent three scripts from the command that Visual Studio Code uses, signed in with the Azure CLI | One signed, one waiting for a reviewer and one blocked, each with its line numbers. In Visual Studio Code on Windows, the same answers were underlined in the script. `docs/proof/vs-code` has pictures |
 | Checked signed files from the site with `brig verify`, without Windows | It accepted all 15: 12 scripts, an installer, a program and a workbook. It refused every script, program and installer once we’d changed its contents or added to its end |
 
 ![Four pipelines on a real GitLab server. Two of them pass because they check that Brigalow refuses them](images/gitlab-pipelines.png)
 
 *Figure 1. Four pipelines on a real GitLab server. Two of them pass because they check that Brigalow refuses them*
+
+![What a reviewer sees after an Azure DevOps build. The grey box covers our organisation’s name](images/azure-devops-waiting.png)
+
+*Figure 2. What a reviewer sees after an Azure DevOps build. The grey box covers our organisation’s name*

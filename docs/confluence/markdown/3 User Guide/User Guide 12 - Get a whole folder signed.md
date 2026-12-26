@@ -119,7 +119,7 @@ For thousands of files, or a folder that needs checking every week, use `Send-Fo
 3.  Open PowerShell in the folder with the script. Sign in, then send the folder:
 
     ``` powershell
-    az login --scope api://<app ID>/cli
+    az login --allow-no-subscriptions --scope api://<app ID>/cli
 
     .\Send-ForSigning.ps1 -Folder D:\ToSign -SignedFolder D:\Signed `
       -Server https://brigalow.example.gov.au -Application <app ID> `

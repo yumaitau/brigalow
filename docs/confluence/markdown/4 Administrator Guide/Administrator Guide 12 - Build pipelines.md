@@ -9,7 +9,7 @@ There are two ways for a pipeline to sign in:
 | What it is | Proof from the build system of which pipeline is running | A password for the pipeline |
 | Where it’s kept | Nowhere. The pipeline asks for a new one each time | In the build system’s secret store |
 | How long it lasts | Minutes. On GitLab, as long as the job may run | Up to 30 days |
-| Tested with | GitHub Actions and GitLab 19.7. Azure DevOps with a stand-in only | Any build system that can use `curl` |
+| Tested with | GitHub Actions, GitLab 19.7 and Azure DevOps | Any build system that can use `curl` |
 
 **Use a short-lived identity if you can.** There’s nothing to steal, renew or forget about.
 
@@ -102,9 +102,7 @@ In GitLab, protect the branch under **Settings**, **Repository**. We tested this
 
 ## 12.3 Trust an Azure DevOps pipeline
 
-> **Warning:** **We haven’t tried this with a real Azure DevOps organisation**, only with a stand-in that sends the same thing. Try it with one harmless script first. It’s for Azure DevOps Services, not Azure DevOps Server.
-
-Follow the steps for GitHub, with this block instead:
+It’s for Azure DevOps Services, not Azure DevOps Server. Follow the steps for GitHub, with this block instead:
 
 ``` json
 {
@@ -124,13 +122,10 @@ Follow the steps for GitHub, with this block instead:
 }
 ```
 
-| What | Where to find it |
-|----|----|
-| `org_id` | Open `https://dev.azure.com/<organisation>/_apis/connectionData` in a browser, signed in. It’s `instanceId` |
-| `prj_id` | The same, with `/_apis/projects/<project>`. It’s `id` |
-| `def_id` | The number after `definitionId=` in the pipeline’s address |
-| `rpo_id` | `/<project>/_apis/git/repositories/<repository>`. It’s `id`. If the code is on GitHub, it’s `owner/name` instead |
-| `rpo_ref` | The branch, starting with `refs/heads/` |
+**You don’t have to look these up.** The person setting up the pipeline runs it once before you trust it. It stops, and its log has all five values and the address for `issuer`. None of them are secret. Before you add them, check two things with that person:
+
+- `rpo_ref` is the branch you mean, and it’s protected, so changes to it need a review
+- `def_id` is the number after `definitionId=` in the pipeline’s address
 
 All five lines under `trust` are needed. Brigalow won’t start with fewer.
 
@@ -185,7 +180,7 @@ A token can upload the same types of file as the person who made it. For a progr
 
 `Send-ForSigning.ps1` sends a folder of any size from PowerShell, and saves the signed copies. Give the person who runs it:
 
-- the script, from `scripts/windows` in the Brigalow source. If their computer only runs signed scripts, get it signed in Brigalow first. A reviewer has to approve it, because it saves files
+- the script. **Help** in Brigalow has it, under **Get a script signed from Visual Studio Code**, and so does `scripts/windows` in the source. If their computer only runs signed scripts, get it signed in Brigalow first. A reviewer has to approve it, because it saves files
 - three IDs: `$ORG`, `$PROJECT` and `$APP`, which is Brigalow’s app in Microsoft Entra
 
 They need the Submitter role and the Azure CLI, and then sign in as themselves. The *User Guide*, guide 12, shows them how. If they can’t use the Azure CLI, make them a token that lasts only as long as the work, and turn it off afterwards. Anyone who has it can send files as you until then, but can’t approve anything.
@@ -199,7 +194,19 @@ To run it every night, use a scheduled task with its own service account and a t
 | 2 | Some files are waiting for a reviewer |
 | 3 | Some files were blocked or rejected, or couldn’t be finished |
 
-## 12.8 Turn a token off
+## 12.8 Let developers sign from Visual Studio Code
+
+The same script lets people get one script signed while they’re writing it. **Help** in Brigalow has the steps for them, under **Get a script signed from Visual Studio Code**. It shows only if people can sign in with the Azure CLI, which the *Azure Deployment Guide* sets up.
+
+You can save each of them some work:
+
+1.  In that guide, choose **download the script**. Upload it to Brigalow, and have a reviewer approve it.
+2.  Put the signed copy on everyone’s computer, as `Brigalow\Send-ForSigning.ps1` in their own user folder.
+3.  Turn on `AllSigned` with Group Policy, if you haven’t. Without it, a program on someone’s computer could swap the script for another.
+
+Do this again when a new version of Brigalow comes with a new script.
+
+## 12.9 Turn a token off
 
 ``` bash
 api "$B/v1/orgs/$ORG/tokens/<id>" --request DELETE

@@ -31,10 +31,10 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
     | Option | Stops | Side effects |
     |----|----|----|
     | Delete the file where it was shared | Honest use | Copies elsewhere still run |
-    | Send out Brigalow’s block list, as below | Programs on the list don’t run. A script still runs, but restricted, so delete it as well. It doesn’t stop Office files | None, if only programs are on the list. If a script is, what people type into PowerShell is restricted too, unless App Control already does that |
+    | Send out Brigalow’s block list, as below | Programs on the list don’t run, and installers don’t install. A script still runs, but restricted, so delete it as well. It doesn’t stop Office files | None, if only programs and installers are on the list. If a script is, what people type into PowerShell is restricted too, unless App Control already does that |
     | Stop trusting the signing certificate (SOP 9) | Everything signed with that key. Programs and installers stop only where App Control is on | Every other signed file stops too |
 
-    **For an installer,** blocking it only stops new installs, so uninstall it wherever it’s already on. We haven’t tested the block list with an installer.
+    **For an installer,** blocking it only stops new installs, so uninstall it wherever it’s already on.
 
     **To use the block list.** It needs Windows 10 version 1903, Windows Server 2022, or later. It works beside the App Control policy you already have.
 
@@ -49,9 +49,17 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
         CiTool --update-policy ".\$id.cip"
         ```
 
-        `CiTool` comes with Windows 11 version 22H2, Windows Server 2025, and later. On older ones, copy the `.cip` file to `C:\Windows\System32\CodeIntegrity\CiPolicies\Active` and restart.
+        When it says **Operation Successful**, press Enter. `CiTool` comes with Windows 11 version 22H2, Windows Server 2025, and later. On older ones, copy the `.cip` file to `C:\Windows\System32\CodeIntegrity\CiPolicies\Active` and restart. ![Loading the list on Windows Server 2025. It says Operation Successful](images/block-list-load-list.png)
 
-    3.  Check that the file doesn’t run, or that a script is restricted, and that your other tools still work.
+    3.  Check that the file doesn’t run, or that a script is restricted, and that your other tools still work. This is what people see:
+
+        ![A program on the list doesn’t run](images/block-list-program-refused.png)
+
+        *Figure 2. A program on the list doesn’t run*
+
+        ![An installer on the list doesn’t install](images/block-list-installer-refused.png)
+
+        *Figure 3. An installer on the list doesn’t install*
 
     4.  Send the `.cip` file to the rest with Intune, or the tool you use for App Control. Group Policy can’t send a second policy.
 

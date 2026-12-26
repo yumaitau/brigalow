@@ -11,7 +11,7 @@
 | Does it work on Windows 11 and in PowerShell 7? | Yes, but PowerShell 7 needs its own setting, and 7.7.1 has a fault | Section 7 |
 | Do signed files survive being downloaded and saved? | Downloaded, yes. **Saving a signed script in some editors can break it** | Section 7 |
 | Does it run in Azure, in Australia, with the key in an HSM? | Yes | Section 9 |
-| Do the automated tests pass? | Yes, all 265 | Section 10 |
+| Do the automated tests pass? | Yes, all 273 | Section 10 |
 | Has an outside company tested its security? | **No** | Section 12 |
 
 ::: note
@@ -312,7 +312,7 @@ These were done from 23 to 26 December 2026, in Azure Australia East.
 | Checked what the audit log says about pipelines that were refused | It named both pipelines, what Brigalow didn't trust and GitHub's run numbers. An API token used after it was turned off was recorded too. All of them reached Microsoft Sentinel |
 | Had a real pipeline send five fingerprints and a script from a branch Brigalow doesn't trust | It refused all six. The audit log has one entry for them, not six |
 | Ran four pipelines on a real GitLab server, made for the test, with no password | The one on the trusted branch had its script signed in 63 seconds. Another branch, a merge request and a tag were refused |
-| Had a real Azure DevOps pipeline sign every script in a repository, with no password | Two of six were signed straight away, and a reviewer approved four. The next build sent nothing again, and published all six. After one script changed, only that one was sent. Another branch was refused. `docs/proof/azure-devops` has the details |
+| Had a real Azure DevOps pipeline sign every script in a repository, with no password | Two of six were signed straight away, and a reviewer approved four. The next build sent nothing again, and published all six. After one script changed, only that one was sent. When a file was approved later, the next scheduled build collected it by itself. Another branch was refused. `docs/proof/azure-devops` has the details |
 | Ran the signing report on a file share with 15 files, on Windows 11 | Every result was right. 20,000 files took under 4 minutes on the computer's own disk, and 10 over the network |
 | Let Brigalow check its signed files again by itself, for the first time | Of 304 files, one now needs a reviewer: the same script we'd found by checking them ourselves. None was harmful |
 | Stopped one of two identical signed scripts | Both were blocked, and the same script was refused when we uploaded it again. The block list had the hash that `osslsigncode` works out from the signed copy |
@@ -325,11 +325,11 @@ These were done from 23 to 26 December 2026, in Azure Australia East.
 
 # What the automated tests cover
 
-All 265 passed on 26 December 2026, on GitHub, which now runs them for every change. They run against a real database, a software HSM and a test sign-in service. The list is in `docs/acceptance-tests.md` in the repository.
+All 273 passed on 26 December 2026, on GitHub, which now runs them for every change. They run against a real database, a software HSM and a test sign-in service. The list is in `docs/acceptance-tests.md` in the repository.
 
 | Area | Examples |
 |---|---|
-| Checking scripts | 763 short scripts with known answers, including ones that hide what they do |
+| Checking scripts | 825 short scripts and formatting files with known answers, including ones that hide what they do |
 | Deciding | Nobody approves their own file. A block can't be overridden. A rejection needs a reason |
 | Signing | Signed scripts, programs and installers pass an independent checker, `osslsigncode`. Altered ones fail |
 | Macros | Brigalow works out the same hash as Microsoft's own tool for four files made in Office 2024 |
@@ -361,7 +361,7 @@ All 265 passed on 26 December 2026, on GitHub, which now runs them for every cha
 | The audit log didn't mention pipelines that were refused | It does now, with the reason |
 | A refused pipeline that sent only a fingerprint could add up to 600 entries a minute | It now has the same limits as the others: once an hour for each reason, and 50 an hour in all |
 | **A risky script could be signed without a reviewer.** Our check listed dangerous methods, so it missed others, and it could mistake a real Windows command for a function in the script | Fixed on 25 December 2026. Only commands, methods and changes known to be harmless pass now. Short scripts with known answers test it in every build. On the live site, two harmless copies of the tricks went to a reviewer. We rechecked the 27 scripts it had signed by itself. One would now need a reviewer, and it was our own test. On Windows 11 we confirmed that PowerShell runs its own command even when a script defines one with the same name |
-| **A script could hide where a path led, or bring in other code.** Four separate attempts found about 30 ways to get a script signed that should have gone to a person. Most made a computer contact another one, which gives away proof of someone's password | Fixed on 25 and 26 December 2026. We turned the check around, so it only accepts plain PowerShell and sends the rest to a person. 763 short scripts test it in every build, including every trick we were shown. All 252 scripts from our load tests are still signed without a person. We also rechecked the scripts our live site had signed by itself. None used a trick |
+| **A script could hide where a path led, or bring in other code.** Four separate attempts found about 30 ways to get a script signed that should have gone to a person. Most made a computer contact another one, which gives away proof of someone's password | Fixed on 25 and 26 December 2026. We turned the check around, so it only accepts plain PowerShell and sends the rest to a person. 825 short scripts and formatting files test it in every build, including every trick we were shown. All 252 scripts from our load tests are still signed without a person. We also rechecked the scripts our live site had signed by itself. None used a trick |
 | A PowerShell module with formatting files (`.ps1xml`) wouldn't load with `AllSigned` on, even when all its scripts were signed, because Brigalow couldn't sign those files | It can now, and a person always approves them. On Windows Server 2025, a module with all its files signed by Brigalow loaded in Windows PowerShell 5.1 and PowerShell 7. `docs/proof/formatting-files` has the results |
 | Stopping one bad signed file meant stopping everything signed with the same certificate | Brigalow now makes a block list for App Control that names only that file. On real Windows, the program didn't run, the installer didn't install, the script was restricted, and other signed files weren't affected. `docs/proof/block-list` has the results |
 | Our first block list had the wrong value for every file, so Windows would have ignored it. Our own test on Windows missed that | A reviewer of our own found it before release. The test now uses exactly what Brigalow puts on the list |

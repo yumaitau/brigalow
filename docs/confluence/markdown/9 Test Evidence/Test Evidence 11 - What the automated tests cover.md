@@ -1,10 +1,10 @@
 # Test Evidence 11 - What the automated tests cover
 
-All 265 passed on 26 December 2026, on GitHub, which now runs them for every change. They run against a real database, a software HSM and a test sign-in service. The list is in `docs/acceptance-tests.md` in the repository.
+All 273 passed on 26 December 2026, on GitHub, which now runs them for every change. They run against a real database, a software HSM and a test sign-in service. The list is in `docs/acceptance-tests.md` in the repository.
 
 | Area | Examples |
 |----|----|
-| Checking scripts | 763 short scripts with known answers, including ones that hide what they do |
+| Checking scripts | 825 short scripts and formatting files with known answers, including ones that hide what they do |
 | Deciding | Nobody approves their own file. A block can’t be overridden. A rejection needs a reason |
 | Signing | Signed scripts, programs and installers pass an independent checker, `osslsigncode`. Altered ones fail |
 | Macros | Brigalow works out the same hash as Microsoft’s own tool for four files made in Office 2024 |

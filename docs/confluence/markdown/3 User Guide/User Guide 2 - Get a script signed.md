@@ -12,7 +12,7 @@ Anyone with the **Submitter** role.
 
 - **Finish the script.** Changing it after it’s signed breaks the signature.
 - **Take out any passwords.** Reviewers, auditors and administrators can read what you upload.
-- **Check the file type.** This guide is for `.ps1`, `.psm1` and `.psd1`. For Word, Excel and PowerPoint files, use guide 7. For programs and installers, use guide 9.
+- **Check the file type.** This guide is for `.ps1`, `.psm1`, `.psd1` and `.ps1xml`. For Word, Excel and PowerPoint files, use guide 7. For programs and installers, use guide 9.
 - **Check how it’s saved.** If it has letters outside plain English, such as é, save it as *UTF-8 with BOM*. Guide 4 shows how.
 - **Use Windows line endings.** In Visual Studio Code, if it says **LF** at the bottom right, choose it, then **CRLF**. Save it either way. If you don’t, opening and saving the signed copy later can break its signature.
 
@@ -41,6 +41,8 @@ Anyone with the **Submitter** role.
 | Your files being checked at once   | 50     |
 
 **Got more than 20?** Guide 12 shows how to send a whole folder.
+
+**Do you write in Visual Studio Code?** You can do all this without leaving it. See the end of this guide.
 
 If a file isn’t accepted, the page says which one and what to fix. The others carry on.
 
@@ -75,7 +77,19 @@ You can leave it as it is, if nobody will save the signed copy. To fix it:
 
 If you upload several scripts at once, the **Scripts** page names the ones this applies to.
 
-## 2.6 Use the signed copy
+## 2.6 If you’re signing a module
+
+A module is usually several files, and Windows checks each one. With `AllSigned` on, PowerShell won’t load a module until **every** one of these is signed:
+
+| File | What it’s for | Who approves it |
+|----|----|----|
+| `.psm1` and `.ps1` | The module’s code | The checks, or a reviewer if anything’s risky |
+| `.psd1` | Its list of contents | The same. A reviewer reads it if it loads anything besides its own code |
+| `.ps1xml` | How its results look, and extra properties | Always a reviewer, because it can have code in it that runs when people use the module |
+
+If you miss a `.ps1xml` file, PowerShell says it “is not digitally signed”, and none of the module’s commands work. Send the whole folder (guide 12), and none get left behind.
+
+## 2.7 Use the signed copy
 
 ![A signed script, ready to download](images/signed.png)
 
@@ -99,6 +113,36 @@ If you upload several scripts at once, the **Scripts** page names the ones this 
 
 If you’ve lost your original, open the script’s page and choose **Download the original**. It’s saved with `.txt` on the end so it can’t run by accident. Take that off the name before you use it.
 
-## 2.7 What’s recorded
+## 2.8 From Visual Studio Code
+
+Press **Ctrl+Shift+B** while you’re writing a script, and Brigalow checks it. What it finds is underlined on the line itself.
+
+![A warning on the line that restarts a service, and in the list below](images/vs-code-needs-review.png)
+
+*Figure 8. A warning on the line that restarts a service, and in the list below*
+
+**Set it up once.** In Brigalow, choose **Help**, then **Get a script signed from Visual Studio Code**. It has six steps, and a task to paste that already has your organisation’s details. If you can’t see that guide, ask your administrator to turn on sign-in from the Azure CLI.
+
+**Then, for each script:**
+
+1.  Open it and press **Ctrl+Shift+B**. It takes about a minute.
+2.  If it’s signed, use the copy in the folder called **Signed**, next to your script. Keep changing your own.
+3.  If something is underlined, press **Ctrl+Shift+M** to list everything.
+
+| Mark | What it means | What to do |
+|----|----|----|
+| Red | Brigalow won’t sign the script while this is in it, or a reviewer said no | Fix it, then press **Ctrl+Shift+B** again |
+| Yellow | A reviewer has to read the script because of this | Wait for them, or change it if you don’t need it. Once they’ve approved it, press **Ctrl+Shift+B** again to get the signed copy |
+| Blue | It’s worth knowing | Usually nothing |
+
+A mark on the first line can be about the whole script.
+
+![Red and yellow marks on a script that downloads code and runs it](images/vs-code-blocked.png)
+
+*Figure 9. Red and yellow marks on a script that downloads code and runs it*
+
+If you use Git, add `Signed/` to your `.gitignore` file.
+
+## 2.9 What’s recorded
 
 The audit log keeps your name, the script’s name, the ticket number, the result and each download. Brigalow also keeps the script itself, so reviewers and auditors can see exactly what was signed.

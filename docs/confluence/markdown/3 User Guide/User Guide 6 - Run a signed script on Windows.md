@@ -87,4 +87,5 @@ Git can change the line endings in any script, whichever kind it has. Before you
 *.ps1 -text
 *.psm1 -text
 *.psd1 -text
+*.ps1xml -text
 ```

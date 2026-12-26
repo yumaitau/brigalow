@@ -14,6 +14,18 @@ Nobody gave Azure DevOps a password or a token for Brigalow. Each build proved w
 
 Builds 1, 2 and 4 say nothing about Brigalow. The first two ran before our site had this feature. In the other, Git didn't answer on the busy Mac that ran it.
 
+## Collecting an approval by itself
+
+The pipeline in Brigalow's Help also has a schedule, so nobody has to start it again after an approval. We tested that with builds every five minutes instead of every half hour:
+
+| Time | What started the build | What happened |
+|---|---|---|
+| 12:55 pm | We changed a script that a reviewer has to read | Failed. The script was sent, and was waiting |
+| 1:00 pm | The schedule | Failed. The script was still waiting, and wasn't sent again |
+| 1:01 pm | | The script was approved |
+| 1:05 pm | The schedule | **Passed.** All six signed copies were published |
+| 1:10 and 1:15 pm | Nothing | A build had passed, so the schedule stopped |
+
 ## What the reviewer saw
 
 ![The folder in Brigalow: four files need a review and two are signed](waiting.png)
@@ -59,7 +71,7 @@ We downloaded what builds 6 and 7 published, and checked all 12 files with `ossl
 ## Good to know
 
 - The agent was on a Mac, on the only network the test site accepts.
-- The four approvals were made with a real reviewer's account, by the assistant that ran this test. The scripts were harmless ones we wrote for it.
+- The approvals were made with a real reviewer's account, by the assistant that ran this test. The scripts were harmless ones we wrote for it.
 - The grey boxes in the pictures cover our organisation's name.
 
 ## Not tested

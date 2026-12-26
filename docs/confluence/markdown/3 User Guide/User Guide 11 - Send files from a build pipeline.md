@@ -163,50 +163,59 @@ sign:
 
 ## 11.5 With Azure DevOps and no token
 
-**We haven’t tried this with a real Azure DevOps organisation yet,** so start with one harmless script. Your administrator has to tell Brigalow which pipeline and branch to trust. Put this in `azure-pipelines.yml`. The agent needs `bash`, `curl` and `jq`:
+This gets **every** PowerShell and Office file in a repository signed, each time someone changes one. **Help** in Brigalow has the same steps, with your organisation’s details filled in, under **Sign every script from Azure DevOps**.
+
+1.  In your repository, make a folder called `.brigalow`. In that Help guide, choose **Download this script**, and put it in there.
+2.  Add a file called `azure-pipelines.yml` with this in it. The agent needs PowerShell 7, and has to be able to reach Brigalow:
 
 ``` yaml
-trigger: [main]
+trigger:
+  - main
+schedules:
+  - cron: '*/30 * * * *'
+    displayName: Collect approved files
+    branches:
+      include:
+        - main
 pool: <your pool>
-variables:
-  B: https://brigalow.example
-  ORG: <organisation ID>
-  PROJECT: <project ID>
-  FILE: Get-Report.ps1
 steps:
-  - bash: |
-      set -euo pipefail
-      # A new identity for each request, because each lasts a few minutes
-      identity() {
-        curl --fail --silent --show-error --request POST --data "" \
-          -H "Authorization: Bearer $SYSTEM_ACCESSTOKEN" -H "Content-Type: application/json" \
-          "$SYSTEM_OIDCREQUESTURI?api-version=7.1" | jq -er .oidcToken
-      }
-      ask() { curl --fail-with-body --silent --show-error -H "Authorization: Bearer $(identity)" "$@"; }
-
-      ask --data-binary @"$FILE" -o upload.json \
-        "$B/v1/orgs/$ORG/projects/$PROJECT/scripts?name=$FILE" || { cat upload.json; exit 1; }
-      jq -r '.warnings[] | "##vso[task.logissue type=warning]\(.message)"' upload.json
-      ID=$(jq -er .id upload.json)
-
-      for try in $(seq 40); do
-        STATUS=$(ask "$B/v1/orgs/$ORG/scripts/$ID" | jq -er .status)
-        echo "$FILE: $STATUS"
-        case $STATUS in scanning|signing|gating) sleep 15 ;; *) break ;; esac
-      done
-      [ "$STATUS" = signed ] || {
-        echo "Not signed yet. See $B/orgs/$ORG/scripts/$ID"; exit 1; }
-
-      mkdir -p signed
-      ask -o "signed/$FILE" "$B/v1/orgs/$ORG/scripts/$ID/signed"
-    displayName: Sign
+  - checkout: self
+    clean: true
+  - pwsh: >-
+      ./.brigalow/Send-ForSigning.ps1 -Pipeline
+      -Folder "$(Build.SourcesDirectory)"
+      -SignedFolder "$(Build.ArtifactStagingDirectory)/signed"
+      -Server https://brigalow.example.gov.au
+      -Organisation <organisation ID>
+      -Project <project ID>
+    displayName: Get everything signed
     env:
       SYSTEM_ACCESSTOKEN: $(System.AccessToken)
-  - publish: signed
+  - publish: $(Build.ArtifactStagingDirectory)/signed
     artifact: signed
 ```
 
-You don’t need a service connection. If Azure DevOps answers 401 to its own request, `SYSTEM_ACCESSTOKEN` is missing from the step’s `env`.
+3.  In Azure DevOps, open **Pipelines** and choose **New pipeline**. Choose **Azure Repos Git**, your repository, then **Existing Azure Pipelines YAML file**. Choose **Run**.
+4.  The first run stops, because Brigalow doesn’t trust the pipeline yet. Its log has a few lines of details. Send those to your administrator. None of them are secret.
+5.  Once they’ve added it, run the pipeline again.
+
+After that:
+
+| Files | What the pipeline does |
+|----|----|
+| Haven’t changed since they were signed | Collects the copy Brigalow signed before. Nobody approves it again |
+| New or changed, and harmless | Gets them signed, in about a minute |
+| New or changed, and could be risky | Fails, and lists the lines a reviewer has to read. It tries again every half hour, and passes once they’ve approved it |
+| Blocked or rejected | Fails, and says why, on the line itself |
+
+When everything’s signed, the copies are in an artifact called **signed**. Deploy those, not the files in the repository. If the pipeline fails, there’s no artifact, so nothing unsigned goes out by accident.
+
+- **It stops trying once a build passes,** until something changes. If you can’t wait half an hour, run it yourself.
+- **To pass while files are waiting,** add `-AllowWaiting` after `-Pipeline`. Those files are left out of the artifact, and the run shows a warning.
+- **To leave files out on purpose,** such as another company’s scripts, add `-Exclude 'vendor/*'`. Every other PowerShell and Office file has to be signed, or the pipeline fails.
+- **Azure DevOps Server,** the one you run yourself, can’t prove which pipeline is running. Ask your administrator for an API token, and keep it in a secret variable called `BRIGALOW_TOKEN`. Then put `BRIGALOW_TOKEN: $(BRIGALOW_TOKEN)` under `env`, in place of the line above.
+
+You don’t need a service connection.
 
 ## 11.6 Wait for the result
 
@@ -242,6 +251,7 @@ This is common when a pipeline runs on Linux, because Git often gives it scripts
 *.ps1 text=auto eol=crlf
 *.psm1 text=auto eol=crlf
 *.psd1 text=auto eol=crlf
+*.ps1xml text=auto eol=crlf
 ```
 
 **Keep `text=auto`.** Plain `text` damages scripts saved as UTF-16. These lines are for originals only. Signed copies need different ones, which are in guide 6.
