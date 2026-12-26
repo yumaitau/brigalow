@@ -2329,8 +2329,8 @@ async fn at_apr_01_03_and_rel_01_02_individual_decisions_and_atomic_caps() {
     )
     .await;
     assert!(page.2.contains("Approve this file"));
-    assert!(page.2.contains("Verified identity claims"));
-    assert!(page.2.contains("SHA-256 digest"));
+    assert!(page.2.contains("Where it came from"));
+    assert!(page.2.contains("SHA-256 of the file"));
     assert!(page.2.contains("Lab"));
     assert!(!page.2.contains("<script>fixture"));
     assert_eq!(

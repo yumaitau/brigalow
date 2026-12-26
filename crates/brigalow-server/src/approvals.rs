@@ -20,7 +20,7 @@ use brigalow_core::{
 };
 use brigalow_store::folders::Source;
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use uuid::Uuid;
 #[derive(Clone, Copy)]
 pub enum Route {
@@ -197,7 +197,7 @@ pub(crate) struct RequestTemplate<'a> {
     pub key_id: String,
     pub algorithm: &'a str,
     pub trust: &'a str,
-    pub claims: Vec<(&'a str, &'a str)>,
+    pub claims: Vec<(String, String)>,
     pub metadata: Vec<(&'a str, &'a str)>,
     pub outcome: Option<Outcome>,
     pub decisions: Vec<Entry>,
@@ -206,6 +206,41 @@ pub(crate) struct RequestTemplate<'a> {
     pub gates: Vec<(String, String)>,
     pub can_decide: bool,
     pub why_not: Option<String>,
+}
+/// Where a request came from, with what a reviewer has to check first.
+pub(crate) fn came_from(claims: &BTreeMap<String, String>) -> Vec<(String, String)> {
+    const FIRST: [&str; 11] = [
+        "repository",
+        "project_path",
+        "rpo_id",
+        "ref",
+        "rpo_ref",
+        "ref_protected",
+        "environment",
+        "environment_protected",
+        "workflow",
+        "workflow_ref",
+        "sha",
+    ];
+    let place = |name: &str| match name {
+        "iss" | "sub" => FIRST.len() + 1,
+        name => FIRST.iter().position(|f| *f == name).unwrap_or(FIRST.len()),
+    };
+    let mut claims: Vec<_> = claims.iter().collect();
+    claims.sort_by_key(|(name, _)| place(name));
+    claims
+        .into_iter()
+        .map(|(name, value)| {
+            let plain = crate::log::claim_name(name);
+            let known = plain != name || FIRST.contains(&plain);
+            let label = if known {
+                crate::people::sentence(plain)
+            } else {
+                plain.into()
+            };
+            (label, value.clone())
+        })
+        .collect()
 }
 /// One reviewer's decision, as the page shows it.
 pub(crate) struct Entry {
@@ -219,7 +254,7 @@ pub(crate) struct Entry {
 fn status(state: RequestState, failure: Option<&str>) -> (&'static str, &'static str) {
     match state {
         RequestState::AwaitingApproval => ("Needs review", "warn"),
-        RequestState::Gating => ("Running gates", ""),
+        RequestState::Gating => ("Running checks", ""),
         RequestState::Signing => ("Signing", ""),
         RequestState::Signed => ("Signed", "ok"),
         RequestState::Rejected if failure == Some("approval_denied") => ("Rejected", "bad"),
@@ -316,11 +351,7 @@ pub async fn page(
         key_id,
         algorithm,
         trust,
-        claims: request
-            .verified_claims
-            .iter()
-            .map(|(k, v)| (k.as_str(), v.as_str()))
-            .collect(),
+        claims: came_from(&request.verified_claims),
         metadata: request
             .submission
             .metadata

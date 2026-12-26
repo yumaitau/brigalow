@@ -6,20 +6,20 @@
 {% if let Some(outcome) = &outcome %}<section class="panel" aria-labelledby="result-heading"{% if !tone.is_empty() %} data-tone="{{ tone }}"{% endif %}>
 {% include "_outcome.html" %}
 </section>{% endif %}
-<section class="panel" aria-labelledby="details-heading">
-<div class="panel-header"><h2 id="details-heading">Request</h2></div>
-<dl class="details"><dt>Requested by</dt><dd>{{ requester }}</dd><dt>Request ID</dt><dd><code>{{ id }}</code></dd><dt>SHA-256 digest</dt><dd><code>{{ digest }}</code></dd><dt>Policy</dt><dd>{{ policy_name }}</dd><dt>Key</dt><dd><code>{{ key_id }}</code>, {{ algorithm }}</dd><dt>Trust</dt><dd>{{ trust }}<p class="hint">This records how your operator set up the key. Each computer still decides whether to trust the signature.</p></dd></dl>
-</section>
 <div class="columns">
 <section class="panel" aria-labelledby="claims-heading">
-<div class="panel-header"><h2 id="claims-heading">Verified identity claims</h2><p>Checked by Brigalow against the identity provider.</p></div>
+<div class="panel-header"><h2 id="claims-heading">Where it came from</h2><p>Brigalow checked these, so the sender can’t make them up.</p></div>
 {% if claims.is_empty() %}<p class="panel-body">None.</p>{% else %}<dl class="details">{% for (name, value) in claims %}<dt>{{ name }}</dt><dd><code>{{ value }}</code></dd>{% endfor %}</dl>{% endif %}
 </section>
 <section class="panel" data-unverified aria-labelledby="metadata-heading">
-<div class="panel-header"><h2 id="metadata-heading">Submitter metadata (unverified)</h2><p>Supplied by the submitter. Do not rely on it.</p></div>
+<div class="panel-header"><h2 id="metadata-heading">What the sender says</h2><p>Nobody has checked these, so don’t rely on them.</p></div>
 {% if metadata.is_empty() %}<p class="panel-body">None.</p>{% else %}<dl class="details">{% for (name, value) in metadata %}<dt>{{ name }}</dt><dd><code>{{ value }}</code></dd>{% endfor %}</dl>{% endif %}
 </section>
 </div>
+<section class="panel" aria-labelledby="details-heading">
+<div class="panel-header"><h2 id="details-heading">Details</h2></div>
+<dl class="details"><dt>Requested by</dt><dd>{{ requester }}</dd><dt>SHA-256 of the file</dt><dd><code>{{ digest }}</code></dd><dt>Policy</dt><dd>{{ policy_name }}</dd><dt>Key</dt><dd><code>{{ key_id }}</code>, {{ algorithm }}</dd><dt>Trust</dt><dd>{{ trust }}<p class="hint">This is how your organisation set up the key. It doesn’t mean every computer trusts it.</p></dd><dt>Request ID</dt><dd><code>{{ id }}</code></dd></dl>
+</section>
 <section class="panel" aria-labelledby="gates-heading">
 <div class="panel-header"><h2 id="gates-heading">Checks before signing</h2><p>{% if gates.is_empty() %}None are set up for this policy.{% else %}These run once it’s approved. If one doesn’t pass, the file isn’t signed.{% endif %}</p></div>
 {% if !gates.is_empty() %}<table class="table"><thead><tr><th scope="col">Check</th><th scope="col">Result</th></tr></thead><tbody>{% for (name,status) in gates %}<tr><td data-label="Check">{{ name }}</td><td data-label="Result"><span class="badge"{% if status == "Passed" %} data-tone="ok"{% else if status.starts_with("Failed") %} data-tone="bad"{% endif %}>{{ status }}</span></td></tr>{% endfor %}</tbody></table>{% endif %}

@@ -370,9 +370,15 @@ For a Word, Excel or PowerPoint file, read guide 8 as well. For a program or ins
 1. Choose **Approvals**. The orange number is how many are waiting for you.
 2. Under **Waiting for you**, choose a file. The most urgent is first, and **Review the next file** opens it.
 
-Some requests come from a build system that sends only a file's fingerprint. Brigalow doesn't have the file, so you can't see inside it, and the checks haven't looked at it. Check with the person who asked.
-
 ![The Approvals page](images/approvals.png)
+
+Some requests come from a build system that sends only a file's fingerprint. Brigalow doesn't have the file, so you can't see inside it, and the checks haven't looked at it.
+
+1. Look at **Where it came from**. Check that the repository, branch and environment are the ones you expect. Brigalow checked these, so the sender can't make them up.
+2. Don't rely on **What the sender says**. Nobody has checked it.
+3. Ask the person releasing it what's in it, and whether they're expecting it.
+
+![A file from a build system. It shows where the file came from, and what nobody has checked](images/build-request.png)
 
 ## Read the script
 

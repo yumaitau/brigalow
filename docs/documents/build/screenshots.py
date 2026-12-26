@@ -30,7 +30,7 @@ WIDTH = 960
 SHOTS = {
     "overview": ("overview", 760), "overview-author": ("overview-developer", 700), "scripts": ("scripts", 800), "scripts-errors": ("scripts-errors", 560), "checking": ("script-checking", 560),
     "signed": ("script-signed", 640), "line-endings": ("script-line-endings", 700), "indicators-none": ("script-signed", "indicators-heading"), "indicators-found": ("script-blocked", "indicators-heading"), "review": ("script-review", 860), "own": ("script-own", 600), "rejected": ("script-rejected", 600), "blocked": ("script-blocked", 760), 
-    "failed": ("script-failed", 560), "approvals": ("approvals", 660), "users": ("users", 760), "user": ("user", 1080), "user-blocked": ("user-blocked", 600), "user-yourself": ("user-yourself", 560),
+    "failed": ("script-failed", 560), "approvals": ("approvals", 660), "build-request": ("request", 820), "users": ("users", 760), "user": ("user", 1080), "user-blocked": ("user-blocked", 600), "user-yourself": ("user-yourself", 560),
     "audit-log": ("audit-log", 820), "audit-refused": ("audit-log", "tbody tr|refused"), "siem": ("siem", 820), "threats": ("threats", 860), "email": ("email", 760), "message": ("mail-review", 640),
     "siem-failing": ("siem-several", ".panel|Not getting through"), "email-failing": ("email-failing", 520), "listed": ("script-listed", 760),
     "macro-scripts": ("scripts-with-macros", 590), "macro-review": ("macro-review", 860), "macro-findings": ("macro-review", "found-heading", "macros-heading"), "macro-code": ("macro-review", "source-heading", ".decide|Your decision"),

@@ -122,6 +122,29 @@ fn access_change(d: &Value) -> Vec<String> {
     }
     changes
 }
+/// What to call something a build system says about itself. Anything unusual keeps its own name.
+pub(crate) fn claim_name(name: &str) -> &str {
+    match name {
+        "repository_id" => "repository number",
+        "org_id" => "organisation ID",
+        "prj_id" => "project ID",
+        "def_id" => "pipeline number",
+        "rpo_id" => "repository",
+        "project_path" => "project",
+        "project_id" => "project number",
+        "ref" | "rpo_ref" => "branch or tag",
+        "ref_type" => "ref type",
+        "ref_protected" => "protected branch or tag",
+        "pipeline_source" => "pipeline trigger",
+        "workflow_ref" | "ci_config_ref_uri" => "workflow file",
+        "environment_protected" => "protected environment",
+        "sha" => "commit",
+        "run_id" => "run number",
+        "iss" => "signed in through",
+        "sub" => "identity",
+        other => other,
+    }
+}
 /// Why a pipeline was turned away, for someone who has to fix it or worry about it.
 fn refused(d: &Value) -> String {
     let why = match d["reason"].as_str().unwrap_or_default() {
@@ -129,22 +152,7 @@ fn refused(d: &Value) -> String {
             let claims = d["claims"].as_object().into_iter().flatten();
             let wrong: Vec<_> = claims
                 .map(|(name, sent)| {
-                    let name = match name.as_str() {
-                        "repository_id" => "repository number",
-                        "org_id" => "organisation ID",
-                        "prj_id" => "project ID",
-                        "def_id" => "pipeline number",
-                        "rpo_id" => "repository",
-                        "project_path" => "project",
-                        "project_id" => "project number",
-                        "ref" | "rpo_ref" => "branch or tag",
-                        "ref_type" => "ref type",
-                        "ref_protected" => "protected branch or tag",
-                        "pipeline_source" => "pipeline trigger",
-                        "workflow_ref" | "ci_config_ref_uri" => "workflow file",
-                        "environment_protected" => "protected environment",
-                        other => other,
-                    };
+                    let name = claim_name(name);
                     let sent = sent.as_str().filter(|s| !s.is_empty());
                     format!("{name} ({})", sent.unwrap_or("none"))
                 })

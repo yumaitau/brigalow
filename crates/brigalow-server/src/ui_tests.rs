@@ -1196,7 +1196,7 @@ fn request(is_script: bool, rejected: bool) -> RequestTemplate<'static> {
     let progress = sample(Sample::Rejected).0.request.unwrap();
     RequestTemplate {
         shell: Shell {
-            lab: !is_script,
+            lab: rejected,
             ..shell("requests")
         },
         id: Uuid::from_u128(11),
@@ -1206,7 +1206,11 @@ fn request(is_script: bool, rejected: bool) -> RequestTemplate<'static> {
         } else {
             "agent-2.4.1-x64-installer.msi"
         },
-        requester: "Sam Riley (sam.riley@example.gov.au)".into(),
+        requester: if is_script {
+            "Sam Riley (sam.riley@example.gov.au)".into()
+        } else {
+            "example-org/tools on GitHub".into()
+        },
         digest: DIGEST.into(),
         status: if rejected { "Rejected" } else { "Needs review" },
         tone: if rejected { "bad" } else { "warn" },
@@ -1214,14 +1218,21 @@ fn request(is_script: bool, rejected: bool) -> RequestTemplate<'static> {
         key_id: Uuid::from_u128(11).to_string(),
         algorithm: "RSA-3072",
         trust: "Self-hosted trust",
-        claims: vec![
-            (
-                "iss",
-                "https://login.example.test/9f0c6f1a-1111-4222-8333-444455556666/v2.0",
-            ),
-            ("sub", "289ca2c4-aec1-4898-8069-c449d6797e03"),
-        ],
-        metadata: vec![("file_sha256", DIGEST), ("scan_result", "medium")],
+        claims: crate::approvals::came_from(
+            &[
+                ("environment", "production"),
+                ("iss", "https://token.actions.githubusercontent.com"),
+                ("ref", "refs/heads/main"),
+                ("repository", "example-org/tools"),
+                ("run_id", "20418833907"),
+                ("sha", "4f1d2c7a9b3e5d6f8a0b1c2d3e4f5a6b7c8d9e0f"),
+                ("sub", "repo:example-org/tools:environment:production"),
+                ("workflow", "Release"),
+            ]
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .into(),
+        ),
+        metadata: vec![("ticket", "CHG0031337"), ("version", "2.4.1")],
         outcome: rejected
             .then(|| outcome::request(&progress, "sam", &people("alex")))
             .flatten(),
@@ -2359,6 +2370,28 @@ fn retention_pages_say_when_files_go_and_how_to_stop_it() {
             && deleted.contains("Record of the deleted file")
     );
     assert!(!deleted.contains("Download signed") && !deleted.contains("Download the original"));
+}
+/// A reviewer of a file from a build has only these facts to go on.
+#[test]
+fn a_build_request_says_where_it_came_from_in_plain_words() {
+    let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+    let html = page("request");
+    let (checked, unchecked) = html.split_once("What the sender says").unwrap();
+    let places: Vec<_> = [
+        "<dt>Repository</dt><dd><code>example-org/tools<",
+        "<dt>Branch or tag</dt><dd><code>refs/heads/main<",
+        "<dt>Environment</dt><dd><code>production<",
+        "<dt>Commit</dt>",
+        "<dt>Run number</dt>",
+        "<dt>Identity</dt>",
+    ]
+    .iter()
+    .map(|fact| checked.find(fact).unwrap_or_else(|| panic!("{fact}")))
+    .collect();
+    assert!(places.is_sorted(), "{places:?}");
+    // What nobody checked never sits with what Brigalow did.
+    assert!(!checked.contains("2.4.1</code>") && unchecked.contains("2.4.1</code>"));
+    assert!(unchecked.contains("Nobody has checked these"));
 }
 /// Tidying a page must never take these away. People need them before they choose something they can't undo.
 #[test]
