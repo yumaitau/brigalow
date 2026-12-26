@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 from PIL import Image
 
@@ -116,8 +117,18 @@ def shoot(item):
     return name
 
 
+def keep_trying(item):
+    # On a busy computer, Chrome sometimes stops before it starts.
+    for _ in range(3):
+        try:
+            return shoot(item)
+        except subprocess.CalledProcessError:
+            time.sleep(2)
+    return shoot(item)
+
+
 server = Server(("127.0.0.1", 0), Handler)
 port = server.server_port
 threading.Thread(target=server.serve_forever, daemon=True).start()
-with concurrent.futures.ThreadPoolExecutor(5) as pool:
-    print(*pool.map(shoot, [s for s in SHOTS.items() if s[0] in sys.argv[2:] or not sys.argv[2:]]))
+with concurrent.futures.ThreadPoolExecutor(3) as pool:
+    print(*pool.map(keep_trying, [s for s in SHOTS.items() if s[0] in sys.argv[2:] or not sys.argv[2:]]))
