@@ -737,12 +737,12 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
         )
     );
     // Another trusted pipeline isn't told about files that aren't its own. Nor is one that isn't trusted.
-    let other = claims(
+    let theirs = claims(
         "acme/scripts",
         "main",
         "repo:acme/scripts:environment:other",
     );
-    assert_eq!(known(other, project, files.clone()).await, (200, vec![]));
+    assert_eq!(known(theirs, project, files.clone()).await, (200, vec![]));
     let stranger = claims(
         "acme/scripts",
         "feature",
