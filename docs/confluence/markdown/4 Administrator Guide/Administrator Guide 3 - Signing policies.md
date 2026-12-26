@@ -23,6 +23,8 @@ Brigalow can sign the simplest scripts by itself. You choose how far that goes:
 
 Office files, programs and installers always need a person. Dangerous files are always blocked.
 
+> **Note:** **We recommend starting with `nothing`,** so a person reads every script. A new site starts with `plain`, so you have to choose it. Move to `plain` once someone outside your team has tested Brigalow’s security, or your security team has accepted the risk in writing. The cost is that harmless scripts wait for a reviewer too.
+
 **With `plain` or `reports`, some signed scripts have been checked but never read.** The check sends anything it can’t follow to a person, and we test it with every trick we know. Someone determined on the inside could still find a new one. If you can’t accept that, choose `nothing`.
 
 **With `reports`, the sandbox can’t try the extra commands,** because it runs Linux. Only the code review rules check them. There are 40, such as `Get-Service` and `Get-ADUser`, and they can’t reach another computer or domain, use another account or show a password. A signed report can read more about your computers and people than before, but it can only print it.

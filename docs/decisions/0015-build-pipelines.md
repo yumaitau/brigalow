@@ -16,7 +16,7 @@ A pipeline could already send Brigalow a file and collect the signed copy. But e
 6. **What Brigalow finds goes in the build's own list,** with the file and the line.
 7. **The first run says what to trust.** A pipeline that isn't trusted prints the facts an administrator needs, so nobody has to look up five IDs.
 
-8. **In Azure DevOps, it tries again by itself.** The ready-made pipeline has a schedule that runs every half hour until a build passes. We could have had Brigalow start the build instead. That would need another secret, and a way out to Azure DevOps from a server that has few.
+8. **In Azure DevOps, it tries again by itself.** The ready-made pipeline has a schedule that runs every half hour until a build passes. We could have had Brigalow start the build instead. That would need another secret, and a way out to Azure DevOps from a server that has few. GitHub's schedules never stop, so there a person chooses **Re-run failed jobs**.
 
 ## What has to stay true
 

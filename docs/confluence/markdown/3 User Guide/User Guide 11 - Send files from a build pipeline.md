@@ -9,7 +9,7 @@ Ask your administrator for:
 - your organisation’s ID and your project’s ID
 - a way for the pipeline to sign in: a **short-lived identity** or an **API token**
 
-A short-lived identity is better, because there’s no password to keep. We’ve tested it with GitHub Actions and GitLab, and there are whole pipelines to copy below. A token works with any build system. Keep it in your build system’s secret store, because it works like a password. It lasts up to 30 days.
+A short-lived identity is better, because there’s no password to keep. We’ve tested it with GitHub, GitLab and Azure DevOps, and there are whole pipelines to copy below. A token works with any build system. Keep it in your build system’s secret store, because it works like a password. It lasts up to 30 days.
 
 The commands use these names:
 
@@ -47,63 +47,55 @@ curl --fail -H "Authorization: Bearer $BRIGALOW_TOKEN" \
 | 422 | The file wasn’t accepted. The answer says why. To see it, use `--fail-with-body` instead of `--fail` |
 | 429 | You already have a lot waiting, or sent too many requests. Wait a minute and send it again |
 
-## 11.3 With GitHub Actions and no token
+## 11.3 With GitHub and no token
 
-Your administrator has to tell Brigalow which repository, branch and workflow file to trust. Then the pipeline asks GitHub to prove which one it is:
+This gets **every** PowerShell and Office file in a repository signed, each time someone changes one. **Help** in Brigalow has the same steps, with your organisation’s details filled in, under **Sign every script from GitHub**.
+
+1.  In your repository, make a folder called `.brigalow`. In that Help guide, choose **Download this script**, and put it in there.
+2.  Add a file called `.github/workflows/sign.yml` with this in it. The runner needs PowerShell 7, and has to be able to reach Brigalow:
 
 ``` yaml
+# Gets everything in this repository signed by Brigalow.
 name: Sign scripts
 on:
   push:
     branches: [main]
+  workflow_dispatch:
 permissions:
   contents: read
   id-token: write
 jobs:
   sign:
-    runs-on: [your-runner]
-    timeout-minutes: 15
-    env:
-      B: https://brigalow.example
-      ORG: <organisation ID>
-      PROJECT: <project ID>
-      FILE: Get-Report.ps1
+    # Your own runner, because it has to reach Brigalow.
+    runs-on: self-hosted
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Sign
-        shell: bash
-        run: |
-          # A new identity for each request, because each lasts a few minutes
-          identity() {
-            curl --fail --silent --show-error \
-              -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=brigalow:$ORG" | jq -er .value
-          }
-
-          curl --fail-with-body --silent --show-error --data-binary @"$FILE" \
-            -H "Authorization: Bearer $(identity)" -o upload.json \
-            "$B/v1/orgs/$ORG/projects/$PROJECT/scripts?name=$FILE" \
-            || { cat upload.json; exit 1; }
-          jq -r '.warnings[] | "::warning::\(.message)"' upload.json
-          ID=$(jq -er .id upload.json)
-
-          for try in $(seq 40); do
-            STATUS=$(curl --fail --silent --show-error \
-              -H "Authorization: Bearer $(identity)" \
-              "$B/v1/orgs/$ORG/scripts/$ID" | jq -er .status)
-            echo "$FILE: $STATUS"
-            case $STATUS in scanning|signing|gating) sleep 15 ;; *) break ;; esac
-          done
-          [ "$STATUS" = signed ] || {
-            echo "Not signed yet. See $B/orgs/$ORG/scripts/$ID"; exit 1; }
-
-          mkdir -p signed
-          curl --fail --silent --show-error -o "signed/$FILE" \
-            -H "Authorization: Bearer $(identity)" \
-            "$B/v1/orgs/$ORG/scripts/$ID/signed"
+      - name: Get everything signed
+        shell: pwsh
+        run: >-
+          ./.brigalow/Send-ForSigning.ps1 -Pipeline
+          -Folder "$env:GITHUB_WORKSPACE"
+          -SignedFolder "$env:RUNNER_TEMP/signed"
+          -Server https://brigalow.example.gov.au
+          -Organisation <organisation ID>
+          -Project <project ID>
+      # v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: signed
+          path: ${{ runner.temp }}/signed
+          include-hidden-files: true
+          if-no-files-found: error
 ```
+
+3.  Commit both to that branch. The workflow starts by itself. You can watch it on GitHub, under **Actions**.
+4.  The first run stops, because Brigalow doesn’t trust the workflow yet. Its log has a few lines of details. Send those to your administrator. None of them are secret.
+5.  Once they’ve added it, choose **Re-run jobs**, then **Re-run failed jobs**. Do the same after a reviewer approves something.
+
+What happens after each change is the same as in the Azure DevOps section below, except that GitHub doesn’t try again by itself.
 
 - **`id-token: write` is needed.** Without it, GitHub won’t give the job an identity.
 - **The runner has to be able to reach Brigalow.** If yours is private, run GitHub’s runner on your own network. Never leave one connected to a public repository, because other people may be able to run their code on it.

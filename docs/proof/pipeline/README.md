@@ -4,7 +4,7 @@ On 24 December 2026 (Australian time), GitHub Actions pipelines sent scripts to 
 
 ## With no password
 
-This pipeline asked GitHub to prove which one it was, and Brigalow trusted that. It used the example in [the pipeline guide](../../guides/pipelines.md), changing only the names.
+This pipeline asked GitHub to prove which one it was, and Brigalow trusted that. It ran [this workflow](no-password.yml), which signs one file. [The pipeline guide](../../guides/pipelines.md) now has one that signs a whole repository.
 
 We ran three at once. All three had real identities from GitHub, but we'd told Brigalow to trust only one exact repository, branch and workflow file:
 

@@ -118,7 +118,7 @@ Brigalow can sign the simplest scripts by itself. You choose how far that goes:
 
 Office files, programs and installers always need a person. Dangerous files are always blocked.
 
-::: tip
+::: note
 **We recommend starting with `nothing`,** so a person reads every script. A new site starts with `plain`, so you have to choose it. Move to `plain` once someone outside your team has tested Brigalow's security, or your security team has accepted the risk in writing. The cost is that harmless scripts wait for a reviewer too.
 :::
 

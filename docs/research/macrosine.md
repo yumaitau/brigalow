@@ -32,7 +32,7 @@ Its [case study](https://docs.fujitsu/documents/apac-adauntingtaskofofficemacrom
 | User management | "Configurable user permissions based on roles and file types" | Yes, by role and file type |
 | A module's formatting files (`.ps1xml`), which `AllSigned` insists on | Not stated | [Yes](../decisions/0014-formatting-files.md), always read by a person |
 | Signing without leaving the editor | Not stated | [Visual Studio Code](../decisions/0013-editor.md), with what was found underlined on each line |
-| CI/CD signing | Not stated | Yes, with no stored password, from [GitHub](../proof/pipeline/README.md) and [GitLab](../proof/gitlab/README.md). [Azure DevOps](../proof/azure-devops/README.md) signs a whole repository, and never asks about the same version twice |
+| CI/CD signing | Not stated | Yes, with no stored password, from [GitHub](../proof/pipeline/README.md) and [GitLab](../proof/gitlab/README.md). [Azure DevOps](../proof/azure-devops/README.md) and a [ready-made GitHub workflow](../proof/github-workflow/README.md) sign a whole repository, and never ask about the same version twice |
 | Splunk, Sentinel and other SIEMs | Splunk | Splunk, Microsoft Sentinel, syslog and HTTPS |
 | Service management tools | ServiceNow | Ticket number on every upload, sent with each event. [Webhooks](../guides/webhooks.md) for each step. No ready-made ServiceNow app |
 | Dashboard, search, filters | Yes | Yes |
