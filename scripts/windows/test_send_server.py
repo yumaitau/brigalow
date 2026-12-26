@@ -139,7 +139,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.answer(404, {})
             now, lines = status(upload), upload["content"].decode("utf-8-sig", "replace").splitlines()
             reasons = [{"rule": "a-rule", "severity": level, "detail": detail, "line": n + 1} for n, text in enumerate(lines)
-                       for mark, level, detail in (("RISKY", "medium", "Uses a command that changes this computer: Restart-Service"), ("VIRUS", "high", "Downloads code\nand runs it")) if mark in text]
+                       for mark, level, detail in (("RISKY", "medium", "This couldn\u2019t be tested: Restart-Service"), ("VIRUS", "high", "Downloads code\nand runs it")) if mark in text]
             decisions = [{"actor": "alex", "decision": "deny", "reason": "Use the new server name", "at": 1}] if now == "rejected" else [] if now == "signed" else None
             return self.answer(200, {"id": what[1], "name": upload["path"], "sha256": upload["sha256"], "status": now, "deleted_at": None, "decisions": decisions,
                                      "verdict": None if now in ("scanning", "failed") else {"severity": "medium", "route": "review", "reasons": reasons}})

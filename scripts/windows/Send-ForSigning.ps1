@@ -195,11 +195,14 @@ function Get-Trust {
     "It says it's from $($identity.Facts.iss), and that these are its details:"
     ConvertTo-Json $trust
 }
+function Get-Number { param([int] $Count, [string] $Thing) "$Count $Thing$(if ($Count -ne 1) { 's' })" }
 function Get-Plain {
     # Build systems obey some of what a step prints, wherever it is in a line. Nothing from a file's name, or from inside
     # one, may ever look like that. So in a build, only letters, numbers and ordinary punctuation are printed as they are.
     param([string] $Text)
     if (-not $Pipeline) { return $Text }
+    # Curly quotes and long dashes become plain ones first, so Brigalow's own sentences stay readable.
+    $Text = $Text -replace '[\u2018\u2019]', "'" -replace '[\u201c\u201d]', '"' -replace '[\u2013\u2014]', '-'
     $Text = $Text.Normalize([Text.NormalizationForm]::FormKC) -replace '[^\x20-\x7e\p{L}\p{N}\p{M}]', '?'
     $Text.Replace('##', '# #') -replace '^(\s*)::', '$1: :'
 }
@@ -669,7 +672,7 @@ try {
             try { $file.Sha256 = Get-Sha256 ([IO.File]::ReadAllBytes($file.FullName)) } catch { continue }
         }
         Update-Known @($files.Values | Where-Object { $_.Sha256 })
-        Say "$already of $(@($files.Values | Where-Object { $_.Send }).Count) files haven't changed since they were signed."
+        Say "Already signed, and not changed since: $already of $(Get-Number @($files.Values | Where-Object { $_.Send }).Count 'file')."
     }
 
     # Which files still have to go, and where.
@@ -703,7 +706,7 @@ try {
             $batch = [pscustomobject] @{ Id = [string] [guid] $made.id; Gone = $false; Done = $false; Counts = $null }
             $batches.Add($batch)
             Save-State
-            Say "Sending $($step.Files.Count) files as `"$($step.Name)`". Watch it at $site/orgs/$Organisation/folders/$($batch.Id)"
+            Say "Sending $(Get-Number $step.Files.Count 'file') as `"$($step.Name)`". Watch it at $site/orgs/$Organisation/folders/$($batch.Id)"
         }
         $n = 0
         foreach ($file in $step.Files) {
@@ -768,12 +771,14 @@ try {
 
     Write-Progress -Activity "Signing $source" -Completed
     Say ''
-    Say "$($files.Count) files. $saved new signed copies saved in $target"
+    if (-not $Pipeline) { Say "$(Get-Number $files.Count 'file'). $saved new signed $(if ($saved -eq 1) { 'copy' } else { 'copies' }) saved in $target" }
+    elseif ($counts['Signed']) { Say "$($counts['Signed']) of $(Get-Number $files.Count 'file') signed. The signed copies are in $target" }
+    else { Say "None of the $(Get-Number $files.Count 'file') could be signed yet." }
     Say ''
     foreach ($result in $counts.Keys) { Say ('{0,9:N0}  {1}' -f $counts[$result], $result) }
     Say ''
     Say "Full report: $report"
-    if ($counts['Needs review']) { Say "$($counts['Needs review']) need a reviewer. Run this again when they've decided." }
+    if ($counts['Needs review']) { Say "$($counts['Needs review']) $(if ($counts['Needs review'] -eq 1) { 'needs' } else { 'need' }) a reviewer. Run this again when they've decided." }
     if ($Pipeline) { Show-Findings; Write-Summary $all }
     $lost = @('Blocked', 'Rejected', 'Not reviewed in time', 'Couldn''t finish', 'Not sent' | Where-Object { $counts[$_] }).Count
     if ($Pipeline) {

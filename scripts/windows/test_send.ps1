@@ -76,7 +76,7 @@ try {
     $first = & $run '-Ticket', 'CHG0031338'
     $did = & $log
     $all = & $results
-    Check 'the first run ends with files waiting' ($first.Code -eq 2 -and $first.Said -like '*1 need a reviewer*')
+    Check 'the first run ends with files waiting' ($first.Code -eq 2 -and $first.Said -like '*1 needs a reviewer*')
     Check 'one folder, with its name, number of files and ticket' (@($did | Where-Object { $_.What -eq 'folder' }).Count -eq 1 -and $did[0].Name -eq 'To sign' -and $did[0].More -eq '9 CHG0031338')
     Check 'harmless files come back signed, in the same folders' ((& $copy 'Get-Total.ps1') -like "Get-Date*# SIG # Begin*" -and (& $copy "Odd [names]/$odd") -like 'Get-Host*# SIG*')
     Check 'risky, blocked and unlucky files don''t' (-not (& $copy 'Finance/Month end/Restart.ps1') -and -not (& $copy 'Finance/Virus.ps1') -and -not (& $copy 'Odd [names]/Unlucky.ps1'))
@@ -146,7 +146,7 @@ try {
     Check 'a harmless file has nothing to mark' (-not @(& $marks $plain 'Plain.ps1').Count)
     & $put 'Two.ps1' "Get-Date`r`nRISKY`r`nGet-Date`r`nRISKY`r`n"
     $two = & $one 'Code [1]/Two.ps1'
-    Check 'each thing a reviewer should read is marked on its line' ($two.Code -eq 2 -and ((& $marks $two 'Two.ps1') -join '|') -eq '2 warning Uses a command that changes this computer: Restart-Service|4 warning Uses a command that changes this computer: Restart-Service')
+    Check 'each thing a reviewer should read is marked on its line' ($two.Code -eq 2 -and ((& $marks $two 'Two.ps1') -join '|') -eq ('2 warning This couldn~t be tested: Restart-Service|4 warning This couldn~t be tested: Restart-Service'.Replace('~', [string] [char] 0x2019)))
     Check 'it says a reviewer has to read it, and where' (($two.Said -join ' ') -like "*A reviewer has to read it first*$site/orgs/$org/scripts/*")
     $quiet = & $one 'Code [1]/Two.ps1' '-ForEditor'
     $lost = & $one 'Code [1]/Not here.ps1' '-ForEditor'
@@ -254,10 +254,12 @@ try {
     Check 'a build signs in as itself, and sends every file as one folder' (@($did | Where-Object { $_.What -eq 'folder' }).Count -eq 1 -and @($did | Where-Object { $_.What -eq 'folder' })[0].Name -eq 'tools, build 20261226.1' -and @($did | Where-Object { $_.What -eq 'file' }).Count -eq 3)
     Check 'a build fails while a file is waiting for a reviewer' ($first.Code -eq 2)
     Check 'what was found is in the build''s own list, on its line' (@($issues | Where-Object { $_ -like '##vso?task.logissue type=warning;sourcepath=src/Two%3B?1%5D.ps1;linenumber=2;*' }).Count -eq 1)
+    Check 'an apostrophe in a reason still reads as one' (@($issues | Where-Object { $_ -like '*This couldn''t be tested: Restart-Service' }).Count -eq 1)
+    Check 'a build says how many are signed, not how many are new' ($first.Said -like '*2 of 4 files signed. The signed copies are in *' -and $first.Said -like '*1 needs a reviewer*')
     Check 'a file''s name can''t give the build orders' (-not @($issues | Where-Object { $_ -like '*setvariable*' -and $_ -notlike '##vso?task.uploadsummary*' }).Count -and [IO.File]::ReadAllText((Join-Path $work 'Brigalow.md')) -like '*Needs review*')
     $second = & $build 'main' '-AllowWaiting'
     $did = @(& $log)
-    Check 'the next build sends nothing that hasn''t changed' (-not @($did | Where-Object { $_.What -in 'folder', 'file' }).Count -and $second.Said -like '*2 of 3 files haven''t changed*')
+    Check 'the next build sends nothing that hasn''t changed' (-not @($did | Where-Object { $_.What -in 'folder', 'file' }).Count -and $second.Said -like '*not changed since: 2 of 3 files.*')
     Check 'it can pass with a warning instead' ($second.Code -eq 0 -and $second.Said -like '*##vso?task.complete result=SucceededWithIssues*')
     [void] (& $control 'approve')
     & $add 'Plain.ps1' "Get-Culture`r`n"
