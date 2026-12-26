@@ -15,17 +15,25 @@ For a Word, Excel or PowerPoint file, read guide 8 as well. For a program or ins
 1.  Choose **Approvals**. The orange number is how many are waiting for you.
 2.  Under **Waiting for you**, choose a file. The most urgent is first, and **Review the next file** opens it.
 
-Some requests come from a build system that sends only a file’s fingerprint. Brigalow doesn’t have the file, so you can’t see inside it, and the checks haven’t looked at it. Check with the person who asked.
-
 ![The Approvals page](images/approvals.png)
 
 *Figure 2. The Approvals page*
+
+Some requests come from a build system that sends only a file’s fingerprint. Brigalow doesn’t have the file, so you can’t see inside it, and the checks haven’t looked at it.
+
+1.  Look at **Where it came from**. Check that the repository, branch and environment are the ones you expect. Brigalow checked these, so the sender can’t make them up.
+2.  Don’t rely on **What the sender says**. Nobody has checked it.
+3.  Ask the person releasing it what’s in it, and whether they’re expecting it.
+
+![A file from a build system. It shows where the file came from, and what nobody has checked](images/build-request.png)
+
+*Figure 3. A file from a build system. It shows where the file came from, and what nobody has checked*
 
 ## 5.3 Read the script
 
 ![A script waiting for a decision](images/review.png)
 
-*Figure 3. A script waiting for a decision*
+*Figure 4. A script waiting for a decision*
 
 1.  Look at **What the checks found**. Choose a line number to jump to that line.
 2.  Read all of **Source**. Don’t stop at the lines that were flagged.
@@ -46,7 +54,7 @@ Brigalow compares the new script with the last version that was signed. The two 
 
 ![What changed, and which finding is new](images/review-changes.png)
 
-*Figure 4. What changed, and which finding is new*
+*Figure 5. What changed, and which finding is new*
 
 - **What changed since it was last signed** shows every line that was added or removed. The part of a line that’s different is underlined, even if it’s only a space or a letter that looks the same.
 - **Nobody has read that version** means it was signed automatically. Read the whole script, not only what changed.
@@ -57,11 +65,11 @@ Brigalow compares the new script with the last version that was signed. The two 
 
 ![A file that’s exactly the same as one approved before](images/review-same.png)
 
-*Figure 5. A file that’s exactly the same as one approved before*
+*Figure 6. A file that’s exactly the same as one approved before*
 
 ![An earlier version was rejected, and why](images/review-refused.png)
 
-*Figure 6. An earlier version was rejected, and why*
+*Figure 7. An earlier version was rejected, and why*
 
 > **Warning:** **A small change can use something that was already there.** A new line that deletes `$folder` looks harmless until you see what `$folder` is. The whole script is always further down the page.
 
@@ -105,7 +113,7 @@ Brigalow checks signed files again each day. When its rules change, a script it 
 
 ![A signed script that needs a reviewer](images/needs-a-reviewer.png)
 
-*Figure 7. A signed script that needs a reviewer*
+*Figure 8. A signed script that needs a reviewer*
 
 1.  Open **Scripts**, choose **Signed files**, then **Needs a reviewer**.
 2.  Open one and read all of it. **What we found** links to the line. You can’t do this for your own.
