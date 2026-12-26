@@ -152,6 +152,14 @@ fn editor() -> help::Editor {
         "https://login.microsoftonline.com/44444444-4444-4444-4444-444444444444/v2.0",
     )
 }
+fn build() -> help::Build {
+    let projects = [(Uuid::from_u128(2), "Finance".into())];
+    let site = "https://brigalow.example.gov.au";
+    help::Build::new(site, Uuid::from_u128(1), &projects).unwrap()
+}
+fn ready() -> (Option<help::Editor>, Option<help::Build>) {
+    (Some(editor()), Some(build()))
+}
 fn guides() -> Vec<(&'static str, String)> {
     let everything = Principal {
         roles: vec![Role::Submitter, Role::Approver, Role::OrgAdmin],
@@ -164,7 +172,7 @@ fn guides() -> Vec<(&'static str, String)> {
                 name: Some("Priya Shah".into()),
                 ..administrator("help")
             };
-            let page = help::topic(shell, &everything, t.slug, ENTRA, Some(editor())).unwrap();
+            let page = help::topic(shell, &everything, t.slug, ENTRA, ready()).unwrap();
             (t.slug, page.render().unwrap())
         })
         .collect()
@@ -2371,6 +2379,34 @@ fn a_hold_is_shown_only_to_people_who_look_into_things() {
     assert!(page("retention-none").contains("None."));
 }
 /// Guides are only useful while they match the screen.
+/// The pipeline people copy into Azure DevOps, which nobody can test for them first.
+#[test]
+fn the_azure_devops_pipeline_has_everything_it_needs() {
+    let text = build().pipeline;
+    let sender = include_str!("../../../scripts/windows/Send-ForSigning.ps1");
+    for option in [
+        "Pipeline",
+        "Folder",
+        "SignedFolder",
+        "Server",
+        "Organisation",
+        "Project",
+    ] {
+        assert!(text.contains(&format!("-{option}")), "{option}");
+        assert!(sender.contains(&format!("] ${option}")), "{option}");
+    }
+    for part in [
+        "https://brigalow.example.gov.au\n",
+        &Uuid::from_u128(1).to_string(),
+        &Uuid::from_u128(2).to_string(),
+        "SYSTEM_ACCESSTOKEN: $(System.AccessToken)",
+        "artifact: signed",
+    ] {
+        assert!(text.contains(part), "{part}");
+    }
+    assert!(!text.contains('\t') && text.is_ascii());
+    assert!(help::Build::new("https://b.example", Uuid::nil(), &[]).is_none());
+}
 /// What Visual Studio Code is told to run, and how it reads the answer.
 #[test]
 fn the_editors_task_sends_the_open_file_as_the_person_using_it() {
@@ -2687,8 +2723,13 @@ fn no_page_promises_a_quick_signature_when_a_person_reads_everything() {
         ..developer(at)
     };
     for topic in help::TOPICS.iter() {
-        let Some(page) = help::topic(reads_all("help"), &person("sam"), topic.slug, ENTRA, None)
-        else {
+        let Some(page) = help::topic(
+            reads_all("help"),
+            &person("sam"),
+            topic.slug,
+            ENTRA,
+            (None, None),
+        ) else {
             continue;
         };
         let text = page.render().unwrap();
@@ -2843,14 +2884,7 @@ fn folders_say_what_happened_and_never_decide() {
 #[test]
 fn every_guide_has_something_in_it() {
     for topic in help::TOPICS.iter() {
-        let page = help::topic(
-            shell("help"),
-            &person("alex"),
-            topic.slug,
-            ENTRA,
-            Some(editor()),
-        )
-        .unwrap();
+        let page = help::topic(shell("help"), &person("alex"), topic.slug, ENTRA, ready()).unwrap();
         let html = page.render().unwrap();
         assert!(
             html.matches("class=\"panel\"").count() > 1,
@@ -2871,6 +2905,7 @@ fn help_puts_your_own_guides_first() {
             "not-signed",
             "vs-code",
             "folders",
+            "azure-devops",
             "macros",
             "programs",
             "email",
@@ -2891,7 +2926,14 @@ fn help_puts_your_own_guides_first() {
             "retention"
         ]
     );
-    assert!(help::topic(developer("help"), &person("sam"), "nope", ENTRA, None).is_none());
+    assert!(help::topic(
+        developer("help"),
+        &person("sam"),
+        "nope",
+        ENTRA,
+        (None, None)
+    )
+    .is_none());
     // Someone who signs in another way isn't told to go to Microsoft.
     let other = Provider::new(
         "https://idp.example",

@@ -8,7 +8,7 @@ A pipeline can send files to Brigalow and download the signed copies. There are 
 | Where it's kept | Nowhere. The pipeline asks for a new one each time | In the build system's secret store |
 | How long it lasts | Minutes. On GitLab, as long as the job may run | Up to 30 days |
 | Who sets it up | Whoever runs the Brigalow server | An administrator |
-| Tested with | GitHub Actions and [GitLab 19.7](../proof/gitlab/README.md). Azure DevOps with a stand-in only | Any build system that can use `curl` |
+| Tested with | GitHub Actions, [GitLab 19.7](../proof/gitlab/README.md) and [Azure DevOps](../proof/azure-devops/README.md) | Any build system that can use `curl` |
 
 **Use a short-lived identity if you can.** There's nothing to steal, renew or forget about.
 
@@ -95,8 +95,6 @@ Then follow steps 4 and 5 above. In GitLab, branches are protected under **Setti
 
 ## Trust an Azure DevOps pipeline
 
-**We haven't tried this with a real Azure DevOps organisation.** It's tested with a stand-in that sends what Azure DevOps does, from a [published example](https://github.com/gravitational/teleport/blob/master/rfd/0211-azure-devops-joining.md). Try it with one harmless script first.
-
 It's for Azure DevOps Services, not a server you run yourself. Add this to `pipelines.json`:
 
 ```json
@@ -117,13 +115,7 @@ It's for Azure DevOps Services, not a server you run yourself. Add this to `pipe
 }
 ```
 
-| What | Where to find it |
-| --- | --- |
-| `org_id` | Open `https://dev.azure.com/<organisation>/_apis/connectionData` in a browser, signed in. It's `instanceId` |
-| `prj_id` | The same, with `/_apis/projects/<project>`. It's `id` |
-| `def_id` | The number after `definitionId=` in the pipeline's address |
-| `rpo_id` | `/<project>/_apis/git/repositories/<repository>`. It's `id`. If the code is on GitHub, it's `owner/name` instead |
-| `rpo_ref` | The branch, starting with `refs/heads/` |
+**You don't have to look these up.** Run the pipeline once before anyone trusts it. It stops, and its log has all five, with the address for `issuer`. None of them are secret. Check that `rpo_ref` is the branch you mean, and that `def_id` is the number after `definitionId=` in the pipeline's address.
 
 All five lines under `trust` are needed. Brigalow won't start with fewer.
 
@@ -237,48 +229,40 @@ sign:
 
 ### On Azure DevOps
 
-Put this in `azure-pipelines.yml`. The agent needs `bash`, `curl` and `jq`. It doesn't need a service connection:
+This signs **every** PowerShell and Office file in the repository. **Help** in Brigalow has the same pipeline with your organisation's details in it, under **Sign every script from Azure DevOps**.
+
+1. Put [`Send-ForSigning.ps1`](../../scripts/windows/Send-ForSigning.ps1) in the repository, in a folder called `.brigalow`.
+2. Add this as `azure-pipelines.yml`. The agent needs PowerShell 7, and has to be able to reach Brigalow. It doesn't need a service connection:
 
 ```yaml
-trigger: [main]
+trigger:
+  - main
 pool: <your pool>
-variables:
-  B: https://brigalow.example
-  ORG: <organisation ID>
-  PROJECT: <project ID>
-  FILE: Get-Report.ps1
 steps:
-  - bash: |
-      set -euo pipefail
-      # A new identity for each request, because each lasts a few minutes
-      identity() {
-        curl --fail --silent --show-error --request POST --data "" \
-          -H "Authorization: Bearer $SYSTEM_ACCESSTOKEN" -H "Content-Type: application/json" \
-          "$SYSTEM_OIDCREQUESTURI?api-version=7.1" | jq -er .oidcToken
-      }
-      ask() { curl --fail-with-body --silent --show-error -H "Authorization: Bearer $(identity)" "$@"; }
-
-      ask --data-binary @"$FILE" -o upload.json \
-        "$B/v1/orgs/$ORG/projects/$PROJECT/scripts?name=$FILE" || { cat upload.json; exit 1; }
-      jq -r '.warnings[] | "##vso[task.logissue type=warning]\(.message)"' upload.json
-      ID=$(jq -er .id upload.json)
-
-      for try in $(seq 40); do
-        STATUS=$(ask "$B/v1/orgs/$ORG/scripts/$ID" | jq -er .status)
-        echo "$FILE: $STATUS"
-        case $STATUS in scanning|signing|gating) sleep 15 ;; *) break ;; esac
-      done
-      [ "$STATUS" = signed ] || {
-        echo "Not signed yet. See $B/orgs/$ORG/scripts/$ID"; exit 1; }
-
-      mkdir -p signed
-      ask -o "signed/$FILE" "$B/v1/orgs/$ORG/scripts/$ID/signed"
-    displayName: Sign
+  - checkout: self
+    clean: true
+  - pwsh: >-
+      ./.brigalow/Send-ForSigning.ps1 -Pipeline
+      -Folder "$(Build.SourcesDirectory)"
+      -SignedFolder "$(Build.ArtifactStagingDirectory)/signed"
+      -Server https://brigalow.example
+      -Organisation <organisation ID>
+      -Project <project ID>
+    displayName: Get everything signed
     env:
       SYSTEM_ACCESSTOKEN: $(System.AccessToken)
-  - publish: signed
+  - publish: $(Build.ArtifactStagingDirectory)/signed
     artifact: signed
 ```
+
+- **Files that haven't changed aren't sent again.** Brigalow gives back the copy it signed before, so a person approves each version once. That lasts until Brigalow deletes its copy, after your retention period.
+- **Every PowerShell and Office file has to end up signed, or the run fails.** To leave some out on purpose, such as another company's scripts, add `-Exclude 'vendor/*'`.
+- **What it finds is in the run's own list of errors and warnings,** with the file and line.
+- **It fails while anything is waiting for a reviewer,** so nothing unsigned goes out by accident. Run it again once they've approved it. To pass with a warning instead, add `-AllowWaiting`.
+
+The same script works on GitHub and GitLab, with the same options and the permissions shown above.
+
+**Azure DevOps Server,** the one you run yourself, can't prove which pipeline is running. Put an API token in a secret variable called `BRIGALOW_TOKEN`. Then use `BRIGALOW_TOKEN: $(BRIGALOW_TOKEN)` under `env`, in place of the line above. A new token can't see what an old one sent, so risky files need approving again when you replace it.
 
 ### For all of them
 

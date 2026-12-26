@@ -56,7 +56,12 @@ knows about more than one.
 
 .PARAMETER Pipeline
 Signs in as the build pipeline this is running in. In Azure DevOps, the step also needs
-SYSTEM_ACCESSTOKEN: $(System.AccessToken) under env.
+SYSTEM_ACCESSTOKEN: $(System.AccessToken) under env. If the BRIGALOW_TOKEN environment variable has an API token, it uses that
+instead, for build systems that can't say which pipeline is running.
+
+.PARAMETER Exclude
+With -Pipeline, files to leave out, such as 'vendor/*' or 'tests/*'. Every other PowerShell and Office file has to end up
+signed by Brigalow, or the build fails.
 
 .PARAMETER AllowWaiting
 With -Pipeline, doesn't fail the build because a file is waiting for a reviewer. That file isn't in -SignedFolder yet. The
@@ -106,6 +111,9 @@ param(
     [Parameter(ParameterSetName = 'Folder')]
     [switch] $AllowWaiting,
 
+    [Parameter(ParameterSetName = 'Folder')]
+    [string[]] $Exclude = @(),
+
     [ValidateLength(0, 100)]
     [string] $Ticket = '',
 
@@ -140,6 +148,7 @@ $identity = [pscustomobject] @{ Until = [DateTimeOffset]::MinValue; Facts = $nul
 
 function Get-PipelineIdentity {
     # Proof from the build system of which pipeline this is. It lasts minutes, and isn't kept anywhere.
+    if ($env:BRIGALOW_TOKEN -match '^brg_[0-9a-f-]+\.\S+$') { return $env:BRIGALOW_TOKEN }
     if ($env:SYSTEM_OIDCREQUESTURI) {
         if (-not $env:SYSTEM_ACCESSTOKEN) { throw [StopSending] 'This step can''t ask Azure DevOps who it is. Add this under the step''s env: SYSTEM_ACCESSTOKEN: $(System.AccessToken)' }
         return (Invoke-RestMethod -Method Post -Uri "$($env:SYSTEM_OIDCREQUESTURI)?api-version=7.1" -Headers @{ Authorization = "Bearer $env:SYSTEM_ACCESSTOKEN" } -ContentType 'application/json' -Body '' -UseBasicParsing).oidcToken
@@ -156,7 +165,17 @@ function Connect-Pipeline {
     # Gets a new one when the last is about to end.
     param([switch] $Now)
     if (-not $Now -and $identity.Until -gt [DateTimeOffset]::UtcNow.AddSeconds(90)) { return }
-    try { $proof = [string] (Get-PipelineIdentity) } catch [StopSending] { throw } catch { throw [StopSending] "The build system didn't say who this pipeline is. $($_.Exception.GetBaseException().Message)" }
+    for ($n = 1; $true; $n++) {
+        try { $proof = [string] (Get-PipelineIdentity); break } catch [StopSending] { throw } catch {
+            if ($n -eq 4) { throw [StopSending] "The build system didn't say who this pipeline is. $($_.Exception.GetBaseException().Message)" }
+            Start-Sleep -Seconds (3 * $n)
+        }
+    }
+    if ($proof.StartsWith('brg_')) {
+        $identity.Until = [DateTimeOffset]::MaxValue
+        $client.DefaultRequestHeaders.Authorization = New-Object Net.Http.Headers.AuthenticationHeaderValue('Bearer', $proof)
+        return
+    }
     $part = $proof.Split('.')
     if ($part.Count -ne 3) { throw [StopSending] 'The build system didn''t say who this pipeline is.' }
     $middle = $part[1].Replace('-', '+').Replace('_', '/')
@@ -176,12 +195,17 @@ function Get-Trust {
     "It says it's from $($identity.Facts.iss), and that these are its details:"
     ConvertTo-Json $trust
 }
-function Hide-Command {
-    # Build systems obey some of what a step writes. A file's name, or a line of a script, must never be able to do that.
+function Get-Plain {
+    # Build systems obey some of what a step prints, wherever it is in a line. Nothing from a file's name, or from inside
+    # one, may ever look like that. So in a build, only letters, numbers and ordinary punctuation are printed as they are.
     param([string] $Text)
-    if (-not $system) { return $Text }
-    ($Text -replace '##(?=vso\[|\[)', '# #') -replace '^(\s*)::', '$1: :'
+    if (-not $Pipeline) { return $Text }
+    $Text = $Text.Normalize([Text.NormalizationForm]::FormKC) -replace '[^\x20-\x7e\p{L}\p{N}\p{M}]', '?'
+    $Text.Replace('##', '# #') -replace '^(\s*)::', '$1: :'
 }
+# Everything this prints goes through one of these two. Only the second can give a build system an order.
+function Say { param([string] $Text) foreach ($line in $Text -split "`r?`n") { [Console]::Out.WriteLine((Get-Plain $line)) } }
+function Send-Order { param([string] $Text) [Console]::Out.WriteLine($Text) }
 function Connect-Person {
     # Swaps the Azure CLI's proof of who you are for an ordinary Brigalow session, which lasts up to an hour.
     $az = @(Get-Command az -CommandType Application -ErrorAction SilentlyContinue)
@@ -351,16 +375,16 @@ function Write-Issue {
     $top = if ($env:BUILD_SOURCESDIRECTORY) { $env:BUILD_SOURCESDIRECTORY } elseif ($env:GITHUB_WORKSPACE) { $env:GITHUB_WORKSPACE } else { $source }
     $top = $top.TrimEnd('\', '/') + $slash
     if ($Path.StartsWith($top, 'OrdinalIgnoreCase')) { $Path = $Path.Substring($top.Length) }
-    $Path = $Path.Replace('\', '/')
+    $Path = Get-Plain $Path.Replace('\', '/')
+    $Text = Get-Plain ($Text -replace '\s+', ' ').Trim()
     $at = [Math]::Max(1, [int] $Line)
-    $Text = ($Text -replace '\s+', ' ').Trim()
-    if ($Kind -eq 'info' -or $system -notin 'Azure', 'GitHub') { Say (Hide-Command "$Path($at): ${Kind}: $Text"); return }
     if ($system -eq 'Azure') {
-        $plain = { param($One) $One.Replace('%', '%AZP25').Replace(';', '%3B').Replace(']', '%5D') }
-        Say "##vso[task.logissue type=$Kind;sourcepath=$(& $plain $Path);linenumber=$at;columnnumber=1;]$(& $plain $Text)"
+        $safe = { param($One) $One.Replace('%', '%AZP25').Replace(';', '%3B').Replace(']', '%5D') }
+        Send-Order "##vso[task.logissue type=$Kind;sourcepath=$(& $safe $Path);linenumber=$at;columnnumber=1;]$(& $safe $Text)"
+    } elseif ($system -eq 'GitHub') {
+        Send-Order "::$Kind file=$($Path.Replace('%', '%25').Replace(':', '%3A').Replace(',', '%2C')),line=$at::$($Text.Replace('%', '%25'))"
     } else {
-        $plain = $Text.Replace('%', '%25')
-        Say "::$Kind file=$($Path.Replace('%', '%25').Replace(':', '%3A').Replace(',', '%2C')),line=$at::$plain"
+        Say "$Path($at): ${Kind}: $Text"
     }
 }
 function Show-Findings {
@@ -377,7 +401,7 @@ function Show-Findings {
 function Write-Summary {
     # A page of results, shown with the build.
     param($Rows)
-    $plain = { param($One) ([string] $One) -replace '([\\`*_{}\[\]<>()#|!])', '\$1' }
+    $plain = { param($One) (Get-Plain $One) -replace '([\\`*_{}\[\]<>()#|!])', '\$1' }
     $lines = @('## Scripts signed by Brigalow', '', '| Result | Files |', '| --- | --- |') + @($counts.Keys | ForEach-Object { "| $_ | $($counts[$_]) |" })
     $rest = @($Rows | Where-Object { $_.Result -ne 'Signed' })
     if ($rest.Count) { $lines += @('', '| File | Result | |', '| --- | --- | --- |') + @($rest | Select-Object -First 200 | ForEach-Object { "| $(& $plain $_.Path) | $($_.Result) | $(if ($_.Link) { "[Open it in Brigalow]($($_.Link))" }) |" }) }
@@ -386,7 +410,7 @@ function Write-Summary {
     if ($system -eq 'Azure') {
         $page = Join-Path $(if ($env:AGENT_TEMPDIRECTORY) { $env:AGENT_TEMPDIRECTORY } else { [IO.Path]::GetTempPath() }) 'Brigalow.md'
         [IO.File]::WriteAllText($page, $text)
-        Say "##vso[task.uploadsummary]$page"
+        Send-Order "##vso[task.uploadsummary]$page"
     }
 }
 function Show-Progress {
@@ -418,7 +442,6 @@ function Send-File {
     $File.Sent = $true
 }
 
-function Say { param([string] $Text) [Console]::Out.WriteLine($Text) }
 $marked = @{}
 function Write-Finding {
     # Each has to stay on one line, because Visual Studio Code turns a line into a mark in the script. It also keeps only
@@ -580,9 +603,11 @@ try {
         $token = $null
     }
 
-    if ($OneFile) {
-        # A path can have any letters in it, and Visual Studio Code has to recognise it.
+    if ($OneFile -or $Pipeline) {
+        # A path can have any letters in it, and an editor or a build system has to recognise it.
         try { $encoding = [Console]::OutputEncoding; [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch { $encoding = $null }
+    }
+    if ($OneFile) {
         $code = Send-OneFile $source
         exit $(if ($ForEditor) { 0 } else { $code })
     }
@@ -604,13 +629,19 @@ try {
             # A pipeline keeps this script beside the ones it signs.
             if ($Pipeline -and $item.FullName -eq $PSCommandPath) { continue }
             $path = $item.FullName.Substring($source.Length + 1).Replace('\', '/')
+            if (@($Exclude | ForEach-Object { $_ -split ',' } | Where-Object { $_.Trim() -and $path -like $_.Trim() }).Count) { continue }
+            if ($Pipeline -and $files.ContainsKey($path)) { throw [StopSending] "Two files have names that Windows can't tell apart: $path. Rename one of them." }
+            # A link could lead to anything on the build agent.
+            $link = $Pipeline -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
             $files[$path] = [pscustomobject] @{
-                Path = $path; FullName = $item.FullName; Size = $item.Length; Send = $send
-                Sha256 = ''; Batch = $null; Answer = $null; Saved = $false; Sent = $false; Note = ''
+                Path = $path; FullName = $item.FullName; Size = $item.Length; Send = $send -and -not $link; Type = $send
+                Sha256 = ''; Batch = $null; Answer = $null; Saved = $false; Sent = $false; Note = $(if ($link) { 'It''s a link to another file.' } else { '' })
             }
         }
     }
-    foreach ($one in $missed) { Write-Warning "Couldn't look in part of the folder: $($one.Exception.Message)" }
+    foreach ($one in $missed) {
+        if ($Pipeline) { Write-Issue $source 1 'error' "Couldn't look in part of the folder: $($one.Exception.Message)" } else { Write-Warning "Couldn't look in part of the folder: $($one.Exception.Message)" }
+    }
     if (-not @($files.Values | Where-Object { $_.Send }).Count) { throw [StopSending] "There's nothing in $source that Brigalow can sign." }
 
     # What was sent last time, and what's become of it.
@@ -672,7 +703,7 @@ try {
             $batch = [pscustomobject] @{ Id = [string] [guid] $made.id; Gone = $false; Done = $false; Counts = $null }
             $batches.Add($batch)
             Save-State
-            Hide-Command "Sending $($step.Files.Count) files as `"$($step.Name)`". Watch it at $site/orgs/$Organisation/folders/$($batch.Id)"
+            Say "Sending $($step.Files.Count) files as `"$($step.Name)`". Watch it at $site/orgs/$Organisation/folders/$($batch.Id)"
         }
         $n = 0
         foreach ($file in $step.Files) {
@@ -732,26 +763,39 @@ try {
         ($file.Path, $result, $details, $trusted, $file.Sha256, $link | ForEach-Object { Protect-Cell $_ }) -join ','
     }
     $lines = @('"File","Result","Details","What Windows says here","SHA-256 of the original","Link"') + $rows
+    [void] [IO.Directory]::CreateDirectory($target)
     [IO.File]::WriteAllLines($report, [string[]] $lines, (New-Object Text.UTF8Encoding($true)))
 
     Write-Progress -Activity "Signing $source" -Completed
-    ''
-    "$($files.Count) files. $saved new signed copies saved in $target"
-    ''
-    foreach ($result in $counts.Keys) { '{0,9:N0}  {1}' -f $counts[$result], $result }
-    ''
-    "Full report: $report"
-    if ($counts['Needs review']) { "$($counts['Needs review']) need a reviewer. Run this again when they've decided." }
+    Say ''
+    Say "$($files.Count) files. $saved new signed copies saved in $target"
+    Say ''
+    foreach ($result in $counts.Keys) { Say ('{0,9:N0}  {1}' -f $counts[$result], $result) }
+    Say ''
+    Say "Full report: $report"
+    if ($counts['Needs review']) { Say "$($counts['Needs review']) need a reviewer. Run this again when they've decided." }
     if ($Pipeline) { Show-Findings; Write-Summary $all }
     $lost = @('Blocked', 'Rejected', 'Not reviewed in time', 'Couldn''t finish', 'Not sent' | Where-Object { $counts[$_] }).Count
+    if ($Pipeline) {
+        # Whatever's published next has to have every script in it, or somebody has to have said which ones to leave out.
+        foreach ($file in @($files.Values | Where-Object { $_.Type -and -not $_.Saved -and -not ($_.Answer -and $_.Answer.id) } | Sort-Object Path)) {
+            $why = if ($file.Note) { $file.Note } elseif ($file.Answer -and $file.Answer.message) { $file.Answer.message } else { 'It couldn''t be sent.' }
+            Write-Issue $file.FullName 1 'error' "Not signed. $why To leave it out on purpose, add it to -Exclude."
+            $lost++
+        }
+        if ($missed.Count) { $lost++ }
+    }
     $code = if ($counts['Needs review']) { 2 } elseif ($lost) { 3 } else { 0 }
     if ($AllowWaiting -and $code -eq 2 -and -not $lost) {
         $code = 0
-        if ($system -eq 'Azure') { Say '##vso[task.complete result=SucceededWithIssues;]Some files are waiting for a reviewer' }
+        if ($system -eq 'Azure') { Send-Order '##vso[task.complete result=SucceededWithIssues;]Some files are waiting for a reviewer' }
     }
-} catch [StopSending] {
+} catch {
+    # Whatever went wrong, it never looks as if it worked.
+    $code = 1
     Write-Progress -Activity "Signing $source" -Completed
-    Write-Host (Hide-Command $_.Exception.Message) -ForegroundColor Red
+    $why = if ($_.Exception -is [StopSending]) { $_.Exception.Message } else { "Something went wrong at line $($_.InvocationInfo.ScriptLineNumber): $($_.Exception.GetBaseException().Message)" }
+    foreach ($line in $why -split "`r?`n") { Write-Host (Get-Plain $line) -ForegroundColor Red }
     if ($batches.Count) { Write-Host 'Nothing you sent is lost. Run the same command again to carry on.' }
 } finally {
     if ($client) { $client.Dispose() }

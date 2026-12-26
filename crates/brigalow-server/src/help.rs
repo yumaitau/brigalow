@@ -28,13 +28,13 @@ impl Topic {
         match self.slug {
             "macros" => shell.takes.macros,
             "programs" => shell.takes.programs,
-            "retention" | "folders" => shell.scripts,
+            "retention" | "folders" | "azure-devops" => shell.scripts,
             "vs-code" => shell.scripts && shell.editor,
             _ => true,
         }
     }
 }
-pub(crate) const TOPICS: [Topic; 18] = [
+pub(crate) const TOPICS: [Topic; 19] = [
     Topic {
         slug: "start",
         title: "How Brigalow works",
@@ -63,6 +63,12 @@ pub(crate) const TOPICS: [Topic; 18] = [
         slug: "folders",
         title: "Get a folder of scripts signed",
         summary: "Send a whole folder at once, see what\u{2019}s risky and get signed copies back.",
+        needs: Action::Submit,
+    },
+    Topic {
+        slug: "azure-devops",
+        title: "Sign every script from Azure DevOps",
+        summary: "A pipeline that gets a whole repository signed each time someone changes it.",
         needs: Action::Submit,
     },
     Topic {
@@ -161,6 +167,7 @@ pub(crate) struct TopicTemplate {
     pub provider: &'static str,
     pub roles: Vec<(&'static str, &'static str)>,
     pub editor: Option<Editor>,
+    pub build: Option<Build>,
 }
 pub(crate) fn index(shell: Shell, p: &Principal) -> IndexTemplate {
     let topics = TOPICS.iter().filter(|t| t.shown(&shell));
@@ -176,7 +183,7 @@ pub(crate) fn topic(
     p: &Principal,
     slug: &str,
     provider: &'static str,
-    editor: Option<Editor>,
+    (editor, build): (Option<Editor>, Option<Build>),
 ) -> Option<TopicTemplate> {
     let at = TOPICS.iter().position(|t| t.slug == slug)?;
     Some(TopicTemplate {
@@ -191,7 +198,45 @@ pub(crate) fn topic(
             .map(|r| (role_name(r), role_detail(r)))
             .collect(),
         editor,
+        build,
     })
+}
+/// A pipeline for Azure DevOps that signs a whole repository.
+pub(crate) struct Build {
+    /// The whole file, with this organisation's details in it.
+    pub pipeline: String,
+    /// The project it sends to, if there are others.
+    pub first: Option<String>,
+}
+impl Build {
+    pub(crate) fn new(site: &str, org: Uuid, projects: &[(Uuid, String)]) -> Option<Self> {
+        let (project, name) = projects.first()?;
+        Some(Self {
+            pipeline: format!(
+                r#"# Gets every PowerShell and Office file in this repository signed by Brigalow.
+trigger:
+  - main
+pool: Default   # Your own agents, because they have to be able to reach Brigalow
+steps:
+  - checkout: self
+    clean: true
+  - pwsh: >-
+      ./.brigalow/{SENDER} -Pipeline
+      -Folder "$(Build.SourcesDirectory)"
+      -SignedFolder "$(Build.ArtifactStagingDirectory)/signed"
+      -Server {site}
+      -Organisation {org}
+      -Project {project}
+    displayName: Get everything signed
+    env:
+      SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+  - publish: $(Build.ArtifactStagingDirectory)/signed
+    artifact: signed
+"#
+            ),
+            first: (projects.len() > 1).then(|| name.clone()),
+        })
+    }
 }
 // Visual Studio Code's own file of tasks, in the order people usually write one.
 #[derive(Serialize)]
@@ -399,10 +444,14 @@ pub async fn topic_page(
 ) -> Result<Html<String>> {
     let (shell, p) = reader(&state, &headers, org).await?;
     let provider = Provider::of(&state, org, &p.actor).name;
-    let editor = match slug.as_str() {
-        "vs-code" => Editor::load(&state, org).await?,
-        _ => None,
+    let ready = match slug.as_str() {
+        "vs-code" => (Editor::load(&state, org).await?, None),
+        "azure-devops" if shell.scripts => {
+            let projects = crate::intake::projects(&state, org).await?;
+            (None, Build::new(web::site(&state)?, org, &projects))
+        }
+        _ => (None, None),
     };
-    let page = topic(shell, &p, &slug, provider, editor).ok_or(WebError(StatusCode::NOT_FOUND))?;
+    let page = topic(shell, &p, &slug, provider, ready).ok_or(WebError(StatusCode::NOT_FOUND))?;
     html(page.render())
 }

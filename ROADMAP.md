@@ -44,7 +44,7 @@ None of this was in the original phases.
 | **Deleting old files** after a period an administrator chooses, apart from ones on hold | AT-RET-01 to 04 | Switched on in Azure on 24 December 2026. No file is old enough yet |
 | **Pages for keys, certificates, policies and release windows** | AT-KEY-04 | Azure |
 | **GitLab pipelines** signing in without a password | AT-ID-06 | [A real GitLab server](docs/proof/gitlab/README.md) |
-| **Azure DevOps pipelines** signing in without a password | AT-ID-07 | A local stand-in only |
+| **Azure DevOps pipelines** that sign a whole repository, with no password | AT-ID-07 and AT-SCR-21 | [A real organisation](docs/proof/azure-devops/README.md) |
 | **Webhooks** for every step of a request, not just approvals | AT-APR-05 | A local stand-in only |
 | **`brig verify`**, which checks a signed file without Windows | AT-VER-01 | Files signed on the test site |
 | **Signing report** for a folder or file share, which sorts unsigned files into batches | A Windows test on every change | [Windows 11](docs/proof/signing-report/README.md) |

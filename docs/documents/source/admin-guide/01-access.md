@@ -806,7 +806,7 @@ There are two ways for a pipeline to sign in:
 | What it is | Proof from the build system of which pipeline is running | A password for the pipeline |
 | Where it's kept | Nowhere. The pipeline asks for a new one each time | In the build system's secret store |
 | How long it lasts | Minutes. On GitLab, as long as the job may run | Up to 30 days |
-| Tested with | GitHub Actions and GitLab 19.7. Azure DevOps with a stand-in only | Any build system that can use `curl` |
+| Tested with | GitHub Actions, GitLab 19.7 and Azure DevOps | Any build system that can use `curl` |
 
 **Use a short-lived identity if you can.** There's nothing to steal, renew or forget about.
 

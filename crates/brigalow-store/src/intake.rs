@@ -197,6 +197,8 @@ impl Tenant {
                   AND i.record->>'name'=w.name AND i.record->>'sha256'=w.sha256 AND i.submitter=$3 AND i.deleted_at IS NULL
              LEFT JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
              WHERE i.state<>'failed' AND (r.state IS NULL OR r.state NOT IN ('failed','expired'))
+               -- A person said no. Otherwise it was rejected for some other reason, such as a key that was turned off.
+               AND (r.state IS DISTINCT FROM 'rejected' OR r.record->>'failure'='approval_denied')
                AND NOT (i.state='blocked' AND coalesce(i.checked_at,i.created_at) < clock_timestamp() - interval '1 day')
              ORDER BY w.name, w.sha256, i.created_at DESC, i.id"
         ))

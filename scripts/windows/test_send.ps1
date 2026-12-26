@@ -268,6 +268,48 @@ try {
     Check 'once it''s approved, a build passes, and only what changed was sent' ($third.Code -eq 0 -and (@($did | Where-Object { $_.What -eq 'file' } | ForEach-Object { $_.Name }) -join '|') -eq 'Plain.ps1')
     Check 'every signed copy is there, in its place' ([IO.File]::ReadAllText((Join-Path $built 'Plain.ps1')) -like 'Get-Culture*# SIG*' -and [IO.File]::ReadAllText([IO.Path]::Combine($built, 'Two;[1].ps1')) -like '*RISKY*# SIG*')
     Check 'an identity that''s about to end is replaced' (@($did | Where-Object { $_.What -eq 'identity' }).Count -gt 2)
+    # The only commands a build may ever be given are the script's own. Names are the easiest way to try.
+    $orders = { param($Run) @($Run.Said -split "`r?`n" | Where-Object { $_ -match '##(vso)?\[|^\s*::' -and $_ -notmatch '^##vso\[task\.(logissue type=(error|warning);sourcepath=[^;\]]*;linenumber=\d+;columnnumber=1;|uploadsummary|complete result=SucceededWithIssues;)\][^\r\n]*$' }) }
+    $tricky = Join-Path $repo 'tricky'
+    [void] [IO.Directory]::CreateDirectory($tricky)
+    $names2 = @(([string] [char] 0xff03 * 2) + 'vso' + [char] 0xff3b + 'task.setvariable variable=a' + [char] 0xff3d + 'wide.ps1', ([char] 0x25d9 + '##vso[task.prependpath]evil.ps1'))
+    if ($env:OS -ne 'Windows_NT') { $names2 += "line`n##vso[build.addbuildtag x=.ps1", "::add-mask::x.ps1", "a##[error]b.ps1" }
+    foreach ($name in $names2) { [IO.File]::WriteAllText([IO.Path]::Combine($tricky, $name), "RISKY ##vso[task.setvariable variable=b]c`r`n") }
+    $from2 = $src
+    $src = $tricky
+    $only = & $build
+    Check 'a build with nothing signed yet still says what''s waiting' ($only.Code -eq 2 -and $only.Said -like '*need a reviewer*' -and @($only.Said -split "`r?`n" | Where-Object { $_ -like '##vso?task.logissue type=warning*' }).Count -eq $names2.Count)
+    Check 'no name or line of a script can give the build an order' (-not @(& $orders $only).Count -and -not @(& $orders $first).Count -and -not @(& $orders $second).Count)
+    $src = Join-Path $repo 'left out'
+    [void] [IO.Directory]::CreateDirectory((Join-Path $src 'vendor'))
+    & $add 'Fine.ps1' "Get-Date`r`n"
+    & $add 'vendor/Theirs.ps1' "Get-Date`r`n# SIG # Begin signature block`r`n# x`r`n"
+    $fake = & $build
+    Check 'a script can''t skip the checks by looking signed already' ($fake.Code -eq 3 -and $fake.Said -like '*type=error;sourcepath=left out/vendor/Theirs.ps1*Not signed.*already has a signature*-Exclude*')
+    $said = & $build 'main' '-Exclude', 'vendor/*,nothing/*'
+    Check 'unless somebody leaves it out on purpose' ($said.Code -eq 0 -and $said.Said -notlike '*Theirs*')
+    if ($env:OS -ne 'Windows_NT') {
+        [void] (New-Item -ItemType SymbolicLink -Path (Join-Path $src 'Link.ps1') -Target (Join-Path $work 'Plain.ps1'))
+        $linked = & $build 'main' '-Exclude', 'vendor/*'
+        Check 'a link to a file somewhere else is never sent' ($linked.Code -eq 3 -and $linked.Said -like '*It''s a link to another file*')
+        [IO.File]::Delete((Join-Path $src 'Link.ps1'))
+        & $add 'fine.PS1' "Get-Culture`r`n"
+        if ([IO.Directory]::GetFiles($src).Count -eq 2) {
+            $twins = & $build 'main' '-Exclude', 'vendor/*'
+            Check 'two names that Windows can''t tell apart stop the build' ($twins.Code -eq 1 -and $twins.Said -like '*can''t tell apart*')
+            [IO.File]::Delete((Join-Path $src 'fine.PS1'))
+        }
+    }
+    # A build system that can't prove which pipeline is running uses a token, and still sends nothing twice.
+    $env:BRIGALOW_TOKEN = "brg_$org.good"
+    [void] (& $log)
+    [void] (& $build 'nobody' '-Exclude', 'vendor/*')
+    $once = @(& $log | Where-Object { $_.What -eq 'file' }).Count
+    $tokened = & $build 'nobody' '-Exclude', 'vendor/*'
+    Check 'a build can use a token instead, and still sends nothing twice' ($once -eq 1 -and $tokened.Code -eq 0 -and -not @(& $log | Where-Object { $_.What -in 'file', 'identity' }).Count)
+    $env:BRIGALOW_TOKEN = $null
+    $src = $from2
+
     $env:SYSTEM_ACCESSTOKEN = $null
     $env:TF_BUILD = 'True'; $env:SYSTEM_OIDCREQUESTURI = "$site/oidc/main"
     $unset = & $run @('-Pipeline') (Join-Path $work 'unset') $src
