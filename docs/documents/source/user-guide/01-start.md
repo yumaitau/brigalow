@@ -252,9 +252,9 @@ Once a file has been checked, its page answers this directly. An *indicator of c
 | **Indicators of compromise found** | Something matched. The page says what, and on which list |
 | **No malware found, but addresses weren't compared** | The malware scan was clean, but there was no list of addresses to compare with |
 
-Underneath, you can see each address the file mentions, and anything a script tried to connect to in the sandbox.
+If nothing was found, choose that line to open the details. They list each address the file mentions, and anything a script tried to connect to in the sandbox.
 
-"None found" means nothing matched what's known today. It isn't a promise that the file is safe.
+Nothing found means nothing matched what's known today. It isn't a promise that the file is safe.
 
 ## What the numbers beside a finding mean
 
@@ -368,7 +368,7 @@ For a Word, Excel or PowerPoint file, read guide 8 as well. For a program or ins
 ## Open a script to review
 
 1. Choose **Approvals**. The orange number is how many are waiting for you.
-2. Under **Waiting for you**, choose **Review** beside one. The most urgent is first.
+2. Under **Waiting for you**, choose a file. The most urgent is first, and **Review the next file** opens it.
 
 Some requests come from a build system that sends only a file's fingerprint. Brigalow doesn't have the file, so you can't see inside it, and the checks haven't looked at it. Check with the person who asked.
 
@@ -462,7 +462,7 @@ Nobody can download a file you've stopped, and you can't undo it. Brigalow won't
 
 ## If you find something wrong later
 
-You can stop a signed file even if you or someone else approved it. Open its page and choose **Stop it** at the bottom. You need to be a reviewer, an administrator, or the person who uploaded it. Say why. Nobody can download it after that, and you can't undo it. It stops every signed copy of the same file, and Brigalow won't sign that file again. If someone else has uploaded the same file, ask an administrator to stop it.
+You can stop a signed file even if you or someone else approved it. Open its page and choose **Stop this file** at the bottom. You need to be a reviewer, an administrator, or the person who uploaded it. Say why. Nobody can download it after that, and you can't undo it. It stops every signed copy of the same file, and Brigalow won't sign that file again. If someone else has uploaded the same file, ask an administrator to stop it.
 
 Copies already on computers still run, so tell your IT security team as well.
 
@@ -1271,7 +1271,7 @@ Don't delete the old folder. The `.zip` has only the signed files, so everything
 ## Fix some and send them again
 
 1. Change the files in the same folder.
-2. Open the folder in Brigalow, and find **Changed something, or didn't finish sending?** at the bottom.
+2. Open the folder in Brigalow, and choose **Send this folder again** at the bottom.
 3. Choose the same folder, then **Send what's new**.
 
 Files that haven't changed aren't sent again, unless they were left out, couldn't be finished or nobody reviewed them in time. Signed copies you've put back are skipped.
@@ -1312,7 +1312,7 @@ If it stops part way, or you close it, run the same command again. Nothing is se
 
 ## If you review them
 
-1. Open **Approvals**. A folder with several files waiting shows once, with how many. Choose **Open folder**.
+1. Open **Approvals**. A folder with several files waiting shows once, with how many. Choose its name.
 2. Choose **Review the next file**. Read it and decide, as in guide 5.
 3. The button at the top then takes you to the next one.
 

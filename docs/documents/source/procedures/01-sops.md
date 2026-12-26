@@ -25,7 +25,7 @@
    ![People waiting for access are at the top of the Users page](images/users.png){.part}
 
 3. Check that the sign-in name is the right person, not just the display name. Two people can share a name.
-4. Choose **Give access** and tick the roles in the request.
+4. Choose their name and tick the roles in the request.
 
    ![Choosing someone's roles](images/user.png){.part}
 
@@ -104,7 +104,7 @@ You can't change your own access. Ask another administrator.
 
 A signed file keeps working wherever it is, even if you block whoever uploaded it. So stop it in Brigalow first, then on the computers.
 
-1. Open the file's page. At the bottom, choose **Stop it** and say why. Nobody can download it after that, and administrators and whoever uploaded it get an email. You can't undo this, and Brigalow won't sign the same file again. Note the file's name, who uploaded it, who approved it and when. For a program or installer, note what **The uploader says** too.
+1. Open the file's page. At the bottom, choose **Stop this file** and say why. Nobody can download it after that, and administrators and whoever uploaded it get an email. You can't undo this, and Brigalow won't sign the same file again. Note the file's name, who uploaded it, who approved it and when. For a program or installer, note what **The uploader says** too.
 
    ![A signed script's page](images/signed.png){.part}
 
@@ -676,7 +676,7 @@ Brigalow keeps trying while either is down. When email is back, it sends the one
 
 3. For email, choose **Send me a test email**. For a threat list, wait five minutes and refresh the page.
 
-**Check it worked.** The page says **Working** or **Up to date**. If email was down for more than a day, look at **Approvals**, **Users** and **Threat lists** for anything people weren't told about.
+**Check it worked.** The **Email** page says **Working**, and the red box on **Threat lists** is gone. If email was down for more than a day, look at **Approvals**, **Users** and **Threat lists** for anything people weren't told about.
 
 **Record.** How long it was down, and why.
 
@@ -766,7 +766,7 @@ Nobody has to choose, type or see these passwords. The tool makes new ones and p
    deploy --stage feed-password --feed "<feed name>"
    ```
 
-**Check it worked.** `/healthz` says `ok`, a harmless script gets signed, and **Threat lists** says **Up to date** after the next update.
+**Check it worked.** `/healthz` says `ok`, a harmless script gets signed, and **Threat lists** shows a new time under **Last updated**.
 
 **If it goes wrong.** Run the step again. Each one makes a new password and sets it in both places.
 
@@ -981,15 +981,15 @@ AZKVAuditLogs
 **Steps**
 
 1. Open **Retention**. Note how many files are stored, and how big they are.
-2. Fill in **Days to keep signed files** and **Days to keep files that weren't signed**. The shortest is 7. Leave a box empty to keep those files for good.
+2. Open **Change how long files are kept**. Fill in **Days to keep signed files** and **Days to keep files that weren't signed**. The shortest is 7. Leave a box empty to keep those files for good.
 3. Choose **Save**.
 4. Read the yellow box. It says when deleting starts and at least how many files will go. If the number surprises you, empty both boxes and save. That stops it straight away.
 
    ![Deleting starts a day after you save](images/retention.png){.part}
 
-5. The next day, open **Retention** again and check **Deleted so far**.
+5. The next day, open **Retention** again. **Files stored now** shows fewer files.
 
-**Check it worked.** The page says **Old files are deleted automatically**. In **Audit log**, there's an entry for your change and one for each file that was deleted.
+**Check it worked.** The page shows how long each kind of file is kept. In **Audit log**, there's an entry for your change and one for each file that was deleted.
 
 **If you get an email about a change you didn't expect,** open **Retention**, empty both boxes and save. Then find out who made the change in **Audit log**, and follow SOP 3 if their account may have been taken over.
 

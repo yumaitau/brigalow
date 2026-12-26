@@ -206,7 +206,7 @@ To stop Brigalow sending, the mailbox’s tenant can delete the app from its **E
 
 4.  Add `--threat-feeds "$W/threat-feeds.json"` to `$W/app-command`, then run it.
 
-5.  In Brigalow, open **Threat lists**. A feed says **Up to date** once it has loaded. A large one can take a few minutes the first time.
+5.  In Brigalow, open **Threat lists**. A feed shows when it was last updated once it has loaded. A large one can take a few minutes the first time.
 
 **To change the password later,** run step 2 again. Brigalow reads it from Key Vault each time it updates the list, so there’s nothing to restart.
 

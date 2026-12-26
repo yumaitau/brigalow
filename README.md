@@ -13,7 +13,7 @@ Signing keys stay in a hardware security module (HSM), and every step goes into 
 
 **It's for** organisations that want only approved scripts, macros and programs to run, and for teams who want signing keys off laptops and build servers.
 
-![The Brigalow overview: a request that needs a decision, counts of uploads waiting, in progress, signed and not signed, and a table of recent uploads](docs/documents/images/overview.png)
+![The Brigalow overview: a request that needs a decision, and a table of recent uploads with what happened to each](docs/documents/images/overview.png)
 
 **Where it's up to.** It runs in Azure, and five people have used it from start to finish [on real Windows computers](#proof). No outside company has tested its security yet, so arrange that before you rely on it. The [roadmap](ROADMAP.md) says what's done and what isn't.
 
@@ -101,9 +101,9 @@ Anything that changes a computer, such as restarting a service or deleting a fil
 
 ### Review a script
 
-**1. Open Approvals.** A number in the sidebar shows how many are waiting for you. Choose **Review** beside one.
+**1. Open Approvals.** A number in the sidebar shows how many are waiting for you. Choose the one you want, or **Review the next file**.
 
-![The Approvals page. One script is waiting for you, with a Review button. Two others are waiting for someone else, with the reason](docs/documents/images/approvals.png)
+![The Approvals page. One script is waiting for you, with a button that opens it. Two others are waiting for someone else, with the reason](docs/documents/images/approvals.png)
 
 **2. Read the evidence, top to bottom.** Check who uploaded it, what the checks found, and the full source. Select a line number to jump to that line.
 
@@ -169,7 +169,7 @@ Windows marks anything you download, and the mark goes with the file when you co
 
 ### Manage people and check the audit log
 
-**Let someone in.** Ask them to open Brigalow and sign in once. They'll see a page saying they don't have access yet, and a number appears beside **Users** for you. Choose **Give access**, tick their roles and select **Save access**.
+**Let someone in.** Ask them to open Brigalow and sign in once. They'll see a page saying they don't have access yet, and a number appears beside **Users** for you. Choose their name, tick their roles and select **Save access**.
 
 ![The Users page. One person is waiting for access. Others are listed with their roles and status](docs/documents/images/users.png)
 

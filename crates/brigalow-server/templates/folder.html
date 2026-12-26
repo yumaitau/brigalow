@@ -11,30 +11,29 @@
 {%- else if counts.busy > 0 %}<h2 id="now-heading">{{ counts.busy }} still being checked</h2><p>Every file has been sent, so you can close this page. Checking a few hundred can take hours.</p>
 {%- else if counts.review > 0 %}<h2 id="now-heading">{{ counts.review }} waiting for a reviewer</h2>
 {%- else %}<h2 id="now-heading">Finished: {{ counts.signed }} signed, {% if counts.blocked_since > 0 %}{{ counts.blocked_since }} now blocked, {% endif %}{{ counts.stopped }} not signed, {{ counts.left_out }} not checked</h2>{% endif %}</div>
-<dl class="details">
-{% if counts.review > 0 %}<dt>Needs review</dt><dd>{{ counts.review }}{% if yours > 0 %}. {% if yours == counts.review as usize %}{% if yours == 1 %}It’s{% else %}They’re all{% endif %}{% else %}{{ yours }} of them {% if yours == 1 %}is{% else %}are{% endif %}{% endif %} waiting for you{% endif %}</dd>{% endif %}
-<dt>Signed</dt><dd>{{ counts.signed }} of {{ counts.files }}{% if counts.signed > 0 && zips.is_empty() %}. Brigalow no longer keeps the signed copies{% endif %}</dd>
+{% if counts.blocked_since > 0 || counts.left_out > 0 || keep_until.is_some() || (counts.signed > 0 && zips.is_empty()) %}<dl class="details">
 {% if counts.blocked_since > 0 %}<dt>Now blocked</dt><dd>{{ counts.blocked_since }}. {% if counts.blocked_since == 1 %}It was{% else %}They were{% endif %} signed, but nobody should use {% if counts.blocked_since == 1 %}it{% else %}them{% endif %} any more. <a href="/orgs/{{ shell.org }}/folders/{{ id }}?show=signed#files">See why</a></dd>{% endif %}
-{% if counts.stopped > 0 %}<dt>Not signed</dt><dd>{{ counts.stopped }}. <a href="/orgs/{{ shell.org }}/folders/{{ id }}?show=stopped#files">See why</a></dd>{% endif %}
 {% if counts.left_out > 0 %}<dt>Left out</dt><dd>{{ counts.left_out }}. Brigalow didn’t check {% if counts.left_out == 1 %}this one, so don’t assume it’s{% else %}these, so don’t assume they’re{% endif %} safe. <a href="/orgs/{{ shell.org }}/folders/{{ id }}?show=left_out#files">See why</a></dd>{% endif %}
-{% if let Some(until) = keep_until %}<dt>Download them before</dt><dd>{{ until }}. Brigalow starts deleting its copies then. Yours keep working.</dd>{% endif %}
-</dl>
+{% if let Some(until) = keep_until %}<dt>Download them before</dt><dd>{{ until }}. Brigalow starts deleting its copies then.</dd>{% else if counts.signed > 0 && zips.is_empty() %}<dt>Signed copies</dt><dd>Brigalow no longer keeps them</dd>{% endif %}
+</dl>{% endif %}
 {% if counts.files > 0 %}<div class="panel-body actions">{% if let Some(file) = next %}<a data-slot="button" data-variant="solid" href="/orgs/{{ shell.org }}/scripts/{{ file }}">Review the next file</a>{% endif %}{% for z in zips %}<a data-slot="button"{% if loop.first && next.is_none() %} data-variant="solid"{% endif %} href="/orgs/{{ shell.org }}/folders/{{ id }}/signed?from={{ z.from|urlencode_strict }}&to={{ z.to|urlencode_strict }}">{{ z.label }}</a>{% endfor %}<a data-slot="button" href="/orgs/{{ shell.org }}/folders/{{ id }}/report">Download the report (.csv)</a></div>{% endif %}
 </section>
 {% if counts.files > 0 %}<section id="files" class="panel" aria-labelledby="files-heading"><div class="panel-header"><h2 id="files-heading">Files</h2></div>
-<nav class="filters" aria-label="Show">{% for f in filters %}<a href="/orgs/{{ shell.org }}/folders/{{ id }}?show={{ f.name }}#files"{% if f.current %} aria-current="true"{% endif %}>{{ f.label }} <span>{{ f.count }}</span></a>{% endfor %}</nav>
+<nav class="filters" aria-label="Show">{% for f in filters %}<a href="/orgs/{{ shell.org }}/folders/{{ id }}?show={{ f.name }}#files"{% if f.current %} aria-current="true"{% endif %}>{{ f.label }}{% if f.count > 0 && f.name != "all" %} <span>{{ f.count }}</span>{% endif %}</a>{% endfor %}</nav>
 {% if lines.is_empty() %}<p class="empty">Nothing here right now.</p>{% else %}
 <table class="table" data-files>
 <thead><tr><th scope="col">File</th><th scope="col">Status</th><th scope="col">Details</th></tr></thead>
-<tbody>{% for l in lines %}<tr><td data-label="File">{% if let Some(file) = l.id %}<a class="cell-link" href="/orgs/{{ shell.org }}/scripts/{{ file }}">{{ l.path }}</a>{% else %}{{ l.path }}{% endif %}</td><td data-label="Status"><span class="badge"{% if !l.status.tone.is_empty() %} data-tone="{{ l.status.tone }}"{% endif %}>{{ l.status.label }}</span></td><td data-label="Details"><span class="note">{{ l.note }}{% if let Some(at) = l.at %}<small>{{ at }}</small>{% endif %}</span></td></tr>{% endfor %}</tbody>
+<tbody>{% for l in lines %}<tr><td data-label="File">{% if let Some(file) = l.id %}<a class="cell-link" href="/orgs/{{ shell.org }}/scripts/{{ file }}">{{ l.path }}</a>{% else %}{{ l.path }}{% endif %}</td><td data-label="Status"><span class="badge"{% if !l.status.tone.is_empty() %} data-tone="{{ l.status.tone }}"{% endif %}>{{ l.status.label }}</span></td><td data-label="Details">{{ l.note }}</td></tr>{% endfor %}</tbody>
 </table>
 {% if !pages.is_empty() %}<nav class="filters" aria-label="Pages">{% for (n, current) in pages %}<a href="/orgs/{{ shell.org }}/folders/{{ id }}?show={{ show }}&page={{ n }}#files"{% if *current %} aria-current="true"{% endif %}>Page {{ n }}</a>{% endfor %}</nav>{% endif %}
 {% endif %}
 </section>{% endif %}
 </div>
 {% if let Some(c) = &chooser %}
-<section class="panel" id="again" aria-labelledby="again-heading"><div class="panel-header"><h2 id="again-heading">Changed something, or didn’t finish sending?</h2><p>Choose the same folder again. Brigalow sends only the files that are new, changed, were left out or couldn’t be finished.</p></div>
+<details class="panel disclosure" id="again"{% if stopped_early %} open{% endif %}>
+<summary><h2>Send this folder again</h2></summary>
+<p class="panel-body">Only files that are new, changed or unfinished are sent.</p>
 {% include "_folder_form.html" %}
-</section>
+</details>
 {% endif %}
 {% endblock %}

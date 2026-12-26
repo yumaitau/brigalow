@@ -23,7 +23,7 @@ pub(crate) async fn old_files_are_deleted_and_nothing_else(
     let auditor = role_session(f, "looks-only", vec![Role::Auditor]).await;
     assert_eq!(see(author, path.clone()).await.0, 403);
     let (status, html) = see(&auditor, path.clone()).await;
-    assert!(status == 200 && html.contains("Files are kept for good"));
+    assert!(status == 200 && html.contains("Kept for good"));
     assert!(!html.contains("Days to keep signed files"));
     let month = [("signed", "30"), ("other", "7")];
     assert_eq!(change(f, &auditor, &path, &month).await, 403);
@@ -293,5 +293,5 @@ pub(crate) async fn old_files_are_deleted_and_nothing_else(
     assert_eq!(change(f, admin, &path, &never).await, 303);
     assert_eq!(tenant.delete_expired_files().await.unwrap(), 0);
     let (_, html) = see(admin, path).await;
-    assert!(html.contains("Files are kept for good") && html.contains(">2 files<"));
+    assert!(html.contains("Kept for good"));
 }

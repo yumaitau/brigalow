@@ -57,7 +57,7 @@ Have at least two administrators and at least two approvers. An administrator ca
 
 1. Send them Brigalow's address and ask them to sign in once. They'll see a page saying they don't have access yet.
 2. Open **Users**. They're under **Waiting for access**.
-3. Choose **Give access** beside their name.
+3. Choose their name.
 4. Tick the roles they need.
 5. If they're a submitter, untick any type of file they shouldn't upload. All are ticked to start with, including Office files and programs if you've turned those on.
 6. Choose **Save access**, then ask them to sign in again.
@@ -132,7 +132,7 @@ Your Azure operator changes this with SOP 22. **Agree it with your security team
 
 ## Create a policy
 
-1. Open **Policies** and go to **Create a policy**.
+1. Open **Policies** and choose **Create a policy**.
 2. Give it a name. Adding the month helps, such as `scripts-review-2027-02`.
 3. Choose the key. A key made for uploaded files gives you a policy for uploaded files.
 4. Choose the rest, using the table below.
@@ -176,7 +176,7 @@ Administrators and auditors can open **Keys** too, but can't change anything the
 You need the Key custodian role.
 
 1. On Azure, make the key first and add it to the server's settings (*Azure Deployment Guide*, section 9). With your own HSM, Brigalow makes the key for you.
-2. Open **Keys** and go to **Add a key**. Choose the project. On Azure, enter the key's ID from the settings. Otherwise, choose what the key is for and leave the algorithm on RSA-3072.
+2. Open **Keys** and choose **Add a key**. Choose the project. On Azure, enter the key's ID from the settings. Otherwise, choose what the key is for and leave the algorithm on RSA-3072.
 3. Choose **Add key**. The key's own page opens.
 
 4. Enter the name for the certificate, such as `CN=Example Code Signing, O=Example`, and choose **Create certificate request**. Send the result to your certificate authority.
@@ -235,7 +235,7 @@ Files stay on the list after Brigalow deletes its copies. People who only upload
 | **Now blocked** | Something harmful was found after it was signed, a threat list named it, or a reviewer stopped it. Nobody can download it | SOP 17, straight away |
 | **Needs a reviewer** | Brigalow signed it by itself, and its rules have changed. Today it would go to a person. People can still download it | Ask a reviewer who didn't upload it to read it. The *User Guide*, guide 5, has the steps |
 
-**You can stop any signed file yourself.** Open its page and choose **Stop it** at the bottom. Reviewers can too, and so can whoever uploaded it. It stops every signed copy of the same file, and Brigalow won't sign that file again, so check that you have the right one. To stop copies that are already on computers, **Download the block list** and give it to your Windows team. It tells App Control to refuse exactly the files that are now blocked. SOP 4 has the steps, and what it can't do.
+**You can stop any signed file yourself.** Open its page and choose **Stop this file** at the bottom. Reviewers can too, and so can whoever uploaded it. It stops every signed copy of the same file, and Brigalow won't sign that file again, so check that you have the right one. To stop copies that are already on computers, **Download the block list** and give it to your Windows team. It tells App Control to refuse exactly the files that are now blocked. SOP 4 has the steps, and what it can't do.
 
 ![Files that are now blocked, and the block list](images/signed-blocked.png)
 
@@ -291,7 +291,7 @@ Brigalow sends entries in order, starting with the first one ever made. It only 
 1. Choose **Sentinel**, **Splunk** or **SIEM** in the menu. The name depends on what's connected.
 2. Look at the status.
 3. If you're an administrator, choose **Send a test entry**.
-4. Under **Find it in**, copy the first search and run it in your SIEM. Your test entry has the action `siem.tested`. Microsoft Sentinel can take a few minutes to show it.
+4. Open **Find it in**, then copy the first search and run it in your SIEM. Your test entry has the action `siem.tested`. Microsoft Sentinel can take a few minutes to show it.
 
 | Status | What it means | What to do |
 |---|---|---|
@@ -416,10 +416,9 @@ In a program or installer, Brigalow compares only full web addresses, such as `h
 
 | On the page | What it means | What to do |
 |---|---|---|
-| **Up to date** | The list loaded, and is checked for changes on time | Nothing |
+| A time under **Last updated** | The list loaded, and is checked for changes | Nothing |
 | **Loading for the first time** | It hasn't finished yet. Until it does, files can be signed without it, and their pages say so | Wait a few minutes |
-| **Can't update** | Brigalow is using its last copy | Read **What's wrong** and follow SOP 16 |
-| **Entries not used** | Some entries need several things to be true together, or are of a kind Brigalow doesn't use | Nothing |
+| A red box that says a list **can't update** | Brigalow is using its last copy | Read **What's wrong** and follow SOP 16 |
 | **Signed files now on a threat list** | A list has named something in a file you've already signed | Follow SOP 17 straight away |
 
 ## When a list is wrong

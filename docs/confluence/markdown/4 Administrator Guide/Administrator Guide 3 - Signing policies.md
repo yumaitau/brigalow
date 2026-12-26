@@ -37,7 +37,7 @@ Your Azure operator changes this with SOP 22. **Agree it with your security team
 
 ## 3.2 Create a policy
 
-1.  Open **Policies** and go to **Create a policy**.
+1.  Open **Policies** and choose **Create a policy**.
 2.  Give it a name. Adding the month helps, such as `scripts-review-2027-02`.
 3.  Choose the key. A key made for uploaded files gives you a policy for uploaded files.
 4.  Choose the rest, using the table below.

@@ -1,18 +1,19 @@
 {% extends "app.html" %}
 {% block title %}Threat lists · Brigalow{% endblock %}
 {% block content %}
-<header class="page-header"><div class="page-heading"><h1>Threat lists</h1><p>Brigalow checks every script against lists of files, domains and addresses that attackers use. <a href="/orgs/{{ shell.org }}/help/threats">How it works</a></p></div></header>
-{% if !late.is_empty() %}<section class="panel" data-tone="bad" aria-labelledby="late-heading"><div class="panel-header"><h2 id="late-heading">Signed files now on a threat list</h2><p>They were signed before the list named them. Nobody can download them from Brigalow now, but copies already on computers still run. Tell your security team.</p></div>
+<header class="page-header"><div class="page-heading"><h1>Threat lists</h1><p><a href="/orgs/{{ shell.org }}/help/threats">How it works</a></p></div></header>
+{% if !late.is_empty() %}<section class="panel" data-tone="bad" aria-labelledby="late-heading"><div class="panel-header"><h2 id="late-heading">Signed files now on a threat list</h2><p>Nobody can download them any more, but copies already on computers still run. Tell your security team.</p></div>
 <table class="table"><thead><tr><th scope="col">File</th><th scope="col">Mentions</th><th scope="col">List</th><th scope="col">Found</th></tr></thead><tbody>
 {% for l in late %}<tr><td data-label="File"><a href="/orgs/{{ shell.org }}/scripts/{{ l.id }}">{{ l.script }}</a></td><td data-label="Mentions">{{ l.found }}</td><td data-label="List">{{ l.feed }}</td><td data-label="Found">{{ l.at }}</td></tr>{% endfor %}
 </tbody></table></section>{% endif %}
-{% for f in feeds %}<section class="panel" aria-label="{{ f.name }}"{% if f.failing.is_some() %} data-tone="bad"{% endif %}>
-<div class="panel-header"><h2>{{ f.name }}</h2><p class="state">{% if f.failing.is_some() %}<span class="badge" data-tone="bad">Can’t update</span>{% else if f.checked.is_some() %}<span class="badge" data-tone="ok">Up to date</span>{% else %}<span class="badge">Loading for the first time</span>{% endif %}</p></div>
-<dl class="details">{% if let Some((since, problem)) = &f.failing %}<dt>What’s wrong</dt><dd>{{ problem }}</dd><dt>Since</dt><dd>{{ since }}</dd><dt>What to do</dt><dd>Ask the person who runs your server to check it. Scripts are still checked against the last copy, and each one says so.</dd>{% endif %}
-<dt>Comes from</dt><dd>{{ f.host }}</dd><dt>Last updated</dt><dd>{% if let Some(at) = f.checked %}{{ at }}{% else %}Not yet{% endif %}</dd><dt>Looks for updates</dt><dd>{{ f.every }}</dd><dt>{% if f.kind == FeedKind::Techniques %}Techniques{% else %}Entries in use{% endif %}</dt><dd>{{ f.indicators }}</dd>
-{% if let Some(unused) = &f.unused %}<dt>Entries not used</dt><dd>{{ unused }}. Brigalow uses entries that name one file, domain, address or link. The rest need several things to be true together, are of another kind, or aren’t certain enough.</dd>{% endif %}
-{% if f.kind == FeedKind::Techniques %}<dt>What it’s for</dt><dd>Explains findings to reviewers, with a link to read more. It never blocks a script, and has no files or addresses to compare with.</dd></dl>{% else %}<dt>When a script mentions one</dt><dd>{% if f.blocks %}It’s blocked. A name under a listed domain goes to a reviewer instead.{% else %}It goes to a reviewer. A listed file is still blocked.{% endif %}</dd></dl>{% endif %}
-</section>{% endfor %}
+{% for f in feeds %}{% if let Some((since, problem)) = &f.failing %}<section class="panel" aria-label="{{ f.name }}" data-tone="bad">
+<div class="panel-header"><h2>{{ f.name }} can’t update</h2></div>
+<dl class="details"><dt>What’s wrong</dt><dd>{{ problem }}</dd><dt>Since</dt><dd>{{ since }}</dd><dt>What to do</dt><dd>Ask the person who runs your server to check it. Scripts are still checked against the last copy.</dd></dl>
+</section>{% endif %}{% endfor %}
+{% if !feeds.is_empty() %}<section class="panel" aria-labelledby="lists-heading"><div class="panel-header"><h2 id="lists-heading">Lists in use</h2></div>
+<table class="table" data-even><thead><tr><th scope="col">List</th><th scope="col">Entries</th><th scope="col">When a file mentions a listed address</th><th scope="col">Last updated</th></tr></thead><tbody>
+{% for f in feeds %}<tr><td data-label="List"><span class="note">{{ f.name }}<small>{{ f.host }}</small></span></td><td data-label="Entries" data-number>{{ f.indicators }}</td><td data-label="When a file mentions a listed address">{% if f.kind == FeedKind::Techniques %}It explains the finding{% else if f.blocks %}It’s blocked{% else %}It goes to a reviewer{% endif %}</td><td data-label="Last updated">{% if let Some(at) = f.checked %}{{ at }}{% else %}<span class="badge" data-tone="warn">Loading for the first time</span>{% endif %}</td></tr>{% endfor %}
+</tbody></table></section>{% endif %}
 {% if feeds.is_empty() %}<section class="panel" aria-labelledby="none-heading"><div class="panel-header"><h2 id="none-heading">No lists yet</h2><p>Brigalow can use any threat feed that supports TAXII 2.1, a standard way to share this information.</p></div>
 <ol class="how"><li>Ask your security team which feeds you already get, or can join.</li><li>For each one, ask for the address of its collection, and a username and password or token.</li><li>Give those to the person who runs your server, with the guide called “Check scripts against threat lists” from Brigalow’s documentation.</li></ol></section>{% endif %}
 {% endblock %}

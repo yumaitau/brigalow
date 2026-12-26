@@ -426,7 +426,7 @@ textarea[data-slot="input"] {
 .page-heading p,
 .panel-header p,
 .hint {
-  max-width: 75ch;
+  max-width: 100ch;
   color: var(--ui-muted-foreground);
 }
 
@@ -457,11 +457,64 @@ textarea[data-slot="input"] {
   gap: var(--space-3) var(--space-6);
 }
 
-.panel-header + :is(.panel-body, .details, .table, .empty, .source),
-.details + :is(.source, .table),
-.filters + :is(.table, .empty),
+/* Space separates a heading from what's under it. A line is only for things that repeat, such as rows. */
+.panel-header + :is(.panel-body, .details, .empty) {
+  padding-block-start: 0;
+}
+
+.panel-header + .source,
+.details + .source,
 .table + .panel-body {
   border-top: 1px solid var(--ui-border);
+}
+
+/* Something people rarely need stays closed until they do. */
+.disclosure > summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--space-3);
+  width: auto;
+  padding: var(--space-4) var(--space-5);
+  color: inherit;
+  font-size: var(--text-body);
+  list-style: none;
+}
+
+.disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.disclosure > summary::before {
+  content: "";
+  width: 0.5rem;
+  height: 0.5rem;
+  flex: none;
+  border-block-end: 2px solid var(--ui-muted-foreground);
+  border-inline-end: 2px solid var(--ui-muted-foreground);
+  transform: rotate(-45deg);
+}
+
+.disclosure > summary > small {
+  grid-column: 2;
+  color: var(--ui-muted-foreground);
+  font-size: var(--text-body);
+}
+
+.disclosure[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+.disclosure > summary:hover {
+  background: var(--ui-muted);
+}
+
+.details + .panel-body:not(.source) {
+  padding-block-start: 0;
+}
+
+.disclosure > summary + :is(.panel-body, .details, .empty) {
+  padding-block-start: 0;
 }
 
 .panel[data-tone="ok"] {
@@ -553,7 +606,7 @@ textarea[data-slot="input"] {
 .steps {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-3);
+  gap: var(--space-3) var(--space-5);
   padding: 0;
   list-style: none;
 }
@@ -562,27 +615,14 @@ textarea[data-slot="input"] {
   display: grid;
   align-content: start;
   gap: var(--space-1);
-  padding-block-start: var(--space-3);
-  border-top: 2px solid var(--ui-border);
   color: var(--ui-muted-foreground);
+  overflow-wrap: anywhere;
 }
 
 .steps strong {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-}
-
-.steps [data-mark="done"] {
-  border-color: var(--ok);
-}
-
-.steps [data-mark="now"] {
-  border-color: var(--brand);
-}
-
-.steps [data-mark="stopped"] {
-  border-color: var(--bad);
 }
 
 .steps :is([data-mark="done"], [data-mark="now"], [data-mark="stopped"]) strong {
@@ -595,6 +635,10 @@ textarea[data-slot="input"] {
 
 .steps [data-mark="stopped"] .icon {
   color: var(--bad);
+}
+
+.steps [data-mark="now"] .icon {
+  color: var(--brand);
 }
 
 time {
@@ -896,45 +940,6 @@ summary {
   display: none;
 }
 
-/* Summary */
-.tiles {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
-  gap: var(--space-4);
-}
-
-.tile {
-  display: grid;
-  align-content: start;
-  gap: var(--space-1);
-  padding: var(--space-4) var(--space-5);
-  border: 1px solid var(--ui-border);
-  border-radius: var(--radius-panel);
-  background: var(--ui-background);
-  color: var(--ui-foreground);
-  font-weight: var(--weight-regular);
-  text-decoration: none;
-}
-
-a.tile:hover {
-  border-color: var(--ui-input);
-}
-
-.tile-label {
-  color: var(--ui-muted-foreground);
-}
-
-.tile-value {
-  font-size: var(--text-title);
-  font-weight: var(--weight-semibold);
-  font-variant-numeric: tabular-nums;
-  line-height: 1.3;
-}
-
-.tile-value[data-tone="warn"] {
-  color: var(--warn);
-}
-
 /* Tables */
 .table {
   width: 100%;
@@ -949,8 +954,7 @@ a.tile:hover {
 }
 
 .table th {
-  padding-block: var(--space-2);
-  background: var(--ui-muted);
+  padding-block: 0 var(--space-2);
   color: var(--ui-muted-foreground);
   font-size: var(--text-label);
   font-weight: var(--weight-medium);
@@ -962,9 +966,35 @@ a.tile:hover {
   overflow-wrap: anywhere;
 }
 
+/* Numbers stay in one piece. */
+.table td[data-number] {
+  white-space: nowrap;
+}
+
+@media (min-width: 60rem) {
+  .table[data-notes] td:first-child {
+    min-width: 13rem;
+  }
+}
+
+/* On a tablet, or zoomed in on a laptop, four steps don't fit beside the menu. */
+@media (min-width: 48.01rem) and (max-width: 64rem) {
+  .steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .table time,
+  .table[data-log] td:nth-child(2) {
+    white-space: normal;
+  }
+
+  .table[data-log] :is(th, td):first-child {
+    width: 8rem;
+  }
+}
+
 /* Inside a coloured panel, a table takes the panel's colours. */
 .panel[data-tone] .table th {
-  background: none;
   color: var(--ui-foreground);
 }
 
@@ -1102,23 +1132,17 @@ a.tile:hover {
   overflow-wrap: anywhere;
 }
 
-/* Status */
-.badge {
+/* Status. Plain words when all is well. Only something people should notice gets a box. */
+.badge[data-tone="warn"],
+.badge[data-tone="bad"],
+.badge[data-tone="new"] {
   display: inline-block;
   padding: 0.125rem var(--space-2);
   border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius);
-  background: var(--ui-muted);
-  color: var(--ui-foreground);
   font-size: var(--text-label);
   font-weight: var(--weight-medium);
   white-space: nowrap;
-}
-
-.badge[data-tone="ok"] {
-  border-color: var(--ok-line);
-  background: var(--ok-bg);
-  color: var(--ok);
 }
 
 .badge[data-tone="warn"] {
@@ -1141,14 +1165,14 @@ a.tile:hover {
 .file {
   width: 100%;
   padding: var(--space-6) var(--space-5);
-  border: 1px dashed var(--ui-input);
+  border: 0;
   border-radius: var(--ui-radius);
   background: var(--canvas);
   cursor: pointer;
 }
 
 .file:hover {
-  border-color: var(--ui-ring);
+  background: var(--ui-muted);
 }
 
 [data-slot="button"]:disabled {
@@ -1451,18 +1475,6 @@ body:has(.gate) {
     margin-block: 0;
   }
 
-  .tiles {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-3);
-  }
-
-  .tile {
-    padding: var(--space-3) var(--space-4);
-  }
-
-  .tile-label {
-    min-height: 3em;
-  }
 
   .details,
   .steps {

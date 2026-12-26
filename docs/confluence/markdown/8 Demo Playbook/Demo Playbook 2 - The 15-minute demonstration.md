@@ -42,7 +42,7 @@ Open `Get-Update.ps1`.
 
 1.  Open `Restart-PrintSpooler.ps1` as the author. Point out that there’s no approve button.
 2.  Switch to the reviewer’s window and open **Approvals**.
-3.  Choose **Review**. Show the finding, then the source.
+3.  Choose the script. Show the finding, then the source.
 
 ![The reviewer’s view](images/review.png)
 

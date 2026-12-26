@@ -49,9 +49,9 @@ Once a file has been checked, its page answers this directly. An *indicator of c
 | **Indicators of compromise found** | Something matched. The page says what, and on which list |
 | **No malware found, but addresses weren’t compared** | The malware scan was clean, but there was no list of addresses to compare with |
 
-Underneath, you can see each address the file mentions, and anything a script tried to connect to in the sandbox.
+If nothing was found, choose that line to open the details. They list each address the file mentions, and anything a script tried to connect to in the sandbox.
 
-“None found” means nothing matched what’s known today. It isn’t a promise that the file is safe.
+Nothing found means nothing matched what’s known today. It isn’t a promise that the file is safe.
 
 ## 3.4 What the numbers beside a finding mean
 

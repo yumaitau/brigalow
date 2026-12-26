@@ -69,7 +69,7 @@ Connect a feed with real indicators as well. With only ATT&CK connected, pages s
 
    Write `key-vault` exactly as shown. It says where the password is, and the file must never hold the password itself. The name has to match step 2. For a token, leave out `username`. For an open feed, leave out both.
 4. Add `--threat-feeds "$W/threat-feeds.json"` to `$W/app-command`, then run it.
-5. In Brigalow, open **Threat lists**. A feed says **Up to date** once it has loaded. A large one can take a few minutes the first time.
+5. In Brigalow, open **Threat lists**. A feed shows when it was last updated once it has loaded. A large one can take a few minutes the first time.
 
 **To change the password later,** run step 2 again. Brigalow reads it from Key Vault each time it updates the list, so there's nothing to restart.
 
@@ -109,7 +109,7 @@ If a feed is often wrong, set `on_match` to `review`, or raise `min_confidence`.
 
 ## What it doesn't do
 
-- It uses entries that name one thing. An entry such as "this address **and** that port" needs both to be true, so Brigalow counts it under **Entries not used** instead of guessing.
+- It uses entries that name one thing. An entry such as "this address **and** that port" needs both to be true, so Brigalow ignores it instead of guessing.
 - It ignores private addresses, and ranges so wide they'd match much of the internet.
 - A determined attacker can hide an address better than this can find it. The other checks still apply.
 - If a feed can't be updated, Brigalow keeps using its last copy, and each file's page says so. If a feed has never loaded, files can still be signed, and their pages say the list wasn't used.

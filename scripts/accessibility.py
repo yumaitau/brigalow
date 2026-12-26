@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Checks every page of Brigalow's website against WCAG 2.2 A and AA with axe-core, on a wide screen and a narrow one.
+It also looks for anything cut off, on those and on a screen in between.
 
     BRIGALOW_UI_DIR=/tmp/pages cargo test -p brigalow-server --lib
     python3 scripts/accessibility.py /tmp/pages
@@ -31,7 +32,9 @@ CHROMES = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browse
 # An email isn't a web page, so it has no landmarks. The browser leaves this page as soon as it opens.
 EMAIL_RULES = {"region", "landmark-one-main"}
 SKIP = {"sign-in-complete"}
-WIDTHS = (1280, 320)
+WIDTHS = (1280, 320, 800)
+# The rules give the same answers at every width, so here it only looks for what's cut off.
+BETWEEN = 800
 KINDS = {".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2"}
 # Opens each page in a frame of the right width, runs axe-core inside it, and sends back what it says.
 RUNNER = """<!doctype html><title>Checking</title><style>body{margin:0}iframe{border:0;height:900px}</style><body><script>
@@ -48,7 +51,7 @@ function cutOff(e, view, width) {
   return true;
 }
 (async () => {
-  const pages = %s, widths = %s, found = [];
+  const pages = %s, widths = %s, between = %s, found = [];
   let checked = 0;
   const soon = (what, wait) => Promise.race([wait, new Promise((_, fail) => setTimeout(() => fail(what + ' took too long'), 20000))]);
   for (const width of widths) for (const page of pages) {
@@ -60,9 +63,15 @@ function cutOff(e, view, width) {
       const inside = frame.contentDocument;
       await soon('Loading axe-core', new Promise((done, fail) => { const s = inside.createElement('script'); s.src = '/axe.js'; s.onload = done; s.onerror = fail; inside.head.append(s); }));
       const tags = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'];
-      const result = await soon('Checking it', frame.contentWindow.axe.run(inside, { runOnly: { type: 'tag', values: tags } }));
-      for (const v of result.violations) for (const n of v.nodes) found.push({ page, width, rule: v.id, help: v.help, html: n.html.slice(0, 160) });
-      for (const e of inside.querySelectorAll('body *')) if (cutOff(e, frame.contentWindow, width)) found.push({ page, width, rule: 'reflow', help: 'Part of this is off the side of the screen', html: e.outerHTML.slice(0, 160) });
+      const look = async part => {
+        const result = width === between ? { violations: [] } : await soon('Checking it', frame.contentWindow.axe.run(part, { runOnly: { type: 'tag', values: tags } }));
+        for (const v of result.violations) for (const n of v.nodes) found.push({ page, width, rule: v.id, help: v.help, html: n.html.slice(0, 160) });
+        for (const e of part.querySelectorAll('*')) if (cutOff(e, frame.contentWindow, width)) found.push({ page, width, rule: 'reflow', help: 'Part of this is off the side of the screen', html: e.outerHTML.slice(0, 160) });
+      };
+      // axe-core skips what nobody can see, so open everything that starts closed.
+      for (const e of inside.querySelectorAll('details')) e.open = true;
+      await look(inside);
+      for (const box of inside.querySelectorAll('[popover]')) { box.showPopover(); await look(box); box.hidePopover(); }
       checked += 1;
     } catch (error) { found.push({ page, width, rule: 'could-not-check', help: String(error), html: '' }); }
     frame.remove();
@@ -112,7 +121,7 @@ def main():
             path = self.path.split("?")[0]
             name = pathlib.PurePosixPath(path).name
             if path == "/":
-                return self.reply((RUNNER % (json.dumps(pages), json.dumps(WIDTHS))).encode())
+                return self.reply((RUNNER % (json.dumps(pages), json.dumps(WIDTHS), BETWEEN)).encode())
             if path == "/axe.js":
                 return self.reply(axe, KINDS[".js"])
             if path.startswith("/pages/"):

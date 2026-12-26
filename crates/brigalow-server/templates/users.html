@@ -1,20 +1,20 @@
 {% extends "app.html" %}
 {% block title %}Users · Brigalow{% endblock %}
 {% block content %}
-<header class="page-header"><div class="page-heading"><h1>Users</h1><p>Roles come from two places: groups in {{ provider }}, and what you give people here. <a href="/orgs/{{ shell.org }}/help/people">How to manage access</a></p></div></header>
+<header class="page-header"><div class="page-heading"><h1>Users</h1><p><a href="/orgs/{{ shell.org }}/help/people">How to manage access</a></p></div></header>
 <form class="search" role="search" action="/orgs/{{ shell.org }}/users"><label class="unseen" for="q">Search users</label><input data-slot="input" id="q" name="q" type="search" value="{{ search }}" placeholder="Name, email or role" maxlength="200"><button data-slot="button" type="submit">Search</button></form>
 {% if !waiting.is_empty() %}<section class="panel" aria-labelledby="waiting-heading">
-<div class="panel-header"><h2 id="waiting-heading">Waiting for access</h2><p>They’ve signed in but can’t do anything until you give them a role.</p></div>
+<div class="panel-header panel-header-row"><div><h2 id="waiting-heading">Waiting for access</h2>{% if waiting.len() > 1 %}<p>Choose a name to give someone access.</p>{% endif %}</div>{% if let Some(first) = waiting.first() %}<a data-slot="button" data-variant="solid" href="/orgs/{{ shell.org }}/users/{{ first.key }}">Give {{ first.name }} access</a>{% endif %}</div>
 <table class="table" data-even>
-<thead><tr><th scope="col">Name</th><th scope="col">Sign-in name</th><th scope="col">Signed in</th><th scope="col">Access</th></tr></thead>
-<tbody>{% for r in waiting %}<tr><td data-label="Name">{{ r.name }}</td><td data-label="Sign-in name">{{ r.login }}</td><td data-label="Signed in">{{ r.seen }}</td><td data-label="Access"><a data-slot="button" data-variant="solid" data-row-action href="/orgs/{{ shell.org }}/users/{{ r.key }}" aria-label="Give access to {{ r.name }}">Give access</a></td></tr>{% endfor %}</tbody>
+<thead><tr><th scope="col">Name</th><th scope="col">Sign-in name</th><th scope="col">Signed in</th></tr></thead>
+<tbody>{% for r in waiting %}<tr><td data-label="Name"><a class="cell-link" href="/orgs/{{ shell.org }}/users/{{ r.key }}">{{ r.name }}</a></td><td data-label="Sign-in name">{{ r.login }}</td><td data-label="Signed in">{{ r.seen }}</td></tr>{% endfor %}</tbody>
 </table>
 </section>{% endif %}
 <section class="panel" aria-labelledby="people-heading">
-<div class="panel-header"><h2 id="people-heading">People with a role</h2><p>Someone new? Ask them to open Brigalow and sign in once. They’ll then appear on this page.</p></div>
+<div class="panel-header"><h2 id="people-heading">People with a role</h2><p>To add someone, ask them to sign in once.</p></div>
 {% if people.is_empty() %}<p class="empty">{% if search.is_empty() %}Nobody yet.{% else %}Nobody matches “{{ search }}”.{% endif %}</p>{% else %}<table class="table" data-even>
-<thead><tr><th scope="col">Name</th><th scope="col">Roles</th><th scope="col">Status</th><th scope="col">Last signed in</th></tr></thead>
-<tbody>{% for r in people %}<tr><td data-label="Name"><span class="note"><a class="cell-link" href="/orgs/{{ shell.org }}/users/{{ r.key }}">{{ r.name }}</a><small>{{ r.login }}</small></span></td><td data-label="Roles"><span class="note">{{ r.roles }}<small>{{ r.source }}</small></span></td><td data-label="Status"><span class="badge" data-tone="{{ r.tone }}">{{ r.status }}</span></td><td data-label="Last signed in">{{ r.seen }}</td></tr>{% endfor %}</tbody>
+<thead><tr><th scope="col">Name</th><th scope="col">Roles</th><th scope="col">Last signed in</th></tr></thead>
+<tbody>{% for r in people %}<tr><td data-label="Name"><span class="note"><a class="cell-link" href="/orgs/{{ shell.org }}/users/{{ r.key }}">{{ r.name }}</a><small>{{ r.login }}</small>{% if r.tone == "bad" %}<span class="badge" data-tone="bad">{{ r.status }}</span>{% endif %}</span></td><td data-label="Roles"><span class="note">{{ r.roles }}<small>{{ r.source }}</small></span></td><td data-label="Last signed in">{{ r.seen }}</td></tr>{% endfor %}</tbody>
 </table>{% endif %}
 </section>
 {% endblock %}

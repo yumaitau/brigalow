@@ -30,6 +30,6 @@ Brigalow keeps trying while either is down. When email is back, it sends the one
 
 3.  For email, choose **Send me a test email**. For a threat list, wait five minutes and refresh the page.
 
-**Check it worked.** The page says **Working** or **Up to date**. If email was down for more than a day, look at **Approvals**, **Users** and **Threat lists** for anything people weren’t told about.
+**Check it worked.** The **Email** page says **Working**, and the red box on **Threat lists** is gone. If email was down for more than a day, look at **Approvals**, **Users** and **Threat lists** for anything people weren’t told about.
 
 **Record.** How long it was down, and why.

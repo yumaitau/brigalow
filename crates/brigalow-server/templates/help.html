@@ -1,9 +1,9 @@
 {% extends "app.html" %}
 {% block title %}Help · Brigalow{% endblock %}
 {% block content %}
-<header class="page-header"><div class="page-heading"><h1>Help</h1><p>Step-by-step guides for what people do most. New here? Start with <a href="/orgs/{{ shell.org }}/help/start">How Brigalow works</a>.</p></div></header>
-<section class="panel" aria-labelledby="yours-heading"><div class="panel-header"><h2 id="yours-heading">Guides for you</h2><p>Based on your role: {{ shell.role }}.</p></div>
-<ul class="guides">{% for t in yours %}<li><a href="/orgs/{{ shell.org }}/help/{{ t.slug }}">{{ t.title }}</a><span>{{ t.summary }}</span></li>{% endfor %}</ul></section>
-{% if !others.is_empty() %}<section class="panel" aria-labelledby="others-heading"><div class="panel-header"><h2 id="others-heading">Guides for other roles</h2><p>You can read these, but some buttons in them won’t show for you.</p></div>
-<ul class="guides">{% for t in others %}<li><a href="/orgs/{{ shell.org }}/help/{{ t.slug }}">{{ t.title }}</a><span>{{ t.summary }}</span></li>{% endfor %}</ul></section>{% endif %}
+<header class="page-header"><div class="page-heading"><h1>Help</h1></div></header>
+<section class="panel" aria-labelledby="yours-heading"><div class="panel-header"><h2 id="yours-heading">Guides for you</h2></div>
+<ul class="guides">{% for t in yours %}<li><a href="/orgs/{{ shell.org }}/help/{{ t.slug }}">{{ t.title }}</a></li>{% endfor %}</ul></section>
+{% if !others.is_empty() %}<section class="panel" aria-labelledby="others-heading"><div class="panel-header"><h2 id="others-heading">Guides for other roles</h2></div>
+<ul class="guides">{% for t in others %}<li><a href="/orgs/{{ shell.org }}/help/{{ t.slug }}">{{ t.title }}</a></li>{% endfor %}</ul></section>{% endif %}
 {% endblock %}

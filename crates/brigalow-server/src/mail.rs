@@ -1152,8 +1152,6 @@ pub(crate) struct Sender {
     pub sent: Option<When>,
     pub failing: Option<(When, String)>,
     pub waiting: i64,
-    pub after: Vec<u32>,
-    pub before: Vec<u32>,
     /// People with a role but no address to write to.
     pub unreachable: Vec<String>,
 }
@@ -1196,8 +1194,6 @@ pub async fn page(
                 sent: status.sent_at.map(When),
                 failing: status.failing_since.map(When).zip(status.problem),
                 waiting: status.waiting,
-                after: mailer.after.clone(),
-                before: mailer.before.clone(),
                 unreachable: tenant
                     .users()
                     .await?

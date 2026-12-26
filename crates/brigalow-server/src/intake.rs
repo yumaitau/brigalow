@@ -924,13 +924,8 @@ async fn people_in(state: &AppState, p: &Principal, listed: &[Listed]) -> Result
     let actors = listed.iter().flat_map(involved);
     Ok(People::load(&state.store.tenant(p.org_id), &p.actor, actors).await?)
 }
-/// Counts for the overview, over the same uploads the scripts page lists for this person.
+/// The newest uploads, for the overview.
 pub(crate) struct Summary {
-    pub total: usize,
-    pub review: usize,
-    pub busy: usize,
-    pub signed: usize,
-    pub stopped: usize,
     pub all: bool,
     pub recent: Vec<Row>,
 }
@@ -943,13 +938,7 @@ pub(crate) async fn summary(state: &AppState, p: &Principal) -> Result<Summary> 
         .await?;
     crate::again::mark(state, p.org_id, listed.iter_mut()).await?;
     let people = people_in(state, p, &listed[..listed.len().min(5)]).await?;
-    let count = |f: fn(&Status) -> bool| listed.iter().filter(|l| f(&status(l))).count();
     Ok(Summary {
-        total: listed.len(),
-        review: count(|s| s.tone == "warn"),
-        busy: count(|s| s.busy),
-        signed: count(|s| Show::Signed.includes(s)),
-        stopped: count(|s| Show::Stopped.includes(s)),
         all,
         recent: listed
             .iter()
@@ -1368,8 +1357,6 @@ pub(crate) struct PageTemplate {
     pub checked: bool,
     pub engine: String,
     pub reference: Option<String>,
-    /// Lines in the whole script.
-    pub total: usize,
     /// The lines this page shows. A script is one section, and an Office file has one for each module.
     pub sections: Vec<Section>,
     pub pages: Vec<SourcePage>,
@@ -1940,7 +1927,6 @@ pub(crate) fn view(
             .map(|r| r.antivirus.engine.clone())
             .unwrap_or_default(),
         reference: listed.intake.reference.clone(),
-        total,
         sections: reading.sections(skipped),
         part: if last_page > 1 && kind != Kind::Script {
             Some(format!("part {page} of {last_page}"))

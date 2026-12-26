@@ -183,7 +183,6 @@ fn threat_lists(trouble: bool) -> ThreatsTemplate {
         name: name.into(),
         kind: FeedKind::Indicators,
         host: host.into(),
-        every: "Every hour".into(),
         blocks: true,
         checked: Some(When(NOW - 900)),
         failing: failing.then(|| {
@@ -193,7 +192,6 @@ fn threat_lists(trouble: bool) -> ThreatsTemplate {
             )
         }),
         indicators: "48,213".into(),
-        unused: Some("1,902".into()),
     };
     ThreatsTemplate {
         shell: Shell {
@@ -205,9 +203,7 @@ fn threat_lists(trouble: bool) -> ThreatsTemplate {
                 feed("Example CERT", "taxii.cert.example", false),
                 FeedView {
                     kind: FeedKind::Techniques,
-                    every: "Every day".into(),
                     indicators: "706".into(),
-                    unused: None,
                     ..feed("MITRE ATT&CK", "attack-taxii.mitre.org", false)
                 },
                 feed("Industry sharing group", "feeds.example.org", true),
@@ -287,8 +283,6 @@ fn email(problem: Option<&str>) -> EmailTemplate {
             sent: Some(When(NOW - 1800)),
             failing: problem.map(|p| (When(NOW - 1200), p.into())),
             waiting: if problem.is_some() { 3 } else { 0 },
-            after: vec![24],
-            before: vec![24],
             unreachable: vec!["Lee Park".into()],
         }),
         tested: false,
@@ -655,7 +649,13 @@ fn sample(kind: Sample) -> (Listed, String) {
                 required: 1,
                 ttl_seconds: 86400 * 7,
             };
-            Approval::new(rule, who.into(), at).unwrap()
+            let mut approval = Approval::new(rule, who.into(), at).unwrap();
+            if kind == Approved {
+                approval
+                    .decide(&person("alex"), Decision::Approve, at + 1500)
+                    .unwrap();
+            }
+            approval
         }),
         closed_at: (kind != Waiting).then_some(at + 1500),
         decisions: match kind {
@@ -1142,8 +1142,6 @@ fn folder_list(viewer: &str, takes: Takes) -> folders::IndexTemplate {
     }
 }
 fn overview(viewer: &str) -> HomeTemplate {
-    let all = rows(viewer);
-    let count = |show: Show| all.iter().filter(|r| show.includes(&r.status)).count();
     HomeTemplate {
         shell: if viewer == "sam" {
             developer("overview")
@@ -1152,14 +1150,8 @@ fn overview(viewer: &str) -> HomeTemplate {
         },
         request_id: Uuid::nil(),
         can_manage: viewer != "sam",
-        is_approver: viewer != "sam",
-        pending: if viewer == "sam" { 1 } else { 3 },
+        no_projects: false,
         uploads: Some(Summary {
-            total: all.len(),
-            review: count(Show::Review),
-            busy: count(Show::Busy),
-            signed: count(Show::Signed),
-            stopped: count(Show::Stopped),
             all: viewer != "sam",
             recent: rows(viewer).into_iter().take(5).collect(),
         }),
@@ -1220,7 +1212,7 @@ fn request(is_script: bool, rejected: bool) -> RequestTemplate<'static> {
         policy_name: "release-windows",
         key_id: Uuid::from_u128(11).to_string(),
         algorithm: "RSA-3072",
-        trust: "Private anchor",
+        trust: "Self-hosted trust",
         claims: vec![
             (
                 "iss",
@@ -1260,8 +1252,6 @@ fn pages() -> Vec<(&'static str, String)> {
                         ..shell("overview")
                     },
                     can_manage: false,
-                    is_approver: false,
-                    pending: 0,
                     uploads: None,
                     ..overview("alex")
                 }
@@ -1378,7 +1368,7 @@ fn pages() -> Vec<(&'static str, String)> {
             };
             let entries = vec![entry(1, "Restart-IIS.ps1", Some("Jo Nguyen")), entry(2, "ToolSetup.exe", Some("Alex Chen"))];
             let mut page = crate::register::sample(administrator("scripts"), entries, "blocked");
-            (page.total, page.unread, page.older) = (2, 0, None);
+            (page.total, page.older) = (2, None);
             render(page.render())
         }),
         ("scripts-latest", {
@@ -1699,7 +1689,6 @@ fn pages() -> Vec<(&'static str, String)> {
                         users::row(&user("Priya Shah", &[Role::OrgAdmin], &[], false), ENTRA),
                         users::row(&user("Sam Riley", &[], &[Role::Submitter], false), ENTRA),
                     ],
-                    provider: ENTRA,
                 }
                 .render(),
             ),
@@ -1736,7 +1725,6 @@ fn pages() -> Vec<(&'static str, String)> {
                         failing_feeds: vec!["Backup".into()],
                         ..administrator("overview")
                     },
-                    is_approver: false,
                     ..overview("alex")
                 }
                 .render(),
@@ -2252,7 +2240,6 @@ fn every_script_says_whether_anything_known_to_be_bad_was_found() {
     let clean = page("script-signed");
     for text in [
         "No known indicators of compromise found",
-        ">None found<",
         "Its fingerprints aren\u{2019}t on a threat list",
         "It didn\u{2019}t try to connect to anything",
         "Example CERT, 48,213 entries, updated <time",
@@ -2320,24 +2307,21 @@ fn threat_lists_and_email_pages_say_what_is_wrong() {
         "It didn\u{2019}t accept Brigalow",
         "48,213",
         ", 2 need attention",
-        "Explains findings to reviewers",
+        "It explains the finding",
         "706",
+        "can\u{2019}t update",
     ] {
         assert!(lists.contains(text), "{text}");
     }
     let quiet = page("threats-quiet");
-    assert!(quiet.contains("Up to date") && !quiet.contains("now on a threat list"));
+    assert!(quiet.contains("48,213") && !quiet.contains("now on a threat list"));
+    assert!(!quiet.contains("can\u{2019}t update"));
     assert!(page("threats-none").contains("No lists yet"));
     let listed = page("script-listed");
     assert!(listed.contains("This signed script is now on a threat list"));
-    assert!(!listed.contains("Download signed script") && !listed.contains("Download it and use"));
+    assert!(!listed.contains("Download signed script") && !listed.contains("Use this copy"));
     let failing = page("email-failing");
-    for text in [
-        "Not getting through",
-        "send from this mailbox",
-        "Lee Park",
-        "again after 24 hours",
-    ] {
+    for text in ["Not getting through", "send from this mailbox", "Lee Park"] {
         assert!(failing.contains(text), "{text}");
     }
     assert!(page("email").contains(">Working<"));
@@ -2356,11 +2340,12 @@ fn retention_pages_say_when_files_go_and_how_to_stop_it() {
     ] {
         assert!(starting.contains(text), "{text}");
     }
-    assert!(page("retention").contains("Old files are deleted automatically"));
-    assert!(page("retention-none").contains("Files are kept for good"));
+    let running = page("retention");
+    assert!(running.contains("Kept for 365 days") && running.contains("Kept for 90 days"));
+    assert!(page("retention-none").contains("Kept for good"));
     let auditor = page("retention-auditor");
     assert!(
-        auditor.contains("Only an administrator can change this")
+        auditor.contains("Only an administrator can change how long files are kept")
             && !auditor.contains("<input data-slot")
     );
     let error = page("retention-error");
@@ -2374,17 +2359,91 @@ fn retention_pages_say_when_files_go_and_how_to_stop_it() {
     );
     assert!(!deleted.contains("Download signed") && !deleted.contains("Download the original"));
 }
+/// Tidying a page must never take these away. People need them before they choose something they can't undo.
+#[test]
+fn safety_messages_stay() {
+    for (name, text) in [
+        (
+            "scripts",
+            "Take out passwords and private information first",
+        ),
+        (
+            "scripts-with-everything",
+            "Take out passwords and private information first",
+        ),
+        (
+            "folders",
+            "Take out passwords and private information first",
+        ),
+        ("folder", "Take out passwords and private information first"),
+        ("folder", "don\u{2019}t assume they\u{2019}re safe"),
+        ("scripts", "100 MB at once"),
+        ("retention", "Old files are deleted for good"),
+        ("retention-none", "Old files are deleted for good"),
+        ("retention-starting", "will be deleted for good then"),
+        ("policies", "You can\u{2019}t change or delete a policy"),
+        (
+            "policies",
+            "signatures stop working when the certificate ends",
+        ),
+        (
+            "policies",
+            "Nobody can approve their own request, and one rejection stops it",
+        ),
+        ("policies", "Risky uploaded files are never signed this way"),
+        (
+            "key-detail",
+            "You can\u{2019}t change the certificate after that",
+        ),
+        ("key-detail", "You can\u{2019}t turn it back on"),
+        ("user", "stops them signing in again"),
+        ("script-can-stop", "Copies already on computers still run"),
+        ("script-can-stop", "You can\u{2019}t undo this"),
+        (
+            "script-news-reader",
+            "Copies already on computers still run",
+        ),
+        (
+            "script-news-stopped",
+            "copies already on computers still run",
+        ),
+        ("script-listed", "copies already on computers still run"),
+        ("script-signed", "Use this copy, not the original"),
+        ("macro-signed", "Use this copy, not the original"),
+        ("installer-signed", "Use this copy, not the original"),
+        ("threats", "copies already on computers still run"),
+        ("request", "Checks before signing"),
+    ] {
+        let page = pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+        assert!(page.contains(text), "{name}: {text}");
+    }
+    // "Nothing found" is never left to look like a promise, even before the details are opened.
+    for name in [
+        "script-review",
+        "script-signed",
+        "macro-review",
+        "program-review",
+    ] {
+        let page = pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+        let (_, after) = page
+            .split_once("No known indicators of compromise found")
+            .unwrap();
+        let shown = after.split("</summary>").next().unwrap();
+        assert!(
+            shown.contains("It doesn\u{2019}t prove that it\u{2019}s safe"),
+            "{name}"
+        );
+    }
+}
 #[test]
 fn a_hold_is_shown_only_to_people_who_look_into_things() {
     let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
     // The uploader's own page never mentions it.
     assert!(!page("script-signed").to_lowercase().contains("on hold"));
     let can = page("script-can-hold");
-    assert!(can.contains("Keep this file for an investigation") && can.contains(">Put on hold<"));
-    assert!(
-        can.contains("The person who uploaded it isn\u{2019}t told")
-            && !can.contains("End the hold")
-    );
+    assert!(can.contains(">Put on hold<") && !can.contains("End the hold"));
+    // Nobody has to wonder, before they choose it, whether the uploader finds out.
+    assert!(can.contains("the person who uploaded it isn\u{2019}t told"));
     let held = page("script-on-hold");
     for text in [
         "This file is on hold",
@@ -2399,7 +2458,7 @@ fn a_hold_is_shown_only_to_people_who_look_into_things() {
     assert!(ending.contains("hold ends <time") && ending.contains(">Put on hold<"));
     let list = page("retention");
     assert!(list.contains("Files on hold") && list.contains("Ends <time"));
-    assert!(page("retention-none").contains("None."));
+    assert!(!page("retention-none").contains("Files on hold"));
 }
 /// Guides are only useful while they match the screen.
 /// What people copy into Azure DevOps and GitHub, which nobody can test for them first.
@@ -2745,13 +2804,17 @@ fn a_signed_file_says_what_was_found_since() {
         "script-listed",
     ] {
         let blocked = page(name);
-        assert!(blocked.contains("Now blocked"), "{name}");
+        assert!(
+            blocked.contains("Nobody can download it from Brigalow"),
+            "{name}"
+        );
+        assert!(blocked.contains("Downloads stopped"), "{name}");
         for wrong in [
             fine,
             "Download signed script",
             "Download the original",
             "The signed copy",
-            "Ready to download",
+            "Use this copy",
             "No known indicators of compromise found",
             ">None found<",
             ">Nothing risky found<",
@@ -2804,7 +2867,7 @@ fn programs_are_shown_for_what_they_are() {
     let review = page("installer-review");
     for text in [
         "This installer needs your decision",
-        "Check where it came from",
+        "Check it with the people who made the installer",
         "About this installer",
         "Built by the Tools team",
         "<dt>Product</dt><dd>Sample Tools</dd>",
@@ -2867,11 +2930,11 @@ fn folders_say_what_happened_and_never_decide() {
     let mine = page("folder");
     for text in [
         "1 still being checked",
-        ">2 of 8<",
         "Month end/Archive/Get-LargeFiles.ps1",
         "Download 2 signed copies (.zip)",
         "Download the report (.csv)",
-        "Changed something, or didn\u{2019}t finish sending?",
+        "Send this folder again",
+        "Only files that are new, changed or unfinished are sent",
         "Already signed",
         "Brigalow can\u{2019}t sign macros in .xls files",
     ] {
@@ -2880,7 +2943,7 @@ fn folders_say_what_happened_and_never_decide() {
     // The files' own places in the folder are in the link, so it never gives out different ones later.
     assert!(mine.contains("signed?from=Profiles%2FRemove-StaleProfiles.ps1&to="));
     let review = page("folder-review");
-    assert!(review.contains("They\u{2019}re all waiting for you"));
+    assert_eq!(review.matches("Waiting for you").count(), 2);
     assert!(!review.contains(">Month end/Get-LargeFiles.ps1<") && !review.contains("Send what"));
     // The script that sends files is only there with its form.
     for name in ["folders", "folders-all", "folder", "folder-review"] {
@@ -2908,7 +2971,7 @@ fn folders_say_what_happened_and_never_decide() {
     assert!(page("folder-sending").contains("Sending: 8 of 120 so far"));
     assert!(page("script-from-folder-decided").contains("Review the next file in Finance scripts"));
     assert!(review.contains(">Review the next file</a>"));
-    for name in ["folders", "folder"] {
+    for name in ["folders", "folder", "scripts", "scripts-with-everything"] {
         assert!(page(name).contains("Take out passwords"), "{name}");
     }
     let left_out = page("folder-left-out");
@@ -2919,7 +2982,7 @@ fn folders_say_what_happened_and_never_decide() {
     let file = page("script-from-folder");
     assert!(file.contains("From Finance scripts/Print servers/Restart-PrintSpooler.ps1"));
     let queue = page("approvals-folder");
-    assert!(queue.contains("folder, 34 files") && queue.contains(">Open folder</a>"));
+    assert!(queue.contains("folder, 34 files") && queue.contains(">Finance scripts</a>"));
     // Office files are only offered where they're turned on. Otherwise the report just mentions them.
     let endings = |name: &str| {
         let html = page(name);
@@ -3185,11 +3248,11 @@ fn every_ending_says_why_who_when_and_what_next() {
         ),
         (
             "script-approved",
-            vec!["<dt>Approved by</dt><dd>Alex Chen", "Download it"],
+            vec!["<dt>Approved by</dt><dd>Alex Chen", "Use this copy"],
         ),
         (
             "script-signed",
-            vec!["They found nothing risky", "Download it"],
+            vec!["They found nothing risky", "Use this copy"],
         ),
         (
             "request-rejected",
@@ -3204,8 +3267,13 @@ fn every_ending_says_why_who_when_and_what_next() {
         for text in expected {
             assert!(html.contains(text), "{name}: {text}");
         }
-        let when = "<dt>When</dt><dd><time datetime=\"2026-12-2";
+        // The steps under a signed file already say when.
+        let when = match name {
+            "script-signed" | "script-approved" => "</strong><span><time datetime=\"2026-12-2",
+            _ => "<dt>When</dt><dd><time datetime=\"2026-12-2",
+        };
         assert!(html.contains(when), "{name}: {when}");
+        assert!(!html.contains("Not completed"), "{name}");
         assert!(
             name.starts_with("script-signed")
                 || name == "script-approved"
@@ -3259,7 +3327,6 @@ fn keys_and_policies_pages_say_what_each_thing_does_before_someone_does_it() {
     has(
         "keys",
         &[
-            "can\u{2019}t be copied out",
             "A certificate ends soon",
             "Expires in 9 days",
             "Renews itself",
@@ -3274,7 +3341,6 @@ fn keys_and_policies_pages_say_what_each_thing_does_before_someone_does_it() {
             ">Import certificate<",
             ">Activate key<",
             ">Disable key<",
-            "can\u{2019}t show it or copy it out",
             "Disable this key for good?",
         ],
     );
@@ -3300,7 +3366,7 @@ fn keys_and_policies_pages_say_what_each_thing_does_before_someone_does_it() {
             "2 of 3 named people, within 24 hours",
             "In use for uploads that pass every check",
             "In use for uploads a person has to approve",
-            "can\u{2019}t be changed or deleted afterwards",
+            "You can\u{2019}t change or delete a policy",
             "Alex Nguyen",
             "Open now",
             "2 of 10",

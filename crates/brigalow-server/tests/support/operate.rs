@@ -125,7 +125,7 @@ async fn at_usr_01_administrators_decide_who_gets_in() {
     assert!(waiting.contains("kim Example") && waiting.contains(", 1 waiting for access"));
     assert!(people.contains("priya Example") && !people.contains("kim Example"));
     let key = |page: &str, name: &str| {
-        let (before, _) = page.split_once(&format!("Give access to {name}")).unwrap();
+        let (before, _) = page.split_once(&format!(">{name}</a>")).unwrap();
         let (_, link) = before.rsplit_once("/users/").unwrap();
         link.split('"').next().unwrap().to_owned()
     };

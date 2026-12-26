@@ -13,7 +13,7 @@ For a Word, Excel or PowerPoint file, read guide 8 as well. For a program or ins
 ## 5.2 Open a script to review
 
 1.  Choose **Approvals**. The orange number is how many are waiting for you.
-2.  Under **Waiting for you**, choose **Review** beside one. The most urgent is first.
+2.  Under **Waiting for you**, choose a file. The most urgent is first, and **Review the next file** opens it.
 
 Some requests come from a build system that sends only a file’s fingerprint. Brigalow doesn’t have the file, so you can’t see inside it, and the checks haven’t looked at it. Check with the person who asked.
 
@@ -117,7 +117,7 @@ Nobody can download a file you’ve stopped, and you can’t undo it. Brigalow w
 
 ## 5.9 If you find something wrong later
 
-You can stop a signed file even if you or someone else approved it. Open its page and choose **Stop it** at the bottom. You need to be a reviewer, an administrator, or the person who uploaded it. Say why. Nobody can download it after that, and you can’t undo it. It stops every signed copy of the same file, and Brigalow won’t sign that file again. If someone else has uploaded the same file, ask an administrator to stop it.
+You can stop a signed file even if you or someone else approved it. Open its page and choose **Stop this file** at the bottom. You need to be a reviewer, an administrator, or the person who uploaded it. Say why. Nobody can download it after that, and you can’t undo it. It stops every signed copy of the same file, and Brigalow won’t sign that file again. If someone else has uploaded the same file, ask an administrator to stop it.
 
 Copies already on computers still run, so tell your IT security team as well.
 

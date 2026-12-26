@@ -26,7 +26,7 @@ You need the Key custodian role.
 
 1.  On Azure, make the key first and add it to the server’s settings (*Azure Deployment Guide*, section 9). With your own HSM, Brigalow makes the key for you.
 
-2.  Open **Keys** and go to **Add a key**. Choose the project. On Azure, enter the key’s ID from the settings. Otherwise, choose what the key is for and leave the algorithm on RSA-3072.
+2.  Open **Keys** and choose **Add a key**. Choose the project. On Azure, enter the key’s ID from the settings. Otherwise, choose what the key is for and leave the algorithm on RSA-3072.
 
 3.  Choose **Add key**. The key’s own page opens.
 

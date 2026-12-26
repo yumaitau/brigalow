@@ -179,7 +179,6 @@ pub(crate) struct RegisterTemplate {
     pub reviews: bool,
     pub carry: String,
     pub total: i64,
-    pub unread: i64,
     pub entries: Vec<Entry>,
     pub older: Option<Uuid>,
     pub first_page: bool,
@@ -219,7 +218,7 @@ pub async fn page(
     let find = query.find(&state, p).await?;
     let tenant = state.store.tenant(org);
     let mut files = tenant.signed(&find, query.after, PAGE + 1).await?;
-    let (total, unread) = tenant.count_signed(&find).await?;
+    let (total, _) = tenant.count_signed(&find).await?;
     let more = files.len() as i64 > PAGE;
     files.truncate(PAGE as usize);
     let people = people(&state, p, &p.actor, &files).await?;
@@ -242,7 +241,6 @@ pub async fn page(
         },
         carry: query.carry(),
         total,
-        unread,
         entries: files.iter().map(|f| Entry::new(f, &people)).collect(),
         older: files.last().filter(|_| more).map(|f| f.listed.intake.id),
         first_page: query.after.is_none(),
@@ -405,7 +403,6 @@ pub(crate) fn sample(shell: Shell, entries: Vec<Entry>, read: &'static str) -> R
         reviews: true,
         carry: String::new(),
         total: 312,
-        unread: if read == "yes" { 0 } else { 274 },
         entries,
         older: Some(Uuid::from_u128(9)),
         first_page: true,

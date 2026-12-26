@@ -12,7 +12,7 @@
 
 1.  Send them Brigalow’s address and ask them to sign in once. They’ll see a page saying they don’t have access yet.
 2.  Open **Users**. They’re under **Waiting for access**.
-3.  Choose **Give access** beside their name.
+3.  Choose their name.
 4.  Tick the roles they need.
 5.  If they’re a submitter, untick any type of file they shouldn’t upload. All are ticked to start with, including Office files and programs if you’ve turned those on.
 6.  Choose **Save access**, then ask them to sign in again.

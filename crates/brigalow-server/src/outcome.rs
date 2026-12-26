@@ -363,7 +363,9 @@ pub(crate) fn script(
                     Kind::Program => "Changing it",
                     Kind::Script => "Editing it",
                 };
-                outcome.rows.push((NEXT, Value::Text(format!("Download it and use this copy, not the original. {changing} breaks the signature. It\u{2019}s trusted only on computers your IT team has set up for your organisation\u{2019}s certificate."))));
+                // The Signed step under this already says when.
+                outcome.rows.retain(|(label, _)| *label != "When");
+                outcome.rows.push((NEXT, text(format!("Use this copy, not the original. {changing} breaks the signature."))));
             }
             outcome
         }
@@ -393,13 +395,7 @@ fn waiting(
             Kind::Macros => "These macros need your decision".into(),
             _ => format!("This {noun} needs your decision"),
         };
-        let read = match kind {
-            Kind::Macros => "Read what the checks found and all of the code below",
-            Kind::Program => "Check where it came from, and read everything below",
-            Kind::Script => "Read what the checks found and the source below",
-        };
-        let then = "then choose Approve or Reject at the bottom of the screen";
-        (headline, format!("{read}, {then}."))
+        (headline, String::new())
     } else {
         rows.push((
             "Waiting for",
@@ -586,7 +582,11 @@ fn brief(text: &str) -> String {
         return line;
     }
     let cut: String = line.chars().take(LONGEST).collect();
-    format!("{}\u{2026}", cut.trim_end())
+    let whole = cut.rsplit_once(' ').map_or(&*cut, |(words, _)| words);
+    format!(
+        "{}\u{2026}",
+        whole.trim_end_matches([',', '.', ';', ':', ' '])
+    )
 }
 
 /// One stage of a script's journey.
@@ -665,7 +665,7 @@ pub(crate) fn steps(listed: &Listed, people: &People) -> [Step; 4] {
     let closed = progress.and_then(|r| r.closed_at);
     let review = |mark, note: &str, at| step("Reviewed", mark, note, at);
     let review = match state {
-        "awaiting_approval" => review(Mark::Now, "Waiting for a decision", None),
+        "awaiting_approval" => review(Mark::Now, "Waiting", None),
         "rejected" => review(
             Mark::Stopped,
             "Rejected",
@@ -676,7 +676,10 @@ pub(crate) fn steps(listed: &Listed, people: &People) -> [Step; 4] {
             let names: Vec<_> = progress
                 .iter()
                 .flat_map(|r| approvals(r))
-                .map(|d| people.short(&d.actor))
+                .map(|d| match people.short(&d.actor) {
+                    you if you == "You" => "you".into(),
+                    name => name,
+                })
                 .collect();
             let approved = progress
                 .and_then(|r| r.approval.as_ref())
@@ -703,7 +706,7 @@ pub(crate) fn steps(listed: &Listed, people: &People) -> [Step; 4] {
         "signed" if listed.deleted_at.is_some() => {
             signed(Mark::Done, "No longer kept here", closed)
         }
-        "signed" => signed(Mark::Done, "Ready to download", closed),
+        "signed" => signed(Mark::Done, "", closed),
         "signing" | "gating" => signed(Mark::Now, "Creating the signature", None),
         "failed" if checks.mark == Mark::Done && review.mark != Mark::Stopped => signed(
             Mark::Stopped,

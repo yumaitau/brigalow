@@ -315,6 +315,10 @@ impl Entered {
             .find(|(n, _)| n == name)
             .map_or("", |(_, v)| v.as_str())
     }
+    /// Whether somebody has filled in this form, so it opens again with what they typed.
+    pub(crate) fn any(&self) -> bool {
+        !self.0.is_empty()
+    }
     pub(crate) fn has(&self, name: &str, value: &str) -> bool {
         self.0.iter().any(|(n, v)| n == name && v == value)
     }
@@ -679,7 +683,7 @@ pub(crate) fn policies_view(
         .map(|k| KeyOption {
             id: k.key.id,
             label: format!(
-                "{} · {} · {} ({})",
+                "{}, {}, {} ({})",
                 short_id(k.key.id),
                 purpose_label(k.key.purpose),
                 algorithm_label(k.key.algorithm),
@@ -694,7 +698,7 @@ pub(crate) fn policies_view(
         .map(|k| KeyOption {
             id: k.key.id,
             label: format!(
-                "{} · {} ({})",
+                "{}, {} ({})",
                 short_id(k.key.id),
                 algorithm_label(k.key.algorithm),
                 project_names.get(&k.project).copied().unwrap_or("Unknown"),
@@ -708,7 +712,7 @@ pub(crate) fn policies_view(
         .map(|k| KeyOption {
             id: k.key.id,
             label: format!(
-                "{} · {} · {} ({})",
+                "{}, {}, {} ({})",
                 short_id(k.key.id),
                 purpose_label(k.key.purpose),
                 algorithm_label(k.key.algorithm),

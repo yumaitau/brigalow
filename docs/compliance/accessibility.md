@@ -10,7 +10,7 @@ On 26 December 2026 we checked all 133 of Brigalow's sample pages, from signing 
 
 | Check | How | Result |
 | --- | --- | --- |
-| WCAG 2.2 rules, levels A and AA | [axe-core](https://github.com/dequelabs/axe-core) 4.14.1, on screens 1,280 and 320 pixels wide | Found five kinds of problem, now fixed |
+| WCAG 2.2 rules, levels A and AA | [axe-core](https://github.com/dequelabs/axe-core) 4.14.1, on screens 1,280 and 320 pixels wide | Found six kinds of problem, now fixed |
 | Using only a keyboard | A script pressed Tab through every page | You can reach everything, and always see where you are |
 | Contrast | Measured against the real pixels, where axe-core couldn't tell | Passes. Text sliding behind the bar at the bottom of a review page is harder to read until you scroll |
 | Very narrow screens, the same as zooming in to 400% | 320 pixels wide | Nothing is cut off. Long commands scroll by themselves |
@@ -25,8 +25,10 @@ On 26 December 2026 we checked all 133 of Brigalow's sample pages, from signing 
 - Commands to copy, in the help pages, could only be scrolled with a mouse.
 - **Open folder**, on the Approvals page, had a different name for people who use voice control.
 - **Entry 812** and links like it, in the audit log, were too small to press on a phone.
+- Parts of a page that start closed, and the boxes that ask for a reason, weren't being checked. They are now. That found one link that was too close to another.
 - The help desk's details weren't in a labelled part of the page.
 - The two sets of page links on a long script had the same name.
+- On a tablet, or a laptop zoomed in to about 160%, the last of the four steps and some table columns were cut off. That width is now checked too.
 - High contrast mode hid which menu item and filter were chosen.
 
 ![The Scripts page in high contrast mode](accessibility-high-contrast.png)

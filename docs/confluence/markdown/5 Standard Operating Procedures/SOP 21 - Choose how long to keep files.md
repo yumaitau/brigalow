@@ -19,7 +19,7 @@
 
 1.  Open **Retention**. Note how many files are stored, and how big they are.
 
-2.  Fill in **Days to keep signed files** and **Days to keep files that weren’t signed**. The shortest is 7. Leave a box empty to keep those files for good.
+2.  Open **Change how long files are kept**. Fill in **Days to keep signed files** and **Days to keep files that weren’t signed**. The shortest is 7. Leave a box empty to keep those files for good.
 
 3.  Choose **Save**.
 
@@ -29,9 +29,9 @@
 
     *Figure 1. Deleting starts a day after you save*
 
-5.  The next day, open **Retention** again and check **Deleted so far**.
+5.  The next day, open **Retention** again. **Files stored now** shows fewer files.
 
-**Check it worked.** The page says **Old files are deleted automatically**. In **Audit log**, there’s an entry for your change and one for each file that was deleted.
+**Check it worked.** The page shows how long each kind of file is kept. In **Audit log**, there’s an entry for your change and one for each file that was deleted.
 
 **If you get an email about a change you didn’t expect,** open **Retention**, empty both boxes and save. Then find out who made the change in **Audit log**, and follow SOP 3 if their account may have been taken over.
 

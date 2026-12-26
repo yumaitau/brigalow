@@ -101,7 +101,7 @@ If two files have the same name and are exactly the same inside, Brigalow checks
 ## 12.6 Fix some and send them again
 
 1.  Change the files in the same folder.
-2.  Open the folder in Brigalow, and find **Changed something, or didn’t finish sending?** at the bottom.
+2.  Open the folder in Brigalow, and choose **Send this folder again** at the bottom.
 3.  Choose the same folder, then **Send what’s new**.
 
 Files that haven’t changed aren’t sent again, unless they were left out, couldn’t be finished or nobody reviewed them in time. Signed copies you’ve put back are skipped.
@@ -148,7 +148,7 @@ If it stops part way, or you close it, run the same command again. Nothing is se
 
 ## 12.8 If you review them
 
-1.  Open **Approvals**. A folder with several files waiting shows once, with how many. Choose **Open folder**.
+1.  Open **Approvals**. A folder with several files waiting shows once, with how many. Choose its name.
 2.  Choose **Review the next file**. Read it and decide, as in guide 5.
 3.  The button at the top then takes you to the next one.
 

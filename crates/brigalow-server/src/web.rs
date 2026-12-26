@@ -1036,8 +1036,8 @@ pub(crate) struct HomeTemplate {
     pub shell: Shell,
     pub request_id: Uuid,
     pub can_manage: bool,
-    pub is_approver: bool,
-    pub pending: usize,
+    /// Nothing works until there's a project, so its form is open until there is one.
+    pub no_projects: bool,
     pub uploads: Option<crate::intake::Summary>,
 }
 pub async fn home(
@@ -1049,19 +1049,20 @@ pub async fn home(
     if !credential.principal.allows(Action::Read) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
-    let (shell, pending) = Shell::load_with_pending(&state, org, &credential, "overview").await?;
+    let shell = Shell::load(&state, org, &credential, "overview").await?;
     let uploads = if shell.scripts {
         Some(crate::intake::summary(&state, &credential.principal).await?)
     } else {
         None
     };
+    let can_manage = credential.principal.allows(Action::ManageProject);
+    let no_projects = can_manage && state.store.tenant(org).projects().await?.is_empty();
     Ok(Html(
         HomeTemplate {
             shell,
             request_id: Uuid::new_v4(),
-            can_manage: credential.principal.allows(Action::ManageProject),
-            is_approver: credential.principal.allows(Action::Approve),
-            pending,
+            can_manage,
+            no_projects,
             uploads,
         }
         .render()

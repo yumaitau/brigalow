@@ -46,10 +46,9 @@ In a program or installer, Brigalow compares only full web addresses, such as `h
 
 | On the page | What it means | What to do |
 |----|----|----|
-| **Up to date** | The list loaded, and is checked for changes on time | Nothing |
+| A time under **Last updated** | The list loaded, and is checked for changes | Nothing |
 | **Loading for the first time** | It hasn’t finished yet. Until it does, files can be signed without it, and their pages say so | Wait a few minutes |
-| **Can’t update** | Brigalow is using its last copy | Read **What’s wrong** and follow SOP 16 |
-| **Entries not used** | Some entries need several things to be true together, or are of a kind Brigalow doesn’t use | Nothing |
+| A red box that says a list **can’t update** | Brigalow is using its last copy | Read **What’s wrong** and follow SOP 16 |
 | **Signed files now on a threat list** | A list has named something in a file you’ve already signed | Follow SOP 17 straight away |
 
 ## 8.5 When a list is wrong

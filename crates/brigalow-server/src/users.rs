@@ -43,7 +43,6 @@ pub(crate) struct ListTemplate {
     pub search: String,
     pub waiting: Vec<Row>,
     pub people: Vec<Row>,
-    pub provider: &'static str,
 }
 /// A role as a tick box.
 pub(crate) struct Choice {
@@ -293,7 +292,6 @@ pub async fn list(
             search: query.q.trim().into(),
             waiting,
             people,
-            provider: Provider::of(&state, org, &session.principal.actor).name,
         }
         .render(),
     )

@@ -611,8 +611,7 @@ pub(crate) struct FolderTemplate {
     /// It hasn't got to the end. It may still be sending, or have stopped.
     pub sending: bool,
     pub stopped_early: bool,
-    /// Files waiting for this person's decision, and the first of them.
-    pub yours: usize,
+    /// The first file waiting for this person's decision.
     pub next: Option<Uuid>,
     /// When Brigalow starts deleting the signed copies.
     pub keep_until: Option<When>,
@@ -631,7 +630,10 @@ fn left_out(problem: &str) -> Status {
             true => "Already signed",
             false => "Left out",
         },
-        tone: "",
+        tone: match problem == ALREADY_SIGNED {
+            true => "",
+            false => "warn",
+        },
         busy: false,
     }
 }
@@ -734,11 +736,10 @@ pub(crate) fn view(
     chooser: Option<Chooser>,
 ) -> FolderTemplate {
     let zips = zips(&ready(&files));
-    let mut yours = files.iter().filter(|f| waits_for(f, p, now));
-    let next = yours
-        .next()
+    let next = files
+        .iter()
+        .find(|f| waits_for(f, p, now))
         .and_then(|f| f.file.as_ref().ok().map(|l| l.intake.id));
-    let yours = usize::from(next.is_some()) + yours.count();
     let short = folder.sent_at.is_none();
     let recent = folder.added_at.unwrap_or(folder.created_at) + SENDING > now;
     let lines: Vec<Line> = files.into_iter().map(|f| line(f, p, now, people)).collect();
@@ -780,7 +781,6 @@ pub(crate) fn view(
         expected: folder.expected,
         sending: short && recent,
         stopped_early: short && !recent,
-        yours,
         next,
         keep_until: None,
         said: None,

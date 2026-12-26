@@ -4,14 +4,14 @@
 <tr><td data-label="Brigalow looks for">A domain, address or link in the script, or one the script tried to reach in the sandbox</td><td data-label="If it’s listed">Blocked, unless your organisation chose to send these to a reviewer</td></tr>
 <tr><td data-label="Brigalow looks for">A name under a listed domain, such as files.example.com when example.com is listed</td><td data-label="If it’s listed">Sent to a reviewer</td></tr>
 </tbody></table></section>
-<section class="panel"><div class="panel-header"><h2>What a script’s page tells you</h2><p>Once a script has been checked, its page says one of three things.</p></div>
+<section class="panel"><div class="panel-header"><h2>What a script’s page tells you</h2><p>Once a script has been checked, its page says one of three things. If nothing was found, choose it to see what was compared.</p></div>
 <table class="table" data-even><thead><tr><th scope="col">It says</th><th scope="col">What it means</th></tr></thead><tbody>
 <tr><td data-label="It says">No known indicators of compromise found</td><td data-label="What it means">The malware scan, the file and every address in it were compared, and nothing matched.</td></tr>
 <tr><td data-label="It says">Indicators of compromise found</td><td data-label="What it means">Something matched. The page says what, and on which list.</td></tr>
 <tr><td data-label="It says">No malware found, but addresses weren’t compared</td><td data-label="What it means">The malware scan was clean, but there was no list of addresses to compare with. Ask an administrator to connect one.</td></tr>
 </tbody></table></section>
 <section class="panel"><div class="panel-header"><h2>If your script is blocked</h2></div>
-<ol class="how"><li>Open the script and read <b class="ui">What the checks found</b>. It names the list, the address and the line.</li><li>If you didn’t write that part, don’t run the script. Tell your IT security team.</li><li>If you know the address is safe, ask your IT security team. They can have it left out, and then you can upload the script again.</li></ol></section>
+<ol class="how"><li>Open the script and read <b class="ui">Why</b> at the top. It names the list, the address and the line.</li><li>If you didn’t write that part, don’t run the script. Tell your IT security team.</li><li>If you know the address is safe, ask your IT security team. They can have it left out, and then you can upload the script again.</li></ol></section>
 <section class="panel"><div class="panel-header"><h2>If a script that’s already signed is listed later</h2><p>Lists change every day, so Brigalow keeps checking the scripts it has signed.</p></div>
 <ol class="how"><li>Open <a href="/orgs/{{ shell.org }}/threats">Threat lists</a>. The script is at the top.</li><li>Tell your IT security team. Nobody can download it from Brigalow now, but copies already on computers still run until someone removes them.</li><li>If the list is wrong, the person who runs your server can have Brigalow ignore that address. The script can then be downloaded again.</li></ol></section>
 <section class="panel"><div class="panel-header"><h2>What this can’t do</h2></div>

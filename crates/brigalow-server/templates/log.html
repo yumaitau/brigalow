@@ -1,11 +1,11 @@
 {% extends "app.html" %}
 {% block title %}Audit log · Brigalow{% endblock %}
 {% block content %}
-<header class="page-header"><div class="page-heading"><h1>Audit log</h1><p>Everything people and Brigalow have done, newest first. Entries can’t be changed or removed. <a href="/orgs/{{ shell.org }}/help/audit">How to use the audit log</a></p></div>
+<header class="page-header"><div class="page-heading"><h1>Audit log</h1><p><a href="/orgs/{{ shell.org }}/help/audit">How to use the audit log</a></p></div>
 <div class="actions"><a data-slot="button" href="/orgs/{{ shell.org }}/audit/export?format=csv{% if !period.is_empty() %}&{{ period }}{% endif %}">Download for Excel</a><a data-slot="button" href="/orgs/{{ shell.org }}/audit/export?format=jsonl">Download as evidence</a></div></header>
-<p class="hint">Excel is for reading, and has {% if period.is_empty() %}every entry{% else %}the dates you chose{% endif %}. Evidence is the whole log exactly as stored. An assessor can check that no entry was changed or taken out of the middle with <code>brig audit verify brigalow-audit.jsonl</code>.</p>
+{% if !period.is_empty() %}<p class="hint">The Excel file has only the dates you chose. The evidence is always the whole log.</p>{% endif %}
 <section class="panel" aria-labelledby="entries-heading">
-<div class="panel-header"><h2 id="entries-heading">Entries</h2></div>
+<h2 class="unseen" id="entries-heading">Entries</h2>
 <form class="panel-body search" role="search" data-dates action="/orgs/{{ shell.org }}/audit"><input type="hidden" name="show" value="{{ show }}"><label class="unseen" for="q">Search the audit log</label><input data-slot="input" id="q" name="q" type="search" value="{{ search }}" placeholder="Person, script or ticket number" maxlength="200">
 <label class="date">From <input data-slot="input" type="date" name="from" value="{{ from }}"></label><label class="date">To <input data-slot="input" type="date" name="to" value="{{ to }}" data-end></label><input type="hidden" name="from_at"><input type="hidden" name="to_at"><button data-slot="button" type="submit">Search</button></form>
 <nav class="filters" aria-label="Show">{% for g in groups %}<a href="/orgs/{{ shell.org }}/audit?show={{ g.name }}&{{ carry }}"{% if g.current %} aria-current="true"{% endif %}>{{ g.label }}</a>{% endfor %}</nav>

@@ -27,7 +27,7 @@
 
 3.  Check that the sign-in name is the right person, not just the display name. Two people can share a name.
 
-4.  Choose **Give access** and tick the roles in the request.
+4.  Choose their name and tick the roles in the request.
 
     ![Choosing someone’s roles](images/user.png)
 

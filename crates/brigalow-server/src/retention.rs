@@ -50,7 +50,6 @@ pub(crate) struct RetentionTemplate {
     /// How much is old enough to go already.
     pub due: Option<String>,
     pub rows: [Row; 3],
-    pub deleted: String,
     pub changed: Option<(String, When)>,
     /// What's in the boxes, which may be something that couldn't be saved.
     pub signed: String,
@@ -196,7 +195,6 @@ pub(crate) fn view(
                 "Never deleted".into(),
             ),
         ],
-        deleted: files(stored.deleted),
         changed: None,
         signed: typed(signed),
         other: typed(other),

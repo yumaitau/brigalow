@@ -806,13 +806,11 @@ pub(crate) fn indicators(intake: &Intake, reading: &Reading) -> Option<Indicator
 pub(crate) struct FeedView {
     pub name: String,
     pub host: String,
-    pub every: String,
     pub kind: FeedKind,
     pub blocks: bool,
     pub checked: Option<When>,
     pub failing: Option<(When, String)>,
     pub indicators: String,
-    pub unused: Option<String>,
 }
 pub(crate) struct LateView {
     pub id: Uuid,
@@ -827,15 +825,6 @@ pub(crate) struct ThreatsTemplate {
     pub shell: web::Shell,
     pub feeds: Vec<FeedView>,
     pub late: Vec<LateView>,
-}
-pub(crate) fn how_often(minutes: u32) -> String {
-    match (minutes % 1440, minutes % 60) {
-        (0, _) if minutes == 1440 => "Every day".into(),
-        (0, _) => format!("Every {} days", minutes / 1440),
-        (_, 0) if minutes == 60 => "Every hour".into(),
-        (_, 0) => format!("Every {} hours", minutes / 60),
-        _ => format!("Every {minutes} minutes"),
-    }
 }
 pub(crate) fn thousands(number: i64) -> String {
     let digits = number.unsigned_abs().to_string();
@@ -868,13 +857,11 @@ pub async fn page(
         feeds.push(FeedView {
             name: feed.name.clone(),
             host: feed.host.clone(),
-            every: how_often(feed.every_minutes),
             kind: feed.kind,
             blocks: feed.on_match == OnMatch::Block,
             checked: now.checked_at.map(When),
             failing: now.failing_since.map(When).zip(now.problem),
             indicators: thousands(now.indicators),
-            unused: (now.unused > 0).then(|| thousands(now.unused)),
         });
     }
     let late = late(&configured, &tenant, None)
@@ -1054,10 +1041,6 @@ mod tests {
             ),
             ("7".into(), "48,213".into(), "-100".into(), "-1,234".into())
         );
-        assert_eq!(how_often(60), "Every hour");
-        assert_eq!(how_often(240), "Every 4 hours");
-        assert_eq!(how_often(15), "Every 15 minutes");
-        assert_eq!(how_often(1440), "Every day");
     }
     #[test]
     fn a_script_is_known_by_all_three_fingerprints() {

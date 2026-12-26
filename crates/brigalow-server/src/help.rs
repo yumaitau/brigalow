@@ -18,7 +18,6 @@ use uuid::Uuid;
 pub(crate) struct Topic {
     pub slug: &'static str,
     pub title: &'static str,
-    pub summary: &'static str,
     /// What someone must be able to do for this guide to be theirs. `Read` means everyone.
     needs: Action,
 }
@@ -38,122 +37,101 @@ pub(crate) const TOPICS: [Topic; 20] = [
     Topic {
         slug: "start",
         title: "How Brigalow works",
-        summary: "What it\u{2019}s for, what happens to a script and who does what.",
         needs: Action::Read,
     },
     Topic {
         slug: "sign-script",
         title: "Get a script signed",
-        summary: "Upload a script, wait for the result and use the signed copy.",
         needs: Action::Submit,
     },
     Topic {
         slug: "not-signed",
         title: "Fix a script that wasn\u{2019}t signed",
-        summary: "Why it was blocked or rejected, and how to fix the common causes.",
         needs: Action::Submit,
     },
     Topic {
         slug: "vs-code",
         title: "Get a script signed from Visual Studio Code",
-        summary: "Press a key while you\u{2019}re writing it, and see what needs fixing on the lines themselves.",
         needs: Action::Submit,
     },
     Topic {
         slug: "folders",
         title: "Get a folder of scripts signed",
-        summary: "Send a whole folder at once, see what\u{2019}s risky and get signed copies back.",
         needs: Action::Submit,
     },
     Topic {
         slug: "azure-devops",
         title: "Sign every script from Azure DevOps",
-        summary: "A pipeline that gets a whole repository signed each time someone changes it.",
         needs: Action::Submit,
     },
     Topic {
         slug: "github",
         title: "Sign every script from GitHub",
-        summary: "A workflow that gets a whole repository signed each time someone changes it.",
         needs: Action::Submit,
     },
     Topic {
         slug: "review",
         title: "Review a script",
-        summary: "What to read, what to ask yourself, and how to approve or reject it.",
         needs: Action::Approve,
     },
     Topic {
         slug: "macros",
         title: "Sign Office macros",
-        summary:
-            "Upload a Word, Excel or PowerPoint file, review its macros and use the signed copy.",
         needs: Action::Read,
     },
     Topic {
         slug: "programs",
         title: "Sign programs and installers",
-        summary: "Upload an .exe, .dll, .ocx or .msi file, review it and use the signed copy.",
         needs: Action::Read,
     },
     Topic {
         slug: "people",
         title: "Manage people\u{2019}s access",
-        summary: "Let someone in, change what they can do, or remove them.",
         needs: Action::ManageIdentity,
     },
     Topic {
         slug: "keys",
         title: "Manage signing keys and certificates",
-        summary: "Add a key, get it a certificate, and replace it before it ends.",
         needs: Action::ManageKey,
     },
     Topic {
         slug: "policies",
         title: "Signing policies and release windows",
-        summary: "Choose who approves, which pipelines can ask, and when offline keys can sign.",
         needs: Action::ManageProject,
     },
     Topic {
         slug: "audit",
         title: "Use the audit log",
-        summary: "Find out who did what, and give an assessor evidence.",
         needs: Action::Audit,
     },
     Topic {
         slug: "siem",
         title: "Check your SIEM is getting everything",
-        summary: "See whether Sentinel, Splunk or another system has every entry, and test it.",
         needs: Action::Audit,
     },
     Topic {
         slug: "threats",
         title: "Understand threat lists",
-        summary: "What Brigalow compares scripts with, and what to do about a match.",
         needs: Action::Audit,
     },
     Topic {
         slug: "retention",
         title: "How long files are kept",
-        summary: "What\u{2019}s deleted, what stays, and how to choose a period.",
         needs: Action::Audit,
     },
     Topic {
         slug: "email",
         title: "Emails from Brigalow",
-        summary: "What it sends, when, and what to do if one doesn\u{2019}t arrive.",
         needs: Action::Read,
     },
     Topic {
         slug: "run-signed",
         title: "Run a signed script on Windows",
-        summary: "Check a signature, run the script and understand what Windows says.",
         needs: Action::Read,
     },
     Topic {
         slug: "statuses",
         title: "What everything means",
-        summary: "Every status and effect, and the words Brigalow uses.",
         needs: Action::Read,
     },
 ];

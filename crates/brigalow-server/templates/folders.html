@@ -2,7 +2,7 @@
 {% block head %}{% if chooser.is_some() %}<script src="/static/folder.js" defer></script>{% endif %}{% endblock %}
 {% block title %}Folders · Brigalow{% endblock %}
 {% block content %}
-<header class="page-header"><div class="page-heading"><h1>Folders</h1><p>Send a whole folder of old scripts, see which ones are risky, and download the signed copies together. A person still decides on every risky file. <a href="/orgs/{{ shell.org }}/help/folders">How to get a folder signed</a></p></div></header>
+<header class="page-header"><div class="page-heading"><h1>Folders</h1><p><a href="/orgs/{{ shell.org }}/help/folders">How to get a folder signed</a></p></div></header>
 {% if let Some(c) = &chooser %}
 <section class="panel" aria-labelledby="choose-heading"><div class="panel-header"><h2 id="choose-heading">Send a folder</h2></div>
 {% include "_folder_form.html" %}

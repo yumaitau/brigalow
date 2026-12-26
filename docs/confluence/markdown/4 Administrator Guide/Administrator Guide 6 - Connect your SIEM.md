@@ -17,7 +17,7 @@ Brigalow sends entries in order, starting with the first one ever made. It only 
 1.  Choose **Sentinel**, **Splunk** or **SIEM** in the menu. The name depends on what’s connected.
 2.  Look at the status.
 3.  If you’re an administrator, choose **Send a test entry**.
-4.  Under **Find it in**, copy the first search and run it in your SIEM. Your test entry has the action `siem.tested`. Microsoft Sentinel can take a few minutes to show it.
+4.  Open **Find it in**, then copy the first search and run it in your SIEM. Your test entry has the action `siem.tested`. Microsoft Sentinel can take a few minutes to show it.
 
 | Status | What it means | What to do |
 |----|----|----|

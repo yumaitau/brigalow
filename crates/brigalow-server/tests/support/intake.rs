@@ -1581,13 +1581,13 @@ async fn every_signed_file_is_listed(
     let all = read(reviewer, String::new()).await;
     assert_eq!(listed(&all), ids(&|_| true));
     assert!(all.contains(&format!("{} files", expect.len())));
-    assert!(all.contains(&format!("{unread} passed the automatic checks")));
     assert_eq!(
         listed(&read(reviewer, "?read=yes".into()).await),
         ids(&|e| e.1)
     );
     let page = read(reviewer, "?read=no".into()).await;
     assert_eq!(listed(&page), ids(&|e| !e.1));
+    assert!(page.contains(&format!("{unread} file")));
     // One key's files, for when a key might have been stolen.
     let key = expect[0].2.unwrap();
     let page = read(reviewer, format!("?key={key}")).await;

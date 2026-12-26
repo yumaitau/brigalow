@@ -278,7 +278,7 @@ pub async fn page(
             },
             match key.trust {
                 brigalow_core::TrustTier::Lab => "Lab — test only",
-                brigalow_core::TrustTier::Private => "Private anchor",
+                brigalow_core::TrustTier::Private => "Self-hosted trust",
                 brigalow_core::TrustTier::Untrusted => "Untrusted",
                 brigalow_core::TrustTier::ExternalCa => "External CA — operator configured",
             },
