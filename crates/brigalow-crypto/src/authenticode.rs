@@ -162,7 +162,7 @@ pub enum ScriptError {
     AlreadySigned,
     #[error("Save the script as UTF-8 with BOM. Windows PowerShell reads other encodings of non-English characters differently, which breaks signatures.")]
     Encoding,
-    #[error("PowerShell can\u{2019}t read this file, because it isn\u{2019}t complete XML. Fix it, then upload it again.")]
+    #[error("PowerShell can\u{2019}t read this as a formatting file. It has to be complete XML, with everything inside <Types> or <Configuration>. Fix it, then upload it again.")]
     NotXml,
 }
 enum Text {
@@ -181,7 +181,7 @@ fn text(comments: Comments, script: &[u8]) -> std::result::Result<Text, ScriptEr
     }
     Ok(text)
 }
-/// Whether this is one whole XML document. One that defines entities of its own isn't accepted, because what a reviewer
+/// Whether this is one whole XML document, of a kind that PowerShell reads for formatting. One that defines entities of its own isn't accepted, because what a reviewer
 /// reads wouldn't be what PowerShell sees.
 fn is_xml(body: &str) -> bool {
     use quick_xml::events::Event;
@@ -190,19 +190,30 @@ fn is_xml(body: &str) -> bool {
     let (mut depth, mut roots) = (0_usize, 0_usize);
     loop {
         match reader.read_event() {
-            Ok(Event::Start(_)) => {
-                roots += usize::from(depth == 0);
+            Ok(Event::Start(e)) => {
+                if depth == 0 {
+                    let name = e.local_name();
+                    let known = ["Types", "Configuration"].into_iter();
+                    if !known
+                        .into_iter()
+                        .any(|k| name.as_ref().eq_ignore_ascii_case(k))
+                    {
+                        return false;
+                    }
+                    roots += 1;
+                }
                 depth += 1;
             }
             Ok(Event::End(_)) => depth = depth.saturating_sub(1),
-            Ok(Event::Empty(_)) => roots += usize::from(depth == 0),
+            Ok(Event::Empty(_)) if depth == 0 => return false,
             Ok(Event::DocType(_)) | Err(_) => return false,
-            Ok(Event::Text(t)) if depth == 0 => {
+            // Nothing belongs loose at the top.
+            Ok(Event::Text(t)) if depth <= 1 => {
                 if !t.trim().is_empty() {
                     return false;
                 }
             }
-            Ok(Event::CData(_)) if depth == 0 => return false,
+            Ok(Event::CData(_) | Event::GeneralRef(_)) if depth <= 1 => return false,
             Ok(Event::Eof) => return depth == 0 && roots == 1,
             Ok(_) => {}
         }
@@ -435,18 +446,23 @@ mod tests {
     #[test]
     fn a_formatting_file_is_one_whole_document() {
         let xml = |text: &str| check(Comments::Xml, text.as_bytes());
-        let good = "<?xml version=\"1.0\"?>\r\n<!-- x --><Configuration><A b=\"1\"/>&lt;</Configuration>\r\n";
+        let good = "<?xml version=\"1.0\"?>\r\n<!-- x --><Configuration><A b=\"1\"/><B>&lt;</B></Configuration>\r\n";
         assert_eq!(xml(good), Ok(()));
         assert_eq!(xml(&format!("\u{feff}{good}")), Ok(()));
         for bad in [
             "",
             "Get-Date",
-            "<a>",
-            "<a></b>",
-            "<a/><b/>",
-            "<a/>Get-Date",
-            "Get-Date<a/>",
-            "<!DOCTYPE a [<!ENTITY x \"y\">]><a>&x;</a>",
+            "<a></a>",
+            "<Types>",
+            "<Types></b>",
+            "<Types></Types><Types></Types>",
+            "<Types></Types>Get-Date",
+            "Get-Date<Types></Types>",
+            "<Types>x\niex 1\n# </Types>",
+            "<Types>&#120;</Types>",
+            "<Types><![CDATA[x]]></Types>",
+            "<PowerShellMetadata><Class></Class></PowerShellMetadata>",
+            "<!DOCTYPE a [<!ENTITY x \"y\">]><Types><a>&x;</a></Types>",
         ] {
             assert_eq!(xml(bad), Err(ScriptError::NotXml), "{bad}");
         }

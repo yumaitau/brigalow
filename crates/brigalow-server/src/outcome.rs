@@ -321,6 +321,8 @@ pub(crate) fn script(
             match kind {
                 Kind::Macros => "Scanning it for malware and reading its macros. This usually takes a few minutes. If it isn\u{2019}t blocked, it then goes to a reviewer, which can take longer. You can leave this page.",
                 Kind::Program => "Scanning it for malware and reading what it says about itself. This usually takes a few minutes. If it isn\u{2019}t blocked, it then goes to a reviewer, which can take longer. You can leave this page.",
+                Kind::Script if intake::is_formatting(&listed.intake.name) => "Scanning it for malware and reading the code in it. This usually takes a few minutes. If it isn\u{2019}t blocked, it then goes to a reviewer, which can take longer. You can leave this page.",
+                Kind::Script if !intake::can_run(&listed.intake.name) => "Scanning it for malware and reading it. This usually takes a few minutes. You can leave this page.",
                 Kind::Script => "Scanning it for malware, reading the code, then running it in a sealed sandbox. This usually takes a few minutes. You can leave this page.",
             },
         ),
@@ -337,7 +339,10 @@ pub(crate) fn script(
         ) => {
             let mut outcome = waiting(approval, p, now, people, (kind, words.0));
             let verdict = listed.intake.verdict.as_ref();
-            if verdict.is_some_and(|v| v.only_by_choice()) {
+            if intake::is_formatting(&listed.intake.name) {
+                let why = "A person approves every formatting file, because PowerShell runs the code in it whenever someone uses the module.";
+                outcome.rows.insert(0, ("Why", text(why)));
+            } else if verdict.is_some_and(|v| v.only_by_choice()) {
                 let why = "Your organisation has a person read every script. The checks found nothing risky in this one.";
                 outcome.rows.insert(0, ("Why", text(why)));
             }

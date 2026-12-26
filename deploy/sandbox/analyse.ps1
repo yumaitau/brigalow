@@ -4,48 +4,74 @@
 param([Parameter(Mandatory)][string]$Path)
 $ErrorActionPreference = 'Stop'
 $tokens = $null; $problems = $null
-# A formatting file is XML with code in it. The rules read a script made of only that code, with each piece on the line it
-# came from.
+# A formatting file is XML with code in it. The rules read a script made of only that code. $from says which line of the
+# file each line of the script came from.
 $formatting = [IO.Path]::GetExtension($Path) -eq '.ps1xml'
-$unread = ''
-$compiled = [System.Collections.Generic.List[object]]::new()
+$from = [System.Collections.Generic.List[int]]::new()
+$early = [System.Collections.Generic.List[object]]::new()
 if ($formatting) {
+    # Decoded the way Brigalow and PowerShell do it: by the marker at the front. What the XML says about its own encoding
+    # doesn't count, or it could make this read something other than what runs.
+    $reader = [IO.StreamReader]::new($Path, [Text.UTF8Encoding]::new($false), $true)
+    try { $whole = $reader.ReadToEnd() } finally { $reader.Dispose() }
+    # The same signature would do for a script with the same text, and PowerShell 7 can read some of these files as one. If
+    # it can, the rules read the whole file that way too. Tags look like commands called "<", which don't exist.
+    $asScript = $null; $ignored = $null; $outside = @()
+    [void][System.Management.Automation.Language.Parser]::ParseInput($whole, [ref]$ignored, [ref]$asScript)
+    if (-not $asScript.Count) {
+        $copy = [IO.Path]::Combine([IO.Path]::GetTempPath(), [guid]::NewGuid().ToString() + '.ps1')
+        [IO.File]::WriteAllText($copy, $whole, [Text.UTF8Encoding]::new($true))
+        try { $outside = @((& $PSCommandPath $copy | ConvertFrom-Json).findings | Where-Object { $_.severity -in 'high', 'medium' -and $_.rule -ne 'not-plain' -and $_.detail -notlike 'Runs <*' }) } finally { [IO.File]::Delete($copy) }
+    }
     $settings = [Xml.XmlReaderSettings]::new()
     $settings.DtdProcessing = 'Prohibit'
     $settings.XmlResolver = $null
-    $made = [Text.StringBuilder]::new(); $line = 1
-    $file = [IO.File]::OpenRead($Path)
-    $xml = [Xml.XmlReader]::Create($file, $settings)
-    # Each element that's open: its name, all the text in it so far, and where that starts.
-    $open = [System.Collections.Generic.Stack[object]]::new()
+    $made = [Text.StringBuilder]::new()
+    $xml = [Xml.XmlReader]::Create([IO.StringReader]::new($whole), $settings)
+    # Every element that's open, and the ones that hold code or a name, with their text so far and the line each line of it
+    # is on. PowerShell joins the text in an element, whatever else is in there with it.
+    $open = [System.Collections.Generic.Stack[string]]::new()
+    $holding = [System.Collections.Generic.Stack[object]]::new()
     try {
         while ($xml.Read()) {
-            if ($xml.NodeType -eq 'Element' -and -not $xml.IsEmptyElement) {
-                $open.Push(@{ Name = $xml.LocalName; Text = [Text.StringBuilder]::new(); From = 0 })
-            } elseif ($xml.NodeType -in 'Text', 'CDATA', 'Whitespace', 'SignificantWhitespace' -and $open.Count) {
-                # PowerShell joins the text in an element, whatever else is in there with it.
-                foreach ($element in $open) {
-                    if (-not $element.From) { $element.From = $xml.LineNumber }
-                    if ($element.Name -match '^(ScriptBlock|GetScriptBlock|SetScriptBlock|Script|TypeName|MethodName)$') { [void]$element.Text.Append($xml.Value) }
+            if ($xml.NodeType -eq 'Element') {
+                if ($xml.IsEmptyElement) { continue }
+                $open.Push($xml.LocalName)
+                if ($xml.LocalName -match '^(ScriptBlock|GetScriptBlock|SetScriptBlock|Script|TypeName|MethodName)$') {
+                    $holding.Push(@{ Depth = $open.Count; Text = [Text.StringBuilder]::new(); Lines = [System.Collections.Generic.List[int]]::new() })
+                }
+            } elseif ($holding.Count -and $xml.NodeType -in 'Text', 'CDATA', 'Whitespace', 'SignificantWhitespace') {
+                $breaks = $xml.Value.Split("`n").Count - 1
+                foreach ($one in $holding) {
+                    if (-not $one.Lines.Count) { $one.Lines.Add($xml.LineNumber) }
+                    for ($n = 1; $n -le $breaks; $n++) { $one.Lines.Add($xml.LineNumber + $n) }
+                    [void]$one.Text.Append($xml.Value)
                 }
             } elseif ($xml.NodeType -eq 'EndElement') {
-                $done = $open.Pop(); $text = "$($done.Text)"
+                $name = $open.Pop()
+                if (-not $holding.Count -or $holding.Peek().Depth -ne $open.Count + 1) { continue }
+                $done = $holding.Pop(); $text = "$($done.Text)"
                 if (-not $text.Trim()) { continue }
-                if ($done.Name -match 'Script') {
-                    while ($line -lt $done.From) { [void]$made.Append("`n"); $line++ }
-                    # A comment at the end would take the bracket with it.
-                    $close = if ($text.Split("`n")[-1].Contains('#')) { "`n};" } else { '};' }
-                    $whole = '$null = {' + $text + $close
-                    [void]$made.Append($whole)
-                    $line += $whole.Split("`n").Count - 1
-                } elseif (@($open | ForEach-Object { $_.Name }) -match '^(CodeProperty|CodeMethod|GetCodeReference|SetCodeReference|TypeConverter|TypeAdapter)$') {
-                    $compiled.Add(@($text.Trim(), $done.From))
+                if ($name -notmatch 'Script') {
+                    if (@($open) -match '^(CodeProperty|CodeMethod|GetCodeReference|SetCodeReference|TypeConverter|TypeAdapter)$') { $early.Add(@('loads-code', 'medium', "Uses compiled code, which this check can't read: $($text.Trim())", $done.Lines[0])) }
+                    continue
                 }
+                # Each piece has to make sense alone. Otherwise one could close its own brackets, or hide the next.
+                $alone = $null
+                [void][System.Management.Automation.Language.Parser]::ParseInput($text, [ref]$ignored, [ref]$alone)
+                if ($alone.Count) {
+                    $at = [Math]::Min($alone[0].Extent.StartLineNumber, $done.Lines.Count) - 1
+                    $early.Add(@('syntax-error', 'high', "PowerShell can't read this line: $($alone[0].Message)", $done.Lines[$at]))
+                    continue
+                }
+                # On lines of its own, because a comment or --% takes the rest of the line with it.
+                [void]$made.Append("`$null = {`n").Append($text).Append("`n}`n")
+                $from.Add($done.Lines[0]); $from.AddRange($done.Lines); $from.Add($done.Lines[-1])
             }
         }
     } catch {
-        $unread = $_.Exception.GetBaseException().Message
-    } finally { $xml.Dispose(); $file.Dispose() }
+        $early.Add(@('syntax-error', 'high', "PowerShell can't read this file: $($_.Exception.GetBaseException().Message)", 1))
+    } finally { $xml.Dispose() }
     $Path = [IO.Path]::Combine([IO.Path]::GetTempPath(), [guid]::NewGuid().ToString() + '.ps1')
     [IO.File]::WriteAllText($Path, "$made", [Text.UTF8Encoding]::new($true))
 }
@@ -255,14 +281,14 @@ if (-not $seen.OutOfOrder -and $null -ne $ast.EndBlock -and $ast.EndBlock.Unname
 }
 # Each finding is kept once, with a count. See the end of this file for why.
 $findings = [ordered]@{}
-function Add-Finding($Rule, $Severity, $Detail, $Line) {
+function Add-Finding($Rule, $Severity, $Detail, $Line, [switch]$Placed) {
     if ($Detail.Length -gt 300) { $Detail = $Detail.Substring(0, 300) + '...' }
     $key = "$Rule|$Detail"
+    if ($formatting -and -not $Placed) { $Line = if ($Line -ge 1 -and $Line -le $from.Count) { $from[$Line - 1] } }
     if ($findings.Contains($key)) { $findings[$key].times++ }
     else { $findings[$key] = @{ rule = $Rule; severity = $Severity; detail = $Detail; line = $Line; times = 1 } }
 }
-if ($unread) { Add-Finding 'syntax-error' 'high' "PowerShell can't read this file: $unread" 1 }
-foreach ($one in $compiled) { Add-Finding 'loads-code' 'medium' "Uses compiled code, which this check can't read: $($one[0])" $one[1] }
+foreach ($one in $early) { Add-Finding $one[0] $one[1] $one[2] $one[3] -Placed }
 foreach ($p in $problems | Select-Object -First 5) {
     Add-Finding 'syntax-error' 'high' "PowerShell can't read this line: $($p.Message)" $p.Extent.StartLineNumber
 }
@@ -1501,7 +1527,13 @@ if ($download -and $runsCode) {
     Add-Finding 'download-and-run' 'high' 'Downloads code and runs it, so nobody can check what will really run' $download
 }
 if ($scanBody -match '(?i)FromBase64String' -and $runsCode) { Add-Finding 'hidden-code' 'high' 'Decodes hidden text and runs it' $runsCode }
-if ($formatting) { [IO.File]::Delete($Path) }
+if ($formatting) {
+    [IO.File]::Delete($Path)
+    foreach ($one in $outside) {
+        $detail = $one.detail -replace ' \(\d+ times\)$'
+        if (-not $findings.Contains("$($one.rule)|$detail")) { Add-Finding $one.rule $one.severity $detail $one.line -Placed }
+    }
+}
 # Brigalow accepts 200 findings. Put the worst first, so padding a script with small ones can't push a
 # serious one off the end, and say so when there were more.
 $order = @{ high = 0; medium = 1; low = 2; info = 3 }

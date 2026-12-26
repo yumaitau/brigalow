@@ -1335,7 +1335,7 @@ async fn formatting_files_need_a_person(
         .2;
     let page = String::from_utf8(page).unwrap();
     assert!(
-        page.contains("Every formatting file needs a reviewer") && page.contains("$this.C * 2")
+        page.contains("A person approves every formatting file") && page.contains("$this.C * 2")
     );
     assert!(page.contains("Not run. PowerShell only runs the code in it when it shows something"));
     let decide = |who: &(String, String)| {
