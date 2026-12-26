@@ -27,6 +27,8 @@ Automatic signing is deliberately narrow: only scripts made of commands known to
 
 You can change that for each project with `without_review` (`--without-review` on Azure). `nothing` has a person read every script. `reports` also signs everyday Windows reports that use commands such as `Get-Service` and `Get-ADUser`. [What each one allows, and what it costs](decisions/0010-without-review.md)
 
+**We recommend `nothing` at first,** until someone outside your team has tested Brigalow's security. A new site starts with `plain`, so you have to choose it.
+
 ## Office files with macros
 
 Set `macros = true` for a project (`--macros` on Azure) to accept `.docm`, `.dotm`, `.xlsm`, `.xltm`, `.xlam`, `.pptm`, `.potm` and `.ppam` files too. They go through the same page, malware scan, threat lists, approvals and audit log, with these differences:

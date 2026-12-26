@@ -131,54 +131,49 @@ Then follow step 4 above, and add a branch policy so changes to the branch need 
 
 ### On GitHub
 
-The job needs permission to ask GitHub for an identity, and a runner that can reach Brigalow:
+This signs **every** PowerShell and Office file in the repository. **Help** in Brigalow has the same workflow with your organisation's details in it, under **Sign every script from GitHub**.
+
+1. Put [`Send-ForSigning.ps1`](../../scripts/windows/Send-ForSigning.ps1) in the repository, in a folder called `.brigalow`.
+2. Add this as `.github/workflows/sign.yml`. The runner needs PowerShell 7, and has to be able to reach Brigalow:
 
 ```yaml
+# Gets everything in this repository signed by Brigalow.
 name: Sign scripts
 on:
   push:
     branches: [main]
+  workflow_dispatch:
 permissions:
   contents: read
   id-token: write
 jobs:
   sign:
-    runs-on: [your-runner]
-    timeout-minutes: 15
-    env:
-      B: https://brigalow.example
-      ORG: <organisation ID>
-      PROJECT: <project ID>
-      FILE: Get-Report.ps1
+    # Your own runner, because it has to reach Brigalow.
+    runs-on: self-hosted
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Sign
-        shell: bash
-        run: |
-          # A new identity for each request, because each one lasts only a few minutes
-          identity() {
-            curl --fail --silent --show-error -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=brigalow:$ORG" | jq -er .value
-          }
-
-          curl --fail-with-body --silent --show-error --data-binary @"$FILE" -H "Authorization: Bearer $(identity)" \
-            "$B/v1/orgs/$ORG/projects/$PROJECT/scripts?name=$FILE" -o upload.json || { cat upload.json; exit 1; }
-          jq -r '.warnings[] | "::warning::\(.message)"' upload.json
-          ID=$(jq -er .id upload.json)
-
-          for try in $(seq 40); do
-            STATUS=$(curl --fail --silent --show-error -H "Authorization: Bearer $(identity)" "$B/v1/orgs/$ORG/scripts/$ID" | jq -er .status)
-            echo "$FILE: $STATUS"
-            case $STATUS in scanning|signing|gating) sleep 15 ;; *) break ;; esac
-          done
-          [ "$STATUS" = signed ] || { echo "Not signed yet. See $B/orgs/$ORG/scripts/$ID"; exit 1; }
-
-          mkdir -p signed
-          curl --fail --silent --show-error -H "Authorization: Bearer $(identity)" \
-            "$B/v1/orgs/$ORG/scripts/$ID/signed" -o "signed/$FILE"
+      - name: Get everything signed
+        shell: pwsh
+        run: >-
+          ./.brigalow/Send-ForSigning.ps1 -Pipeline
+          -Folder "$env:GITHUB_WORKSPACE"
+          -SignedFolder "$env:RUNNER_TEMP/signed"
+          -Server https://brigalow.example
+          -Organisation <organisation ID>
+          -Project <project ID>
+      # v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: signed
+          path: ${{ runner.temp }}/signed
+          include-hidden-files: true
+          if-no-files-found: error
 ```
+
+After a reviewer approves something, choose **Re-run jobs**, then **Re-run failed jobs**. The rest works as it does [on Azure DevOps](#on-azure-devops). GitHub's schedules don't stop once a run passes, so this doesn't have one.
 
 ### On GitLab
 

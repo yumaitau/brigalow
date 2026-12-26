@@ -1,0 +1,9 @@
+{% if let Some(b) = &build %}<section class="panel"><div class="panel-header"><h2>Set it up once</h2><p>You need the Submitter role in Brigalow, permission to change the repository, and a runner of your own that can reach Brigalow and has PowerShell 7.</p></div>
+<ol class="how"><li>In your repository, make a folder called <b>.brigalow</b>. <a href="/orgs/{{ shell.org }}/tools/Send-ForSigning.ps1">Download this script</a> and put it in there. If your runners only run signed scripts, get it signed first, and use the signed copy.</li>
+<li>Add a file called <b>.github/workflows/sign.yml</b> to the repository, with this in it. If your branch isn’t called <code>main</code>, change that.<button data-slot="button" type="button" data-copy="pipeline" hidden>Copy the workflow</button><pre class="raw" data-code><code id="pipeline">{{ b.pipeline }}</code></pre></li>
+<li>Commit both to that branch. The workflow starts by itself. You can watch it on GitHub, under <b>Actions</b>.</li>
+<li>The first run stops, because Brigalow doesn’t trust the workflow yet. Its log says so, with a few lines of details. Send those to whoever runs Brigalow. None of them are secret.</li>
+<li>Once they’ve added it, choose <b>Re-run jobs</b>, then <b>Re-run failed jobs</b>.</li></ol>
+<p class="panel-body"><b>Protect the branch,</b> so changes to it need a review. Anyone who can change it can send files as this workflow.{% if let Some(first) = &b.first %} This one sends to {{ first }}. For another project, ask whoever runs Brigalow for its ID.{% endif %}</p></section>
+{% include "help/build.html" %}
+{% else %}<section class="panel"><p class="panel-body">There’s no project here to send scripts to yet. Ask your administrator.</p></section><section class="panel"><p class="panel-body"><a href="/orgs/{{ shell.org }}/help">See the other guides</a></p></section>{% endif %}

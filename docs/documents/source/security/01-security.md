@@ -130,7 +130,7 @@ The sandbox runs Linux, so a script that only does harm on Windows can look quie
 
 **When the rules improve, old signatures are checked too.** Each day, Brigalow looks again at the signed files it still keeps. A script it signed by itself that would now go to a person is given to one. Anything harmful can't be downloaded any more.
 
-**If you can't accept that, have a person read every script.** It's one setting, `--without-review nothing`. The *Administrator Guide* explains the choice.
+**We recommend having a person read every script at first,** until someone outside your team has tested Brigalow. It's one setting, `--without-review nothing`. The *Administrator Guide* explains the choice.
 
 **Office files, programs and installers are never run or opened.** The sandbox only scans them for malware. Brigalow's own server reads them, and a person decides unless the checks block the file. That means the server handles hostile files, so the code that reads them is kept small, has fixed limits and is tested with damaged files in every build.
 

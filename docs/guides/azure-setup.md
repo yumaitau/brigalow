@@ -138,6 +138,8 @@ The `app` stage rebuilds all of Brigalow's settings from the options you give it
 
 You should see `"status":"ok"`.
 
+**Decide who reads harmless scripts.** Brigalow signs the simplest ones by itself, unless you add `--without-review nothing` to the command. We recommend adding it at first, until someone outside your team has tested Brigalow's security. [What each choice means](../decisions/0010-without-review.md)
+
 The site takes PowerShell scripts. To take [Office files with macros](../script-portal.md#office-files-with-macros) too, add `--macros` to the command. To take [programs and installers](../script-portal.md#programs-and-installers), add `--programs`. Both can wait until everything else works.
 
 Brigalow checks 6 files at once, which is about as fast as Azure allows. [How to go faster](../script-portal.md#set-it-up).

@@ -152,13 +152,14 @@ fn editor() -> help::Editor {
         "https://login.microsoftonline.com/44444444-4444-4444-4444-444444444444/v2.0",
     )
 }
-fn build() -> help::Build {
+fn build(system: &str) -> help::Build {
     let projects = [(Uuid::from_u128(2), "Finance".into())];
     let site = "https://brigalow.example.gov.au";
-    help::Build::new(site, Uuid::from_u128(1), &projects).unwrap()
+    help::Build::new(system, site, Uuid::from_u128(1), &projects).unwrap()
 }
-fn ready() -> (Option<help::Editor>, Option<help::Build>) {
-    (Some(editor()), Some(build()))
+fn ready(slug: &str) -> (Option<help::Editor>, Option<help::Build>) {
+    let build = matches!(slug, "azure-devops" | "github").then(|| build(slug));
+    (Some(editor()), build)
 }
 fn guides() -> Vec<(&'static str, String)> {
     let everything = Principal {
@@ -172,7 +173,7 @@ fn guides() -> Vec<(&'static str, String)> {
                 name: Some("Priya Shah".into()),
                 ..administrator("help")
             };
-            let page = help::topic(shell, &everything, t.slug, ENTRA, ready()).unwrap();
+            let page = help::topic(shell, &everything, t.slug, ENTRA, ready(t.slug)).unwrap();
             (t.slug, page.render().unwrap())
         })
         .collect()
@@ -2379,10 +2380,11 @@ fn a_hold_is_shown_only_to_people_who_look_into_things() {
     assert!(page("retention-none").contains("None."));
 }
 /// Guides are only useful while they match the screen.
-/// The pipeline people copy into Azure DevOps, which nobody can test for them first.
+/// What people copy into Azure DevOps and GitHub, which nobody can test for them first.
 #[test]
-fn the_azure_devops_pipeline_has_everything_it_needs() {
-    let text = build().pipeline;
+fn the_ready_made_pipelines_have_everything_they_need() {
+    let text = build("azure-devops").pipeline;
+    let github = build("github").pipeline;
     let sender = include_str!("../../../scripts/windows/Send-ForSigning.ps1");
     for option in [
         "Pipeline",
@@ -2393,6 +2395,7 @@ fn the_azure_devops_pipeline_has_everything_it_needs() {
         "Project",
     ] {
         assert!(text.contains(&format!("-{option}")), "{option}");
+        assert!(github.contains(&format!("-{option}")), "{option}");
         assert!(sender.contains(&format!("] ${option}")), "{option}");
     }
     for part in [
@@ -2408,7 +2411,28 @@ fn the_azure_devops_pipeline_has_everything_it_needs() {
     // With this, Azure DevOps would never stop trying, even after a build has passed.
     assert!(!text.contains("always"));
     assert!(!text.contains('\t') && text.is_ascii());
-    assert!(help::Build::new("https://b.example", Uuid::nil(), &[]).is_none());
+    for part in [
+        "-Server https://brigalow.example.gov.au\n",
+        &format!("-Project {}\n", Uuid::from_u128(2)),
+        "id-token: write",
+        "contents: read",
+        "persist-credentials: false",
+        // Without this, signed scripts from folders such as .github would go missing.
+        "include-hidden-files: true",
+        "path: ${{ runner.temp }}/signed\n",
+    ] {
+        assert!(github.contains(part), "{part}");
+    }
+    let actions: Vec<_> = github.lines().filter(|l| l.contains("uses: ")).collect();
+    assert_eq!(actions.len(), 2);
+    for action in actions {
+        let commit = action.split_once('@').unwrap().1;
+        assert!(commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit()));
+    }
+    assert!(!github.contains('\t') && github.is_ascii());
+    let one = [(Uuid::nil(), "Finance".into())];
+    assert!(help::Build::new("github", "https://b.example", Uuid::nil(), &[]).is_none());
+    assert!(help::Build::new("other", "https://b.example", Uuid::nil(), &one).is_none());
 }
 /// What Visual Studio Code is told to run, and how it reads the answer.
 #[test]
@@ -2887,7 +2911,8 @@ fn folders_say_what_happened_and_never_decide() {
 #[test]
 fn every_guide_has_something_in_it() {
     for topic in help::TOPICS.iter() {
-        let page = help::topic(shell("help"), &person("alex"), topic.slug, ENTRA, ready()).unwrap();
+        let ready = ready(topic.slug);
+        let page = help::topic(shell("help"), &person("alex"), topic.slug, ENTRA, ready).unwrap();
         let html = page.render().unwrap();
         assert!(
             html.matches("class=\"panel\"").count() > 1,
@@ -2909,6 +2934,7 @@ fn help_puts_your_own_guides_first() {
             "vs-code",
             "folders",
             "azure-devops",
+            "github",
             "macros",
             "programs",
             "email",

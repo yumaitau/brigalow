@@ -28,13 +28,13 @@ impl Topic {
         match self.slug {
             "macros" => shell.takes.macros,
             "programs" => shell.takes.programs,
-            "retention" | "folders" | "azure-devops" => shell.scripts,
+            "retention" | "folders" | "azure-devops" | "github" => shell.scripts,
             "vs-code" => shell.scripts && shell.editor,
             _ => true,
         }
     }
 }
-pub(crate) const TOPICS: [Topic; 19] = [
+pub(crate) const TOPICS: [Topic; 20] = [
     Topic {
         slug: "start",
         title: "How Brigalow works",
@@ -69,6 +69,12 @@ pub(crate) const TOPICS: [Topic; 19] = [
         slug: "azure-devops",
         title: "Sign every script from Azure DevOps",
         summary: "A pipeline that gets a whole repository signed each time someone changes it.",
+        needs: Action::Submit,
+    },
+    Topic {
+        slug: "github",
+        title: "Sign every script from GitHub",
+        summary: "A workflow that gets a whole repository signed each time someone changes it.",
         needs: Action::Submit,
     },
     Topic {
@@ -201,7 +207,7 @@ pub(crate) fn topic(
         build,
     })
 }
-/// A pipeline for Azure DevOps that signs a whole repository.
+/// A pipeline that signs a whole repository.
 pub(crate) struct Build {
     /// The whole file, with this organisation's details in it.
     pub pipeline: String,
@@ -209,10 +215,16 @@ pub(crate) struct Build {
     pub first: Option<String>,
 }
 impl Build {
-    pub(crate) fn new(site: &str, org: Uuid, projects: &[(Uuid, String)]) -> Option<Self> {
+    /// `None` if there's no project to send to, or it isn't a build system there's a page for.
+    pub(crate) fn new(
+        system: &str,
+        site: &str,
+        org: Uuid,
+        projects: &[(Uuid, String)],
+    ) -> Option<Self> {
         let (project, name) = projects.first()?;
-        Some(Self {
-            pipeline: format!(
+        let pipeline = match system {
+            "azure-devops" => format!(
                 r#"# Gets everything in this repository signed by Brigalow.
 trigger:
   - main
@@ -242,6 +254,48 @@ steps:
     artifact: signed
 "#
             ),
+            // The actions are named by commit, so nobody can swap what they do.
+            "github" => format!(
+                r#"# Gets everything in this repository signed by Brigalow.
+name: Sign scripts
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  sign:
+    # Your own runner, because it has to reach Brigalow.
+    runs-on: self-hosted
+    steps:
+      # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Get everything signed
+        shell: pwsh
+        run: >-
+          ./.brigalow/{SENDER} -Pipeline
+          -Folder "$env:GITHUB_WORKSPACE"
+          -SignedFolder "$env:RUNNER_TEMP/signed"
+          -Server {site}
+          -Organisation {org}
+          -Project {project}
+      # v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: signed
+          path: ${{{{ runner.temp }}}}/signed
+          include-hidden-files: true
+          if-no-files-found: error
+"#
+            ),
+            _ => return None,
+        };
+        Some(Self {
+            pipeline,
             first: (projects.len() > 1).then(|| name.clone()),
         })
     }
@@ -454,9 +508,9 @@ pub async fn topic_page(
     let provider = Provider::of(&state, org, &p.actor).name;
     let ready = match slug.as_str() {
         "vs-code" => (Editor::load(&state, org).await?, None),
-        "azure-devops" if shell.scripts => {
+        "azure-devops" | "github" if shell.scripts => {
             let projects = crate::intake::projects(&state, org).await?;
-            (None, Build::new(web::site(&state)?, org, &projects))
+            (None, Build::new(&slug, web::site(&state)?, org, &projects))
         }
         _ => (None, None),
     };
