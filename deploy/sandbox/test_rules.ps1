@@ -438,6 +438,11 @@ $path = Join-Path ([IO.Path]::GetTempPath()) 'rule.ps1xml'
 [IO.File]::WriteAllText($path, "<Types>`n<!-- one`ntwo --><ScriptBlock># n</ScriptBlock><ScriptBlock># n</ScriptBlock><ScriptBlock>`$x = 1 <!-- a`nb`nc -->`nRemove-Item a</ScriptBlock>`n<Script>Stop-Computer</Script>`n<CodeMethod><TypeName>Bad.Thing</TypeName></CodeMethod></Types>")
 $places = @((& "$PSScriptRoot/analyse.ps1" $path | ConvertFrom-Json).findings | Sort-Object line | ForEach-Object { "$($_.line) $(($_.detail -split '[ ,]')[1])" }) -join '; '
 if ($places -ne '6 Remove-Item; 7 Stop-Computer; 8 compiled') { $failed++; Write-Output "WRONG (lines): $places" }
-$total = 1 + $reads.Count + $notJustReads.Count + $clean.Count + $review.Count + $tricks.Count + $block.Count + $loads.Count + $plain.Count + $layouts.Count + $riskyLayouts.Count + $blockedLayouts.Count
+# The sandbox starts the rules by themselves for each upload, which isn't quite the same as calling them from here.
+$path = Join-Path ([IO.Path]::GetTempPath()) 'alone.ps1xml'
+[IO.File]::WriteAllText($path, '<Types><Type><Name>x; Remove-Item C:\a #</Name></Type></Types>')
+$alone = & (Get-Process -Id $PID).Path -NoLogo -NoProfile -NonInteractive -File "$PSScriptRoot/analyse.ps1" $path | ConvertFrom-Json
+if (@($alone.findings).Count -ne 1 -or $alone.findings[0].detail -notlike 'Runs Remove-Item*') { $failed++; Write-Output "WRONG (alone): $($alone.findings.detail -join ',')" }
+$total = 2 + $reads.Count + $notJustReads.Count + $clean.Count + $review.Count + $tricks.Count + $block.Count + $loads.Count + $plain.Count + $layouts.Count + $riskyLayouts.Count + $blockedLayouts.Count
 Write-Output "$($total - $failed) of $total script rules correct"
 exit [int]($failed -gt 0)

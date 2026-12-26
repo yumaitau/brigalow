@@ -21,7 +21,8 @@ if ($formatting) {
     if (-not $asScript.Count) {
         $copy = [IO.Path]::Combine([IO.Path]::GetTempPath(), [guid]::NewGuid().ToString() + '.ps1')
         [IO.File]::WriteAllText($copy, $whole, [Text.UTF8Encoding]::new($true))
-        try { $outside = @((& $PSCommandPath $copy | ConvertFrom-Json).findings | Where-Object { $_.severity -in 'high', 'medium' -and $_.rule -ne 'not-plain' -and $_.detail -notlike 'Runs <*' }) } finally { [IO.File]::Delete($copy) }
+        # In a process of its own, because this script can't define its classes twice in one.
+        try { $outside = @((& ([Environment]::ProcessPath) -NoLogo -NoProfile -NonInteractive -File $PSCommandPath $copy | ConvertFrom-Json).findings | Where-Object { $_.severity -in 'high', 'medium' -and $_.rule -ne 'not-plain' -and $_.detail -notlike 'Runs <*' }) } finally { [IO.File]::Delete($copy) }
     }
     $settings = [Xml.XmlReaderSettings]::new()
     $settings.DtdProcessing = 'Prohibit'
