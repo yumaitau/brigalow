@@ -2,6 +2,8 @@
 {% block title %}{{ name }} · Brigalow{% endblock %}
 {% block content %}
 <p class="crumb"><a href="/orgs/{{ shell.org }}">Overview</a></p>
-<header class="page-header"><div class="page-heading"><h1>{{ name }}</h1><p>Project</p></div></header>
-<section class="panel" aria-labelledby="project-details"><div class="panel-header"><h2 id="project-details">Details</h2></div><dl class="details"><dt>Project ID</dt><dd><code>{{ id }}</code></dd></dl></section>
+<header class="page-header"><div class="page-heading"><h1>{{ name }}</h1><p><a href="/orgs/{{ shell.org }}/help/keys">How to set up signing</a></p></div></header>
+<section class="panel" aria-labelledby="next-heading"><div class="panel-header"><h2 id="next-heading">Before it can sign anything</h2></div>
+<ol class="how"><li>A key custodian adds a key to it, on <a href="/orgs/{{ shell.org }}/keys">Keys</a>.</li><li>An administrator creates a policy that uses the key, on <a href="/orgs/{{ shell.org }}/policies">Policies</a>.</li></ol></section>
+<section class="panel" aria-labelledby="project-details"><div class="panel-header"><h2 id="project-details">For pipelines</h2></div><dl class="details"><dt>Project ID</dt><dd><code>{{ id }}</code></dd></dl></section>
 {% endblock %}
