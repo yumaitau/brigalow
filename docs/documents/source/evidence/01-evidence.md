@@ -312,6 +312,7 @@ These were done from 23 to 26 December 2026, in Azure Australia East.
 | Checked what the audit log says about pipelines that were refused | It named both pipelines, what Brigalow didn't trust and GitHub's run numbers. An API token used after it was turned off was recorded too. All of them reached Microsoft Sentinel |
 | Had a real pipeline send five fingerprints and a script from a branch Brigalow doesn't trust | It refused all six. The audit log has one entry for them, not six |
 | Ran four pipelines on a real GitLab server, made for the test, with no password | The one on the trusted branch had its script signed in 63 seconds. Another branch, a merge request and a tag were refused |
+| Had a real Azure DevOps pipeline sign every script in a repository, with no password | Two of six were signed straight away, and a reviewer approved four. The next build sent nothing again, and published all six. After one script changed, only that one was sent. Another branch was refused. `docs/proof/azure-devops` has the details |
 | Ran the signing report on a file share with 15 files, on Windows 11 | Every result was right. 20,000 files took under 4 minutes on the computer's own disk, and 10 over the network |
 | Let Brigalow check its signed files again by itself, for the first time | Of 304 files, one now needs a reviewer: the same script we'd found by checking them ourselves. None was harmful |
 | Stopped one of two identical signed scripts | Both were blocked, and the same script was refused when we uploaded it again. The block list had the hash that `osslsigncode` works out from the signed copy |
@@ -319,6 +320,8 @@ These were done from 23 to 26 December 2026, in Azure Australia East.
 | Checked signed files from the site with `brig verify`, without Windows | It accepted all 15: 12 scripts, an installer, a program and a workbook. It refused every script, program and installer once we'd changed its contents or added to its end |
 
 ![Four pipelines on a real GitLab server. Two of them pass because they check that Brigalow refuses them](../proof/gitlab/pipelines.png)
+
+![What a reviewer sees after an Azure DevOps build. The grey box covers our organisation's name](../proof/azure-devops/waiting.png)
 
 # What the automated tests cover
 
@@ -388,7 +391,7 @@ While updating these documents, we also found that a file waiting more than 30 m
 | App Control sent out by Group Policy or Intune | Test it on a few computers in audit mode first |
 | App Control with your own rules | Ours was Microsoft's example. A real policy needs its own design |
 | Programs and installers from other makers, on Windows | We wrote ours for the test. `osslsigncode` also checked signatures we put on the real 7-Zip ones |
-| Azure DevOps pipelines, except with a stand-in | Start with one harmless script |
+| Azure DevOps Server, and Azure DevOps with agents on Windows or Linux | Start with one harmless script |
 | gitlab.com, and build systems other than GitHub, GitLab and Azure DevOps | With a token, the commands are the same. Test a short-lived identity with yours first |
 | Browsers other than Edge | Try yours. The warnings will differ |
 | Heavy use by many people | One person sent 120 files at once. Try your own busiest day |

@@ -1,0 +1,22 @@
+# The pipeline we tested, with the address and IDs changed.
+# Gets every PowerShell and Office file in this repository signed by Brigalow, and keeps the signed copies.
+trigger:
+  - main
+pool: Default
+variables:
+  BRIGALOW_SERVER: https://brigalow.example
+  BRIGALOW_ORGANISATION: <ID>
+  BRIGALOW_PROJECT: <ID>
+steps:
+  - checkout: self
+    clean: true
+  - pwsh: >-
+      ./.brigalow/Send-ForSigning.ps1 -Pipeline
+      -Folder "$(Build.SourcesDirectory)"
+      -SignedFolder "$(Build.ArtifactStagingDirectory)/signed"
+      -Server $(BRIGALOW_SERVER) -Organisation $(BRIGALOW_ORGANISATION) -Project $(BRIGALOW_PROJECT)
+    displayName: Get everything signed
+    env:
+      SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+  - publish: $(Build.ArtifactStagingDirectory)/signed
+    artifact: signed

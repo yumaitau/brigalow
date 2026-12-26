@@ -286,6 +286,7 @@ We did the things people do with signed files on Windows 11, and [this is what h
 | What App Control adds to `AllSigned`, and how to build the policy | [App Control](docs/proof/app-control/README.md) |
 | GitHub Actions pipelines sending scripts to the test site and downloading signed copies, with a token and with no password. Another branch and another workflow were refused, and the audit log says why | [Real pipelines](docs/proof/pipeline/README.md) |
 | The same from a real GitLab server, with no password. Another branch, a merge request and a tag were refused | [GitLab](docs/proof/gitlab/README.md) |
+| A real Azure DevOps pipeline getting every script in a repository signed, with no password. It never sent the same version twice, and another branch was refused | [Azure DevOps](docs/proof/azure-devops/README.md) |
 | The first daily check of 304 signed files. It found the one script that now needs a reviewer | [Checking signed files again](docs/proof/checking-again/README.md) |
 | The audit log reaching Microsoft Sentinel with no gaps, a changed copy being refused, restoring the database, the closed password vault, and email | [Running it day to day](docs/proof/operations/README.md) |
 

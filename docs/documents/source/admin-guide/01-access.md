@@ -897,11 +897,7 @@ In GitLab, protect the branch under **Settings**, **Repository**. We tested this
 
 ## Trust an Azure DevOps pipeline
 
-::: warning
-**We haven't tried this with a real Azure DevOps organisation**, only with a stand-in that sends the same thing. Try it with one harmless script first. It's for Azure DevOps Services, not Azure DevOps Server.
-:::
-
-Follow the steps for GitHub, with this block instead:
+It's for Azure DevOps Services, not Azure DevOps Server. Follow the steps for GitHub, with this block instead:
 
 ```json
 {
@@ -921,13 +917,10 @@ Follow the steps for GitHub, with this block instead:
 }
 ```
 
-| What | Where to find it |
-| --- | --- |
-| `org_id` | Open `https://dev.azure.com/<organisation>/_apis/connectionData` in a browser, signed in. It's `instanceId` |
-| `prj_id` | The same, with `/_apis/projects/<project>`. It's `id` |
-| `def_id` | The number after `definitionId=` in the pipeline's address |
-| `rpo_id` | `/<project>/_apis/git/repositories/<repository>`. It's `id`. If the code is on GitHub, it's `owner/name` instead |
-| `rpo_ref` | The branch, starting with `refs/heads/` |
+**You don't have to look these up.** The person setting up the pipeline runs it once before you trust it. It stops, and its log has all five values and the address for `issuer`. None of them are secret. Before you add them, check two things with that person:
+
+- `rpo_ref` is the branch you mean, and it's protected, so changes to it need a review
+- `def_id` is the number after `definitionId=` in the pipeline's address
 
 All five lines under `trust` are needed. Brigalow won't start with fewer.
 

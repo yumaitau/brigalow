@@ -30,4 +30,3 @@ The runner was on a Mac, on the only network the test site accepts. The jobs are
 
 - gitlab.com itself, or GitLab's shared runners
 - signing by fingerprint with `brig sign`, which has only been tested with a stand-in
-- Azure DevOps, which we've also only tested with a stand-in
