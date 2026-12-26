@@ -129,7 +129,7 @@ The template puts keys and passwords in through Azure Resource Manager, which ca
 
 ## Where the passwords are
 
-Every password is in Key Vault. The deployment tool makes them, so you never see, type or store one. The only exception is a threat feed's password, which its owner gives you and the tool asks you to type.
+Every password is in Key Vault. The deployment tool makes them, so you never see, type or store one. There are two exceptions, and the tool asks you to type them: a threat feed's password, which its owner gives you, and a webhook's key, which the other system needs too.
 
 | Password | Who can read it |
 |---|---|
@@ -137,6 +137,7 @@ Every password is in Key Vault. The deployment tool makes them, so you never see
 | Database owner | Database set-up jobs only. The website can't |
 | Fetching the sandbox image | Brigalow |
 | Each threat feed | Brigalow |
+| The webhook's key | Brigalow |
 
 Everything else signs in as a managed identity and has no password: the vault, the audit log, email and the image registry. To replace the passwords, follow SOP 18.
 
@@ -255,6 +256,9 @@ These need Entra ID P1. Temporary access and access reviews need P2 or Entra ID 
 | `--programs` | Accepts programs and installers: `.exe`, `.dll` and `.msi` files (section 10.8) |
 | `--without-review <choice>` | What can be signed with no person reading it: `nothing`, `plain` or `reports`. A new site starts with `plain`, but we recommend `nothing` at first (SOP 22) |
 | `--support-name`, `--support-email`, `--support-phone`, `--support-url` | Shows people where to get help, on every page |
+| `--logo <file>` | Shows your organisation's logo on every page. A PNG or SVG file, 256 KB or less |
+| `--webhook <address>` | Tells another system of yours when something happens. Store its key first, with `--stage webhook-key`. `docs/guides/webhooks.md` has the steps |
+| `--webhook-events <list>` | Which events it gets. The default is all of them |
 | `--artifact-signing <file>` | Adds Azure Artifact Signing |
 
 ::: danger

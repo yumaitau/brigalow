@@ -18,6 +18,7 @@ Brigalow doesn’t contain any home-made cryptography. It uses published Rust li
 | Database owner’s password | Key Vault | Database set-up jobs only. The website can’t |
 | Password for fetching the sandbox image. It can fetch that one image and nothing else | Key Vault | Brigalow |
 | Threat feed passwords | Key Vault. Brigalow reads one each time it updates that list, and keeps no copy | Brigalow |
+| The webhook’s key | Key Vault. Brigalow reads it for each event, and keeps no copy. The system that gets the events has it too | Brigalow |
 
 The vault protects all of them the same way:
 

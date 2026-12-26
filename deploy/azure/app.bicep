@@ -11,12 +11,12 @@ param allowedAddresses array
 param config string
 @secure()
 param identityConfig string
-@description('Public certificates to mount next to the configuration, as { name, value } PEM pairs.')
+@description('Public files to mount next to the configuration, as { name, value } pairs. Each is a certificate called <name>.pem, unless it says which file it is.')
 param certificates array
 param vaultName string
 
 var certificateSecrets = [for c in certificates: { name: c.name, value: c.value }]
-var certificateFiles = [for c in certificates: { secretRef: c.name, path: '${c.name}.pem' }]
+var certificateFiles = [for c in certificates: { secretRef: c.name, path: c.?file ?? '${c.name}.pem' }]
 
 resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = { name: '${name}-id' }
 // Passwords stay in Key Vault. Container Apps fetches them from there as Brigalow's identity. Naming the exact

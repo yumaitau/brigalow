@@ -35,6 +35,9 @@ Brigalow checks 6 files at once, which is about as fast as Azure allows. The scr
 | `--programs` | Accepts programs and installers: `.exe`, `.dll` and `.msi` files (section 10.8) |
 | `--without-review <choice>` | What can be signed with no person reading it: `nothing`, `plain` or `reports`. A new site starts with `plain`, but we recommend `nothing` at first (SOP 22) |
 | `--support-name`, `--support-email`, `--support-phone`, `--support-url` | Shows people where to get help, on every page |
+| `--logo <file>` | Shows your organisation’s logo on every page. A PNG or SVG file, 256 KB or less |
+| `--webhook <address>` | Tells another system of yours when something happens. Store its key first, with `--stage webhook-key`. `docs/guides/webhooks.md` has the steps |
+| `--webhook-events <list>` | Which events it gets. The default is all of them |
 | `--artifact-signing <file>` | Adds Azure Artifact Signing |
 
 > **Danger:** Every run of the `app` stage starts from nothing. An option you leave out is turned off. Leave out `--macros` or `--programs`, for example, and people can’t upload those files any more. Keep the full command in the `app-command` file, change it there, and always run it from there.

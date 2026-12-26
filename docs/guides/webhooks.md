@@ -1,6 +1,8 @@
 # Tell another system when something happens
 
-Brigalow can send a short message to another system each time a request needs approval, is decided, or finishes. Use it to post in Teams or Slack, update a change ticket, or start the next step of a release.
+Brigalow can send a short message to another system each time a request needs approval, is decided, or finishes. Use it to update a change ticket or start the next step of a release.
+
+**Most systems need something small in between.** Teams, Slack and service desks each expect their own kind of message. So you need a program or flow of yours that [checks Brigalow's message](#check-each-message-before-you-trust-it) and passes it on. We haven't made ready-made ones yet.
 
 You need to be the person who runs the Brigalow server, because this is set up in its settings.
 
@@ -31,7 +33,33 @@ That's everything. There are no names, file names, reasons or signatures in it, 
 | `request.failed` | Something went wrong while signing |
 | `request.expired` | Nobody decided in time |
 
-## Set it up
+## Set it up on Azure
+
+1. Make a key that both systems will know, and give it to the other system:
+
+   ```bash
+   openssl rand -hex 32
+   ```
+
+2. In a [working session](azure-setup.md), store the same key in Key Vault. Paste it when you're asked. It isn't shown or saved anywhere else:
+
+   ```bash
+   deploy --stage webhook-key
+   ```
+
+3. Add the address to the end of the command in `$W/app-command`, then run it. **Leave it there,** or the next run turns the webhook off:
+
+   ```bash
+   --webhook https://hooks.internal.example/brigalow
+   ```
+
+   It gets every event. For only some, add `--webhook-events request.signed,request.rejected`.
+
+4. Send in a test file that needs approval. In the audit log, search for `notification`. It says whether each event was delivered.
+
+Brigalow has to be able to reach the address. To change the key, run step 2 again. The next event uses the new one, so change it in the other system at the same time.
+
+## Set it up anywhere else
 
 1. Make a secret that both systems will know. Only the Brigalow server should be able to read the file:
 
@@ -55,8 +83,6 @@ That's everything. There are no names, file names, reasons or signatures in it, 
    Without `events`, only `approval.requested` is sent. You can also list the ones you want.
 
 3. Restart Brigalow, then send in a test file that needs approval.
-
-`deploy.py` can't set this up on Azure yet.
 
 ## Check each message before you trust it
 

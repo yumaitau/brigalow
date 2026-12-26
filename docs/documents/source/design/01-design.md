@@ -555,6 +555,7 @@ Each test is described in `docs/acceptance-tests.md` in the repository.
 | `[[siem]]` | Where to send the audit log |
 | `[[email]]` | The mailbox to send from, the time zone and when to remind people |
 | `[[threat_feeds]]` | Each threat list, and what to do about a match |
+| `[[notifications]]` | Another system to tell when something happens |
 | `[rate_limit]` | Requests allowed for each person or token. The default is 600 a minute |
 | `[support]`, `logo_file` | Your help desk and logo |
 

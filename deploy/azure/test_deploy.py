@@ -1,5 +1,7 @@
 """Unit tests for pure input-validation and rendering helpers in deploy.py (never contacts Azure)."""
+import base64
 import pathlib
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -69,6 +71,45 @@ class DeployHelpersTest(unittest.TestCase):
         ):
             with self.assertRaises(SystemExit):
                 deploy.render_threat_feed("00000000-0000-0000-0000-000000000001", bad)
+
+    def test_a_webhook_is_checked_before_anything_changes(self):
+        args = ("https://kv.vault.azure.net/secrets/webhook-key", "00000000-0000-0000-0000-000000000002")
+        org = "00000000-0000-0000-0000-000000000001"
+        made = tomllib.loads(deploy.render_webhook(org, "https://hooks.example/brigalow", "request.signed, request.rejected", *args))["notifications"]
+        self.assertEqual(made, [{"org": org, "url": "https://hooks.example/brigalow", "secret_url": args[0], "client_id": args[1], "events": ["request.signed", "request.rejected"]}])
+        for bad in ("http://hooks.example/", "https:///x", "https://a:b@hooks.example/", "https://hooks.example/?key=1", "https://hooks.example/#a", "hooks.example"):
+            with self.assertRaises(SystemExit):
+                deploy.render_webhook(org, bad, "all", *args)
+        for bad in ("", " , ", "everything", "request.signed,nope"):
+            with self.assertRaises(SystemExit):
+                deploy.render_webhook(org, "https://hooks.example/", bad, *args)
+        self.assertEqual(deploy.webhook_key("a" * 32), "a" * 32)
+        for bad in ("", "a" * 31, "a" * 31 + "\n", "\u00e9" * 32):
+            with self.assertRaises(SystemExit):
+                deploy.webhook_key(bad)
+        # The same names as crates/brigalow-server/src/notifications.rs.
+        rust = (pathlib.Path(deploy.__file__).parents[2] / "crates/brigalow-server/src/notifications.rs").read_text()
+        for event in deploy.EVENTS:
+            self.assertIn(f'=> "{event}"', rust)
+        self.assertEqual(rust.count('=> "approval.') + rust.count('=> "request.'), len(deploy.EVENTS))
+
+    def test_a_logo_travels_as_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = pathlib.Path(tmp) / "logo"
+            for picture in (b"\x89PNG\r\n\x1a\n" + bytes(range(256)), b'<?xml version="1.0"?>\n<SVG/>'):
+                file.write_bytes(picture)
+                self.assertEqual(base64.b64decode(deploy.logo_text(file)), picture)
+            for bad in (b"", b"GIF89a", b"\x89PNG\r\n\x1a\n" + bytes(256 * 1024)):
+                file.write_bytes(bad)
+                with self.assertRaises(SystemExit):
+                    deploy.logo_text(file)
+
+    def test_the_root_certificate_names_itself(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pem = pathlib.Path(tmp) / "root.pem"
+            for subject, name in (("/O=Example Department/CN=Example = Root", "Example = Root"), ("/O=Example Department", "Example Department")):
+                subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", "/dev/null", "-out", str(pem), "-days", "1", "-subj", subject], check=True, capture_output=True)
+                self.assertEqual(deploy.certificate_name(pem), name)
 
     def test_a_new_key_works_next_to_the_old_one_until_it_takes_over(self):
         first = {"org": "o", "project": "p", "script_key": "id-1", "file_key": "id-f"}

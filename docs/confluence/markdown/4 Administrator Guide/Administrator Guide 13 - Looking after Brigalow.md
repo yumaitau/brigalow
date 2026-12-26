@@ -64,4 +64,6 @@ The **Retention** page lists every file on hold. **Do this early.** A hold can�
 
 ## 13.5 Show people where to get help
 
-Your help desk’s name, phone, email and web address can appear on every page. On Azure, add `--support-name` and the others when you deploy. Brigalow can also show your organisation’s logo, with the `logo_file` setting. The Azure deployment tool can’t set that yet.
+Your help desk’s name, phone, email and web address can appear on every page. On Azure, add `--support-name` and the others when you deploy.
+
+Your organisation’s logo can appear beside its name. It has to be a PNG or SVG file of 256 KB or less. On Azure, add `--logo <file>`. Anywhere else, use the `logo_file` setting.

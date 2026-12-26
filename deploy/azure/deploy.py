@@ -5,6 +5,7 @@ Every password goes straight into Key Vault. This makes them in memory and pipes
 none is printed, put on a command line or saved on this computer, and none can be read back.
 """
 import argparse
+import base64
 import getpass
 import json
 import os
@@ -15,6 +16,7 @@ import stat
 import subprocess
 import sys
 import time
+import urllib.parse
 import uuid
 
 import pipelines
@@ -67,6 +69,47 @@ def render_threat_feed(org: str, feed: dict, secret_url: str | None = None, clie
             raise SystemExit(f"Invalid threat feed setting key: {k!r}")
         lines.append(f"{k} = {json.dumps(v)}\n")
     return "".join(lines)
+
+
+# What our first test site called its vault. Keys remember the name they were made with, so a site keeps its own.
+FIRST_LABEL = "yumait-au-key-vault"
+EVENTS = ("approval.requested", "approval.decided", "request.signed", "request.rejected", "request.failed", "request.expired")
+
+
+def render_webhook(org: str, url: str, events: str, secret_url: str, client_id: str) -> str:
+    """The same rules Brigalow has, so a mistake shows up here and not when the site restarts."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password or parts.query or parts.fragment:
+        raise SystemExit("--webhook must be an https:// address with no password, question mark or # in it")
+    wanted = [e.strip() for e in events.split(",") if e.strip()]
+    if not wanted or any(e not in (*EVENTS, "all") for e in wanted):
+        raise SystemExit("--webhook-events must be all, or some of: " + ", ".join(EVENTS))
+    settings = {"org": org, "url": url, "secret_url": secret_url, "client_id": client_id, "events": wanted}
+    return "\n[[notifications]]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in settings.items())
+
+
+def webhook_key(typed: str) -> str:
+    if len(typed) < 32 or not typed.isascii() or not typed.isprintable():
+        raise SystemExit("The key needs at least 32 ordinary characters. Make one with: openssl rand -hex 32")
+    return typed
+
+
+def logo_text(path: pathlib.Path) -> str:
+    """Azure stores settings as text, so a picture goes there in Base64. Brigalow turns it back."""
+    picture = path.read_bytes()
+    if len(picture) > 256 * 1024:
+        raise SystemExit("--logo must be 256 KB or smaller")
+    if not picture.startswith(b"\x89PNG\r\n\x1a\n") and b"<svg" not in picture[:4096].lower():
+        raise SystemExit("--logo must be a PNG or SVG file")
+    return base64.b64encode(picture).decode()
+
+
+def certificate_name(pem: pathlib.Path) -> str:
+    """What the root certificate calls itself, which is how Brigalow's pages name it."""
+    shown = subprocess.run(["openssl", "x509", "-in", str(pem), "-noout", "-subject", "-nameopt", "multiline,utf8,-esc_msb"], check=True, capture_output=True, text=True).stdout
+    names = dict(line.split("=", 1) for line in shown.splitlines() if "=" in line)
+    names = {k.strip(): v.strip() for k, v in names.items()}
+    return names.get("commonName") or names.get("organizationName") or "Your root certificate"
 
 
 def start_new_key(state, name):
@@ -123,6 +166,9 @@ def main():
     p.add_argument("--sentinel", action="store_true", help="send the audit log to a Log Analytics table that Microsoft Sentinel can use")
     for name in ("name", "email", "phone", "url"):
         p.add_argument("--support-" + name, help="shown on every page as the place to get help")
+    p.add_argument("--logo", help="your organisation's logo, shown on every page: a PNG or SVG file, 256 KB or smaller")
+    p.add_argument("--webhook", help="https:// address of another system to tell when something happens; store its key first, with --stage webhook-key. See docs/guides/webhooks.md")
+    p.add_argument("--webhook-events", default="all", help="which events it gets, with commas between them")
     p.add_argument("--email-from", help="mailbox Brigalow's managed identity may send from; see docs/guides/email.md")
     p.add_argument("--email-tenant", help="tenant ID the mailbox is in, if it isn't this one; needs --email-app too")
     p.add_argument("--email-app", help="client ID of the app that tenant approved; see docs/guides/email.md")
@@ -132,7 +178,7 @@ def main():
     p.add_argument("--key-name", help="name for the new script key, for the new-key stage, such as script-signing-2027-02")
     p.add_argument("--server", help="name of a restored database server, for the check-restore stage")
     p.add_argument("--feed", help="name of the threat feed, for the feed-password stage")
-    p.add_argument("--stage", choices=["azure", "prepare", "database", "migrate", "passwords", "feed-password", "check-restore", "new-key", "finish-key", "app"], required=True)
+    p.add_argument("--stage", choices=["azure", "prepare", "database", "migrate", "passwords", "feed-password", "webhook-key", "check-restore", "new-key", "finish-key", "app"], required=True)
     a = p.parse_args()
     here, work = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.work)
     validate_work_dir(work)
@@ -175,7 +221,7 @@ def main():
     out = {k: v["value"] for k, v in az("deployment", "group", "show", "-g", a.group, "-n", "brigalow", "--query", "properties.outputs").items()}
     sandbox_group = a.group + "-sandbox"
     state_file = work / "state.json"
-    state = json.loads(state_file.read_text()) if state_file.exists() else {k: str(uuid.uuid4()) for k in ("org", "project", "script_key", "file_key")}
+    state = json.loads(state_file.read_text()) if state_file.exists() else {k: str(uuid.uuid4()) for k in ("org", "project", "script_key", "file_key")} | {"vault_label": "azure-key-vault"}
     state_file.write_text(json.dumps(state))
     website, setup = out["identityPrincipalId"], out["setupPrincipalId"]
 
@@ -247,7 +293,7 @@ def main():
             new_registry_password()
         if not (work / "root.pem").exists():
             subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:3072", "-nodes", "-keyout", str(work / "root.key"), "-out", str(work / "root.pem"), "-days", "730",
-                            "-subj", "/O=Yuma IT/CN=Yuma IT Brigalow Test Root", "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0", "-addext", "keyUsage=critical,keyCertSign,cRLSign"],
+                            "-subj", "/O=Brigalow test/CN=Brigalow Test Root", "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0", "-addext", "keyUsage=critical,keyCertSign,cRLSign"],
                            check=True, capture_output=True)
         print("prepared")
     elif a.stage == "new-key":
@@ -276,6 +322,9 @@ def main():
         value = (getpass.getpass(f"Password or token for {a.feed}: ") if sys.stdin.isatty() else sys.stdin.readline()).strip()
         assert value, "nothing was typed"
         store(feed_secret(a.feed), value, f"Threat feed: {a.feed}", website)
+    elif a.stage == "webhook-key":
+        value = webhook_key((getpass.getpass("Key that both systems will share: ") if sys.stdin.isatty() else sys.stdin.readline()).strip())
+        store("webhook-key", value, "Signs the events Brigalow sends to another system", website)
     elif a.stage == "check-restore":
         # Reads a restored copy with the website's own limited login. Changes nothing.
         server = validate_server_name(a.server, out["databaseHost"])
@@ -304,6 +353,14 @@ def main():
         auto, review = parse_policies(a.policies)
         certificates = [{"name": "root", "value": (work / "root.pem").read_text().strip() + "\n"}]
         extra = ""
+        logo = ""
+        if a.logo:
+            certificates.append({"name": "logo", "value": logo_text(pathlib.Path(a.logo)), "file": "logo"})
+            logo = 'logo_file = "/run/brigalow/logo"\n'
+        if a.webhook:
+            extra += render_webhook(state["org"], a.webhook, a.webhook_events, f"{out['vaultUrl'].rstrip('/')}/secrets/webhook-key", out["identityClientId"])
+            if not in_vault("secrets", "webhook-key"):
+                raise SystemExit("The other system's key isn't in Key Vault yet. Run --stage webhook-key first")
         if a.artifact_signing:
             signing = json.loads(pathlib.Path(a.artifact_signing).read_text())
             certificates.append({"name": "signing-root", "value": pathlib.Path(signing["root"]).read_text()})
@@ -384,10 +441,10 @@ bind = "0.0.0.0:8080"
 db_host = {q(out["databaseHost"])}
 db_user = "brigalow_runtime"
 backend = "azure_key_vault"
-backend_id = "yumait-au-key-vault"
-
+backend_id = {q(state.get("vault_label", FIRST_LABEL))}
+{logo}
 [[trust_anchors]]
-name = "Yuma IT Brigalow Test Root"
+name = {q(certificate_name(work / "root.pem"))}
 tier = "private"
 file = "/run/brigalow/root.pem"
 

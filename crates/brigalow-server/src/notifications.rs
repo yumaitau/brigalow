@@ -265,6 +265,28 @@ impl Endpoint {
 mod tests {
     use super::*;
 
+    /// What deploy/azure/deploy.py writes. A name it gets wrong would stop the site from starting.
+    #[test]
+    fn a_webhook_needs_one_place_for_its_key() {
+        let azure = r#"
+org = "00000000-0000-0000-0000-000000000001"
+url = "https://hooks.example/brigalow"
+secret_url = "https://kv.vault.azure.net/secrets/webhook-key"
+client_id = "00000000-0000-0000-0000-000000000002"
+events = ["request.signed", "all"]
+"#;
+        let config: Config = toml::from_str(azure).unwrap();
+        assert_eq!(config.client_id, Some(Uuid::from_u128(2)));
+        let key = |n: usize| Secret::File(zeroize::Zeroizing::new("k".repeat(n)));
+        assert!(Notifications::with(vec![(&config, key(32))]).is_ok());
+        assert!(Notifications::with(vec![(&config, key(31))]).is_err());
+        let nowhere = Config {
+            secret_url: None,
+            ..config
+        };
+        assert!(Notifications::new(&[nowhere]).is_err());
+    }
+
     #[test]
     fn event_filter_defaults_to_approval_requested_and_rejects_unknown_names() {
         let default = parse_events(&[]).unwrap();

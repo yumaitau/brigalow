@@ -1,4 +1,5 @@
 //! How the operator makes the site their own: who to ask for help, their logo and their SIEM.
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Deserialize;
 use std::{path::Path, sync::Arc};
 
@@ -59,6 +60,10 @@ pub struct Logo {
     pub kind: &'static str,
     pub bytes: axum::body::Bytes,
 }
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+const LARGEST: usize = 256 * 1024;
+/// The same picture in Base64, with room for line breaks.
+const LARGEST_AS_TEXT: u64 = 360 * 1024;
 fn safe_svg(bytes: &[u8]) -> bool {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return false;
@@ -109,19 +114,33 @@ impl Portal {
                 use std::io::Read as _;
                 let file = std::fs::File::open(path).map_err(|_| "cannot read logo file")?;
                 let mut bytes = Vec::new();
-                file.take(262_145)
+                file.take(LARGEST_AS_TEXT + 1)
                     .read_to_end(&mut bytes)
                     .map_err(|_| "cannot read logo file")?;
-                if bytes.is_empty() || bytes.len() > 262_144 {
+                if bytes.is_empty() || bytes.len() as u64 > LARGEST_AS_TEXT {
                     return Err("logo must be 256 KB or smaller");
                 }
-                let kind = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+                // Azure can only store a setting as text, so a picture arrives there as Base64.
+                if !bytes.starts_with(PNG) && !safe_svg(&bytes) {
+                    let text: Vec<u8> = bytes
+                        .iter()
+                        .copied()
+                        .filter(|b| !b.is_ascii_whitespace())
+                        .collect();
+                    if let Ok(picture) = STANDARD.decode(&text) {
+                        bytes = picture;
+                    }
+                }
+                let kind = if bytes.starts_with(PNG) {
                     "image/png"
                 } else if safe_svg(&bytes) {
                     "image/svg+xml"
                 } else {
                     return Err("logo must be a PNG or SVG file");
                 };
+                if bytes.len() > LARGEST {
+                    return Err("logo must be 256 KB or smaller");
+                }
                 Ok(Arc::new(Logo {
                     kind,
                     bytes: axum::body::Bytes::from(bytes),
@@ -167,6 +186,37 @@ mod tests {
             (good.0, good.1, "https://user:pass@help.example"),
         ] {
             assert!(!support(email, phone, url).valid(), "{email} {phone} {url}");
+        }
+    }
+
+    #[test]
+    fn a_logo_can_arrive_as_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("logo");
+        let load = |bytes: &[u8]| {
+            std::fs::write(&path, bytes).unwrap();
+            Portal::new(None, Some(&path), &[]).map(|p| p.logo.unwrap())
+        };
+        let picture = [PNG, &[7; 90]].concat();
+        let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
+        for (bytes, kind) in [(&picture[..], "image/png"), (svg, "image/svg+xml")] {
+            let text = STANDARD.encode(bytes);
+            let lines = format!("{}\n{}\n", &text[..12], &text[12..]);
+            for sent in [bytes, text.as_bytes(), lines.as_bytes()] {
+                let logo = load(sent).unwrap();
+                assert_eq!((logo.kind, &logo.bytes[..]), (kind, bytes));
+            }
+        }
+        let bad = STANDARD.encode("<svg><script>alert(1)</script></svg>");
+        let big = STANDARD.encode([PNG, &vec![7; LARGEST]].concat());
+        for sent in [
+            bad.as_bytes(),
+            big.as_bytes(),
+            b"R0lGODlh",
+            b"",
+            b"not a picture",
+        ] {
+            assert!(load(sent).is_err());
         }
     }
 

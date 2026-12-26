@@ -46,7 +46,7 @@ The template puts keys and passwords in through Azure Resource Manager, which ca
 
 ## 3.3 Where the passwords are
 
-Every password is in Key Vault. The deployment tool makes them, so you never see, type or store one. The only exception is a threat feed’s password, which its owner gives you and the tool asks you to type.
+Every password is in Key Vault. The deployment tool makes them, so you never see, type or store one. There are two exceptions, and the tool asks you to type them: a threat feed’s password, which its owner gives you, and a webhook’s key, which the other system needs too.
 
 | Password                   | Who can read it                              |
 |----------------------------|----------------------------------------------|
@@ -54,5 +54,6 @@ Every password is in Key Vault. The deployment tool makes them, so you never see
 | Database owner             | Database set-up jobs only. The website can’t |
 | Fetching the sandbox image | Brigalow                                     |
 | Each threat feed           | Brigalow                                     |
+| The webhook’s key          | Brigalow                                     |
 
 Everything else signs in as a managed identity and has no password: the vault, the audit log, email and the image registry. To replace the passwords, follow SOP 18.

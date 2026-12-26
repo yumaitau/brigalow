@@ -71,7 +71,7 @@ Verification uses independent tools where possible (OpenSSL and `osslsigncode`),
 - **AT-APR-01 k-of-n, deny wins.** Policy needs 2 of 3. One approve: still pending. Second approve: signed. New request: one approve then one deny: rejected, no signature.
 - **AT-APR-02 Exclusions.** The requester and key custodians cannot approve (403 from API, button absent in UI, and rejected in core if called directly).
 - **AT-APR-03 Expiry.** Request with 2-minute expiry (test override) and no decisions moves to `expired`; a late approval is rejected.
-- **AT-APR-05 Webhooks.** A separate Python receiver checks the signature on every event. Each has seven fields and nothing about people or files. A receiver that's down or slow never stops or delays signing, and the failure is in the audit log. Redirects aren't followed, and another organisation's events never arrive.
+- **AT-APR-05 Webhooks.** A separate Python receiver checks the signature on every event. Each has seven fields and nothing about people or files. A receiver that's down or slow never stops or delays signing, and the failure is in the audit log. Redirects aren't followed, and another organisation's events never arrive. On Azure, Brigalow reads the key from Key Vault for each event. If it can't, or the key is too short, nothing is sent and the request carries on.
 - **AT-REL-01 Window.** Offline key with a window 10:00-10:30: signing at 10:31 is rejected; inside the window succeeds.
 - **AT-REL-02 Cap.** Window with cap 5: 20 concurrent sign requests yield exactly 5 signatures and 15 rejections.
 
