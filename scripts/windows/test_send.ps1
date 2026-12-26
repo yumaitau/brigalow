@@ -274,13 +274,13 @@ try {
     $orders = { param($Run) @($Run.Said -split "`r?`n" | Where-Object { $_ -match '##(vso)?\[|^\s*::' -and $_ -notmatch '^##vso\[task\.(logissue type=(error|warning);sourcepath=[^;\]]*;linenumber=\d+;columnnumber=1;|uploadsummary|complete result=SucceededWithIssues;)\][^\r\n]*$' }) }
     $tricky = Join-Path $repo 'tricky'
     [void] [IO.Directory]::CreateDirectory($tricky)
-    $names2 = @(([string] [char] 0xff03 * 2) + 'vso' + [char] 0xff3b + 'task.setvariable variable=a' + [char] 0xff3d + 'wide.ps1', ([char] 0x25d9 + '##vso[task.prependpath]evil.ps1'))
+    $names2 = @((([string] [char] 0xff03 * 2) + 'vso' + [char] 0xff3b + 'task.setvariable variable=a' + [char] 0xff3d + 'wide.ps1'), ([string] [char] 0x25d9 + '##vso[task.prependpath]evil.ps1'))
     if ($env:OS -ne 'Windows_NT') { $names2 += "line`n##vso[build.addbuildtag x=.ps1", "::add-mask::x.ps1", "a##[error]b.ps1" }
     foreach ($name in $names2) { [IO.File]::WriteAllText([IO.Path]::Combine($tricky, $name), "RISKY ##vso[task.setvariable variable=b]c`r`n") }
     $from2 = $src
     $src = $tricky
     $only = & $build
-    Check 'a build with nothing signed yet still says what''s waiting' ($only.Code -eq 2 -and $only.Said -like '*need a reviewer*' -and @($only.Said -split "`r?`n" | Where-Object { $_ -like '##vso?task.logissue type=warning*' }).Count -eq $names2.Count)
+    Check 'a build with nothing signed yet still says what''s waiting' ($names2.Count -ge 2 -and $only.Code -eq 2 -and $only.Said -like '*need a reviewer*' -and @($only.Said -split "`r?`n" | Where-Object { $_ -like '##vso?task.logissue type=warning*' }).Count -eq $names2.Count)
     Check 'no name or line of a script can give the build an order' (-not @(& $orders $only).Count -and -not @(& $orders $first).Count -and -not @(& $orders $second).Count)
     $src = Join-Path $repo 'left out'
     [void] [IO.Directory]::CreateDirectory((Join-Path $src 'vendor'))
