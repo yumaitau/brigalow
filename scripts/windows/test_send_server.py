@@ -1,8 +1,10 @@
 """A stand-in for Brigalow's API, for test_send.ps1. It follows folders.rs and intake.rs in crates/brigalow-server/src,
 whose own tests are AT-FLD-07 and AT-SCR-11. What a file says decides what happens to it. Prints its port, then serves until it's stopped."""
+import base64
 import hashlib
 import json
 import sys
+import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -10,6 +12,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 ORG, PROJECT = sys.argv[1], sys.argv[2]
 TOKENS = {"Bearer brg_" + ORG + ".good": "one", "Bearer brg_" + ORG + ".newer": "two"}
 SESSIONS = {}
+PIPELINES = {}
 SIGNED_MARK = b"# SIG # Begin signature block"
 folders, uploads, log = {}, {}, []
 trouble = {"429": 0, "503": 0, "401": 0}
@@ -76,7 +79,18 @@ class Handler(BaseHTTPRequestHandler):
             note("sign in", "sam")
             self.cookie = f"__Host-brigalow={session}; Path=/; Secure; HttpOnly; SameSite=Strict"
             return self.answer(200, {"csrf": csrf, "roles": ["submitter"]})
-        owner = TOKENS.get(self.headers.get("Authorization"))
+        if parts[0] == "oidc":
+            # The build system's own address, which only the step itself can use.
+            if self.headers.get("Authorization") != "Bearer step-secret":
+                return self.answer(401, {})
+            facts = {"iss": "https://vstoken.example/1", "exp": int(time.time()) + (30 if parts[1] == "short" else 600), "org_id": "org-1", "prj_id": "prj-1", "def_id": "12", "rpo_id": "rpo-1",
+                     "rpo_ref": "refs/heads/" + parts[1], "secret_looking": "never shown"}
+            made = "e30." + base64.urlsafe_b64encode(json.dumps(facts).encode()).decode().rstrip("=") + "." + uuid.uuid4().hex
+            if parts[1] != "stranger":
+                PIPELINES["Bearer " + made] = "pipeline"
+            note("identity", parts[1])
+            return self.answer(200, {"oidcToken": made, "value": made})
+        owner = TOKENS.get(self.headers.get("Authorization")) or PIPELINES.get(self.headers.get("Authorization"))
         session = (self.headers.get("Cookie") or "").removeprefix("__Host-brigalow=")
         if session in SESSIONS and not self.headers.get("Authorization"):
             # Like a browser's requests, these need to come from Brigalow's own address and carry the session's value.
@@ -102,6 +116,15 @@ class Handler(BaseHTTPRequestHandler):
             folders[made] = {"owner": owner, "name": new["name"], "reference": new["reference"], "expected": new["files"], "files": {}, "all_sent": False}
             note("folder", new["name"], f"{new['files']} {new['reference']}".strip())
             return self.answer(201, {"id": made})
+        if method == "POST" and what == ["projects", PROJECT, "scripts", "known"]:
+            asked = json.loads(body)["files"]
+            note("known", str(len(asked)))
+            newest = {}
+            for upload in uploads.values():
+                if upload["owner"] == owner and upload["status"] != "failed":
+                    newest[(upload["path"].split("/")[-1], upload["sha256"])] = upload
+            mine = [newest[(f["name"], f["sha256"])] for f in asked if (f["name"], f["sha256"]) in newest]
+            return self.answer(200, {"files": [{"name": u["path"].split("/")[-1], "sha256": u["sha256"], "id": u["id"], "status": status(u), "message": "", "settled": True} for u in mine]})
         if method == "POST" and what == ["projects", PROJECT, "scripts"]:
             note("one", query["name"], query.get("reference", ""))
             if SIGNED_MARK in body:

@@ -177,6 +177,39 @@ impl Tenant {
         tx.commit().await?;
         Ok(row.map(listed))
     }
+    /// The newest upload by this person or pipeline of each file, by its name and what's in it, that Brigalow still has and
+    /// that got an answer or is about to. One that was blocked a while ago isn't included, because the rules may have
+    /// changed since.
+    pub async fn already_sent(
+        &self,
+        project: Uuid,
+        submitter: &str,
+        names: &[String],
+        sha256: &[String],
+    ) -> Result<Vec<Listed>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<Stored> = sqlx::query_as(concat!(
+            "SELECT DISTINCT ON (w.name, w.sha256) i.record, NULL::bytea, floor(extract(epoch FROM i.created_at))::bigint,
+                    floor(extract(epoch FROM i.checked_at))::bigint, NULL::bigint, ",
+            progress!(),
+            " FROM unnest($4::text[], $5::text[]) AS w(name, sha256)
+             JOIN brigalow.script_intakes i ON i.org_id=$1 AND i.project_id=$2 AND lower(i.record->>'name')=lower(w.name)
+                  AND i.record->>'name'=w.name AND i.record->>'sha256'=w.sha256 AND i.submitter=$3 AND i.deleted_at IS NULL
+             LEFT JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
+             WHERE i.state<>'failed' AND (r.state IS NULL OR r.state NOT IN ('failed','expired'))
+               AND NOT (i.state='blocked' AND coalesce(i.checked_at,i.created_at) < clock_timestamp() - interval '1 day')
+             ORDER BY w.name, w.sha256, i.created_at DESC, i.id"
+        ))
+        .bind(self.org_id)
+        .bind(project)
+        .bind(submitter)
+        .bind(names)
+        .bind(sha256)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().map(|row| listed(row).0).collect())
+    }
     /// The last earlier version of a file that was signed, or that a person rejected, and its contents if they're still
     /// here. A version has the same name in the same project. If both came in folders, they were in the same place
     /// there, and that beats a file which came by itself. `submitter` limits it to one person's own uploads.

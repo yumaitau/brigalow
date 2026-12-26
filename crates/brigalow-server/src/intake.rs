@@ -48,6 +48,7 @@ const PAGE_LINES: usize = 5000;
 pub(crate) const LONGEST_LINE: usize = 5000;
 pub const UPLOAD: &str = "/v1/orgs/{org}/projects/{id}/scripts";
 pub const STATUS: &str = "/v1/orgs/{org}/scripts/{id}";
+pub const KNOWN: &str = "/v1/orgs/{org}/projects/{id}/scripts/known";
 pub const SIGNED: &str = "/v1/orgs/{org}/scripts/{id}/signed";
 
 #[derive(Clone, Deserialize)]
@@ -301,6 +302,7 @@ pub fn routes() -> Router<AppState> {
         .route("/orgs/{org}/scripts/{id}/download", get(download_page))
         .route("/orgs/{org}/scripts/{id}/original", get(original_page))
         .route(UPLOAD, post(upload_api))
+        .route(KNOWN, post(known_api))
         .route(STATUS, get(status_api))
         .route(SIGNED, get(download_api))
 }
@@ -2202,6 +2204,57 @@ async fn api_principal(
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     Ok(p)
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Wanted {
+    files: Vec<WantedFile>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WantedFile {
+    name: String,
+    sha256: String,
+}
+/// Which of these files the caller has already sent, so that a build doesn't send every file again each time, and nobody
+/// has to approve the same version twice. It only ever answers about their own.
+async fn known_api(
+    State(state): State<AppState>,
+    Path((org, project)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    Json(wanted): Json<Wanted>,
+) -> Result<Json<serde_json::Value>> {
+    let p = caller(&state, &headers, org, Some(project), true).await?;
+    if !takes_uploads(&state, org, project) || !p.permits_scope(project, None) {
+        return Err(WebError(StatusCode::NOT_FOUND));
+    }
+    if !p.allows(Action::Read) {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    if wanted.files.len() > 500 {
+        return Err(WebError(StatusCode::UNPROCESSABLE_ENTITY));
+    }
+    let (names, sha256): (Vec<_>, Vec<_>) =
+        wanted.files.into_iter().map(|f| (f.name, f.sha256)).unzip();
+    let tenant = state.store.tenant(org);
+    let mut sent = tenant
+        .already_sent(project, &p.actor, &names, &sha256)
+        .await?;
+    crate::again::mark(&state, org, sent.iter_mut()).await?;
+    let files: Vec<_> = sent
+        .iter()
+        .map(|l| {
+            serde_json::json!({
+                "name": l.intake.name,
+                "sha256": l.intake.sha256,
+                "id": l.intake.id,
+                "status": if l.blocked_since { "blocked" } else { display_state(l) },
+                "message": "",
+                "settled": true,
+            })
+        })
+        .collect();
+    Ok(Json(serde_json::json!({ "files": files })))
 }
 async fn status_api(
     State(state): State<AppState>,

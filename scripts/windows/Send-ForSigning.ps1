@@ -14,7 +14,11 @@ that as a task and show each finding where it is in your script. Help in Brigalo
 
 With -Application, it signs in as you, using the Azure CLI. Run 'az login' first.
 
-Without it, it needs an API token from your Brigalow administrator. Put the token in the BRIGALOW_TOKEN environment
+With -Pipeline, it signs in as the build pipeline it's running in, with nothing to keep secret. Files that haven't changed
+since they were last signed aren't sent again, so a person only approves each version once. It works in Azure DevOps, GitHub
+Actions and GitLab, once your administrator has told Brigalow to trust the pipeline.
+
+Without either, it needs an API token from your Brigalow administrator. Put the token in the BRIGALOW_TOKEN environment
 variable, or type it when you're asked. It isn't an option, because commands are often recorded.
 
 When it ends, $LASTEXITCODE is 0 if everything that can be signed is, 2 if some files are still waiting for a reviewer,
@@ -49,6 +53,14 @@ Signs in as you, instead of using a token. It's the ID of Brigalow's app in Micr
 .PARAMETER Tenant
 Your organisation's Microsoft Entra tenant ID or domain name. Only needed with -Application, and only if your Azure CLI
 knows about more than one.
+
+.PARAMETER Pipeline
+Signs in as the build pipeline this is running in. In Azure DevOps, the step also needs
+SYSTEM_ACCESSTOKEN: $(System.AccessToken) under env.
+
+.PARAMETER AllowWaiting
+With -Pipeline, doesn't fail the build because a file is waiting for a reviewer. That file isn't in -SignedFolder yet. The
+next build after it's approved collects it.
 
 .PARAMETER Ticket
 A change or ticket number to show with every file.
@@ -88,6 +100,12 @@ param(
     [ValidatePattern('^[A-Za-z0-9.-]*$')]
     [string] $Tenant = '',
 
+    [Parameter(ParameterSetName = 'Folder')]
+    [switch] $Pipeline,
+
+    [Parameter(ParameterSetName = 'Folder')]
+    [switch] $AllowWaiting,
+
     [ValidateLength(0, 100)]
     [string] $Ticket = '',
 
@@ -109,11 +127,61 @@ $sendTypes = $scriptTypes + @('.docm', '.dotm', '.xlsm', '.xltm', '.xlam', '.ppt
 $listTypes = '.bat', '.cmd', '.vbs', '.vbe', '.js', '.jse', '.wsf', '.wsh', '.hta', '.reg', '.scr', '.com',
     '.doc', '.dot', '.xls', '.xlt', '.xla', '.xlsb', '.ppt', '.pot', '.pps', '.ppa', '.exe', '.dll', '.ocx', '.msi'
 $biggest = 20MB
+# That a person has to decide isn't something the checks found.
+$reminders = 'macro-review', 'program-review', 'script-review', 'format-review'
 $busy = 'scanning', 'signing', 'gating'
 $waiting = $busy + 'awaiting_approval'
 
 class StopSending : Exception { StopSending([string] $why) : base($why) {} }
 
+# Which build system this is running in, if it's one that this knows how to talk to.
+$system = if (-not $Pipeline) { '' } elseif ($env:TF_BUILD) { 'Azure' } elseif ($env:GITHUB_ACTIONS) { 'GitHub' } else { 'Other' }
+$identity = [pscustomobject] @{ Until = [DateTimeOffset]::MinValue; Facts = $null }
+
+function Get-PipelineIdentity {
+    # Proof from the build system of which pipeline this is. It lasts minutes, and isn't kept anywhere.
+    if ($env:SYSTEM_OIDCREQUESTURI) {
+        if (-not $env:SYSTEM_ACCESSTOKEN) { throw [StopSending] 'This step can''t ask Azure DevOps who it is. Add this under the step''s env: SYSTEM_ACCESSTOKEN: $(System.AccessToken)' }
+        return (Invoke-RestMethod -Method Post -Uri "$($env:SYSTEM_OIDCREQUESTURI)?api-version=7.1" -Headers @{ Authorization = "Bearer $env:SYSTEM_ACCESSTOKEN" } -ContentType 'application/json' -Body '' -UseBasicParsing).oidcToken
+    }
+    if ($env:ACTIONS_ID_TOKEN_REQUEST_URL) {
+        return (Invoke-RestMethod -Uri "$($env:ACTIONS_ID_TOKEN_REQUEST_URL)&audience=brigalow:$Organisation" -Headers @{ Authorization = "Bearer $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN" } -UseBasicParsing).value
+    }
+    # GitLab puts it in a variable at the start of the job.
+    if ($env:BRIGALOW_TOKEN -match '^[\w-]+\.[\w-]+\.[\w-]+$') { return $env:BRIGALOW_TOKEN }
+    if ($env:GITHUB_ACTIONS) { throw [StopSending] 'This job can''t ask GitHub who it is. Add this to the job: permissions: id-token: write' }
+    throw [StopSending] '-Pipeline works in Azure DevOps, GitHub Actions and GitLab. In GitLab, the job needs id_tokens, with one called BRIGALOW_TOKEN. Anywhere else, use a token instead.'
+}
+function Connect-Pipeline {
+    # Gets a new one when the last is about to end.
+    param([switch] $Now)
+    if (-not $Now -and $identity.Until -gt [DateTimeOffset]::UtcNow.AddSeconds(90)) { return }
+    try { $proof = [string] (Get-PipelineIdentity) } catch [StopSending] { throw } catch { throw [StopSending] "The build system didn't say who this pipeline is. $($_.Exception.GetBaseException().Message)" }
+    $part = $proof.Split('.')
+    if ($part.Count -ne 3) { throw [StopSending] 'The build system didn''t say who this pipeline is.' }
+    $middle = $part[1].Replace('-', '+').Replace('_', '/')
+    $identity.Facts = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($middle.PadRight([int] ([Math]::Ceiling($middle.Length / 4) * 4), '='))) | ConvertFrom-Json
+    $identity.Until = [DateTimeOffset]::FromUnixTimeSeconds([long] $identity.Facts.exp)
+    $client.DefaultRequestHeaders.Authorization = New-Object Net.Http.Headers.AuthenticationHeaderValue('Bearer', $proof)
+}
+function Get-Trust {
+    # What an administrator adds to pipelines.json for this pipeline. None of it is secret.
+    $names = switch ($system) {
+        'Azure' { 'org_id', 'prj_id', 'def_id', 'rpo_id', 'rpo_ref' }
+        'GitHub' { 'repository', 'repository_id', 'ref', 'workflow_ref' }
+        default { 'project_path', 'project_id', 'ref', 'ref_type', 'ref_protected', 'pipeline_source' }
+    }
+    $trust = [ordered] @{}
+    foreach ($name in $names) { if ($identity.Facts.PSObject.Properties[$name]) { $trust[$name] = [string] $identity.Facts.$name } }
+    "It says it's from $($identity.Facts.iss), and that these are its details:"
+    ConvertTo-Json $trust
+}
+function Hide-Command {
+    # Build systems obey some of what a step writes. A file's name, or a line of a script, must never be able to do that.
+    param([string] $Text)
+    if (-not $system) { return $Text }
+    ($Text -replace '##(?=vso\[|\[)', '# #') -replace '^(\s*)::', '$1: :'
+}
 function Connect-Person {
     # Swaps the Azure CLI's proof of who you are for an ordinary Brigalow session, which lasts up to an hour.
     $az = @(Get-Command az -CommandType Application -ErrorAction SilentlyContinue)
@@ -154,6 +222,7 @@ function Invoke-Brigalow {
     $failed = 0
     $signedInAgain = $false
     while ($true) {
+        if ($Pipeline) { Connect-Pipeline }
         $request = New-Object Net.Http.HttpRequestMessage((New-Object Net.Http.HttpMethod($Method)), "$site/v1/orgs/$Organisation/$Path")
         if ($null -ne $Body) {
             $request.Content = New-Object Net.Http.ByteArrayContent(, $Body)
@@ -175,10 +244,10 @@ function Invoke-Brigalow {
         if ($status -ge 200 -and $status -lt 300 -or $status -in $Expect) {
             return [pscustomobject] @{ Status = $status; Bytes = $bytes }
         }
-        if ($status -eq 401 -and $asMe -and -not $signedInAgain) {
+        if ($status -eq 401 -and ($asMe -or $Pipeline) -and -not $signedInAgain) {
             # The session ended. The Azure CLI usually has a new proof ready without asking anyone anything.
             $signedInAgain = $true
-            Connect-Person
+            if ($Pipeline) { Connect-Pipeline -Now } else { Connect-Person }
         } elseif ($status -eq 429) {
             if ($WhileBusy) { & $WhileBusy } else { Start-Sleep -Seconds 10 }
         } elseif (($status -eq 0 -or $status -ge 500) -and $failed -lt 6) {
@@ -188,10 +257,11 @@ function Invoke-Brigalow {
             switch ($status) {
                 0 { throw [StopSending] "Couldn't reach $site. $why" }
                 401 {
+                    if ($Pipeline) { throw [StopSending] "Brigalow doesn't trust this pipeline. Give your administrator what's below, so they can add it.`n$((Get-Trust) -join "`n")" }
                     if ($asMe) { throw [StopSending] 'Brigalow signed you out. An administrator may have changed your access.' }
                     throw [StopSending] 'Brigalow didn''t accept the token. It may have expired, or been turned off. Ask your administrator for a new one.'
                 }
-                403 { throw [StopSending] "$(if ($asMe) { 'Your account' } else { 'This token' }) isn't allowed to upload files. Ask your administrator." }
+                403 { throw [StopSending] "$(if ($Pipeline) { 'This pipeline' } elseif ($asMe) { 'Your account' } else { 'This token' }) isn't allowed to upload files. Ask your administrator." }
                 404 { throw [StopSending] 'Brigalow doesn''t know that organisation or project, or you can''t use it. Check both IDs.' }
                 default { throw [StopSending] "Brigalow stopped answering properly ($status)." }
             }
@@ -206,6 +276,8 @@ function Get-Sha256 {
     try { [BitConverter]::ToString($hasher.ComputeHash($Bytes)).Replace('-', '').ToLowerInvariant() } finally { $hasher.Dispose() }
 }
 function Save-State {
+    # A pipeline starts with nothing each time, and asks Brigalow what it knows instead.
+    if ($Pipeline) { return }
     # Written somewhere else first, so stopping half way through never loses it.
     [void] [IO.Directory]::CreateDirectory($target)
     $all = [ordered] @{ server = $site; organisation = "$Organisation"; project = "$Project"; folder = $source; batches = @($batches | ForEach-Object { $_.Id }) }
@@ -251,8 +323,76 @@ function Update-Batch {
         $script:saved++
     }
 }
+function Update-Known {
+    # Asks what's become of files this pipeline has sent before, by what's in them, and saves the signed copies.
+    param($Some)
+    for ($n = 0; $n -lt $Some.Count; $n += 500) {
+        $part = @($Some[$n..([Math]::Min($Some.Count, $n + 500) - 1)])
+        $ask = @($part | ForEach-Object { @{ name = [IO.Path]::GetFileName($_.FullName); sha256 = $_.Sha256 } })
+        $said = @((ConvertFrom-Answer (Invoke-Brigalow POST "projects/$Project/scripts/known" (ConvertTo-Body @{ files = $ask }))).files)
+        $known = @{}
+        foreach ($one in $said) { $known["$($one.name)|$($one.sha256)"] = $one }
+        foreach ($file in $part) {
+            $file.Answer = $known["$([IO.Path]::GetFileName($file.FullName))|$($file.Sha256)"]
+            if (-not $file.Answer -or $file.Answer.status -ne 'signed' -or $file.Saved) { continue }
+            $place = Get-Place $file.Path
+            $copy = Invoke-Brigalow GET "scripts/$([guid] $file.Answer.id)/signed" -Expect 404, 409, 410
+            if ($copy.Status -ne 200) { $file.Answer = $null; continue }
+            [void] [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($place))
+            [IO.File]::WriteAllBytes($place, $copy.Bytes)
+            $file.Saved = $true
+            $script:already++
+        }
+    }
+}
+function Write-Issue {
+    # Puts a finding in the build's own list of errors and warnings, on the line it's about.
+    param([string] $Path, $Line, [string] $Kind, [string] $Text)
+    $top = if ($env:BUILD_SOURCESDIRECTORY) { $env:BUILD_SOURCESDIRECTORY } elseif ($env:GITHUB_WORKSPACE) { $env:GITHUB_WORKSPACE } else { $source }
+    $top = $top.TrimEnd('\', '/') + $slash
+    if ($Path.StartsWith($top, 'OrdinalIgnoreCase')) { $Path = $Path.Substring($top.Length) }
+    $Path = $Path.Replace('\', '/')
+    $at = [Math]::Max(1, [int] $Line)
+    $Text = ($Text -replace '\s+', ' ').Trim()
+    if ($Kind -eq 'info' -or $system -notin 'Azure', 'GitHub') { Say (Hide-Command "$Path($at): ${Kind}: $Text"); return }
+    if ($system -eq 'Azure') {
+        $plain = { param($One) $One.Replace('%', '%AZP25').Replace(';', '%3B').Replace(']', '%5D') }
+        Say "##vso[task.logissue type=$Kind;sourcepath=$(& $plain $Path);linenumber=$at;columnnumber=1;]$(& $plain $Text)"
+    } else {
+        $plain = $Text.Replace('%', '%25')
+        Say "::$Kind file=$($Path.Replace('%', '%25').Replace(':', '%3A').Replace(',', '%2C')),line=$at::$plain"
+    }
+}
+function Show-Findings {
+    # Why each file wasn't signed. Beyond the first 50, the report has them.
+    foreach ($file in @($files.Values | Where-Object { $_.Answer -and $_.Answer.id -and -not $_.Saved } | Sort-Object Path | Select-Object -First 50)) {
+        $said = ConvertFrom-Answer (Invoke-Brigalow GET "scripts/$([guid] $file.Answer.id)")
+        $found = @(if ($said.verdict) { $said.verdict.reasons | Where-Object { $_.rule -notin $reminders -and $_.severity -in 'high', 'medium' } })
+        foreach ($one in $found) { Write-Issue $file.FullName $(if ($scriptTypes -contains [IO.Path]::GetExtension($file.Path)) { $one.line }) $(if ($one.severity -eq 'high') { 'error' } else { 'warning' }) $one.detail }
+        $no = @($said.decisions | Where-Object { $_ -and $_.decision -ne 'approve' })
+        if ($said.status -eq 'rejected' -and $no.Count) { Write-Issue $file.FullName 1 'error' "A reviewer said no. $($no[-1].reason)" }
+        elseif ($said.status -eq 'awaiting_approval' -and -not $found.Count) { Write-Issue $file.FullName 1 'warning' 'A reviewer has to read this file' }
+    }
+}
+function Write-Summary {
+    # A page of results, shown with the build.
+    param($Rows)
+    $plain = { param($One) ([string] $One) -replace '([\\`*_{}\[\]<>()#|!])', '\$1' }
+    $lines = @('## Scripts signed by Brigalow', '', '| Result | Files |', '| --- | --- |') + @($counts.Keys | ForEach-Object { "| $_ | $($counts[$_]) |" })
+    $rest = @($Rows | Where-Object { $_.Result -ne 'Signed' })
+    if ($rest.Count) { $lines += @('', '| File | Result | |', '| --- | --- | --- |') + @($rest | Select-Object -First 200 | ForEach-Object { "| $(& $plain $_.Path) | $($_.Result) | $(if ($_.Link) { "[Open it in Brigalow]($($_.Link))" }) |" }) }
+    $text = ($lines -join "`n") + "`n"
+    if ($system -eq 'GitHub' -and $env:GITHUB_STEP_SUMMARY) { [IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, $text) }
+    if ($system -eq 'Azure') {
+        $page = Join-Path $(if ($env:AGENT_TEMPDIRECTORY) { $env:AGENT_TEMPDIRECTORY } else { [IO.Path]::GetTempPath() }) 'Brigalow.md'
+        [IO.File]::WriteAllText($page, $text)
+        Say "##vso[task.uploadsummary]$page"
+    }
+}
 function Show-Progress {
     param([string] $What)
+    # Nobody's watching a build, and its log would fill up.
+    if ($Pipeline) { return }
     $done = $already + $saved
     Write-Progress -Activity "Signing $source" -Status "$What $done of $($files.Count) signed copies saved." -PercentComplete ([Math]::Min(100, 100 * $done / [Math]::Max(1, $files.Count)))
 }
@@ -347,8 +487,7 @@ function Send-OneFile {
     }
     $page = "$site/orgs/$Organisation/scripts/$id"
     foreach ($one in $(if ($said.verdict) { $said.verdict.reasons })) {
-        # That a person has to decide isn't something the checks found.
-        $kind = if ($one.rule -in 'macro-review', 'program-review', 'script-review', 'format-review') { 'info' } else { @{ high = 'error'; medium = 'warning' }[$one.severity] }
+        $kind = if ($one.rule -in $reminders) { 'info' } else { @{ high = 'error'; medium = 'warning' }[$one.severity] }
         if ($said.status -eq 'signed' -and $kind) { $kind = 'info' }
         Write-Finding $Path $(if ($isScript) { $one.line }) $(if ($kind) { $kind } else { 'info' }) $one.detail
     }
@@ -411,7 +550,8 @@ try {
     }
 
     $asMe = $Application -ne [guid]::Empty
-    if (-not $asMe) {
+    if ($asMe -and $Pipeline) { throw [StopSending] 'Use -Pipeline or -Application, not both.' }
+    if (-not $asMe -and -not $Pipeline) {
         $token = $env:BRIGALOW_TOKEN
         if (-not $token) {
             $typed = Read-Host -Prompt 'API token' -AsSecureString
@@ -431,7 +571,9 @@ try {
     $handler.UseCookies = $false
     $client = New-Object Net.Http.HttpClient($handler)
     $client.Timeout = [TimeSpan]::FromMinutes(5)
-    if ($asMe) {
+    if ($Pipeline) {
+        Connect-Pipeline
+    } elseif ($asMe) {
         Connect-Person
     } else {
         $client.DefaultRequestHeaders.Authorization = New-Object Net.Http.Headers.AuthenticationHeaderValue('Bearer', $token)
@@ -459,6 +601,8 @@ try {
             $type = $item.Extension.ToLowerInvariant()
             $send = $type -in $sendTypes
             if (-not ($send -or $type -in $listTypes) -or $item.Name.StartsWith('~$')) { continue }
+            # A pipeline keeps this script beside the ones it signs.
+            if ($Pipeline -and $item.FullName -eq $PSCommandPath) { continue }
             $path = $item.FullName.Substring($source.Length + 1).Replace('\', '/')
             $files[$path] = [pscustomobject] @{
                 Path = $path; FullName = $item.FullName; Size = $item.Length; Send = $send
@@ -488,9 +632,18 @@ try {
         foreach ($batch in @($batches | Where-Object { $_.Gone })) { [void] $batches.Remove($batch) }
     }
 
+    if ($Pipeline) {
+        foreach ($file in $files.Values) {
+            if (-not $file.Send -or $file.Size -gt $biggest) { continue }
+            try { $file.Sha256 = Get-Sha256 ([IO.File]::ReadAllBytes($file.FullName)) } catch { continue }
+        }
+        Update-Known @($files.Values | Where-Object { $_.Sha256 })
+        Say "$already of $(@($files.Values | Where-Object { $_.Send }).Count) files haven't changed since they were signed."
+    }
+
     # Which files still have to go, and where.
-    $isNew = @($files.Values | Where-Object { $_.Send -and -not $_.Saved -and -not $_.Batch } | Sort-Object Path)
-    $listOnly = @(if (-not $batches.Count) { $files.Values | Where-Object { -not $_.Send } | Sort-Object Path })
+    $isNew = @($files.Values | Where-Object { $_.Send -and -not $_.Saved -and -not $_.Batch -and -not $_.Answer } | Sort-Object Path)
+    $listOnly = @(if (-not $batches.Count -and -not $Pipeline) { $files.Values | Where-Object { -not $_.Send } | Sort-Object Path })
     $go = @($isNew + $listOnly)
     $again = @($files.Values | Where-Object { $_.Send -and $_.Batch -and -not $_.Saved -and -not ($_.Answer.settled -and $_.Answer.sha256 -eq $_.Sha256) -and $_.Answer.status -notin $busy })
     $plan = New-Object Collections.Generic.List[object]
@@ -501,6 +654,10 @@ try {
     }
     $many = [int] [Math]::Ceiling($go.Count / $BatchSize)
     $name = Split-Path -Leaf $source
+    # The folder a build checks files out to has a name like "s", which tells a reviewer nothing.
+    if ($system -eq 'Azure') { $name = "$env:BUILD_REPOSITORY_NAME, build $env:BUILD_BUILDNUMBER" }
+    if ($system -eq 'GitHub') { $name = "$env:GITHUB_REPOSITORY, run $env:GITHUB_RUN_NUMBER" }
+    $name = ($name -replace '[^\w .,()-]', ' ').Trim()
     for ($n = 0; $n -lt $many; $n++) {
         $called = if ($many -eq 1) { $name } else { "$name, part $($n + 1) of $many" }
         $plan.Add(@{ Batch = $null; Name = $called; Files = @($go[($n * $BatchSize)..([Math]::Min($go.Count, ($n + 1) * $BatchSize) - 1)]) })
@@ -515,7 +672,7 @@ try {
             $batch = [pscustomobject] @{ Id = [string] [guid] $made.id; Gone = $false; Done = $false; Counts = $null }
             $batches.Add($batch)
             Save-State
-            "Sending $($step.Files.Count) files as `"$($step.Name)`". Watch it at $site/orgs/$Organisation/folders/$($batch.Id)"
+            Hide-Command "Sending $($step.Files.Count) files as `"$($step.Name)`". Watch it at $site/orgs/$Organisation/folders/$($batch.Id)"
         }
         $n = 0
         foreach ($file in $step.Files) {
@@ -538,6 +695,9 @@ try {
             $batch.Done = $true
             if (-not $batch.Gone) { $left += $batch.Counts.busy }
         }
+        # Files an earlier build sent, that were still being checked.
+        $old = @($files.Values | Where-Object { $_.Answer -and -not $_.Batch -and $_.Answer.status -in $busy })
+        if ($old.Count) { Update-Known $old; $left += @($old | Where-Object { $_.Answer -and $_.Answer.status -in $busy }).Count }
         if (-not $left) { break }
         Show-Progress "Brigalow is checking $left files."
         Start-Sleep -Seconds $Every
@@ -545,6 +705,7 @@ try {
 
     $names = @{ scanning = 'Being checked'; signing = 'Being signed'; gating = 'Being signed'; awaiting_approval = 'Needs review'; signed = 'Signed'; blocked = 'Blocked'; rejected = 'Rejected'; expired = 'Not reviewed in time'; failed = 'Couldn''t finish'; left_out = 'Can''t be signed' }
     $counts = [ordered] @{}
+    $all = New-Object Collections.Generic.List[object]
     $rows = foreach ($file in $files.Values | Sort-Object Path) {
         $said = $file.Answer
         $result = if ($file.Send) { 'Not sent' } else { 'Can''t be signed' }
@@ -567,6 +728,7 @@ try {
             $details = 'The signed copy couldn''t be downloaded. Run this again'
         }
         $counts[$result] = 1 + $counts[$result]
+        $all.Add([pscustomobject] @{ Path = $file.Path; Result = $result; Link = $link })
         ($file.Path, $result, $details, $trusted, $file.Sha256, $link | ForEach-Object { Protect-Cell $_ }) -join ','
     }
     $lines = @('"File","Result","Details","What Windows says here","SHA-256 of the original","Link"') + $rows
@@ -580,11 +742,16 @@ try {
     ''
     "Full report: $report"
     if ($counts['Needs review']) { "$($counts['Needs review']) need a reviewer. Run this again when they've decided." }
+    if ($Pipeline) { Show-Findings; Write-Summary $all }
     $lost = @('Blocked', 'Rejected', 'Not reviewed in time', 'Couldn''t finish', 'Not sent' | Where-Object { $counts[$_] }).Count
     $code = if ($counts['Needs review']) { 2 } elseif ($lost) { 3 } else { 0 }
+    if ($AllowWaiting -and $code -eq 2 -and -not $lost) {
+        $code = 0
+        if ($system -eq 'Azure') { Say '##vso[task.complete result=SucceededWithIssues;]Some files are waiting for a reviewer' }
+    }
 } catch [StopSending] {
     Write-Progress -Activity "Signing $source" -Completed
-    Write-Host "$($_.Exception.Message)" -ForegroundColor Red
+    Write-Host (Hide-Command $_.Exception.Message) -ForegroundColor Red
     if ($batches.Count) { Write-Host 'Nothing you sent is lost. Run the same command again to carry on.' }
 } finally {
     if ($client) { $client.Dispose() }

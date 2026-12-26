@@ -687,6 +687,74 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
             assert_eq!(hidden.status(), 404);
         }
     }
+    // AT-SCR-21: a build asks what it's already sent, so nothing goes twice and nobody approves the same version twice.
+    let known = |who: Value, project: Uuid, files: Value| {
+        let f = &f;
+        async move {
+            let token = mint(f, who, false, "RS256").await;
+            let request = Request::builder()
+                .method("POST")
+                .uri(format!("/v1/orgs/{org}/projects/{project}/scripts/known"))
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "files": files }).to_string()))
+                .unwrap();
+            let answer = f.router.clone().oneshot(request).await.unwrap();
+            let status = answer.status().as_u16();
+            let body = answer.into_body().collect().await.unwrap().to_bytes();
+            let body: Value = serde_json::from_slice(&body).unwrap_or_default();
+            let mut files: Vec<(String, String)> = body["files"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|f| {
+                    (
+                        f["name"].as_str().unwrap().into(),
+                        f["status"].as_str().unwrap().into(),
+                    )
+                })
+                .collect();
+            files.sort();
+            (status, files)
+        }
+    };
+    let one = |name: &str, content: &[u8]| json!({"name":name,"sha256":format!("{:x}", Sha256::digest(content))});
+    let files = json!([
+        one("Identity.ps1", b"harmless with an identity"),
+        one("Risky.ps1", b"RISKY with an identity"),
+        one("Risky.ps1", b"RISKY and changed"),
+        one("Renamed.ps1", b"harmless with an identity"),
+    ]);
+    let found = |name: &str, status: &str| (name.to_string(), status.to_string());
+    assert_eq!(
+        known(ours.clone(), project, files.clone()).await,
+        (
+            200,
+            vec![
+                found("Identity.ps1", "signed"),
+                found("Risky.ps1", "awaiting_approval")
+            ]
+        )
+    );
+    // Another trusted pipeline isn't told about files that aren't its own. Nor is one that isn't trusted.
+    let other = claims(
+        "acme/scripts",
+        "main",
+        "repo:acme/scripts:environment:other",
+    );
+    assert_eq!(known(other, project, files.clone()).await, (200, vec![]));
+    let stranger = claims(
+        "acme/scripts",
+        "feature",
+        "repo:acme/scripts:ref:refs/heads/main",
+    );
+    assert_eq!(known(stranger, project, files.clone()).await.0, 401);
+    assert_ne!(
+        known(ours.clone(), Uuid::new_v4(), files.clone()).await.0,
+        200
+    );
+    let many: Vec<Value> = (0..501).map(|n| one(&format!("{n}.ps1"), b"x")).collect();
+    assert_eq!(known(ours.clone(), project, json!(many)).await.0, 422);
     // Any other repository or branch is refused, even though its identity is real.
     for (repository, branch) in [("acme/scripts", "feature"), ("someone/scripts", "main")] {
         let stranger = claims(repository, branch, "repo:acme/scripts:ref:refs/heads/main");

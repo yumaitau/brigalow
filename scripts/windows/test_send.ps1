@@ -226,6 +226,60 @@ try {
     $wrong = & $one 'Code [1]/Nothing.ps1'
     Check 'a file that hasn''t been saved says so' ($wrong.Code -eq 1 -and ($wrong.Said -join ' ') -like '*Save it first*')
 
+    # In a build. Each one starts with nothing but the files, as a clean agent does.
+    $names = 'TF_BUILD', 'SYSTEM_OIDCREQUESTURI', 'SYSTEM_ACCESSTOKEN', 'BUILD_SOURCESDIRECTORY', 'BUILD_REPOSITORY_NAME', 'BUILD_BUILDNUMBER', 'AGENT_TEMPDIRECTORY', 'GITHUB_ACTIONS', 'ACTIONS_ID_TOKEN_REQUEST_URL', 'ACTIONS_ID_TOKEN_REQUEST_TOKEN', 'GITHUB_WORKSPACE', 'GITHUB_REPOSITORY', 'GITHUB_RUN_NUMBER', 'GITHUB_STEP_SUMMARY', 'BRIGALOW_TOKEN'
+    $kept = @{}
+    foreach ($name in $names) { $kept[$name] = [Environment]::GetEnvironmentVariable($name); [Environment]::SetEnvironmentVariable($name, $null) }
+    $repo = Join-Path $work 'repo'
+    $src = Join-Path $repo 'src'
+    [void] [IO.Directory]::CreateDirectory($src)
+    $add = { param($Name, $Text) [IO.File]::WriteAllText((Join-Path $src $Name), $Text) }
+    & $add 'Plain.ps1' "Get-Date`r`n"
+    & $add 'Two;[1].ps1' "Get-Date`r`nRISKY 100%`r`n"
+    & $add '##vso[task.setvariable variable=x]y.ps1' "Get-Host`r`n"
+    & $add 'Old.bat' 'echo'
+    $build = {
+        param([string] $Branch = 'main', [string[]] $More = @())
+        $env:TF_BUILD = 'True'; $env:SYSTEM_OIDCREQUESTURI = "$site/oidc/$Branch"; $env:SYSTEM_ACCESSTOKEN = 'step-secret'
+        $env:BUILD_SOURCESDIRECTORY = $repo; $env:BUILD_REPOSITORY_NAME = 'tools'; $env:BUILD_BUILDNUMBER = '20261226.1'; $env:AGENT_TEMPDIRECTORY = $work
+        & $run (@('-Pipeline') + $More) (Join-Path $work ('built ' + [guid]::NewGuid())) $src
+    }
+    [void] (& $log)
+    $stranger = & $build 'stranger'
+    Check 'a pipeline nobody trusts is told exactly what to give an administrator' ($stranger.Code -eq 1 -and $stranger.Said -like '*doesn''t trust this pipeline*' -and $stranger.Said -like '*"def_id"*12*' -and $stranger.Said -like '*"rpo_ref"*refs/heads/stranger*' -and $stranger.Said -notlike '*never shown*' -and $stranger.Said -notlike '*step-secret*')
+    [void] (& $log)
+    $first = & $build
+    $did = @(& $log)
+    $issues = @($first.Said -split "`r?`n" | Where-Object { $_ -like '##vso*' })
+    Check 'a build signs in as itself, and sends every file as one folder' (@($did | Where-Object { $_.What -eq 'folder' }).Count -eq 1 -and @($did | Where-Object { $_.What -eq 'folder' })[0].Name -eq 'tools, build 20261226.1' -and @($did | Where-Object { $_.What -eq 'file' }).Count -eq 3)
+    Check 'a build fails while a file is waiting for a reviewer' ($first.Code -eq 2)
+    Check 'what was found is in the build''s own list, on its line' (@($issues | Where-Object { $_ -like '##vso?task.logissue type=warning;sourcepath=src/Two%3B?1%5D.ps1;linenumber=2;*' }).Count -eq 1)
+    Check 'a file''s name can''t give the build orders' (-not @($issues | Where-Object { $_ -like '*setvariable*' -and $_ -notlike '##vso?task.uploadsummary*' }).Count -and [IO.File]::ReadAllText((Join-Path $work 'Brigalow.md')) -like '*Needs review*')
+    $second = & $build 'main' '-AllowWaiting'
+    $did = @(& $log)
+    Check 'the next build sends nothing that hasn''t changed' (-not @($did | Where-Object { $_.What -in 'folder', 'file' }).Count -and $second.Said -like '*2 of 3 files haven''t changed*')
+    Check 'it can pass with a warning instead' ($second.Code -eq 0 -and $second.Said -like '*##vso?task.complete result=SucceededWithIssues*')
+    [void] (& $control 'approve')
+    & $add 'Plain.ps1' "Get-Culture`r`n"
+    [void] (& $log)
+    $third = & $build 'short'
+    $did = @(& $log)
+    $built = @(Get-ChildItem $work -Directory -Filter 'built *' | Sort-Object LastWriteTimeUtc)[-1].FullName
+    Check 'once it''s approved, a build passes, and only what changed was sent' ($third.Code -eq 0 -and (@($did | Where-Object { $_.What -eq 'file' } | ForEach-Object { $_.Name }) -join '|') -eq 'Plain.ps1')
+    Check 'every signed copy is there, in its place' ([IO.File]::ReadAllText((Join-Path $built 'Plain.ps1')) -like 'Get-Culture*# SIG*' -and [IO.File]::ReadAllText([IO.Path]::Combine($built, 'Two;[1].ps1')) -like '*RISKY*# SIG*')
+    Check 'an identity that''s about to end is replaced' (@($did | Where-Object { $_.What -eq 'identity' }).Count -gt 2)
+    $env:SYSTEM_ACCESSTOKEN = $null
+    $env:TF_BUILD = 'True'; $env:SYSTEM_OIDCREQUESTURI = "$site/oidc/main"
+    $unset = & $run @('-Pipeline') (Join-Path $work 'unset') $src
+    Check 'a step that can''t say who it is explains how to fix that' ($unset.Code -eq 1 -and $unset.Said -like '*SYSTEM_ACCESSTOKEN: $(System.AccessToken)*')
+    foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $null) }
+    $env:GITHUB_ACTIONS = 'true'; $env:ACTIONS_ID_TOKEN_REQUEST_URL = "$site/oidc/main?x=1"; $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN = 'step-secret'; $env:GITHUB_WORKSPACE = $repo; $env:GITHUB_REPOSITORY = 'example-org/tools'; $env:GITHUB_RUN_NUMBER = '7'; $env:GITHUB_STEP_SUMMARY = Join-Path $work 'step.md'
+    & $add 'Two;[1].ps1' "RISKY, twice`r`n"
+    [void] (& $log)
+    $github = & $run @('-Pipeline') (Join-Path $work 'github') $src
+    Check 'it works the same way on GitHub' ($github.Code -eq 2 -and @(& $log | Where-Object { $_.What -eq 'folder' })[0].Name -eq 'example-org tools, run 7' -and $github.Said -like '*::warning file=src/Two;?1?.ps1,line=1::*' -and [IO.File]::ReadAllText((Join-Path $work 'step.md')) -like '*Needs review*')
+    foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $kept[$name]) }
+
     # As a person, with a stand-in for the Azure CLI. The session ends part way, as a real one does after an hour.
     $env:BRIGALOW_TOKEN = $null
     $app = [string] [guid]::NewGuid()
