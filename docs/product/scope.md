@@ -28,7 +28,7 @@ Brigalow never claims a signature is publicly trusted. It reports the trust tier
 ## In scope (v1)
 
 1. Organisations and projects with strict tenant isolation.
-2. Human sign-in by OpenID Connect; workload identity by OIDC tokens from CI platforms (GitHub Actions first, GitLab next).
+2. Human sign-in by OpenID Connect; workload identity by OIDC tokens from CI platforms (GitHub Actions, GitLab and Azure DevOps).
 3. Roles: org admin, key custodian, project admin, approver, submitter, auditor. Requesters can't approve their own requests. Custodians can't sign.
 4. Key backends behind one trait: PKCS#11 (tested against SoftHSM2), Azure Key Vault HSM keys, Azure Artifact Signing profiles, a software backend for `lab` mode only, with other cloud KMS backends to come.
 5. Key lifecycle: generate in backend, CSR, import issued chain, validate chain, activate, disable, retire. No private key export, ever.
@@ -49,7 +49,7 @@ Brigalow never claims a signature is publicly trusted. It reports the trust tier
 20. in-toto / SLSA provenance in DSSE envelopes.
 21. Backup and restore drills, and a single-server Helm chart.
 
-All of these are built, apart from GitLab and other clouds' key services. The [roadmap](../../ROADMAP.md) says how each was tested.
+All of these are built, apart from other clouds' key services. The [roadmap](../../ROADMAP.md) says how each was tested.
 
 ## Later (planned, not v1)
 

@@ -45,6 +45,7 @@ None of this was in the original phases.
 | **Pages for keys, certificates, policies and release windows** | AT-KEY-04 | Azure |
 | **GitLab pipelines** signing in without a password | AT-ID-06 | [A real GitLab server](docs/proof/gitlab/README.md) |
 | **Azure DevOps pipelines** that sign a whole repository, with no password | AT-ID-07 and AT-SCR-21 | [A real organisation](docs/proof/azure-devops/README.md) |
+| **A ready-made GitHub workflow** that signs a whole repository | AT-SCR-21 | [GitHub's own computers](docs/proof/github-workflow/README.md), with a stand-in for Brigalow |
 | **Webhooks** for every step of a request, not just approvals | AT-APR-05 | A local stand-in only |
 | **`brig verify`**, which checks a signed file without Windows | AT-VER-01 | Files signed on the test site |
 | **Signing report** for a folder or file share, which sorts unsigned files into batches | A Windows test on every change | [Windows 11](docs/proof/signing-report/README.md) |

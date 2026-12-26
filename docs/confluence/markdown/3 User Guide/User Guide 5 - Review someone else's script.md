@@ -50,12 +50,18 @@ Brigalow compares the new script with the last version that was signed. The two 
 
 - **What changed since it was last signed** shows every line that was added or removed. The part of a line that’s different is underlined, even if it’s only a space or a letter that looks the same.
 - **Nobody has read that version** means it was signed automatically. Read the whole script, not only what changed.
+- **This exact file was approved before** means nothing in it has changed since a reviewer approved it. Brigalow can still tell after it’s deleted its copy. Check that it’s still needed, and that you still agree.
+- If Brigalow has **deleted its copy** of the last version and this file is different, it can’t show what changed. Read it as new.
 - **New** beside a finding means the last version didn’t have it. Read the other findings too, because the code they’re about may have changed.
 - **A reviewer rejected an earlier version** says who and why. Check that it’s been fixed. If it hasn’t, reject this one too.
 
+![A file that’s exactly the same as one approved before](images/review-same.png)
+
+*Figure 5. A file that’s exactly the same as one approved before*
+
 ![An earlier version was rejected, and why](images/review-refused.png)
 
-*Figure 5. An earlier version was rejected, and why*
+*Figure 6. An earlier version was rejected, and why*
 
 > **Warning:** **A small change can use something that was already there.** A new line that deletes `$folder` looks harmless until you see what `$folder` is. The whole script is always further down the page.
 
@@ -99,7 +105,7 @@ Brigalow checks signed files again each day. When its rules change, a script it 
 
 ![A signed script that needs a reviewer](images/needs-a-reviewer.png)
 
-*Figure 6. A signed script that needs a reviewer*
+*Figure 7. A signed script that needs a reviewer*
 
 1.  Open **Scripts**, choose **Signed files**, then **Needs a reviewer**.
 2.  Open one and read all of it. **What we found** links to the line. You can’t do this for your own.

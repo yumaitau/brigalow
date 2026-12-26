@@ -1508,6 +1508,28 @@ fn pages() -> Vec<(&'static str, String)> {
             });
             render(page.render())
         }),
+        ("script-review-same", {
+            let (listed, content) = sample(Sample::Waiting);
+            let mut page = shown(&listed, &content, "alex");
+            let new = Reading::of("a.ps1", content.as_bytes());
+            page.changes = Some(crate::changes::Changes {
+                deleted: true,
+                found: crate::changes::Found::Same,
+                ..crate::changes::sample(&content, &new, false)
+            });
+            render(page.render())
+        }),
+        ("script-review-gone", {
+            let (listed, content) = sample(Sample::Waiting);
+            let mut page = shown(&listed, &content, "alex");
+            let new = Reading::of("a.ps1", content.as_bytes());
+            page.changes = Some(crate::changes::Changes {
+                deleted: true,
+                found: crate::changes::Found::Gone,
+                ..crate::changes::sample(&content, &new, false)
+            });
+            render(page.render())
+        }),
         ("script-review-unlike", {
             let (listed, content) = sample(Sample::Waiting);
             let mut page = shown(&listed, &content, "alex");

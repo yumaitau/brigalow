@@ -57,7 +57,7 @@ Its [case study](https://docs.fujitsu/documents/apac-adauntingtaskofofficemacrom
 1. **Experience with Office macros.** This is most of its market. Brigalow now checks and signs them without Windows, using the newest "V3" signature that ASD asks for, and [Office 2024 accepts the result](../proof/office-macros/README.md). But it's new, and nobody uses it for real work yet. Macrosine also runs macros in a commercial sandbox, and Brigalow can't run them at all.
 2. **Very large backlogs.** Brigalow takes 1,000 files at a time and checks up to six at once. Azure's own limit is about 300 an hour. [A report](../guides/signing-report.md) finds what isn't signed on a whole share, and [a script](../guides/send-a-folder.md) sends it all and saves the signed copies. But at about four small files a minute, 100,000 would take weeks, and nobody has tried that many.
 3. **Ready-made integrations** with ServiceNow and commercial sandboxes.
-4. **More script types.** It says it supports "a range of scripting files". Brigalow accepts `.ps1`, `.psm1` and `.psd1`, Office files with macros, and `.exe`, `.dll`, `.ocx` and `.msi` files.
+4. **More script types.** It says it supports "a range of scripting files". Brigalow accepts `.ps1`, `.psm1`, `.psd1` and `.ps1xml`, Office files with macros, and `.exe`, `.dll`, `.ocx` and `.msi` files.
 5. **A supported product** with a vendor to call and government customers already using it.
 
 ## Recommended order

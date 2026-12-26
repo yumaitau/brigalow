@@ -399,8 +399,12 @@ Brigalow compares the new script with the last version that was signed. The two 
 
 - **What changed since it was last signed** shows every line that was added or removed. The part of a line that's different is underlined, even if it's only a space or a letter that looks the same.
 - **Nobody has read that version** means it was signed automatically. Read the whole script, not only what changed.
+- **This exact file was approved before** means nothing in it has changed since a reviewer approved it. Brigalow can still tell after it's deleted its copy. Check that it's still needed, and that you still agree.
+- If Brigalow has **deleted its copy** of the last version and this file is different, it can't show what changed. Read it as new.
 - **New** beside a finding means the last version didn't have it. Read the other findings too, because the code they're about may have changed.
 - **A reviewer rejected an earlier version** says who and why. Check that it's been fixed. If it hasn't, reject this one too.
+
+![A file that's exactly the same as one approved before](images/review-same.png)
 
 ![An earlier version was rejected, and why](images/review-refused.png)
 

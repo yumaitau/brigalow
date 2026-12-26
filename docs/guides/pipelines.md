@@ -256,7 +256,7 @@ steps:
     artifact: signed
 ```
 
-- **Files that haven't changed aren't sent again.** Brigalow gives back the copy it signed before, so a person approves each version once. That lasts until Brigalow deletes its copy, after your retention period.
+- **Files that haven't changed aren't sent again.** Brigalow gives back the copy it signed before, so a person approves each version once. That lasts until Brigalow deletes its copy, after your retention period. Then a risky file goes to a reviewer again, who's told it's exactly the one that was approved before.
 - **Every PowerShell and Office file has to end up signed, or the run fails.** To leave some out on purpose, such as another company's scripts, add `-Exclude 'vendor/*'`.
 - **What it finds is in the run's own list of errors and warnings,** with the file and line.
 - **It fails while anything is waiting for a reviewer,** so nothing unsigned goes out by accident. To pass with a warning instead, add `-AllowWaiting`.

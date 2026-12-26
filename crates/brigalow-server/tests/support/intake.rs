@@ -1302,11 +1302,8 @@ async fn reviewers_see_what_changed(
     // Rejected, then sent again. The next reviewer is told, and it's still compared with what was signed.
     let no = json!({"decision":"deny","reason":"Say which folder it lists."});
     assert!(decide(second, no).await);
-    let (third, _) = send(
-        author.clone(),
-        b"Get-Date\r\nGet-ChildItem E:\\Backups\r\n# RISKY\r\n",
-    )
-    .await;
+    let approved = b"Get-Date\r\nGet-ChildItem E:\\Backups\r\n# RISKY\r\n";
+    let (third, _) = send(author.clone(), approved).await;
     let seen = page(reviewer.clone(), third).await;
     assert!(
         seen.contains(refused)
@@ -1354,6 +1351,42 @@ async fn reviewers_see_what_changed(
     assert!(page(reviewer.clone(), fourth).await.contains(&to(first)));
     place(first, "Weekly/Get-Backups.ps1").await;
     assert!(page(reviewer.clone(), fourth).await.contains(&to(third)));
+
+    // Once the approved copy is deleted, its record still says who approved it. A file with the same fingerprint is
+    // that file, and any other is new. Either way, a person decides.
+    let copy = |content: Option<&'static [u8]>| async move {
+        let mut tx = f.admin.begin().await.unwrap();
+        sqlx::query("SET LOCAL session_replication_role=replica")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE brigalow.script_intakes SET content=$2, deleted_at=CASE WHEN $2 IS NULL THEN clock_timestamp() END WHERE id=$1")
+            .bind(third).bind(content).execute(&mut *tx).await.unwrap();
+        tx.commit().await.unwrap();
+    };
+    copy(None).await;
+    let seen = page(reviewer.clone(), fourth).await;
+    for part in [
+        &to(third),
+        "approved by you",
+        "it can\u{2019}t show what changed",
+    ] {
+        assert!(seen.contains(part), "{part}");
+    }
+    assert!(!seen.contains("approved before"));
+    let (fifth, status) = send(author.clone(), approved).await;
+    assert_eq!(status, "awaiting_approval");
+    let seen = page(reviewer.clone(), fifth).await;
+    assert_eq!(
+        seen.matches("This exact file was approved before").count(),
+        2
+    );
+    assert!(seen.contains(&to(third)) && seen.contains("kept its fingerprint"));
+    let (theirs, _) = send(other.clone(), approved).await;
+    assert!(!page(other.clone(), theirs)
+        .await
+        .contains("approved before"));
+    copy(Some(approved)).await;
 }
 
 /// AT-SCR-17: the organisation chooses what's signed without a person: nothing, plain scripts, or Windows reports too.

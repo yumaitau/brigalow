@@ -231,7 +231,7 @@ impl Tenant {
                   AND lower(i.record->>'name')=lower(n.record->>'name') AND i.created_at < n.created_at
              JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
              WHERE n.org_id=$1 AND n.id=$2 AND ($3::text IS NULL OR i.submitter=$3)
-               AND CASE WHEN $4 THEN r.state='signed' AND i.content IS NOT NULL
+               AND CASE WHEN $4 THEN r.state='signed'
                    ELSE r.state='rejected' AND r.record->>'failure'='approval_denied' END
                AND lower(coalesce(i.folder_path,n.folder_path,''))=lower(coalesce(n.folder_path,i.folder_path,''))
              ORDER BY lower(coalesce(i.folder_path,''))=lower(coalesce(n.folder_path,'')) DESC, r.closed_at DESC, i.id

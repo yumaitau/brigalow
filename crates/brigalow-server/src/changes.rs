@@ -38,6 +38,8 @@ pub(crate) struct Changes {
     pub place: Option<String>,
     /// Why nobody should use that version any more, if they shouldn't.
     pub blocked: Option<String>,
+    /// Brigalow no longer has it. What's left is its record, with its fingerprint.
+    pub deleted: bool,
     pub found: Found,
 }
 /// A reviewer turned down an earlier version, and nothing has been signed since.
@@ -53,6 +55,8 @@ pub(crate) enum Found {
     Same,
     /// The code is the same, but the file isn't.
     SameCode,
+    /// It isn't the same file, and Brigalow has deleted its copy, so nobody can say what's different.
+    Gone,
     /// Hardly any of it matches.
     Unlike,
     TooLong,
@@ -280,6 +284,7 @@ pub(crate) fn sample(old: &str, new: &Reading, unread: bool) -> Changes {
         unread,
         place: unread.then(|| "Operations scripts/Printers/Restart-PrintSpooler.ps1".into()),
         blocked: None,
+        deleted: false,
         found: compare(old, new, 1),
     }
 }
@@ -326,12 +331,14 @@ pub(crate) async fn before(
     if let Some((old, content)) = tenant.earlier(id, Earlier::Signed, own).await? {
         let actors = crate::intake::involved(&old).into_iter();
         let people = People::load(&tenant, &p.actor, actors).await?;
-        let found = match old.intake.sha256 == listed.intake.sha256 {
-            true => Found::Same,
-            false => {
+        let deleted = content.is_none();
+        let found = match content {
+            _ if old.intake.sha256 == listed.intake.sha256 => Found::Same,
+            None => Found::Gone,
+            Some(content) => {
                 let name = old.intake.name.clone();
                 let compared = tokio::task::spawn_blocking(move || {
-                    let old = Reading::of(&name, &content.unwrap_or_default());
+                    let old = Reading::of(&name, &content);
                     compare(&old.text, &reading, showing)
                 });
                 compared.await.unwrap_or(Found::TooLong)
@@ -368,6 +375,7 @@ pub(crate) async fn before(
             }),
             place: from.map(|f| format!("{}/{}", f.name, f.path)),
             blocked,
+            deleted,
             found,
         });
     }
