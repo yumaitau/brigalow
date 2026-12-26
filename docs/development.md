@@ -27,6 +27,7 @@ For the script portal:
 | The sandbox | `python3 deploy/sandbox/test_sandbox.py --context orbstack` |
 | Signed scripts, programs and installers, with `osslsigncode` | `cargo test --locked -p brigalow-crypto --features tool-tests --test authenticode` |
 | How a page looks, without a database | `BRIGALOW_UI_DIR=/tmp/pages cargo test -p brigalow-server --lib` writes every page to that folder, which must exist |
+| Whether the pages are accessible | `python3 scripts/accessibility.py /tmp/pages`, after the line above |
 
 ## Server configuration
 

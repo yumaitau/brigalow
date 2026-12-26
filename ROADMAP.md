@@ -69,6 +69,7 @@ We also wrote the [PDF and Word documents](docs/documents/README.md), pages for 
 | Gap | What it means for now |
 | --- | --- |
 | No outside company has tested the security | Arrange your own test before you rely on it. [The checklist](docs/security-review-checklist.md) is a place to start |
+| Nobody who relies on a screen reader has tried it | Every page passes automatic checks on every change, but those miss things. Try it with the people who'll use it. [What we've checked](docs/compliance/accessibility.md) |
 | One server only | Upgrades interrupt people for a moment |
 | The recommended Azure production design hasn't been built | The templates make the test design |
 | Not tested: Word and PowerPoint presentations in Microsoft 365 Apps, 32-bit or older Office, App Control sent by Group Policy or Intune, a vendor's PKCS#11 HSM, a real Kubernetes cluster, heavy use | Test with what you use |

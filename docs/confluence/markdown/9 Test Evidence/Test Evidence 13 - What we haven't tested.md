@@ -10,5 +10,6 @@
 | Programs and installers from other makers, on Windows | We wrote ours for the test. `osslsigncode` also checked signatures we put on the real 7-Zip ones |
 | Azure DevOps Server, and Azure DevOps with agents on Windows or Linux | Start with one harmless script |
 | gitlab.com, and build systems other than GitHub, GitLab and Azure DevOps | With a token, the commands are the same. Test a short-lived identity with yours first |
+| Real use with a screen reader, voice control or magnifier | Ask people who use them to try it first |
 | Browsers other than Edge | Try yours. The warnings will differ |
 | Heavy use by many people | One person sent 120 files at once. Try your own busiest day |

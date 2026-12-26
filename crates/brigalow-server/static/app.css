@@ -848,6 +848,8 @@ b {
 /* The stored form of an audit entry */
 summary {
   width: fit-content;
+  /* Big enough to press with a finger. */
+  padding-block: 0.25rem;
   color: var(--ui-muted-foreground);
   font-size: var(--text-label);
   cursor: pointer;
@@ -1552,4 +1554,14 @@ body:has(.gate) {
   padding: 0;
   list-style: none;
   overflow-wrap: anywhere;
+}
+
+/* Windows high contrast mode takes away the colours that show which one is chosen. */
+@media (forced-colors: active) {
+  .nav [aria-current],
+  .filters [aria-current] {
+    /* Not Highlight, which shows where the keyboard is. */
+    border: 2px solid LinkText;
+    font-weight: var(--weight-semibold);
+  }
 }

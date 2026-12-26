@@ -1,0 +1,39 @@
+# Accessibility
+
+We aim for WCAG 2.2, level AA. **We don't claim that Brigalow meets it,** because nobody outside the project has checked, and nobody who relies on a screen reader has tried it.
+
+Find out what your organisation has to meet. For Australian Government agencies, the Digital Inclusion Standard [covers some systems that only staff use](https://www.digital.gov.au/policy/digital-experience/digital-inclusion-standard/dis-services-covered).
+
+## What we've checked
+
+On 26 December 2026 we checked all 133 of Brigalow's sample pages, from signing in to the audit log, plus the emails it sends.
+
+| Check | How | Result |
+| --- | --- | --- |
+| WCAG 2.2 rules, levels A and AA | [axe-core](https://github.com/dequelabs/axe-core) 4.14.1, on screens 1,280 and 320 pixels wide | Found five kinds of problem, now fixed |
+| Using only a keyboard | A script pressed Tab through every page | You can reach everything, and always see where you are |
+| Contrast | Measured against the real pixels, where axe-core couldn't tell | Passes. Text sliding behind the bar at the bottom of a review page is harder to read until you scroll |
+| Very narrow screens, the same as zooming in to 400% | 320 pixels wide | Nothing is cut off. Long commands scroll by themselves |
+| What a screen reader is told | We read what the browser passes on for the upload and review pages | Every control has a name, and the order makes sense |
+| Windows high contrast mode | Chrome's imitation of it, on three pages | Everything can be read. You couldn't tell which menu item or filter was chosen, and now you can |
+| PDF documents | Made as tagged PDF/UA files | Not checked with a separate tool |
+
+**The first and fourth checks run on every change,** so a new problem stops the build. [`scripts/accessibility.py`](../../scripts/accessibility.py) does it, and you can run it yourself.
+
+## What we fixed
+
+- Commands to copy, in the help pages, could only be scrolled with a mouse.
+- **Open folder**, on the Approvals page, had a different name for people who use voice control.
+- **Entry 812** and links like it, in the audit log, were too small to press on a phone.
+- The help desk's details weren't in a labelled part of the page.
+- The two sets of page links on a long script had the same name.
+- High contrast mode hid which menu item and filter were chosen.
+
+![The Scripts page in high contrast mode](accessibility-high-contrast.png)
+
+## What we haven't checked
+
+- **Real use with a screen reader, voice control or magnifier.** Automatic checks find some problems and miss others. Ask people who use these tools to try Brigalow before you rely on it.
+- High contrast mode on real Windows.
+- The PDFs and Word files, beyond how they're made.
+- The page where you sign in with your organisation's account. That belongs to your identity provider.

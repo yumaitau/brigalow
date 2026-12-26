@@ -7,7 +7,7 @@
 {% if mine.is_empty() %}<p class="empty">Nothing needs your decision right now.{% if !others.is_empty() %} The ones below are waiting for someone else.{% endif %}</p>{% else %}
 <table class="table">
 <thead><tr><th scope="col">File</th><th scope="col">Requested by</th><th scope="col">Decide by</th><th scope="col">Your decision</th></tr></thead>
-<tbody>{% for r in mine %}<tr><td data-label="File">{{ r.name }}{% if let Some(n) = r.files %} <span class="hint">folder, {{ n }} files</span>{% endif %}</td><td data-label="Requested by">{{ r.who }}</td><td data-label="Decide by">{% if let Some(at) = r.closes %}{{ at }}{% endif %}</td><td data-label="Your decision"><a data-slot="button" data-variant="solid" data-row-action href="{{ r.href }}" aria-label="{% if r.files.is_some() %}Open{% else %}Review{% endif %} {{ r.name }}">{% if r.files.is_some() %}Open folder{% else %}Review{% endif %}</a></td></tr>{% endfor %}</tbody>
+<tbody>{% for r in mine %}<tr><td data-label="File">{{ r.name }}{% if let Some(n) = r.files %} <span class="hint">folder, {{ n }} files</span>{% endif %}</td><td data-label="Requested by">{{ r.who }}</td><td data-label="Decide by">{% if let Some(at) = r.closes %}{{ at }}{% endif %}</td><td data-label="Your decision"><a data-slot="button" data-variant="solid" data-row-action href="{{ r.href }}" aria-label="{% if r.files.is_some() %}Open folder{% else %}Review{% endif %} {{ r.name }}">{% if r.files.is_some() %}Open folder{% else %}Review{% endif %}</a></td></tr>{% endfor %}</tbody>
 </table>
 {% endif %}
 </section>{% endif %}

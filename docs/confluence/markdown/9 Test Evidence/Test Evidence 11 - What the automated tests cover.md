@@ -17,4 +17,5 @@ All 273 passed on 26 December 2026, on GitHub, which now runs them for every cha
 | Separation | One organisation can’t see or change another’s records |
 | Deleting old files | Nothing goes before its period ends, and the website’s own login can’t change a file or erase one early |
 | Audit log | Changed, removed and reordered entries are found |
+| Accessibility | Every page passes the WCAG 2.2 A and AA rules that a tool can check, on a wide screen and a narrow one. `docs/compliance/accessibility.md` has the details |
 | Damaged files | Every build feeds deliberately damaged files to the code that reads them |

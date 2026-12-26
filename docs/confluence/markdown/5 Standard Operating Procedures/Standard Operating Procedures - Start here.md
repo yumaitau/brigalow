@@ -35,4 +35,4 @@ Where we haven’t rehearsed a procedure on Azure, it says so. Rehearse those on
 | [SOP 21 - Choose how long to keep files](SOP%2021%20-%20Choose%20how%20long%20to%20keep%20files.md) |
 | [SOP 22 - Choose what’s signed without a person](SOP%2022%20-%20Choose%20what%27s%20signed%20without%20a%20person.md) |
 
-Version 1.28, 26 December 2026. Describes Brigalow 0.0.1, as at 26 December 2026.
+Version 1.29, 26 December 2026. Describes Brigalow 0.0.1, as at 26 December 2026.

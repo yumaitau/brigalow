@@ -343,6 +343,7 @@ All 273 passed on 26 December 2026, on GitHub, which now runs them for every cha
 | Separation | One organisation can't see or change another's records |
 | Deleting old files | Nothing goes before its period ends, and the website's own login can't change a file or erase one early |
 | Audit log | Changed, removed and reordered entries are found |
+| Accessibility | Every page passes the WCAG 2.2 A and AA rules that a tool can check, on a wide screen and a narrow one. `docs/compliance/accessibility.md` has the details |
 | Damaged files | Every build feeds deliberately damaged files to the code that reads them |
 
 # What we found and fixed
@@ -395,6 +396,7 @@ While updating these documents, we also found that a file waiting more than 30 m
 | Programs and installers from other makers, on Windows | We wrote ours for the test. `osslsigncode` also checked signatures we put on the real 7-Zip ones |
 | Azure DevOps Server, and Azure DevOps with agents on Windows or Linux | Start with one harmless script |
 | gitlab.com, and build systems other than GitHub, GitLab and Azure DevOps | With a token, the commands are the same. Test a short-lived identity with yours first |
+| Real use with a screen reader, voice control or magnifier | Ask people who use them to try it first |
 | Browsers other than Edge | Try yours. The warnings will differ |
 | Heavy use by many people | One person sent 120 files at once. Try your own busiest day |
 

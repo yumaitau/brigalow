@@ -80,9 +80,9 @@
 {% if noun == "installer" %}<p class="panel-body">Signing the installer doesn’t sign the files inside it. Brigalow hasn’t checked whether those are signed, or what they do. Ask the people who made it.</p>{% endif %}
 {% if kind == Kind::Program && !pages.is_empty() %}{% include "_parts.html" %}{% endif %}
 {% if kind == Kind::Script %}<dl class="details"><dt>Size</dt><dd>{{ total }} line{% if total != 1 %}s{% endif %}, {{ size }} bytes</dd>{% if let Some(reference) = &reference %}<dt>Ticket</dt><dd>{{ reference }}</dd>{% endif %}<dt>SHA-256</dt><dd><code>{{ sha256 }}</code></dd></dl>{% endif %}
-{% include "_pages.html" %}
+{% let pages_label = "Lines, above the source" %}{% include "_pages.html" %}
 {% for s in sections %}{% if let Some(name) = &s.name %}<h3 class="source-name"{% if let Some(anchor) = s.anchor %} id="L{{ anchor }}"{% endif %}>{{ name }}{% if !s.about.is_empty() %} <span>{{ s.about }}</span>{% endif %}</h3>{% endif %}<ol class="source" aria-label="{% if let Some(name) = &s.name %}{{ name }}{% else %}Script source{% endif %}" start="{{ s.start }}">{% for l in s.lines %}<li id="L{{ l.id }}"{% if let Some(n) = l.unnumbered %} value="{{ n }}" data-plain{% endif %}><code>{{ l.text }}</code></li>{% endfor %}</ol>{% endfor %}
-{% include "_pages.html" %}
+{% let pages_label = "Lines, below the source" %}{% include "_pages.html" %}
 </section>
 {% endif %}
 {% if can_stop %}<section class="panel" aria-labelledby="stop-heading"><div class="panel-header"><h2 id="stop-heading">Stop this file</h2><p>If nobody should use it any more, stop it. Nobody can download it after that, and Brigalow won’t sign the same file again. Other signed files aren’t affected.</p></div>

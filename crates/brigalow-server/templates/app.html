@@ -18,7 +18,7 @@
 <a href="/orgs/{{ shell.org }}/email"{% if shell.at == "email" %} aria-current="page"{% endif %}><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 4.5h15v11h-15zM2.5 5l7.5 6 7.5-6"/></svg>Email{% if shell.email_failing %} <span class="count"><span aria-hidden="true">!</span><span class="unseen">, not getting through</span></span>{% endif %}</a>
 {% if shell.scripts %}<a href="/orgs/{{ shell.org }}/retention"{% if shell.at == "retention" %} aria-current="page"{% endif %}><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5a7.5 7.5 0 1 1 0 15 7.5 7.5 0 0 1 0-15M10 6v4.2l2.8 1.8"/></svg>Retention</a>{% endif %}{% endif %}
 </nav>
-{% if let Some(support) = &shell.support %}{% include "_support.html" %}{% endif %}
+{% if let Some(support) = &shell.support %}<aside aria-label="Help desk">{% include "_support.html" %}</aside>{% endif %}
 </div>
 <div class="workspace">
 <header class="topbar">

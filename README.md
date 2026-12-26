@@ -347,6 +347,7 @@ See [the product scope](docs/product/scope.md).
 | [docs/decisions/](docs/decisions) | Why it works the way it does, including [macros](docs/decisions/0006-office-macros.md) and [programs](docs/decisions/0007-programs.md) |
 | [deploy/azure/](deploy/azure/README.md) | Azure deployment in Australian regions, with optional Artifact Signing overseas |
 | [ASD Essentials](docs/compliance/asd-essentials.md) and [Essential Eight](docs/compliance/essential-eight.md) | What Brigalow helps with, and what it doesn't |
+| [Accessibility](docs/compliance/accessibility.md) | What we've checked against WCAG 2.2, and what we haven't |
 | [docs/research/](docs/research/README.md) | How ten commercial signing products compare, and [Macrosine](docs/research/macrosine.md) beside Brigalow |
 | [design.md](design.md) | How the web app looks: type, colour and layout rules |
 

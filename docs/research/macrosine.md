@@ -36,6 +36,7 @@ Its [case study](https://docs.fujitsu/documents/apac-adauntingtaskofofficemacrom
 | Splunk, Sentinel and other SIEMs | Splunk | Splunk, Microsoft Sentinel, syslog and HTTPS |
 | Service management tools | ServiceNow | Ticket number on every upload, sent with each event. [Webhooks](../guides/webhooks.md) for each step. No ready-made ServiceNow app |
 | Dashboard, search, filters | Yes | Yes |
+| Accessibility | Not stated | Every page is [checked against WCAG 2.2 AA](../compliance/accessibility.md) on every change. Nobody who relies on a screen reader has tried it |
 | Portal branding and support details | Yes | Your logo and help desk details. Colours are fixed |
 | Public and private certificates | Yes | Yes, using a certificate you import |
 | Compliance help | ACSC, AESCSF, ADHA, Essential Eight | Notes on [ASD Essentials](../compliance/asd-essentials.md) and the [Essential Eight](../compliance/essential-eight.md) only |
