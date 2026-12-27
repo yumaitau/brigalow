@@ -1177,6 +1177,7 @@ fn waiting(name: &str, who: &str, who_can: Option<&str>) -> Pending {
         closes: Some(When(NOW + 86400 * 7 - 3600)),
         who_can: who_can.map(Into::into),
         files: None,
+        key_off: false,
     }
 }
 fn settled(name: &str, kind: Sample) -> Settled {
@@ -1274,6 +1275,27 @@ fn pages() -> Vec<(&'static str, String)> {
                         can_upload: false,
                         to_review: 0,
                         ..shell("overview")
+                    },
+                    can_manage: false,
+                    uploads: None,
+                    ..overview("alex")
+                }
+                .render(),
+            ),
+        ),
+        (
+            "overview-alerts",
+            render(
+                HomeTemplate {
+                    shell: Shell {
+                        scripts: false,
+                        can_upload: false,
+                        to_review: 0,
+                        to_admit: 0,
+                        expiring_keys: 2,
+                        email_failing: true,
+                        threat_problems: 1,
+                        ..administrator("overview")
                     },
                     can_manage: false,
                     uploads: None,
@@ -1728,6 +1750,41 @@ fn pages() -> Vec<(&'static str, String)> {
                 }
                 .render(),
             ),
+        ),
+        (
+            "approvals-key-off",
+            render({
+                let mut dead = waiting("Old-Script.ps1", "Sam Riley", None);
+                dead.href = "/orgs/x/scripts/dead".into();
+                dead.key_off = true;
+                let mut live = waiting("Restart-PrintSpooler.ps1", "Sam Riley", None);
+                live.href = "/orgs/x/scripts/live".into();
+                let mut other_dead = waiting("Remove-StaleProfiles.ps1", "You", Some("Jo Nguyen"));
+                other_dead.key_off = true;
+                QueueTemplate {
+                    shell: shell("requests"),
+                    is_approver: true,
+                    mine: group(vec![(dead, None), (live, None)], Uuid::from_u128(1)),
+                    others: group(vec![(other_dead, None)], Uuid::from_u128(1)),
+                    decided: vec![],
+                }
+                .render()
+            }),
+        ),
+        (
+            "approvals-all-key-off",
+            render({
+                let mut dead = waiting("Old-Script.ps1", "Sam Riley", None);
+                dead.key_off = true;
+                QueueTemplate {
+                    shell: shell("requests"),
+                    is_approver: true,
+                    mine: vec![dead],
+                    others: vec![],
+                    decided: vec![],
+                }
+                .render()
+            }),
         ),
         (
             "script-long",
@@ -3540,4 +3597,113 @@ fn type_comes_only_from_the_shared_scale() {
             "{line}"
         );
     }
+}
+
+#[test]
+fn approvals_queue_marks_key_off_items_and_puts_signable_first() {
+    let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+
+    let mixed = page("approvals-key-off");
+    // "Review the next file" jumps to the signable item, not the key-off one.
+    assert!(mixed.contains("href=\"/orgs/x/scripts/live\">Review the next file</a>"));
+    let live_at = mixed.find("Restart-PrintSpooler.ps1").unwrap();
+    let dead_at = mixed.find("Old-Script.ps1").unwrap();
+    assert!(
+        live_at < dead_at,
+        "signable items must precede key-off items"
+    );
+    assert_eq!(mixed.matches(">Key off</span>").count(), 2);
+    assert_eq!(mixed.matches("Can\u{2019}t be signed").count(), 2);
+
+    let all_off = page("approvals-all-key-off");
+    assert!(!all_off.contains("Review the next file"));
+    assert!(!all_off.contains("Open the next folder"));
+    assert!(all_off.contains(">Key off</span>"));
+    assert!(all_off.contains("Can\u{2019}t be signed"));
+}
+
+#[test]
+fn overview_shows_key_email_and_threat_alerts_and_hides_empty_state() {
+    let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+
+    let quiet = page("overview-without-scripts");
+    assert!(quiet.contains("Nothing needs you right now."));
+
+    let alerts = page("overview-alerts");
+    assert!(alerts.contains("2 signing certificates are ending soon or expired"));
+    assert!(alerts.contains("/keys\">See keys</a>"));
+    assert!(alerts.contains("Emails aren\u{2019}t getting through"));
+    assert!(alerts.contains("/email\">Check email</a>"));
+    assert!(alerts.contains("1 threat list problem needs attention"));
+    assert!(alerts.contains("/threats\">Check threat lists</a>"));
+    assert!(!alerts.contains("Nothing needs you right now."));
+
+    // Every alert counter alone suppresses the empty-state message in a non-portal org.
+    let base = || Shell {
+        scripts: false,
+        can_upload: false,
+        to_review: 0,
+        to_admit: 0,
+        now_blocked: 0,
+        to_read: 0,
+        failing_feeds: vec![],
+        expiring_keys: 0,
+        email_failing: false,
+        threat_problems: 0,
+        ..administrator("overview")
+    };
+    let render_with = |s: Shell| {
+        HomeTemplate {
+            shell: s,
+            can_manage: false,
+            uploads: None,
+            ..overview("alex")
+        }
+        .render()
+        .unwrap()
+    };
+    assert!(render_with(base()).contains("Nothing needs you right now."));
+    let cases = [
+        Shell {
+            to_review: 1,
+            ..base()
+        },
+        Shell {
+            to_admit: 1,
+            ..base()
+        },
+        Shell {
+            now_blocked: 1,
+            ..base()
+        },
+        Shell {
+            to_read: 1,
+            ..base()
+        },
+        Shell {
+            failing_feeds: vec!["SIEM".into()],
+            ..base()
+        },
+        Shell {
+            expiring_keys: 1,
+            ..base()
+        },
+        Shell {
+            email_failing: true,
+            ..base()
+        },
+        Shell {
+            threat_problems: 2,
+            ..base()
+        },
+    ];
+    let rendered: Vec<String> = cases.into_iter().map(render_with).collect();
+    for (i, html) in rendered.iter().enumerate() {
+        assert!(
+            !html.contains("Nothing needs you right now."),
+            "case {i} falsely showed empty state"
+        );
+    }
+    assert!(rendered[5].contains("1 signing certificate is ending soon or expired"));
+    assert!(rendered[7].contains("2 threat list problems need attention"));
 }

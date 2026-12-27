@@ -20,7 +20,7 @@ use brigalow_core::{
 };
 use brigalow_store::folders::Source;
 use serde::Deserialize;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use uuid::Uuid;
 #[derive(Clone, Copy)]
 pub enum Route {
@@ -452,28 +452,44 @@ pub(crate) struct Pending {
     pub who_can: Option<String>,
     /// How many files, when this is a folder with several waiting.
     pub files: Option<usize>,
+    /// The signing key this request needs has been turned off, so it can only be rejected.
+    pub key_off: bool,
+}
+/// Whether a pending request's signing key is no longer active.
+fn request_key_off(r: &SignRequest, active: &HashSet<Uuid>) -> bool {
+    r.key
+        .as_ref()
+        .map(|k| k.key.id)
+        .or_else(|| r.policy.as_ref().map(|p| p.key))
+        .is_none_or(|id| !active.contains(&id))
 }
 /// Puts files from one folder together, where the first one was, so a big folder can't push everything else out
-/// of sight. Each file still needs its own decision.
+/// of sight. Each file still needs its own decision. Signable items stay ahead of ones whose signing key is off.
 pub(crate) fn group(rows: Vec<(Pending, Option<&Source>)>, org: Uuid) -> Vec<Pending> {
-    let mut sizes = HashMap::<Uuid, usize>::new();
-    for source in rows.iter().filter_map(|(_, s)| *s) {
-        *sizes.entry(source.folder).or_default() += 1;
+    let mut folders = HashMap::<Uuid, (usize, bool)>::new();
+    for (row, source) in &rows {
+        if let Some(s) = source {
+            let entry = folders.entry(s.folder).or_insert((0, true));
+            entry.0 += 1;
+            entry.1 &= row.key_off;
+        }
     }
     let mut out = vec![];
     for (mut row, source) in rows {
-        let several = |s: &&Source| sizes.get(&s.folder).is_none_or(|n| *n > 1);
+        let several = |s: &&Source| folders.get(&s.folder).is_none_or(|(n, _)| *n > 1);
         if let Some(source) = source.filter(several) {
-            // Only the first of them finds the size still there.
-            let Some(files) = sizes.remove(&source.folder) else {
+            // Only the first of them finds the folder still there.
+            let Some((files, all_off)) = folders.remove(&source.folder) else {
                 continue;
             };
             row.files = Some(files);
             row.name = source.name.clone();
             row.href = format!("/orgs/{org}/folders/{}?show=review#files", source.folder);
+            row.key_off = all_off;
         }
         out.push(row);
     }
+    out.sort_by_key(|r| r.key_off);
     out
 }
 /// How many requests are waiting for this person, and how many they can see in total.
@@ -599,11 +615,23 @@ pub async fn queue(
         .collect();
     let ids: Vec<_> = requests.iter().map(|r| r.submission.request_id).collect();
     let sources = state.store.tenant(org).sources(&ids).await?;
+    let active: HashSet<Uuid> = match requests.is_empty() {
+        true => HashSet::new(),
+        false => state
+            .store
+            .tenant(org)
+            .active_keys()
+            .await?
+            .into_iter()
+            .map(|k| k.key.id)
+            .collect(),
+    };
     let now = crate::auth::now();
     let (mut mine, mut others) = (vec![], vec![]);
     for r in requests {
         let source = sources.get(&r.submission.request_id);
         let can_decide = r.approval.as_ref().is_some_and(|a| a.may_decide(p, now));
+        let key_off = request_key_off(&r, &active);
         let who_can = r.approval.as_ref().and_then(|a| {
             who_can(a, p, &people).or_else(|| {
                 (a.status(now) == brigalow_core::approvals::Status::Expired)
@@ -617,6 +645,7 @@ pub async fn queue(
             closes: r.approval.as_ref().map(|a| When(a.expires_at)),
             name: r.submission.artifact_name,
             files: None,
+            key_off,
         };
         if can_decide {
             mine.push((row, source));
@@ -718,4 +747,156 @@ pub async fn app_css() -> impl IntoResponse {
         [("content-type", "text/css; charset=utf-8")],
         include_str!("../static/app.css"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use brigalow_core::{
+        keys::{Algorithm, DigestAlgorithm, Key, KeyRecord, KeyState},
+        policy::{Format, Policy, Submission, Timestamp},
+        Purpose, TrustTier,
+    };
+
+    fn pending(name: &str, key_off: bool) -> Pending {
+        Pending {
+            href: format!("/orgs/1/scripts/{name}"),
+            name: name.into(),
+            who: "Sam Riley".into(),
+            closes: Some(When(1_700_000_000)),
+            who_can: None,
+            files: None,
+            key_off,
+        }
+    }
+
+    #[test]
+    fn group_orders_signable_items_before_key_off_and_tracks_folder_state() {
+        let org = Uuid::from_u128(1);
+        let dead_folder = Source {
+            folder: Uuid::from_u128(10),
+            name: "Old folder".into(),
+            path: "a.ps1".into(),
+            created_at: 100,
+        };
+        let mixed_folder = Source {
+            folder: Uuid::from_u128(11),
+            name: "Mixed folder".into(),
+            path: "b.ps1".into(),
+            created_at: 200,
+        };
+        let single_dead_folder = Source {
+            folder: Uuid::from_u128(12),
+            name: "Alone folder".into(),
+            path: "c.ps1".into(),
+            created_at: 300,
+        };
+        let rows = vec![
+            (pending("Dead-First.ps1", true), None),
+            (pending("dead-1.ps1", true), Some(&dead_folder)),
+            (pending("dead-2.ps1", true), Some(&dead_folder)),
+            (pending("mixed-dead.ps1", true), Some(&mixed_folder)),
+            (pending("mixed-live.ps1", false), Some(&mixed_folder)),
+            (pending("Live-A.ps1", false), None),
+            (pending("alone-dead.ps1", true), Some(&single_dead_folder)),
+            (pending("Live-B.ps1", false), None),
+        ];
+        let grouped = group(rows, org);
+        let summary: Vec<(&str, Option<usize>, bool)> = grouped
+            .iter()
+            .map(|r| (r.name.as_str(), r.files, r.key_off))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                // Signable items keep their relative order first (including mixed folders with any live file).
+                ("Mixed folder", Some(2), false),
+                ("Live-A.ps1", None, false),
+                ("Live-B.ps1", None, false),
+                // Key-off items keep their relative order afterwards (including all-off folders).
+                ("Dead-First.ps1", None, true),
+                ("Old folder", Some(2), true),
+                ("alone-dead.ps1", None, true),
+            ]
+        );
+    }
+
+    #[test]
+    fn request_key_off_detects_missing_or_inactive_keys() {
+        let key_id = Uuid::from_u128(100);
+        let other_id = Uuid::from_u128(200);
+        let project = Uuid::from_u128(2);
+        let active: HashSet<Uuid> = [key_id].into_iter().collect();
+        let make_key = |id| KeyRecord {
+            key: Key {
+                id,
+                algorithm: Algorithm::Rsa3072,
+                purpose: Purpose::Intake,
+            },
+            project,
+            backend: "hsm".into(),
+            state: KeyState::Active,
+            offline: false,
+            trust: TrustTier::Private,
+            anchor: None,
+            public_key: vec![],
+            chain: vec![],
+            profile_ekus: vec![],
+            revision: 0,
+        };
+        let make_policy = |key| Policy {
+            id: Uuid::from_u128(3),
+            name: "scripts-review".into(),
+            project,
+            key,
+            purpose: Purpose::Intake,
+            claims: BTreeMap::new(),
+            algorithms: vec![Algorithm::Rsa3072],
+            timestamp: Timestamp::Optional,
+            approval: None,
+            gates: vec![],
+            attestation: false,
+            attestation_key: None,
+        };
+        let mut req = SignRequest {
+            submission: Submission {
+                request_id: Uuid::from_u128(4),
+                policy: Uuid::from_u128(3),
+                digest_alg: DigestAlgorithm::Sha256,
+                digest: [0; 32],
+                artifact_name: "Check.ps1".into(),
+                format: Format::Raw,
+                metadata: BTreeMap::new(),
+            },
+            project,
+            requester: "sam".into(),
+            verified_claims: BTreeMap::new(),
+            state: RequestState::AwaitingApproval,
+            policy: Some(make_policy(key_id)),
+            key: Some(make_key(key_id)),
+            output: None,
+            timestamp: None,
+            failure: None,
+            approval: None,
+            principal: None,
+            window: None,
+            gate_results: vec![],
+            attestation: None,
+        };
+        assert!(!request_key_off(&req, &active));
+
+        req.key = Some(make_key(other_id));
+        assert!(request_key_off(&req, &active));
+
+        // Falls back to policy.key when key snapshot is absent.
+        req.key = None;
+        assert!(!request_key_off(&req, &active));
+
+        req.policy = Some(make_policy(other_id));
+        assert!(request_key_off(&req, &active));
+
+        // Missing both fails closed.
+        req.policy = None;
+        assert!(request_key_off(&req, &active));
+    }
 }
