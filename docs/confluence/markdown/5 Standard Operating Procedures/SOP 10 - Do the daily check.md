@@ -7,7 +7,7 @@
 | When      | Every working day                    |
 | Time      | 5 minutes                            |
 
-1.  Open **Overview**. Anything that needs attention is at the top, above **Recent uploads**, with a button that takes you to it:
+1.  Open **Overview**. Anything that needs attention is at the top, above **Recent uploads**, with a button or links that take you to it:
 
     - people waiting for access
     - requests that close in the next day with no decision

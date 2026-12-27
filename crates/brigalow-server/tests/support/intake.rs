@@ -1745,23 +1745,24 @@ async fn the_overview_has_the_daily_check(
     };
     let before = count().await;
     let one = send("Daily.ps1", "CRASH").await;
-    assert_eq!(count().await.unfinished, before.unfinished + 1);
+    assert_eq!(count().await.unfinished[0], (one, "Daily.ps1".into()));
+    assert_eq!(count().await.unfinished.len(), before.unfinished.len() + 1);
     // It stops counting when someone uploads it again, and after three days.
     send("DAILY.ps1", "Get-Date").await;
-    assert_eq!(count().await.unfinished, before.unfinished);
+    assert_eq!(count().await.unfinished.len(), before.unfinished.len());
     send("Daily-Old.ps1", "CRASH").await;
     let two = send("Daily-Old.ps1", "CRASH again").await;
-    assert_eq!(count().await.unfinished, before.unfinished + 1);
+    assert_eq!(count().await.unfinished.len(), before.unfinished.len() + 1);
     change("UPDATE brigalow.script_intakes SET created_at=created_at-interval '4 days' WHERE org_id=$1 AND id=$2", two).await;
     let after = count().await;
     // The one before it hasn't been uploaded again since, so it counts instead.
-    assert_eq!(after.unfinished, before.unfinished + 1);
+    assert_eq!(after.unfinished.len(), before.unfinished.len() + 1);
 
     // One that's been checking for too long. Files in a folder take turns, so they don't count.
     change("UPDATE brigalow.script_intakes SET state='scanning', record=jsonb_set(record,'{state}','\"scanning\"'), created_at=clock_timestamp()-interval '14 minutes' WHERE org_id=$1 AND id=$2", one).await;
-    assert_eq!(count().await.slow, before.slow);
+    assert_eq!(count().await.slow.len(), before.slow.len());
     change("UPDATE brigalow.script_intakes SET created_at=clock_timestamp()-interval '16 minutes' WHERE org_id=$1 AND id=$2", one).await;
-    assert_eq!(count().await.slow, before.slow + 1);
+    assert_eq!(count().await.slow.len(), before.slow.len() + 1);
 
     // Reviewers get ten minutes here, so a new request isn't close to closing until half of that has gone.
     let risky = send("Daily-Risky.ps1", "RISKY today").await;
@@ -1799,6 +1800,8 @@ async fn the_overview_has_the_daily_check(
     };
     let headings = ["closing-heading", "slow-heading", "unfinished-heading"];
     let (theirs, ours) = (page(author).await, page(admin).await);
+    // It's named, however many uploads there have been since.
+    assert!(ours.contains(&format!("/scripts/{one}\">Daily.ps1</a>")));
     assert!(headings
         .iter()
         .all(|h| ours.contains(h) && !theirs.contains(h)));

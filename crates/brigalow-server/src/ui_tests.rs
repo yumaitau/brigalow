@@ -1373,8 +1373,10 @@ fn pages() -> Vec<(&'static str, String)> {
                     can_manage: false,
                     uploads: None,
                     daily: brigalow_store::intake::Daily {
-                        slow: 1,
-                        unfinished: 3,
+                        slow: vec![(Uuid::from_u128(1), "Setup 4.2.msi".into())],
+                        unfinished: (1..=7)
+                            .map(|n| (Uuid::from_u128(n), format!("Get-Report-{n:02}.ps1")))
+                            .collect(),
                         closing: 2,
                     },
                     ..overview("alex")
@@ -3807,11 +3809,11 @@ fn overview_shows_key_email_and_threat_alerts_and_hides_empty_state() {
         ),
         (
             "1 file has been checking for over 15 minutes",
-            "/scripts?show=busy\">See it</a>",
+            ">Setup 4.2.msi</a>",
         ),
         (
-            "3 files couldn\u{2019}t be finished in the last 3 days",
-            "/scripts?show=stopped\">See why</a>",
+            "7 files couldn\u{2019}t be finished in the last 3 days",
+            ">Get-Report-05.ps1</a></li><li>and 2 more</li>",
         ),
     ] {
         assert!(alerts.contains(text) && alerts.contains(link), "{text}");
