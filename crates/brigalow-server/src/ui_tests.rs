@@ -133,6 +133,15 @@ fn user(name: &str, groups: &[Role], given: &[Role], blocked: bool) -> User {
         changed_at: (!given.is_empty() || blocked).then_some(NOW - 86400),
     }
 }
+fn token(id: u128, owner: &str, days: i64) -> brigalow_store::identity::Token {
+    brigalow_store::identity::Token {
+        id: Uuid::from_u128(0x3f1c_2a90_0000_4000_8000_0000_0000_0000 + id),
+        owner: Some(owner.into()),
+        project: "Internal scripts".into(),
+        policy: "uploads".into(),
+        ends: NOW + days * 86_400,
+    }
+}
 #[test]
 fn the_list_of_users_has_what_an_access_review_asks() {
     let mut sam = user("Sam Riley", &[], &[Role::Submitter], false);
@@ -155,13 +164,20 @@ fn the_list_of_users_has_what_an_access_review_asks() {
         odd,
     ];
     let people = People::sample("", &[("priya", "Priya Shah", "priya.shah@example.gov.au")]);
-    let sheet = users::sheet(&users, &people, &|_| ENTRA, EVERYTHING, NOW);
+    let sheet = users::sheet(
+        &users,
+        &[token(1, "sam.riley", 3), token(2, "sam.riley", 9)],
+        &people,
+        &|_| ENTRA,
+        EVERYTHING,
+        NOW,
+    );
     let lines: Vec<_> = sheet.trim_end().split("\r\n").collect();
     assert_eq!(lines.len(), 1 + users.len());
     for line in &lines {
-        assert_eq!(line.matches("\",\"").count(), 9, "{line}");
+        assert_eq!(line.matches("\",\"").count(), 10, "{line}");
     }
-    assert!(lines[1].starts_with("\"Sam Riley\",\"sam.riley@example.gov.au\",\"Has access\",\"\",\"Submitter\",\"Modules (.psm1)\","));
+    assert!(lines[1].starts_with("\"Sam Riley\",\"sam.riley@example.gov.au\",\"Has access\",\"\",\"Submitter\",\"Modules (.psm1)\",\"2\","));
     assert!(
         lines[1].contains(",\"100\",")
             && lines[1].ends_with("\"Priya Shah (priya.shah@example.gov.au)\"")
@@ -1870,6 +1886,10 @@ fn pages() -> Vec<(&'static str, String)> {
                         users::row(&user("Lee Park", &[Role::Submitter], &[], true), ENTRA),
                         users::row(&user("Priya Shah", &[Role::OrgAdmin], &[], false), ENTRA),
                         users::row(&user("Sam Riley", &[], &[Role::Submitter], false), ENTRA),
+                    ],
+                    tokens: vec![
+                        users::TokenRow::new(&token(1, "priya", 3), &people("priya")),
+                        users::TokenRow::new(&token(2, "alex", 26), &people("priya")),
                     ],
                 }
                 .render(),

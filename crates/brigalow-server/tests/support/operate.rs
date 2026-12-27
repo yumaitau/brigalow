@@ -165,6 +165,52 @@ async fn at_usr_01_administrators_decide_who_gets_in() {
     );
     assert!(kims.ends_with("(priya@example.test)\"") && !sheet.contains("\"You\""));
 
+    // API tokens that still work are listed too, until they're turned off, end or belong to someone who's blocked.
+    let tokens = format!("/v1/orgs/{org}/tokens");
+    let (project, policy) = (f.objects[0][0], f.objects[0][2]);
+    assert!(!get(&f, &admin, &users).await.1.contains("tokens-heading"));
+    let mut made = vec![];
+    for _ in 0..2 {
+        let ends = auth::now() + 3600;
+        let ask = json!({"project":project,"policy":policy,"expires_at":ends});
+        let (status, _, body) = json_as(&f, &tokens, &admin, ask).await;
+        assert_eq!(status, 201, "{body}");
+        made.push(serde_json::from_str::<Value>(&body).unwrap());
+    }
+    let id = |n: usize| made[n]["id"].as_str().unwrap();
+    let page = get(&f, &admin, &users).await.1;
+    for token in &made {
+        assert!(page.contains(token["id"].as_str().unwrap()));
+        assert!(!page.contains(token["token"].as_str().unwrap()));
+    }
+    let priya = |sheet: String| {
+        let line = sheet
+            .lines()
+            .find(|l| l.contains("priya@example.test\",\"Has"));
+        line.unwrap().to_owned()
+    };
+    assert!(priya(get(&f, &admin, &export).await.1).contains(",\"2\",\"20"));
+    let off = format!("{tokens}/{}", id(0));
+    let off = request(
+        &f,
+        "DELETE",
+        &off,
+        Some(&admin.0),
+        None,
+        Some(&admin.1),
+        Value::Null,
+    );
+    assert_eq!(off.await.0, 204);
+    sqlx::query("UPDATE brigalow.credentials SET expires_at=clock_timestamp()-interval '1 minute' WHERE org_id=$1 AND id=$2")
+        .bind(org)
+        .bind(id(1).parse::<Uuid>().unwrap())
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    let page = get(&f, &admin, &users).await.1;
+    assert!(!page.contains(id(0)) && !page.contains(id(1)));
+    assert!(priya(get(&f, &admin, &export).await.1).contains(",\"0\",\"20"));
+
     // Everyone who's let in can read the guides, and theirs come first.
     let help = get(&f, &kim_session, &format!("/orgs/{org}/help")).await;
     let (yours, others) = help.1.split_once("Guides for other roles").unwrap();

@@ -17,4 +17,11 @@
 <tbody>{% for r in people %}<tr><td data-label="Name"><span class="note"><span><a class="cell-link" href="/orgs/{{ shell.org }}/users/{{ r.key }}">{{ r.name }}</a>{% if r.tone == "bad" %} <span class="badge" data-tone="bad">{{ r.status }}</span>{% endif %}</span><small>{{ r.login }}</small></span></td><td data-label="Roles"><span class="note">{{ r.roles }}<small>{{ r.source }}</small></span></td><td data-label="Last signed in">{{ r.seen }}</td></tr>{% endfor %}</tbody>
 </table>{% endif %}
 </section>
+{% if !tokens.is_empty() %}<section class="panel" aria-labelledby="tokens-heading">
+<div class="panel-header"><h2 id="tokens-heading">API tokens</h2><p>Each one lets a build system send files as whoever made it. To turn one off, you need its ID. The <i>Administrator Guide</i>, guide 12, has the command.</p></div>
+<table class="table" data-even>
+<thead><tr><th scope="col">Made by</th><th scope="col">For</th><th scope="col">Stops working</th><th scope="col">ID</th></tr></thead>
+<tbody>{% for t in tokens %}<tr><td data-label="Made by">{{ t.owner }}</td><td data-label="For"><span class="note">{{ t.project }}{% if !t.policy.is_empty() %}<small>{{ t.policy }}</small>{% endif %}</span></td><td data-label="Stops working">{{ t.ends }}</td><td data-label="ID"><code>{{ t.id }}</code></td></tr>{% endfor %}</tbody>
+</table>
+</section>{% endif %}
 {% endblock %}

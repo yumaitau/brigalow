@@ -9,6 +9,16 @@ pub struct Credential {
     pub csrf: Option<String>,
     pub expires_at: i64,
 }
+/// An API token that still works.
+#[derive(Debug, Clone)]
+pub struct Token {
+    pub id: Uuid,
+    /// Who made it. It can send files as them.
+    pub owner: Option<String>,
+    pub project: String,
+    pub policy: String,
+    pub ends: i64,
+}
 impl Tenant {
     pub async fn policy_key(&self, id: Uuid) -> Result<Option<Uuid>, Error> {
         let mut tx = self.begin().await?;
@@ -61,6 +71,34 @@ impl Tenant {
             };
             Some((id, actor, reason))
         }))
+    }
+    /// Every API token that still works, the first to end first. Never the token itself, which isn't kept.
+    pub async fn working_tokens(&self) -> Result<Vec<Token>, Error> {
+        let mut tx = self.begin().await?;
+        type Row = (Uuid, Option<String>, String, String, i64);
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT c.id, c.principal->>'credential_owner' AS owner, j.name AS project, coalesce(p.name,'') AS policy,
+                    extract(epoch FROM c.expires_at)::bigint AS ends
+             FROM brigalow.credentials c
+             JOIN brigalow.projects j ON j.org_id=c.org_id AND j.id=c.project_id
+             JOIN brigalow.policies p ON p.org_id=c.org_id AND p.id=c.policy_id
+             WHERE c.org_id=$1 AND c.kind='api' AND NOT c.revoked AND c.expires_at>clock_timestamp()
+               AND NOT EXISTS (SELECT 1 FROM brigalow.access a WHERE a.org_id=$1 AND a.blocked
+                               AND a.actor IN (c.principal->>'actor', c.principal->>'credential_owner'))
+             ORDER BY c.expires_at, c.id",
+        )
+        .bind(self.org_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let token = |(id, owner, project, policy, ends): Row| Token {
+            id,
+            owner,
+            project,
+            policy,
+            ends,
+        };
+        Ok(rows.into_iter().map(token).collect())
     }
     pub async fn issue_credential(
         &self,

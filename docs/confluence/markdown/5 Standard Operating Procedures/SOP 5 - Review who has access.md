@@ -7,7 +7,7 @@
 | When      | Every three months                   |
 | Time      | 30 minutes                           |
 
-1.  Open **Users** and choose **Download for Excel**. It lists everyone who has ever signed in, with their roles and where each came from, the types of file they can upload, when they last signed in, and who last changed their access.
+1.  Open **Users** and choose **Download for Excel**. It lists everyone who has ever signed in, with their roles and where each came from, the types of file they can upload, how many working API tokens they’ve made, when they last signed in, and who last changed their access.
 
     ![Everyone with a role, and where it came from](images/users.png)
 
@@ -25,7 +25,7 @@
 
 4.  Change or block people with SOPs 2 and 3.
 
-5.  Look for API tokens nobody needs. In **Audit log**, choose **Sign-ins and access** and look for **created an API token**. They last up to 30 days. To turn one off, see the *Administrator Guide*, guide 12.
+5.  Look for API tokens nobody needs. **Users** lists the ones that still work under **API tokens**, with who made each one and when it stops working. To turn one off, see the *Administrator Guide*, guide 12.
 
 **Check it worked.** The list matches what the system owner agreed to.
 

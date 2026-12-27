@@ -968,7 +968,7 @@ A token can upload the same types of file as the person who made it. For a progr
    ```
 
 3. Copy `token` from the answer straight into your build system's secret store. Brigalow can't show it again.
-4. Keep `id` somewhere. You need it to turn the token off.
+4. **Users** now lists the token under **API tokens**, with its ID. You need that to turn it off.
 
 ## Let someone send thousands of files
 
@@ -1001,6 +1001,8 @@ You can save each of them some work:
 Do this again when a new version of Brigalow comes with a new script.
 
 ## Turn a token off
+
+Find its ID on the **Users** page, under **API tokens**. Then, signed in as an administrator:
 
 ```bash
 api "$B/v1/orgs/$ORG/tokens/<id>" --request DELETE

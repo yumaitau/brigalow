@@ -22,7 +22,7 @@ use brigalow_core::{
 };
 use brigalow_store::{
     access::{Access, User},
-    identity::Credential,
+    identity::{Credential, Token},
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -46,6 +46,27 @@ pub(crate) struct ListTemplate {
     pub search: String,
     pub waiting: Vec<Row>,
     pub people: Vec<Row>,
+    /// API tokens that still work. Left out of a search, which is for people.
+    pub tokens: Vec<TokenRow>,
+}
+pub(crate) struct TokenRow {
+    pub id: Uuid,
+    pub owner: String,
+    pub project: String,
+    pub policy: String,
+    pub ends: When,
+}
+impl TokenRow {
+    pub(crate) fn new(token: &Token, people: &People) -> Self {
+        let owner = token.owner.as_deref().map(|o| people.short(o));
+        Self {
+            id: token.id,
+            owner: owner.unwrap_or_else(|| "Not recorded".into()),
+            project: token.project.clone(),
+            policy: token.policy.clone(),
+            ends: When(token.ends),
+        }
+    }
 }
 /// A role as a tick box.
 pub(crate) struct Choice {
@@ -289,24 +310,33 @@ pub async fn list(
                     .any(|v| v.to_lowercase().contains(&wanted))
         });
     let (waiting, people) = rows.partition(|r| r.tone == "warn");
+    let tokens = match wanted.is_empty() {
+        true => state.store.tenant(org).working_tokens().await?,
+        false => vec![],
+    };
+    let owners = tokens.iter().filter_map(|t| t.owner.as_deref());
+    let viewer = &session.principal.actor;
+    let named = People::load(&state.store.tenant(org), viewer, owners).await?;
     html(
         ListTemplate {
             shell: Shell::load(&state, org, &session, "users").await?,
             search: query.q.trim().into(),
             waiting,
             people,
+            tokens: tokens.iter().map(|t| TokenRow::new(t, &named)).collect(),
         }
         .render(),
     )
 }
 /// The list, for a review of who has access.
-const HEADINGS: [&str; 10] = [
+const HEADINGS: [&str; 11] = [
     "Name",
     "Sign-in name",
     "Access",
     "Roles from groups",
     "Roles given in Brigalow",
     "Types of file they can upload",
+    "Working API tokens they made",
     "Last signed in (UTC)",
     "Days since then",
     "Access last changed (UTC)",
@@ -314,6 +344,7 @@ const HEADINGS: [&str; 10] = [
 ];
 pub(crate) fn sheet(
     users: &[User],
+    tokens: &[Token],
     people: &People,
     provider: &dyn Fn(&User) -> &'static str,
     takes: Takes,
@@ -353,6 +384,11 @@ pub(crate) fn sheet(
                 true => "None".into(),
                 false => types.join("; "),
             },
+            tokens
+                .iter()
+                .filter(|t| t.owner.as_ref() == Some(&user.actor))
+                .count()
+                .to_string(),
             row.seen.plain(),
             ((now - user.seen_at).max(0) / 86_400).to_string(),
             user.changed_at
@@ -380,7 +416,8 @@ pub async fn export(
     let people = People::load(&tenant, "", by).await?;
     let provider = |u: &User| Provider::of(&state, org, &u.actor).name;
     let takes = crate::intake::takes(&state, org);
-    let text = sheet(&users, &people, &provider, takes, auth::now());
+    let tokens = tenant.working_tokens().await?;
+    let text = sheet(&users, &tokens, &people, &provider, takes, auth::now());
     let actor = &session.principal.actor;
     tenant
         .record(actor, "access.exported", &org.to_string(), Value::Null)
