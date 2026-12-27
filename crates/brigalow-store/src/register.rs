@@ -3,6 +3,7 @@ use crate::{
     again::{last_look, LastLook},
     approvals::{progress, Progress},
     intake::Listed,
+    people::uploaded_by,
     *,
 };
 use brigalow_core::{again::Later, intake::Intake};
@@ -12,7 +13,7 @@ use brigalow_core::{again::Later, intake::Intake};
 pub struct Find {
     /// One person's own uploads.
     pub submitter: Option<String>,
-    /// Part of a name, a ticket number or a SHA-256 hash.
+    /// Part of a file's name, a ticket number, a SHA-256 hash, or the name or login of whoever uploaded it.
     pub text: Option<String>,
     /// Whether a person approved it.
     pub read: Option<bool>,
@@ -63,6 +64,7 @@ pub struct SignedFile {
 }
 macro_rules! found {
     () => {
+        concat!(
         " FROM brigalow.sign_requests r JOIN brigalow.script_intakes i ON i.org_id=r.org_id AND i.id=r.id
          LEFT JOIN brigalow.rechecks c ON c.org_id=r.org_id AND c.intake_id=r.id
          CROSS JOIN LATERAL (SELECT CASE
@@ -70,12 +72,16 @@ macro_rules! found {
              WHEN c.found->>'concern'='unread' AND c.read_at IS NULL AND i.deleted_at IS NULL THEN 'review' END AS since) s
          WHERE r.org_id=$1 AND r.state='signed' AND r.closed_at IS NOT NULL
            AND ($2::text IS NULL OR i.submitter=$2)
-           AND ($3::text IS NULL OR strpos(lower(concat_ws(' ', i.record->>'name', i.record->>'reference', i.record->>'sha256')), lower($3)) > 0)
+           AND ($3::text IS NULL OR strpos(lower(concat_ws(' ', i.record->>'name', i.record->>'reference', i.record->>'sha256')), lower($3)) > 0
+                OR ",
+        uploaded_by!(),
+        ")
            AND ($4::boolean IS NULL OR r.by_a_person=$4)
            AND ($5::uuid IS NULL OR (r.record->'policy'->>'key')::uuid=$5)
            AND ($6::bigint IS NULL OR r.closed_at >= to_timestamp($6))
            AND ($7::bigint IS NULL OR r.closed_at < to_timestamp($7))
            AND ($8::text IS NULL OR s.since=$8)"
+        )
     };
 }
 impl Tenant {

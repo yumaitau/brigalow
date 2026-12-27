@@ -1,6 +1,7 @@
 use crate::{
     approvals::{progress, Progress},
     folders::Place,
+    people::uploaded_by,
     *,
 };
 use brigalow_core::{
@@ -87,6 +88,7 @@ impl Group {
 /// `outcome::state`, and a test holds the two together.
 macro_rules! chosen {
     () => {
+        concat!(
         " FROM brigalow.script_intakes i LEFT JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
          CROSS JOIN LATERAL (SELECT CASE
              WHEN i.state IN ('blocked','failed') THEN 'stopped'
@@ -95,7 +97,11 @@ macro_rules! chosen {
              WHEN r.state='signed' THEN 'signed'
              ELSE 'stopped' END AS name) g
          WHERE i.org_id=$1 AND ($2::text IS NULL OR i.submitter=$2)
-           AND ($3::text IS NULL OR strpos(lower(concat_ws(' ', i.record->>'name', i.record->>'reference', i.record->>'sha256')), lower($3)) > 0)"
+           AND ($3::text IS NULL OR strpos(lower(concat_ws(' ', i.record->>'name', i.record->>'reference', i.record->>'sha256')), lower($3)) > 0
+                OR ",
+        uploaded_by!(),
+        ")"
+        )
     };
 }
 /// What the daily check looks for. Files are named, because a list of the latest uploads may not go back far enough.

@@ -1051,6 +1051,23 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
         .remember_person("script-author", "Sam Riley", Some("sam@example.test"), &[])
         .await
         .unwrap();
+    // Someone who can see everyone's files can find them by who uploaded them, by name or login.
+    let theirs = |id: Uuid| format!("/scripts/{id}\"");
+    for q in ["sam%20ril", "SAM@example"] {
+        for list in ["scripts", "signed"] {
+            let page = html(&reviewer, format!("/orgs/{org}/{list}?q={q}")).await;
+            assert!(page.contains(&theirs(signed_id)), "{list} {q}");
+            assert!(!page.contains(&theirs(same)), "{list} {q}");
+        }
+    }
+    // A pipeline is known by its repository, whichever branch it ran on.
+    for list in ["scripts", "signed"] {
+        for (q, there) in [("ACME%2Fscr", true), ("refs%2Fheads", false)] {
+            let page = html(&reviewer, format!("/orgs/{org}/{list}?q={q}")).await;
+            assert_eq!(page.contains(">Identity.ps1<"), there, "{list} {q}");
+            assert!(!page.contains(&theirs(signed_id)));
+        }
+    }
     let access = brigalow_store::access::Access {
         file_types: Some(vec!["psm1".into()]),
         ..Default::default()
