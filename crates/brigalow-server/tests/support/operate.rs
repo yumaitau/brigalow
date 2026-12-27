@@ -168,7 +168,8 @@ async fn at_usr_01_administrators_decide_who_gets_in() {
     // API tokens that still work are listed too, until they're turned off, end or belong to someone who's blocked.
     let tokens = format!("/v1/orgs/{org}/tokens");
     let (project, policy) = (f.objects[0][0], f.objects[0][2]);
-    assert!(!get(&f, &admin, &users).await.1.contains("tokens-heading"));
+    let none = "None are working right now";
+    assert!(get(&f, &admin, &users).await.1.contains(none));
     let mut made = vec![];
     for _ in 0..2 {
         let ends = auth::now() + 3600;
@@ -179,6 +180,7 @@ async fn at_usr_01_administrators_decide_who_gets_in() {
     }
     let id = |n: usize| made[n]["id"].as_str().unwrap();
     let page = get(&f, &admin, &users).await.1;
+    assert!(!page.contains(none));
     for token in &made {
         assert!(page.contains(token["id"].as_str().unwrap()));
         assert!(!page.contains(token["token"].as_str().unwrap()));
