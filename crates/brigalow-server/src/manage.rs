@@ -232,7 +232,7 @@ pub(crate) struct KeyTemplate {
     pub policies: Vec<BoundPolicy>,
     /// Names of bound policies currently configured for uploaded files.
     pub in_use_policies: Vec<String>,
-    /// Badge tone for bound policies in use ("new" while usable, "bad" when key is off or expired).
+    /// "bad" when the key is off or expired, and only then is there a badge.
     pub in_use_tone: &'static str,
     /// Summary shown above bound policies when at least one is in use for uploaded files.
     pub in_use_summary: Option<&'static str>,
@@ -516,7 +516,7 @@ fn upload_use(policy: &Policy, in_use: &[(Uuid, String, bool)]) -> (Option<&'sta
 }
 
 impl KeyTemplate {
-    fn with_in_use(
+    pub(crate) fn with_in_use(
         mut self,
         policies: &[Policy],
         record: &KeyRecord,
@@ -684,7 +684,12 @@ pub(crate) fn policies_view(
         .iter()
         .map(|p| {
             // The key's own page has the rest. Here, only what someone should notice.
-            let (key_note_tone, key_note) = policy_key_note(key_map.get(&p.key).copied(), now);
+            let (mut key_note_tone, key_note) = policy_key_note(key_map.get(&p.key).copied(), now);
+            let (uploads, used) = upload_use(p, in_use);
+            // Nobody can delete an old policy, so after every change of key one is left behind. That isn't a problem.
+            if uploads.is_some() && !used {
+                key_note_tone = "";
+            }
             let approval = match &p.approval {
                 None => "No reviewer".to_string(),
                 Some(rule) => {
@@ -714,7 +719,6 @@ pub(crate) fn policies_view(
                 Timestamp::Optional => "Optional",
                 Timestamp::Disabled => "Disabled",
             };
-            let (uploads, _) = upload_use(p, in_use);
             PolicyRow {
                 name: p.name.clone(),
                 project: project_names
@@ -2312,7 +2316,8 @@ mod tests {
         assert_eq!(note("not-yet"), ("warn", "Not valid yet"));
         assert_eq!(note("renews"), ("", ""));
         assert_eq!(note("disabled"), ("bad", "Disabled"));
-        assert_eq!(note("disabled-renews"), ("bad", "Disabled"));
+        // Nothing uses this one any more.
+        assert_eq!(note("disabled-renews"), ("", "Disabled"));
         assert_eq!(note("retired"), ("bad", "Retired"));
         assert_eq!(note("generated"), ("warn", "Not active yet"));
         assert_eq!(note("certified"), ("warn", "Ready to activate"));
@@ -2526,11 +2531,8 @@ mod tests {
             Some("Uploaded files are using this key right now.")
         );
         let html = active_view.render().unwrap();
-        assert_eq!(
-            html.matches(r#"<span class="badge" data-tone="new">In use</span>"#)
-                .count(),
-            2
-        );
+        // The words beside each one say so. A badge is only for a problem.
+        assert!(!html.contains(">In use</span>"));
         for expected in [
             "Uploaded files are using this key right now.",
             "In use for uploads that pass every check",

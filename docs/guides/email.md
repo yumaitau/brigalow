@@ -10,7 +10,10 @@ An email never approves anything. It links to the file's page, where the reviewe
 | --- | --- |
 | Reviewers | A script, Office file, program or installer needs their decision. Again after 24 hours, and 24 hours before it closes |
 | Whoever uploaded it | A reviewer approves or rejects it, or nobody decides in time |
-| Administrators | Someone is waiting for access. Nobody can approve a file. A signed file turns up on a threat list. Someone chooses when old files will be deleted. The audit log has failed to reach your SIEM for an hour, or a threat list to update for a day. The signing certificate expires in 60, 30, 14, 7 or 1 days |
+| Administrators | Someone is waiting for access. Nobody can approve a file. A signed file turns up on a threat list. Someone chooses when old files will be deleted. The audit log has failed to reach your SIEM for an hour, or a threat list to update for a day. |
+| Administrators and key custodians | A signing certificate expires in 60, 30, 14, 7 or 1 days, or has expired. Certificates that renew themselves are left out |
+
+Once a signing key is turned off, reviewers don't get emails about files that need it, because nobody can sign them.
 
 **A [folder](../decisions/0009-folders.md) counts as one thing.** Reviewers get one message a day about it while files are waiting for them, and another before the first one closes. Whoever sent it gets one at the end.
 

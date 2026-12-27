@@ -46,7 +46,7 @@
 </section>
 {% if !policies.is_empty() %}<section class="panel" aria-labelledby="bound-policies-heading">
 <div class="panel-header"><h2 id="bound-policies-heading">Policies that use this key</h2>{% if let Some(summary) = in_use_summary %}<p>{{ summary }}</p>{% endif %}</div>
-<table class="table" data-even><thead><tr><th scope="col">Policy</th><th scope="col">For</th><th scope="col">Policy ID</th></tr></thead><tbody>{% for p in policies %}<tr><td data-label="Policy"><span class="note"><strong>{{ p.name }}</strong>{% if p.in_use %}<span class="badge" data-tone="{{ in_use_tone }}">In use</span>{% endif %}</span></td><td data-label="For"><span class="note">{{ p.purpose }}{% if let Some(uploads) = p.uploads %}<small>{{ uploads }}</small>{% endif %}</span></td><td data-label="Policy ID"><code>{{ p.id }}</code></td></tr>{% endfor %}</tbody></table>
+<table class="table" data-even><thead><tr><th scope="col">Policy</th><th scope="col">For</th><th scope="col">Policy ID</th></tr></thead><tbody>{% for p in policies %}<tr><td data-label="Policy"><span class="note"><strong>{{ p.name }}</strong>{% if p.in_use && in_use_tone == "bad" %}<span class="badge" data-tone="bad">In use</span>{% endif %}</span></td><td data-label="For"><span class="note">{{ p.purpose }}{% if let Some(uploads) = p.uploads %}<small>{{ uploads }}</small>{% endif %}</span></td><td data-label="Policy ID"><code>{{ p.id }}</code></td></tr>{% endfor %}</tbody></table>
 </section>{% endif %}
 <section class="panel" aria-labelledby="key-details-heading">
 <div class="panel-header"><h2 id="key-details-heading">Key details</h2></div>

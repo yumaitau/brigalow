@@ -2092,79 +2092,15 @@ fn pages() -> Vec<(&'static str, String)> {
             key.profile_ekus = vec!["1.3.6.1.4.1.311.97.1".into()];
             render(key_page(&key, true).render())
         }),
-        ("policies", {
-            let key = signing_key(100, KeyState::Active, Purpose::Release);
-            let mut offline = signing_key(104, KeyState::Active, Purpose::Release);
-            offline.offline = true;
-            let uploads = signing_key(103, KeyState::Active, Purpose::Intake);
-            let policy = |id, name: &str, approval, claims: &[(&str, &str)]| brigalow_core::policy::Policy {
-                id: Uuid::from_u128(id),
-                name: name.into(),
-                project: key.project,
-                key: if claims.is_empty() { uploads.key.id } else { key.key.id },
-                purpose: if claims.is_empty() { Purpose::Intake } else { Purpose::Release },
-                claims: claims.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect(),
-                algorithms: vec![brigalow_core::keys::Algorithm::Rsa3072],
-                timestamp: brigalow_core::policy::Timestamp::Required,
-                approval,
-                gates: vec![],
-                attestation: false,
-                attestation_key: None,
-            };
-            let rule = |approvers: &[&str], required| Some(Rule {
-                approvers: approvers.iter().map(|a| (*a).into()).collect(),
-                required,
-                ttl_seconds: 86400,
-            });
-            let window = brigalow_core::windows::ReleaseWindow {
-                id: Uuid::from_u128(300),
-                name: "Release 1.4.0".into(),
-                project: key.project,
-                key: offline.key.id,
-                starts_at: NOW - 1800,
-                ends_at: NOW + 7200,
-                cap: Some(10),
-                used: 2,
-                closed: false,
-            };
-            let reviewer = |actor: &str, name: &str, login: &str| crate::manage::Reviewer {
-                actor: actor.into(),
-                name: name.into(),
-                login: login.into(),
-            };
-            render(
-                crate::manage::policies_view(
-                    administrator("policies"),
-                    &[(key.project, "Internal scripts".into())],
-                    &[uploads.clone(), key.clone(), offline],
-                    &[
-                        policy(200, "uploads", None, &[]),
-                        policy(201, "uploads-reviewed", rule(&["role:approver"], 1), &[]),
-                        policy(202, "windows-release", rule(&["alex", "jo", "sam"], 2), &[
-                            ("repository", "example/tools"),
-                            ("ref", "refs/heads/main"),
-                            ("environment", "production"),
-                            ("ref_protected", "true"),
-                        ]),
-                    ],
-                    &[window],
-                    &[
-                        (key.project, "uploads".into(), false),
-                        (key.project, "uploads-reviewed".into(), true),
-                    ],
-                    vec![
-                        reviewer("alex", "Alex Nguyen", "alex.nguyen@example.gov.au"),
-                        reviewer("jo", "Jo Campbell", "jo.campbell@example.gov.au"),
-                    ],
-                    Default::default(),
-                    true,
-                    true,
-                    NOW,
-                    None,
-                    None,
-                )
-                .render(),
-            )
+        ("policies", policies_page(false)),
+        ("policies-key-off", policies_page(true)),
+        ("key-in-use", {
+            let key = signing_key(103, KeyState::Active, Purpose::Intake);
+            let used = [("uploads", false), ("uploads-reviewed", true)];
+            let mut policies = used.map(|(name, _)| upload_policy(200, name, &key));
+            policies[1].id = Uuid::from_u128(201);
+            let used = used.map(|(name, reviewed)| (key.project, name.to_string(), reviewed));
+            render(key_page(&key, false).with_in_use(&policies, &key, &used, NOW).render())
         }),
         (
             "siem",
@@ -2261,6 +2197,129 @@ fn signing_key(id: u128, state: KeyState, purpose: Purpose) -> KeyRecord {
         profile_ekus: vec![],
         revision: 1,
     }
+}
+fn upload_policy(id: u128, name: &str, key: &KeyRecord) -> brigalow_core::policy::Policy {
+    brigalow_core::policy::Policy {
+        id: Uuid::from_u128(id),
+        name: name.into(),
+        project: key.project,
+        key: key.key.id,
+        purpose: Purpose::Intake,
+        claims: Default::default(),
+        algorithms: vec![brigalow_core::keys::Algorithm::Rsa3072],
+        timestamp: brigalow_core::policy::Timestamp::Required,
+        approval: None,
+        gates: vec![],
+        attestation: false,
+        attestation_key: None,
+    }
+}
+/// The Policies page. If `off`, the key that uploads need has been turned off.
+fn policies_page(off: bool) -> String {
+    let key = signing_key(100, KeyState::Active, Purpose::Release);
+    let mut offline = signing_key(104, KeyState::Active, Purpose::Release);
+    offline.offline = true;
+    let uploads = signing_key(
+        103,
+        if off {
+            KeyState::Disabled
+        } else {
+            KeyState::Active
+        },
+        Purpose::Intake,
+    );
+    // Left behind by an earlier change of key.
+    let old = signing_key(105, KeyState::Retired, Purpose::Intake);
+    let policy =
+        |id, name: &str, approval, claims: &[(&str, &str)]| brigalow_core::policy::Policy {
+            id: Uuid::from_u128(id),
+            name: name.into(),
+            project: key.project,
+            key: if claims.is_empty() {
+                uploads.key.id
+            } else {
+                key.key.id
+            },
+            purpose: if claims.is_empty() {
+                Purpose::Intake
+            } else {
+                Purpose::Release
+            },
+            claims: claims
+                .iter()
+                .map(|(k, v)| ((*k).into(), (*v).into()))
+                .collect(),
+            algorithms: vec![brigalow_core::keys::Algorithm::Rsa3072],
+            timestamp: brigalow_core::policy::Timestamp::Required,
+            approval,
+            gates: vec![],
+            attestation: false,
+            attestation_key: None,
+        };
+    let rule = |approvers: &[&str], required| {
+        Some(Rule {
+            approvers: approvers.iter().map(|a| (*a).into()).collect(),
+            required,
+            ttl_seconds: 86400,
+        })
+    };
+    let window = brigalow_core::windows::ReleaseWindow {
+        id: Uuid::from_u128(300),
+        name: "Release 1.4.0".into(),
+        project: key.project,
+        key: offline.key.id,
+        starts_at: NOW - 1800,
+        ends_at: NOW + 7200,
+        cap: Some(10),
+        used: 2,
+        closed: false,
+    };
+    let reviewer = |actor: &str, name: &str, login: &str| crate::manage::Reviewer {
+        actor: actor.into(),
+        name: name.into(),
+        login: login.into(),
+    };
+    let mut policies = vec![
+        policy(200, "uploads", None, &[]),
+        policy(201, "uploads-reviewed", rule(&["role:approver"], 1), &[]),
+        policy(
+            202,
+            "windows-release",
+            rule(&["alex", "jo", "sam"], 2),
+            &[
+                ("repository", "example/tools"),
+                ("ref", "refs/heads/main"),
+                ("environment", "production"),
+                ("ref_protected", "true"),
+            ],
+        ),
+    ];
+    if off {
+        policies.push(upload_policy(203, "uploads-2026", &old));
+    }
+    crate::manage::policies_view(
+        administrator("policies"),
+        &[(key.project, "Internal scripts".into())],
+        &[uploads.clone(), key.clone(), offline, old.clone()],
+        &policies,
+        &[window],
+        &[
+            (key.project, "uploads".into(), false),
+            (key.project, "uploads-reviewed".into(), true),
+        ],
+        vec![
+            reviewer("alex", "Alex Nguyen", "alex.nguyen@example.gov.au"),
+            reviewer("jo", "Jo Campbell", "jo.campbell@example.gov.au"),
+        ],
+        Default::default(),
+        true,
+        true,
+        NOW,
+        None,
+        None,
+    )
+    .render()
+    .unwrap()
 }
 fn key_page(record: &KeyRecord, managed: bool) -> crate::manage::KeyTemplate {
     let mut page = crate::manage::key_detail_view(
@@ -3534,6 +3593,18 @@ fn keys_and_policies_pages_say_what_each_thing_does_before_someone_does_it() {
         &[">Get the certificate from Artifact Signing<"],
     );
     assert!(!page("key-artifact-signing").contains(">Create certificate request<"));
+    // A key that uploads need is a problem. One left behind by an earlier change isn't.
+    let off = page("policies-key-off");
+    assert_eq!(off.matches(">Disabled</span>").count(), 2);
+    assert!(off.contains("<small>Retired</small>") && !off.contains(">Retired</span>"));
+    has(
+        "key-in-use",
+        &[
+            "Uploaded files are using this key right now",
+            "Disabling it will stop new uploads from being signed",
+        ],
+    );
+    assert!(!page("key-in-use").contains(">In use</span>"));
     has(
         "policies",
         &[

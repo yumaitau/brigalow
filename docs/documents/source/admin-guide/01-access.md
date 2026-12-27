@@ -354,7 +354,7 @@ Brigalow can email people from a Microsoft 365 mailbox when something needs them
 | Administrators | A signed file turns up on a threat list |
 | Administrators | Someone chooses when old files will be deleted |
 | Administrators | The audit log hasn't reached your SIEM for an hour, or a threat list hasn't updated for a day |
-| Administrators | The signing certificate expires in 60, 30, 14, 7 or 1 days |
+| Administrators and key custodians | A signing certificate expires in 60, 30, 14, 7 or 1 days, or has expired. Certificates that renew themselves are left out |
 
 Several things for one person go in one email. If something is dealt with before the email goes, it's left out.
 
