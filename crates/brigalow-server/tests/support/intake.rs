@@ -1064,6 +1064,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     every_signed_file_is_listed(&f, &author, &other, &reviewer).await;
     signed_files_are_looked_at_again(&f, &service, &author, &reviewer).await;
     a_restart_loses_nothing(&f, &service, &author).await;
+    the_overview_has_the_daily_check(&f, &author, &admin).await;
     folders::a_folder_is_only_a_list(&f, &author, &other, &reviewer, &admin).await;
     formatting_files_need_a_person(&f, &author, &reviewer).await;
     macros::office_files_need_a_person(&mut f, &service, &author, &reviewer).await;
@@ -1725,6 +1726,90 @@ async fn every_signed_file_is_listed(
     assert_eq!(taken.count(), 3);
 }
 
+/// AT-DAY-01: an administrator sees what they'd otherwise go looking for each day.
+async fn the_overview_has_the_daily_check(
+    f: &Fixture,
+    author: &(String, String),
+    admin: &(String, String),
+) {
+    let org = f.orgs[0];
+    let count = || async { f.store.tenant(org).daily().await.unwrap() };
+    let send = |name: &'static str, text: &'static str| async move {
+        let id = id_from(&upload(f, author, &[(name, text.as_bytes())]).await.1);
+        settle(f, author, id).await;
+        id
+    };
+    let change = |sql: &'static str, id: Uuid| async move {
+        let done = sqlx::query(sql).bind(org).bind(id).execute(&f.admin).await;
+        assert_eq!(done.unwrap().rows_affected(), 1);
+    };
+    let before = count().await;
+    let one = send("Daily.ps1", "CRASH").await;
+    assert_eq!(count().await.unfinished, before.unfinished + 1);
+    // It stops counting when someone uploads it again, and after three days.
+    send("DAILY.ps1", "Get-Date").await;
+    assert_eq!(count().await.unfinished, before.unfinished);
+    send("Daily-Old.ps1", "CRASH").await;
+    let two = send("Daily-Old.ps1", "CRASH again").await;
+    assert_eq!(count().await.unfinished, before.unfinished + 1);
+    change("UPDATE brigalow.script_intakes SET created_at=created_at-interval '4 days' WHERE org_id=$1 AND id=$2", two).await;
+    let after = count().await;
+    // The one before it hasn't been uploaded again since, so it counts instead.
+    assert_eq!(after.unfinished, before.unfinished + 1);
+
+    // One that's been checking for too long. Files in a folder take turns, so they don't count.
+    change("UPDATE brigalow.script_intakes SET state='scanning', record=jsonb_set(record,'{state}','\"scanning\"'), created_at=clock_timestamp()-interval '14 minutes' WHERE org_id=$1 AND id=$2", one).await;
+    assert_eq!(count().await.slow, before.slow);
+    change("UPDATE brigalow.script_intakes SET created_at=clock_timestamp()-interval '16 minutes' WHERE org_id=$1 AND id=$2", one).await;
+    assert_eq!(count().await.slow, before.slow + 1);
+
+    // Reviewers get ten minutes here, so a new request isn't close to closing until half of that has gone.
+    let risky = send("Daily-Risky.ps1", "RISKY today").await;
+    assert_eq!(count().await.closing, before.closing);
+    for (allowed, left, counts) in [
+        (600, 60, 1),
+        (86_400, 80_000, 0),
+        (86_400, 40_000, 1),
+        (604_800, 90_000, 0),
+        (604_800, 80_000, 1),
+        (604_800, -5, 0),
+        (604_800, 3_600, 1),
+    ] {
+        let sql = "UPDATE brigalow.sign_requests SET record=jsonb_set(jsonb_set(record,'{approval,rule,ttl_seconds}',to_jsonb($3::bigint)),'{approval,expires_at}',to_jsonb(extract(epoch FROM clock_timestamp())::bigint+$4)) WHERE org_id=$1 AND id=$2";
+        let done = sqlx::query(sql)
+            .bind(org)
+            .bind(risky)
+            .bind(allowed)
+            .bind(left);
+        assert_eq!(done.execute(&f.admin).await.unwrap().rows_affected(), 1);
+        let now = count().await.closing;
+        assert_eq!(
+            now,
+            before.closing + counts,
+            "{left} seconds left of {allowed}"
+        );
+    }
+
+    let page = |who: &(String, String)| {
+        let who = who.clone();
+        async move {
+            let page = fetch(f, &who, &format!("/orgs/{org}")).await;
+            String::from_utf8(page.2).unwrap()
+        }
+    };
+    let headings = ["closing-heading", "slow-heading", "unfinished-heading"];
+    let (theirs, ours) = (page(author).await, page(admin).await);
+    assert!(headings
+        .iter()
+        .all(|h| ours.contains(h) && !theirs.contains(h)));
+    change(
+        "UPDATE brigalow.script_intakes SET state='failed', record=jsonb_set(record,'{state}','\"failed\"') WHERE org_id=$1 AND id=$2",
+        one,
+    )
+    .await;
+    // So later tests don't find them.
+    change("UPDATE brigalow.sign_requests SET state='expired', closed_at=clock_timestamp(), record=jsonb_set(record,'{state}','\"expired\"') WHERE org_id=$1 AND id=$2", risky).await;
+}
 /// AT-AGN-01: signed files are looked at again with newer rules and a newer list of malware.
 async fn signed_files_are_looked_at_again(
     f: &Fixture,

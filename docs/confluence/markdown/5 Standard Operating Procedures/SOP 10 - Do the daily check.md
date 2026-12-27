@@ -7,29 +7,29 @@
 | When      | Every working day                    |
 | Time      | 5 minutes                            |
 
-1.  Open **Scripts** and choose **In progress**. Look for any that have been **Checking** for more than 15 minutes. Programs and installers are checked one at a time, so a few big ones can hold up the rest. Then choose **Not signed** and look for several that **Couldn’t finish**.
+1.  Open **Overview**. Anything that needs attention is at the top, above **Recent uploads**, with a button that takes you to it:
 
-2.  Open **Approvals**. Open anything that’s been waiting a while and check **Decide by**. If it closes in the next day, remind its reviewers.
+    - people waiting for access
+    - requests that close in the next day with no decision
+    - files that have been checking for over 15 minutes, or couldn’t be finished
+    - signed files that are now blocked, or need a reviewer
+    - certificates that end soon
+    - your SIEM, email or threat lists not working
 
-    ![Files waiting for a reviewer](images/approvals.png)
+    ![The Overview page with several things to look at](images/overview-alerts.png)
 
-    *Figure 1. Files waiting for a reviewer*
+    *Figure 1. The Overview page with several things to look at*
 
-3.  Open **Sentinel** (or **Splunk**, or **SIEM**). It should say **Up to date** or **Sent**.
+2.  Deal with each one, using the table below. If only **Recent uploads** is there, nothing needs you.
 
-    ![A connection that’s up to date](images/siem.png)
-
-    *Figure 2. A connection that’s up to date*
-
-4.  Open **Threat lists** and **Email**, if you use them. Both should have no warnings.
-
-5.  Open **Users**. If anyone is under **Waiting for access**, check whether they should be.
-
-6.  Open **Audit log** and choose **Sign-ins and access**. Look for access changes you didn’t expect. Changes to groups are in Entra ID’s audit log, not here.
+3.  Open **Audit log** and choose **Sign-ins and access**. Look for access changes you didn’t expect. Changes to groups are in Entra ID’s audit log, not here.
 
 | If you see | Do this |
 |----|----|
-| Many files couldn’t finish | *Administrator Guide*, “When something goes wrong” |
+| Requests that close soon | Remind the reviewers. **Approvals** says who can decide |
+| Files still checking after 15 minutes | Programs and installers are checked one at a time, so a few big ones can hold up the rest. If nothing moves, see the *Administrator Guide*, “When something goes wrong” |
+| Files that couldn’t be finished | Ask for them to be uploaded again. If it keeps happening, see the *Administrator Guide*, “When something goes wrong” |
+| Certificates that end soon | SOP 8 |
 | **Not getting through** on the SIEM page | SOP 11 |
 | A warning on **Email** or **Threat lists** | SOP 16 |
 | **Signed files now on a threat list**, or **now blocked** on the Overview | SOP 17, straight away |

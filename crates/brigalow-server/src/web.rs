@@ -1039,6 +1039,8 @@ pub(crate) struct HomeTemplate {
     /// Nothing works until there's a project, so its form is open until there is one.
     pub no_projects: bool,
     pub uploads: Option<crate::intake::Summary>,
+    /// For administrators, who'd otherwise go looking for these.
+    pub daily: brigalow_store::intake::Daily,
 }
 pub async fn home(
     State(state): State<AppState>,
@@ -1057,6 +1059,10 @@ pub async fn home(
     };
     let can_manage = credential.principal.allows(Action::ManageProject);
     let no_projects = can_manage && state.store.tenant(org).projects().await?.is_empty();
+    let daily = match credential.principal.allows(Action::ManageIdentity) {
+        true => state.store.tenant(org).daily().await?,
+        false => Default::default(),
+    };
     Ok(Html(
         HomeTemplate {
             shell,
@@ -1064,6 +1070,7 @@ pub async fn home(
             can_manage,
             no_projects,
             uploads,
+            daily,
         }
         .render()
         .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?,

@@ -1239,6 +1239,7 @@ fn overview(viewer: &str) -> HomeTemplate {
             all: viewer != "sam",
             recent: rows(viewer).into_iter().take(5).collect(),
         }),
+        daily: Default::default(),
     }
 }
 fn waiting(name: &str, who: &str, who_can: Option<&str>) -> Pending {
@@ -1371,6 +1372,11 @@ fn pages() -> Vec<(&'static str, String)> {
                     },
                     can_manage: false,
                     uploads: None,
+                    daily: brigalow_store::intake::Daily {
+                        slow: 1,
+                        unfinished: 3,
+                        closing: 2,
+                    },
                     ..overview("alex")
                 }
                 .render(),
@@ -3794,6 +3800,22 @@ fn overview_shows_key_email_and_threat_alerts_and_hides_empty_state() {
     assert!(alerts.contains("/email\">Check email</a>"));
     assert!(alerts.contains("1 threat list problem needs attention"));
     assert!(alerts.contains("/threats\">Check threat lists</a>"));
+    for (text, link) in [
+        (
+            "2 requests close in the next day, with no decision yet",
+            "/requests\">See who can decide</a>",
+        ),
+        (
+            "1 file has been checking for over 15 minutes",
+            "/scripts?show=busy\">See it</a>",
+        ),
+        (
+            "3 files couldn\u{2019}t be finished in the last 3 days",
+            "/scripts?show=stopped\">See why</a>",
+        ),
+    ] {
+        assert!(alerts.contains(text) && alerts.contains(link), "{text}");
+    }
     assert!(!alerts.contains("Nothing needs you right now."));
 
     // Every alert counter alone suppresses the empty-state message in a non-portal org.

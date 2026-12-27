@@ -62,6 +62,16 @@ macro_rules! lost {
     };
 }
 
+/// Counts for the daily check.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Daily {
+    /// Files that have been checking for over 15 minutes.
+    pub slow: i64,
+    /// Files that couldn't be finished lately, that nobody has uploaded again.
+    pub unfinished: i64,
+    /// Requests that close within a day, or are past half their time if they had less than two, with no decision.
+    pub closing: i64,
+}
 impl Tenant {
     /// `place` is where it goes in its owner's folder, if it came with one.
     pub async fn create_intake(
@@ -245,6 +255,40 @@ impl Tenant {
         .await?;
         tx.commit().await?;
         Ok(row.map(listed))
+    }
+    /// What an administrator would otherwise go looking for each day.
+    pub async fn daily(&self) -> Result<Daily, Error> {
+        let mut tx = self.begin().await?;
+        // A folder's files wait their turn, which can take hours. One that couldn't be finished stops counting once
+        // someone uploads it again, and three days covers a weekend. Where reviewers only ever get a day, every request
+        // would close within one, so those count once half their time has gone.
+        let (slow, unfinished, closing) = sqlx::query_as(
+            "SELECT
+               (SELECT count(*) FROM brigalow.script_intakes i
+                WHERE i.org_id=$1 AND i.state='scanning' AND i.folder_id IS NULL
+                  AND i.created_at < clock_timestamp()-interval '15 minutes'),
+               (SELECT count(*) FROM brigalow.script_intakes i
+                LEFT JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
+                WHERE i.org_id=$1 AND i.created_at > clock_timestamp()-interval '3 days'
+                  AND (i.state='failed' OR r.state='failed'
+                       OR (r.state='rejected' AND r.record->>'failure' IS DISTINCT FROM 'approval_denied'))
+                  AND NOT EXISTS (SELECT 1 FROM brigalow.script_intakes n
+                                  WHERE n.org_id=i.org_id AND n.project_id=i.project_id AND n.created_at>i.created_at
+                                    AND lower(n.record->>'name')=lower(i.record->>'name'))),
+               (SELECT count(*) FROM brigalow.sign_requests r
+                WHERE r.org_id=$1 AND r.state='awaiting_approval'
+                  AND (r.record->'approval'->>'expires_at')::bigint - extract(epoch FROM clock_timestamp())::bigint
+                      BETWEEN 0 AND least(86400, (r.record->'approval'->'rule'->>'ttl_seconds')::bigint / 2))",
+        )
+        .bind(self.org_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Daily {
+            slow,
+            unfinished,
+            closing,
+        })
     }
     /// Newest first. `submitter` limits the list to one person's own uploads, and `search` to names,
     /// ticket numbers and SHA-256 hashes that contain it.
