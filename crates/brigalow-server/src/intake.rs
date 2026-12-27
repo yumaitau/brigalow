@@ -916,6 +916,10 @@ pub(crate) async fn signed(state: &AppState, p: &Principal, id: Uuid) -> Result<
             serde_json::json!({"signed_sha256":format!("{:x}", Sha256::digest(&bytes))}),
         )
         .await?;
+    // Builds collect the same copy again and again. Someone downloading it from the site is done with ours.
+    if !p.human {
+        tenant.collected(id).await?;
+    }
     Ok((listed.intake.name, bytes))
 }
 pub(crate) fn attachment((name, bytes): (String, Vec<u8>)) -> Response {
@@ -1812,8 +1816,8 @@ async fn page(
         if let Some(until) = tenant
             .retention()
             .await?
-            .zip(outcome::settled_at(&listed))
-            .and_then(|(r, signed)| r.until(true, signed.0))
+            .zip(tenant.kept_since(&[id]).await?)
+            .and_then(|(r, since)| r.until(true, since))
         {
             page.outcome.kept_until(until);
         }

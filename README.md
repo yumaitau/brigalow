@@ -187,7 +187,7 @@ Windows marks anything you download, and the mark goes with the file when you co
 
 **Remove someone.** Open their name and choose **Block**. It takes effect straight away, even if they're signed in.
 
-**Delete old files.** Open **Retention** and choose how many days to keep signed files, and files that weren't signed. Nothing is deleted until you do. A change waits 24 hours, and the record of each file stays. [How it works](docs/decisions/0008-retention.md)
+**Delete old files.** Open **Retention** and choose how many days to keep signed files, and files that weren't signed. Nothing is deleted until you do. A change waits 24 hours, and the record of each file stays. A signed copy that builds still collect isn't deleted. [How it works](docs/decisions/0008-retention.md)
 
 ![The Retention page: deleting starts in a day, with how many files will go, and boxes for the number of days](docs/documents/images/retention.png)
 

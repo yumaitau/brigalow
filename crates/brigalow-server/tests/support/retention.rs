@@ -141,6 +141,39 @@ pub(crate) async fn old_files_are_deleted_and_nothing_else(
         .unwrap();
     assert_eq!(tenant.stored().await.unwrap().due, 2);
 
+    // AT-RET-05: a build collecting the signed copy starts its period again, and only the database says when that was.
+    let signed_at = tenant.kept_since(&[signed]).await.unwrap().unwrap();
+    tenant.collected(signed).await.unwrap();
+    as_website(
+        "UPDATE brigalow.script_intakes SET collected_at='2020-01-01' WHERE id=$1",
+        signed,
+    )
+    .await
+    .unwrap();
+    let kept_since = tenant.kept_since(&[signed]).await.unwrap().unwrap();
+    assert!((auth::now() - kept_since).abs() < 60 && signed_at < kept_since - 86_400);
+    assert_eq!(tenant.stored().await.unwrap().due, 1);
+    assert!(as_website(ERASE, signed).await.is_err());
+    // Another organisation can't keep it for longer.
+    let elsewhere = f.store.tenant(f.orgs[1]);
+    assert!(elsewhere.kept_since(&[signed]).await.unwrap().is_none());
+    // Back to how it was, which only the database's owner can do, by leaving out the trigger.
+    let mut tx = f.admin.begin().await.unwrap();
+    for sql in [
+        "SET LOCAL session_replication_role = replica",
+        "UPDATE brigalow.script_intakes SET collected_at=NULL WHERE id=$1",
+    ] {
+        let query = sqlx::query(sql);
+        let query = if sql.contains("$1") {
+            query.bind(signed)
+        } else {
+            query
+        };
+        query.execute(&mut *tx).await.unwrap();
+    }
+    tx.commit().await.unwrap();
+    assert_eq!(tenant.stored().await.unwrap().due, 2);
+
     // AT-RET-04: a file on hold stays, whatever its age, and only an administrator can change that.
     let file = |id: Uuid| format!("/orgs/{org}/scripts/{id}");
     let hold = format!("{}/hold", file(signed));

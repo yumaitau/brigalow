@@ -896,7 +896,7 @@ async fn page(
     let chooser = chooser(&state, p, Some(&folder)).await?;
     let shell = web::Shell::load(&state, org, &session, "scripts").await?;
     let project = folder.project;
-    let first = ready(&files, &key_off).iter().filter_map(|r| r.at).min();
+    let ready: Vec<Uuid> = ready(&files, &key_off).iter().map(|r| r.id).collect();
     let mut page = view(
         shell,
         p,
@@ -910,8 +910,11 @@ async fn page(
     if page.chooser.is_some() {
         page.no_key = intake::no_key(&state, org, Some(project)).await?;
     }
-    let kept = state.store.tenant(org).retention().await?.zip(first);
-    page.keep_until = kept.and_then(|(r, signed)| r.until(true, signed)).map(When);
+    let tenant = state.store.tenant(org);
+    if let Some(retention) = tenant.retention().await? {
+        let since = tenant.kept_since(&ready).await?;
+        page.keep_until = since.and_then(|s| retention.until(true, s)).map(When);
+    }
     page.said = query.sent.zip(query.same).map(|(sent, same)| {
         let files = if sent == 1 { "file" } else { "files" };
         format!("{sent} {files} sent. {same} hadn\u{2019}t changed.")

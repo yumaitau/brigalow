@@ -609,6 +609,15 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
         let fetched = bearer(token, "GET", signed(), b"").await.unwrap();
         let wanted = if expected == "failed" { 409 } else { 200 };
         assert_eq!(fetched.status(), wanted);
+        // A build that collects its copy starts the time it's kept again. A person downloading one doesn't.
+        let collected = |id: Uuid| {
+            sqlx::query_scalar::<_, bool>("SELECT collected_at IS NOT NULL FROM brigalow.script_intakes WHERE org_id=$1 AND id=$2")
+                .bind(org)
+                .bind(id)
+                .fetch_one(&f.admin)
+        };
+        assert_eq!(collected(id).await.unwrap(), wanted == 200);
+        assert!(!collected(signed_id).await.unwrap());
     }
 
     folders::a_token_can_send_one(&f, [&tokens[1], &tokens[0]], &reviewer).await;

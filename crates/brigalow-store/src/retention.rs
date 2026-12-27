@@ -19,7 +19,7 @@ pub struct Retention {
     pub starts_at: i64,
 }
 impl Retention {
-    /// When a file that was signed, or finished some other way, at `ended` is due to go.
+    /// When a file whose period started at `ended` is due to go.
     pub fn until(&self, signed: bool, ended: i64) -> Option<i64> {
         let days = if signed {
             self.signed_days
@@ -202,6 +202,32 @@ impl Tenant {
         .await?;
         tx.commit().await?;
         Ok(())
+    }
+    /// Notes that a build has just collected a signed copy, so the file is kept for its whole period from now.
+    pub async fn collected(&self, file: Uuid) -> Result<(), Error> {
+        let mut tx = self.begin().await?;
+        // The database puts in the time itself.
+        sqlx::query("UPDATE brigalow.script_intakes SET collected_at=clock_timestamp() WHERE org_id=$1 AND id=$2 AND deleted_at IS NULL")
+            .bind(self.org_id)
+            .bind(file)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    /// When the first of these signed files started its period: when it was signed, or last collected by a build.
+    pub async fn kept_since(&self, files: &[Uuid]) -> Result<Option<i64>, Error> {
+        let mut tx = self.begin().await?;
+        let since = sqlx::query_scalar(
+            "SELECT floor(extract(epoch FROM min(ended_at)))::bigint FROM brigalow.stored_files
+             WHERE org_id=$1 AND id=ANY($2) AND kind='signed'",
+        )
+        .bind(self.org_id)
+        .bind(files)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(since)
     }
     pub async fn stored(&self) -> Result<Stored, Error> {
         let mut tx = self.begin().await?;
