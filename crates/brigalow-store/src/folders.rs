@@ -6,7 +6,7 @@ use crate::{
     *,
 };
 use brigalow_core::intake::{Intake, MAX_FOLDER_FILES};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Folder {
@@ -388,6 +388,29 @@ impl Tenant {
         };
         tx.commit().await?;
         Ok(placed)
+    }
+    /// Uploads in a folder whose signing request is signed or awaiting approval, but whose signing key is no longer active.
+    pub async fn folder_key_off(&self, folder: Uuid) -> Result<HashSet<Uuid>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT i.id FROM brigalow.folder_files p
+             JOIN brigalow.script_intakes i ON i.org_id=p.org_id AND i.id=p.intake_id
+             JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
+             WHERE p.org_id=$1 AND p.folder_id=$2
+               AND r.state IN ('signed', 'awaiting_approval')
+               AND NOT EXISTS (
+                   SELECT 1 FROM brigalow.signing_keys k
+                   WHERE k.org_id=r.org_id
+                     AND k.id=coalesce((r.record->'key'->'key'->>'id')::uuid, (r.record->'policy'->>'key')::uuid)
+                     AND k.record->>'state'='active'
+               )",
+        )
+        .bind(self.org_id)
+        .bind(folder)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().collect())
     }
     /// Which folder each upload came from, for the ones that came from one.
     pub async fn sources(&self, uploads: &[Uuid]) -> Result<HashMap<Uuid, Source>, Error> {

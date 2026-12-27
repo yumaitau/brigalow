@@ -1032,6 +1032,14 @@ fn list(viewer: &str, show: Show, rows: Vec<Row>) -> ListTemplate {
 }
 /// A folder of old scripts, as its owner or a reviewer sees it.
 fn folder(viewer: &str, kinds: &[Sample], show: &str) -> folders::FolderTemplate {
+    folder_with(viewer, kinds, show, false)
+}
+fn folder_with(
+    viewer: &str,
+    kinds: &[Sample],
+    show: &str,
+    all_key_off: bool,
+) -> folders::FolderTemplate {
     let signed = [
         "Month end/Get-LargeFiles.ps1",
         "Month end/Archive/Get-LargeFiles.ps1",
@@ -1101,6 +1109,13 @@ fn folder(viewer: &str, kinds: &[Sample], show: &str) -> folders::FolderTemplate
         ),
         _ => (shell("scripts"), None),
     };
+    let key_off: std::collections::HashSet<Uuid> = match all_key_off {
+        true => files
+            .iter()
+            .filter_map(|f| f.file.as_ref().ok().map(|l| l.intake.id))
+            .collect(),
+        false => Default::default(),
+    };
     let viewed = (about, files);
     folders::view(
         shell,
@@ -1110,6 +1125,7 @@ fn folder(viewer: &str, kinds: &[Sample], show: &str) -> folders::FolderTemplate
         &people(viewer),
         (show, 1),
         chooser,
+        &key_off,
     )
 }
 fn folder_list(viewer: &str, takes: Takes) -> folders::IndexTemplate {
@@ -1461,6 +1477,13 @@ fn pages() -> Vec<(&'static str, String)> {
                 page.no_key = Some("Nothing can be signed right now");
                 page.render()
             }),
+        ),
+        (
+            "folder-key-off",
+            render(
+                folder_with("alex", &[Sample::Signed, Sample::Approved, Sample::Waiting], "all", true)
+                    .render(),
+            ),
         ),
         (
             "folder-sending",
@@ -2522,6 +2545,10 @@ fn safety_messages_stay() {
         ("scripts-no-key", "Wait for the new one before you upload"),
         ("folders-no-key", "Wait for the new one before you upload"),
         ("folder-no-key", "Wait for the new one before you upload"),
+        (
+            "folder-key-off",
+            "Ask your IT security team before you use copies people already have",
+        ),
         ("retention", "Old files are deleted for good"),
         ("retention-none", "Old files are deleted for good"),
         ("retention-starting", "will be deleted for good then"),
@@ -3706,4 +3733,23 @@ fn overview_shows_key_email_and_threat_alerts_and_hides_empty_state() {
     }
     assert!(rendered[5].contains("1 signing certificate is ending soon or expired"));
     assert!(rendered[7].contains("2 threat list problems need attention"));
+}
+
+#[test]
+fn folder_page_explains_key_off_without_zip_or_false_deletion() {
+    let page = pages()
+        .into_iter()
+        .find(|(n, _)| *n == "folder-key-off")
+        .unwrap()
+        .1;
+    assert!(!page.contains("/signed?from="));
+    assert!(!page.contains("Brigalow no longer keeps them"));
+    assert!(!page.contains("Review the next file"));
+    assert!(page.contains("Downloads stopped"));
+    assert!(page.contains(
+        "2 signed files can\u{2019}t be downloaded because the signing key was turned off"
+    ));
+    assert!(page.contains("1 file waiting for a reviewer can\u{2019}t be signed because the signing key was turned off"));
+    assert!(page.contains("Downloads stopped: signing key turned off"));
+    assert!(page.contains("Can\u{2019}t be signed: signing key turned off"));
 }

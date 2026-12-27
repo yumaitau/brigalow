@@ -31,6 +31,7 @@ use brigalow_store::{
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashSet,
     io::Write,
     sync::{Arc, Mutex},
     time::Duration,
@@ -498,6 +499,7 @@ async fn api_folder(
     }
     let folder = visible(&state, &p, id).await?;
     let files = files(&state, org, id).await?;
+    let key_off = state.store.tenant(org).folder_key_off(id).await?;
     let people = people_in(&state, &p, &folder, &files).await?;
     let now = crate::auth::now();
     let each = files.into_iter().map(|file| {
@@ -510,7 +512,7 @@ async fn api_folder(
         }
         .to_string();
         let sha256 = listed.map(|l| l.intake.sha256.clone());
-        let line = line(file, &p, now, &people);
+        let line = line(file, &p, now, &people, &key_off);
         serde_json::json!({
             "path": line.path,
             "id": line.id,
@@ -576,13 +578,20 @@ async fn one(
 /// The next file in a folder that's waiting for this person.
 pub(crate) async fn next(state: &AppState, p: &Principal, folder: Uuid) -> Result<Option<Uuid>> {
     let now = crate::auth::now();
-    let files = state.store.tenant(p.org_id).folder_files(folder).await?;
-    let next = files.iter().find(|f| waits_for(f, p, now));
+    let tenant = state.store.tenant(p.org_id);
+    let files = tenant.folder_files(folder).await?;
+    let key_off = tenant.folder_key_off(folder).await?;
+    let next = files.iter().find(|f| waits_for(f, p, now, &key_off));
     Ok(next.and_then(|f| f.file.as_ref().ok().map(|l| l.intake.id)))
 }
-fn waits_for(file: &FolderFile, p: &Principal, now: i64) -> bool {
-    let request = file.file.as_ref().ok().and_then(|l| l.request.as_ref());
-    request.is_some_and(|r| {
+fn waits_for(file: &FolderFile, p: &Principal, now: i64, key_off: &HashSet<Uuid>) -> bool {
+    let Ok(listed) = &file.file else {
+        return false;
+    };
+    if key_off.contains(&listed.intake.id) {
+        return false;
+    }
+    listed.request.as_ref().is_some_and(|r| {
         let approval = r.approval.as_ref();
         r.state == "awaiting_approval" && approval.is_some_and(|a| a.may_decide(p, now))
     })
@@ -628,6 +637,10 @@ pub(crate) struct FolderTemplate {
     pub chooser: Option<Chooser>,
     /// A heading, if a key that uploads need has been turned off.
     pub no_key: Option<&'static str>,
+    /// Signed files in this folder whose downloads have stopped because their signing key was turned off.
+    pub signed_key_off: usize,
+    /// Files waiting for a reviewer in this folder whose signing key was turned off.
+    pub review_key_off: usize,
     pub zips: Vec<Zip>,
     pub filters: Vec<Filter>,
     pub show: &'static str,
@@ -647,21 +660,34 @@ fn left_out(problem: &str) -> Status {
         busy: false,
     }
 }
-fn line(file: FolderFile, p: &Principal, now: i64, people: &People) -> Line {
+fn line(
+    file: FolderFile,
+    p: &Principal,
+    now: i64,
+    people: &People,
+    key_off: &HashSet<Uuid>,
+) -> Line {
     match file.file {
         Ok(listed) => {
             let row = Row::new(&listed, p, now, people);
             // With this many files, most of them aren't being checked yet.
             let queued = listed.intake.state == Checked::Scanning;
+            let state = crate::outcome::state(&listed);
+            let off = !listed.blocked_since && key_off.contains(&listed.intake.id);
+            let note = if queued {
+                "Waiting its turn".into()
+            } else if off && state == "signed" {
+                "Downloads stopped: signing key turned off".into()
+            } else if off && state == "awaiting_approval" {
+                "Can\u{2019}t be signed: signing key turned off".into()
+            } else {
+                row.note
+            };
             Line {
                 path: file.path,
                 id: Some(row.id),
                 status: row.status,
-                note: if queued {
-                    "Waiting its turn".into()
-                } else {
-                    row.note
-                },
+                note,
                 at: row.at,
             }
         }
@@ -681,9 +707,12 @@ struct Ready {
     size: usize,
     at: Option<i64>,
 }
-fn ready(files: &[FolderFile]) -> Vec<Ready> {
+fn ready(files: &[FolderFile], key_off: &HashSet<Uuid>) -> Vec<Ready> {
     let signed = |l: &&Listed| {
-        crate::outcome::state(l) == "signed" && l.deleted_at.is_none() && !l.blocked_since
+        crate::outcome::state(l) == "signed"
+            && l.deleted_at.is_none()
+            && !l.blocked_since
+            && !key_off.contains(&l.intake.id)
     };
     let each = files.iter().filter_map(|f| {
         let listed = f.file.as_ref().ok().filter(signed)?;
@@ -736,6 +765,7 @@ const LEFT_OUT: &str = "left_out";
 /// it's long enough for the slowest checks.
 const SENDING: i64 = 10 * 60;
 /// Builds the page from what's stored, so tests can draw any folder.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn view(
     shell: web::Shell,
     p: &Principal,
@@ -744,15 +774,37 @@ pub(crate) fn view(
     people: &People,
     (show, page): (&str, usize),
     chooser: Option<Chooser>,
+    key_off: &HashSet<Uuid>,
 ) -> FolderTemplate {
-    let zips = zips(&ready(&files));
+    let zips = zips(&ready(&files, key_off));
     let next = files
         .iter()
-        .find(|f| waits_for(f, p, now))
+        .find(|f| waits_for(f, p, now, key_off))
         .and_then(|f| f.file.as_ref().ok().map(|l| l.intake.id));
+    let signed_key_off = files
+        .iter()
+        .filter(|f| {
+            f.file.as_ref().is_ok_and(|l| {
+                crate::outcome::state(l) == "signed"
+                    && !l.blocked_since
+                    && key_off.contains(&l.intake.id)
+            })
+        })
+        .count();
+    let review_key_off = files
+        .iter()
+        .filter(|f| {
+            f.file.as_ref().is_ok_and(|l| {
+                crate::outcome::state(l) == "awaiting_approval" && key_off.contains(&l.intake.id)
+            })
+        })
+        .count();
     let short = folder.sent_at.is_none();
     let recent = folder.added_at.unwrap_or(folder.created_at) + SENDING > now;
-    let lines: Vec<Line> = files.into_iter().map(|f| line(f, p, now, people)).collect();
+    let lines: Vec<Line> = files
+        .into_iter()
+        .map(|f| line(f, p, now, people, key_off))
+        .collect();
     let groups = Show::EVERY
         .into_iter()
         .map(|(group, name, label)| (Some(group), name, label));
@@ -796,6 +848,8 @@ pub(crate) fn view(
         said: None,
         chooser,
         no_key: None,
+        signed_key_off,
+        review_key_off,
         zips,
         filters,
         show,
@@ -837,11 +891,12 @@ async fn page(
     let p = &session.principal;
     let folder = visible(&state, p, id).await?;
     let files = files(&state, org, id).await?;
+    let key_off = state.store.tenant(org).folder_key_off(id).await?;
     let people = people_in(&state, p, &folder, &files).await?;
     let chooser = chooser(&state, p, Some(&folder)).await?;
     let shell = web::Shell::load(&state, org, &session, "scripts").await?;
     let project = folder.project;
-    let first = ready(&files).iter().filter_map(|r| r.at).min();
+    let first = ready(&files, &key_off).iter().filter_map(|r| r.at).min();
     let mut page = view(
         shell,
         p,
@@ -850,6 +905,7 @@ async fn page(
         &people,
         (query.show.as_deref().unwrap_or_default(), query.page),
         chooser,
+        &key_off,
     );
     if page.chooser.is_some() {
         page.no_key = intake::no_key(&state, org, Some(project)).await?;
@@ -864,12 +920,17 @@ async fn page(
 }
 /// One value for a spreadsheet. A name that starts like a formula mustn't become one.
 fn cell(value: &str) -> String {
-    let formula = value.starts_with(['=', '+', '-', '@', '\t', '\r']);
-    let quote = if formula { "'" } else { "" };
-    format!("\"{quote}{}\"", value.replace('"', "\"\""))
+    crate::log::cell(value)
 }
 /// The report, for a spreadsheet or an assessor.
-fn csv(files: Vec<FolderFile>, p: &Principal, now: i64, people: &People, site: &str) -> String {
+fn csv(
+    files: Vec<FolderFile>,
+    p: &Principal,
+    now: i64,
+    people: &People,
+    site: &str,
+    key_off: &HashSet<Uuid>,
+) -> String {
     // Excel needs the mark at the start to read names that aren't in English.
     let mut out = String::from("\u{feff}\"File\",\"Status\",\"Details\",\"Risk\",\"What the checks found\",\"Finished (UTC)\",\"SHA-256 of the original\",\"Link\"\r\n");
     for file in files {
@@ -891,7 +952,7 @@ fn csv(files: Vec<FolderFile>, p: &Principal, now: i64, people: &People, site: &
             )
         });
         let (risk, found, sha256, link) = about.unwrap_or_default();
-        let line = line(file, p, now, people);
+        let line = line(file, p, now, people, key_off);
         let at = line.at.map(|w| w.plain()).unwrap_or_default();
         let cells = [
             &line.path,
@@ -917,9 +978,10 @@ async fn report(
     let p = &session.principal;
     let folder = visible(&state, p, id).await?;
     let files = files(&state, org, id).await?;
+    let key_off = state.store.tenant(org).folder_key_off(id).await?;
     let people = people_in(&state, p, &folder, &files).await?;
     let site = web::site(&state)?;
-    let text = csv(files, p, crate::auth::now(), &people, site);
+    let text = csv(files, p, crate::auth::now(), &people, site, &key_off);
     let name = format!("{} - report.csv", folder.name);
     let mut response = intake::attachment((name, text.into_bytes()));
     let csv = header::HeaderValue::from_static("text/csv; charset=utf-8");
@@ -991,7 +1053,8 @@ async fn signed(
     let session = viewer(&state, &headers, org).await?;
     let p = session.principal.clone();
     let folder = visible(&state, &p, id).await?;
-    let ready = ready(&files(&state, org, id).await?);
+    let key_off = state.store.tenant(org).folder_key_off(id).await?;
+    let ready = ready(&files(&state, org, id).await?, &key_off);
     let at = |path: &str| ready.iter().position(|r| r.path == path);
     let (Some(first), Some(last)) = (at(&range.from), at(&range.to)) else {
         return Err(WebError(StatusCode::NOT_FOUND));
@@ -1090,8 +1153,141 @@ mod tests {
     fn a_spreadsheet_never_runs_a_file_name() {
         assert_eq!(cell("=cmd|' /C calc'!A0"), "\"'=cmd|' /C calc'!A0\"");
         assert_eq!(cell("@SUM(1)"), "\"'@SUM(1)\"");
+        assert_eq!(cell("\n=1+1"), "\"'\n=1+1\"");
+        assert_eq!(cell("\r+1"), "\"'\r+1\"");
+        assert_eq!(cell("\t-1"), "\"'\t-1\"");
+        assert_eq!(cell("  =HYPERLINK(\"x\")"), "\"'  =HYPERLINK(\"\"x\"\")\"");
+        assert_eq!(cell("   @SUM(1)"), "\"'   @SUM(1)\"");
+        assert_eq!(cell(" +cmd"), "\"' +cmd\"");
+        assert_eq!(cell(" -cmd"), "\"' -cmd\"");
+        assert_eq!(cell("  normal text"), "\"  normal text\"");
         assert_eq!(cell("Say \"hi\", twice"), "\"Say \"\"hi\"\", twice\"");
         assert_eq!(cell("Finance/a.ps1"), "\"Finance/a.ps1\"");
+    }
+    #[test]
+    fn key_off_excludes_signed_from_ready_and_waiting_from_next() {
+        use brigalow_core::{
+            approvals::{Approval, Rule},
+            intake::{Intake, State as IntakeState},
+            rbac::Role,
+        };
+        use brigalow_store::approvals::Progress;
+
+        let org = Uuid::from_u128(1);
+        let project = Uuid::from_u128(2);
+        let reviewer = Principal {
+            org_id: org,
+            actor: "alex".into(),
+            roles: vec![Role::Approver],
+            human: true,
+            claims: Default::default(),
+            scope: None,
+            credential_owner: None,
+        };
+        let author = Principal {
+            org_id: org,
+            actor: "sam".into(),
+            roles: vec![Role::Submitter],
+            human: true,
+            claims: Default::default(),
+            scope: None,
+            credential_owner: None,
+        };
+        let now = 1_798_156_800;
+        let make_file = |n: u128, path: &str, state: &str, blocked_since: bool| {
+            let id = Uuid::from_u128(n);
+            let approval = (state == "awaiting_approval").then(|| {
+                Approval::new(
+                    Rule {
+                        approvers: vec!["alex".into()],
+                        required: 1,
+                        ttl_seconds: 3600,
+                    },
+                    "sam".into(),
+                    now,
+                )
+                .unwrap()
+            });
+            FolderFile {
+                path: path.into(),
+                settled: state == "signed",
+                file: Ok(Listed {
+                    intake: Intake {
+                        id,
+                        project,
+                        principal: author.clone(),
+                        name: path.into(),
+                        sha256: "aa".repeat(32),
+                        size: 42,
+                        reference: None,
+                        origin: None,
+                        state: IntakeState::Submitted,
+                        report: None,
+                        verdict: None,
+                        failure: None,
+                        compared: None,
+                    },
+                    created_at: now - 60,
+                    checked_at: Some(now - 30),
+                    request: Some(Progress {
+                        state: state.into(),
+                        failure: None,
+                        closed_at: (state == "signed").then_some(now),
+                        approval,
+                        decisions: vec![],
+                    }),
+                    deleted_at: None,
+                    blocked_since,
+                }),
+            }
+        };
+        let off_signed = Uuid::from_u128(10);
+        let on_signed = Uuid::from_u128(11);
+        let blocked_signed = Uuid::from_u128(12);
+        let off_waiting = Uuid::from_u128(13);
+        let on_waiting = Uuid::from_u128(14);
+        let files = vec![
+            make_file(10, "Old-Signed.ps1", "signed", false),
+            make_file(11, "Live-Signed.ps1", "signed", false),
+            make_file(12, "Blocked-Signed.ps1", "signed", true),
+            make_file(13, "Old-Waiting.ps1", "awaiting_approval", false),
+            make_file(14, "Live-Waiting.ps1", "awaiting_approval", false),
+        ];
+        let key_off: HashSet<Uuid> = [off_signed, blocked_signed, off_waiting]
+            .into_iter()
+            .collect();
+
+        let downloadable = ready(&files, &key_off);
+        let paths: Vec<&str> = downloadable.iter().map(|r| r.path.as_str()).collect();
+        assert_eq!(paths, ["Live-Signed.ps1"]);
+        assert_eq!(downloadable[0].id, on_signed);
+
+        assert!(!waits_for(&files[3], &reviewer, now, &key_off));
+        assert!(waits_for(&files[4], &reviewer, now, &key_off));
+        assert_eq!(
+            files
+                .iter()
+                .find(|f| waits_for(f, &reviewer, now, &key_off))
+                .and_then(|f| f.file.as_ref().ok().map(|l| l.intake.id)),
+            Some(on_waiting)
+        );
+
+        let report = csv(
+            files,
+            &reviewer,
+            now,
+            &People::sample("alex", &[]),
+            "https://brigalow.test",
+            &key_off,
+        );
+        assert!(report.contains(
+            "\"Old-Signed.ps1\",\"Signed\",\"Downloads stopped: signing key turned off\""
+        ));
+        assert!(report.contains(
+            "\"Blocked-Signed.ps1\",\"Now blocked\",\"Don\u{2019}t use it. Open it to see why\""
+        ));
+        assert!(report.contains("\"Old-Waiting.ps1\",\"Needs review\",\"Can\u{2019}t be signed: signing key turned off\""));
+        assert!(!report.contains("\"Live-Signed.ps1\",\"Signed\",\"Downloads stopped"));
     }
     #[test]
     fn a_folder_name_is_always_safe_to_use_for_a_file() {

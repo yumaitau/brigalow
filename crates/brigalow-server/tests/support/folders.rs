@@ -339,6 +339,7 @@ pub(crate) async fn a_folder_is_only_a_list(
     let elsewhere = f.store.tenant(f.orgs[1]);
     assert!(elsewhere.folder(folder).await.unwrap().is_none());
     assert!(elsewhere.folder_files(folder).await.unwrap().is_empty());
+    assert!(elsewhere.folder_key_off(folder).await.unwrap().is_empty());
     assert!(elsewhere.sources(&[total]).await.unwrap().is_empty());
     let log = tenant.audit_page(0, 5000).await.unwrap();
     let uploaded = log.iter().find(|e| e.subject == spooler.to_string());
@@ -464,4 +465,289 @@ pub(crate) async fn a_token_can_send_one(f: &Fixture, tokens: [&str; 2], reviewe
     assert!(json_as(f, &decide, reviewer, approve).await.0.is_success());
     settle(f, reviewer, id).await;
     assert_eq!(ask(ours, "GET", copy(&risky), vec![]).await.0, 200);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn at_fld_key_off_hides_zip_and_explains_stopped_downloads() {
+    use axum::{routing::post as route_post, Json};
+    use base64::Engine;
+    use brigalow_core::{intake::WithoutReview, keys::KeyRecord};
+    use brigalow_server::{
+        intake::{Binding, Service},
+        scanner::{Scanner, Target},
+    };
+    use sha2::{Digest, Sha256};
+
+    let mut f = fixture().await;
+    let (org, project) = (f.orgs[0], f.objects[0][0]);
+    let custodian = role_session(&f, "fld-off-custodian", vec![Role::KeyCustodian]).await;
+    let admin = role_session(&f, "fld-off-admin", vec![Role::OrgAdmin]).await;
+    let author = role_session(&f, "fld-off-author", vec![Role::Submitter]).await;
+    let reviewer = role_session(&f, "fld-off-reviewer", vec![Role::Approver]).await;
+
+    let created = json_as(
+        &f,
+        &format!("/v1/orgs/{org}/projects/{project}/keys"),
+        &custodian,
+        json!({"algorithm":"rsa3072","purpose":"intake","offline":false}),
+    )
+    .await;
+    assert_eq!(created.0, 201);
+    let key: KeyRecord = serde_json::from_str(&created.2).unwrap();
+    let key_path = format!("/v1/orgs/{org}/keys/{}", key.key.id);
+    let csr = json_as(
+        &f,
+        &format!("{key_path}/csr"),
+        &custodian,
+        json!({"subject":"CN=Folder key off test"}),
+    )
+    .await;
+    let csr: Value = serde_json::from_str(&csr.2).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let secrets = std::path::PathBuf::from(std::env::var("BRIGALOW_TEST_SECRETS").unwrap());
+    std::fs::write(temp.path().join("csr"), csr["csr"].as_str().unwrap()).unwrap();
+    std::fs::write(
+        temp.path().join("ext"),
+        "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=codeSigning\n",
+    )
+    .unwrap();
+    assert!(std::process::Command::new("openssl")
+        .current_dir(temp.path())
+        .args([
+            "x509",
+            "-req",
+            "-in",
+            "csr",
+            "-days",
+            "1",
+            "-extfile",
+            "ext",
+            "-outform",
+            "DER",
+            "-out",
+            "leaf.der",
+            "-set_serial",
+            "88",
+            "-CA",
+        ])
+        .arg(secrets.join("ca.crt"))
+        .arg("-CAkey")
+        .arg(secrets.join("ca.key"))
+        .output()
+        .unwrap()
+        .status
+        .success());
+    let chain = json!({"chain":[std::fs::read(temp.path().join("leaf.der")).unwrap()]});
+    assert_eq!(
+        json_as(&f, &format!("{key_path}/certificate"), &custodian, chain)
+            .await
+            .0,
+        200
+    );
+    assert_eq!(
+        json_as(&f, &format!("{key_path}/activate"), &custodian, json!({}))
+            .await
+            .0,
+        200
+    );
+    let policies = format!("/v1/orgs/{org}/projects/{project}/policies");
+    for (name, approval) in [
+        ("folder-auto", Value::Null),
+        (
+            "folder-review",
+            json!({"approvers":["fld-off-reviewer","fld-off-author"],"required":1,"ttl_seconds":600}),
+        ),
+    ] {
+        let res = json_as(
+            &f,
+            &policies,
+            &admin,
+            json!({"name":name,"key":key.key.id,"purpose":"intake","claims":{},"algorithms":["rsa3072"],"timestamp":"disabled","approval":approval}),
+        )
+        .await;
+        assert_eq!(res.0, 201, "{}", res.2);
+    }
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let scan = |headers: HeaderMap, Json(input): Json<Value>| async move {
+            assert_eq!(headers["authorization"], "Bearer sandbox-token");
+            let content = base64::engine::general_purpose::STANDARD
+                .decode(input["content"].as_str().unwrap())
+                .unwrap();
+            let text = String::from_utf8_lossy(&content);
+            let findings = if text.contains("RISKY") {
+                json!([{"rule":"can-change-things","severity":"medium","detail":"changes things","line":1}])
+            } else {
+                json!([])
+            };
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "version":1,
+                    "nonce":input["nonce"],
+                    "sha256":format!("{:x}", Sha256::digest(&content)),
+                    "antivirus":{"engine":"stub","completed":true,"infected":null},
+                    "findings":findings,
+                    "detonation":{"completed":true,"timed_out":false,"exit_code":0,"events":[],"not_exercised":[],"windows_reads":[]}
+                })),
+            )
+        };
+        axum::serve(listener, Router::new().route("/scan", route_post(scan)))
+            .await
+            .unwrap();
+    });
+    let scanner = tokio::task::spawn_blocking(move || {
+        Scanner::new(Target::Http {
+            url: url.parse().unwrap(),
+            token: "sandbox-token".to_string().into(),
+        })
+        .unwrap()
+    })
+    .await
+    .unwrap();
+    let service = Service::new(
+        vec![Binding {
+            org,
+            project,
+            auto_policy: "folder-auto".into(),
+            review_policy: "folder-review".into(),
+            macros: false,
+            programs: false,
+            without_review: WithoutReview::Plain,
+        }],
+        scanner,
+        3,
+    )
+    .unwrap();
+    f.router = application(AppState {
+        intake: Some(service),
+        portal: Default::default(),
+        workers: Default::default(),
+        rate_limit: Default::default(),
+        gates: Default::default(),
+        notifications: Default::default(),
+        tsa: None,
+        keys: Some(f.keys.clone()),
+        store: f.store.clone(),
+        mode: Mode::Lab,
+        identity: Some(f.identity.clone()),
+    });
+
+    let (status, made) = create(&f, &author, &author.1, project, "Key-Off Folder").await;
+    assert_eq!(status, 201);
+    let folder: Uuid = made["id"].as_str().unwrap().parse().unwrap();
+    let base = format!("/orgs/{org}/folders/{folder}");
+    assert_eq!(
+        add(
+            &f,
+            &author,
+            folder,
+            "Clean.ps1",
+            Ok(b"Write-Output 'ok'\r\n")
+        )
+        .await
+        .1["result"],
+        "sent"
+    );
+    assert_eq!(
+        add(
+            &f,
+            &author,
+            folder,
+            "Needs-Review.ps1",
+            Ok(b"RISKY script\r\n")
+        )
+        .await
+        .1["result"],
+        "sent"
+    );
+    assert_eq!(progress(&f, &author, folder, None).await, 200);
+
+    let tenant = f.store.tenant(org);
+    let files = tenant.folder_files(folder).await.unwrap();
+    let id_of = |path: &str| {
+        files
+            .iter()
+            .find(|x| x.path == path)
+            .unwrap()
+            .file
+            .as_ref()
+            .unwrap()
+            .intake
+            .id
+    };
+    let clean_id = id_of("Clean.ps1");
+    let risky_id = id_of("Needs-Review.ps1");
+    assert_eq!(settle(&f, &author, clean_id).await["status"], "signed");
+    assert_eq!(
+        settle(&f, &author, risky_id).await["status"],
+        "awaiting_approval"
+    );
+
+    // Before disabling the key: ZIP download and Review the next file are offered.
+    assert!(tenant.folder_key_off(folder).await.unwrap().is_empty());
+    let (status, before_author) = text(&f, &author, &base).await;
+    assert_eq!(status, 200);
+    assert!(before_author.contains("Download the signed copy (.zip)"));
+    let (status, before_reviewer) = text(&f, &reviewer, &base).await;
+    assert_eq!(status, 200);
+    assert!(before_reviewer.contains("Review the next file"));
+    let zip_url = format!("{base}/signed?from=Clean.ps1&to=Clean.ps1");
+    assert_eq!(fetch(&f, &author, &zip_url).await.0, 200);
+
+    // Disable the signing key.
+    assert_eq!(
+        json_as(&f, &format!("{key_path}/disable"), &custodian, json!({}))
+            .await
+            .0,
+        200
+    );
+
+    // Store helper flags both uploads and keeps tenants isolated.
+    let off = tenant.folder_key_off(folder).await.unwrap();
+    assert!(off.contains(&clean_id) && off.contains(&risky_id) && off.len() == 2);
+    assert!(f
+        .store
+        .tenant(f.orgs[1])
+        .folder_key_off(folder)
+        .await
+        .unwrap()
+        .is_empty());
+
+    // Folder page hides the broken ZIP CTA, explains stopped downloads without claiming retention deletion,
+    // and skips key-off files in "Review the next file".
+    let (status, after_author) = text(&f, &author, &base).await;
+    assert_eq!(status, 200);
+    assert!(!after_author.contains("/signed?from="));
+    assert!(!after_author.contains("Brigalow no longer keeps them"));
+    assert!(after_author.contains("Downloads stopped"));
+    assert!(after_author.contains(
+        "1 signed file can\u{2019}t be downloaded because the signing key was turned off"
+    ));
+    assert!(after_author.contains("1 file waiting for a reviewer can\u{2019}t be signed because the signing key was turned off"));
+    assert!(after_author.contains("Downloads stopped: signing key turned off"));
+    assert!(after_author.contains("Can\u{2019}t be signed: signing key turned off"));
+
+    let (status, after_reviewer) = text(&f, &reviewer, &base).await;
+    assert_eq!(status, 200);
+    assert!(!after_reviewer.contains("Review the next file"));
+
+    // Direct ZIP link refuses with 404 instead of streaming an empty ZIP with NOT INCLUDED.txt.
+    assert_eq!(fetch(&f, &author, &zip_url).await.0, 404);
+
+    // CSV report records stopped downloads and unsignable review items.
+    let (status, report) = text(&f, &reviewer, &format!("{base}/report")).await;
+    assert_eq!(status, 200);
+    assert!(
+        report.contains("\"Clean.ps1\",\"Signed\",\"Downloads stopped: signing key turned off\""),
+        "{report}"
+    );
+    assert!(
+        report.contains("\"Needs-Review.ps1\",\"Needs review\",\"Can\u{2019}t be signed: signing key turned off\""),
+        "{report}"
+    );
+    f.store.close().await;
+    f.admin.close().await;
 }
