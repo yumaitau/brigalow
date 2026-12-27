@@ -10,6 +10,8 @@ pub struct Access {
     pub file_types: Option<Vec<String>>,
     pub blocked: bool,
 }
+/// The most people `users` reads. Everyone with a role comes first, so only someone without access can be left out.
+pub const MOST_PEOPLE: i64 = 5000;
 /// Someone who has signed in at least once, whether or not they were let in.
 #[derive(Debug, Clone)]
 pub struct User {
@@ -76,12 +78,16 @@ impl Tenant {
     pub async fn users(&self) -> Result<Vec<User>, Error> {
         let mut tx = self.begin().await?;
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT p.actor, p.name, p.login, floor(extract(epoch FROM p.seen_at))::bigint, p.group_roles,
-                    a.roles, a.file_types, a.blocked, a.changed_by, floor(extract(epoch FROM a.changed_at))::bigint
-             FROM brigalow.people p LEFT JOIN brigalow.access a ON a.org_id=p.org_id AND a.actor=p.actor
-             WHERE p.org_id=$1 ORDER BY lower(p.name), p.actor LIMIT 5000",
+            "SELECT actor, name, login, seen, group_roles, roles, file_types, blocked, changed_by, changed FROM (
+                 SELECT p.actor, p.name, p.login, floor(extract(epoch FROM p.seen_at))::bigint AS seen, p.group_roles,
+                        a.roles, a.file_types, a.blocked, a.changed_by, floor(extract(epoch FROM a.changed_at))::bigint AS changed
+                 FROM brigalow.people p LEFT JOIN brigalow.access a ON a.org_id=p.org_id AND a.actor=p.actor
+                 WHERE p.org_id=$1
+                 ORDER BY (a.actor IS NOT NULL OR cardinality(p.group_roles)>0) DESC, p.seen_at DESC, p.actor LIMIT $2) u
+             ORDER BY lower(name), actor",
         )
         .bind(self.org_id)
+        .bind(MOST_PEOPLE)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;

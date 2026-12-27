@@ -188,6 +188,12 @@ fn the_list_of_users_has_what_an_access_review_asks() {
     // Someone who can't upload at all has no types, and an administrator who's a custodian too is easy to see.
     assert!(lines[3].contains("\"Administrator, Key custodian (Microsoft Entra ID)\",\"\",\"\",\""));
     assert!(lines[5].starts_with("\"'=HYPERLINK(1)\",\"\",\"Waiting for access\""));
+    // A list that's been cut short says so, in both places.
+    let many: Vec<_> = (0..5000).map(|_| users[0].clone()).collect();
+    let sheet = users::sheet(&many, &[], &people, &|_| ENTRA, EVERYTHING, NOW);
+    assert!(sheet
+        .trim_end()
+        .ends_with(&format!("\"{}\"", users::CUT_SHORT)));
 }
 fn provider() -> Provider {
     let groups = [
@@ -1895,6 +1901,7 @@ fn pages() -> Vec<(&'static str, String)> {
                         users::row(&user("Priya Shah", &[Role::OrgAdmin], &[], false), ENTRA),
                         users::row(&user("Sam Riley", &[], &[Role::Submitter], false), ENTRA),
                     ],
+                    cut_short: false,
                     tokens: vec![
                         users::TokenRow::new(&token(1, "priya", 3), &people("priya")),
                         users::TokenRow::new(&token(2, "alex", 26), &people("priya")),

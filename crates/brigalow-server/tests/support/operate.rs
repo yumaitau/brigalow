@@ -165,6 +165,20 @@ async fn at_usr_01_administrators_decide_who_gets_in() {
     );
     assert!(kims.ends_with("(priya@example.test)\"") && !sheet.contains("\"You\""));
 
+    // However many people have signed in without getting access, nobody who has it is left out.
+    sqlx::query("INSERT INTO brigalow.people (org_id,actor,name) SELECT $1, 'stranger-'||n, 'Aaron '||n FROM generate_series(1,5000) n")
+        .bind(org)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    let (_, page) = get(&f, &admin, &format!("{users}?q=example.test")).await;
+    assert!(page.contains("kim Example") && page.contains("priya Example"));
+    assert!(page.contains("Only 5,000 people are listed"));
+    assert_eq!(get(&f, &admin, &kim).await.0, 200);
+    let gone = "DELETE FROM brigalow.people WHERE org_id=$1 AND actor LIKE 'stranger-%'";
+    let gone = sqlx::query(gone).bind(org).execute(&f.admin).await;
+    assert_eq!(gone.unwrap().rows_affected(), 5000);
+
     // API tokens that still work are listed too, until they're turned off, end or belong to someone who's blocked.
     let tokens = format!("/v1/orgs/{org}/tokens");
     let (project, policy) = (f.objects[0][0], f.objects[0][2]);

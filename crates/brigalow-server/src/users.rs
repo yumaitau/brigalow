@@ -21,7 +21,7 @@ use brigalow_core::{
     rbac::{Action, Role},
 };
 use brigalow_store::{
-    access::{Access, User},
+    access::{Access, User, MOST_PEOPLE},
     identity::{Credential, Token},
 };
 use serde::Deserialize;
@@ -46,6 +46,8 @@ pub(crate) struct ListTemplate {
     pub search: String,
     pub waiting: Vec<Row>,
     pub people: Vec<Row>,
+    /// There are more people than Brigalow lists.
+    pub cut_short: bool,
     /// API tokens that still work. Left out of a search, which is for people.
     pub tokens: Vec<TokenRow>,
 }
@@ -300,6 +302,7 @@ pub async fn list(
     let session = admin(&state, &headers, org).await?;
     let wanted = query.q.trim().to_lowercase();
     let rows = state.store.tenant(org).users().await?;
+    let cut_short = cut_short(&rows);
     let rows = rows
         .iter()
         .map(|u| row(u, Provider::of(&state, org, &u.actor).name))
@@ -323,11 +326,18 @@ pub async fn list(
             search: query.q.trim().into(),
             waiting,
             people,
+            cut_short,
             tokens: tokens.iter().map(|t| TokenRow::new(t, &named)).collect(),
         }
         .render(),
     )
 }
+/// Whether there are people that `users` left out.
+fn cut_short(users: &[User]) -> bool {
+    i64::try_from(users.len()).is_ok_and(|n| n >= MOST_PEOPLE)
+}
+/// What to say when there are.
+pub(crate) const CUT_SHORT: &str = "Only 5,000 people are listed: everyone who has been given access or blocked, then whoever signed in last.";
 /// The list, for a review of who has access.
 const HEADINGS: [&str; 11] = [
     "Name",
@@ -399,6 +409,9 @@ pub(crate) fn sheet(
                 .map(|by| people.full(by))
                 .unwrap_or_default(),
         ]);
+    }
+    if cut_short(users) {
+        out += &line(&[CUT_SHORT.into()]);
     }
     out
 }
