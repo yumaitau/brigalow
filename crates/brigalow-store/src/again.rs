@@ -1,6 +1,9 @@
 //! Which signed files to look at again, and what was found.
 use crate::*;
-use brigalow_core::again::{Concern, Later};
+use brigalow_core::{
+    again::{Concern, Later},
+    intake::OnWindows,
+};
 
 /// What's kept about a file that a person stopped, when nothing else was found.
 const STOPPED: Later = Later {
@@ -17,6 +20,8 @@ pub struct Due {
     pub size: i64,
     /// Whether a person approved it.
     pub read: bool,
+    /// The Windows commands that were tried on Windows before it was signed.
+    pub tried: Vec<String>,
     /// How many looks in a row haven't finished.
     pub unfinished: i32,
     /// When it was last looked at, exactly. If that's changed by the time this look ends, another server got there first.
@@ -107,12 +112,22 @@ impl Tenant {
     /// happens, because that's how anyone finds out the rules have changed. One that didn't finish is due again after
     /// an hour, then two, and so on up to a day, behind any that haven't had a turn.
     pub async fn due_again(&self, limit: i64) -> Result<Vec<Due>, Error> {
-        type Row = (Uuid, String, Uuid, String, i64, bool, i32, Option<i64>);
+        type Row = (
+            Uuid,
+            String,
+            Uuid,
+            String,
+            i64,
+            bool,
+            i32,
+            Option<i64>,
+            Option<Json<OnWindows>>,
+        );
         let mut tx = self.begin().await?;
         let rows: Vec<Row> = sqlx::query_as(
             "WITH latest AS (SELECT kit, checked_at FROM brigalow.rechecks WHERE org_id=$1 AND kit IS NOT NULL ORDER BY checked_at DESC LIMIT 1)
              SELECT i.id, i.record->>'name', i.project_id, i.record->>'sha256', (i.record->>'size')::bigint, r.by_a_person,
-                    coalesce(c.unfinished,0), (extract(epoch FROM c.checked_at)*1000000)::bigint
+                    coalesce(c.unfinished,0), (extract(epoch FROM c.checked_at)*1000000)::bigint, i.record->'report'->'windows'
              FROM brigalow.script_intakes i
              JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id AND r.state='signed'
              LEFT JOIN brigalow.rechecks c ON c.org_id=i.org_id AND c.intake_id=i.id
@@ -130,13 +145,14 @@ impl Tenant {
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
-        let due = |(id, name, project, sha256, size, read, unfinished, seen): Row| Due {
+        let due = |(id, name, project, sha256, size, read, unfinished, seen, windows): Row| Due {
             id,
             name,
             project,
             sha256,
             size,
             read,
+            tried: windows.map_or(vec![], |w| w.0.tried().to_vec()),
             unfinished,
             seen,
         };

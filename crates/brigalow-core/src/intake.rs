@@ -141,6 +141,67 @@ pub struct Report {
     pub antivirus: Antivirus,
     pub findings: Vec<Finding>,
     pub detonation: Detonation,
+    /// What it did when it was tried on Windows as well, if it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub windows: Option<OnWindows>,
+}
+/// What a script did on Windows, as an ordinary user with no way out to a network.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OnWindows {
+    pub completed: bool,
+    pub timed_out: bool,
+    pub exit_code: Option<i32>,
+    pub events: Vec<Event>,
+    /// Each command it ran, with what it was really given and any error.
+    pub commands: Vec<String>,
+    /// The names of the ones that ran with no error.
+    pub tried: Vec<String>,
+    /// Which Windows this was.
+    pub system: String,
+}
+/// What the Windows sandbox sends back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WindowsAnswer {
+    pub version: u32,
+    pub nonce: Uuid,
+    pub sha256: String,
+    pub windows: OnWindows,
+}
+impl WindowsAnswer {
+    /// Ties an answer to one upload, and refuses one that doesn't fit.
+    pub fn check(self, nonce: Uuid, sha256: &str) -> Result<OnWindows, &'static str> {
+        let run = self.windows;
+        let short = |s: &String| s.chars().count() <= 300;
+        if self.version != 1
+            || self.nonce != nonce
+            || self.sha256 != sha256
+            || run.events.len() > 500
+            || run.commands.len() > 200
+            || run.tried.len() > 200
+            || run.system.len() > 100
+            || !run.commands.iter().chain(&run.tried).all(short)
+            || !run.events.iter().all(|e| short(&e.detail))
+        {
+            return Err("windows_answer");
+        }
+        Ok(run)
+    }
+}
+impl OnWindows {
+    /// Takes out the commands that ran here from start to finish with no error. What's left still hasn't been tried.
+    pub fn untried(tried: &[String], commands: &[String]) -> Vec<String> {
+        let ran = |c: &&String| !tried.iter().any(|t| t.eq_ignore_ascii_case(c));
+        commands.iter().filter(ran).cloned().collect()
+    }
+    /// The names of the commands it really tried. None of them count if the run was cut short.
+    pub fn tried(&self) -> &[String] {
+        match self.completed && !self.timed_out {
+            true => &self.tried,
+            false => &[],
+        }
+    }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -168,6 +229,22 @@ pub enum WithoutReview {
     Reports,
 }
 impl Report {
+    /// Everything it did, wherever it was tried.
+    pub fn events(&self) -> impl Iterator<Item = &Event> {
+        let windows = self.windows.iter().flat_map(|w| &w.events);
+        self.detonation.events.iter().chain(windows)
+    }
+    /// Whether trying this on Windows could say more. It could clear a command the Linux sandbox doesn't have, or help
+    /// whoever has to read it. One that's already blocked isn't worth trying.
+    pub fn wants_windows(&self, name: &str) -> bool {
+        can_run(name)
+            && self.antivirus.completed
+            && self.antivirus.infected.is_none()
+            && self.findings.iter().all(|f| f.severity < Severity::High)
+            && !(self.detonation.not_exercised.is_empty()
+                && self.detonation.windows_reads.is_empty()
+                && self.findings.iter().all(|f| f.severity < Severity::Medium))
+    }
     /// Binds evidence to one upload, bounds it, and fails closed on anything incomplete.
     pub fn verdict(
         &self,
@@ -239,18 +316,34 @@ impl Report {
                 "Your organisation has a person read every script".into(),
             );
         }
+        // Trying a command on Windows only counts for ones that can't do more than read. The code rules decide which those
+        // are, so a script can't clear itself by behaving while it's watched.
+        let tried = self.windows.as_ref().map_or(&[][..], OnWindows::tried);
+        let untried = OnWindows::untried(tried, &run.windows_reads);
+        let quiet = self.windows.as_ref().is_some_and(|w| w.events.is_empty());
+        if quiet && untried.len() < run.windows_reads.len() {
+            let ran = OnWindows::untried(&untried, &run.windows_reads);
+            add(
+                "windows-tried",
+                Severity::Info,
+                format!(
+                    "Only read Windows details when it was tried on Windows, with {}",
+                    ran.join(", ")
+                ),
+            );
+        }
         let mut untested: Vec<&str> = run.not_exercised.iter().map(String::as_str).collect();
         if without_review != WithoutReview::Reports {
-            untested.extend(run.windows_reads.iter().map(String::as_str));
+            untested.extend(untried.iter().map(String::as_str));
             untested.sort_unstable();
             untested.dedup();
-        } else if !run.windows_reads.is_empty() {
+        } else if !untried.is_empty() {
             add(
                 "windows-reads",
                 Severity::Info,
                 format!(
                     "Only reads Windows details with {}. The sandbox can\u{2019}t try that, so only the code review rules checked it",
-                    run.windows_reads.join(", ")
+                    untried.join(", ")
                 ),
             );
         }
@@ -264,14 +357,29 @@ impl Report {
                 ),
             );
         }
-        for event in &run.events {
+        if let Some(windows) = &self.windows {
+            if windows.timed_out || !windows.completed {
+                add(
+                    "windows-incomplete",
+                    Severity::Medium,
+                    "It didn\u{2019}t finish when it was tried on Windows, so behaviour is only partly known".into(),
+                );
+            }
+        }
+        let on_linux = run.events.iter().map(|e| (e, ""));
+        let on_windows = self.windows.iter().flat_map(|w| &w.events);
+        for (event, place) in on_linux.chain(on_windows.map(|e| (e, " on Windows"))) {
             let (rule, text) = match event.kind {
                 EventKind::Process => ("started-process", "Started a process"),
                 EventKind::Network => ("network-attempt", "Tried to reach the network"),
                 EventKind::FileWrite => ("wrote-file", "Wrote a file"),
                 EventKind::FileDelete => ("deleted-file", "Deleted a file"),
             };
-            add(rule, Severity::Medium, format!("{text}: {}", event.detail));
+            add(
+                rule,
+                Severity::Medium,
+                format!("{text}{place}: {}", event.detail),
+            );
         }
         Ok(Verdict::from_reasons(reasons))
     }
@@ -444,6 +552,7 @@ mod tests {
                 not_exercised: vec![],
                 windows_reads: vec![],
             },
+            windows: None,
         }
     }
     fn route(r: &Report) -> Route {
@@ -486,6 +595,95 @@ mod tests {
                 .verdict(Uuid::from_u128(1), name, "aa", WithoutReview::Reports)
                 .unwrap();
             assert_eq!(v.route, Route::Review, "{name}");
+        }
+    }
+    fn on_windows(tried: &[&str]) -> OnWindows {
+        OnWindows {
+            completed: true,
+            timed_out: false,
+            exit_code: Some(0),
+            events: vec![],
+            commands: tried.iter().map(|t| format!("{t} -Name x")).collect(),
+            tried: tried.iter().map(|t| t.to_string()).collect(),
+            system: "Windows Server 10.0.20348.0".into(),
+        }
+    }
+    #[test]
+    fn trying_a_script_on_windows_clears_only_commands_that_just_read() {
+        let mut r = report();
+        assert!(!r.wants_windows("a.ps1"));
+        r.detonation.windows_reads = vec!["Get-Service".into(), "Get-ADUser".into()];
+        assert!(r.wants_windows("a.ps1") && !r.wants_windows("a.psd1"));
+        assert_eq!(route(&r), Route::Review);
+        // Each one has to have run. There's no directory in the sandbox, so that part still needs a person.
+        r.windows = Some(on_windows(&["get-service"]));
+        assert_eq!(route(&r), Route::Review);
+        r.detonation.windows_reads.pop();
+        assert_eq!(route(&r), Route::Sign);
+        let of = |r: &Report, choice| r.verdict(Uuid::from_u128(1), "a.ps1", "aa", choice);
+        let v = of(&r, WithoutReview::Plain).unwrap();
+        assert!(v.reasons[0]
+            .detail
+            .ends_with("on Windows, with Get-Service"));
+        assert_eq!(of(&r, WithoutReview::Nothing).unwrap().route, Route::Review);
+        // Nothing else is cleared by it: not a command the rules don't know, and not anything they found.
+        let mut other = r.clone();
+        other.detonation.not_exercised = vec!["Restart-Service".into()];
+        other.windows = Some(on_windows(&["Get-Service", "Restart-Service"]));
+        assert_eq!(route(&other), Route::Review);
+        let mut found = r.clone();
+        found.findings = vec![Finding {
+            rule: "a-rule".into(),
+            severity: Severity::Medium,
+            detail: "x".into(),
+            line: None,
+        }];
+        assert_eq!(route(&found), Route::Review);
+        // A person has to read that one, so it's tried for them, whether or not it has a Windows command in it.
+        found.detonation.windows_reads.clear();
+        assert!(found.wants_windows("a.ps1"));
+        // It only makes things stricter if it did something, or was cut short.
+        for change in [
+            |w: &mut OnWindows| {
+                w.events.push(Event {
+                    kind: EventKind::Process,
+                    detail: "cmd.exe".into(),
+                })
+            },
+            |w: &mut OnWindows| w.completed = false,
+            |w: &mut OnWindows| w.timed_out = true,
+        ] {
+            let mut r = r.clone();
+            change(r.windows.as_mut().unwrap());
+            assert_eq!(route(&r), Route::Review);
+            r.detonation.windows_reads.clear();
+            assert_eq!(route(&r), Route::Review);
+        }
+        // Nothing dangerous is worth trying.
+        r.antivirus.infected = Some("Eicar".into());
+        assert!(!r.wants_windows("a.ps1") && route(&r) == Route::Block);
+    }
+    #[test]
+    fn an_answer_from_windows_has_to_be_about_this_file() {
+        let answer = WindowsAnswer {
+            version: 1,
+            nonce: Uuid::from_u128(1),
+            sha256: "aa".into(),
+            windows: on_windows(&["Get-Service"]),
+        };
+        let check = |a: &WindowsAnswer| a.clone().check(Uuid::from_u128(1), "aa").is_ok();
+        assert!(check(&answer));
+        for change in [
+            |a: &mut WindowsAnswer| a.version = 2,
+            |a: &mut WindowsAnswer| a.nonce = Uuid::from_u128(2),
+            |a: &mut WindowsAnswer| a.sha256 = "bb".into(),
+            |a: &mut WindowsAnswer| a.windows.commands = vec!["x".repeat(301)],
+            |a: &mut WindowsAnswer| a.windows.tried = vec!["x".into(); 201],
+            |a: &mut WindowsAnswer| a.windows.system = "x".repeat(101),
+        ] {
+            let mut a = answer.clone();
+            change(&mut a);
+            assert!(!check(&a));
         }
     }
     #[test]

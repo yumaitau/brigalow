@@ -160,6 +160,7 @@ def main():
     p.add_argument("--macros", action="store_true", help="let people upload Office files with macros; a person approves every one")
     p.add_argument("--without-review", choices=["nothing", "plain", "reports"], help="which scripts can be signed with no person reading them: nothing, plain ones that only read or calculate, or also reports that use commands such as Get-Service. It stays as it was until you choose again. A new site starts with plain")
     p.add_argument("--programs", action="store_true", help="let people upload .exe, .dll and .msi files; a person approves every one")
+    p.add_argument("--windows-sandbox", action="store_true", help="also try scripts on Windows, when they use commands the Linux sandbox doesn't have. Build its image first. Scripts that only read Windows details can then be signed with no person reading them, unless --without-review is nothing")
     p.add_argument("--checks-at-once", type=int, choices=range(1, 21), default=6, metavar="1-20", help="how many files to check at once. Azure allows about 300 checks an hour unless Microsoft raises your limit, and 6 is enough to reach that")
     p.add_argument("--tsa", help="folder with url, signer.pem and root.pem for an HTTPS RFC 3161 service")
     p.add_argument("--artifact-signing", help="JSON: url, root (PEM file) and profiles [{id, purpose, account, profile}]")
@@ -249,8 +250,8 @@ def main():
         store("sandbox-registry-password", made["passwords"][0]["value"], "Fetches the Brigalow sandbox image", website)
 
 
-    def digest(repository):
-        return out["registryServer"] + "/" + repository + "@" + az("acr", "repository", "show", "-n", out["registryName"], "--image", repository + ":1", "--query", "digest")
+    def digest(repository, tag="1"):
+        return out["registryServer"] + "/" + repository + "@" + az("acr", "repository", "show", "-n", out["registryName"], "--image", f"{repository}:{tag}", "--query", "digest")
 
 
     def psql(name, sql):
@@ -353,6 +354,8 @@ def main():
         auto, review = parse_policies(a.policies)
         certificates = [{"name": "root", "value": (work / "root.pem").read_text().strip() + "\n"}]
         extra = ""
+        # In the same repository, so the login that fetches the Linux one can fetch this too.
+        windows = f"\nwindows_image = {q(digest('brigalow-sandbox', 'windows'))}" if a.windows_sandbox else ""
         logo = ""
         if a.logo:
             certificates.append({"name": "logo", "value": logo_text(pathlib.Path(a.logo)), "file": "logo"})
@@ -470,7 +473,7 @@ subscription = {q(a.subscription)}
 resource_group = {q(sandbox_group)}
 location = {q(location)}
 subnet_id = {q(out["sandboxSubnetId"])}
-image = {q(digest("brigalow-sandbox"))}
+image = {q(digest("brigalow-sandbox"))}{windows}
 registry_server = {q(out["registryServer"])}
 registry_username = "sandbox-pull"
 

@@ -124,7 +124,13 @@ Office files, programs and installers always need a person. Dangerous files are 
 
 **With `plain` or `reports`, some signed scripts have been checked but never read.** The check sends anything it can't follow to a person, and we test it with every trick we know. Someone determined on the inside could still find a new one. If you can't accept that, choose `nothing`.
 
-**With `reports`, the sandbox can't try the extra commands,** because it runs Linux. Only the code review rules check them. There are 40, such as `Get-Service` and `Get-ADUser`, and they can't reach another computer or domain, use another account or show a password. A signed report can read more about your computers and people than before, but it can only print it.
+**With `reports`, the usual sandbox can't try the extra commands,** because it runs Linux. Only the code review rules check them. There are 40, such as `Get-Service` and `Get-ADUser`, and they can't reach another computer or domain, use another account or show a password. A signed report can read more about your computers and people than before, but it can only print it.
+
+**There's also a Windows sandbox, which is off to begin with.** It tries scripts on Windows when the Linux one can't, or when a person has to read them. If you use `plain`, a script that only reads Windows details can then be signed once it's been tried there, with no person reading it. Active Directory commands still need a person, because the sandbox isn't in a domain. Reviewers also see every command a script ran, with what it was really given:
+
+![What a script ran on Windows, for its reviewer](images/review-windows.png)
+
+SOP 23 turns it on. `docs/decisions/0016-windows-sandbox.md` says what it can't see.
 
 Your Azure operator changes this with SOP 22. **Agree it with your security team first,** and write down who decided. `docs/decisions/0010-without-review.md` has the details.
 

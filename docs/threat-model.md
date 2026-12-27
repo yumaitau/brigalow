@@ -185,13 +185,14 @@ Certificate import distinguishes syntax/leaf constraints from trust establishmen
 
 ## Script portal boundaries
 
-Uploads bring hostile content into Brigalow. The portal is off by default. Office files, and programs and installers, are each off until a project turns them on. Only scripts are ever run, and only in the sandbox.
+Uploads bring hostile content into Brigalow. The portal is off by default. Office files, and programs and installers, are each off until a project turns them on. Only scripts are ever run, and only in a sandbox. There can be a second one, on Windows ([decision 0016](decisions/0016-windows-sandbox.md)).
 
 | Threat | Control | Residual risk |
 | --- | --- | --- |
 | A script escapes the sandbox | One new container per upload, unprivileged user, no capabilities, no network, no cloud identity, deleted after use. On Azure each container group is hypervisor-isolated and its subnet denies all outbound traffic | A hypervisor or kernel escape. With `kind = "http"` the operator owns isolation |
 | A script falsifies its own report | Malware scan and code review finish before it runs; its user can't read or signal the supervisor; reports are bound to a one-time nonce and the file hash | A sandbox root exploit could hide run-time behaviour, but not earlier findings |
 | A script hides from a Linux sandbox | Automatic signing is an allowlist: of commands, of methods, of .NET types, of what a script may change, and of the parts of PowerShell it may use. Every path has to be plain where it's written, and none may lead to another computer (AT-SCR-18, AT-SCR-19). When the rules change, signed files are checked again (AT-AGN-01). Everything else needs a reviewer, whatever the run showed. A script can't define a function to hide a real command, or reach one through PowerShell's own controls (AT-SCR-13) | Harm built only from allowlisted commands, or a reviewer's mistake |
+| A script fools the Windows sandbox | It runs as an ordinary user, who can't reach the watcher, its recording or its token. A run only clears commands the code rules already allow. Its answer is tied to one file and a one-time number, and anything missing leaves it to a person | It can tell it's being watched, and hide things from a reviewer by turning off PowerShell's own reporting inside its process. The code rules point out the ways we know |
 | The portal key signs something unscanned | `intake` purpose, refused by the direct API and by other policies; the digest is computed by the server | A compromised server process can use any key its identity can use |
 | An author approves their own upload | Existing approval exclusions | Collusion |
 | A script hides something serious behind hundreds of small findings | Findings are grouped and the most serious come first, so they can't fall off the end of the list. Extra ones are counted | None known |

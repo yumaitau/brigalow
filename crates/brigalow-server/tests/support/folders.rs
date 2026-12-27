@@ -601,6 +601,7 @@ async fn at_fld_key_off_hides_zip_and_explains_stopped_downloads() {
     let scanner = tokio::task::spawn_blocking(move || {
         Scanner::new(Target::Http {
             url: url.parse().unwrap(),
+            windows: None,
             token: "sandbox-token".to_string().into(),
         })
         .unwrap()

@@ -85,6 +85,27 @@ async fn sandbox(headers: HeaderMap, Json(input): Json<Value>) -> (StatusCode, J
         })),
     )
 }
+/// The same, on Windows. The marker says how the run went.
+async fn windows(headers: HeaderMap, Json(input): Json<Value>) -> (StatusCode, Json<Value>) {
+    use base64::Engine;
+    assert_eq!(headers["authorization"], "Bearer sandbox-token");
+    let content = base64::engine::general_purpose::STANDARD
+        .decode(input["content"].as_str().unwrap())
+        .unwrap();
+    let text = String::from_utf8_lossy(&content).to_string();
+    if text.contains("NO-WINDOWS") {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({})));
+    }
+    let events = match text.contains("BUSY") {
+        true => json!([{"kind":"process","detail":"cmd.exe /c <b>dir</b>"}]),
+        false => json!([]),
+    };
+    let run = json!({"completed":true,"timed_out":false,"exit_code":0,"events":events,"tried":["Get-Service"],
+        "commands":["Get-Service -Name \"<i>Spooler</i>\""],"system":"Windows Server 10.0.20348.0"});
+    let hash = format!("{:x}", Sha256::digest(&content));
+    let answer = json!({"version":1,"nonce":input["nonce"],"sha256":hash,"windows":run});
+    (StatusCode::OK, Json(answer))
+}
 pub(crate) async fn upload(
     f: &Fixture,
     who: &(String, String),
@@ -309,15 +330,18 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
             listener,
             Router::new()
                 .route("/scan", post(sandbox))
+                .route("/windows", post(windows))
                 .route("/again", post(look_again))
                 .layer(big),
         )
         .await
         .unwrap();
     });
+    let on_windows = url.clone();
     let scanner = tokio::task::spawn_blocking(move || {
         Scanner::new(Target::Http {
             url: url.parse().unwrap(),
+            windows: None,
             token: "sandbox-token".to_string().into(),
         })
         .unwrap()
@@ -1113,6 +1137,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     }
     reviewers_see_what_changed(&f, &author, &other, &reviewer).await;
     the_organisation_chooses_what_people_read(&f, &service, &author).await;
+    scripts_are_tried_on_windows(&f, &service, &author, on_windows).await;
     every_signed_file_is_listed(&f, &author, &other, &reviewer).await;
     signed_files_are_looked_at_again(&f, &service, &author, &reviewer).await;
     a_restart_loses_nothing(&f, &service, &author).await;
@@ -1552,6 +1577,88 @@ async fn the_organisation_chooses_what_people_read(
     // A dangerous one is still blocked, whatever was chosen.
     let blocked = decided(f, service, author, b"VIRUS", WithoutReview::Nothing).await;
     assert_eq!(blocked["status"], "blocked");
+}
+/// AT-WIN-02: with a Windows sandbox, a script that only reads Windows details is tried there. If it does nothing else, it
+/// doesn't need a person. Everything that goes wrong leaves it to one, as before.
+async fn scripts_are_tried_on_windows(
+    f: &Fixture,
+    service: &Service,
+    author: &(String, String),
+    url: String,
+) {
+    let scanner = tokio::task::spawn_blocking(move || {
+        Scanner::new(Target::Http {
+            url: url.parse().unwrap(),
+            windows: Some(url.parse().unwrap()),
+            token: "sandbox-token".to_string().into(),
+        })
+        .unwrap()
+    })
+    .await
+    .unwrap();
+    let service = Service {
+        scanner: std::sync::Arc::new(scanner),
+        ..service.clone()
+    };
+    let plain = WithoutReview::Plain;
+    let tried = decided(f, &service, author, b"READS Get-Service\r\n#1\r\n", plain).await;
+    assert_eq!(tried["status"], "signed");
+    assert_eq!(tried["report"]["windows"]["tried"], json!(["Get-Service"]));
+    let said = tried["verdict"]["reasons"][0]["detail"].as_str().unwrap();
+    assert!(
+        said.contains("tried on Windows, with Get-Service"),
+        "{said}"
+    );
+    // The page shows what it ran, and nothing in that can become part of the page.
+    let path = format!(
+        "/orgs/{}/scripts/{}",
+        f.orgs[0],
+        tried["id"].as_str().unwrap()
+    );
+    let page = String::from_utf8(fetch(f, author, &path).await.2).unwrap();
+    assert!(page.contains("What it ran on Windows") && !page.contains("<i>Spooler"));
+    // The daily look knows it was tried, so it doesn't ask for a reviewer the next day.
+    let id: Uuid = tried["id"].as_str().unwrap().parse().unwrap();
+    let kept: Value = sqlx::query_scalar(
+        "SELECT record->'report'->'windows'->'tried' FROM brigalow.script_intakes WHERE org_id=$1 AND id=$2",
+    )
+    .bind(f.orgs[0])
+    .bind(id)
+    .fetch_one(&f.admin)
+    .await
+    .unwrap();
+    assert_eq!(kept, json!(["Get-Service"]));
+    for (script, choice, why) in [
+        // It started a program.
+        (
+            &b"READS BUSY\r\n"[..],
+            plain,
+            "Started a process on Windows: cmd.exe",
+        ),
+        // The Windows sandbox broke, so nothing is known.
+        (
+            b"READS NO-WINDOWS\r\n",
+            plain,
+            "couldn\u{2019}t be tested in the sandbox: Get-Service",
+        ),
+        // The code rules found something, and behaving on Windows doesn't clear that.
+        (b"READS RISKY\r\n", plain, "changes things"),
+        // People read everything here, whatever happened.
+        (
+            b"READS #2\r\n",
+            WithoutReview::Nothing,
+            "has a person read every script",
+        ),
+    ] {
+        let asked = decided(f, &service, author, script, choice).await;
+        assert_eq!(asked["status"], "awaiting_approval", "{why}");
+        let reasons = asked["verdict"]["reasons"].to_string();
+        assert!(reasons.contains(why), "{why}: {reasons}");
+    }
+    // One with nothing Windows-only in it isn't sent there.
+    let simple = decided(f, &service, author, b"Get-Date #3\r\n", plain).await;
+    assert_eq!(simple["status"], "signed");
+    assert!(simple["report"].get("windows").is_none());
 }
 /// AT-SCR-20: PowerShell won't load a module until these are signed too. The code in them runs whenever someone uses it.
 async fn formatting_files_need_a_person(

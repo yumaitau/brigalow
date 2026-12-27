@@ -53,6 +53,12 @@
 {% if reasons.is_empty() %}<p class="panel-body">Nothing stood out.</p>{% else %}<table class="table" data-wide><thead><tr><th scope="col">Finding</th><th scope="col">{% if kind == Kind::Script %}Line{% else %}Where{% endif %}</th><th scope="col">Effect</th></tr></thead><tbody>{% for r in reasons %}<tr><td data-label="Finding"><div>{{ r.detail }}{% for (name, link) in r.techniques %}<br><a href="{{ link }}" rel="noreferrer">{{ name }}</a>{% endfor %}</div></td><td data-label="{% if kind == Kind::Script %}Line{% else %}Where{% endif %}">{% if let Some(place) = r.place %}{% if deleted.is_some() %}{{ place }}{% else %}<a href="{{ r.href }}">{{ place }}</a>{% endif %}{% else %}Whole {{ noun }}{% endif %}</td><td data-label="Effect"><div><span class="badge"{% if !r.tone.is_empty() %} data-tone="{{ r.tone }}"{% endif %}>{{ r.level }}</span>{% if r.fresh %} <span class="badge" data-tone="new">New</span>{% endif %}</div></td></tr>{% endfor %}</tbody></table>{% endif %}
 {% if folded %}<p class="panel-body"><a href="/orgs/{{ shell.org }}/help/statuses">What these mean</a></p></details>{% else %}</section>{% endif %}
 {% endif %}
+{% if let Some(w) = &windows %}
+<details class="panel disclosure"{% if can_decide %} open{% endif %}><summary><h2 id="windows-heading">What it ran on Windows</h2></summary>
+<p class="panel-body">Brigalow tried it once, as an ordinary user with no network. It may do more on a real computer, or for an administrator, and it can add made-up lines here. Read the code too.{% if w.timed_out %} It was stopped because it took too long.{% else if !w.completed %} It didn’t finish.{% endif %}</p>
+{% if w.commands.is_empty() %}<p class="panel-body">No commands were recorded.</p>{% else %}<ol class="panel-body bullets">{% for c in w.commands %}<li><code>{{ c }}</code></li>{% endfor %}</ol>{% endif %}
+</details>
+{% endif %}
 {% if let Some(at) = deleted %}
 <section class="panel" aria-labelledby="deleted-heading"><div class="panel-header"><h2 id="deleted-heading">Record of the deleted file</h2><p>Brigalow deleted it {{ at }}, because it was older than your organisation keeps files.</p></div>
 {% if kind != Kind::Program %}<dl class="details">{% if let Some(reference) = &reference %}<dt>Ticket</dt><dd>{{ reference }}</dd>{% endif %}<dt>Size of the file</dt><dd>{{ crate::intake::readable(*size) }}</dd><dt>SHA-256 of the file</dt><dd><code>{{ sha256 }}</code></dd></dl>{% endif %}</section>

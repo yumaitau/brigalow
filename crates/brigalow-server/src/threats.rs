@@ -539,7 +539,7 @@ pub(crate) async fn check(
         .await
         .map_err(|_| brigalow_store::Error::Invalid)?;
     // Addresses the script really tried to reach, however it hid them in the code.
-    for event in &report.detonation.events {
+    for event in report.events() {
         if event.kind == EventKind::Network {
             let address = event.detail.split(' ').next().unwrap_or_default();
             if let Some(value) = intel::normalise(Kind::Ip, address) {
@@ -738,9 +738,8 @@ pub(crate) fn indicators(intake: &Intake, reading: &Reading) -> Option<Indicator
     use brigalow_core::intake::Kind as File;
     let kind = brigalow_core::intake::kind(&intake.name);
     let run = &report.detonation;
-    let mut tried: Vec<_> = run
-        .events
-        .iter()
+    let mut tried: Vec<_> = report
+        .events()
         .filter(|e| e.kind == EventKind::Network)
         .map(|e| e.detail.as_str())
         .collect();

@@ -274,6 +274,9 @@ pub struct IntakeConfig {
 pub enum ScannerConfig {
     Http {
         url: String,
+        /// Another sandbox, on Windows. It has the same token.
+        #[serde(default)]
+        windows_url: Option<String>,
         token_file: PathBuf,
     },
     AzureContainerInstances {
@@ -283,6 +286,9 @@ pub enum ScannerConfig {
         location: String,
         subnet_id: String,
         image: String,
+        /// Tries scripts on Windows as well. It comes from the same registry, with the same login.
+        #[serde(default)]
+        windows_image: Option<String>,
         registry_server: String,
         registry_username: String,
     },
@@ -654,21 +660,28 @@ impl Config {
             return Ok(None);
         };
         let target = match &intake.scanner {
-            ScannerConfig::Http { url, token_file } => {
-                let url = reqwest::Url::parse(url)
-                    .ok()
-                    .filter(|u| {
-                        matches!(u.scheme(), "http" | "https")
-                            && u.host_str().is_some()
-                            && u.path() == "/"
-                            && u.query().is_none()
-                            && u.fragment().is_none()
-                            && u.username().is_empty()
-                            && u.password().is_none()
-                    })
-                    .ok_or(ConfigError("invalid sandbox URL"))?;
+            ScannerConfig::Http {
+                url,
+                windows_url,
+                token_file,
+            } => {
+                let address = |url: &String| {
+                    reqwest::Url::parse(url)
+                        .ok()
+                        .filter(|u| {
+                            matches!(u.scheme(), "http" | "https")
+                                && u.host_str().is_some()
+                                && u.path() == "/"
+                                && u.query().is_none()
+                                && u.fragment().is_none()
+                                && u.username().is_empty()
+                                && u.password().is_none()
+                        })
+                        .ok_or(ConfigError("invalid sandbox URL"))
+                };
                 Target::Http {
-                    url,
+                    url: address(url)?,
+                    windows: windows_url.as_ref().map(address).transpose()?,
                     token: Zeroizing::new(secret_file(token_file)?),
                 }
             }
@@ -679,17 +692,23 @@ impl Config {
                 location,
                 subnet_id,
                 image,
+                windows_image,
                 registry_server,
                 registry_username,
             } => {
                 // A mutable tag would let the sandbox change without review.
-                let pinned = image.split_once("@sha256:").is_some_and(|(name, digest)| {
-                    !name.is_empty()
-                        && digest.len() == 64
-                        && digest
-                            .bytes()
-                            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-                });
+                let pinned = [Some(image), windows_image.as_ref()]
+                    .into_iter()
+                    .flatten()
+                    .all(|image| {
+                        image.split_once("@sha256:").is_some_and(|(name, digest)| {
+                            !name.is_empty()
+                                && digest.len() == 64
+                                && digest
+                                    .bytes()
+                                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                        })
+                    });
                 if !pinned
                     || client_id.is_nil()
                     || subscription.is_nil()
@@ -714,6 +733,7 @@ impl Config {
                     location: location.clone(),
                     subnet_id: subnet_id.clone(),
                     image: image.clone(),
+                    windows_image: windows_image.clone(),
                     registry_server: registry_server.clone(),
                     registry_username: registry_username.clone(),
                     registry_password: self

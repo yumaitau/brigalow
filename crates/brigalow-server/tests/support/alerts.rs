@@ -521,6 +521,7 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
     state.intake = tokio::task::block_in_place(|| {
         let target = brigalow_server::scanner::Target::Http {
             url: "http://127.0.0.1:9/".parse().unwrap(),
+            windows: None,
             token: String::new().into(),
         };
         let scanner = brigalow_server::scanner::Scanner::new(target).unwrap();

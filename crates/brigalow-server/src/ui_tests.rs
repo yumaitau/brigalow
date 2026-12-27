@@ -789,6 +789,7 @@ fn sample(kind: Sample) -> (Listed, String) {
                     not_exercised: vec![],
                     windows_reads: vec![],
                 },
+                windows: None,
             }),
             verdict: checked.then_some(Verdict {
                 severity,
@@ -1646,6 +1647,23 @@ fn pages() -> Vec<(&'static str, String)> {
             "script-review",
             render(script(Sample::Waiting, "alex").render()),
         ),
+        ("script-review-windows", {
+            let mut page = script(Sample::Waiting, "alex");
+            page.windows = Some(brigalow_core::intake::OnWindows {
+                completed: true,
+                timed_out: false,
+                exit_code: Some(0),
+                events: vec![],
+                commands: vec![
+                    "Restart-Service -Name Spooler -WhatIf False (error: Cannot find any service with service name 'Spooler'.)".into(),
+                    "Get-Date -Format o".into(),
+                    "Write-Output".into(),
+                ],
+                tried: vec!["Get-Date".into(), "Write-Output".into()],
+                system: "Windows Server 2022 Datacenter, build 20348.6019".into(),
+            });
+            render(page.render())
+        }),
         ("script-news-reader", render(later(Concern::Unread, "alex", None, None).render())),
         ("script-news-author", render(later(Concern::Unread, "sam", None, None).render())),
         ("script-news-read", render(later(Concern::Unread, "sam", Some("alex"), None).render())),
@@ -3265,6 +3283,21 @@ fn no_page_promises_a_quick_signature_when_a_person_reads_everything() {
     assert!(waiting.contains("Nothing risky found"));
     // Nobody is told that where the checks did find something.
     assert!(!page("script-review").contains("a person read every script"));
+}
+#[test]
+fn reviewers_see_what_a_script_ran_on_windows() {
+    let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+    let windows = page("script-review-windows");
+    for text in [
+        "What it ran on Windows",
+        "Get-Date -Format o",
+        "Cannot find any service",
+        // It's evidence from the script's own mouth, so it can't be the last word.
+        "Read the code too",
+    ] {
+        assert!(windows.contains(text), "{text}");
+    }
+    assert!(!page("script-review").contains("What it ran on Windows"));
 }
 #[test]
 fn programs_are_shown_for_what_they_are() {

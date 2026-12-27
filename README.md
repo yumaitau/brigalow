@@ -316,6 +316,7 @@ Signing keys still end up on build agents and laptops. Commercial signing platfo
 
 **Checks and decisions**
 - Malware scan, code rules, [threat lists](docs/guides/threat-lists.md), and a sealed sandbox for scripts. Findings link to MITRE ATT&CK.
+- An optional second sandbox that [tries scripts on Windows](docs/decisions/0016-windows-sandbox.md), and shows reviewers every command they ran.
 - Approvals by one or more people, never the author. One "no" rejects, and it needs a reason.
 - Separate policies for tests and releases, release windows with a limit on signatures, and outside checks that must pass first.
 

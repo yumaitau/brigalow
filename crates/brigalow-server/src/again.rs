@@ -238,7 +238,7 @@ pub async fn look(state: &AppState, org: Uuid) -> std::result::Result<Turn, &'st
         };
         let choice = takes_in(state, org, file.project).without_review;
         let ours = ours.map_or(&[][..], Vec::as_slice);
-        let later = said.and_then(|s| s.later(&file.name, file.read, choice, ours));
+        let later = said.and_then(|s| s.later(&file.name, file.read, choice, &file.tried, ours));
         let saved = tenant.save_again(file, look, later.as_ref()).await;
         new += usize::from(saved.map_err(|_| "database")?);
     }
@@ -556,6 +556,7 @@ mod tests {
             sha256: String::new(),
             size: *size,
             read: false,
+            tried: vec![],
             unfinished: *unfinished,
             seen: None,
         };

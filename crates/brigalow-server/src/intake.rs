@@ -119,6 +119,9 @@ pub struct Service {
     pub checks_at_once: u32,
     /// Files from folders need one of these before they can wait for a slot.
     pub folder_slots: Arc<Semaphore>,
+    /// Scripts being tried on Windows, which takes minutes, and how many more can wait for a turn.
+    pub windows: Arc<Semaphore>,
+    pub windows_line: Arc<Semaphore>,
     /// Downloads of a folder's signed copies. Each one keeps the database busy for a while.
     pub zips: Arc<Semaphore>,
     /// Uploads being read. Each can hold 100 MB, so the rest wait their turn.
@@ -126,6 +129,12 @@ pub struct Service {
     /// Files being checked or waiting for a slot.
     pub working: Arc<Mutex<HashSet<Uuid>>>,
 }
+/// How many scripts to try on Windows at a time, and how many in all can be waiting or running. A folder can have
+/// thousands, and a person can decide without this.
+const WINDOWS_AT_ONCE: usize = 3;
+const WINDOWS_LINE: usize = 6;
+/// The biggest script to try there. Each one is in memory the whole time, and few that people write are near this.
+const WINDOWS_BYTES: usize = 5 * 1_048_576;
 /// Takes a file off the list when its checks end, however they end.
 struct Working(Service, Uuid);
 impl Drop for Working {
@@ -160,6 +169,8 @@ impl Service {
             scanner: Arc::new(scanner),
             slots: Arc::new(Semaphore::new(checks_at_once as usize)),
             checks_at_once,
+            windows: Arc::new(Semaphore::new(WINDOWS_AT_ONCE)),
+            windows_line: Arc::new(Semaphore::new(WINDOWS_LINE)),
             folder_slots: Arc::new(Semaphore::new(for_folders(checks_at_once) as usize)),
             zips: Arc::new(Semaphore::new(2)),
             uploads: Arc::new(Semaphore::new(2)),
@@ -622,6 +633,7 @@ pub async fn let_go(state: &AppState) {
     // Nothing new starts here from now on.
     service.slots.close();
     service.folder_slots.close();
+    service.windows.close();
     let orgs: std::collections::BTreeSet<_> = service.bindings.iter().map(|b| b.org).collect();
     for org in orgs {
         if state.store.tenant(org).let_go(&working).await.is_err() {
@@ -655,7 +667,7 @@ async fn process(
         record.size,
         service.checks_at_once,
     );
-    let _folder_slot = match folder {
+    let folder_slot = match folder {
         true => {
             let most = for_folders(service.checks_at_once);
             let turn = service.folder_slots.clone();
@@ -663,7 +675,7 @@ async fn process(
         }
         false => None,
     };
-    let _slot = service
+    let slot = service
         .slots
         .clone()
         .acquire_many_owned(places)
@@ -683,15 +695,32 @@ async fn process(
         content.clone(),
     );
     let outcome = tokio::task::spawn_blocking(move || {
-        let report = scanner.scan(nonce, &name, &bytes)?;
+        let mut report = scanner.scan(nonce, &name, &bytes)?;
+        // Only the Windows sandbox can say what happened on Windows.
+        report.windows = None;
         Ok((report, looked(&name, &bytes)?))
     })
     .await
-    .unwrap_or(Err("sandbox_failed"))
-    .and_then(|(report, (more, reading))| {
-        let verdict = report.verdict(nonce, &record.name, &record.sha256, choice)?;
-        Ok((report, verdict.with(more), reading))
-    });
+    .unwrap_or(Err("sandbox_failed"));
+    let outcome = match outcome {
+        Err(reason) => Err(reason),
+        Ok((mut report, (more, reading))) => {
+            // Only if this is about the right file. The verdict checks that again.
+            if service.scanner.has_windows()
+                && record.size <= WINDOWS_BYTES
+                && report.sha256 == record.sha256
+                && report.wants_windows(&record.name)
+            {
+                // It takes minutes, so others can have this turn meanwhile. Nothing else gives its turn up early, because
+                // turns also limit how much is in memory.
+                drop((slot, folder_slot));
+                report.windows = on_windows(&service, &record, &content).await?;
+            }
+            report
+                .verdict(nonce, &record.name, &record.sha256, choice)
+                .map(|verdict| (report, verdict.with(more), reading))
+        }
+    };
     let outcome = match outcome {
         Err(reason) => Err(reason),
         Ok((report, verdict, None)) => Ok((report, verdict)),
@@ -726,6 +755,37 @@ async fn process(
         tenant.fail_intake(record.id, reason).await?;
     }
     Ok(())
+}
+/// What a script did on Windows. Nothing, if the Windows sandbox has too much to do already, or it couldn't finish. Then
+/// the commands it would have tried still need a person, as they would without one. It's an error if this server is
+/// stopping, so that the next one starts on the file again.
+async fn on_windows(
+    service: &Service,
+    record: &Intake,
+    content: &[u8],
+) -> std::result::Result<Option<intake::OnWindows>, brigalow_store::Error> {
+    let Ok(_place) = service.windows_line.clone().try_acquire_owned() else {
+        return Ok(None);
+    };
+    let turn = service.windows.clone().acquire_owned().await;
+    let _turn = turn.map_err(|_| brigalow_store::Error::Invalid)?;
+    let (scanner, nonce) = (service.scanner.clone(), Uuid::new_v4());
+    let (name, bytes, sha256) = (record.name.clone(), content.to_vec(), record.sha256.clone());
+    let tried = tokio::task::spawn_blocking(move || {
+        scanner
+            .on_windows(nonce, &name, &bytes)?
+            .check(nonce, &sha256)
+    });
+    match tried.await.unwrap_or(Err("sandbox_failed")) {
+        Ok(run) => Ok(Some(run)),
+        Err(why) => {
+            tracing::warn!(
+                why,
+                "a script couldn't be tried on Windows, so a person will decide"
+            );
+            Ok(None)
+        }
+    }
 }
 /// Whether someone has stopped a file that's the same as this one. Brigalow doesn't sign it again, because it can't tell
 /// Windows to refuse one copy and allow another.
@@ -1427,6 +1487,8 @@ pub(crate) struct PageTemplate {
     /// The next file from there that's waiting for this person.
     pub next: Option<Uuid>,
     pub indicators: Option<crate::threats::Indicators>,
+    /// What it did on Windows, if it was tried there.
+    pub windows: Option<intake::OnWindows>,
     pub kind: Kind,
     /// "script", "installer" and so on, or "file" for an Office file with macros.
     pub noun: &'static str,
@@ -2014,6 +2076,13 @@ pub(crate) fn view(
         folder: None,
         next: None,
         indicators: crate::threats::indicators(&listed.intake, reading),
+        // The code goes when the file does, and so does what it ran.
+        windows: listed
+            .intake
+            .report
+            .as_ref()
+            .and_then(|r| r.windows.clone())
+            .filter(|_| listed.deleted_at.is_none()),
         kind,
         noun,
         what: match noun {

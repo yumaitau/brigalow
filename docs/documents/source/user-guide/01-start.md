@@ -277,7 +277,7 @@ Scripts that only read files, calculate or print, in ways Brigalow recognises. T
 
 So does every Office file, program and installer, whatever the checks find.
 
-Needing a review isn't a mark against your script. The sandbox runs Linux, so it can't try most Windows commands. A person has to look at those.
+Needing a review isn't a mark against your script. The usual sandbox runs Linux, so it can't try most Windows commands. A person has to look at those, unless your organisation has a Windows sandbox too.
 
 A few habits help a harmless script get through on its own:
 

@@ -7,7 +7,7 @@ Brigalow checks PowerShell scripts and signs the ones that pass. If you turn the
 | Azure service | What it does here | Size in our template |
 |---|---|---|
 | **Container Apps** | Runs Brigalow's website and API | One copy, 0.5 CPU, 1 GB of memory |
-| **Container Instances** | Scans each upload, and runs scripts, in a throwaway sandbox | 2 CPU, 4 GB, for a few minutes per upload |
+| **Container Instances** | Scans each upload, and runs scripts, in a throwaway sandbox | 2 CPU, 4 GB, for a few minutes per upload. The Windows sandbox, if you turn it on, takes about six minutes a script |
 | **Key Vault Premium** | Holds the signing keys in an HSM, and every password | RSA 3072-bit keys that can't be exported |
 | **Private endpoint** | The only way in to Key Vault | One |
 | **Azure Database for PostgreSQL** | Keeps uploaded files, decisions and the audit log | Version 16, Burstable B1ms, 32 GB |
@@ -255,6 +255,7 @@ These need Entra ID P1. Temporary access and access reviews need P2 or Entra ID 
 | `--macros` | Accepts Word, Excel and PowerPoint files with macros (section 10.7) |
 | `--programs` | Accepts programs and installers: `.exe`, `.dll` and `.msi` files (section 10.8) |
 | `--without-review <choice>` | What can be signed with no person reading it: `nothing`, `plain` or `reports`. The command in section 8 has `nothing`, so a person reads every script to begin with. If it's never been set, it's `plain`. SOP 22 changes it |
+| `--windows-sandbox` | Also tries scripts on Windows, when the Linux sandbox can't fully try them or a person has to read them. SOP 23 has the steps |
 | `--support-name`, `--support-email`, `--support-phone`, `--support-url` | Shows people where to get help, on every page |
 | `--logo <file>` | Shows your organisation's logo on every page. A PNG or SVG file, 256 KB or less |
 | `--webhook <address>` | Tells another system of yours when something happens. Store its key first, with `--stage webhook-key`. `docs/guides/webhooks.md` has the steps |

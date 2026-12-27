@@ -124,7 +124,9 @@ The riskiest thing Brigalow does is run a script it knows nothing about.
 | **Watched from outside its reach** | The recorder runs as a different user. The script can't read its evidence or stop it |
 | **45 seconds** | Then it's stopped, and a person reviews it |
 
-The sandbox runs Linux, so a script that only does harm on Windows can look quiet there. That's why a quiet run never leads to a signature by itself.
+The usual sandbox runs Linux, so a script that only does harm on Windows can look quiet there. That's why a quiet run never leads to a signature by itself.
+
+**A second sandbox can try scripts on Windows.** It's off until you turn it on. It's sealed in the same way: a new container each time, no network, no Azure identity, and an ordinary user who can't reach the program that's watching. It clears a command only if the code rules already say that command does no more than read, and it really ran. It sees less than the Linux one, because Windows doesn't let a container trace everything. A script can also tell that it's being watched, so a quiet run there doesn't clear anything else either.
 
 **A script signed without a person has been checked, not read.** The check reads only a plain part of PowerShell and sends everything else to a reviewer. On 25 and 26 December 2026 we had five separate attempts made to get past it. The first two found about 25 ways, and we rebuilt the check because of them. In the rebuilt one, the third found three more and the fourth found one. The fifth found two less serious kinds: codes that give orders to the window, and settings that outlive the script. It found no way to run other code, change a file or reach another computer. All of them are fixed, and the tricks are now tests that run on every change. All five attempts were our own, and someone determined on the inside may still find another. An independent security test should include this.
 

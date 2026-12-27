@@ -120,6 +120,7 @@ checks_at_once = 3                 # from 1 to 20. Three is the usual number
 [intake.scanner]
 kind = "http"                      # a sandbox container you isolate yourself
 url = "http://sandbox.internal:8088/"
+# windows_url = "http://windows-sandbox.internal:8088/"   # optional, to try scripts on Windows too
 token_file = "/run/brigalow/sandbox-token"
 
 [[intake.bindings]]
@@ -139,6 +140,8 @@ On Azure, use `kind = "azure_container_instances"`, which creates and deletes on
 On Azure, `deploy.py` sets it to 6. **Azure allows about 300 new containers an hour**, and each check needs one, so 6 is enough to reach that. To go faster, ask Microsoft to raise *container group creates per hour*, then add `--checks-at-once` with a higher number. When Azure says there are too many, files wait for up to an hour and then carry on.
 
 Build the sandbox from `deploy/sandbox` and rebuild it daily: malware signatures are baked in because the sandbox has no network. Never give it a route out, a cloud identity or access to other systems. With `kind = "http"`, isolation is your responsibility.
+
+**To try scripts on Windows as well,** build `deploy/sandbox-windows` and give its address as `windows_url`, or its image as `windows_image` on Azure. It's a separate container, with the same token and the same isolation. [Decision 0016](decisions/0016-windows-sandbox.md) says what it changes, and what it can't see.
 
 An `intake` key signs only files that went through these checks. Requests to sign a digest directly with it are refused.
 

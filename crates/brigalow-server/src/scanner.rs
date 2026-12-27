@@ -1,6 +1,9 @@
 //! Client for the detonation sandbox. Azure scans get one new container group each, with no
 //! managed identity and no route out; it is deleted whether or not the scan succeeds.
-use brigalow_core::{again, intake::Report};
+use brigalow_core::{
+    again,
+    intake::{Report, WindowsAnswer},
+};
 use brigalow_crypto::azure::{json_body, ManagedIdentity};
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -23,6 +26,11 @@ const MOST_ANSWER: u64 = 16 * 1_048_576;
 /// How long a file can wait for Azure to allow another container.
 const PATIENCE: Duration = Duration::from_secs(3600);
 
+/// Fetching a Windows image takes minutes, and Azure doesn't always have room. Nobody should wait long for this, because
+/// a person can decide without it.
+const WINDOWS_START: Duration = Duration::from_secs(900);
+const WINDOWS_PATIENCE: Duration = Duration::from_secs(300);
+
 /// How asking Azure for a container went.
 enum Answer<T> {
     Done(T),
@@ -31,13 +39,17 @@ enum Answer<T> {
     Failed(&'static str),
 }
 /// Keeps asking while Azure is busy, a little less often each time.
-fn patiently<T>(mut ask: impl FnMut() -> Answer<T>, mut wait: impl FnMut(Duration)) -> Result<T> {
+fn patiently<T>(
+    patience: Duration,
+    mut ask: impl FnMut() -> Answer<T>,
+    mut wait: impl FnMut(Duration),
+) -> Result<T> {
     let (mut waited, mut next) = (Duration::ZERO, Duration::from_secs(20));
     loop {
         match ask() {
             Answer::Done(value) => return Ok(value),
             Answer::Failed(why) => return Err(why),
-            Answer::Busy(_) if waited >= PATIENCE => return Err("sandbox_start"),
+            Answer::Busy(_) if waited >= patience => return Err("sandbox_start"),
             Answer::Busy(told) => {
                 let pause = told
                     .unwrap_or(next)
@@ -89,6 +101,8 @@ pub struct Azure {
     pub location: String,
     pub subnet_id: String,
     pub image: String,
+    /// For trying scripts on Windows, if that's turned on.
+    pub windows_image: Option<String>,
     pub registry_server: String,
     pub registry_username: String,
     pub registry_password: Zeroizing<String>,
@@ -97,6 +111,8 @@ pub enum Target {
     /// A sandbox the operator already isolates, for example a container on an internal network.
     Http {
         url: reqwest::Url,
+        /// Another one, on Windows.
+        windows: Option<reqwest::Url>,
         token: Zeroizing<String>,
     },
     Azure(Box<Azure>),
@@ -190,6 +206,32 @@ impl Scanner {
             json!({"version":1,"nonce":nonce,"name":name,"content":STANDARD.encode(content)});
         self.ask("scan", &body, true)
     }
+    /// Whether there's a Windows sandbox too.
+    pub fn has_windows(&self) -> bool {
+        match &self.target {
+            Target::Http { windows, .. } => windows.is_some(),
+            Target::Azure(azure) => azure.windows_image.is_some(),
+        }
+    }
+    /// Blocking. Tries a script on Windows. If this fails, nothing is known, and that never counts as clean.
+    pub fn on_windows(&self, nonce: Uuid, name: &str, content: &[u8]) -> Result<WindowsAnswer> {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let body =
+            json!({"version":1,"nonce":nonce,"name":name,"content":STANDARD.encode(content)});
+        match &self.target {
+            Target::Http { windows, token, .. } => {
+                let url = windows.as_ref().ok_or("sandbox_unavailable")?;
+                self.submit(url, token, "windows", &body)
+            }
+            Target::Azure(azure) => {
+                let image = azure
+                    .windows_image
+                    .as_deref()
+                    .ok_or("sandbox_unavailable")?;
+                self.ask_azure(azure, ("Windows", image), "windows", &body, true)
+            }
+        }
+    }
     /// How many files to look at again in one sandbox. One that's shared is kept from people's uploads meanwhile.
     pub fn at_once(&self) -> i64 {
         match self.target {
@@ -218,11 +260,13 @@ impl Scanner {
         waiting: bool,
     ) -> Result<T> {
         match &self.target {
-            Target::Http { url, token } => self.submit(url, token, work, body),
+            Target::Http { url, token, .. } => self.submit(url, token, work, body),
             Target::Azure(azure) if waiting => {
-                try_again(|| self.ask_azure(azure, work, body, true))
+                try_again(|| self.ask_azure(azure, ("Linux", &azure.image), work, body, true))
             }
-            Target::Azure(azure) => self.ask_azure(azure, work, body, false),
+            Target::Azure(azure) => {
+                self.ask_azure(azure, ("Linux", &azure.image), work, body, false)
+            }
         }
     }
     fn submit<T: DeserializeOwned>(
@@ -260,10 +304,15 @@ impl Scanner {
     fn ask_azure<T: DeserializeOwned>(
         &self,
         azure: &Azure,
+        (system, image): (&str, &str),
         work: &str,
         request: &serde_json::Value,
         waiting: bool,
     ) -> Result<T> {
+        let (patience, most) = match system {
+            "Windows" => (WINDOWS_PATIENCE, WINDOWS_START),
+            _ => (PATIENCE, START),
+        };
         let token = Zeroizing::new(crate::auth::random_secret());
         let url = format!(
             "{ARM}/subscriptions/{}/resourceGroups/{}/providers/Microsoft.ContainerInstance/containerGroups/brigalow-scan-{}?{API}",
@@ -274,7 +323,7 @@ impl Scanner {
             "location": azure.location,
             "tags": {"app":"brigalow","role":"script-sandbox","started":crate::auth::now().to_string()},
             "properties": {
-                "osType": "Linux",
+                "osType": system,
                 "restartPolicy": "Never",
                 "subnetIds": [{"id": azure.subnet_id}],
                 "ipAddress": {"type":"Private","ports":[{"protocol":"TCP","port":PORT}]},
@@ -284,7 +333,7 @@ impl Scanner {
                     "password": azure.registry_password.as_str()
                 }],
                 "containers": [{"name":"sandbox","properties":{
-                    "image": azure.image,
+                    "image": image,
                     "ports": [{"protocol":"TCP","port":PORT}],
                     "resources": {"requests":{"cpu":2.0,"memoryInGB":4.0}},
                     "environmentVariables": [{"name":"SANDBOX_TOKEN","secureValue":token.as_str()}]
@@ -325,8 +374,8 @@ impl Scanner {
             tracing::warn!(status = status.as_u16(), "Azure refused to start a sandbox");
             Answer::Failed("sandbox_refused")
         };
-        patiently(start, std::thread::sleep)?;
-        let deadline = Instant::now() + START;
+        patiently(patience, start, std::thread::sleep)?;
+        let deadline = Instant::now() + most;
         let address = loop {
             if Instant::now() > deadline {
                 return Err("sandbox_start_timeout");
@@ -453,15 +502,22 @@ mod tests {
                 _ => Answer::Done("started"),
             }
         };
-        assert_eq!(patiently(ask, |w| waits.push(w.as_secs())), Ok("started"));
+        assert_eq!(
+            patiently(PATIENCE, ask, |w| waits.push(w.as_secs())),
+            Ok("started")
+        );
         assert_eq!(waits, [20, 60]);
 
         // It gives up in the end, and straight away for anything else.
         let mut waited = Duration::ZERO;
-        let never = patiently(|| Answer::<()>::Busy(None), |w| waited += w);
+        let never = patiently(PATIENCE, || Answer::<()>::Busy(None), |w| waited += w);
         assert_eq!(never, Err("sandbox_start"));
         assert!(waited >= PATIENCE && waited < PATIENCE * 2);
-        let refused = patiently(|| Answer::<()>::Failed("no"), |_| panic!("waited"));
+        let refused = patiently(
+            PATIENCE,
+            || Answer::<()>::Failed("no"),
+            |_| panic!("waited"),
+        );
         assert_eq!(refused, Err("no"));
         // Azure can't make a file wait for days, or be asked again at once.
         let mut asked = 0;
@@ -474,7 +530,10 @@ mod tests {
                 _ => Answer::Done(()),
             }
         };
-        assert_eq!(patiently(odd, |w| waits.push(w.as_secs())), Ok(()));
+        assert_eq!(
+            patiently(PATIENCE, odd, |w| waits.push(w.as_secs())),
+            Ok(())
+        );
         assert_eq!(waits, [300, 5]);
     }
 }

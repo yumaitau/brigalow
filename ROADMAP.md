@@ -57,6 +57,7 @@ None of this was in the original phases.
 | **What changed since a file was last signed,** for reviewers | AT-SCR-16 | Not yet |
 | **Plain PowerShell only** for scripts signed without a person | AT-SCR-13, AT-SCR-18 and AT-SCR-19 | Not yet |
 | **Choosing what's signed without a person:** nothing, plain scripts, or everyday Windows reports too | AT-SCR-17, against real Windows Server commands | Not yet |
+| **Trying scripts on Windows,** so fewer need a reviewer and reviewers see what they ran | AT-WIN-01 and AT-WIN-02 | [Azure](docs/proof/windows-sandbox/README.md) |
 | **Signed files:** every one, who approved it, and what's happened to it since, with a spreadsheet | AT-REG-01 | Not yet |
 | **Checking signed files again** each day, with the newest rules and list of malware | AT-AGN-01 | [Azure](docs/proof/checking-again/README.md) |
 | **Stopping one signed file,** in Brigalow and on computers with App Control | AT-AGN-03 | [Windows Server 2025 and Azure](docs/proof/block-list/README.md) |
@@ -79,8 +80,7 @@ We also wrote the [PDF and Word documents](docs/documents/README.md), pages for 
 First, in the [recommended order](docs/research/macrosine.md#recommended-order):
 
 1. Finish [testing macros in Microsoft 365 Apps](docs/proof/microsoft-365-apps/README.md). Excel works. Word, presentations, and editing or downloading a signed file need a computer with a licence.
-2. A Windows sandbox, so fewer ordinary scripts need a reviewer. It could also give reviewers more to go on for programs.
-3. A ServiceNow app.
+2. A ServiceNow app.
 
 Also planned, in no order:
 
