@@ -1713,6 +1713,27 @@ async fn every_signed_file_is_listed(
     let page = read(reviewer, "?read=no".into()).await;
     assert_eq!(listed(&page), ids(&|e| !e.1));
     assert!(page.contains(&format!("{unread} file")));
+    // Everything one person approved, for when someone else might have used their account.
+    let tenant = f.store.tenant(org);
+    let named = tenant.remember_person(
+        "script-reviewer",
+        "Rae Viewer",
+        Some("rae@example.test"),
+        &[],
+    );
+    named.await.unwrap();
+    let approved: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT request_id FROM brigalow.approval_decisions WHERE org_id=$1 AND actor='script-reviewer' AND decision='approve'",
+    )
+    .bind(org)
+    .fetch_all(&f.admin)
+    .await
+    .unwrap();
+    let theirs = ids(&|e| approved.contains(&e.0));
+    assert!(!theirs.is_empty() && theirs.len() < expect.len());
+    for q in ["?q=rae%20view", "?q=RAE@example"] {
+        assert_eq!(listed(&read(reviewer, q.into()).await), theirs, "{q}");
+    }
     // One key's files, for when a key might have been stolen.
     let key = expect[0].2.unwrap();
     let page = read(reviewer, format!("?key={key}")).await;

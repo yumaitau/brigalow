@@ -13,7 +13,7 @@ use brigalow_core::{again::Later, intake::Intake};
 pub struct Find {
     /// One person's own uploads.
     pub submitter: Option<String>,
-    /// Part of a file's name, a ticket number, a SHA-256 hash, or the name or login of whoever uploaded it.
+    /// Part of a file's name, a ticket number, a SHA-256 hash, or whoever uploaded it, approved it, or read it later.
     pub text: Option<String>,
     /// Whether a person approved it.
     pub read: Option<bool>,
@@ -75,7 +75,11 @@ macro_rules! found {
            AND ($3::text IS NULL OR strpos(lower(concat_ws(' ', i.record->>'name', i.record->>'reference', i.record->>'sha256')), lower($3)) > 0
                 OR ",
         uploaded_by!(),
-        ")
+        "
+                OR EXISTS (SELECT 1 FROM brigalow.people p WHERE p.org_id=$1
+                    AND strpos(lower(concat_ws(' ', p.name, p.login)), lower($3)) > 0
+                    AND (p.actor=c.read_by OR EXISTS (SELECT 1 FROM brigalow.approval_decisions d
+                        WHERE d.org_id=$1 AND d.request_id=r.id AND d.actor=p.actor AND d.decision='approve'))))
            AND ($4::boolean IS NULL OR r.by_a_person=$4)
            AND ($5::uuid IS NULL OR (r.record->'policy'->>'key')::uuid=$5)
            AND ($6::bigint IS NULL OR r.closed_at >= to_timestamp($6))
