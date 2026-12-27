@@ -29,7 +29,7 @@ use brigalow_crypto::{artifact, office, program};
 use brigalow_store::{
     again::Which,
     folders::{Place, Source},
-    intake::{display_state, Listed},
+    intake::{display_state, Group, Listed},
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -994,7 +994,7 @@ pub(crate) async fn summary(state: &AppState, p: &Principal) -> Result<Summary> 
     let mut listed = state
         .store
         .tenant(p.org_id)
-        .intakes((!all).then_some(p.actor.as_str()), None)
+        .intakes((!all).then_some(p.actor.as_str()), None, None)
         .await?;
     crate::again::mark(state, p.org_id, listed.iter_mut()).await?;
     let people = people_in(state, p, &listed[..listed.len().min(5)]).await?;
@@ -1054,6 +1054,16 @@ impl Show {
         (Self::Signed, "signed", "Signed"),
         (Self::Stopped, "stopped", "Not signed"),
     ];
+    /// What to ask the database for.
+    fn group(self) -> Option<Group> {
+        match self {
+            Self::All => None,
+            Self::Review => Some(Group::Review),
+            Self::Busy => Some(Group::Busy),
+            Self::Signed => Some(Group::Signed),
+            Self::Stopped => Some(Group::Stopped),
+        }
+    }
     pub(crate) fn includes(self, status: &Status) -> bool {
         match self {
             Self::All => true,
@@ -1081,19 +1091,34 @@ pub(crate) struct Filter {
     pub count: usize,
     pub current: bool,
 }
-/// Keeps the rows to show, and counts every group so nobody clicks into an empty one.
-pub(crate) fn filter(mut rows: Vec<Row>, show: Show) -> (Vec<Row>, Vec<Filter>) {
-    let filters = Show::EVERY
+/// Every group, with how many are in it, so nobody clicks into an empty one.
+fn filters(sizes: &[(Group, i64)], show: Show) -> Vec<Filter> {
+    let size = |group: Option<Group>| match group {
+        Some(group) => sizes.iter().find(|(g, _)| *g == group).map_or(0, |g| g.1),
+        None => sizes.iter().map(|g| g.1).sum(),
+    };
+    Show::EVERY
         .into_iter()
         .map(|(group, name, label)| Filter {
             name,
             label,
-            count: rows.iter().filter(|r| group.includes(&r.status)).count(),
+            count: usize::try_from(size(group.group())).unwrap_or(0),
             current: group == show,
+        })
+        .collect()
+}
+/// The same, from rows that are already here.
+#[cfg(test)]
+pub(crate) fn filter(mut rows: Vec<Row>, show: Show) -> (Vec<Row>, Vec<Filter>) {
+    let sizes: Vec<_> = Show::EVERY
+        .into_iter()
+        .filter_map(|(show, ..)| {
+            let size = rows.iter().filter(|r| show.includes(&r.status)).count();
+            Some((show.group()?, size as i64))
         })
         .collect();
     rows.retain(|r| show.includes(&r.status));
-    (rows, filters)
+    (rows, filters(&sizes, show))
 }
 #[derive(Template)]
 #[template(path = "scripts.html")]
@@ -1159,12 +1184,10 @@ async fn render_list(
     let tenant = state.store.tenant(org);
     let projects = projects(state, org).await?;
     let all = sees_all(p);
-    let mut listed = tenant
-        .intakes(
-            (!all).then_some(p.actor.as_str()),
-            (!search.is_empty()).then_some(search),
-        )
-        .await?;
+    let whose = (!all).then_some(p.actor.as_str());
+    let wanted = (!search.is_empty()).then_some(search);
+    let mut listed = tenant.intakes(whose, wanted, show.group()).await?;
+    let sizes = tenant.group_sizes(whose, wanted).await?;
     crate::again::mark(state, org, listed.iter_mut()).await?;
     let people = people_in(state, p, &listed).await?;
     let now = crate::auth::now();
@@ -1179,8 +1202,8 @@ async fn render_list(
         .iter()
         .map(|l| Row::new(l, p, now, &people))
         .collect();
-    let busy = rows.iter().any(|r| r.status.busy);
-    let (rows, filters) = filter(rows, show);
+    let busy = sizes.iter().any(|(g, n)| *g == Group::Busy && *n > 0);
+    let filters = filters(&sizes, show);
     let only = tenant.access(&p.actor).await?.file_types;
     let (takes, accept) = choices(takes(state, org), only.as_deref());
     let can_upload = p.allows(Action::Submit) && !projects.is_empty();

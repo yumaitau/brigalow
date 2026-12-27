@@ -1072,6 +1072,8 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     retention::old_files_are_deleted_and_nothing_else(&f, &author, &admin).await;
     alerts::a_feed_changes_what_can_be_signed(&mut f, service, &author, &reviewer, &admin).await;
 
+    each_part_of_the_list_goes_all_the_way_back(&f, &reviewer).await;
+
     // Two that need a person, for when there's no key to sign them with.
     let risky = b"RISKY and waiting";
     let mut stuck = vec![];
@@ -1726,6 +1728,72 @@ async fn every_signed_file_is_listed(
     assert_eq!(taken.count(), 3);
 }
 
+/// AT-SCR-08: choosing part of the list finds old uploads too, and agrees with what each file's status says.
+async fn each_part_of_the_list_goes_all_the_way_back(f: &Fixture, reviewer: &(String, String)) {
+    use brigalow_store::intake::Group;
+    let org = f.orgs[0];
+    let tenant = f.store.tenant(org);
+    // More than one page of files that are still being checked, only for this.
+    sqlx::query(
+        "INSERT INTO brigalow.script_intakes (org_id,id,project_id,submitter,content,state,record)
+         SELECT i.org_id, n.id, i.project_id, 'filler', 'x', 'scanning',
+                i.record || jsonb_build_object('id',n.id,'state','scanning')
+         FROM (SELECT * FROM brigalow.script_intakes WHERE org_id=$1 LIMIT 1) i
+         CROSS JOIN (SELECT gen_random_uuid() AS id FROM generate_series(1,101)) n",
+    )
+    .bind(org)
+    .execute(&f.admin)
+    .await
+    .unwrap();
+    let sizes = tenant.group_sizes(None, None).await.unwrap();
+    assert!(sizes.iter().any(|(g, n)| *g == Group::Busy && *n >= 101));
+    let mut kinds = 0;
+    for group in Group::EVERY {
+        let listed = tenant.intakes(None, None, Some(group)).await.unwrap();
+        let size = sizes.iter().find(|(g, _)| *g == group).map_or(0, |g| g.1);
+        assert_eq!(listed.len() as i64, size.min(100), "{group:?}");
+        for upload in listed.iter().take(40) {
+            let path = format!("/v1/orgs/{org}/scripts/{}", upload.intake.id);
+            let answer: Value = serde_json::from_slice(&fetch(f, reviewer, &path).await.2).unwrap();
+            let expected = match answer["status"].as_str().unwrap() {
+                _ if answer["blocked_since_signed"] == json!(true) => Group::Signed,
+                "signed" => Group::Signed,
+                "awaiting_approval" => Group::Review,
+                "scanning" | "signing" | "gating" => Group::Busy,
+                _ => Group::Stopped,
+            };
+            assert_eq!(expected, group, "{answer}");
+            kinds += 1;
+        }
+    }
+    assert!(kinds > 40);
+    // The oldest one that wasn't signed is on its own part of the list, though the whole list doesn't go back that far.
+    let stopped = tenant
+        .intakes(None, None, Some(Group::Stopped))
+        .await
+        .unwrap();
+    assert!(stopped.len() < 100);
+    let oldest = stopped.last().unwrap().intake.id;
+    let sql = "UPDATE brigalow.script_intakes SET created_at=created_at-interval '1 year' WHERE org_id=$1 AND id=$2";
+    let done = sqlx::query(sql).bind(org).bind(oldest).execute(&f.admin);
+    assert_eq!(done.await.unwrap().rows_affected(), 1);
+    for (show, there) in [("all", false), ("signed", false), ("stopped", true)] {
+        let page = fetch(f, reviewer, &format!("/orgs/{org}/scripts?show={show}")).await;
+        let page = String::from_utf8(page.2).unwrap();
+        assert_eq!(page.contains(&oldest.to_string()), there, "{show}");
+        assert!(page.contains(&format!("Not signed <span>{}</span>", stopped.len())));
+    }
+    let gone =
+        sqlx::query("DELETE FROM brigalow.script_intakes WHERE org_id=$1 AND submitter='filler'");
+    assert_eq!(
+        gone.bind(org)
+            .execute(&f.admin)
+            .await
+            .unwrap()
+            .rows_affected(),
+        101
+    );
+}
 /// AT-DAY-01: an administrator sees what they'd otherwise go looking for each day.
 async fn the_overview_has_the_daily_check(
     f: &Fixture,

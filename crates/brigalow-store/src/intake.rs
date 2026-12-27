@@ -62,6 +62,42 @@ macro_rules! lost {
     };
 }
 
+/// Which part of the list of uploads to show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    /// Waiting for a person.
+    Review,
+    Busy,
+    /// Even if it's been blocked since.
+    Signed,
+    Stopped,
+}
+impl Group {
+    pub const EVERY: [Self; 4] = [Self::Review, Self::Busy, Self::Signed, Self::Stopped];
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Review => "review",
+            Self::Busy => "busy",
+            Self::Signed => "signed",
+            Self::Stopped => "stopped",
+        }
+    }
+}
+/// Uploads for some people and a search, each with the group it's in. The website works out the same thing in
+/// `outcome::state`, and a test holds the two together.
+macro_rules! chosen {
+    () => {
+        " FROM brigalow.script_intakes i LEFT JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
+         CROSS JOIN LATERAL (SELECT CASE
+             WHEN i.state IN ('blocked','failed') THEN 'stopped'
+             WHEN i.state='scanning' OR r.state IS NULL OR r.state IN ('signing','gating') THEN 'busy'
+             WHEN r.state='awaiting_approval' THEN 'review'
+             WHEN r.state='signed' THEN 'signed'
+             ELSE 'stopped' END AS name) g
+         WHERE i.org_id=$1 AND ($2::text IS NULL OR i.submitter=$2)
+           AND ($3::text IS NULL OR strpos(lower(concat_ws(' ', i.record->>'name', i.record->>'reference', i.record->>'sha256')), lower($3)) > 0)"
+    };
+}
 /// What the daily check looks for. Files are named, because a list of the latest uploads may not go back far enough.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Daily {
@@ -307,6 +343,7 @@ impl Tenant {
         &self,
         submitter: Option<&str>,
         search: Option<&str>,
+        group: Option<Group>,
     ) -> Result<Vec<Listed>, Error> {
         let mut tx = self.begin().await?;
         type Row = (
@@ -320,14 +357,14 @@ impl Tenant {
             "SELECT i.record, floor(extract(epoch FROM i.created_at))::bigint,
                     floor(extract(epoch FROM i.checked_at))::bigint, floor(extract(epoch FROM i.deleted_at))::bigint, ",
             progress!(),
-            " FROM brigalow.script_intakes i LEFT JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
-             WHERE i.org_id=$1 AND ($2::text IS NULL OR i.submitter=$2)
-               AND ($3::text IS NULL OR strpos(lower(concat_ws(' ', i.record->>'name', i.record->>'reference', i.record->>'sha256')), lower($3)) > 0)
+            chosen!(),
+            " AND ($4::text IS NULL OR g.name=$4)
              ORDER BY i.created_at DESC, i.id LIMIT 100"
         ))
         .bind(self.org_id)
         .bind(submitter)
         .bind(search)
+        .bind(group.map(Group::as_str))
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -344,6 +381,31 @@ impl Tenant {
                 },
             )
             .collect())
+    }
+
+    /// How many uploads are in each group, for the same people and search. Not only the latest.
+    pub async fn group_sizes(
+        &self,
+        submitter: Option<&str>,
+        search: Option<&str>,
+    ) -> Result<Vec<(Group, i64)>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<(String, i64)> = sqlx::query_as(concat!(
+            "SELECT g.name, count(*)",
+            chosen!(),
+            " GROUP BY g.name"
+        ))
+        .bind(self.org_id)
+        .bind(submitter)
+        .bind(search)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let known = |(name, n): (String, i64)| {
+            let group = Group::EVERY.into_iter().find(|g| g.as_str() == name)?;
+            Some((group, n))
+        };
+        Ok(rows.into_iter().filter_map(known).collect())
     }
     /// Commits evidence and its decision once. A late or duplicate result changes nothing.
     pub async fn finish_scan(
