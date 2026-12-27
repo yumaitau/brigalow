@@ -1740,6 +1740,39 @@ async fn every_signed_file_is_listed(
     assert_eq!(listed(&page), ids(&|e| e.2 == Some(key)));
     let page = read(reviewer, format!("?key={}", Uuid::new_v4())).await;
     assert!(listed(&page).is_empty() && page.contains("Nothing matches"));
+    // Files with no timestamp stop working when the certificate expires, so someone has to be able to list them.
+    let stamp = |id: Uuid, value: &'static str| {
+        sqlx::query("UPDATE brigalow.sign_requests SET record=jsonb_set(record,'{timestamp}',$3::jsonb) WHERE org_id=$1 AND id=$2")
+            .bind(org)
+            .bind(id)
+            .bind(value)
+            .execute(&f.admin)
+    };
+    let bare: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM brigalow.sign_requests WHERE org_id=$1 AND jsonb_typeof(record->'timestamp') IS DISTINCT FROM 'array'",
+    )
+    .bind(org)
+    .fetch_all(&f.admin)
+    .await
+    .unwrap();
+    let one = ids(&|e| e.2 == Some(key) && bare.contains(&e.0))[0];
+    stamp(one, "[1]").await.unwrap();
+    let page = read(reviewer, "?timestamp=no".into()).await;
+    assert_eq!(listed(&page), ids(&|e| bare.contains(&e.0) && e.0 != one));
+    assert!(page.contains("Only files with no timestamp"));
+    let page = read(reviewer, format!("?key={key}&timestamp=no")).await;
+    let left = ids(&|e| e.2 == Some(key) && bare.contains(&e.0) && e.0 != one);
+    assert_eq!(listed(&page), left);
+    // The key's page has the same number.
+    let find = |unstamped| brigalow_store::register::Find {
+        key: Some(key),
+        unstamped,
+        ..Default::default()
+    };
+    let count = tenant.count_signed(&find(true)).await.unwrap().0;
+    assert_eq!(count, left.len() as i64);
+    assert!(tenant.count_signed(&find(false)).await.unwrap().0 > count);
+    stamp(one, "null").await.unwrap();
     // A page starts after the last one on the page before.
     let page = read(reviewer, format!("?after={}", expect[1].0)).await;
     assert_eq!(listed(&page), ids(&|_| true)[2..]);
@@ -1749,7 +1782,12 @@ async fn every_signed_file_is_listed(
         listed(&read(reviewer, "?from=2020-01-01".into()).await).len(),
         expect.len()
     );
-    for wrong in ["?read=maybe", "?key=nonsense", "?after=nonsense"] {
+    for wrong in [
+        "?read=maybe",
+        "?timestamp=maybe",
+        "?key=nonsense",
+        "?after=nonsense",
+    ] {
         let (status, ..) = fetch(f, reviewer, &format!("/orgs/{org}/signed{wrong}")).await;
         assert_eq!(status, 400, "{wrong}");
     }

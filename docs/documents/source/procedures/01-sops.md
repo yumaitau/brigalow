@@ -264,7 +264,7 @@ We rehearsed these steps on a test site in Azure, with a throwaway certificate a
 **Set up the new key**
 
 1. Open **Keys** and check when the certificate ends. From 30 days before, there's also a number next to **Keys** in the menu.
-2. Find out whether your signed files have timestamps. If they don't, every one has to be signed again before that date. Make a list now.
+2. Choose the key and look at **Timestamps**. If any files have none, they stop working on that date, so each has to be signed again first. Choose **See them**, then **Download for Excel**, and keep that list.
 3. Open a working session (*Azure Deployment Guide*, section 12). Step 4 restarts Brigalow. Files being checked start again by themselves, so they take a few minutes longer.
 4. Make the new key in the vault and connect it. Put the month in its name:
 
@@ -301,7 +301,7 @@ We rehearsed these steps on a test site in Azure, with a throwaway certificate a
     Then store the private folder again.
 
 13. Leave the old key **active** on the **Keys** page for as long as people need to download files it signed. It can't sign anything new, because it's no longer connected.
-14. If your old files have no timestamps, sign them again. Upload the originals, because Brigalow doesn't accept a script, program or installer that's already signed.
+14. Sign the files on your list from step 2 again. Upload the originals, because Brigalow doesn't accept a script, program or installer that's already signed.
 
 **Check it worked.** A newly signed script and an old one both show `Valid` on a normal computer. If you sign programs, a new one and an old one both run where App Control is on. **Policies** shows the new ones as **In use for uploads**.
 
@@ -360,7 +360,7 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
 
 **Find out what was signed**
 
-If you can still open Brigalow and you trust the server, start with **Keys**, choose the key, then **See the files it signed**. **Download for Excel** gives you the list. The next two steps don't rely on the server, so do them as well.
+If you can still open Brigalow and you trust the server, start with **Keys**, choose the key, then **See the files it signed**. You need to be an administrator, approver or auditor. **Download for Excel** gives you the list. The next two steps don't rely on the server, so do them as well.
 
 4. Get every signature Brigalow asked for. In your SIEM:
 

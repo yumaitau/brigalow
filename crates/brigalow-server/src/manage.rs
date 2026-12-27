@@ -238,6 +238,11 @@ pub(crate) struct KeyTemplate {
     pub in_use_summary: Option<&'static str>,
     /// How many requests it still has to sign.
     pub waiting: i64,
+    /// How many uploaded files it signed, and how many of those have no timestamp.
+    pub signed: (i64, i64),
+    /// Whether the person looking can list everyone's files. Someone who's only a key custodian can't, and an
+    /// empty list would look as if the key had signed nothing.
+    pub lists_files: bool,
     /// Whether it can sign, so "Nothing" is worth saying.
     pub active: bool,
     pub can_manage_keys: bool,
@@ -520,8 +525,30 @@ fn upload_use(policy: &Policy, in_use: &[(Uuid, String, bool)]) -> (Option<&'sta
 }
 
 impl KeyTemplate {
+    /// Adds what it still has to sign, and which files it signed have no timestamp.
+    async fn counted(mut self, tenant: &brigalow_store::Tenant, p: &Principal) -> Result<Self> {
+        self.lists_files = crate::intake::sees_all(p);
+        let waiting = tenant.waiting_for_key(self.id).await?;
+        let find = |unstamped| brigalow_store::register::Find {
+            key: Some(self.id),
+            unstamped,
+            ..Default::default()
+        };
+        let (all, unstamped) = match self.signs_uploads {
+            true => (
+                tenant.count_signed(&find(false)).await?.0,
+                tenant.count_signed(&find(true)).await?.0,
+            ),
+            false => (0, 0),
+        };
+        Ok(self.with_waiting(waiting).with_signed(all, unstamped))
+    }
     pub(crate) fn with_waiting(mut self, waiting: i64) -> Self {
         self.waiting = waiting;
+        self
+    }
+    pub(crate) fn with_signed(mut self, all: i64, unstamped: i64) -> Self {
+        self.signed = (all, unstamped);
         self
     }
     pub(crate) fn with_in_use(
@@ -650,6 +677,8 @@ pub(crate) fn key_detail_view(
         in_use_tone: "new",
         in_use_summary: None,
         waiting: 0,
+        signed: (0, 0),
+        lists_files: true,
         active: record.state == KeyState::Active,
         can_manage_keys,
         managed,
@@ -1125,7 +1154,8 @@ pub async fn key_page(
             None,
         )
         .with_in_use(&policies, &record, &in_use, now)
-        .with_waiting(tenant.waiting_for_key(id).await?)
+        .counted(&tenant, &credential.principal)
+        .await?
         .render(),
     )
 }
@@ -1244,7 +1274,8 @@ pub async fn mutate_key_form(
                             error,
                         )
                         .with_in_use(&policies, &rec, &in_use, now)
-                        .with_waiting(state.store.tenant(org).waiting_for_key(id).await?)
+                        .counted(&state.store.tenant(org), &cred.principal)
+                        .await?
                         .render(),
                     )?,
                 )

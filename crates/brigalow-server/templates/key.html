@@ -56,8 +56,9 @@
 <dt>Project</dt><dd>{{ project }}</dd>
 <dt>Kept in</dt><dd><code>{{ backend }}</code></dd>
 <dt>Algorithm</dt><dd>{{ algorithm }}</dd>
-<dt>For</dt><dd>{{ purpose }}{% if offline %}. Offline: it only signs while a release window is open{% endif %}{% if signs_uploads %}. <a href="/orgs/{{ shell.org }}/signed?key={{ id }}">See the files it signed</a>{% endif %}</dd>
-{% if active || waiting > 0 %}<dt>Still to sign</dt><dd>{% if waiting == 0 %}Nothing{% else %}{{ waiting }} request{% if waiting != 1 %}s{% endif %}{% endif %}</dd>
+<dt>For</dt><dd>{{ purpose }}{% if offline %}. Offline: it only signs while a release window is open{% endif %}{% if signs_uploads %}{% if lists_files %}. <a href="/orgs/{{ shell.org }}/signed?key={{ id }}">See the files it signed</a>{% else %}. It has signed {{ signed.0 }} file{% if signed.0 != 1 %}s{% endif %}. An administrator, approver or auditor can list them{% endif %}{% endif %}</dd>
+{% if signs_uploads && signed.0 > 0 %}<dt>Timestamps</dt><dd>{% if signed.1 == 0 %}On every file it signed, so they keep working after the certificate expires{% else %}{% if signed.1 == 1 %}1 file has none, so it stops{% else %}{{ signed.1 }} files have none, so they stop{% endif %} working when the certificate expires.{% if lists_files %} <a href="/orgs/{{ shell.org }}/signed?key={{ id }}&timestamp=no">See {% if signed.1 == 1 %}it{% else %}them{% endif %}</a>{% endif %}{% endif %}</dd>
+{% endif %}{% if active || waiting > 0 %}<dt>Still to sign</dt><dd>{% if waiting == 0 %}Nothing{% else %}{{ waiting }} request{% if waiting != 1 %}s{% endif %}{% endif %}</dd>
 {% endif %}<dt>Trust</dt><dd><span class="badge"{% if !trust_tone.is_empty() %} data-tone="{{ trust_tone }}"{% endif %}>{{ trust_label }}</span>{% if let Some(a) = &anchor %} {{ a }}{% endif %}</dd>
 <dt>Public key’s SHA-256</dt><dd><code>{% for part in public_fingerprint.split(':') %}{% if !loop.first %}:<wbr>{% endif %}{{ part }}{% endfor %}</code></dd>
 </dl>

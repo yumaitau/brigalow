@@ -63,6 +63,12 @@ impl Read {
         }
     }
 }
+/// Only `no` means anything, so a link can't ask for something that isn't there.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Timestamp {
+    No,
+}
 #[derive(Deserialize)]
 pub struct RegisterQuery {
     #[serde(default)]
@@ -70,6 +76,7 @@ pub struct RegisterQuery {
     #[serde(default)]
     q: String,
     key: Option<Uuid>,
+    timestamp: Option<Timestamp>,
     after: Option<Uuid>,
     #[serde(flatten)]
     period: Period,
@@ -83,6 +90,7 @@ impl RegisterQuery {
             text: (!text.is_empty()).then_some(text),
             read: self.read.choice(),
             key: self.key,
+            unstamped: self.timestamp.is_some(),
             since: self.read.since(),
             listed: crate::again::listed(state, p.org_id).await?,
             from: self.period.from(),
@@ -97,6 +105,9 @@ impl RegisterQuery {
         }
         if let Some(key) = self.key {
             query.append_pair("key", &key.to_string());
+        }
+        if self.timestamp.is_some() {
+            query.append_pair("timestamp", "no");
         }
         query.finish()
     }
@@ -181,6 +192,8 @@ pub(crate) struct RegisterTemplate {
     pub read: &'static str,
     pub groups: Vec<Group>,
     pub key: Option<Uuid>,
+    /// Whether only files with no timestamp are showing.
+    pub unstamped: bool,
     /// Whether the person looking is a reviewer.
     pub reviews: bool,
     pub carry: String,
@@ -241,6 +254,7 @@ pub async fn page(
         read: read.map_or("all", |r| r.1),
         groups: Read::EVERY.map(group).into(),
         key: query.key,
+        unstamped: find.unstamped,
         reviews: match state.intake.as_ref() {
             Some(service) => crate::again::reviews_any(&state, p, service.projects(org)).await?,
             None => false,
@@ -411,6 +425,7 @@ pub(crate) fn sample(shell: Shell, entries: Vec<Entry>, read: &'static str) -> R
         read,
         groups: Read::EVERY.map(group).into(),
         key: None,
+        unstamped: false,
         reviews: true,
         carry: String::new(),
         total: 312,

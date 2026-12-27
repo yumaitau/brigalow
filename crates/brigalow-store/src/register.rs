@@ -18,6 +18,8 @@ pub struct Find {
     /// Whether a person approved it.
     pub read: Option<bool>,
     pub key: Option<Uuid>,
+    /// Only ones with no timestamp. They stop working when the certificate expires.
+    pub unstamped: bool,
     /// Only ones that something has happened to since.
     pub since: Option<Since>,
     /// Files that a threat list has named since. They're blocked too.
@@ -84,7 +86,8 @@ macro_rules! found {
            AND ($5::uuid IS NULL OR (r.record->'policy'->>'key')::uuid=$5)
            AND ($6::bigint IS NULL OR r.closed_at >= to_timestamp($6))
            AND ($7::bigint IS NULL OR r.closed_at < to_timestamp($7))
-           AND ($8::text IS NULL OR s.since=$8)"
+           AND ($8::text IS NULL OR s.since=$8)
+           AND (NOT $10::boolean OR r.record->>'timestamp' IS NULL)"
         )
     };
 }
@@ -119,8 +122,8 @@ impl Tenant {
             ", (r.record->'policy'->>'key')::uuid, i.folder_path, c.found, c.read_by, c.stopped_reason, s.since, ",
             last_look!(),
             found!(),
-            " AND ($10::uuid IS NULL OR (r.closed_at, r.id) < (SELECT b.closed_at, b.id FROM brigalow.sign_requests b WHERE b.org_id=$1 AND b.id=$10))
-             ORDER BY r.closed_at DESC, r.id DESC LIMIT $11"
+            " AND ($11::uuid IS NULL OR (r.closed_at, r.id) < (SELECT b.closed_at, b.id FROM brigalow.sign_requests b WHERE b.org_id=$1 AND b.id=$11))
+             ORDER BY r.closed_at DESC, r.id DESC LIMIT $12"
         ))
         .bind(self.org_id)
         .bind(&find.submitter)
@@ -131,6 +134,7 @@ impl Tenant {
         .bind(find.to)
         .bind(find.since.map(Since::as_str))
         .bind(&find.listed)
+        .bind(find.unstamped)
         .bind(after)
         .bind(limit)
         .fetch_all(&mut *tx)
@@ -188,6 +192,7 @@ impl Tenant {
         .bind(find.to)
         .bind(find.since.map(Since::as_str))
         .bind(&find.listed)
+        .bind(find.unstamped)
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;

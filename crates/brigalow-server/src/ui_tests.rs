@@ -2231,7 +2231,7 @@ fn pages() -> Vec<(&'static str, String)> {
             let mut policies = used.map(|(name, _)| upload_policy(200, name, &key));
             policies[1].id = Uuid::from_u128(201);
             let used = used.map(|(name, reviewed)| (key.project, name.to_string(), reviewed));
-            render(key_page(&key, false).with_in_use(&policies, &key, &used, NOW).with_waiting(3).render())
+            render(key_page(&key, false).with_in_use(&policies, &key, &used, NOW).with_waiting(3).with_signed(312, 12).render())
         }),
         (
             "siem",
@@ -3777,6 +3777,16 @@ fn keys_and_policies_pages_say_what_each_thing_does_before_someone_does_it() {
     assert!(page("key-in-use").contains("<dt>Still to sign</dt><dd>3 requests</dd>"));
     assert!(page("key-in-use").contains("3 requests are still waiting for this key."));
     assert!(!page("key-detail").contains("Still to sign"));
+    assert!(page("key-in-use").contains("12 files have none, so they stop working"));
+    assert!(page("key-in-use").contains("&timestamp=no\">See them</a>"));
+    // Someone who's only a key custodian can't list everyone's files, so nothing sends them to an empty list.
+    let key = signing_key(103, KeyState::Active, Purpose::Intake);
+    let mut only = key_page(&key, false).with_signed(312, 12);
+    only.lists_files = false;
+    let only = only.render().unwrap();
+    assert!(only
+        .contains("It has signed 312 files. An administrator, approver or auditor can list them"));
+    assert!(only.contains("12 files have none") && !only.contains("/signed?key="));
     has(
         "policies",
         &[
