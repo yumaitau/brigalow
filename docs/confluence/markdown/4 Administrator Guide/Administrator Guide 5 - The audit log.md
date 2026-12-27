@@ -29,11 +29,11 @@ Assessors often ask for this first. **Signed files** lists every file Brigalow h
 1.  Open **Scripts** and choose **Signed files** at the top.
 2.  Choose **Automatic checks only** for files nobody read before they were signed, or **Approved by a person** for the rest.
 3.  To look at a period, set **From** and **To** before you search. You can also search for a file’s name or a ticket number.
-4.  Choose **Download for Excel** for everything the search found. It has the approvers’ full names, the ticket number, what the checks found, and the fingerprint of each original.
+4.  Choose **Download for Excel** for everything the search found. It has the approvers’ full names, the ticket number, what the checks found, when it was last checked again, and the fingerprint of each original.
 
 Files stay on the list after Brigalow deletes its copies. People who only upload see their own files here.
 
-**Brigalow checks these files again every day,** with its newest rules and list of malware. Two labels can appear:
+**Brigalow checks these files again every day,** with its newest rules and list of malware. Each file’s page says when, beside **Checked**. If a check couldn’t finish, it says that instead, and Brigalow tries again within a day. Two labels can appear:
 
 | Label | What it means | What to do |
 |----|----|----|
