@@ -46,6 +46,8 @@ pub(crate) struct ListTemplate {
     pub search: String,
     pub waiting: Vec<Row>,
     pub people: Vec<Row>,
+    /// What an access review should put right. Left out of a search.
+    pub gaps: Vec<String>,
     /// There are more people than Brigalow lists.
     pub cut_short: bool,
     /// API tokens that still work. Left out of a search, which is for people.
@@ -303,6 +305,10 @@ pub async fn list(
     let wanted = query.q.trim().to_lowercase();
     let rows = state.store.tenant(org).users().await?;
     let cut_short = cut_short(&rows);
+    let gaps = match wanted.is_empty() {
+        true => gaps(&rows),
+        false => vec![],
+    };
     let rows = rows
         .iter()
         .map(|u| row(u, Provider::of(&state, org, &u.actor).name))
@@ -326,11 +332,37 @@ pub async fn list(
             search: query.q.trim().into(),
             waiting,
             people,
+            gaps,
             cut_short,
             tokens: tokens.iter().map(|t| TokenRow::new(t, &named)).collect(),
         }
         .render(),
     )
+}
+/// What's wrong with who has which role, for everyone who can sign in.
+pub(crate) fn gaps(users: &[User]) -> Vec<String> {
+    let with = |role: Role| {
+        users
+            .iter()
+            .filter(move |u| !u.access.blocked && u.roles().contains(&role))
+    };
+    let mut gaps = vec![];
+    if with(Role::OrgAdmin).count() == 1 {
+        gaps.push("Only one person is an administrator. Nobody can change their own access, so a second one is the way back in.".into());
+    }
+    match with(Role::Approver).count() {
+        0 => {
+            gaps.push("Nobody is an approver, so nothing that needs a person can be signed.".into())
+        }
+        1 => gaps.push(
+            "Only one person is an approver, and they can\u{2019}t approve their own files.".into(),
+        ),
+        _ => {}
+    }
+    for user in with(Role::OrgAdmin).filter(|u| u.roles().contains(&Role::KeyCustodian)) {
+        gaps.push(format!("{} is both an administrator and a key custodian. Give one of those jobs to someone else.", user.name));
+    }
+    gaps
 }
 /// Whether there are people that `users` left out.
 fn cut_short(users: &[User]) -> bool {

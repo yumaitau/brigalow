@@ -20,8 +20,7 @@
     - Do they still work here, in the same job?
     - Have they used it in the last three months? Sort the list by **Days since then**.
     - Does each submitter still need every type of file they can upload? Look hardest at programs and installers.
-    - Is anyone both an administrator and a key custodian? Split them up.
-    - Are there still at least two administrators and two approvers?
+    - Does **Users** say **Check who has these roles**? It shows if anyone is both an administrator and a key custodian, or if there’s only one administrator or approver. Put those right.
 
 4.  Change or block people with SOPs 2 and 3.
 

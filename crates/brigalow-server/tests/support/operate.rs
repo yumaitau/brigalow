@@ -165,6 +165,17 @@ async fn at_usr_01_administrators_decide_who_gets_in() {
     );
     assert!(kims.ends_with("(priya@example.test)\"") && !sheet.contains("\"You\""));
 
+    // Priya is the only administrator, and nobody can approve anything. A search is only for finding people.
+    let roles = [
+        "Only one person is an administrator",
+        "Nobody is an approver",
+    ];
+    let (_, page) = get(&f, &admin, &users).await;
+    let (_, search) = get(&f, &admin, &format!("{users}?q=kim")).await;
+    assert!(roles
+        .iter()
+        .all(|r| page.contains(r) && !search.contains(r)));
+
     // However many people have signed in without getting access, nobody who has it is left out.
     sqlx::query("INSERT INTO brigalow.people (org_id,actor,name) SELECT $1, 'stranger-'||n, 'Aaron '||n FROM generate_series(1,5000) n")
         .bind(org)

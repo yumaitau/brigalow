@@ -10,6 +10,7 @@
 <tbody>{% for r in waiting %}<tr><td data-label="Name"><a class="cell-link" href="/orgs/{{ shell.org }}/users/{{ r.key }}">{{ r.name }}</a></td><td data-label="Sign-in name">{{ r.login }}</td><td data-label="Signed in">{{ r.seen }}</td></tr>{% endfor %}</tbody>
 </table>
 </section>{% endif %}
+{% if !gaps.is_empty() %}<section class="panel" data-tone="warn" aria-labelledby="gaps-heading"><div class="panel-header"><h2 id="gaps-heading">Check who has these roles</h2></div><ul class="panel-body bullets">{% for gap in gaps %}<li>{{ gap }}</li>{% endfor %}</ul></section>{% endif %}
 <section class="panel" aria-labelledby="people-heading">
 <div class="panel-header"><h2 id="people-heading">People</h2><p>To add someone, ask them to sign in once.{% if cut_short %} {{ crate::users::CUT_SHORT }}{% endif %}</p></div>
 {% if people.is_empty() %}<p class="empty">{% if search.is_empty() %}Nobody yet.{% else %}Nobody matches “{{ search }}”.{% endif %}</p>{% else %}<table class="table">

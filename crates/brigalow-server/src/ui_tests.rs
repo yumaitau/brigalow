@@ -143,6 +143,35 @@ fn token(id: u128, owner: &str, days: i64) -> brigalow_store::identity::Token {
     }
 }
 #[test]
+fn the_users_page_says_what_is_wrong_with_the_roles() {
+    let person = |name: &str, roles: &[Role]| user(name, roles, &[], false);
+    let fine = [
+        person("Ann", &[Role::OrgAdmin, Role::Approver]),
+        person("Bo", &[Role::OrgAdmin]),
+        person("Cy", &[Role::Approver]),
+        person("Di", &[Role::KeyCustodian]),
+    ];
+    assert!(users::gaps(&fine).is_empty());
+    let (_, page) = pages()
+        .into_iter()
+        .find(|(n, _)| *n == "users-gaps")
+        .unwrap();
+    for text in [
+        "Only one person is an administrator",
+        // Jo is blocked, so doesn't count.
+        "Only one person is an approver, and they can\u{2019}t approve their own files",
+        "Priya Shah is both an administrator and a key custodian",
+    ] {
+        assert!(page.contains(text), "{text}");
+    }
+    let nobody = users::gaps(&[
+        person("Ann", &[Role::OrgAdmin]),
+        person("Bo", &[Role::OrgAdmin]),
+    ]);
+    assert_eq!(nobody.len(), 1);
+    assert!(nobody[0].starts_with("Nobody is an approver"));
+}
+#[test]
 fn the_list_of_users_has_what_an_access_review_asks() {
     let mut sam = user("Sam Riley", &[], &[Role::Submitter], false);
     sam.seen_at = NOW - 100 * 86_400;
@@ -1901,6 +1930,7 @@ fn pages() -> Vec<(&'static str, String)> {
                         users::row(&user("Priya Shah", &[Role::OrgAdmin], &[], false), ENTRA),
                         users::row(&user("Sam Riley", &[], &[Role::Submitter], false), ENTRA),
                     ],
+                    gaps: vec![],
                     cut_short: false,
                     tokens: vec![
                         users::TokenRow::new(&token(1, "priya", 3), &people("priya")),
@@ -1910,6 +1940,23 @@ fn pages() -> Vec<(&'static str, String)> {
                 .render(),
             ),
         ),
+        ("users-gaps", {
+            let users = [
+                user("Alex Chen", &[Role::Approver], &[], false),
+                user("Jo Nguyen", &[Role::Approver], &[], true),
+                user("Priya Shah", &[Role::OrgAdmin, Role::KeyCustodian], &[], false),
+            ];
+            let page = users::ListTemplate {
+                shell: administrator("users"),
+                search: String::new(),
+                waiting: vec![],
+                people: users.iter().map(|u| users::row(u, ENTRA)).collect(),
+                gaps: users::gaps(&users),
+                cut_short: false,
+                tokens: vec![],
+            };
+            render(page.render())
+        }),
         (
             "user",
             render(
