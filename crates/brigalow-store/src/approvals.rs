@@ -85,6 +85,23 @@ impl Tenant {
         Ok(rows)
     }
 
+    /// How many requests this key still has to sign: waiting for a decision, or being signed now.
+    pub async fn waiting_for_key(&self, key: Uuid) -> Result<i64, Error> {
+        let mut tx = self.begin().await?;
+        let waiting = sqlx::query_scalar(
+            "SELECT count(*) FROM brigalow.sign_requests WHERE org_id=$1
+               AND (state IN ('gating','signing') OR (state='awaiting_approval'
+                 AND (record->'approval'->>'expires_at')::bigint>floor(extract(epoch FROM clock_timestamp()))::bigint))
+               AND $2::text IN (record->'policy'->>'key', record->'policy'->>'attestation_key', record->'key'->'key'->>'id')",
+        )
+        .bind(self.org_id)
+        .bind(key.to_string())
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(waiting)
+    }
+
     pub(crate) async fn now(tx: &mut Transaction<'_, Postgres>) -> Result<i64, Error> {
         Ok(
             sqlx::query_scalar("SELECT floor(extract(epoch FROM clock_timestamp()))::bigint")

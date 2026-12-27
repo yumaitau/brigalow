@@ -2231,7 +2231,7 @@ fn pages() -> Vec<(&'static str, String)> {
             let mut policies = used.map(|(name, _)| upload_policy(200, name, &key));
             policies[1].id = Uuid::from_u128(201);
             let used = used.map(|(name, reviewed)| (key.project, name.to_string(), reviewed));
-            render(key_page(&key, false).with_in_use(&policies, &key, &used, NOW).render())
+            render(key_page(&key, false).with_in_use(&policies, &key, &used, NOW).with_waiting(3).render())
         }),
         (
             "siem",
@@ -3774,6 +3774,9 @@ fn keys_and_policies_pages_say_what_each_thing_does_before_someone_does_it() {
         ],
     );
     assert!(!page("key-in-use").contains(">In use</span>"));
+    assert!(page("key-in-use").contains("<dt>Still to sign</dt><dd>3 requests</dd>"));
+    assert!(page("key-in-use").contains("3 requests are still waiting for this key."));
+    assert!(!page("key-detail").contains("Still to sign"));
     has(
         "policies",
         &[

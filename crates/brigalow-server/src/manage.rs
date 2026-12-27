@@ -236,6 +236,10 @@ pub(crate) struct KeyTemplate {
     pub in_use_tone: &'static str,
     /// Summary shown above bound policies when at least one is in use for uploaded files.
     pub in_use_summary: Option<&'static str>,
+    /// How many requests it still has to sign.
+    pub waiting: i64,
+    /// Whether it can sign, so "Nothing" is worth saying.
+    pub active: bool,
     pub can_manage_keys: bool,
     pub managed: bool,
     /// The certificate is replaced by the service that holds the key.
@@ -516,6 +520,10 @@ fn upload_use(policy: &Policy, in_use: &[(Uuid, String, bool)]) -> (Option<&'sta
 }
 
 impl KeyTemplate {
+    pub(crate) fn with_waiting(mut self, waiting: i64) -> Self {
+        self.waiting = waiting;
+        self
+    }
     pub(crate) fn with_in_use(
         mut self,
         policies: &[Policy],
@@ -641,6 +649,8 @@ pub(crate) fn key_detail_view(
         in_use_policies: vec![],
         in_use_tone: "new",
         in_use_summary: None,
+        waiting: 0,
+        active: record.state == KeyState::Active,
         can_manage_keys,
         managed,
         renews: renews_itself(record),
@@ -1115,6 +1125,7 @@ pub async fn key_page(
             None,
         )
         .with_in_use(&policies, &record, &in_use, now)
+        .with_waiting(tenant.waiting_for_key(id).await?)
         .render(),
     )
 }
@@ -1233,6 +1244,7 @@ pub async fn mutate_key_form(
                             error,
                         )
                         .with_in_use(&policies, &rec, &in_use, now)
+                        .with_waiting(state.store.tenant(org).waiting_for_key(id).await?)
                         .render(),
                     )?,
                 )

@@ -27,7 +27,8 @@
 <p>This can’t be undone.</p>{% if !in_use_policies.is_empty() %}
 <p>The server’s settings still point uploaded files to {% for name in in_use_policies %}{% if !loop.first %}, {% endif %}<code>{{ name }}</code>{% endfor %}.</p>{% endif %}
 <div class="actions"><button data-slot="button" data-variant="destructive" name="do" value="retire" type="submit">Retire key</button>{% else %}<h2 id="stop-heading">Disable this key for good?</h2>
-<p>You can’t turn it back on. Brigalow will stop signing with it, and nobody will be able to download the files it signed. Copies people already have stay signed.</p>{% if !in_use_policies.is_empty() %}
+<p>You can’t turn it back on. Brigalow will stop signing with it, and nobody will be able to download the files it signed. Copies people already have stay signed.</p>{% if waiting > 0 %}
+<p><strong>{% if waiting == 1 %}1 request is{% else %}{{ waiting }} requests are{% endif %} still waiting for this key.</strong> {% if waiting == 1 %}It{% else %}They{% endif %} can’t be signed after this, so the files need to be uploaded again.</p>{% endif %}{% if !in_use_policies.is_empty() %}
 <p><strong>Uploaded files are using this key right now</strong> ({% for name in in_use_policies %}{% if !loop.first %}, {% endif %}<code>{{ name }}</code>{% endfor %}). Disabling it will stop new uploads from being signed until whoever runs the server switches the settings to another policy.</p>{% endif %}
 <div class="actions"><button data-slot="button" data-variant="destructive" name="do" value="disable" type="submit">Disable key</button>{% endif %}<button data-slot="button" type="button" popovertarget="stop" popovertargetaction="hide">Cancel</button></div>
 </form>
@@ -56,7 +57,8 @@
 <dt>Kept in</dt><dd><code>{{ backend }}</code></dd>
 <dt>Algorithm</dt><dd>{{ algorithm }}</dd>
 <dt>For</dt><dd>{{ purpose }}{% if offline %}. Offline: it only signs while a release window is open{% endif %}{% if signs_uploads %}. <a href="/orgs/{{ shell.org }}/signed?key={{ id }}">See the files it signed</a>{% endif %}</dd>
-<dt>Trust</dt><dd><span class="badge"{% if !trust_tone.is_empty() %} data-tone="{{ trust_tone }}"{% endif %}>{{ trust_label }}</span>{% if let Some(a) = &anchor %} {{ a }}{% endif %}</dd>
+{% if active || waiting > 0 %}<dt>Still to sign</dt><dd>{% if waiting == 0 %}Nothing{% else %}{{ waiting }} request{% if waiting != 1 %}s{% endif %}{% endif %}</dd>
+{% endif %}<dt>Trust</dt><dd><span class="badge"{% if !trust_tone.is_empty() %} data-tone="{{ trust_tone }}"{% endif %}>{{ trust_label }}</span>{% if let Some(a) = &anchor %} {{ a }}{% endif %}</dd>
 <dt>Public key’s SHA-256</dt><dd><code>{% for part in public_fingerprint.split(':') %}{% if !loop.first %}:<wbr>{% endif %}{{ part }}{% endfor %}</code></dd>
 </dl>
 </section>

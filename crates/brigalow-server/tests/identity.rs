@@ -2407,11 +2407,40 @@ async fn at_apr_01_03_and_rel_01_02_individual_decisions_and_atomic_caps() {
             .0,
         409
     );
+    // The key's page says how many requests it still has to sign, so nobody disconnects it too soon.
+    let key_page = format!("/orgs/{org}/keys/{}", key.key.id);
+    let page = request(
+        &f,
+        "GET",
+        &key_page,
+        Some(&custodian.0),
+        None,
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(page.0, 200);
+    assert!(page.2.contains("<dt>Still to sign</dt><dd>1 request</dd>"));
+    assert!(page.2.contains("1 request is still waiting for this key."));
+    let tenant = f.store.tenant(org);
+    assert_eq!(tenant.waiting_for_key(Uuid::new_v4()).await.unwrap(), 0);
     let result = json_as(&f, &decision_path, &bob, json!({"decision":"approve"})).await;
     assert_eq!(result.0, 201);
     let signed: SignRequest = serde_json::from_str(&result.2).unwrap();
     assert_eq!(signed.state, RequestState::Signed);
     assert!(signed.output.is_some());
+    let page = request(
+        &f,
+        "GET",
+        &key_page,
+        Some(&custodian.0),
+        None,
+        None,
+        Value::Null,
+    )
+    .await;
+    assert!(page.2.contains("<dt>Still to sign</dt><dd>Nothing</dd>"));
+    assert!(!page.2.contains("still waiting for this key"));
     let result = json_as(&f, &submit, &requester, input(policy.id)).await;
     let second: SignRequest = serde_json::from_str(&result.2).unwrap();
     let deny_path = format!(

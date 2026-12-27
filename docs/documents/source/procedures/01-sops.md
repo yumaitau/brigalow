@@ -291,7 +291,7 @@ We rehearsed these steps on a test site in Azure, with a throwaway certificate a
 
 **A week later**
 
-12. Files that were already waiting for a reviewer still use the old key. When none are left, disconnect it from the vault:
+12. Files that were already waiting for a reviewer still use the old key. Open its page from **Keys** and look at **Still to sign**. When it says **Nothing**, disconnect the key from the vault:
 
     ```bash
     deploy --stage finish-key
@@ -354,7 +354,7 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
 
    ![What people see once the key is off](images/key-off.png)
 
-   Files still waiting for a reviewer can't be signed either. Their pages say so, and a reviewer can only reject them. Ask people to upload them again once there's a new key. Until then, **Scripts** and **Folders** ask people to wait.
+   Files still waiting for a reviewer can't be signed either. Brigalow says how many there are before you confirm. Their pages say so too, and a reviewer can only reject them. Ask people to upload them again once there's a new key. Until then, **Scripts** and **Folders** ask people to wait.
 
 3. If you did step 1 and the key turns out to be fine, run the last command again with `approve` instead of `reject`. If Azure says the connection is `Updating`, wait a minute and try again. In our rehearsal, the site was back in half a minute. If the key isn't fine, reconnect once the server is safe, then do step 2 straight away.
 
