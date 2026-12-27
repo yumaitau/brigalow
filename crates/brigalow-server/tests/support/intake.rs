@@ -1078,6 +1078,13 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
         200
     );
     assert_eq!(fetch(&f, &author, &download).await.0, 409);
+    // The page says so too, instead of offering a download that fails.
+    let off = fetch(&f, &author, download.trim_end_matches("/download")).await;
+    assert_eq!(off.0, 200);
+    let off = String::from_utf8(off.2).unwrap();
+    assert!(off.contains("Downloads of this script have stopped"));
+    assert!(off.contains("turned off the key that signed it"));
+    assert!(!off.contains("The signed copy is ready") && !off.contains(&download));
 
     // The overview counts the same uploads, and a script can be approved only from its own page.
     let overview = fetch(&f, &reviewer, &format!("/orgs/{org}")).await;

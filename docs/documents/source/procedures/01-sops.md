@@ -348,6 +348,10 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
 
    Nothing more can be signed with it, and nobody can download files it signed. **This can't be undone.** If you've just joined the custodians group, run `az logout` and `az login` first, or Azure may not notice for 90 minutes.
 
+   Each file's page says why, and tells people to ask your security team about copies they already have:
+
+   ![What people see once the key is off](images/key-off.png)
+
 3. If you did step 1 and the key turns out to be fine, run the last command again with `approve` instead of `reject`. If Azure says the connection is `Updating`, wait a minute and try again. In our rehearsal, the site was back in half a minute. If the key isn't fine, reconnect once the server is safe, then do step 2 straight away.
 
 **Find out what was signed**

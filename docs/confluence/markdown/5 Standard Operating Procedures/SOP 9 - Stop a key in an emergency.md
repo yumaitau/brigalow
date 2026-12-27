@@ -37,6 +37,12 @@
 
     Nothing more can be signed with it, and nobody can download files it signed. **This can’t be undone.** If you’ve just joined the custodians group, run `az logout` and `az login` first, or Azure may not notice for 90 minutes.
 
+    Each file’s page says why, and tells people to ask your security team about copies they already have:
+
+    ![What people see once the key is off](images/key-off.png)
+
+    *Figure 2. What people see once the key is off*
+
 3.  If you did step 1 and the key turns out to be fine, run the last command again with `approve` instead of `reject`. If Azure says the connection is `Updating`, wait a minute and try again. In our rehearsal, the site was back in half a minute. If the key isn’t fine, reconnect once the server is safe, then do step 2 straight away.
 
 **Find out what was signed**
@@ -72,7 +78,7 @@ If you can still open Brigalow and you trust the server, start with **Keys**, ch
 
       ![The certificate under Untrusted Certificates](images/group-policy-gp-untrusted.png)
 
-      *Figure 2. The certificate under Untrusted Certificates*
+      *Figure 3. The certificate under Untrusted Certificates*
 
     - **Programs and installers:** take the rule that trusts the certificate out of your App Control policy. The policy keeps its own list, separate from the one above. Where App Control isn’t on, Windows runs them whatever you do to the certificate, so find them and remove them.
 
@@ -86,6 +92,6 @@ If you can still open Brigalow and you trust the server, start with **Keys**, ch
 
 ![Windows 11 refuses a signed script, because its certificate isn’t trusted any more](images/group-policy-certificate-not-trusted.png)
 
-*Figure 3. Windows 11 refuses a signed script, because its certificate isn’t trusted any more*
+*Figure 4. Windows 11 refuses a signed script, because its certificate isn’t trusted any more*
 
 **Record.** An incident report with the times, who decided, both lists of signatures, and any that didn’t match.

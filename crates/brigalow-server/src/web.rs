@@ -297,7 +297,7 @@ fn error_page(status: StatusCode, path: &str) -> Option<Response> {
         ),
         StatusCode::CONFLICT if path.ends_with("/download") => (
             "There\u{2019}s no signed copy to download",
-            "The file isn\u{2019}t signed, a threat list has named it since, or its signing key has been turned off. Its page says which.",
+            "The file isn\u{2019}t signed, it\u{2019}s been blocked since, or its signing key has been turned off. Its page says which.",
         ),
         StatusCode::GONE => (
             "This file has been deleted",

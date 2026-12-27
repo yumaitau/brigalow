@@ -75,6 +75,17 @@ impl Outcome {
             }
         }
     }
+    /// It's signed, but the key that signed it has been turned off, perhaps because someone stole it.
+    pub(crate) fn key_off(&mut self, noun: &str) {
+        self.headline = format!("Downloads of this {noun} have stopped");
+        self.rows.retain(|(label, _)| *label != NEXT);
+        let why = "Your organisation has turned off the key that signed it.";
+        self.rows.insert(0, ("Why", text(why)));
+        let copy = "Ask your IT security team before you use it.";
+        self.rows.push(("If you have a copy", text(copy)));
+        let next = "When your organisation has a new key, upload the original again.";
+        self.rows.push((NEXT, text(next)));
+    }
     /// Says how long someone has to download it, and what happens then.
     pub fn kept_until(&mut self, until: i64) {
         self.rows

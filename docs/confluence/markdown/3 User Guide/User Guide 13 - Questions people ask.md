@@ -16,7 +16,13 @@
 
 **Does a signature expire?** It depends on your organisation’s settings. With a timestamp, the file keeps working. Without one, it stops when the certificate expires. Ask your administrator which you have.
 
-**My file was signed, but now I can’t download it. Why?** Its page says. Either its signing key has been turned off, or a threat list has named something in it since. If it’s a threat list, don’t run the copy you have, and tell your IT security team.
+**My file was signed, but now I can’t download it. Why?** Open its page. It gives one of these reasons:
+
+| The page says | What happened | What to do |
+|----|----|----|
+| **Now blocked** | Something harmful was found after it was signed, a threat list named it, or someone stopped it | Don’t use the copy you have. Tell your IT security team |
+| **Downloads of this script have stopped** | Your organisation turned off the key that signed it | Ask your IT security team before you use the copy you have. When there’s a new key, upload your original again |
+| **Brigalow has since deleted its copy** | It was older than your organisation keeps files | Your copy keeps working. If you don’t have one, upload your original again |
 
 **Can I run it on my own computer at home?** That computer doesn’t trust your organisation’s certificate. A script shows as `UnknownError`, and Windows says a program’s publisher is unknown.
 

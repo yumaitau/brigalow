@@ -805,6 +805,11 @@ async fn submit(
     Ok(())
 }
 /// Rebuilds the signed file from stored bytes and the recorded signature, verifying both.
+/// Whether files a key signed can still be downloaded.
+async fn key_is_on(tenant: &brigalow_store::Tenant, key: Uuid) -> Result<bool> {
+    let key = tenant.key(key).await?;
+    Ok(key.is_some_and(|k| k.state == KeyState::Active))
+}
 pub(crate) async fn signed(state: &AppState, p: &Principal, id: Uuid) -> Result<(String, Vec<u8>)> {
     if !p.allows(Action::Read) {
         return Err(WebError(StatusCode::FORBIDDEN));
@@ -820,11 +825,7 @@ pub(crate) async fn signed(state: &AppState, p: &Principal, id: Uuid) -> Result<
         .key
         .ok_or(WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
     // Stop handing out signatures as soon as a custodian disables the key.
-    if tenant
-        .key(key.key.id)
-        .await?
-        .is_none_or(|k| k.state != KeyState::Active)
-    {
+    if !key_is_on(&tenant, key.key.id).await? {
         return Err(WebError(StatusCode::CONFLICT));
     }
     // Nor once a threat list names it, a newer check finds something harmful, or a reviewer stops it.
@@ -1698,6 +1699,16 @@ async fn page(
         page.can_hold = session.principal.allows(Action::ManageIdentity) && page.deleted.is_none();
     }
     if page.can_download {
+        let key = tenant.sign_request(id).await?.and_then(|r| r.key);
+        let on = match key {
+            Some(key) => key_is_on(&tenant, key.key.id).await?,
+            None => false,
+        };
+        if !on {
+            page.key_off();
+        }
+    }
+    if page.can_download {
         // Worth knowing before it's too late to download it.
         if let Some(until) = tenant
             .retention()
@@ -1739,6 +1750,13 @@ impl PageTemplate {
             i.label = "Out of date";
             i.heading = "What the first checks said, before it was signed";
         }
+    }
+    /// The key that signed it has been turned off, so nobody can download it.
+    pub(crate) fn key_off(&mut self) {
+        self.status.tone = "warn";
+        self.can_download = false;
+        self.steps[3].note = "Downloads stopped".into();
+        self.outcome.key_off(self.noun);
     }
     /// Nobody should use it, whatever the first checks said.
     fn now_blocked(&self) -> bool {

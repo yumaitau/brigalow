@@ -25,6 +25,10 @@ The script is one of our own tests. It asks PowerShell which language mode it's 
 
 It's still signed, and people can still download it. That's deliberate: a stricter rule isn't a reason to stop everyone's work.
 
+## A day later
+
+Each file's page now says when it was last checked. On 27 December 2026 we read that from all 315 signed files. Every one had been checked again within the last 21 hours, and nothing new was found. The same script still needs a reviewer.
+
 ## What only the automated tests show
 
 Nothing on the site was harmful, so these come from the [acceptance tests](../../acceptance-tests.md), AT-AGN-01 and AT-AGN-02:

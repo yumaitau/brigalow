@@ -1570,6 +1570,11 @@ fn pages() -> Vec<(&'static str, String)> {
             "script-signed",
             render(script(Sample::Signed, "sam").render()),
         ),
+        ("script-key-off", {
+            let mut page = script(Sample::Signed, "sam");
+            page.key_off();
+            render(page.render())
+        }),
         ("script-can-hold", {
             let mut page = script(Sample::Signed, "sam");
             (page.shell, page.can_hold) = (administrator("scripts"), true);
@@ -2457,6 +2462,10 @@ fn safety_messages_stay() {
         ),
         ("script-listed", "copies already on computers still run"),
         ("script-signed", "Use this copy, not the original"),
+        (
+            "script-key-off",
+            "Ask your IT security team before you use it",
+        ),
         ("macro-signed", "Use this copy, not the original"),
         ("installer-signed", "Use this copy, not the original"),
         ("threats", "copies already on computers still run"),
