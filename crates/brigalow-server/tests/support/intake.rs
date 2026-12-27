@@ -1080,10 +1080,41 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     }
     let read = |who: &(String, String), page: String| {
         let (f, who) = (&f, who.clone());
-        async move { String::from_utf8(fetch(f, &who, &page).await.2).unwrap() }
+        async move {
+            let (status, _, body) = fetch(f, &who, &page).await;
+            assert_eq!(status, 200, "{page}");
+            String::from_utf8(body).unwrap()
+        }
     };
     let decide = read(&reviewer, format!("/orgs/{org}/scripts/{}", stuck[0])).await;
     assert!(decide.contains("needs your decision") && decide.contains("value=\"approve\""));
+    let folder = f
+        .store
+        .tenant(org)
+        .folders(None, None)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|fl| fl.name == "Finance scripts")
+        .unwrap()
+        .id;
+    let warned = |who: &(String, String)| {
+        let who = who.clone();
+        async move {
+            let paths = [
+                format!("/orgs/{org}/scripts"),
+                format!("/orgs/{org}/folders"),
+                format!("/orgs/{org}/folders/{folder}"),
+            ];
+            let pages =
+                futures_util::future::join_all(paths.into_iter().map(|p| read(&who, p))).await;
+            pages
+                .iter()
+                .filter(|p| p.contains("Nothing can be signed right now"))
+                .count()
+        }
+    };
+    assert_eq!(warned(&author).await, 0);
 
     // Disabling the key stops further downloads.
     assert_eq!(
@@ -1100,6 +1131,10 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     assert!(off.contains("Downloads of this script have stopped"));
     assert!(off.contains("turned off the key that signed it"));
     assert!(!off.contains("The signed copy is ready") && !off.contains(&download));
+    // So do the pages people upload from, before they wait for checks that can't end in a signature.
+    assert_eq!(warned(&author).await, 3);
+    // Reviewers who don't upload don't see an upload warning.
+    assert_eq!(warned(&reviewer).await, 0);
     // A reviewer hears about it before they read a file nobody can sign. They can still take it off their list.
     let decide = read(&reviewer, format!("/orgs/{org}/scripts/{}", stuck[0])).await;
     assert!(decide.contains("This script can\u{2019}t be signed"));

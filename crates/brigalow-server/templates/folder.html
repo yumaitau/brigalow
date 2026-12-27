@@ -30,6 +30,7 @@
 </section>{% endif %}
 </div>
 {% if let Some(c) = &chooser %}
+{% include "_no_key.html" %}
 <details class="panel disclosure" id="again"{% if stopped_early %} open{% endif %}>
 <summary><h2>Send this folder again</h2></summary>
 <p class="panel-body">Only files that are new, changed or unfinished are sent.</p>

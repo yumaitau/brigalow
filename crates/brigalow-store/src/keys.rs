@@ -24,6 +24,20 @@ impl Tenant {
         tx.commit().await?;
         Ok(rows.into_iter().flatten().map(|v| v.0).collect())
     }
+    /// The project and name of every policy whose key has been turned off for good.
+    pub async fn policies_without_a_key(&self) -> Result<Vec<(Uuid, String)>, Error> {
+        let mut tx = self.begin().await?;
+        let rows = sqlx::query_as(
+            "SELECT p.project_id, p.name FROM brigalow.policies p
+             JOIN brigalow.signing_keys k ON k.org_id=p.org_id AND k.id=p.key_id
+             WHERE p.org_id=$1 AND p.name IS NOT NULL AND k.record->>'state' IN ('disabled','retired')",
+        )
+        .bind(self.org_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows)
+    }
     /// The first certificate of every key in use, leaving out keys whose service replaces the certificate itself.
     pub async fn certificates_in_use(&self) -> Result<Vec<Vec<u8>>, Error> {
         let mut tx = self.begin().await?;

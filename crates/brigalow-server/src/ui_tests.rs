@@ -1012,6 +1012,7 @@ fn list(viewer: &str, show: Show, rows: Vec<Row>) -> ListTemplate {
             shell("scripts")
         },
         can_upload: true,
+        no_key: None,
         all: viewer != "sam",
         latest_only: false,
         projects: vec![(Uuid::from_u128(2), "Internal scripts".into())],
@@ -1144,6 +1145,7 @@ fn folder_list(viewer: &str, takes: Takes) -> folders::IndexTemplate {
             let project = (Uuid::from_u128(2), "Internal scripts".into());
             folders::Chooser::new(None, vec![project], takes)
         }),
+        no_key: None,
         all: viewer != "sam",
         folders: vec![
             row("Finance scripts", [212, 34, 18, 7, 11]),
@@ -1398,6 +1400,16 @@ fn pages() -> Vec<(&'static str, String)> {
             render(ListTemplate { latest_only: true, ..page }.render())
         }),
         ("folders", render(folder_list("sam", Takes::default()).render())),
+        ("folders-no-key", {
+            let mut page = folder_list("sam", Takes::default());
+            page.no_key = Some("Nothing can be signed right now");
+            render(page.render())
+        }),
+        ("scripts-no-key", {
+            let mut page = list("sam", Show::All, rows("sam"));
+            page.no_key = Some("Nothing can be signed right now");
+            render(page.render())
+        }),
         ("folders-with-macros", render(folder_list("sam", MACROS).render())),
         ("folders-all", render(folder_list("alex", MACROS).render())),
         (
@@ -1417,6 +1429,14 @@ fn pages() -> Vec<(&'static str, String)> {
             render({
                 let mut page = folder("sam", &EVERY[..6], "all");
                 (page.expected, page.stopped_early, page.counts.busy) = (120, true, 0);
+                page.render()
+            }),
+        ),
+        (
+            "folder-no-key",
+            render({
+                let mut page = folder("sam", &EVERY[..6], "all");
+                page.no_key = Some("Nothing can be signed right now");
                 page.render()
             }),
         ),
@@ -2442,6 +2462,9 @@ fn safety_messages_stay() {
         ("folder", "Take out passwords and private information first"),
         ("folder", "don\u{2019}t assume they\u{2019}re safe"),
         ("scripts", "100 MB at once"),
+        ("scripts-no-key", "Wait for the new one before you upload"),
+        ("folders-no-key", "Wait for the new one before you upload"),
+        ("folder-no-key", "Wait for the new one before you upload"),
         ("retention", "Old files are deleted for good"),
         ("retention-none", "Old files are deleted for good"),
         ("retention-starting", "will be deleted for good then"),

@@ -261,6 +261,55 @@ pub(crate) fn policies_in_use(state: &AppState, org: Uuid) -> Vec<(Uuid, String,
         })
         .collect()
 }
+/// What to tell people before they upload, from the configured bindings and the policies whose key is off.
+fn no_key_heading(
+    bindings: &[Binding],
+    org: Uuid,
+    project: Option<Uuid>,
+    off: &[(Uuid, String)],
+) -> Option<&'static str> {
+    let mut used = 0usize;
+    let mut without = 0usize;
+    for b in bindings
+        .iter()
+        .filter(|b| b.org == org && project.is_none_or(|p| b.project == p))
+    {
+        let mut check = |name: &str| {
+            used += 1;
+            if off.iter().any(|(p, n)| *p == b.project && n == name) {
+                without += 1;
+            }
+        };
+        if b.without_review != WithoutReview::Nothing {
+            check(&b.auto_policy);
+        }
+        check(&b.review_policy);
+    }
+    match without {
+        0 => None,
+        n if n == used => Some("Nothing can be signed right now"),
+        _ => Some("Some files can\u{2019}t be signed right now"),
+    }
+}
+/// What to tell people before they upload, if a key that uploads need has been turned off.
+pub(crate) async fn no_key(
+    state: &AppState,
+    org: Uuid,
+    project: Option<Uuid>,
+) -> Result<Option<&'static str>> {
+    let Some(service) = state.intake.as_ref() else {
+        return Ok(None);
+    };
+    if !service
+        .bindings
+        .iter()
+        .any(|b| b.org == org && project.is_none_or(|p| b.project == p))
+    {
+        return Ok(None);
+    }
+    let off = state.store.tenant(org).policies_without_a_key().await?;
+    Ok(no_key_heading(&service.bindings, org, project, &off))
+}
 /// Uploads hold a lot of memory while they're read, so they take turns.
 pub(crate) async fn turn(state: &AppState) -> Result<tokio::sync::SemaphorePermit<'_>> {
     let turn = service(state)?.uploads.acquire().await;
@@ -1051,6 +1100,8 @@ pub(crate) fn filter(mut rows: Vec<Row>, show: Show) -> (Vec<Row>, Vec<Filter>) 
 pub(crate) struct ListTemplate {
     pub shell: web::Shell,
     pub can_upload: bool,
+    /// A heading, if a key that uploads need has been turned off.
+    pub no_key: Option<&'static str>,
     pub all: bool,
     /// There are more than it shows.
     pub latest_only: bool,
@@ -1132,10 +1183,16 @@ async fn render_list(
     let (rows, filters) = filter(rows, show);
     let only = tenant.access(&p.actor).await?.file_types;
     let (takes, accept) = choices(takes(state, org), only.as_deref());
+    let can_upload = p.allows(Action::Submit) && !projects.is_empty();
+    let no_key = match can_upload {
+        true => no_key(state, org, None).await?,
+        false => None,
+    };
     Ok(Html(
         ListTemplate {
             shell: web::Shell::load(state, org, session, "scripts").await?,
-            can_upload: p.allows(Action::Submit) && !projects.is_empty(),
+            can_upload,
+            no_key,
             all,
             latest_only: listed.len() == 100,
             projects,
@@ -2395,5 +2452,93 @@ mod tests {
         assert!(shown.ends_with(
             "\u{27e8}7 more characters on this line. Download it to read them.\u{27e9}"
         ));
+    }
+
+    #[test]
+    fn pre_upload_warning_matches_which_keys_are_off() {
+        let org = Uuid::from_u128(1);
+        let other_org = Uuid::from_u128(2);
+        let p1 = Uuid::from_u128(10);
+        let p2 = Uuid::from_u128(20);
+        let binding = |org, project, auto: &str, review: &str, without_review| Binding {
+            org,
+            project,
+            auto_policy: auto.into(),
+            review_policy: review.into(),
+            macros: false,
+            programs: false,
+            without_review,
+        };
+        let nothing = Some("Nothing can be signed right now");
+        let some = Some("Some files can\u{2019}t be signed right now");
+
+        // Empty bindings or another organisation never warn.
+        assert_eq!(no_key_heading(&[], org, None, &[]), None);
+        assert_eq!(no_key_heading(&[], org, None, &[(p1, "auto".into())]), None);
+
+        // Single project using both auto and review policies.
+        let one = [binding(org, p1, "auto", "review", WithoutReview::Plain)];
+        assert_eq!(no_key_heading(&one, org, None, &[]), None);
+        assert_eq!(
+            no_key_heading(&one, other_org, None, &[(p1, "auto".into())]),
+            None
+        );
+        // Retired policy that is no longer bound to uploads doesn't warn.
+        assert_eq!(no_key_heading(&one, org, None, &[(p1, "old".into())]), None);
+        // Turning off either policy's key warns about some files; turning off both warns about all.
+        assert_eq!(
+            no_key_heading(&one, org, None, &[(p1, "auto".into())]),
+            some
+        );
+        assert_eq!(
+            no_key_heading(&one, org, None, &[(p1, "review".into())]),
+            some
+        );
+        assert_eq!(
+            no_key_heading(
+                &one,
+                org,
+                None,
+                &[(p1, "auto".into()), (p1, "review".into())]
+            ),
+            nothing
+        );
+
+        // When every upload needs review, only the review policy's key matters.
+        let review_only = [binding(org, p1, "auto", "review", WithoutReview::Nothing)];
+        assert_eq!(
+            no_key_heading(&review_only, org, None, &[(p1, "auto".into())]),
+            None
+        );
+        assert_eq!(
+            no_key_heading(&review_only, org, None, &[(p1, "review".into())]),
+            nothing
+        );
+        assert_eq!(
+            no_key_heading(
+                &review_only,
+                org,
+                None,
+                &[(p1, "auto".into()), (p1, "review".into())]
+            ),
+            nothing
+        );
+
+        // Multi-project org: org-wide warns partially, project-scoped warns accurately for that folder.
+        let two = [
+            binding(org, p1, "auto-1", "review-1", WithoutReview::Reports),
+            binding(org, p2, "auto-2", "review-2", WithoutReview::Plain),
+        ];
+        let p1_off = [(p1, "auto-1".into()), (p1, "review-1".into())];
+        assert_eq!(no_key_heading(&two, org, None, &p1_off), some);
+        assert_eq!(no_key_heading(&two, org, Some(p1), &p1_off), nothing);
+        assert_eq!(no_key_heading(&two, org, Some(p2), &p1_off), None);
+        let all_off = [
+            (p1, "auto-1".into()),
+            (p1, "review-1".into()),
+            (p2, "auto-2".into()),
+            (p2, "review-2".into()),
+        ];
+        assert_eq!(no_key_heading(&two, org, None, &all_off), nothing);
     }
 }

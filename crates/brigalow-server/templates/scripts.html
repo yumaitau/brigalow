@@ -8,6 +8,7 @@
 <dl class="details"><dt>{% if endings.len() == 1 %}Script{% else %}Scripts{% endif %}</dt><dd><ul class="plain">{% for name in endings %}<li>{{ name }}</li>{% endfor %}</ul></dd><dt>To fix {% if endings.len() == 1 %}it{% else %}them{% endif %} (optional)</dt><dd>Open {% if endings.len() == 1 %}your{% else %}each{% endif %} original in Visual Studio Code. If it says <b>LF</b> at the bottom right, choose it, then <b>CRLF</b>. Save it either way. Upload {% if endings.len() == 1 %}it again, and use the new signed copy{% else %}them again, and use the new signed copies{% endif %}.</dd></dl>
 <p class="panel-body">If you keep signed scripts in Git, <a href="/orgs/{{ shell.org }}/help/run-signed#git">set Git up for them first</a>, whichever line endings they have.</p></section>{% endif %}
 {% if can_upload %}
+{% include "_no_key.html" %}
 <section class="panel" id="upload" aria-labelledby="upload-heading">
 <div class="panel-header"><h2 id="upload-heading">{% if takes.programs %}Upload files{% else if takes.macros %}Upload scripts or Office files{% else %}Upload scripts{% endif %}</h2></div>
 <form method="post" action="/orgs/{{ shell.org }}/scripts" enctype="multipart/form-data" class="panel-body form"><input type="hidden" name="csrf" value="{{ shell.csrf }}">

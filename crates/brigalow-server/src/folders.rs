@@ -153,6 +153,8 @@ pub(crate) struct FolderRow {
 pub(crate) struct IndexTemplate {
     pub shell: web::Shell,
     pub chooser: Option<Chooser>,
+    /// A heading, if a key that uploads need has been turned off.
+    pub no_key: Option<&'static str>,
     pub all: bool,
     pub folders: Vec<FolderRow>,
 }
@@ -188,8 +190,14 @@ async fn index(
         when: When(f.created_at),
         counts: f.counts,
     };
+    let chooser = chooser(&state, p, None).await?;
+    let no_key = match chooser.is_some() {
+        true => intake::no_key(&state, org, None).await?,
+        false => None,
+    };
     html(IndexTemplate {
-        chooser: chooser(&state, p, None).await?,
+        chooser,
+        no_key,
         shell: web::Shell::load(&state, org, &session, "scripts").await?,
         all,
         folders: folders.iter().map(row).collect(),
@@ -618,6 +626,8 @@ pub(crate) struct FolderTemplate {
     /// What just happened, after choosing the folder again.
     pub said: Option<String>,
     pub chooser: Option<Chooser>,
+    /// A heading, if a key that uploads need has been turned off.
+    pub no_key: Option<&'static str>,
     pub zips: Vec<Zip>,
     pub filters: Vec<Filter>,
     pub show: &'static str,
@@ -785,6 +795,7 @@ pub(crate) fn view(
         keep_until: None,
         said: None,
         chooser,
+        no_key: None,
         zips,
         filters,
         show,
@@ -829,6 +840,7 @@ async fn page(
     let people = people_in(&state, p, &folder, &files).await?;
     let chooser = chooser(&state, p, Some(&folder)).await?;
     let shell = web::Shell::load(&state, org, &session, "scripts").await?;
+    let project = folder.project;
     let first = ready(&files).iter().filter_map(|r| r.at).min();
     let mut page = view(
         shell,
@@ -839,6 +851,9 @@ async fn page(
         (query.show.as_deref().unwrap_or_default(), query.page),
         chooser,
     );
+    if page.chooser.is_some() {
+        page.no_key = intake::no_key(&state, org, Some(project)).await?;
+    }
     let kept = state.store.tenant(org).retention().await?.zip(first);
     page.keep_until = kept.and_then(|(r, signed)| r.until(true, signed)).map(When);
     page.said = query.sent.zip(query.same).map(|(sent, same)| {
