@@ -108,7 +108,10 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
 
    ![A signed script's page](images/signed.png){.part}
 
-2. In **Audit log**, search for the file's name to see who downloaded it. Open one of those entries with **Entry** and its number, and note `signed_sha256`. That's the fingerprint of the file on people's computers. The one on the file's page belongs to the unsigned original.
+2. On the file's page, choose **See who downloaded it**. It lists each person and when, and has the fingerprint of the signed copy, which is the one on people's computers. The one on the file's page belongs to the unsigned original.
+
+   ![Who downloaded a file, and the fingerprint to look for](images/downloads.png)
+
 3. Tell your security team. Ask them to look for that fingerprint on computers. **For an Office file, look for its name as well,** because the fingerprint changes as soon as someone saves the file. **For an installer, look for what it installed too.** Its page lists the files, services and settings.
 4. Look everywhere a signed copy might be:
    - shared folders and people's **Downloads** folders
@@ -153,7 +156,7 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
 
 **Check it worked.** The file no longer runs on a test computer that has the change.
 
-**Record.** An incident report with the file's `signed_sha256`, where it came from, the people involved, the computers affected, and what was done.
+**Record.** An incident report with the fingerprint of the signed copy, who downloaded it, where it came from, the people involved, the computers affected, and what was done.
 
 # Review who has access
 

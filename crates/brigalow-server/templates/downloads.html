@@ -1,0 +1,11 @@
+{% extends "app.html" %}
+{% block title %}Who downloaded {{ name }} · Brigalow{% endblock %}
+{% block content %}
+<p class="crumb"><a href="/orgs/{{ shell.org }}/scripts/{{ id }}">{{ name }}</a></p>
+<header class="page-header"><div class="page-heading"><h1>Who downloaded it</h1></div></header>
+{% if downloads.is_empty() %}<section class="panel"><p class="empty">Nobody has downloaded the signed copy, so there are none to look for.</p></section>{% else %}
+<section class="panel" aria-labelledby="fingerprint-heading"><div class="panel-header"><h2 id="fingerprint-heading">What to look for on computers</h2><p>{% if fingerprints.len() == 1 %}This is the fingerprint of the signed copy.{% else %}These are the fingerprints of its signed copies. The same file was uploaded more than once.{% endif %} The one on the file’s own page is for the original, before it was signed.</p></div>
+<dl class="details"><dt>SHA-256</dt><dd>{% for f in fingerprints %}<code>{{ f }}</code>{% if !loop.last %}<br>{% endif %}{% endfor %}</dd>{% if office %}<dt>Look for its name too</dt><dd>{{ name }}. The fingerprint changes as soon as someone saves the file.</dd>{% endif %}</dl></section>
+<section class="panel" aria-labelledby="downloads-heading"><div class="panel-header"><h2 id="downloads-heading">{% if cut_short %}Latest {{ downloads.len() }} downloads{% else if downloads.len() == 1 %}1 download{% else %}{{ downloads.len() }} downloads{% endif %}</h2><p>They may have shared it since. Brigalow can’t see that.</p></div>
+<table class="table" data-even><thead><tr><th scope="col">Who</th><th scope="col">When</th></tr></thead><tbody>{% for d in downloads %}<tr><td data-label="Who">{{ d.who }}</td><td data-label="When">{{ d.at }}</td></tr>{% endfor %}</tbody></table></section>{% endif %}
+{% endblock %}

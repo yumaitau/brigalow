@@ -407,6 +407,32 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
         "attachment; filename*=UTF-8''Hello%20World.ps1"
     );
     assert!(bytes.starts_with(clean));
+    // An administrator can see who has it, and the fingerprint to look for. Nobody else can.
+    let look_for = format!("{:x}", Sha256::digest(&bytes));
+    let who = download.replace("/download", "/downloads");
+    let (status, _, page) = fetch(&f, &admin, &who).await;
+    let page = String::from_utf8(page).unwrap();
+    assert!(status == 200 && page.contains(&look_for) && page.contains("1 download<"));
+    // This account has no name on record, so it's known by a short ID.
+    assert!(page.contains("script-autho\u{2026}"));
+    for other in [&author, &reviewer] {
+        assert_eq!(fetch(&f, other, &who).await.0, 403);
+    }
+    // Someone else uploads the same file, and gets their own copy. That's one to look for as well.
+    let same = upload(&f, &other, &[("Same.ps1", clean)]).await.1;
+    let same = id_from(&same);
+    assert_eq!(settle(&f, &other, same).await["status"], "signed");
+    let theirs = fetch(&f, &other, &format!("/orgs/{org}/scripts/{same}/download")).await;
+    let theirs = format!("{:x}", Sha256::digest(&theirs.2));
+    let page = String::from_utf8(fetch(&f, &admin, &who).await.2).unwrap();
+    assert!(page.contains(&look_for) && page.contains(&theirs));
+    assert!(page.contains("2 downloads<") && page.contains("script-other"));
+    let link = format!("{who}\">See who downloaded it<");
+    let its = download.trim_end_matches("/download");
+    for (person, there) in [(&admin, true), (&author, false)] {
+        let page = String::from_utf8(fetch(&f, person, its).await.2).unwrap();
+        assert_eq!(page.contains(&link), there);
+    }
     assert!(String::from_utf8(bytes)
         .unwrap()
         .trim_end()

@@ -63,6 +63,25 @@ impl Tenant {
         tx.commit().await?;
         Ok(rows.into_iter().map(|r| r.0).collect())
     }
+    /// Every time someone downloaded a signed file, or another upload of the same file, newest first.
+    pub async fn downloads(&self, file: Uuid, limit: i64) -> Result<Vec<Entry>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<Json<Entry>> = sqlx::query_scalar(
+            "SELECT entry FROM brigalow.audit_entries
+             WHERE org_id=$1 AND entry->>'action'='script.downloaded' AND entry->>'subject' IN (
+                 SELECT $2::uuid::text UNION SELECT b.intake_id::text FROM brigalow.fingerprints a
+                 JOIN brigalow.fingerprints b ON b.org_id=a.org_id AND b.value=a.value
+                 WHERE a.org_id=$1 AND a.intake_id=$2)
+             ORDER BY seq DESC LIMIT $3",
+        )
+        .bind(self.org_id)
+        .bind(file)
+        .bind(limit)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().map(|r| r.0).collect())
+    }
     /// File names for the requests and scripts among these IDs, and whether each is a script.
     pub async fn file_names(&self, ids: &[Uuid]) -> Result<HashMap<Uuid, (String, bool)>, Error> {
         if ids.is_empty() {

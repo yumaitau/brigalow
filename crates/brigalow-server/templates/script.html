@@ -92,7 +92,7 @@
 {% let pages_label = "Lines, below the source" %}{% include "_pages.html" %}
 </section>
 {% endif %}
-{% if can_stop || can_hold %}<div class="actions">{% if can_stop %}<button data-slot="button" data-variant="destructive" type="button" popovertarget="stop-it">Stop this file</button>{% endif %}{% if can_hold %}<button data-slot="button" type="button" popovertarget="hold">{% if self.on_hold() %}End the hold{% else %}Put on hold{% endif %}</button>{% endif %}</div>{% endif %}
+{% if can_stop || can_hold || downloads %}<div class="actions">{% if downloads %}<a data-slot="button" href="/orgs/{{ shell.org }}/scripts/{{ id }}/downloads">See who downloaded it</a>{% endif %}{% if can_stop %}<button data-slot="button" data-variant="destructive" type="button" popovertarget="stop-it">Stop this file</button>{% endif %}{% if can_hold %}<button data-slot="button" type="button" popovertarget="hold">{% if self.on_hold() %}End the hold{% else %}Put on hold{% endif %}</button>{% endif %}</div>{% endif %}
 {% if can_stop %}<div class="dialog" id="stop-it" popover role="dialog" aria-labelledby="stop-it-heading">
 <form class="form" method="post" action="/orgs/{{ shell.org }}/scripts/{{ id }}/stop"><input type="hidden" name="csrf" value="{{ shell.csrf }}">
 <h2 id="stop-it-heading">Why shouldn’t anyone use this {{ noun }}?</h2>

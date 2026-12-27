@@ -1750,6 +1750,13 @@ fn pages() -> Vec<(&'static str, String)> {
             page.key_off();
             render(page.render())
         }),
+        ("script-who-downloaded", {
+            let mut page = script(Sample::Signed, "sam");
+            (page.shell, page.can_hold, page.can_stop, page.downloads) = (administrator("scripts"), true, true, true);
+            render(page.render())
+        }),
+        ("downloads", render(downloads("Budget 2027.xlsm", &["sam", "alex", "sam"]).render())),
+        ("downloads-none", render(downloads("Get-LargeFiles.ps1", &[]).render())),
         ("script-can-hold", {
             let mut page = script(Sample::Signed, "sam");
             (page.shell, page.can_hold) = (administrator("scripts"), true);
@@ -2320,6 +2327,35 @@ fn signing_key(id: u128, state: KeyState, purpose: Purpose) -> KeyRecord {
         revision: 1,
     }
 }
+fn downloads(name: &str, who: &[&str]) -> crate::downloads::DownloadsTemplate {
+    let entries: Vec<_> = who
+        .iter()
+        .enumerate()
+        .map(|(n, actor)| {
+            brigalow_core::audit::Entry::new(
+                1 + n as u64,
+                brigalow_core::audit::GENESIS.into(),
+                brigalow_core::audit::Event {
+                    org_id: Uuid::from_u128(1),
+                    at: (NOW - 7200 * n as i64) * 1000,
+                    actor: (*actor).into(),
+                    action: "script.downloaded".into(),
+                    subject: Uuid::from_u128(7).to_string(),
+                    details: serde_json::json!({ "signed_sha256": "c4".repeat(32) }),
+                },
+            )
+            .unwrap()
+        })
+        .collect();
+    let id = Uuid::from_u128(7);
+    crate::downloads::DownloadsTemplate::new(
+        administrator("scripts"),
+        id,
+        name.into(),
+        &entries,
+        &people("priya"),
+    )
+}
 fn upload_policy(id: u128, name: &str, key: &KeyRecord) -> brigalow_core::policy::Policy {
     brigalow_core::policy::Policy {
         id: Uuid::from_u128(id),
@@ -2766,6 +2802,15 @@ fn safety_messages_stay() {
             "Ask your IT security team before you use it",
         ),
         ("script-review-key-off", "because the key it needs is off"),
+        (
+            "downloads",
+            "The one on the file\u{2019}s own page is for the original",
+        ),
+        (
+            "downloads",
+            "The fingerprint changes as soon as someone saves the file",
+        ),
+        ("downloads", "They may have shared it since"),
         ("macro-signed", "Use this copy, not the original"),
         ("installer-signed", "Use this copy, not the original"),
         ("threats", "copies already on computers still run"),

@@ -3,6 +3,7 @@ pub mod approvals;
 pub mod auth;
 mod changes;
 pub mod config;
+mod downloads;
 pub mod feeds;
 mod folders;
 pub mod gates;

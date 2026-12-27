@@ -343,6 +343,10 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/orgs/{org}/scripts/{id}", get(page))
         .route("/orgs/{org}/scripts/{id}/read", post(crate::again::read))
+        .route(
+            "/orgs/{org}/scripts/{id}/downloads",
+            get(crate::downloads::page),
+        )
         .route("/orgs/{org}/scripts/{id}/stop", post(crate::again::stop))
         .route(
             "/orgs/{org}/scripts/{id}/hold",
@@ -1409,6 +1413,8 @@ pub(crate) struct PageTemplate {
     pub news: Option<News>,
     /// It's signed, and this person can say nobody should use it any more.
     pub can_stop: bool,
+    /// It's signed, and this person can see who downloaded it.
+    pub downloads: bool,
     /// Only for administrators and auditors. Whoever uploaded it may be the one being investigated.
     pub hold: Option<crate::retention::HoldRow>,
     pub can_hold: bool,
@@ -1785,6 +1791,7 @@ async fn page(
         )
         .await?;
     if session.principal.allows(Action::Audit) {
+        page.downloads = outcome::state(&listed) == "signed";
         page.hold = crate::retention::holds(&tenant, &session.principal.actor, Some(id))
             .await?
             .pop();
@@ -1997,6 +2004,7 @@ pub(crate) fn view(
         listed_since: None,
         news: None,
         can_stop: false,
+        downloads: false,
         hold: None,
         can_hold: false,
         folder: None,
