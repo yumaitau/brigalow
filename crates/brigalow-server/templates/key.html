@@ -24,9 +24,11 @@
 <div class="dialog" id="stop" popover role="dialog" aria-labelledby="stop-heading">
 <form class="form" method="post" action="/orgs/{{ shell.org }}/keys/{{ id }}"><input type="hidden" name="csrf" value="{{ shell.csrf }}">
 {% if can_retire %}<h2 id="stop-heading">Retire this key?</h2>
-<p>This can’t be undone.</p>
+<p>This can’t be undone.</p>{% if !in_use_policies.is_empty() %}
+<p>The server’s settings still point uploaded files to {% for name in in_use_policies %}{% if !loop.first %}, {% endif %}<code>{{ name }}</code>{% endfor %}.</p>{% endif %}
 <div class="actions"><button data-slot="button" data-variant="destructive" name="do" value="retire" type="submit">Retire key</button>{% else %}<h2 id="stop-heading">Disable this key for good?</h2>
-<p>You can’t turn it back on. Brigalow will stop signing with it, and nobody will be able to download the files it signed. Copies people already have stay signed.</p>
+<p>You can’t turn it back on. Brigalow will stop signing with it, and nobody will be able to download the files it signed. Copies people already have stay signed.</p>{% if !in_use_policies.is_empty() %}
+<p><strong>Uploaded files are using this key right now</strong> ({% for name in in_use_policies %}{% if !loop.first %}, {% endif %}<code>{{ name }}</code>{% endfor %}). Disabling it will stop new uploads from being signed until whoever runs the server switches the settings to another policy.</p>{% endif %}
 <div class="actions"><button data-slot="button" data-variant="destructive" name="do" value="disable" type="submit">Disable key</button>{% endif %}<button data-slot="button" type="button" popovertarget="stop" popovertargetaction="hide">Cancel</button></div>
 </form>
 </div>{% else if !can_manage_keys %}<section class="panel" aria-labelledby="custodian-only"><div class="panel-header"><h2 id="custodian-only">Managing this key</h2><p>Only a key custodian can change it.</p></div></section>{% endif %}
@@ -43,8 +45,8 @@
 </dl>{% if !loop.first %}</details>{% endif %}{% endfor %}
 </section>
 {% if !policies.is_empty() %}<section class="panel" aria-labelledby="bound-policies-heading">
-<div class="panel-header"><h2 id="bound-policies-heading">Policies that use this key</h2></div>
-<table class="table" data-even><thead><tr><th scope="col">Policy</th><th scope="col">For</th><th scope="col">Policy ID</th></tr></thead><tbody>{% for p in policies %}<tr><td data-label="Policy">{{ p.name }}</td><td data-label="For">{{ p.purpose }}</td><td data-label="Policy ID"><code>{{ p.id }}</code></td></tr>{% endfor %}</tbody></table>
+<div class="panel-header"><h2 id="bound-policies-heading">Policies that use this key</h2>{% if let Some(summary) = in_use_summary %}<p>{{ summary }}</p>{% endif %}</div>
+<table class="table" data-even><thead><tr><th scope="col">Policy</th><th scope="col">For</th><th scope="col">Policy ID</th></tr></thead><tbody>{% for p in policies %}<tr><td data-label="Policy"><span class="note"><strong>{{ p.name }}</strong>{% if p.in_use %}<span class="badge" data-tone="{{ in_use_tone }}">In use</span>{% endif %}</span></td><td data-label="For"><span class="note">{{ p.purpose }}{% if let Some(uploads) = p.uploads %}<small>{{ uploads }}</small>{% endif %}</span></td><td data-label="Policy ID"><code>{{ p.id }}</code></td></tr>{% endfor %}</tbody></table>
 </section>{% endif %}
 <section class="panel" aria-labelledby="key-details-heading">
 <div class="panel-header"><h2 id="key-details-heading">Key details</h2></div>

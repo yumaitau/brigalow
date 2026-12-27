@@ -203,6 +203,10 @@ pub(crate) struct BoundPolicy {
     pub id: Uuid,
     pub name: String,
     pub purpose: &'static str,
+    /// What uploads use it for, if it's a policy for uploads.
+    pub uploads: Option<&'static str>,
+    /// True when the server's upload settings currently use this policy.
+    pub in_use: bool,
 }
 
 #[derive(Template)]
@@ -226,6 +230,12 @@ pub(crate) struct KeyTemplate {
     pub public_fingerprint: String,
     pub certs: Vec<CertView>,
     pub policies: Vec<BoundPolicy>,
+    /// Names of bound policies currently configured for uploaded files.
+    pub in_use_policies: Vec<String>,
+    /// Badge tone for bound policies in use ("new" while usable, "bad" when key is off or expired).
+    pub in_use_tone: &'static str,
+    /// Summary shown above bound policies when at least one is in use for uploaded files.
+    pub in_use_summary: Option<&'static str>,
     pub can_manage_keys: bool,
     pub managed: bool,
     /// The certificate is replaced by the service that holds the key.
@@ -248,7 +258,8 @@ pub(crate) struct PolicyRow {
     pub purpose: &'static str,
     pub key_id: Uuid,
     pub key_short: String,
-    pub key_note: &'static str,
+    pub key_note_tone: &'static str,
+    pub key_note: String,
     pub timestamp: &'static str,
     pub approval: String,
     /// What uploads use it for, if it's a policy for uploads.
@@ -264,8 +275,11 @@ pub(crate) struct WindowRow {
     pub project: String,
     pub key_id: Uuid,
     pub key_short: String,
+    pub key_note_tone: &'static str,
+    pub key_note: String,
     pub status_tone: &'static str,
     pub status_label: &'static str,
+    pub status_note: &'static str,
     pub starts_at: When,
     pub ends_at: When,
     pub usage: String,
@@ -452,6 +466,101 @@ pub(crate) fn keys_view(
     }
 }
 
+/// What someone should notice about a key referenced by a policy or release window.
+/// Non-active key state and leaf certificate expiry take priority over trust tier.
+fn policy_key_note(key: Option<&KeyRecord>, now: i64) -> (&'static str, String) {
+    let Some(k) = key else {
+        return ("bad", "Key missing".into());
+    };
+    if k.state != KeyState::Active {
+        let (_, label) = state_view(k.state);
+        let tone = match k.state {
+            KeyState::Disabled | KeyState::Retired => "bad",
+            KeyState::Generated | KeyState::Certified => "warn",
+            KeyState::Active => "",
+        };
+        return (tone, label.into());
+    }
+    let (expiry_tone, expiry_label, needs_attention) = expiry_status(k, now);
+    if needs_attention {
+        return (expiry_tone, expiry_label);
+    }
+    match trust_view(k) {
+        ("ok", _) => ("", String::new()),
+        (tone, label) => (tone, label.into()),
+    }
+}
+
+/// Whether an upload policy is currently configured in the portal settings, and what for.
+fn upload_use(policy: &Policy, in_use: &[(Uuid, String, bool)]) -> (Option<&'static str>, bool) {
+    if policy.purpose != Purpose::Intake {
+        return (None, false);
+    }
+    let mut auto = false;
+    let mut review = false;
+    for (project, name, reviewed) in in_use {
+        if *project == policy.project && *name == policy.name {
+            if *reviewed {
+                review = true;
+            } else {
+                auto = true;
+            }
+        }
+    }
+    match (auto, review) {
+        (true, true) => (Some("In use for all uploads"), true),
+        (true, false) => (Some("In use for uploads that pass every check"), true),
+        (false, true) => (Some("In use for uploads a person has to approve"), true),
+        (false, false) => (Some("Not in use for uploads"), false),
+    }
+}
+
+impl KeyTemplate {
+    fn with_in_use(
+        mut self,
+        policies: &[Policy],
+        record: &KeyRecord,
+        in_use: &[(Uuid, String, bool)],
+        now: i64,
+    ) -> Self {
+        self.policies = policies
+            .iter()
+            .filter(|p| p.key == record.key.id || p.attestation_key == Some(record.key.id))
+            .map(|p| {
+                let (uploads, used) = upload_use(p, in_use);
+                BoundPolicy {
+                    id: p.id,
+                    name: p.name.clone(),
+                    purpose: purpose_label(p.purpose),
+                    uploads,
+                    in_use: used,
+                }
+            })
+            .collect();
+        let cert_expired = expiry_status(record, now).0 == "bad";
+        self.in_use_policies = self
+            .policies
+            .iter()
+            .filter(|p| p.in_use)
+            .map(|p| p.name.clone())
+            .collect();
+        self.in_use_tone = if record.state == KeyState::Active && !cert_expired {
+            "new"
+        } else {
+            "bad"
+        };
+        self.in_use_summary =
+            (!self.in_use_policies.is_empty()).then_some(if record.state != KeyState::Active {
+                "The server\u{2019}s settings still point uploaded files to a policy on this key."
+            } else if cert_expired {
+                "Uploaded files are using this key right now, but its certificate has expired."
+            } else {
+                "Uploaded files are using this key right now."
+            });
+        self
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn key_detail_view(
     shell: Shell,
@@ -507,15 +616,6 @@ pub(crate) fn key_detail_view(
         "Import a certificate from an issuer this server trusts. Then you can activate the key."
             .to_string()
     });
-    let bound: Vec<BoundPolicy> = policies
-        .iter()
-        .filter(|p| p.key == record.key.id || p.attestation_key == Some(record.key.id))
-        .map(|p| BoundPolicy {
-            id: p.id,
-            name: p.name.clone(),
-            purpose: purpose_label(p.purpose),
-        })
-        .collect();
     KeyTemplate {
         signs_uploads: record.key.purpose == Purpose::Intake && shell.scripts,
         shell,
@@ -537,7 +637,10 @@ pub(crate) fn key_detail_view(
             sha256_colon_hex(&record.public_key)
         },
         certs,
-        policies: bound,
+        policies: vec![],
+        in_use_policies: vec![],
+        in_use_tone: "new",
+        in_use_summary: None,
         can_manage_keys,
         managed,
         renews: renews_itself(record),
@@ -552,6 +655,7 @@ pub(crate) fn key_detail_view(
         notice,
         error,
     }
+    .with_in_use(policies, record, &[], now)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -580,12 +684,7 @@ pub(crate) fn policies_view(
         .iter()
         .map(|p| {
             // The key's own page has the rest. Here, only what someone should notice.
-            let key_note = key_map
-                .get(&p.key)
-                .map_or("Key missing", |k| match trust_view(k) {
-                    ("ok", ..) => "",
-                    (_, label, ..) => label,
-                });
+            let (key_note_tone, key_note) = policy_key_note(key_map.get(&p.key).copied(), now);
             let approval = match &p.approval {
                 None => "No reviewer".to_string(),
                 Some(rule) => {
@@ -615,6 +714,7 @@ pub(crate) fn policies_view(
                 Timestamp::Optional => "Optional",
                 Timestamp::Disabled => "Disabled",
             };
+            let (uploads, _) = upload_use(p, in_use);
             PolicyRow {
                 name: p.name.clone(),
                 project: project_names
@@ -625,19 +725,11 @@ pub(crate) fn policies_view(
                 purpose: purpose_label(p.purpose),
                 key_id: p.key,
                 key_short: short_id(p.key),
+                key_note_tone,
                 key_note,
                 timestamp,
                 approval,
-                uploads: (p.purpose == Purpose::Intake).then(|| {
-                    let used = |(project, name, _): &&(Uuid, String, bool)| {
-                        *project == p.project && *name == p.name
-                    };
-                    match in_use.iter().find(used) {
-                        Some((_, _, false)) => "In use for uploads that pass every check",
-                        Some((_, _, true)) => "In use for uploads a person has to approve",
-                        None => "Not in use for uploads",
-                    }
-                }),
+                uploads,
                 claims: p
                     .claims
                     .iter()
@@ -656,7 +748,9 @@ pub(crate) fn policies_view(
     let window_rows = windows
         .iter()
         .map(|w| {
-            let (status_tone, status_label) = if w.closed {
+            let key = key_map.get(&w.key).copied();
+            let (key_note_tone, key_note) = policy_key_note(key, now);
+            let (mut status_tone, status_label) = if w.closed {
                 ("", "Closed")
             } else if now < w.starts_at {
                 ("", "Scheduled")
@@ -667,6 +761,30 @@ pub(crate) fn policies_view(
             } else {
                 ("ok", "Open now")
             };
+            let active_window = !w.closed && now < w.ends_at && !w.cap.is_some_and(|c| w.used >= c);
+            let status_note = if active_window {
+                match key {
+                    None => "Key missing, so it can\u{2019}t sign",
+                    Some(k) if k.state == KeyState::Disabled => {
+                        "Key is disabled, so it can\u{2019}t sign"
+                    }
+                    Some(k) if k.state == KeyState::Retired => {
+                        "Key is retired, so it can\u{2019}t sign"
+                    }
+                    Some(k) if k.state != KeyState::Active => {
+                        "Key isn\u{2019}t active, so it can\u{2019}t sign"
+                    }
+                    Some(k) if expiry_status(k, now).0 == "bad" => {
+                        "Certificate expired, so it can\u{2019}t sign"
+                    }
+                    _ => "",
+                }
+            } else {
+                ""
+            };
+            if !status_note.is_empty() && status_tone == "ok" {
+                status_tone = "";
+            }
             let usage = match w.cap {
                 Some(cap) => format!("{} of {}", w.used, cap),
                 None => format!("{}, no limit", w.used),
@@ -681,8 +799,11 @@ pub(crate) fn policies_view(
                     .to_string(),
                 key_id: w.key,
                 key_short: short_id(w.key),
+                key_note_tone,
+                key_note,
                 status_tone,
                 status_label,
+                status_note,
                 starts_at: When(w.starts_at),
                 ends_at: When(w.ends_at),
                 usage,
@@ -974,6 +1095,8 @@ pub async fn key_page(
         .as_ref()
         .is_some_and(|s| s.id == record.backend && s.backend.managed(&record.key));
     let shell = Shell::load(&state, org, &credential, "keys").await?;
+    let in_use = crate::intake::policies_in_use(&state, org);
+    let now = auth::now();
     html(
         key_detail_view(
             shell,
@@ -982,11 +1105,12 @@ pub async fn key_page(
             &policies,
             credential.principal.allows(Action::ManageKey),
             managed,
-            auth::now(),
+            now,
             None,
             done.notice(),
             None,
         )
+        .with_in_use(&policies, &record, &in_use, now)
         .render(),
     )
 }
@@ -1094,22 +1218,17 @@ pub async fn mutate_key_form(
         let policies = policies.clone();
         async move {
             let shell = Shell::load(&state, org, cred, "keys").await?;
+            let in_use = crate::intake::policies_in_use(&state, org);
+            let now = auth::now();
             Ok::<_, WebError>(
                 (
                     status,
                     html(
                         key_detail_view(
-                            shell,
-                            &rec,
-                            project,
-                            &policies,
-                            true,
-                            managed,
-                            auth::now(),
-                            csr_pem,
-                            notice,
+                            shell, &rec, project, &policies, true, managed, now, csr_pem, notice,
                             error,
                         )
+                        .with_in_use(&policies, &rec, &in_use, now)
                         .render(),
                     )?,
                 )
@@ -1883,5 +2002,673 @@ mod tests {
         );
         assert!(parse_claims_lines("missing-equals").is_err());
         assert!(parse_claims_lines("=empty-key").is_err());
+    }
+
+    const TEST_NOW: i64 = 1_798_000_500;
+
+    fn test_shell(at: &'static str) -> Shell {
+        Shell {
+            at,
+            org: Uuid::from_u128(1),
+            org_name: "Department of Examples".into(),
+            name: Some("Priya Shah".into()),
+            role: "Key custodian, Administrator".into(),
+            lab: false,
+            scripts: true,
+            takes: Default::default(),
+            can_upload: false,
+            editor: false,
+            to_review: 0,
+            to_read: 0,
+            now_blocked: 0,
+            can_manage_users: true,
+            to_admit: 0,
+            can_see_keys: true,
+            expiring_keys: 0,
+            can_audit: true,
+            failing_feeds: vec![],
+            threat_problems: 0,
+            email_failing: false,
+            siem: "SIEM",
+            support: None,
+            logo: false,
+            csrf: "csrf-token".into(),
+        }
+    }
+
+    fn cert_der(not_before: i64, not_after: i64) -> Vec<u8> {
+        use der::{
+            asn1::{BitString, ObjectIdentifier, UtcTime},
+            Encode,
+        };
+        use std::{str::FromStr, time::Duration};
+        use x509_cert::{
+            name::Name,
+            serial_number::SerialNumber,
+            spki::{AlgorithmIdentifierOwned, SubjectPublicKeyInfoOwned},
+            time::{Time, Validity},
+            Certificate, TbsCertificate, Version,
+        };
+        let alg = AlgorithmIdentifierOwned {
+            oid: ObjectIdentifier::new_unwrap("1.2.840.10045.4.3.2"),
+            parameters: None,
+        };
+        let spki = SubjectPublicKeyInfoOwned {
+            algorithm: alg.clone(),
+            subject_public_key: BitString::from_bytes(&[0x04; 65]).unwrap(),
+        };
+        let time = |ts: i64| {
+            let secs = u64::try_from(ts).unwrap();
+            Time::UtcTime(UtcTime::from_unix_duration(Duration::from_secs(secs)).unwrap())
+        };
+        let tbs = TbsCertificate {
+            version: Version::V3,
+            serial_number: SerialNumber::new(&[1]).unwrap(),
+            signature: alg.clone(),
+            issuer: Name::from_str("CN=Test CA").unwrap(),
+            validity: Validity {
+                not_before: time(not_before),
+                not_after: time(not_after),
+            },
+            subject: Name::from_str("CN=Test Signer").unwrap(),
+            subject_public_key_info: spki,
+            issuer_unique_id: None,
+            subject_unique_id: None,
+            extensions: None,
+        };
+        let der = Certificate {
+            tbs_certificate: tbs,
+            signature_algorithm: alg,
+            signature: BitString::from_bytes(&[0u8; 64]).unwrap(),
+        }
+        .to_der()
+        .unwrap();
+        assert_eq!(
+            certificates::inspect_chain(std::slice::from_ref(&der)).len(),
+            1
+        );
+        der
+    }
+
+    fn test_key(
+        id: u128,
+        state: KeyState,
+        purpose: Purpose,
+        trust: TrustTier,
+        chain: Vec<Vec<u8>>,
+    ) -> KeyRecord {
+        KeyRecord {
+            key: brigalow_core::keys::Key {
+                id: Uuid::from_u128(id << 96 | id),
+                algorithm: Algorithm::Rsa3072,
+                purpose,
+            },
+            project: Uuid::from_u128(2),
+            backend: "hsm-sydney".into(),
+            state,
+            offline: false,
+            trust,
+            anchor: matches!(trust, TrustTier::Private | TrustTier::ExternalCa)
+                .then(|| "Example Code Signing Root".into()),
+            public_key: vec![0x30, 0x82, 0x01, 0x22],
+            chain,
+            profile_ekus: vec![],
+            revision: 1,
+        }
+    }
+
+    fn test_policy(id: u128, name: &str, key: Uuid, purpose: Purpose) -> Policy {
+        Policy {
+            id: Uuid::from_u128(id),
+            name: name.into(),
+            project: Uuid::from_u128(2),
+            key,
+            purpose,
+            claims: BTreeMap::new(),
+            algorithms: vec![Algorithm::Rsa3072],
+            timestamp: Timestamp::Required,
+            approval: None,
+            gates: vec![],
+            attestation: false,
+            attestation_key: None,
+        }
+    }
+
+    #[test]
+    fn policies_template_surfaces_key_state_expiry_and_skips_self_renewing() {
+        let project = Uuid::from_u128(2);
+        let valid_cert = vec![cert_der(TEST_NOW - 86_400, TEST_NOW + 180 * 86_400)];
+        let expiring_cert = vec![cert_der(TEST_NOW - 86_400, TEST_NOW + 9 * 86_400)];
+        let expired_cert = vec![cert_der(TEST_NOW - 90 * 86_400, TEST_NOW - 60)];
+        let future_cert = vec![cert_der(TEST_NOW + 86_400, TEST_NOW + 180 * 86_400)];
+
+        let healthy = test_key(
+            1,
+            KeyState::Active,
+            Purpose::Intake,
+            TrustTier::Private,
+            valid_cert.clone(),
+        );
+        let expired = test_key(
+            2,
+            KeyState::Active,
+            Purpose::Intake,
+            TrustTier::Private,
+            expired_cert.clone(),
+        );
+        let expiring = test_key(
+            3,
+            KeyState::Active,
+            Purpose::Release,
+            TrustTier::ExternalCa,
+            expiring_cert,
+        );
+        let not_yet = test_key(
+            4,
+            KeyState::Active,
+            Purpose::Release,
+            TrustTier::Private,
+            future_cert,
+        );
+        let mut renews = test_key(
+            5,
+            KeyState::Active,
+            Purpose::Intake,
+            TrustTier::ExternalCa,
+            expired_cert.clone(),
+        );
+        renews.profile_ekus = vec!["1.3.6.1.4.1.311.97.1".into()];
+        let disabled = test_key(
+            6,
+            KeyState::Disabled,
+            Purpose::Intake,
+            TrustTier::Private,
+            valid_cert.clone(),
+        );
+        let mut disabled_renews = test_key(
+            7,
+            KeyState::Disabled,
+            Purpose::Intake,
+            TrustTier::ExternalCa,
+            valid_cert.clone(),
+        );
+        disabled_renews.profile_ekus = vec!["1.3.6.1.4.1.311.97.1".into()];
+        let retired = test_key(
+            8,
+            KeyState::Retired,
+            Purpose::Release,
+            TrustTier::Private,
+            valid_cert.clone(),
+        );
+        let generated = test_key(
+            9,
+            KeyState::Generated,
+            Purpose::Test,
+            TrustTier::Private,
+            vec![],
+        );
+        let certified = test_key(
+            10,
+            KeyState::Certified,
+            Purpose::Test,
+            TrustTier::Private,
+            valid_cert.clone(),
+        );
+        let lab_valid = test_key(
+            11,
+            KeyState::Active,
+            Purpose::Test,
+            TrustTier::Lab,
+            valid_cert.clone(),
+        );
+        let lab_expired = test_key(
+            12,
+            KeyState::Active,
+            Purpose::Test,
+            TrustTier::Lab,
+            expired_cert,
+        );
+        let untrusted = test_key(
+            13,
+            KeyState::Active,
+            Purpose::Test,
+            TrustTier::Untrusted,
+            valid_cert,
+        );
+        let no_cert = test_key(
+            14,
+            KeyState::Active,
+            Purpose::Test,
+            TrustTier::Untrusted,
+            vec![],
+        );
+        let missing_id = Uuid::from_u128(99 << 96 | 99);
+
+        let keys = vec![
+            healthy.clone(),
+            expired.clone(),
+            expiring.clone(),
+            not_yet.clone(),
+            renews.clone(),
+            disabled.clone(),
+            disabled_renews.clone(),
+            retired.clone(),
+            generated.clone(),
+            certified.clone(),
+            lab_valid.clone(),
+            lab_expired.clone(),
+            untrusted.clone(),
+            no_cert.clone(),
+        ];
+        let policies = vec![
+            test_policy(101, "healthy", healthy.key.id, Purpose::Intake),
+            test_policy(102, "expired", expired.key.id, Purpose::Intake),
+            test_policy(103, "expiring", expiring.key.id, Purpose::Release),
+            test_policy(104, "not-yet", not_yet.key.id, Purpose::Release),
+            test_policy(105, "renews", renews.key.id, Purpose::Intake),
+            test_policy(106, "disabled", disabled.key.id, Purpose::Intake),
+            test_policy(
+                107,
+                "disabled-renews",
+                disabled_renews.key.id,
+                Purpose::Intake,
+            ),
+            test_policy(108, "retired", retired.key.id, Purpose::Release),
+            test_policy(109, "generated", generated.key.id, Purpose::Test),
+            test_policy(110, "certified", certified.key.id, Purpose::Test),
+            test_policy(111, "missing", missing_id, Purpose::Release),
+            test_policy(112, "lab-valid", lab_valid.key.id, Purpose::Test),
+            test_policy(113, "lab-expired", lab_expired.key.id, Purpose::Test),
+            test_policy(114, "untrusted", untrusted.key.id, Purpose::Test),
+            test_policy(115, "no-cert", no_cert.key.id, Purpose::Test),
+        ];
+
+        let view = policies_view(
+            test_shell("policies"),
+            &[(project, "Internal scripts".into())],
+            &keys,
+            &policies,
+            &[],
+            &[
+                (project, "disabled".into(), false),
+                (project, "expired".into(), true),
+            ],
+            vec![],
+            Default::default(),
+            true,
+            true,
+            TEST_NOW,
+            None,
+            None,
+        );
+
+        let note = |name: &str| {
+            let row = view.policies.iter().find(|r| r.name == name).unwrap();
+            (row.key_note_tone, row.key_note.as_str())
+        };
+        assert_eq!(note("healthy"), ("", ""));
+        assert_eq!(note("expired"), ("bad", "Expired"));
+        assert_eq!(note("expiring"), ("warn", "Expires in 9 days"));
+        assert_eq!(note("not-yet"), ("warn", "Not valid yet"));
+        assert_eq!(note("renews"), ("", ""));
+        assert_eq!(note("disabled"), ("bad", "Disabled"));
+        assert_eq!(note("disabled-renews"), ("bad", "Disabled"));
+        assert_eq!(note("retired"), ("bad", "Retired"));
+        assert_eq!(note("generated"), ("warn", "Not active yet"));
+        assert_eq!(note("certified"), ("warn", "Ready to activate"));
+        assert_eq!(note("missing"), ("bad", "Key missing"));
+        assert_eq!(note("lab-valid"), ("warn", "Lab only"));
+        assert_eq!(note("lab-expired"), ("bad", "Expired"));
+        assert_eq!(note("untrusted"), ("bad", "Untrusted"));
+        assert_eq!(note("no-cert"), ("", "No certificate yet"));
+
+        let html = view.render().unwrap();
+        for expected in [
+            r#"<span class="badge" data-tone="bad">Expired</span>"#,
+            r#"<span class="badge" data-tone="warn">Expires in 9 days</span>"#,
+            r#"<span class="badge" data-tone="warn">Not valid yet</span>"#,
+            r#"<span class="badge" data-tone="bad">Disabled</span>"#,
+            r#"<span class="badge" data-tone="bad">Retired</span>"#,
+            r#"<span class="badge" data-tone="warn">Not active yet</span>"#,
+            r#"<span class="badge" data-tone="warn">Ready to activate</span>"#,
+            r#"<span class="badge" data-tone="bad">Key missing</span>"#,
+            r#"<span class="badge" data-tone="warn">Lab only</span>"#,
+            r#"<span class="badge" data-tone="bad">Untrusted</span>"#,
+            "<small>No certificate yet</small>",
+        ] {
+            assert!(html.contains(expected), "missing {expected}");
+        }
+        assert!(!html.contains(" style="));
+        let lower = html.to_lowercase();
+        for forbidden in ["export", "publicly trusted", "public trust"] {
+            assert!(!lower.contains(forbidden), "unexpected {forbidden}");
+        }
+    }
+
+    #[test]
+    fn policies_template_surfaces_disabled_and_retired_keys_on_release_windows() {
+        let project = Uuid::from_u128(2);
+        let valid_cert = vec![cert_der(TEST_NOW - 86_400, TEST_NOW + 180 * 86_400)];
+        let expired_cert = vec![cert_der(TEST_NOW - 90 * 86_400, TEST_NOW - 60)];
+
+        let mut active = test_key(
+            21,
+            KeyState::Active,
+            Purpose::Release,
+            TrustTier::Private,
+            valid_cert.clone(),
+        );
+        let mut disabled = test_key(
+            22,
+            KeyState::Disabled,
+            Purpose::Release,
+            TrustTier::Private,
+            valid_cert.clone(),
+        );
+        let mut retired = test_key(
+            23,
+            KeyState::Retired,
+            Purpose::Release,
+            TrustTier::Private,
+            valid_cert,
+        );
+        let mut expired = test_key(
+            24,
+            KeyState::Active,
+            Purpose::Release,
+            TrustTier::Private,
+            expired_cert,
+        );
+        active.offline = true;
+        disabled.offline = true;
+        retired.offline = true;
+        expired.offline = true;
+
+        let window = |id, name: &str, key: Uuid, closed: bool| ReleaseWindow {
+            id: Uuid::from_u128(id),
+            name: name.into(),
+            project,
+            key,
+            starts_at: TEST_NOW - 1800,
+            ends_at: TEST_NOW + 7200,
+            cap: Some(10),
+            used: 1,
+            closed,
+        };
+        let view = policies_view(
+            test_shell("policies"),
+            &[(project, "Internal scripts".into())],
+            &[
+                active.clone(),
+                disabled.clone(),
+                retired.clone(),
+                expired.clone(),
+            ],
+            &[],
+            &[
+                window(301, "Open active", active.key.id, false),
+                window(302, "Open disabled", disabled.key.id, false),
+                window(303, "Open retired", retired.key.id, false),
+                window(304, "Open expired", expired.key.id, false),
+                window(305, "Closed retired", retired.key.id, true),
+            ],
+            &[],
+            vec![],
+            Default::default(),
+            true,
+            true,
+            TEST_NOW,
+            None,
+            None,
+        );
+
+        let row = |name: &str| view.windows.iter().find(|w| w.name == name).unwrap();
+        assert_eq!(
+            (
+                row("Open active").key_note_tone,
+                row("Open active").key_note.as_str(),
+                row("Open active").status_note
+            ),
+            ("", "", "")
+        );
+        assert_eq!(row("Open active").status_tone, "ok");
+
+        let d = row("Open disabled");
+        assert_eq!(
+            (d.key_note_tone, d.key_note.as_str(), d.status_tone),
+            ("bad", "Disabled", "")
+        );
+        assert_eq!(d.status_note, "Key is disabled, so it can\u{2019}t sign");
+        assert!(d.can_close);
+
+        let r = row("Open retired");
+        assert_eq!((r.key_note_tone, r.key_note.as_str()), ("bad", "Retired"));
+        assert_eq!(r.status_note, "Key is retired, so it can\u{2019}t sign");
+
+        let e = row("Open expired");
+        assert_eq!((e.key_note_tone, e.key_note.as_str()), ("bad", "Expired"));
+        assert_eq!(
+            e.status_note,
+            "Certificate expired, so it can\u{2019}t sign"
+        );
+
+        let c = row("Closed retired");
+        assert_eq!(
+            (c.key_note_tone, c.key_note.as_str(), c.status_note),
+            ("bad", "Retired", "")
+        );
+        assert!(!c.can_close);
+
+        let html = view.render().unwrap();
+        for expected in [
+            r#"<span class="badge" data-tone="bad">Disabled</span>"#,
+            "Key is disabled, so it can\u{2019}t sign",
+            "Key is retired, so it can\u{2019}t sign",
+            "Certificate expired, so it can\u{2019}t sign",
+        ] {
+            assert!(html.contains(expected), "missing {expected}");
+        }
+    }
+
+    #[test]
+    fn key_template_surfaces_in_use_portal_policies_and_disable_warning() {
+        let project = Uuid::from_u128(2);
+        let valid_cert = vec![cert_der(TEST_NOW - 86_400, TEST_NOW + 180 * 86_400)];
+        let expired_cert = vec![cert_der(TEST_NOW - 90 * 86_400, TEST_NOW - 60)];
+
+        let key = test_key(
+            41,
+            KeyState::Active,
+            Purpose::Intake,
+            TrustTier::Private,
+            valid_cert.clone(),
+        );
+        let other_key = test_key(
+            42,
+            KeyState::Active,
+            Purpose::Intake,
+            TrustTier::Private,
+            valid_cert.clone(),
+        );
+        let policies = vec![
+            test_policy(401, "uploads", key.key.id, Purpose::Intake),
+            test_policy(402, "uploads-review", key.key.id, Purpose::Intake),
+            test_policy(403, "uploads-old", key.key.id, Purpose::Intake),
+            test_policy(404, "other-uploads", other_key.key.id, Purpose::Intake),
+        ];
+        let in_use = vec![
+            (project, "uploads".into(), false),
+            (project, "uploads-review".into(), true),
+            (project, "other-uploads".into(), false),
+        ];
+
+        // Active key with two in-use policies and one unused policy.
+        let active_view = key_detail_view(
+            test_shell("keys"),
+            &key,
+            "Internal scripts".into(),
+            &policies,
+            true,
+            false,
+            TEST_NOW,
+            None,
+            None,
+            None,
+        )
+        .with_in_use(&policies, &key, &in_use, TEST_NOW);
+        assert_eq!(
+            active_view.in_use_policies,
+            vec!["uploads", "uploads-review"]
+        );
+        assert_eq!(active_view.in_use_tone, "new");
+        assert_eq!(
+            active_view.in_use_summary,
+            Some("Uploaded files are using this key right now.")
+        );
+        let html = active_view.render().unwrap();
+        assert_eq!(
+            html.matches(r#"<span class="badge" data-tone="new">In use</span>"#)
+                .count(),
+            2
+        );
+        for expected in [
+            "Uploaded files are using this key right now.",
+            "In use for uploads that pass every check",
+            "In use for uploads a person has to approve",
+            "Not in use for uploads",
+            "You can\u{2019}t turn it back on.",
+            "<strong>Uploaded files are using this key right now</strong> (<code>uploads</code>, <code>uploads-review</code>). Disabling it will stop new uploads from being signed",
+        ] {
+            assert!(html.contains(expected), "missing {expected}");
+        }
+        assert!(!html.contains("other-uploads"));
+        let (_, dialog) = html.split_once(r#"role="dialog""#).unwrap();
+        let (dialog, _) = dialog.split_once("</div>").unwrap();
+        assert!(!dialog.contains("uploads-old"));
+        assert!(!html.contains(" style="));
+        let lower = html.to_lowercase();
+        for forbidden in ["export", "publicly trusted", "public trust"] {
+            assert!(!lower.contains(forbidden), "unexpected {forbidden}");
+        }
+
+        // Active key whose bound policy is NOT in use: no portal-stop warning in the Disable dialog.
+        let unused_policies = [test_policy(403, "uploads-old", key.key.id, Purpose::Intake)];
+        let unused_view = key_detail_view(
+            test_shell("keys"),
+            &key,
+            "Internal scripts".into(),
+            &unused_policies,
+            true,
+            false,
+            TEST_NOW,
+            None,
+            None,
+            None,
+        )
+        .with_in_use(&unused_policies, &key, &in_use, TEST_NOW);
+        assert!(unused_view.in_use_policies.is_empty());
+        assert_eq!(unused_view.in_use_summary, None);
+        let unused_html = unused_view.render().unwrap();
+        assert!(unused_html.contains("Not in use for uploads"));
+        assert!(!unused_html.contains("Uploaded files are using this key right now"));
+        assert!(unused_html.contains("You can\u{2019}t turn it back on."));
+
+        // Disabled key still referenced by portal settings: red In use badge + retire dialog note.
+        let disabled_key = test_key(
+            41,
+            KeyState::Disabled,
+            Purpose::Intake,
+            TrustTier::Private,
+            valid_cert,
+        );
+        let disabled_policies = [test_policy(
+            401,
+            "uploads",
+            disabled_key.key.id,
+            Purpose::Intake,
+        )];
+        let disabled_view = key_detail_view(
+            test_shell("keys"),
+            &disabled_key,
+            "Internal scripts".into(),
+            &disabled_policies,
+            true,
+            false,
+            TEST_NOW,
+            None,
+            None,
+            None,
+        )
+        .with_in_use(&disabled_policies, &disabled_key, &in_use, TEST_NOW);
+        assert_eq!(disabled_view.in_use_tone, "bad");
+        assert_eq!(
+            disabled_view.in_use_summary,
+            Some(
+                "The server\u{2019}s settings still point uploaded files to a policy on this key."
+            )
+        );
+        let disabled_html = disabled_view.render().unwrap();
+        assert!(disabled_html.contains(r#"<span class="badge" data-tone="bad">In use</span>"#));
+        assert!(disabled_html.contains(
+            "The server\u{2019}s settings still point uploaded files to <code>uploads</code>."
+        ));
+
+        // Active key with an expired certificate still referenced by portal settings.
+        let expired_key = test_key(
+            41,
+            KeyState::Active,
+            Purpose::Intake,
+            TrustTier::Private,
+            expired_cert,
+        );
+        let expired_policies = [test_policy(
+            401,
+            "uploads",
+            expired_key.key.id,
+            Purpose::Intake,
+        )];
+        let expired_view = key_detail_view(
+            test_shell("keys"),
+            &expired_key,
+            "Internal scripts".into(),
+            &expired_policies,
+            true,
+            false,
+            TEST_NOW,
+            None,
+            None,
+            None,
+        )
+        .with_in_use(&expired_policies, &expired_key, &in_use, TEST_NOW);
+        assert_eq!(expired_view.in_use_tone, "bad");
+        assert_eq!(
+            expired_view.in_use_summary,
+            Some("Uploaded files are using this key right now, but its certificate has expired.")
+        );
+
+        // Policy names are Askama-escaped in both the bound policies table and the Disable dialog.
+        let xss_name = "<script>alert(1)</script>";
+        let xss_policies = [test_policy(405, xss_name, key.key.id, Purpose::Intake)];
+        let xss_view = key_detail_view(
+            test_shell("keys"),
+            &key,
+            "Internal scripts".into(),
+            &xss_policies,
+            true,
+            false,
+            TEST_NOW,
+            None,
+            None,
+            None,
+        )
+        .with_in_use(
+            &xss_policies,
+            &key,
+            &[(project, xss_name.into(), false)],
+            TEST_NOW,
+        );
+        let xss_html = xss_view.render().unwrap();
+        assert!(!xss_html.contains(xss_name));
+        assert!(xss_html.contains("&#60;script&#62;alert(1)&#60;/script&#62;"));
     }
 }

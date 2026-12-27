@@ -11,7 +11,7 @@
 <tbody>{% for p in policies %}<tr>
 <td data-label="Policy"><span class="note"><strong>{{ p.name }}</strong>{% if self.several_projects() %}<small>{{ p.project }}</small>{% endif %}</span></td>
 <td data-label="For">{{ p.purpose }}</td>
-<td data-label="Key"><span class="note"><a href="/orgs/{{ shell.org }}/keys/{{ p.key_id }}"><code>{{ p.key_short }}</code></a>{% if !p.key_note.is_empty() %}<small>{{ p.key_note }}</small>{% endif %}</span></td>
+<td data-label="Key"><span class="note"><a href="/orgs/{{ shell.org }}/keys/{{ p.key_id }}"><code>{{ p.key_short }}</code></a>{% if !p.key_note.is_empty() %}{% if !p.key_note_tone.is_empty() %}<span class="badge" data-tone="{{ p.key_note_tone }}">{{ p.key_note }}</span>{% else %}<small>{{ p.key_note }}</small>{% endif %}{% endif %}</span></td>
 <td data-label="Who approves">{{ p.approval }}</td>
 <td data-label="Limits"><span class="note">{% if let Some(uploads) = p.uploads %}{{ uploads }}{% else if p.claims.is_empty() %}Any pipeline{% else %}{% for (k, v) in p.claims %}<code>{{ k }}={{ v }}</code> {% endfor %}{% endif %}<small>{% if p.timestamp != "Required" %}Timestamp: {{ p.timestamp|lower }}. {% endif %}{% if p.gates != "None" %}Extra checks: {{ p.gates }}. {% endif %}{% if p.attestation %}Keeps a build record.{% endif %}</small></span></td>
 </tr>{% endfor %}</tbody>
@@ -24,8 +24,8 @@
 <tbody>{% for w in windows %}<tr>
 <td data-label="Window">{{ w.name }}</td>
 {% if self.several_projects() %}<td data-label="Project">{{ w.project }}</td>{% endif %}
-<td data-label="Key"><a href="/orgs/{{ shell.org }}/keys/{{ w.key_id }}"><code>{{ w.key_short }}</code></a></td>
-<td data-label="Status"><span class="badge"{% if !w.status_tone.is_empty() %} data-tone="{{ w.status_tone }}"{% endif %}>{{ w.status_label }}</span></td>
+<td data-label="Key"><span class="note"><a href="/orgs/{{ shell.org }}/keys/{{ w.key_id }}"><code>{{ w.key_short }}</code></a>{% if !w.key_note.is_empty() %}{% if !w.key_note_tone.is_empty() %}<span class="badge" data-tone="{{ w.key_note_tone }}">{{ w.key_note }}</span>{% else %}<small>{{ w.key_note }}</small>{% endif %}{% endif %}</span></td>
+<td data-label="Status"><span class="note"><span class="badge"{% if !w.status_tone.is_empty() %} data-tone="{{ w.status_tone }}"{% endif %}>{{ w.status_label }}</span>{% if !w.status_note.is_empty() %}<small>{{ w.status_note }}</small>{% endif %}</span></td>
 <td data-label="Open"><span>{{ w.starts_at }} to {{ w.ends_at }}</span></td>
 <td data-label="Signatures">{{ w.usage }}</td>
 <td data-label="">{% if w.can_close %}<form method="post" action="/orgs/{{ shell.org }}/windows/{{ w.id }}/close"><input type="hidden" name="csrf" value="{{ shell.csrf }}"><button data-slot="button" data-variant="destructive" type="submit" aria-label="Close window {{ w.name }}">Close window</button></form>{% endif %}</td>
