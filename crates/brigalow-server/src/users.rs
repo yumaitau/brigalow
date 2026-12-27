@@ -3,14 +3,16 @@
 use crate::intake::Takes;
 use crate::{
     auth,
+    log::cell,
     outcome::When,
+    people::People,
     web::{self, Result, Shell, WebError},
     AppState,
 };
 use askama::Template;
 use axum::{
     extract::{Path, Query, State},
-    http::{HeaderMap, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     response::{Html, IntoResponse, Redirect, Response},
     Form,
 };
@@ -23,6 +25,7 @@ use brigalow_store::{
     identity::Credential,
 };
 use serde::Deserialize;
+use serde_json::Value;
 use uuid::Uuid;
 
 pub(crate) struct Row {
@@ -295,6 +298,99 @@ pub async fn list(
         }
         .render(),
     )
+}
+/// The list, for a review of who has access.
+const HEADINGS: [&str; 10] = [
+    "Name",
+    "Sign-in name",
+    "Access",
+    "Roles from groups",
+    "Roles given in Brigalow",
+    "Types of file they can upload",
+    "Last signed in (UTC)",
+    "Days since then",
+    "Access last changed (UTC)",
+    "Changed by",
+];
+pub(crate) fn sheet(
+    users: &[User],
+    people: &People,
+    provider: &dyn Fn(&User) -> &'static str,
+    takes: Takes,
+    now: i64,
+) -> String {
+    let names = |roles: &[Role]| -> String {
+        let of = EVERY.into_iter().filter(|r| roles.contains(r));
+        of.map(role_name).collect::<Vec<_>>().join(", ")
+    };
+    let line = |cells: &[String]| {
+        let cells: Vec<_> = cells.iter().map(|c| cell(c)).collect();
+        cells.join(",") + "\r\n"
+    };
+    // Excel needs the mark at the start to read names that aren't in English.
+    let mut out = String::from("\u{feff}") + &line(&HEADINGS.map(String::from));
+    for user in users {
+        let row = row(user, provider(user));
+        let submits = user.roles().contains(&Role::Submitter);
+        let types: Vec<_> = file_types(takes)
+            .filter(|t| {
+                let chosen = user.access.file_types.as_ref();
+                submits && chosen.is_none_or(|c| c.iter().any(|c| c == t))
+            })
+            .map(type_name)
+            .collect();
+        let groups = names(&user.group_roles);
+        out += &line(&[
+            row.name,
+            row.login,
+            row.status.into(),
+            match groups.is_empty() {
+                true => groups,
+                false => format!("{groups} ({})", provider(user)),
+            },
+            names(&user.access.roles),
+            match submits && types.is_empty() {
+                true => "None".into(),
+                false => types.join("; "),
+            },
+            row.seen.plain(),
+            ((now - user.seen_at).max(0) / 86_400).to_string(),
+            user.changed_at
+                .map(|at| When(at).plain())
+                .unwrap_or_default(),
+            user.changed_by
+                .as_deref()
+                .map(|by| people.full(by))
+                .unwrap_or_default(),
+        ]);
+    }
+    out
+}
+/// Everyone, whatever the page is searching for. A review that left someone out wouldn't be one.
+pub async fn export(
+    State(state): State<AppState>,
+    Path(org): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let session = admin(&state, &headers, org).await?;
+    let tenant = state.store.tenant(org);
+    let users = tenant.users().await?;
+    // Nobody is "You" in a file that gets passed on.
+    let by = users.iter().filter_map(|u| u.changed_by.as_deref());
+    let people = People::load(&tenant, "", by).await?;
+    let provider = |u: &User| Provider::of(&state, org, &u.actor).name;
+    let takes = crate::intake::takes(&state, org);
+    let text = sheet(&users, &people, &provider, takes, auth::now());
+    let actor = &session.principal.actor;
+    tenant
+        .record(actor, "access.exported", &org.to_string(), Value::Null)
+        .await?;
+    let name = "attachment; filename=\"brigalow-users.csv\"";
+    let headers = [
+        (header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+        (header::CONTENT_DISPOSITION, name),
+    ];
+    Ok((headers, text).into_response())
 }
 async fn find(state: &AppState, org: Uuid, key: &str) -> Result<User> {
     let users = state.store.tenant(org).users().await?;

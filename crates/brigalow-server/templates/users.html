@@ -1,7 +1,7 @@
 {% extends "app.html" %}
 {% block title %}Users · Brigalow{% endblock %}
 {% block content %}
-<header class="page-header"><div class="page-heading"><h1>Users</h1><p><a href="/orgs/{{ shell.org }}/help/people">How to manage access</a></p></div></header>
+<header class="page-header"><div class="page-heading"><h1>Users</h1><p><a href="/orgs/{{ shell.org }}/help/people">How to manage access</a></p></div><div class="actions"><a data-slot="button" href="/orgs/{{ shell.org }}/users/export">Download for Excel</a></div></header>
 <form class="search" role="search" action="/orgs/{{ shell.org }}/users"><label class="unseen" for="q">Search users</label><input data-slot="input" id="q" name="q" type="search" value="{{ search }}" placeholder="Name, email or role" maxlength="200"><button data-slot="button" type="submit">Search</button></form>
 {% if !waiting.is_empty() %}<section class="panel" aria-labelledby="waiting-heading">
 <div class="panel-header panel-header-row"><div><h2 id="waiting-heading">Waiting for access</h2>{% if waiting.len() > 1 %}<p>Choose a name to give someone access.</p>{% endif %}</div>{% if let Some(first) = waiting.first() %}<a data-slot="button" data-variant="solid" href="/orgs/{{ shell.org }}/users/{{ first.key }}">Give {{ first.name }} access</a>{% endif %}</div>

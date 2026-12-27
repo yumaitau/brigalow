@@ -139,8 +139,10 @@ async fn at_usr_01_administrators_decide_who_gets_in() {
     let (status, kim_session) = sign_in(&f, "kim", &["strangers"]).await;
     assert_eq!(status, 200);
     assert_eq!(get(&f, &kim_session, &format!("/orgs/{org}")).await.0, 200);
+    let export = format!("{users}/export");
     for path in [
         &users,
+        &export,
         &kim,
         &format!("/orgs/{org}/audit"),
         &format!("/orgs/{org}/audit/export?format=csv"),
@@ -153,6 +155,15 @@ async fn at_usr_01_administrators_decide_who_gets_in() {
         page.contains("value=\"submitter\" checked>") && page.contains("value=\"psm1\" checked>")
     );
     assert!(page.contains("value=\"ps1\">"));
+
+    // The list for an access review has everyone, and says who changed what.
+    let (status, sheet) = get(&f, &admin, &export).await;
+    assert_eq!((status, sheet.lines().count()), (200, 3));
+    let kims = sheet.lines().find(|l| l.contains("kim Example")).unwrap();
+    assert!(
+        kims.contains("kim@example.test") && kims.contains("\"Submitter\",\"Modules (.psm1)\"")
+    );
+    assert!(kims.ends_with("(priya@example.test)\"") && !sheet.contains("\"You\""));
 
     // Everyone who's let in can read the guides, and theirs come first.
     let help = get(&f, &kim_session, &format!("/orgs/{org}/help")).await;
@@ -244,6 +255,7 @@ async fn at_usr_01_administrators_decide_who_gets_in() {
     let page = get(&f, &admin, &audit).await.1;
     for text in [
         "Blocked kim Example",
+        "Downloaded the list of users",
         "Changed access for kim Example",
         "Added Submitter. Can upload only Modules (.psm1).",
         "Added Auditor. Removed Submitter.",

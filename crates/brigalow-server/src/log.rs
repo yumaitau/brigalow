@@ -328,6 +328,7 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
             notification_details(d, true),
         ),
         "audit.exported" => said("downloaded the audit log"),
+        "access.exported" => said("downloaded the list of users"),
         "script.found_later" => (
             match d["concern"] == "harmful" {
                 true => "blocked a signed file, because of something found since",

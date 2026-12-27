@@ -133,6 +133,46 @@ fn user(name: &str, groups: &[Role], given: &[Role], blocked: bool) -> User {
         changed_at: (!given.is_empty() || blocked).then_some(NOW - 86400),
     }
 }
+#[test]
+fn the_list_of_users_has_what_an_access_review_asks() {
+    let mut sam = user("Sam Riley", &[], &[Role::Submitter], false);
+    sam.seen_at = NOW - 100 * 86_400;
+    sam.access.file_types = Some(vec!["psm1".into()]);
+    let mut none = user("Jo Nguyen", &[Role::Submitter], &[Role::Approver], false);
+    none.access.file_types = Some(vec![]);
+    let mut odd = user("=HYPERLINK(1)", &[], &[], false);
+    odd.login = None;
+    let users = [
+        sam,
+        none,
+        user(
+            "Priya Shah",
+            &[Role::KeyCustodian, Role::OrgAdmin],
+            &[],
+            false,
+        ),
+        user("Lee Park", &[Role::Submitter], &[], true),
+        odd,
+    ];
+    let people = People::sample("", &[("priya", "Priya Shah", "priya.shah@example.gov.au")]);
+    let sheet = users::sheet(&users, &people, &|_| ENTRA, EVERYTHING, NOW);
+    let lines: Vec<_> = sheet.trim_end().split("\r\n").collect();
+    assert_eq!(lines.len(), 1 + users.len());
+    for line in &lines {
+        assert_eq!(line.matches("\",\"").count(), 9, "{line}");
+    }
+    assert!(lines[1].starts_with("\"Sam Riley\",\"sam.riley@example.gov.au\",\"Has access\",\"\",\"Submitter\",\"Modules (.psm1)\","));
+    assert!(
+        lines[1].contains(",\"100\",")
+            && lines[1].ends_with("\"Priya Shah (priya.shah@example.gov.au)\"")
+    );
+    // Someone who can upload nothing, and someone who can upload everything.
+    assert!(lines[2].contains("\"Submitter (Microsoft Entra ID)\",\"Approver\",\"None\""));
+    assert!(lines[4].contains("\"Blocked\"") && lines[4].contains("Programs and installers"));
+    // Someone who can't upload at all has no types, and an administrator who's a custodian too is easy to see.
+    assert!(lines[3].contains("\"Administrator, Key custodian (Microsoft Entra ID)\",\"\",\"\",\""));
+    assert!(lines[5].starts_with("\"'=HYPERLINK(1)\",\"\",\"Waiting for access\""));
+}
 fn provider() -> Provider {
     let groups = [
         ("3f1c2a90-0000-4000-8000-000000000001", Role::Submitter),

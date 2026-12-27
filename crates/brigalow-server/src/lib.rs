@@ -150,6 +150,7 @@ pub fn application(state: AppState) -> Router {
         )
         .route("/orgs/{org}/email/test", post(mail::test))
         .route("/orgs/{org}/users", get(users::list))
+        .route("/orgs/{org}/users/export", get(users::export))
         .route(
             "/orgs/{org}/users/{key}",
             get(users::page).post(users::change),
