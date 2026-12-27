@@ -1755,7 +1755,9 @@ async fn signed_files_are_looked_at_again(
     let shown = page(author, slow).await;
     assert!(shown.contains("A later check didn\u{2019}t finish <time"));
     assert!(!shown.contains("Checked again"));
-    let sheet = fetch(f, reviewer, &format!("/orgs/{org}/signed/export")).await.2;
+    let sheet = fetch(f, reviewer, &format!("/orgs/{org}/signed/export"))
+        .await
+        .2;
     let sheet = String::from_utf8(sheet).unwrap();
     let line = |id: Uuid| sheet.lines().find(|l| l.contains(&id.to_string())).unwrap();
     let at: String = sqlx::query_scalar(
