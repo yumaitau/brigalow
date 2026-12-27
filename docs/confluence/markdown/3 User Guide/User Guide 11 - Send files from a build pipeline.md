@@ -43,7 +43,7 @@ curl --fail -H "Authorization: Bearer $BRIGALOW_TOKEN" \
 | 401 | The token or identity is wrong, has expired or isn’t trusted. Your administrator can usually see why in the audit log |
 | 403 | The token isn’t allowed to do this |
 | 404 | There’s no such file, or this token can’t see it |
-| 409 on the signed copy | It isn’t signed, or its key has been turned off |
+| 409 on the signed copy | It isn’t signed, it’s been blocked since, or its key has been turned off |
 | 422 | The file wasn’t accepted. The answer says why. To see it, use `--fail-with-body` instead of `--fail` |
 | 429 | You already have a lot waiting, or sent too many requests. Wait a minute and send it again |
 
