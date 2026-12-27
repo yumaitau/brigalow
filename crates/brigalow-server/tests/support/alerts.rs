@@ -593,7 +593,9 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
 
     // Then each person gets one message with everything in it, however often we look.
     outside.say("status", "202");
-    sqlx::query("UPDATE brigalow.outbox SET next_try=clock_timestamp()")
+    // Only this organisation's. Other tests share the database, and sending skips anything that's locked.
+    sqlx::query("UPDATE brigalow.outbox SET next_try=clock_timestamp() WHERE org_id=$1")
+        .bind(org)
         .execute(&f.admin)
         .await
         .unwrap();

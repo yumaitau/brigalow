@@ -75,6 +75,25 @@ impl Outcome {
             }
         }
     }
+    /// It's waiting for a reviewer, but the key it needs has been turned off, so there's nothing to gain by reading it.
+    pub(crate) fn cannot_sign(noun: &str, can_decide: bool) -> Self {
+        let next = match can_decide {
+            true => "Reject it to take it off your list. It can be sent again when your organisation has a new key.",
+            false => "When your organisation has a new key, it can be sent again.",
+        };
+        Self {
+            headline: format!("This {noun} can\u{2019}t be signed"),
+            intro: String::new(),
+            rows: vec![
+                (
+                    "Why",
+                    text("Your organisation has turned off the key it needs."),
+                ),
+                (NEXT, text(next)),
+            ],
+            again: false,
+        }
+    }
     /// It's signed, but the key that signed it has been turned off, perhaps because someone stole it.
     pub(crate) fn key_off(&mut self, noun: &str) {
         self.headline = format!("Downloads of this {noun} have stopped");
@@ -169,6 +188,7 @@ fn fault(code: &str) -> (&'static str, bool) {
         "policy_changed" => ("The signing policy changed while this was waiting.", true),
         "gate_failed" => ("A required automatic check failed.", false),
         "release_window_required_or_exhausted" => ("No release window was open.", false),
+        "key_off" => ("Your organisation has turned off the signing key.", false),
         "intake_not_configured"
         | "intake_policy_invalid"
         | "key_binding"
@@ -779,6 +799,7 @@ mod tests {
             "gate_failed",
             "release_window_required_or_exhausted",
             "key_binding",
+            "key_off",
             "role",
             "claim:repository",
             "attestation_claims_required",

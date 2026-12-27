@@ -810,6 +810,16 @@ async fn key_is_on(tenant: &brigalow_store::Tenant, key: Uuid) -> Result<bool> {
     let key = tenant.key(key).await?;
     Ok(key.is_some_and(|k| k.state == KeyState::Active))
 }
+/// The same, for the key a request needs or was signed with.
+pub(crate) async fn key_of(
+    tenant: &brigalow_store::Tenant,
+    request: Option<&brigalow_core::policy::SignRequest>,
+) -> Result<bool> {
+    match request.and_then(|r| r.key.as_ref()) {
+        Some(key) => key_is_on(tenant, key.key.id).await,
+        None => Ok(false),
+    }
+}
 pub(crate) async fn signed(state: &AppState, p: &Principal, id: Uuid) -> Result<(String, Vec<u8>)> {
     if !p.allows(Action::Read) {
         return Err(WebError(StatusCode::FORBIDDEN));
@@ -1344,6 +1354,8 @@ pub(crate) struct PageTemplate {
     pub has_techniques: bool,
     pub can_download: bool,
     pub can_decide: bool,
+    /// The key it needs has been turned off, so approving it can't get it signed.
+    pub key_off: bool,
     /// The uploader can fix this by uploading again.
     pub can_retry: bool,
     /// It has Mac or Linux line endings, and this person may save the signed copy or fix the original.
@@ -1698,14 +1710,14 @@ async fn page(
             .pop();
         page.can_hold = session.principal.allows(Action::ManageIdentity) && page.deleted.is_none();
     }
-    if page.can_download {
-        let key = tenant.sign_request(id).await?.and_then(|r| r.key);
-        let on = match key {
-            Some(key) => key_is_on(&tenant, key.key.id).await?,
-            None => false,
-        };
-        if !on {
-            page.key_off();
+    let waiting = outcome::state(&listed) == "awaiting_approval";
+    if page.can_download || waiting {
+        let request = tenant.sign_request(id).await?;
+        if !key_of(&tenant, request.as_ref()).await? {
+            match waiting {
+                true => page.cannot_sign(),
+                false => page.key_off(),
+            }
         }
     }
     if page.can_download {
@@ -1750,6 +1762,11 @@ impl PageTemplate {
             i.label = "Out of date";
             i.heading = "What the first checks said, before it was signed";
         }
+    }
+    /// The key it needs has been turned off, so there's no point in anyone reading it.
+    pub(crate) fn cannot_sign(&mut self) {
+        self.key_off = true;
+        self.outcome = Outcome::cannot_sign(self.noun, self.can_decide);
     }
     /// The key that signed it has been turned off, so nobody can download it.
     pub(crate) fn key_off(&mut self) {
@@ -1933,6 +1950,7 @@ pub(crate) fn view(
         libraries: reading.libraries.join(", "),
         has_techniques: false,
         can_download: shown == "signed" && listed.deleted_at.is_none(),
+        key_off: false,
         can_decide: shown == "awaiting_approval"
             && listed
                 .request

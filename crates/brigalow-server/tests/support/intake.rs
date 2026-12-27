@@ -1070,6 +1070,21 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     retention::old_files_are_deleted_and_nothing_else(&f, &author, &admin).await;
     alerts::a_feed_changes_what_can_be_signed(&mut f, service, &author, &reviewer, &admin).await;
 
+    // Two that need a person, for when there's no key to sign them with.
+    let risky = b"RISKY and waiting";
+    let mut stuck = vec![];
+    for name in ["Stuck-A.ps1", "Stuck-B.ps1"] {
+        let id = id_from(&upload(&f, &author, &[(name, risky)]).await.1);
+        assert_eq!(settle(&f, &author, id).await["status"], "awaiting_approval");
+        stuck.push(id);
+    }
+    let read = |who: &(String, String), page: String| {
+        let (f, who) = (&f, who.clone());
+        async move { String::from_utf8(fetch(f, &who, &page).await.2).unwrap() }
+    };
+    let decide = read(&reviewer, format!("/orgs/{org}/scripts/{}", stuck[0])).await;
+    assert!(decide.contains("needs your decision") && decide.contains("value=\"approve\""));
+
     // Disabling the key stops further downloads.
     assert_eq!(
         json_as(&f, &format!("{key_path}/disable"), &custodian, json!({}))
@@ -1085,6 +1100,22 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     assert!(off.contains("Downloads of this script have stopped"));
     assert!(off.contains("turned off the key that signed it"));
     assert!(!off.contains("The signed copy is ready") && !off.contains(&download));
+    // A reviewer hears about it before they read a file nobody can sign. They can still take it off their list.
+    let decide = read(&reviewer, format!("/orgs/{org}/scripts/{}", stuck[0])).await;
+    assert!(decide.contains("This script can\u{2019}t be signed"));
+    assert!(decide.contains("turned off the key it needs") && decide.contains("value=\"deny\""));
+    assert!(!decide.contains("value=\"approve\"") && !decide.contains("needs your decision"));
+    let own = read(&author, format!("/orgs/{org}/scripts/{}", stuck[0])).await;
+    assert!(own.contains("When your organisation has a new key") && !own.contains("Reject it"));
+    // Approving one anyway signs nothing, and the page gives the real reason. So does a new upload.
+    let approve = format!("/v1/orgs/{org}/requests/{}/decisions", stuck[1]);
+    json_as(&f, &approve, &reviewer, json!({"decision":"approve"})).await;
+    let new = id_from(&upload(&f, &author, &[("Too-Late.ps1", clean)]).await.1);
+    for id in [stuck[1], new] {
+        assert_eq!(settle(&f, &author, id).await["status"], "rejected");
+        let page = read(&author, format!("/orgs/{org}/scripts/{id}")).await;
+        assert!(page.contains("turned off the signing key"), "{page}");
+    }
 
     // The overview counts the same uploads, and a script can be approved only from its own page.
     let overview = fetch(&f, &reviewer, &format!("/orgs/{org}")).await;

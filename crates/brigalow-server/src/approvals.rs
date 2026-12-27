@@ -205,6 +205,8 @@ pub(crate) struct RequestTemplate<'a> {
     pub closes: Option<When>,
     pub gates: Vec<(String, String)>,
     pub can_decide: bool,
+    /// The key it needs has been turned off, so approving it can't get it signed.
+    pub key_off: bool,
     pub why_not: Option<String>,
 }
 /// Where a request came from, with what a reviewer has to check first.
@@ -290,6 +292,8 @@ pub async fn page(
             .approval
             .as_ref()
             .is_some_and(|a| a.may_decide(&session.principal, crate::auth::now()));
+    let key_off = request.state == RequestState::AwaitingApproval
+        && !crate::intake::key_of(&tenant, Some(&request)).await?;
     let approval_summary = match &request.approval {
         Some(a) if a.rule.any_reviewer() => format!(
             "Needs {} approval{} from anyone with the Approver role. One rejection stops it.",
@@ -360,7 +364,8 @@ pub async fn page(
             .collect(),
         outcome: progress
             .as_ref()
-            .and_then(|p| outcome::request(p, &request.requester, &people)),
+            .and_then(|p| outcome::request(p, &request.requester, &people))
+            .or(key_off.then(|| Outcome::cannot_sign("file", can_decide))),
         decisions: progress
             .iter()
             .flat_map(|p| &p.decisions)
@@ -406,6 +411,7 @@ pub async fn page(
             .unwrap_or_default(),
         approval_summary,
         can_decide,
+        key_off,
         why_not: request
             .approval
             .as_ref()

@@ -105,12 +105,15 @@ pub(crate) async fn office_files_need_a_person(
         let admin = &f.admin;
         async move {
             let mut tx = admin.begin().await.unwrap();
+            sqlx::query("SET LOCAL session_replication_role=replica")
+                .execute(&mut *tx)
+                .await
+                .unwrap();
             for sql in [
-                "SET LOCAL session_replication_role=replica",
-                "UPDATE brigalow.sign_requests SET closed_at=closed_at-interval '1 day' WHERE state='signed'",
-                "UPDATE brigalow.rechecks SET checked_at=checked_at-interval '2 days', kit=regexp_replace(kit,'Brigalow .*','Brigalow older')",
+                "UPDATE brigalow.sign_requests SET closed_at=closed_at-interval '1 day' WHERE state='signed' AND org_id=$1",
+                "UPDATE brigalow.rechecks SET checked_at=checked_at-interval '2 days', kit=regexp_replace(kit,'Brigalow .*','Brigalow older') WHERE org_id=$1",
             ] {
-                sqlx::query(sql).execute(&mut *tx).await.unwrap();
+                sqlx::query(sql).bind(org).execute(&mut *tx).await.unwrap();
             }
             sqlx::query("UPDATE brigalow.script_intakes SET content=$2, record=jsonb_set(record,'{sha256}',to_jsonb($3::text)) WHERE id=$1")
                 .bind(signed)

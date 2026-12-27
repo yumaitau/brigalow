@@ -1,6 +1,6 @@
 //! Policy decisions use verified identity claims, never request metadata.
 use crate::{
-    keys::{binding_allowed, Algorithm, DigestAlgorithm, KeyRecord},
+    keys::{binding_allowed, Algorithm, DigestAlgorithm, KeyRecord, KeyState},
     rbac::{Action, Principal},
     Purpose,
 };
@@ -97,6 +97,10 @@ impl Policy {
         }
         if !principal.permits_scope(self.project, Some(self.id)) {
             return Err("scope".into());
+        }
+        // Someone turned it off on purpose, so nobody should go looking for a mistake.
+        if self.key == key.key.id && matches!(key.state, KeyState::Disabled | KeyState::Retired) {
+            return Err("key_off".into());
         }
         if !self.valid()
             || self.key != key.key.id

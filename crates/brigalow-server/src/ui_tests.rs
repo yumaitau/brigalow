@@ -1253,6 +1253,7 @@ fn request(is_script: bool, rejected: bool) -> RequestTemplate<'static> {
             ("rebuild".into(), "Not run yet".into()),
         ],
         can_decide: !rejected,
+        key_off: false,
         why_not: None,
     }
 }
@@ -1570,6 +1571,16 @@ fn pages() -> Vec<(&'static str, String)> {
             "script-signed",
             render(script(Sample::Signed, "sam").render()),
         ),
+        ("script-review-key-off", {
+            let mut page = script(Sample::Waiting, "alex");
+            page.cannot_sign();
+            render(page.render())
+        }),
+        ("script-own-key-off", {
+            let mut page = script(Sample::Waiting, "sam");
+            page.cannot_sign();
+            render(page.render())
+        }),
         ("script-key-off", {
             let mut page = script(Sample::Signed, "sam");
             page.key_off();
@@ -2466,6 +2477,7 @@ fn safety_messages_stay() {
             "script-key-off",
             "Ask your IT security team before you use it",
         ),
+        ("script-review-key-off", "because the key it needs is off"),
         ("macro-signed", "Use this copy, not the original"),
         ("installer-signed", "Use this copy, not the original"),
         ("threats", "copies already on computers still run"),
