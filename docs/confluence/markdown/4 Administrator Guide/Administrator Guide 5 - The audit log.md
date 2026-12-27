@@ -28,7 +28,7 @@ Assessors often ask for this first. **Signed files** lists every file Brigalow h
 
 1.  Open **Scripts** and choose **Signed files** at the top.
 2.  Choose **Automatic checks only** for files nobody read before they were signed, or **Approved by a person** for the rest.
-3.  To look at a period, set **From** and **To** before you search. You can also search for a file’s name or a ticket number.
+3.  To look at a period, set **From** and **To** before you search. You can also search for a file’s name, a ticket number, the person who uploaded it, or a pipeline’s repository.
 4.  Choose **Download for Excel** for everything the search found. It has the approvers’ full names, the ticket number, what the checks found, when it was last checked again, and the fingerprint of each original.
 
 Files stay on the list after Brigalow deletes its copies. People who only upload see their own files here.

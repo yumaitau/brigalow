@@ -21,7 +21,7 @@ Brigalow has stopped anyone downloading it, but copies on computers still run.
 
 3.  Talk to whoever uploaded it. Did they write that part? Where did it come from? For a program or installer, the page shows what they said when they uploaded it.
 
-4.  Look at the other files they uploaded. In **Audit log**, search for their name.
+4.  Look at the other files they uploaded. In **Scripts**, search for their name. To see everything else they did, search for it in **Audit log** too.
 
 **If the file was blocked before it was signed**
 
