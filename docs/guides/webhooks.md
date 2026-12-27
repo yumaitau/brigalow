@@ -55,7 +55,7 @@ That's everything. There are no names, file names, reasons or signatures in it, 
 
    It gets every event. For only some, add `--webhook-events request.signed,request.rejected`.
 
-4. Send in a test file that needs approval. In the audit log, search for `notification`. It says whether each event was delivered.
+4. Send in a test file that needs approval. In **Audit log**, choose **Keys and settings** (or search for `notification`). Each entry names the event and, if delivery failed, says why.
 
 Brigalow has to be able to reach the address. To change the key, run step 2 again. The next event uses the new one, so change it in the other system at the same time.
 
@@ -138,7 +138,22 @@ You still need to add the checks for old and repeated messages. Store the secret
 
 ## If messages don't arrive
 
-Open **Audit log** and look for `notification.delivered` and `notification.failed`.
+Open **Audit log** and choose **Keys and settings** (or search for `notification`) to see `notification.delivered` and `notification.failed` entries. Each entry names the event and, on failure, records a short fixed reason code — never response bodies, addresses or secrets.
+
+| Reason | What happened | What to check |
+| --- | --- | --- |
+| `timeout` | The receiver didn't answer within 3 seconds | Return `200` or `204` quickly, and do slow work afterwards |
+| `connect_failed` | Brigalow couldn't connect, or didn't trust the receiver's TLS certificate | Check network reachability, DNS, and `tls_ca_file` if you use an internal CA |
+| `redirect_refused` | The receiver answered with a `3xx` redirect | Configure the final HTTPS address |
+| `http_401` | The receiver answered `401` | Check whether the endpoint requires credentials Brigalow doesn't send |
+| `http_403` | The receiver answered `403` | Check that both sides have the exact same webhook key and verify `brigalow.notification.v1\n` + raw body |
+| `http_404` | The receiver answered `404` | Check the path in the webhook address |
+| `http_429` | The receiver answered `429` | Raise the receiver's rate limit |
+| `http_5xx` | The receiver answered with a `5xx` server error | Check the receiver's own logs |
+| `http_error` | The receiver answered with another non-`2xx` status | Check the receiver's logs (for example `400`, `405` or `409`) |
+| `queue_full` | 500 events were already waiting for this receiver | Speed up or restore the receiver |
+| `secret_unavailable` | Brigalow couldn't read the webhook key from Key Vault | Check the Key Vault address, managed identity and secret permissions |
+| `secret_too_short` | The webhook key is shorter than 32 bytes | Generate a new key with `openssl rand -hex 32` |
 
 - **Each message is tried once.** If the other system is down or takes longer than 3 seconds, that message is lost. Signing carries on either way.
 - **Messages can arrive out of order.** Look the request up if the order matters.

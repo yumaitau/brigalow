@@ -85,6 +85,7 @@ const GROUPS: [(&str, &str, &[&str]); 5] = [
             "organisation.",
             "retention.",
             "ca.",
+            "notification.",
         ],
     ),
 ];
@@ -177,6 +178,38 @@ fn refused(d: &Value) -> String {
         Some(run) => format!("{why}. Run {run}"),
         None => why,
     }
+}
+/// Why a webhook notification failed, in plain words.
+fn notification_reason(reason: &str) -> &str {
+    match reason {
+        "timeout" => "The receiver didn\u{2019}t answer within 3 seconds",
+        "connect_failed" => {
+            "Brigalow couldn\u{2019}t connect, or the receiver\u{2019}s certificate isn\u{2019}t trusted"
+        }
+        "redirect_refused" => "The receiver tried to redirect Brigalow, which isn\u{2019}t allowed",
+        "http_401" => "The receiver refused Brigalow\u{2019}s credentials (HTTP 401)",
+        "http_403" => "The receiver rejected the signature or refused access (HTTP 403)",
+        "http_404" => "The receiver\u{2019}s address wasn\u{2019}t found (HTTP 404)",
+        "http_429" => "The receiver is rate-limiting Brigalow (HTTP 429)",
+        "http_5xx" => "The receiver answered with a server error (HTTP 5xx)",
+        "http_error" => "The receiver answered with an HTTP error",
+        "queue_full" => "Too many events were already waiting for the receiver",
+        "secret_unavailable" => "Brigalow couldn\u{2019}t read the webhook secret",
+        "secret_too_short" => "The webhook secret is shorter than 32 bytes",
+        other => other,
+    }
+}
+fn notification_details(d: &Value, include_reason: bool) -> String {
+    let mut parts = Vec::new();
+    if let Some(event) = d["event"].as_str().filter(|s| !s.is_empty()) {
+        parts.push(format!("Event: {event}"));
+    }
+    if include_reason {
+        if let Some(reason) = d["reason"].as_str().filter(|s| !s.is_empty()) {
+            parts.push(notification_reason(reason).to_string());
+        }
+    }
+    parts.join(". ")
 }
 /// What happened, to follow the name of whoever did it, and anything worth adding.
 pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
@@ -286,8 +319,14 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
         "window.closed" => said("closed a release window"),
         "window.used" => said("used a release window"),
         "gate.result" => ("recorded a required check".into(), text("gate")),
-        "notification.delivered" => said("told your systems about a request"),
-        "notification.failed" => said("couldn\u{2019}t tell your systems about a request"),
+        "notification.delivered" => (
+            "told your systems about a request".into(),
+            notification_details(d, false),
+        ),
+        "notification.failed" => (
+            "couldn\u{2019}t tell your systems about a request".into(),
+            notification_details(d, true),
+        ),
         "audit.exported" => said("downloaded the audit log"),
         "script.found_later" => (
             match d["concern"] == "harmful" {
@@ -666,5 +705,106 @@ mod tests {
         assert_eq!(cell("\n+1+1"), "\"'\n+1+1\"");
         assert_eq!(cell("say \"hi\", then go"), "\"say \"\"hi\"\", then go\"");
         assert_eq!(cell("Get-Thing.ps1"), "\"Get-Thing.ps1\"");
+    }
+    #[test]
+    fn notifications_are_grouped_under_settings_and_explain_event_and_reason() {
+        let (_, _, settings_prefixes) = GROUPS
+            .into_iter()
+            .find(|(name, ..)| *name == "settings")
+            .unwrap();
+        assert!(settings_prefixes.contains(&"notification."));
+
+        for reason in crate::notifications::FAILURE_REASONS {
+            let text = notification_reason(reason);
+            assert!(!text.is_empty(), "{reason}");
+            assert_ne!(text, reason, "{reason} has no plain-English message");
+        }
+
+        let people = People::sample("", &[]);
+        let org = Uuid::from_u128(1);
+        let req_id = Uuid::from_u128(2);
+        let entry = |action: &str, details: Value| {
+            Entry::new(
+                1,
+                brigalow_core::audit::GENESIS.to_string(),
+                brigalow_core::audit::Event {
+                    org_id: org,
+                    at: 1_766_620_800_000,
+                    actor: "system".into(),
+                    action: action.into(),
+                    subject: req_id.to_string(),
+                    details,
+                },
+            )
+            .unwrap()
+        };
+
+        let delivered_entry = entry(
+            "notification.delivered",
+            serde_json::json!({"event": "request.signed"}),
+        );
+        let delivered = describe(&delivered_entry, &people);
+        assert_eq!(delivered.0, "told your systems about a request");
+        assert_eq!(delivered.1, "Event: request.signed");
+
+        let failed_entry = entry(
+            "notification.failed",
+            serde_json::json!({"event": "request.signed", "reason": "http_5xx"}),
+        );
+        let failed = describe(&failed_entry, &people);
+        assert_eq!(
+            failed.0,
+            "couldn\u{2019}t tell your systems about a request"
+        );
+        assert_eq!(
+            failed.1,
+            "Event: request.signed. The receiver answered with a server error (HTTP 5xx)"
+        );
+
+        let files = HashMap::from([(req_id, ("Deploy.ps1".into(), true))]);
+        let rendered = line(&failed_entry, org, &people, &files);
+        assert_eq!(rendered.who, "Brigalow");
+        assert_eq!(
+            rendered.what,
+            "Couldn\u{2019}t tell your systems about a request"
+        );
+        assert_eq!(
+            rendered.more,
+            "Event: request.signed. The receiver answered with a server error (HTTP 5xx)"
+        );
+        assert_eq!(
+            rendered.file,
+            Some(("Deploy.ps1".into(), format!("/orgs/{org}/scripts/{req_id}")))
+        );
+
+        let legacy_failed = describe(
+            &entry(
+                "notification.failed",
+                serde_json::json!({"event": "approval.requested"}),
+            ),
+            &people,
+        );
+        assert_eq!(legacy_failed.1, "Event: approval.requested");
+
+        let reason_only = describe(
+            &entry(
+                "notification.failed",
+                serde_json::json!({"reason": "timeout"}),
+            ),
+            &people,
+        );
+        assert_eq!(
+            reason_only.1,
+            "The receiver didn\u{2019}t answer within 3 seconds"
+        );
+
+        let unknown = describe(
+            &entry(
+                "notification.failed",
+                serde_json::json!({"event": "request.failed", "reason": "future_code"}),
+            ),
+            &people,
+        );
+        assert_eq!(unknown.1, "Event: request.failed. future_code");
     }
 }

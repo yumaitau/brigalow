@@ -2677,6 +2677,15 @@ async fn at_apr_01_03_and_rel_01_02_individual_decisions_and_atomic_caps() {
     audited(&f, org, "notification.delivered", "approval.requested").await;
     audited(&f, org, "notification.failed", "approval.requested").await;
     let events = f.store.tenant(org).audit_page(0, 1000).await.unwrap();
+    assert!(events.iter().any(|e| {
+        e.action == "notification.failed"
+            && e.subject == second.submission.request_id.to_string()
+            && e.details["event"] == "approval.requested"
+            && e.details["reason"] == "redirect_refused"
+    }));
+    assert!(!events.iter().any(
+        |e| e.action == "notification.failed" && e.details.to_string().contains("/redirected")
+    ));
     assert!(events.iter().any(|e| e.action == "request.expired"));
     assert!(events.iter().any(|e| e.action == "approval.decided"
         && e.details["decision"] == "deny"
@@ -4207,10 +4216,10 @@ async fn at_apr_05_lifecycle_webhooks_hmac_filter_and_audit() {
     let mut f = fixture().await;
     let notification_dir = tempfile::tempdir().unwrap();
     // The receiver has the key in a file. Brigalow reads it from a stand-in for Azure Key Vault.
-    let key = auth::random_secret();
-    std::fs::write(notification_dir.path().join("secret"), &key).unwrap();
+    let webhook_secret = auth::random_secret();
+    std::fs::write(notification_dir.path().join("secret"), &webhook_secret).unwrap();
     let azure = alerts::Outside::start();
-    azure.say("vault", &format!("200 {key}"));
+    azure.say("vault", &format!("200 {webhook_secret}"));
     let vault = std::thread::scope(|s| s.spawn(|| azure.vault()).join().unwrap());
     let status_file = notification_dir.path().join("status");
     std::fs::write(&status_file, "204").unwrap();
@@ -4428,26 +4437,45 @@ async fn at_apr_05_lifecycle_webhooks_hmac_filter_and_audit() {
     audited(&f, org, "notification.delivered", "request.signed").await;
     audited(&f, org, "notification.delivered", "request.rejected").await;
     audited(&f, org, "notification.failed", "request.signed").await;
+    let audit_500 = f.store.tenant(org).audit_page(0, 5000).await.unwrap();
+    assert!(audit_500.iter().any(|e| {
+        e.action == "notification.failed"
+            && e.subject == req3_id.to_string()
+            && e.details["event"] == "request.signed"
+            && e.details["reason"] == "http_5xx"
+    }));
+    assert!(!audit_500.iter().any(|e| {
+        e.action.starts_with("notification.") && e.details.to_string().contains(&webhook_secret)
+    }));
 
     // 4. If the vault won't give up the key, or it's too short to trust, nothing goes out. The request still works.
     std::fs::write(&status_file, "204").unwrap();
-    for (n, answer) in ["403 no", "200 short"].into_iter().enumerate() {
+    for (n, (answer, expected_reason)) in [
+        ("403 no", "secret_unavailable"),
+        ("200 short", "secret_too_short"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         azure.say("vault", answer);
         let id = Uuid::new_v4();
         let request = json!({"request_id": id, "policy": policy.id, "digest_alg": "sha256", "digest": vec![20 + n; 32], "artifact_name": "app-no-key.bin", "format": "raw"});
         assert_eq!(json_as(&f, &submit_path, &requester, request).await.0, 202);
-        let mut failed = false;
+        let mut failed = None;
         for _ in 0..100 {
             let log = f.store.tenant(org).audit_page(0, 5000).await.unwrap();
             failed = log
-                .iter()
-                .any(|e| e.action == "notification.failed" && e.subject == id.to_string());
-            if failed {
+                .into_iter()
+                .find(|e| e.action == "notification.failed" && e.subject == id.to_string());
+            if failed.is_some() {
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
-        assert!(failed, "{answer}");
+        let entry = failed.expect(answer);
+        assert_eq!(entry.details["event"], "approval.requested", "{answer}");
+        assert_eq!(entry.details["reason"], expected_reason, "{answer}");
+        assert!(!entry.details.to_string().contains(&webhook_secret));
     }
     assert_eq!(
         std::fs::read_to_string(&events_file)
@@ -4456,6 +4484,68 @@ async fn at_apr_05_lifecycle_webhooks_hmac_filter_and_audit() {
             .count(),
         9
     );
+
+    // 5. Redirect refusal records redirect_refused without disclosing redirect targets, and the
+    //    Audit log renders notification events and plain-English reasons under Keys and settings.
+    azure.say("vault", &format!("200 {webhook_secret}"));
+    std::fs::write(&status_file, "302").unwrap();
+    let req_redir_id = Uuid::new_v4();
+    assert_eq!(
+        json_as(
+            &f,
+            &submit_path,
+            &requester,
+            json!({
+                "request_id": req_redir_id,
+                "policy": policy.id,
+                "digest_alg": "sha256",
+                "digest": vec![22; 32],
+                "artifact_name": "app-webhook-redirect.bin",
+                "format": "raw"
+            }),
+        )
+        .await
+        .0,
+        202
+    );
+    let mut redir_failed = None;
+    for _ in 0..100 {
+        let log = f.store.tenant(org).audit_page(0, 5000).await.unwrap();
+        redir_failed = log
+            .into_iter()
+            .find(|e| e.action == "notification.failed" && e.subject == req_redir_id.to_string());
+        if redir_failed.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let redir_entry = redir_failed.expect("redirect failure audited");
+    assert_eq!(redir_entry.details["event"], "approval.requested");
+    assert_eq!(redir_entry.details["reason"], "redirect_refused");
+    assert!(!redir_entry.details.to_string().contains("/redirected"));
+
+    let (st, _, audit_page) = request(
+        &f,
+        "GET",
+        &format!("/orgs/{org}/audit?show=settings"),
+        Some(&admin.0),
+        None,
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(st, 200);
+    assert!(audit_page.contains("Told your systems about a request"));
+    assert!(audit_page.contains("Couldn\u{2019}t tell your systems about a request"));
+    assert!(audit_page.contains("Event: request.signed"));
+    assert!(audit_page.contains("The receiver answered with a server error (HTTP 5xx)"));
+    assert!(
+        audit_page.contains("The receiver tried to redirect Brigalow, which isn\u{2019}t allowed")
+    );
+    assert!(audit_page.contains("Brigalow couldn\u{2019}t read the webhook secret"));
+    assert!(audit_page.contains("The webhook secret is shorter than 32 bytes"));
+    assert!(!audit_page.contains(&webhook_secret));
+    assert!(!audit_page.contains("/redirected"));
 
     f.store.close().await;
     f.admin.close().await;
