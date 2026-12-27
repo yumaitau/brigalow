@@ -143,7 +143,7 @@ $waiting = $busy + 'awaiting_approval'
 class StopSending : Exception { StopSending([string] $why) : base($why) {} }
 
 # Which build system this is running in, if it's one that this knows how to talk to.
-$system = if (-not $Pipeline) { '' } elseif ($env:TF_BUILD) { 'Azure' } elseif ($env:GITHUB_ACTIONS) { 'GitHub' } else { 'Other' }
+$system = if (-not $Pipeline) { '' } elseif ($env:TF_BUILD) { 'Azure' } elseif ($env:GITHUB_ACTIONS) { 'GitHub' } elseif ($env:GITLAB_CI) { 'GitLab' } else { 'Other' }
 $identity = [pscustomobject] @{ Until = [DateTimeOffset]::MinValue; Facts = $null }
 
 function Get-PipelineIdentity {
@@ -196,6 +196,35 @@ function Get-Trust {
     ConvertTo-Json $trust
 }
 function Get-Number { param([int] $Count, [string] $Thing) "$Count $Thing$(if ($Count -ne 1) { 's' })" }
+function Get-Field {
+    param($Object, [string] $Name)
+    if ($Object -and $Object.PSObject.Properties[$Name]) { return $Object.$Name }
+    $null
+}
+function Get-FailureText {
+    # Stored failure codes in plain words, matching Brigalow's web pages.
+    param([string] $Code)
+    switch ($Code) {
+        'scan_interrupted' { return 'Brigalow restarted during the checks.' }
+        'antivirus_incomplete' { return 'The malware scan didn''t finish.' }
+        { $_ -in 'scan_report_binding', 'scan_report_size', 'sandbox_report_invalid' } { return 'The sandbox sent back a result that couldn''t be trusted.' }
+        { $_ -in 'signing_unavailable', 'store_unavailable', 'signing_request_failed', 'signing_or_timestamp_failed' } { return 'The signing service didn''t respond.' }
+        { $_ -in 'signing_outcome_unknown', 'gate_interrupted' } { return 'Signing was interrupted.' }
+        'macros_unreadable' { return 'The macros couldn''t be read.' }
+        'program_unreadable' { return 'The file couldn''t be read.' }
+        'threat_check_failed' { return 'The threat list check didn''t finish.' }
+        'stopped_check_failed' { return 'Brigalow couldn''t find out whether this file was stopped before.' }
+        'policy_changed' { return 'The signing policy changed while this was waiting.' }
+        'gate_failed' { return 'A required automatic check failed.' }
+        'release_window_required_or_exhausted' { return 'No release window was open.' }
+        'key_off' { return 'Your organisation has turned off the signing key.' }
+        { $_ -in 'intake_not_configured', 'intake_policy_invalid', 'key_binding', 'algorithm', 'unknown_policy_or_project' } { return 'The signing key or policy isn''t set up correctly.' }
+        { $_ -in 'role', 'scope' } { return 'This account isn''t allowed to use the signing policy.' }
+        { $_ -like 'claim:*' -or $_ -like '*_required' } { return 'This account isn''t allowed to use the signing policy.' }
+        { $_ -like 'sandbox*' } { return 'The sandbox didn''t start, or stopped early.' }
+        default { return 'Something went wrong before it could be signed.' }
+    }
+}
 function Get-Plain {
     # Build systems obey some of what a step prints, wherever it is in a line. Nothing from a file's name, or from inside
     # one, may ever look like that. So in a build, only letters, numbers and ordinary punctuation are printed as they are.
@@ -314,7 +343,7 @@ function Save-State {
 function Protect-Cell {
     # Excel runs text that starts like a formula, and a file's name can be anything.
     param([string] $Text)
-    '"' + $(if ($Text -match '^[=+\-@\t\r]') { "'" } else { '' }) + $Text.Replace('"', '""') + '"'
+    '"' + $(if ($Text -match '\A(\s*[=+\-@]|[\t\r\n])') { "'" } else { '' }) + $Text.Replace('"', '""') + '"'
 }
 function Get-Place { param([string] $Path) [IO.Path]::Combine($target, $Path.Replace('/', $slash)) }
 
@@ -364,7 +393,20 @@ function Update-Known {
             if (-not $file.Answer -or $file.Answer.status -ne 'signed' -or $file.Saved) { continue }
             $place = Get-Place $file.Path
             $copy = Invoke-Brigalow GET "scripts/$([guid] $file.Answer.id)/signed" -Expect 404, 409, 410
-            if ($copy.Status -ne 200) { $file.Answer = $null; continue }
+            if ($copy.Status -ne 200) {
+                if ($copy.Status -eq 409) {
+                    $check = Invoke-Brigalow GET "scripts/$([guid] $file.Answer.id)" -Expect 400, 403, 404
+                    if ($check.Status -eq 200) {
+                        $latest = ConvertFrom-Answer $check
+                        if ((Get-Field $latest 'blocked_since_signed') -eq $true -or $latest.status -eq 'blocked') {
+                            $file.Answer.status = 'blocked'
+                            continue
+                        }
+                    }
+                }
+                $file.Answer = $null
+                continue
+            }
             [void] [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($place))
             [IO.File]::WriteAllBytes($place, $copy.Bytes)
             $file.Saved = $true
@@ -375,7 +417,7 @@ function Update-Known {
 function Write-Issue {
     # Puts a finding in the build's own list of errors and warnings, on the line it's about.
     param([string] $Path, $Line, [string] $Kind, [string] $Text)
-    $top = if ($env:BUILD_SOURCESDIRECTORY) { $env:BUILD_SOURCESDIRECTORY } elseif ($env:GITHUB_WORKSPACE) { $env:GITHUB_WORKSPACE } else { $source }
+    $top = if ($env:BUILD_SOURCESDIRECTORY) { $env:BUILD_SOURCESDIRECTORY } elseif ($env:GITHUB_WORKSPACE) { $env:GITHUB_WORKSPACE } elseif ($env:CI_PROJECT_DIR) { $env:CI_PROJECT_DIR } else { $source }
     $top = $top.TrimEnd('\', '/') + $slash
     if ($Path.StartsWith($top, 'OrdinalIgnoreCase')) { $Path = $Path.Substring($top.Length) }
     $Path = Get-Plain $Path.Replace('\', '/')
@@ -394,11 +436,20 @@ function Show-Findings {
     # Why each file wasn't signed. Beyond the first 50, the report has them.
     foreach ($file in @($files.Values | Where-Object { $_.Answer -and $_.Answer.id -and -not $_.Saved } | Sort-Object Path | Select-Object -First 50)) {
         $said = ConvertFrom-Answer (Invoke-Brigalow GET "scripts/$([guid] $file.Answer.id)")
-        $found = @(if ($said.verdict) { $said.verdict.reasons | Where-Object { $_.rule -notin $reminders -and $_.severity -in 'high', 'medium' } })
+        if ((Get-Field $said 'blocked_since_signed') -eq $true) {
+            Write-Issue $file.FullName 1 'error' 'This file was blocked after it was signed. Don''t use it.'
+            continue
+        }
+        $verdict = Get-Field $said 'verdict'
+        $found = @(if ($verdict) { $verdict.reasons | Where-Object { $_.rule -notin $reminders -and $_.severity -in 'high', 'medium' } })
         foreach ($one in $found) { Write-Issue $file.FullName $(if ($scriptTypes -contains [IO.Path]::GetExtension($file.Path)) { $one.line }) $(if ($one.severity -eq 'high') { 'error' } else { 'warning' }) $one.detail }
-        $no = @($said.decisions | Where-Object { $_ -and $_.decision -ne 'approve' })
+        $no = @((Get-Field $said 'decisions') | Where-Object { $_ -and $_.decision -ne 'approve' })
         if ($said.status -eq 'rejected' -and $no.Count) { Write-Issue $file.FullName 1 'error' "A reviewer said no. $($no[-1].reason)" }
+        elseif ($said.status -eq 'failed' -or ($said.status -eq 'rejected' -and -not $no.Count)) { Write-Issue $file.FullName 1 'error' (Get-FailureText ([string] (Get-Field $said 'failure'))) }
+        elseif ($said.status -eq 'expired') { Write-Issue $file.FullName 1 'error' 'Nobody made a decision in time.' }
         elseif ($said.status -eq 'awaiting_approval' -and -not $found.Count) { Write-Issue $file.FullName 1 'warning' 'A reviewer has to read this file' }
+        elseif ($said.status -eq 'blocked' -and -not @($found | Where-Object { $_.severity -eq 'high' }).Count) { Write-Issue $file.FullName 1 'error' 'Brigalow blocked this file.' }
+        elseif ($said.status -eq 'signed') { Write-Issue $file.FullName 1 'error' 'The signed copy couldn''t be downloaded.' }
     }
 }
 function Write-Summary {
@@ -484,42 +535,77 @@ function Send-OneFile {
     if ($last.from -and $last.from -ne $from) { throw [StopSending] "$target already has a signed copy of $($last.from). Choose another folder with -SignedFolder." }
     $id = ''
     $said = $null
+    $reused = $false
     if ($last.sha256 -eq $sha256 -and $last.to -eq $to -and $last.id -match '^[0-9a-f-]{36}$') {
         $answer = Invoke-Brigalow GET "scripts/$($last.id)" -Expect 400, 403, 404
         if ($answer.Status -eq 200) { $said = ConvertFrom-Answer $answer }
         # Some end without an answer, so it's worth asking again. And the record could be about another file altogether, if
         # it came with someone else's folder.
-        if ($said -and $said.sha256 -eq $sha256 -and $said.status -notin 'failed', 'expired' -and -not $said.deleted_at) { $id = $last.id } else { $said = $null }
-    }
-    if (-not $id) {
-        Say "Sending $called to $site"
-        $query = "projects/$Project/scripts?name=$([uri]::EscapeDataString($called))"
-        if ($Ticket) { $query += "&reference=$([uri]::EscapeDataString($Ticket))" }
-        $answer = Invoke-Brigalow POST $query $bytes 'application/octet-stream' -Expect 413, 422
-        if ($answer.Status -eq 413) { throw [StopSending] "$called is too big for Brigalow, or for something between here and there." }
-        $made = ConvertFrom-Answer $answer
-        if ($answer.Status -eq 422) {
-            Write-Finding $Path 1 'error' $made.error
-            return 3
+        if ($said -and $said.sha256 -eq $sha256 -and ((Get-Field $said 'blocked_since_signed') -eq $true -or ($said.status -notin 'failed', 'expired' -and -not (Get-Field $said 'deleted_at')))) {
+            $id = $last.id
+            $reused = $true
+        } else {
+            $said = $null
         }
-        $id = [string] [guid] $made.id
-        foreach ($one in $made.warnings) { Write-Finding $Path 1 'info' $one.message }
-        [void] [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($record))
-        [IO.File]::WriteAllText($record, (ConvertTo-Json ([ordered] @{ from = $from; id = $id; sha256 = $sha256; to = $to })))
     }
-    while (-not $said -or $said.status -in $busy) {
-        if ($said) { Start-Sleep -Seconds $Every }
-        $said = ConvertFrom-Answer (Invoke-Brigalow GET "scripts/$id")
+    $copy = $null
+    while ($true) {
+        if (-not $id) {
+            Say "Sending $called to $site"
+            $query = "projects/$Project/scripts?name=$([uri]::EscapeDataString($called))"
+            if ($Ticket) { $query += "&reference=$([uri]::EscapeDataString($Ticket))" }
+            $answer = Invoke-Brigalow POST $query $bytes 'application/octet-stream' -Expect 413, 422
+            if ($answer.Status -eq 413) { throw [StopSending] "$called is too big for Brigalow, or for something between here and there." }
+            $made = ConvertFrom-Answer $answer
+            if ($answer.Status -eq 422) {
+                Write-Finding $Path 1 'error' $made.error
+                return 3
+            }
+            $id = [string] [guid] $made.id
+            foreach ($one in $made.warnings) { Write-Finding $Path 1 'info' $one.message }
+            [void] [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($record))
+            [IO.File]::WriteAllText($record, (ConvertTo-Json ([ordered] @{ from = $from; id = $id; sha256 = $sha256; to = $to })))
+        }
+        while (-not $said -or $said.status -in $busy) {
+            if ($said) { Start-Sleep -Seconds $Every }
+            $said = ConvertFrom-Answer (Invoke-Brigalow GET "scripts/$id")
+        }
+        if ($said.status -eq 'signed' -and -not ((Get-Field $said 'blocked_since_signed') -eq $true)) {
+            $copy = Invoke-Brigalow GET "scripts/$id/signed" -Expect 409, 410
+            if ($copy.Status -eq 200) { break }
+            # A 409 can mean the key that signed this copy was turned off, or that the file was blocked since.
+            if ($copy.Status -eq 409) {
+                $check = Invoke-Brigalow GET "scripts/$id" -Expect 400, 403, 404
+                if ($check.Status -eq 200) {
+                    $said = ConvertFrom-Answer $check
+                    if ($reused -and $said.status -eq 'signed' -and -not ((Get-Field $said 'blocked_since_signed') -eq $true)) {
+                        $id = ''
+                        $said = $null
+                        $copy = $null
+                        $reused = $false
+                        continue
+                    }
+                }
+            }
+        }
+        break
     }
     $page = "$site/orgs/$Organisation/scripts/$id"
-    foreach ($one in $(if ($said.verdict) { $said.verdict.reasons })) {
+    $blockedSince = (Get-Field $said 'blocked_since_signed') -eq $true
+    $verdict = Get-Field $said 'verdict'
+    foreach ($one in $(if ($verdict) { $verdict.reasons })) {
         $kind = if ($one.rule -in $reminders) { 'info' } else { @{ high = 'error'; medium = 'warning' }[$one.severity] }
-        if ($said.status -eq 'signed' -and $kind) { $kind = 'info' }
+        if (($said.status -eq 'signed' -or $blockedSince) -and $kind) { $kind = 'info' }
         Write-Finding $Path $(if ($isScript) { $one.line }) $(if ($kind) { $kind } else { 'info' }) $one.detail
     }
+    if ($blockedSince) {
+        Write-Finding $Path 1 'error' 'This file was blocked after it was signed. Don''t use it.'
+        Say "This file was blocked after it was signed. Don't use it. See $page"
+        return 3
+    }
     if ($said.status -eq 'signed') {
-        $copy = Invoke-Brigalow GET "scripts/$id/signed" -Expect 409, 410
-        if ($copy.Status -ne 200) { throw [StopSending] "It was signed, but the copy can't be downloaded. See $page" }
+        if (-not $copy -or $copy.Status -ne 200) { throw [StopSending] "It was signed, but the copy can't be downloaded. See $page" }
+        [void] [IO.Directory]::CreateDirectory($target)
         [IO.File]::WriteAllBytes($place, $copy.Bytes)
         Say "Signed. Use this copy, and keep changing your own: $place"
         if ($isScript -and (Get-Command Get-AuthenticodeSignature -ErrorAction Ignore)) {
@@ -531,9 +617,15 @@ function Send-OneFile {
         Say "A reviewer has to read it first. Run this again when they've decided. See $page"
         return 2
     }
-    if ($said.status -eq 'rejected') {
-        $no = @($said.decisions | Where-Object { $_ -and $_.decision -ne 'approve' })
-        Write-Finding $Path 1 'error' "A reviewer said no. $(if ($no.Count) { $no[-1].reason })"
+    $no = @((Get-Field $said 'decisions') | Where-Object { $_ -and $_.decision -ne 'approve' })
+    if ($said.status -eq 'rejected' -and $no.Count) {
+        Write-Finding $Path 1 'error' "A reviewer said no. $($no[-1].reason)"
+    } elseif ($said.status -eq 'failed' -or ($said.status -eq 'rejected' -and -not $no.Count)) {
+        Write-Finding $Path 1 'error' (Get-FailureText ([string] (Get-Field $said 'failure')))
+    } elseif ($said.status -eq 'expired') {
+        Write-Finding $Path 1 'error' 'Nobody made a decision in time.'
+    } elseif ($said.status -eq 'blocked' -and -not @(if ($verdict) { $verdict.reasons | Where-Object { $_.rule -notin $reminders -and $_.severity -eq 'high' } }).Count) {
+        Write-Finding $Path 1 'error' 'Brigalow blocked this file.'
     }
     Say "It wasn't signed. See $page"
     3
@@ -657,7 +749,7 @@ try {
         # The last run may have saved a copy already. It's only worth having if the original hasn't changed since.
         if ([IO.File]::Exists($report)) {
             foreach ($row in Import-Csv -LiteralPath $report) {
-                $path = $row.File -replace "^'(?=[=+\-@])"
+                $path = if ($files.ContainsKey($row.File)) { $row.File } else { $row.File -replace "\A'(?=\s*[=+\-@]|[\t\r\n])" }
                 if ($files.ContainsKey($path) -and $row.Result -eq 'Signed' -and $row.'SHA-256 of the original' -eq $files[$path].Sha256 -and [IO.File]::Exists((Get-Place $path))) { $files[$path].Saved = $true; $already++ }
             }
         }
@@ -691,6 +783,7 @@ try {
     # The folder a build checks files out to has a name like "s", which tells a reviewer nothing.
     if ($system -eq 'Azure') { $name = "$env:BUILD_REPOSITORY_NAME, build $env:BUILD_BUILDNUMBER" }
     if ($system -eq 'GitHub') { $name = "$env:GITHUB_REPOSITORY, run $env:GITHUB_RUN_NUMBER" }
+    if ($system -eq 'GitLab' -and $env:CI_PROJECT_PATH) { $name = if ($env:CI_PIPELINE_ID) { "$env:CI_PROJECT_PATH, pipeline $env:CI_PIPELINE_ID" } else { $env:CI_PROJECT_PATH } }
     $name = ($name -replace '[^\w .,()-]', ' ').Trim()
     for ($n = 0; $n -lt $many; $n++) {
         $called = if ($many -eq 1) { $name } else { "$name, part $($n + 1) of $many" }

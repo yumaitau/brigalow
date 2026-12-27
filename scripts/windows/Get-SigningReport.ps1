@@ -118,7 +118,7 @@ function Get-MacroState {
 function Protect-Cell {
     # Excel runs text that starts like a formula, and a file's name can be anything.
     param([string] $Text)
-    if ($Text -match '^[=+\-@\t\r]') { "'" + $Text } else { $Text }
+    if ($Text -match '\A(\s*[=+\-@]|[\t\r\n])') { "'" + $Text } else { $Text }
 }
 
 Add-Type -AssemblyName System.IO.Compression

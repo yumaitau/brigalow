@@ -39,6 +39,7 @@ try {
     & $write "$share\Odd [names]\[a] 'b', c.ps1"
     & $write "$share\Odd [names]\$odd"
     & $write "$share\Odd [names]\=1+1.ps1"
+    & $write "$share\Odd [names]\  =1+1.ps1"
     & $write "$share\Old\start.bat"
     & $write "$share\Old\notes.txt"
     & $write "$share\Old\figures.xls"
@@ -77,6 +78,7 @@ try {
     Check 'brackets, quotes and commas in a name' ((& $result "[a] 'b', c.ps1" "$share\Odd [names]") -eq 'Not signed')
     Check 'letters from other languages' ((& $result $odd "$share\Odd [names]") -eq 'Not signed')
     Check 'a name Excel would run as a formula' ((& $result "'=1+1.ps1" "$share\Odd [names]") -eq 'Not signed')
+    Check 'a name with leading spaces before a formula' ((& $result "'  =1+1.ps1" "$share\Odd [names]") -eq 'Not signed')
     Check 'a batch file' ((& $result 'start.bat' "$share\Old") -eq "Can't be signed")
     Check 'an old workbook' ((& $result 'figures.xls' "$share\Old") -eq "Can't be signed")
     Check 'a workbook with a password' ((& $result 'password.xlsm' "$share\Old") -eq "Couldn't be read")
@@ -88,11 +90,11 @@ try {
     Check 'programs are left out unless asked for' (-not (& $result 'tool.exe'))
     Check 'a link is listed and not followed' ((& $result 'back' "$share\Finance") -eq 'Not followed' -and -not ($rows | Where-Object { $_.Folder -like '*\back*' }))
     Check 'a folder it can''t open is listed' (@($rows | Where-Object { $_.Kind -eq 'Folder' -and $_.Folder -eq "$share\Locked" -and $_.Result -eq "Couldn't be read" }).Count -eq 1)
-    Check 'the summary counts the unsigned files' ($said -match '(?m)^\s+8\s+Not signed')
+    Check 'the summary counts the unsigned files' ($said -match '(?m)^\s+9\s+Not signed')
 
     $copies = @(Get-ChildItem -LiteralPath "$work\ToSign" -Recurse -File)
     $batches = @(Get-ChildItem -LiteralPath "$work\ToSign" -Directory)
-    Check 'unsigned files and older macros are copied, and nothing else' ($copies.Count -eq 9 -and -not ($copies | Where-Object { $_.Name -in 'signed.ps1', 'changed.ps1', 'theirs.ps1', 'none.xlsm', 'newest.xlsm', 'start.bat' }))
+    Check 'unsigned files and older macros are copied, and nothing else' ($copies.Count -eq 10 -and -not ($copies | Where-Object { $_.Name -in 'signed.ps1', 'changed.ps1', 'theirs.ps1', 'none.xlsm', 'newest.xlsm', 'start.bat' }))
     Check 'in batches of the size asked for' ($batches.Count -eq 3 -and -not ($batches | Where-Object { @(Get-ChildItem -LiteralPath $_.FullName -Recurse -File).Count -gt 4 }))
     Check 'each keeps its folders' (@($copies | Where-Object { $_.FullName -match '\\Batch \d{3}\\scripts\\Finance\\Month end\\plain\.ps1$' }).Count -eq 1)
 
@@ -121,6 +123,23 @@ try {
     } finally {
         Remove-SmbShare -Name $name -Force
     }
+
+    $tokens = $null
+    $parseErrors = $null
+    $ast = [Management.Automation.Language.Parser]::ParseFile($tool, [ref] $tokens, [ref] $parseErrors)
+    $protect = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Protect-Cell' }, $true)
+    . ([scriptblock]::Create($protect.Extent.Text))
+    Check 'formula guard covers leading whitespace and control characters' (
+        (Protect-Cell '=1+1') -eq "'=1+1" -and
+        (Protect-Cell '  =1+1') -eq "'  =1+1" -and
+        (Protect-Cell "`n+1+1") -eq "'`n+1+1" -and
+        (Protect-Cell "`tfoo") -eq "'`tfoo" -and
+        (Protect-Cell "`rfoo") -eq "'`rfoo" -and
+        (Protect-Cell ' -1') -eq "' -1" -and
+        (Protect-Cell ' @SUM(A1)') -eq "' @SUM(A1)" -and
+        (Protect-Cell '  plain.ps1') -eq '  plain.ps1' -and
+        (Protect-Cell "a`n=1") -eq "a`n=1"
+    )
 
     # Enough files to show that it keeps going, and roughly how fast.
     $many = Join-Path $work 'many'

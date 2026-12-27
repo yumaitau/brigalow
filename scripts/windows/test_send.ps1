@@ -226,8 +226,85 @@ try {
     $wrong = & $one 'Code [1]/Nothing.ps1'
     Check 'a file that hasn''t been saved says so' ($wrong.Code -eq 1 -and ($wrong.Said -join ' ') -like '*Save it first*')
 
+    # Dead-key loop recovery, failed status diagnostics, and blocked_since_signed safety in -OneFile.
+    & $put 'KeySwap.ps1' "Get-Date`r`n"
+    $swapFirst = & $one 'Code [1]/KeySwap.ps1'
+    $oldId = ([IO.File]::ReadAllText((Join-Path $kept 'KeySwap.ps1.json')) | ConvertFrom-Json).id
+    [void] (& $control 'replace-key')
+    [void] (& $log)
+    $swapNext = & $one 'Code [1]/KeySwap.ps1'
+    $swapLog = @(& $log)
+    $newId = ([IO.File]::ReadAllText((Join-Path $kept 'KeySwap.ps1.json')) | ConvertFrom-Json).id
+    Check 'a cached upload whose key was replaced re-uploads once and signs' ($swapFirst.Code -eq 0 -and $swapNext.Code -eq 0 -and $newId -ne $oldId -and @($swapLog | Where-Object { $_.What -eq 'one' }).Count -eq 1 -and [IO.File]::ReadAllText((Join-Path $code 'Signed/KeySwap.ps1')) -like 'Get-Date*# SIG*')
+    [void] (& $control 'disable-key')
+    [void] (& $log)
+    $stillOff = & $one 'Code [1]/KeySwap.ps1'
+    $offLog = @(& $log)
+    Check 'a re-upload that still can''t be downloaded fails cleanly without looping' ($stillOff.Code -eq 1 -and ($stillOff.Said -join ' ') -like "*can't be downloaded*" -and @($offLog | Where-Object { $_.What -eq 'one' }).Count -eq 1)
+    [void] (& $control 'replace-key')
+
+    & $put 'Later.ps1' "Get-Date`r`nBLOCK_LATER`r`n"
+    $laterFirst = & $one 'Code [1]/Later.ps1'
+    [void] (& $control 'block-signed')
+    [void] (& $log)
+    $laterBlocked = & $one 'Code [1]/Later.ps1'
+    $laterEditor = & $one 'Code [1]/Later.ps1' '-ForEditor'
+    $laterLog = @(& $log)
+    Check 'a file blocked after signing is never re-uploaded and shows an error' ($laterFirst.Code -eq 0 -and $laterBlocked.Code -eq 3 -and $laterEditor.Code -eq 0 -and -not @($laterLog | Where-Object { $_.What -eq 'one' }).Count -and (& $marks $laterBlocked 'Later.ps1') -contains "1 error This file was blocked after it was signed. Don't use it." -and (& $marks $laterEditor 'Later.ps1') -contains "1 error This file was blocked after it was signed. Don't use it.")
+
+    & $put 'Race.ps1' "Get-Date`r`nBLOCK_RACE`r`n"
+    $raceFirst = & $one 'Code [1]/Race.ps1'
+    [void] (& $control 'block-on-download')
+    [void] (& $log)
+    $raceBlocked = & $one 'Code [1]/Race.ps1'
+    $raceLog = @(& $log)
+    Check 'a file blocked right before download is never re-uploaded' ($raceFirst.Code -eq 0 -and $raceBlocked.Code -eq 3 -and -not @($raceLog | Where-Object { $_.What -eq 'one' }).Count -and (& $marks $raceBlocked 'Race.ps1') -contains "1 error This file was blocked after it was signed. Don't use it.")
+
+    & $put 'KeyOff.ps1' "KEY_OFF`r`n"
+    $keyOffOne = & $one 'Code [1]/KeyOff.ps1'
+    $keyOffEditor = & $one 'Code [1]/KeyOff.ps1' '-ForEditor'
+    Check 'key_off failure is reported as an error in -OneFile and -ForEditor' ($keyOffOne.Code -eq 3 -and $keyOffEditor.Code -eq 0 -and (& $marks $keyOffOne 'KeyOff.ps1') -contains '1 error Your organisation has turned off the signing key.' -and (& $marks $keyOffEditor 'KeyOff.ps1') -contains '1 error Your organisation has turned off the signing key.')
+
+    & $put 'TsaDown.ps1' "TSA_DOWN`r`n"
+    $tsaOne = & $one 'Code [1]/TsaDown.ps1'
+    Check 'signing failure code is reported in plain English in -OneFile' ($tsaOne.Code -eq 3 -and (& $marks $tsaOne 'TsaDown.ps1') -contains "1 error The signing service didn't respond.")
+
+    # CSV formula guard hardening (leading spaces before formula chars, leading newline in details, and CSV resume).
+    $csvIn = Join-Path $work 'CsvGuard'
+    $csvOut = Join-Path $work 'CsvSigned'
+    [void] [IO.Directory]::CreateDirectory($csvIn)
+    [IO.File]::WriteAllText((Join-Path $csvIn '  =1+1.ps1'), "Get-Date`r`n")
+    [IO.File]::WriteAllText((Join-Path $csvIn 'FormulaMsg.ps1'), "FORMULA_MSG`r`n")
+    [void] (& $log)
+    $csvRun1 = & $run @() $csvOut $csvIn
+    $csvRaw = [IO.File]::ReadAllText((Join-Path $csvOut 'Signing results.csv'))
+    $csvRows = & $results $csvOut
+    [void] (& $log)
+    $csvRun2 = & $run @() $csvOut $csvIn
+    $csvDownloads2 = @(& $log | Where-Object { $_.What -eq 'download' }).Count
+    Check 'CSV guards leading spaces before formula characters and leading newlines' ($csvRun1.Code -eq 0 -and $csvRows.ContainsKey("'  =1+1.ps1") -and $csvRows['FormulaMsg.ps1'].Details -eq "'`n+1+1" -and $csvRaw -like '*"''  =1+1.ps1"*')
+    Check 'CSV resume still recognises guarded names with leading spaces' ($csvRun2.Code -eq 0 -and $csvDownloads2 -eq 0)
+
+    $tokens = $null
+    $parseErrors = $null
+    $ast = [Management.Automation.Language.Parser]::ParseFile($tool, [ref] $tokens, [ref] $parseErrors)
+    $protect = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Protect-Cell' }, $true)
+    . ([scriptblock]::Create($protect.Extent.Text))
+    Check 'Protect-Cell matches log.rs formula guard cases' (
+        (Protect-Cell "=cmd|' /C calc'!A0") -eq """'=cmd|' /C calc'!A0""" -and
+        (Protect-Cell '  =1+1') -eq """'  =1+1""" -and
+        (Protect-Cell "`n+1+1") -eq """'`n+1+1""" -and
+        (Protect-Cell "`tfoo") -eq """'`tfoo""" -and
+        (Protect-Cell "`rfoo") -eq """'`rfoo""" -and
+        (Protect-Cell ' -1') -eq """' -1""" -and
+        (Protect-Cell ' @SUM(A1)') -eq """' @SUM(A1)""" -and
+        (Protect-Cell 'say "hi", then go') -eq '"say ""hi"", then go"' -and
+        (Protect-Cell '  plain.ps1') -eq '"  plain.ps1"' -and
+        (Protect-Cell "a`n=1") -eq """a`n=1"""
+    )
+
     # In a build. Each one starts with nothing but the files, as a clean agent does.
-    $names = 'TF_BUILD', 'SYSTEM_OIDCREQUESTURI', 'SYSTEM_ACCESSTOKEN', 'BUILD_SOURCESDIRECTORY', 'BUILD_REPOSITORY_NAME', 'BUILD_BUILDNUMBER', 'AGENT_TEMPDIRECTORY', 'GITHUB_ACTIONS', 'ACTIONS_ID_TOKEN_REQUEST_URL', 'ACTIONS_ID_TOKEN_REQUEST_TOKEN', 'GITHUB_WORKSPACE', 'GITHUB_REPOSITORY', 'GITHUB_RUN_NUMBER', 'GITHUB_STEP_SUMMARY', 'BRIGALOW_TOKEN'
+    $names = 'TF_BUILD', 'SYSTEM_OIDCREQUESTURI', 'SYSTEM_ACCESSTOKEN', 'BUILD_SOURCESDIRECTORY', 'BUILD_REPOSITORY_NAME', 'BUILD_BUILDNUMBER', 'AGENT_TEMPDIRECTORY', 'GITHUB_ACTIONS', 'ACTIONS_ID_TOKEN_REQUEST_URL', 'ACTIONS_ID_TOKEN_REQUEST_TOKEN', 'GITHUB_WORKSPACE', 'GITHUB_REPOSITORY', 'GITHUB_RUN_NUMBER', 'GITHUB_STEP_SUMMARY', 'GITLAB_CI', 'CI_PROJECT_PATH', 'CI_PIPELINE_ID', 'CI_PROJECT_DIR', 'BRIGALOW_TOKEN'
     $kept = @{}
     foreach ($name in $names) { $kept[$name] = [Environment]::GetEnvironmentVariable($name); [Environment]::SetEnvironmentVariable($name, $null) }
     $repo = Join-Path $work 'repo'
@@ -322,6 +399,57 @@ try {
     [void] (& $log)
     $github = & $run @('-Pipeline') (Join-Path $work 'github') $src
     Check 'it works the same way on GitHub' ($github.Code -eq 2 -and @(& $log | Where-Object { $_.What -eq 'folder' })[0].Name -eq 'example-org tools, run 7' -and $github.Said -like '*::warning file=src/Two;?1?.ps1,line=1::*' -and [IO.File]::ReadAllText((Join-Path $work 'step.md')) -like '*Needs review*')
+
+    # Pipeline annotations for failed (key_off, signing_or_timestamp_failed) and blocked_since_signed without re-uploading.
+    foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $null) }
+    $diagSrc = Join-Path $repo 'diag'
+    [void] [IO.Directory]::CreateDirectory($diagSrc)
+    [IO.File]::WriteAllText((Join-Path $diagSrc 'KeyOff.ps1'), "KEY_OFF`r`n")
+    [IO.File]::WriteAllText((Join-Path $diagSrc 'TsaDown.ps1'), "TSA_DOWN`r`n")
+    [IO.File]::WriteAllText((Join-Path $diagSrc 'Later.ps1'), "Get-Date`r`nBLOCK_LATER`r`n")
+    $src = $diagSrc
+    [void] (& $log)
+    $diag1 = & $build
+    $diagIssues1 = @($diag1.Said -split "`r?`n" | Where-Object { $_ -like '##vso*' })
+    Check 'a build emits errors for failed uploads with plain-English failure text' (
+        $diag1.Code -eq 3 -and
+        @($diagIssues1 | Where-Object { $_ -like '##vso?task.logissue type=error;sourcepath=diag/KeyOff.ps1;linenumber=1;*Your organisation has turned off the signing key.' }).Count -eq 1 -and
+        @($diagIssues1 | Where-Object { $_ -like "##vso?task.logissue type=error;sourcepath=diag/TsaDown.ps1;linenumber=1;*The signing service didn't respond." }).Count -eq 1 -and
+        -not @(& $orders $diag1).Count
+    )
+    [void] (& $control 'block-signed')
+    [IO.File]::Delete((Join-Path $diagSrc 'KeyOff.ps1'))
+    [IO.File]::Delete((Join-Path $diagSrc 'TsaDown.ps1'))
+    [void] (& $log)
+    $diag2 = & $build
+    $diag2Log = @(& $log)
+    $diagIssues2 = @($diag2.Said -split "`r?`n" | Where-Object { $_ -like '##vso*' })
+    Check 'a build emits an error for blocked_since_signed and never re-uploads it' (
+        $diag2.Code -eq 3 -and
+        -not @($diag2Log | Where-Object { $_.What -eq 'file' }).Count -and
+        @($diagIssues2 | Where-Object { $_ -like "##vso?task.logissue type=error;sourcepath=diag/Later.ps1;linenumber=1;*This file was blocked after it was signed. Don't use it." }).Count -eq 1 -and
+        -not @(& $orders $diag2).Count
+    )
+
+    # GitLab CI folder naming and plain-text diagnostics.
+    foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $null) }
+    $glSrc = Join-Path $repo 'gitlab-src'
+    [void] [IO.Directory]::CreateDirectory($glSrc)
+    [IO.File]::WriteAllText((Join-Path $glSrc 'Good.ps1'), "Get-Date`r`n")
+    [IO.File]::WriteAllText((Join-Path $glSrc 'KeyOff.ps1'), "KEY_OFF`r`n")
+    $glToken = (Invoke-RestMethod -Uri "$site/oidc/gitlab/main" -Headers @{ Authorization = 'Bearer step-secret' } -UseBasicParsing).oidcToken
+    $env:GITLAB_CI = 'true'; $env:CI_PROJECT_PATH = 'example-org/tools'; $env:CI_PIPELINE_ID = '42'; $env:CI_PROJECT_DIR = $repo; $env:BRIGALOW_TOKEN = $glToken
+    [void] (& $log)
+    $gitlab = & $run @('-Pipeline') (Join-Path $work 'gitlab') $glSrc
+    $glLog = @(& $log)
+    Check 'GitLab CI names the folder with project path and pipeline ID and reports errors' (
+        $gitlab.Code -eq 3 -and
+        @($glLog | Where-Object { $_.What -eq 'folder' })[0].Name -eq 'example-org tools, pipeline 42' -and
+        $gitlab.Said -like '*gitlab-src/KeyOff.ps1(1): error: Your organisation has turned off the signing key.*' -and
+        -not @(& $orders $gitlab).Count -and
+        $gitlab.Said -notlike "*$glToken*"
+    )
+    $src = $from2
     foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $kept[$name]) }
 
     # As a person, with a stand-in for the Azure CLI. The session ends part way, as a real one does after an hour.

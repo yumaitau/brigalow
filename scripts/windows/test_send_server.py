@@ -16,6 +16,7 @@ PIPELINES = {}
 SIGNED_MARK = b"# SIG # Begin signature block"
 folders, uploads, log = {}, {}, []
 trouble = {"429": 0, "503": 0, "401": 0}
+key_state = {"current": 1, "disabled": set(), "block_on_download": False}
 
 
 def note(what, name, more=""):
@@ -27,7 +28,21 @@ def status(upload):
     upload["looks"] += 1
     if upload["status"] == "scanning" and upload["looks"] > 1:
         content = upload["content"]
-        upload["status"] = "blocked" if b"VIRUS" in content else "failed" if b"UNLUCKY" in content else "awaiting_approval" if b"RISKY" in content else "signed"
+        if b"VIRUS" in content:
+            upload["status"] = "blocked"
+        elif b"KEY_OFF" in content:
+            upload["status"] = "failed"
+            upload["failure"] = "key_off"
+        elif b"TSA_DOWN" in content:
+            upload["status"] = "failed"
+            upload["failure"] = "signing_or_timestamp_failed"
+        elif b"UNLUCKY" in content:
+            upload["status"] = "failed"
+        elif b"RISKY" in content:
+            upload["status"] = "awaiting_approval"
+        else:
+            upload["status"] = "signed"
+            upload["key"] = key_state["current"]
     return upload["status"]
 
 
@@ -62,10 +77,22 @@ class Handler(BaseHTTPRequestHandler):
                 for upload in uploads.values():
                     if upload["status"] == "awaiting_approval":
                         upload["status"] = "signed"
+                        upload["key"] = key_state["current"]
             elif parts[1] == "reject":
                 for upload in uploads.values():
                     if upload["status"] == "awaiting_approval":
                         upload["status"] = "rejected"
+            elif parts[1] == "replace-key":
+                key_state["disabled"].add(key_state["current"])
+                key_state["current"] += 1
+            elif parts[1] == "disable-key":
+                key_state["disabled"].add(key_state["current"])
+            elif parts[1] == "block-signed":
+                for upload in uploads.values():
+                    if upload["status"] == "signed" and b"BLOCK_LATER" in upload["content"]:
+                        upload["blocked_since"] = True
+            elif parts[1] == "block-on-download":
+                key_state["block_on_download"] = True
             elif parts[1] == "clear":
                 log.clear()
             else:
@@ -83,12 +110,18 @@ class Handler(BaseHTTPRequestHandler):
             # The build system's own address, which only the step itself can use.
             if self.headers.get("Authorization") != "Bearer step-secret":
                 return self.answer(401, {})
-            facts = {"iss": "https://vstoken.example/1", "exp": int(time.time()) + (30 if parts[1] == "short" else 600), "org_id": "org-1", "prj_id": "prj-1", "def_id": "12", "rpo_id": "rpo-1",
-                     "rpo_ref": "refs/heads/" + parts[1], "secret_looking": "never shown"}
+            if parts[1] == "gitlab":
+                branch = parts[2]
+                facts = {"iss": "https://gitlab.example", "exp": int(time.time()) + 600, "project_path": "example-org/tools", "project_id": "42",
+                         "ref": branch, "ref_type": "branch", "ref_protected": "true", "pipeline_source": "push", "secret_looking": "never shown"}
+            else:
+                branch = parts[1]
+                facts = {"iss": "https://vstoken.example/1", "exp": int(time.time()) + (30 if branch == "short" else 600), "org_id": "org-1", "prj_id": "prj-1", "def_id": "12", "rpo_id": "rpo-1",
+                         "rpo_ref": "refs/heads/" + branch, "secret_looking": "never shown"}
             made = "e30." + base64.urlsafe_b64encode(json.dumps(facts).encode()).decode().rstrip("=") + "." + uuid.uuid4().hex
-            if parts[1] != "stranger":
+            if branch != "stranger":
                 PIPELINES["Bearer " + made] = "pipeline"
-            note("identity", parts[1])
+            note("identity", branch)
             return self.answer(200, {"oidcToken": made, "value": made})
         owner = TOKENS.get(self.headers.get("Authorization")) or PIPELINES.get(self.headers.get("Authorization"))
         session = (self.headers.get("Cookie") or "").removeprefix("__Host-brigalow=")
@@ -124,12 +157,12 @@ class Handler(BaseHTTPRequestHandler):
                 if upload["owner"] == owner and upload["status"] != "failed":
                     newest[(upload["path"].split("/")[-1], upload["sha256"])] = upload
             mine = [newest[(f["name"], f["sha256"])] for f in asked if (f["name"], f["sha256"]) in newest]
-            return self.answer(200, {"files": [{"name": u["path"].split("/")[-1], "sha256": u["sha256"], "id": u["id"], "status": status(u), "message": "", "settled": True} for u in mine]})
+            return self.answer(200, {"files": [{"name": u["path"].split("/")[-1], "sha256": u["sha256"], "id": u["id"], "status": "blocked" if u["blocked_since"] else status(u), "message": "", "settled": True} for u in mine]})
         if method == "POST" and what == ["projects", PROJECT, "scripts"]:
             note("one", query["name"], query.get("reference", ""))
             if SIGNED_MARK in body:
                 return self.answer(422, {"error": "This script already has a signature block. Upload your original instead."})
-            made = {"id": str(uuid.uuid4()), "owner": owner, "path": query["name"], "content": body, "sha256": hashlib.sha256(body).hexdigest(), "status": "scanning", "looks": 0}
+            made = {"id": str(uuid.uuid4()), "owner": owner, "path": query["name"], "content": body, "sha256": hashlib.sha256(body).hexdigest(), "status": "scanning", "looks": 0, "key": None, "blocked_since": False, "failure": None}
             uploads[made["id"]] = made
             unix = b"\n" in body.replace(b"\r\n", b"")
             return self.answer(202, {"id": made["id"], "warnings": [{"code": "unix-line-endings", "message": "This script has Mac or Linux line endings."}] if unix else []})
@@ -141,13 +174,15 @@ class Handler(BaseHTTPRequestHandler):
             reasons = [{"rule": "a-rule", "severity": level, "detail": detail, "line": n + 1} for n, text in enumerate(lines)
                        for mark, level, detail in (("RISKY", "medium", "This couldn\u2019t be tested: Restart-Service"), ("VIRUS", "high", "Downloads code\nand runs it")) if mark in text]
             decisions = [{"actor": "alex", "decision": "deny", "reason": "Use the new server name", "at": 1}] if now == "rejected" else [] if now == "signed" else None
-            return self.answer(200, {"id": what[1], "name": upload["path"], "sha256": upload["sha256"], "status": now, "deleted_at": None, "decisions": decisions,
+            return self.answer(200, {"id": what[1], "name": upload["path"], "sha256": upload["sha256"], "status": "blocked" if upload["blocked_since"] else now, "blocked_since_signed": upload["blocked_since"], "failure": upload["failure"], "deleted_at": None, "decisions": decisions,
                                      "verdict": None if now in ("scanning", "failed") else {"severity": "medium", "route": "review", "reasons": reasons}})
         if what[0] == "scripts" and what[2:] == ["signed"]:
             upload = uploads.get(what[1])
             if not upload or upload["owner"] != owner:
                 return self.answer(404, {})
-            if upload["status"] != "signed":
+            if key_state["block_on_download"] and b"BLOCK_RACE" in upload["content"]:
+                upload["blocked_since"] = True
+            if upload["status"] != "signed" or upload["blocked_since"] or upload["key"] in key_state["disabled"]:
                 return self.answer(409, {})
             note("download", upload["path"])
             return self.answer(200, upload["content"] + SIGNED_MARK + b"\r\n")
@@ -159,7 +194,7 @@ class Handler(BaseHTTPRequestHandler):
             each = []
             for path, item in files.items():
                 upload = item if isinstance(item, dict) else None
-                now = status(upload) if upload else "left_out"
+                now = ("blocked" if upload["blocked_since"] else status(upload)) if upload else "left_out"
                 each.append({"path": path, "id": upload and upload["id"], "status": now, "message": "" if upload else item,
                              "sha256": upload and upload["sha256"], "settled": bool(upload) and now != "failed"})
             # A name nobody sent, which must never be written anywhere.
@@ -176,11 +211,14 @@ class Handler(BaseHTTPRequestHandler):
             if SIGNED_MARK in body:
                 files[path] = "It already has a signature"
                 return self.answer(200, {"result": "left_out", "message": files[path]})
+            if b"FORMULA_MSG" in body:
+                files[path] = "\n+1+1"
+                return self.answer(200, {"result": "left_out", "message": files[path]})
             sha256 = hashlib.sha256(body).hexdigest()
             old = files.get(path)
             if isinstance(old, dict) and old["status"] in ("scanning", "awaiting_approval") and old["sha256"] != sha256:
                 return self.answer(200, {"result": "kept", "message": "The version you sent before is still being checked or reviewed."})
-            made = {"id": str(uuid.uuid4()), "owner": owner, "path": path, "content": body, "sha256": sha256, "status": "scanning", "looks": 0}
+            made = {"id": str(uuid.uuid4()), "owner": owner, "path": path, "content": body, "sha256": sha256, "status": "scanning", "looks": 0, "key": None, "blocked_since": False, "failure": None}
             files[path] = uploads[made["id"]] = made
             return self.answer(200, {"result": "sent", "message": ""})
         progress = json.loads(body)
