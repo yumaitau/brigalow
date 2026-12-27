@@ -1275,6 +1275,7 @@ fn overview(viewer: &str) -> HomeTemplate {
             recent: rows(viewer).into_iter().take(5).collect(),
         }),
         daily: Default::default(),
+        old_list: None,
     }
 }
 fn waiting(name: &str, who: &str, who_can: Option<&str>) -> Pending {
@@ -1414,6 +1415,7 @@ fn pages() -> Vec<(&'static str, String)> {
                             .collect(),
                         closing: 2,
                     },
+                    old_list: Some(12),
                     ..overview("alex")
                 }
                 .render(),
@@ -3917,6 +3919,7 @@ fn overview_shows_key_email_and_threat_alerts_and_hides_empty_state() {
     ] {
         assert!(alerts.contains(text) && alerts.contains(link), "{text}");
     }
+    assert!(alerts.contains("The list of known malware is 12 days old"));
     assert!(!alerts.contains("Nothing needs you right now."));
 
     // Every alert counter alone suppresses the empty-state message in a non-portal org.

@@ -99,6 +99,34 @@ pub async fn run(state: AppState, org: Uuid) {
         tokio::time::sleep(wait).await;
     }
 }
+/// The list of malware is built into the sandbox, so it only gets newer when someone builds that again.
+const OLD_LIST: i64 = 8;
+/// When a scanner's list of malware is from, as it says itself: "ClamAV 1.4.6/28221/Thu Dec 24 06:26:25 2026".
+fn list_from(said: &str) -> Option<i64> {
+    let (_, date) = said.rsplit_once('/')?;
+    let mut words = date.split([' ', ',']).filter(|w| !w.is_empty()).skip(1);
+    let (month, day, time, year) = (words.next()?, words.next()?, words.next()?, words.next()?);
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let month = 1 + u8::try_from(MONTHS.iter().position(|m| *m == month)?).ok()?;
+    let month = time::Month::try_from(month).ok()?;
+    let date = time::Date::from_calendar_date(year.parse().ok()?, month, day.parse().ok()?).ok()?;
+    let hour = time.split(':').next()?.parse().ok()?;
+    Some(
+        date.with_hms(hour, 0, 0)
+            .ok()?
+            .assume_utc()
+            .unix_timestamp(),
+    )
+}
+/// How many days old the list of malware was at the latest check, if that's too old. It's not how old it is now: if
+/// nothing has been checked for a while, there may be a newer one that hasn't been used yet.
+pub(crate) fn old_list(said: &[(String, i64)]) -> Option<i64> {
+    let (said, at) = said.iter().max_by_key(|(_, at)| *at)?;
+    let days = (at - list_from(said)?) / 86_400;
+    (days >= OLD_LIST).then_some(days)
+}
 /// Which of the files that are due to look at together. Ones that didn't finish last time go in smaller groups, and
 /// then alone, so one bad file can't keep the others from ever being looked at.
 fn together(due: Vec<Due>, most: i64) -> Vec<Due> {
@@ -532,6 +560,38 @@ mod tests {
             seen: None,
         };
         files.iter().map(file).collect()
+    }
+    #[test]
+    fn an_old_list_of_malware_is_noticed() {
+        // 24 December 2026, 06:00 UTC. The first is from the live site.
+        const LISTED: i64 = 1_798_092_000;
+        let engine = "ClamAV 1.4.6/28221/Thu Dec 24 06:26:25 2026";
+        let kit = format!("rules 0123456789ab, {engine}, Brigalow 0123456789ab");
+        for said in [engine, &kit] {
+            assert_eq!(list_from(said), Some(LISTED), "{said}");
+        }
+        assert_eq!(
+            list_from("ClamAV 1.4.6/1/Tue Dec  1 06:26:25 2026"),
+            Some(LISTED - 23 * 86_400)
+        );
+        for said in [
+            "",
+            "ClamAV",
+            "ClamAV 1.4.6",
+            "test/",
+            "a/b/Thu Foo 24 06:26:25 2026",
+            "a/b/Thu Feb 30 06:26:25 2026",
+        ] {
+            assert_eq!(list_from(said), None, "{said}");
+        }
+        let after = |days: i64| (engine.to_string(), LISTED + days * 86_400);
+        assert_eq!(old_list(&[]), None);
+        assert_eq!(old_list(&[after(7)]), None);
+        assert_eq!(old_list(&[after(8)]), Some(8));
+        // Only the latest check counts, whichever kind it was.
+        let newer = "ClamAV 1.4.6/28240/Tue Jan 12 06:26:25 2027".to_string();
+        assert_eq!(old_list(&[after(12), (newer, LISTED + 20 * 86_400)]), None);
+        assert_eq!(old_list(&[after(20), after(3)]), Some(20));
     }
     #[test]
     fn one_bad_file_cant_hold_up_the_rest() {

@@ -1041,6 +1041,8 @@ pub(crate) struct HomeTemplate {
     pub uploads: Option<crate::intake::Summary>,
     /// For administrators, who'd otherwise go looking for these.
     pub daily: brigalow_store::intake::Daily,
+    /// How many days old the list of malware is, if it needs refreshing.
+    pub old_list: Option<i64>,
 }
 pub async fn home(
     State(state): State<AppState>,
@@ -1059,8 +1061,12 @@ pub async fn home(
     };
     let can_manage = credential.principal.allows(Action::ManageProject);
     let no_projects = can_manage && state.store.tenant(org).projects().await?.is_empty();
-    let daily = match credential.principal.allows(Action::ManageIdentity) {
-        true => state.store.tenant(org).daily().await?,
+    let tenant = state.store.tenant(org);
+    let (daily, old_list) = match credential.principal.allows(Action::ManageIdentity) {
+        true => (
+            tenant.daily().await?,
+            crate::again::old_list(&tenant.scanner_said().await?),
+        ),
         false => Default::default(),
     };
     Ok(Html(
@@ -1071,6 +1077,7 @@ pub async fn home(
             no_projects,
             uploads,
             daily,
+            old_list,
         }
         .render()
         .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?,

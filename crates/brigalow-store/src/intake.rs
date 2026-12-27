@@ -298,6 +298,24 @@ impl Tenant {
         tx.commit().await?;
         Ok(row.map(listed))
     }
+    /// What the malware scanner said about itself in the latest check of a new file and of a signed one, and when.
+    pub async fn scanner_said(&self) -> Result<Vec<(String, i64)>, Error> {
+        let mut tx = self.begin().await?;
+        let said = sqlx::query_as(
+            "(SELECT i.record->'report'->'antivirus'->>'engine', floor(extract(epoch FROM coalesce(i.checked_at,i.created_at)))::bigint
+              FROM brigalow.script_intakes i
+              WHERE i.org_id=$1 AND i.record->'report'->'antivirus'->>'engine' IS NOT NULL
+              ORDER BY i.created_at DESC LIMIT 1)
+             UNION ALL
+             (SELECT c.kit, floor(extract(epoch FROM c.checked_at))::bigint FROM brigalow.rechecks c
+              WHERE c.org_id=$1 AND c.kit IS NOT NULL ORDER BY c.checked_at DESC LIMIT 1)",
+        )
+        .bind(self.org_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(said)
+    }
     /// What an administrator would otherwise go looking for each day.
     pub async fn daily(&self) -> Result<Daily, Error> {
         let mut tx = self.begin().await?;

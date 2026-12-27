@@ -1930,6 +1930,18 @@ async fn the_overview_has_the_daily_check(
             String::from_utf8(page.2).unwrap()
         }
     };
+    // The list of malware only gets newer when someone builds the sandbox again.
+    let checked = send("Daily-List.ps1", "Get-Date").await;
+    for (days, old) in [(12, true), (3, false)] {
+        let sql = "UPDATE brigalow.script_intakes SET record=jsonb_set(record,'{report,antivirus,engine}',
+            to_jsonb('ClamAV 1.4.6/28221/'||to_char((clock_timestamp()-make_interval(days=>$3)) AT TIME ZONE 'UTC','Dy Mon DD HH24:MI:SS YYYY')))
+            WHERE org_id=$1 AND id=$2";
+        let done = sqlx::query(sql).bind(org).bind(checked).bind(days);
+        assert_eq!(done.execute(&f.admin).await.unwrap().rows_affected(), 1);
+        let said = "The list of known malware is 12 days old";
+        assert_eq!(page(admin).await.contains(said), old);
+        assert!(!page(author).await.contains(said));
+    }
     let headings = ["closing-heading", "slow-heading", "unfinished-heading"];
     let (theirs, ours) = (page(author).await, page(admin).await);
     // It's named, however many uploads there have been since.
