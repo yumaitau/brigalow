@@ -561,7 +561,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
         ),
         (&tokens[1], b"harmless from a pipeline", "signed"),
         // Another policy's token can't borrow the portal's key.
-        (&tokens[2], b"wrong token", "rejected"),
+        (&tokens[2], b"wrong token", "failed"),
     ] {
         let upload = format!("/v1/orgs/{org}/projects/{project}/scripts?name=Pipeline.ps1");
         let sent = bearer(token, "POST", upload, script).await.unwrap();
@@ -581,7 +581,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
             assert_eq!(settle(&f, &reviewer, id).await["status"], "signed");
         }
         let fetched = bearer(token, "GET", signed(), b"").await.unwrap();
-        let wanted = if expected == "rejected" { 409 } else { 200 };
+        let wanted = if expected == "failed" { 409 } else { 200 };
         assert_eq!(fetched.status(), wanted);
     }
 
@@ -893,6 +893,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     assert_eq!(done.status(), 303);
     let status = settle(&f, &author, id).await;
     assert_eq!(status["status"], "rejected");
+    assert_eq!(status["failure"], Value::Null);
     let decision = &status["decisions"][0];
     assert_eq!(
         decision["reason"],
@@ -1147,7 +1148,12 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     json_as(&f, &approve, &reviewer, json!({"decision":"approve"})).await;
     let new = id_from(&upload(&f, &author, &[("Too-Late.ps1", clean)]).await.1);
     for id in [stuck[1], new] {
-        assert_eq!(settle(&f, &author, id).await["status"], "rejected");
+        // `Send-ForSigning.ps1` turns this code into words, so the server has to send it.
+        let status = settle(&f, &author, id).await;
+        assert_eq!(
+            (&status["status"], &status["failure"]),
+            (&json!("failed"), &json!("key_off"))
+        );
         let page = read(&author, format!("/orgs/{org}/scripts/{id}")).await;
         assert!(page.contains("turned off the signing key"), "{page}");
     }

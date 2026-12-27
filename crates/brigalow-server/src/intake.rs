@@ -2345,6 +2345,10 @@ async fn status_api(
 ) -> Result<Json<serde_json::Value>> {
     let p = api_principal(&state, &headers, org, id).await?;
     let listed = visible(&state, &p, id).await?;
+    // The checks can fail, and so can signing. A reviewer's "no" isn't a fault, and `decisions` has their reason.
+    let signing = listed.request.as_ref().filter(|r| !outcome::by_a_person(r));
+    let failure = listed.intake.failure.as_ref();
+    let failure = failure.or(signing.and_then(|r| r.failure.as_ref()));
     Ok(Json(serde_json::json!({
         "id": id,
         "name": listed.intake.name,
@@ -2352,11 +2356,12 @@ async fn status_api(
         "reference": listed.intake.reference,
         "origin": listed.intake.origin,
         // A pipeline that sees "signed" goes on to download it, and that would be refused.
-        "status": if listed.blocked_since { "blocked" } else { display_state(&listed) },
+        // "rejected" means a person said no. Anything else that stopped it is "failed", which is worth sending again.
+        "status": if listed.blocked_since { "blocked" } else { outcome::state(&listed) },
         "blocked_since_signed": listed.blocked_since,
         "verdict": listed.intake.verdict,
         "report": listed.intake.report,
-        "failure": listed.intake.failure,
+        "failure": failure,
         "compared": listed.intake.compared,
         "decisions": listed.request.as_ref().map(|r| &r.decisions),
         "deleted_at": listed.deleted_at,
