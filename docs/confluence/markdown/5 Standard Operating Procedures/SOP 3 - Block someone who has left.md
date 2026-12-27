@@ -21,6 +21,6 @@
 **If their account was compromised,** also:
 
 1.  Open **Audit log**, search for their name, and set **From** to the last time you’re sure it was really them.
-2.  List every file they uploaded or approved. Treat each approval as suspect and follow SOP 4.
+2.  On their page, choose **See their signed files**. It lists every signed file they uploaded or approved, and says which. Treat each approval as suspect and follow SOP 4. To see files that weren’t signed, search for their name in **Scripts**.
 
 **Record.** The ticket or incident number, and the list of files if you made one.
