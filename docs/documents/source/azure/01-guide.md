@@ -254,7 +254,7 @@ These need Entra ID P1. Temporary access and access reviews need P2 or Entra ID 
 | `--pipelines <file>` | Lets build pipelines you name sign in without a password (*Administrator Guide*, section 12) |
 | `--macros` | Accepts Word, Excel and PowerPoint files with macros (section 10.7) |
 | `--programs` | Accepts programs and installers: `.exe`, `.dll` and `.msi` files (section 10.8) |
-| `--without-review <choice>` | What can be signed with no person reading it: `nothing`, `plain` or `reports`. A new site starts with `plain`, but we recommend `nothing` at first (SOP 22) |
+| `--without-review <choice>` | What can be signed with no person reading it: `nothing`, `plain` or `reports`. The command in section 8 has `nothing`, so a person reads every script to begin with. If it's never been set, it's `plain`. SOP 22 changes it |
 | `--support-name`, `--support-email`, `--support-phone`, `--support-url` | Shows people where to get help, on every page |
 | `--logo <file>` | Shows your organisation's logo on every page. A PNG or SVG file, 256 KB or less |
 | `--webhook <address>` | Tells another system of yours when something happens. Store its key first, with `--stage webhook-key`. `docs/guides/webhooks.md` has the steps |
@@ -285,7 +285,7 @@ You need two accounts: one that can submit and one that can approve. Add them to
 |---|---|---|
 | It's healthy | Open `/healthz` | `"status":"ok"` |
 | Strangers are kept out | Open the site from a phone on mobile data | Access denied |
-| A harmless script is signed | Upload one that only prints text | **Signed** within a few minutes |
+| A person reads every script | Upload one that only prints text | **Needs review**, and "Your organisation has a person read every script" |
 | A risky script waits | Upload `Restart-Service Spooler` | **Needs review** |
 | You can't approve your own | Open it as the person who uploaded it | No approve button, and a reason why |
 | Someone else can | Sign in as a different approver | It's signed after they approve |
@@ -492,7 +492,7 @@ Always upgrade the test site first.
 **Check it worked:**
 
 1. Open `/healthz`. It should say `"status":"ok"`.
-2. Upload a harmless script and check it's signed.
+2. Upload a harmless script. If a person reads every script, check that it's signed after someone approves it. Otherwise, check that it's signed by itself.
 3. If you use Sentinel, check that its page says **Up to date**.
 4. If you've turned on Office files or programs, check that the upload form on the **Scripts** page still offers them.
 

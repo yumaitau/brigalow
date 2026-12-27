@@ -8,7 +8,7 @@ You need two accounts: one that can submit and one that can approve. Add them to
 |----|----|----|
 | It’s healthy | Open `/healthz` | `"status":"ok"` |
 | Strangers are kept out | Open the site from a phone on mobile data | Access denied |
-| A harmless script is signed | Upload one that only prints text | **Signed** within a few minutes |
+| A person reads every script | Upload one that only prints text | **Needs review**, and “Your organisation has a person read every script” |
 | A risky script waits | Upload `Restart-Service Spooler` | **Needs review** |
 | You can’t approve your own | Open it as the person who uploaded it | No approve button, and a reason why |
 | Someone else can | Sign in as a different approver | It’s signed after they approve |

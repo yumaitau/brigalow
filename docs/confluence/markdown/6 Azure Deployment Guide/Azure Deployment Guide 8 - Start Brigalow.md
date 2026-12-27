@@ -4,7 +4,7 @@ List every network range that may reach the site. Nobody else can connect.
 
 ``` bash
 deploy --stage database --organisation "Example Department"
-echo 'deploy --stage app --allow 203.0.113.10/32' > "$W/app-command"   # keep this up to date
+echo 'deploy --stage app --allow 203.0.113.10/32 --without-review nothing' > "$W/app-command"   # keep this up to date
 source "$W/app-command"
 curl "$B/healthz"
 ```
@@ -13,7 +13,7 @@ The `app` stage rebuilds all of Brigalow’s settings from the options you give 
 
 You should see `"status":"ok"`.
 
-**Decide who reads harmless scripts.** Brigalow signs the simplest ones by itself, unless you add `--without-review nothing` to the command. We recommend adding it at first, until someone outside your team has tested Brigalow’s security. Decision 0010 explains each choice.
+**A person approves every script to begin with.** That’s what `--without-review nothing` in the command does. Keep it until someone outside your team has tested Brigalow’s security. After that, your security team can choose to have the simplest scripts signed without a reviewer. Decision 0010 explains each choice.
 
 The site takes PowerShell scripts. To take Office files with macros too, add `--macros` to the command. To take programs and installers, add `--programs`. Both can wait until everything else works.
 
@@ -33,7 +33,7 @@ Brigalow checks 6 files at once, which is about as fast as Azure allows. The scr
 | `--pipelines <file>` | Lets build pipelines you name sign in without a password (*Administrator Guide*, section 12) |
 | `--macros` | Accepts Word, Excel and PowerPoint files with macros (section 10.7) |
 | `--programs` | Accepts programs and installers: `.exe`, `.dll` and `.msi` files (section 10.8) |
-| `--without-review <choice>` | What can be signed with no person reading it: `nothing`, `plain` or `reports`. A new site starts with `plain`, but we recommend `nothing` at first (SOP 22) |
+| `--without-review <choice>` | What can be signed with no person reading it: `nothing`, `plain` or `reports`. The command in section 8 has `nothing`, so a person reads every script to begin with. If it’s never been set, it’s `plain`. SOP 22 changes it |
 | `--support-name`, `--support-email`, `--support-phone`, `--support-url` | Shows people where to get help, on every page |
 | `--logo <file>` | Shows your organisation’s logo on every page. A PNG or SVG file, 256 KB or less |
 | `--webhook <address>` | Tells another system of yours when something happens. Store its key first, with `--stage webhook-key`. `docs/guides/webhooks.md` has the steps |

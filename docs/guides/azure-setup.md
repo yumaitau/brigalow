@@ -129,7 +129,7 @@ List every network range that may reach the site. Nobody else can connect.
 
 ```bash
 deploy --stage database --organisation "Example Department"
-echo 'deploy --stage app --allow 203.0.113.10/32' > "$W/app-command"   # keep this up to date
+echo 'deploy --stage app --allow 203.0.113.10/32 --without-review nothing' > "$W/app-command"   # keep this up to date
 source "$W/app-command"
 curl "$B/healthz"
 ```
@@ -138,7 +138,7 @@ The `app` stage rebuilds all of Brigalow's settings from the options you give it
 
 You should see `"status":"ok"`.
 
-**Decide who reads harmless scripts.** Brigalow signs the simplest ones by itself, unless you add `--without-review nothing` to the command. We recommend adding it at first, until someone outside your team has tested Brigalow's security. [Decision 0010](../decisions/0010-without-review.md) explains each choice.
+**A person approves every script to begin with.** That's what `--without-review nothing` in the command does. Keep it until someone outside your team has tested Brigalow's security. After that, your security team can choose to have the simplest scripts signed without a reviewer. [Decision 0010](../decisions/0010-without-review.md) explains each choice.
 
 The site takes PowerShell scripts. To take [Office files with macros](../script-portal.md#office-files-with-macros) too, add `--macros` to the command. To take [programs and installers](../script-portal.md#programs-and-installers), add `--programs`. Both can wait until everything else works.
 
@@ -283,7 +283,7 @@ You installed an earlier version, which kept passwords in that folder. Do this o
    source "$W/app-command"
    ```
 
-2. Check that you can sign in and that a harmless script gets signed. If you use Microsoft Sentinel, choose **Send a test entry** too, and check that it arrives.
+2. Check that you can sign in, and that a harmless script gets signed once someone approves it. If you let plain scripts through without a reviewer, it's signed by itself. If you use Microsoft Sentinel, choose **Send a test entry** too, and check that it arrives.
 3. Delete the old passwords, which no longer work, and the permissions nobody needs now:
 
    ```bash

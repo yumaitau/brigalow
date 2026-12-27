@@ -24,7 +24,7 @@ You installed an earlier version, which kept passwords in that folder. Do this o
     source "$W/app-command"
     ```
 
-2.  Check that you can sign in and that a harmless script gets signed. If you use Microsoft Sentinel, choose **Send a test entry** too, and check that it arrives.
+2.  Check that you can sign in, and that a harmless script gets signed once someone approves it. If you let plain scripts through without a reviewer, it’s signed by itself. If you use Microsoft Sentinel, choose **Send a test entry** too, and check that it arrives.
 
 3.  Delete the old passwords, which no longer work, and the permissions nobody needs now:
 
@@ -43,7 +43,7 @@ You installed an earlier version, which kept passwords in that folder. Do this o
 **Check it worked:**
 
 1.  Open `/healthz`. It should say `"status":"ok"`.
-2.  Upload a harmless script and check it’s signed.
+2.  Upload a harmless script. If a person reads every script, check that it’s signed after someone approves it. Otherwise, check that it’s signed by itself.
 3.  If you use Sentinel, check that its page says **Up to date**.
 4.  If you’ve turned on Office files or programs, check that the upload form on the **Scripts** page still offers them.
 

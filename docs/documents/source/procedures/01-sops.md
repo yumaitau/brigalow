@@ -596,7 +596,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
 
    **Always run `app-command`, and don't type the command yourself.** Every run starts from nothing, so leaving out `--macros` or `--programs` turns that feature off. The same goes for `--sentinel` and the others.
 
-**Check it worked.** `/healthz` says `ok`, a harmless script gets signed, a risky one waits for review, and the SIEM page says **Up to date**. If you've turned on Office macros or programs, the **Scripts** page still accepts them.
+**Check it worked.** `/healthz` says `ok`, a harmless script gets signed (after someone approves it, if a person reads every script), a risky one waits for review, and the SIEM page says **Up to date**. If you've turned on Office macros or programs, the **Scripts** page still accepts them.
 
 **If it goes wrong.** If the new version doesn't start, Azure keeps the old one running, but an older version won't run on a database that's been updated once it restarts. Look at the messages in Log Analytics and fix the setting.
 
@@ -780,7 +780,7 @@ Nobody has to choose, type or see these passwords. The tool makes new ones and p
    deploy --stage feed-password --feed "<feed name>"
    ```
 
-**Check it worked.** `/healthz` says `ok`, a harmless script gets signed, and **Threat lists** shows a new time under **Last updated**.
+**Check it worked.** `/healthz` says `ok`, a harmless script gets signed (after someone approves it, if a person reads every script), and **Threat lists** shows a new time under **Last updated**.
 
 **If it goes wrong.** Run the step again. Each one makes a new password and sets it in both places.
 

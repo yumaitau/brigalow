@@ -45,6 +45,7 @@ Invoke-Expression (Invoke-WebRequest "https://example.invalid/update.ps1").Conte
 
 ## On the day
 
+1. Check that your demonstration site signs plain scripts without a reviewer. New sites start with a person reading everything, so you may need SOP 22 to choose `plain`.
 1. Upload the harmless script 10 minutes early, so you have a finished one ready. If you're showing an installer, upload that then too.
 2. Sign in to both windows again. Sessions last up to an hour.
 3. Close anything private. The audit log and **Users** page show real names.

@@ -112,14 +112,14 @@ Brigalow can sign the simplest scripts by itself. You choose how far that goes:
 
 | Setting | Signed without a person | Choose it if |
 |---|---|---|
-| **`nothing`** | Nothing. Someone reads every script | You want two people behind every signature |
-| **`plain`** | Scripts that only read, calculate or print | You want harmless scripts signed in minutes. This is how a new site starts |
+| **`nothing`** | Nothing. Someone reads every script | You want two people behind every signature. The setup steps start a new site this way |
+| **`plain`** | Scripts that only read, calculate or print | You want harmless scripts signed in minutes |
 | **`reports`** | Those, and everyday Windows reports, such as *list the stopped services* | Your reviewers mostly see harmless reports, and have started waving them through |
 
 Office files, programs and installers always need a person. Dangerous files are always blocked.
 
 ::: note
-**We recommend starting with `nothing`,** so a person reads every script. A new site starts with `plain`, so you have to choose it. Move to `plain` once someone outside your team has tested Brigalow's security, or your security team has accepted the risk in writing. The cost is that harmless scripts wait for a reviewer too.
+**We recommend starting with `nothing`,** so a person reads every script. The setup steps in the *Azure Deployment Guide* do that for you. If nobody ever set it, a site uses `plain`. Move to `plain` once someone outside your team has tested Brigalow's security, or your security team has accepted the risk in writing. The cost is that harmless scripts wait for a reviewer too.
 :::
 
 **With `plain` or `reports`, some signed scripts have been checked but never read.** The check sends anything it can't follow to a person, and we test it with every trick we know. Someone determined on the inside could still find a new one. If you can't accept that, choose `nothing`.

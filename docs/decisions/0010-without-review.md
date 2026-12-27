@@ -19,7 +19,7 @@ Each project has one setting, `without_review`. On Azure it's `--without-review`
 | `plain` | Scripts that only read, calculate or print, using commands the sandbox can try | Most teams. This is what you get if you don't choose |
 | `reports` | Those, and scripts that only read Windows details with 40 commands we've listed | Teams whose reviewers mostly see harmless reports |
 
-**We recommend `nothing` for a new organisation,** until someone outside it has tested Brigalow's security. The default is still `plain`, so existing sites don't change.
+**We recommend `nothing` for a new organisation,** until someone outside it has tested Brigalow's security. Since 28 December 2026, the setup steps include `--without-review nothing`, so a new site starts that way. The default for a site that never set it is still `plain`, so existing sites don't change.
 
 Whatever you choose, Office files, programs and installers need a person, and dangerous files are blocked.
 

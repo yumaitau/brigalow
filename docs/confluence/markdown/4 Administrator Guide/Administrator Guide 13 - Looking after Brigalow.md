@@ -32,7 +32,7 @@ The **Retention** page shows how many files Brigalow is storing. You can choose 
 
 *Figure 1. The Retention page*
 
-- **Days count from when a file was signed, blocked, rejected or closed.** Files on hold, or still being checked or reviewed, are never deleted.
+- **Days count from when a file was signed, blocked, rejected or closed.** Each time a build collects a signed copy, its days start again, so nothing a build still uses is deleted. Someone downloading a copy from the site doesn’t change that. Files on hold, or still being checked or reviewed, are never deleted.
 - **A change waits 24 hours,** and every administrator gets an email. If you didn’t expect it, empty both boxes and save. That stops it straight away.
 - **The file goes, and the record stays:** its name, size and fingerprint, who decided and why, and what the checks found. Copies on computers keep working.
 - **Backups still have it** until they expire. That’s 7 days with our template.

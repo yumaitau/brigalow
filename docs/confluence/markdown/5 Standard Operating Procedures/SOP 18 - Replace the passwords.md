@@ -30,7 +30,7 @@ Nobody has to choose, type or see these passwords. The tool makes new ones and p
     deploy --stage feed-password --feed "<feed name>"
     ```
 
-**Check it worked.** `/healthz` says `ok`, a harmless script gets signed, and **Threat lists** shows a new time under **Last updated**.
+**Check it worked.** `/healthz` says `ok`, a harmless script gets signed (after someone approves it, if a person reads every script), and **Threat lists** shows a new time under **Last updated**.
 
 **If it goes wrong.** Run the step again. Each one makes a new password and sets it in both places.
 
