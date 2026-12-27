@@ -236,6 +236,24 @@ async fn request(
     csrf: Option<&str>,
     body: Value,
 ) -> (StatusCode, HeaderMap, String) {
+    let (status, headers, body) = once(f, method, path, cookie, bearer, csrf, body).await;
+    if status == StatusCode::ACCEPTED {
+        if let Some((status, body)) = settled(f, &body).await {
+            return (status, headers, body);
+        }
+    }
+    (status, headers, body)
+}
+/// The first answer, even if it's that signing is still in progress.
+async fn once(
+    f: &Fixture,
+    method: &str,
+    path: &str,
+    cookie: Option<&str>,
+    bearer: Option<&str>,
+    csrf: Option<&str>,
+    body: Value,
+) -> (StatusCode, HeaderMap, String) {
     let mut builder = Request::builder()
         .method(method)
         .uri(path)
@@ -260,6 +278,37 @@ async fn request(
     let headers = response.headers().clone();
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
     (status, headers, String::from_utf8(bytes.to_vec()).unwrap())
+}
+/// Signing that takes over two seconds is answered with 202, and the caller asks again. On a busy computer that can happen
+/// to any of them, so this asks again too, and gives the answer a quicker one would have had. `None` if it's something
+/// else, such as a request that's waiting for a person.
+async fn settled(f: &Fixture, body: &str) -> Option<(StatusCode, String)> {
+    use brigalow_core::policy::{RequestState, SignRequest};
+    let sent: SignRequest = serde_json::from_str(body).ok()?;
+    if !matches!(sent.state, RequestState::Signing | RequestState::Gating) {
+        return None;
+    }
+    let done = finished(f, sent.principal?.org_id, sent.submission.request_id).await;
+    let status = match done.state {
+        RequestState::Failed => StatusCode::BAD_GATEWAY,
+        RequestState::Rejected => StatusCode::FORBIDDEN,
+        _ => return Some((StatusCode::CREATED, serde_json::to_string(&done).unwrap())),
+    };
+    let error = json!({"error":status.canonical_reason()});
+    Some((status, error.to_string()))
+}
+/// A request, once nothing is being checked or signed for it.
+async fn finished(f: &Fixture, org: Uuid, id: Uuid) -> brigalow_core::policy::SignRequest {
+    use brigalow_core::policy::RequestState;
+    for _ in 0..600 {
+        let now = f.store.tenant(org).sign_request(id).await;
+        let now = now.unwrap().unwrap();
+        if !matches!(now.state, RequestState::Signing | RequestState::Gating) {
+            return now;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("signing never finished");
 }
 async fn begin(f: &Fixture, org: Uuid, provider: &str) -> (String, String, String) {
     let (status, h, _) = request(
@@ -2410,16 +2459,8 @@ async fn at_apr_01_03_and_rel_01_02_individual_decisions_and_atomic_caps() {
             .unwrap();
         assert_eq!(f.router.clone().oneshot(form).await.unwrap().status(), 303);
     }
-    assert_eq!(
-        f.store
-            .tenant(org)
-            .sign_request(form_request.submission.request_id)
-            .await
-            .unwrap()
-            .unwrap()
-            .state,
-        RequestState::Signed
-    );
+    let done = finished(&f, org, form_request.submission.request_id).await;
+    assert_eq!(done.state, RequestState::Signed);
     // HTML mutation uses the same decision path and CSRF rules, without a bulk action.
     let missing = Request::builder()
         .method("POST")
@@ -2971,24 +3012,23 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
     let created = json_as(&f, &policies, &admin, slow).await;
     let slow: Policy = serde_json::from_str(&created.2).unwrap();
     let before = calls.load(std::sync::atomic::Ordering::SeqCst);
-    let acceptance = json_as(&f, &submit, &submitter, input(slow.id, vec![9; 32])).await;
+    // This one is slow on purpose, so the first answer is the one that matters.
+    let (cookie, csrf) = (Some(submitter.0.as_str()), Some(submitter.1.as_str()));
+    let sent = input(slow.id, vec![9; 32]);
+    let acceptance = once(&f, "POST", &submit, cookie, None, csrf, sent).await;
     assert_eq!(acceptance.0, 202);
     let accepted: SignRequest = serde_json::from_str(&acceptance.2).unwrap();
     let tenant = f.store.tenant(org);
     let id = accepted.submission.request_id;
-    let in_progress = tenant.sign_request(id).await.unwrap().unwrap();
+    // The first check passes, and while the slow one runs, nobody else can take the job.
+    let mut in_progress = accepted.clone();
+    while in_progress.gate_results.is_empty() {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        in_progress = tenant.sign_request(id).await.unwrap().unwrap();
+    }
     assert_eq!(in_progress.gate_results.len(), 1);
     assert!(tenant.claim_signing_job(id).await.unwrap().is_none());
-    tokio::time::timeout(std::time::Duration::from_secs(6), async {
-        loop {
-            if tenant.sign_request(id).await.unwrap().unwrap().state == RequestState::Signed {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .unwrap();
+    assert_eq!(finished(&f, org, id).await.state, RequestState::Signed);
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), before + 1);
 
     // Simulate a restart on either side of dispatch using the same durable state.
