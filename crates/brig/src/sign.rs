@@ -5,22 +5,150 @@ use brigalow_core::{
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
     ffi::OsString,
     io::{Read, Write},
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
-async fn bounded(response: reqwest::Response) -> Result<Vec<u8>, &'static str> {
-    if !response.status().is_success() {
-        return Err("server rejected request; no signature written");
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    LookupPolicy,
+    Submit,
+    PollStatus,
+}
+
+fn http_status_error(step: Step, status: reqwest::StatusCode) -> Cow<'static, str> {
+    let code = status.as_u16();
+    if status.is_redirection() {
+        return Cow::Owned(format!(
+            "server returned a redirect (HTTP {code}); redirects are not followed; check --server; no signature written"
+        ));
+    }
+    match status {
+        reqwest::StatusCode::BAD_REQUEST => Cow::Borrowed(
+            "server rejected malformed request (HTTP 400): check artifact name and request options; no signature written",
+        ),
+        reqwest::StatusCode::UNAUTHORIZED => match step {
+            Step::PollStatus => Cow::Borrowed(
+                "authentication failed (HTTP 401) while checking request status: BRIGALOW_TOKEN may have expired; query the submitted request ID with a fresh token (do not resubmit); no signature written",
+            ),
+            Step::LookupPolicy | Step::Submit => Cow::Borrowed(
+                "authentication failed (HTTP 401): check BRIGALOW_TOKEN (missing, expired, revoked, or wrong issuer/audience); no signature written",
+            ),
+        },
+        reqwest::StatusCode::FORBIDDEN => match step {
+            Step::LookupPolicy => Cow::Borrowed(
+                "access denied (HTTP 403) reading policy: credential lacks permission to read this policy; no signature written",
+            ),
+            Step::Submit => Cow::Borrowed(
+                "signing request forbidden (HTTP 403): check submit permission, verified claims, key state (active), release window, and pre-sign checks; see the audit log for this request ID; no signature written",
+            ),
+            Step::PollStatus => Cow::Borrowed(
+                "access denied (HTTP 403) reading request status: credential lacks permission to read this request; no signature written",
+            ),
+        },
+        reqwest::StatusCode::NOT_FOUND => match step {
+            Step::LookupPolicy => Cow::Borrowed(
+                "policy not found (HTTP 404): check --org, --project, --policy, and token scope; no signature written",
+            ),
+            Step::Submit => Cow::Borrowed(
+                "project or policy not found (HTTP 404): check --org, --project, --policy, and token scope; no signature written",
+            ),
+            Step::PollStatus => Cow::Borrowed(
+                "signing request not found (HTTP 404): check --org and token scope; no signature written",
+            ),
+        },
+        reqwest::StatusCode::CONFLICT => Cow::Borrowed(
+            "request conflict (HTTP 409): request ID already exists or conflicted with a concurrent update; check request status before retrying; no signature written",
+        ),
+        reqwest::StatusCode::UNPROCESSABLE_ENTITY => Cow::Borrowed(
+            "server rejected request inputs (HTTP 422): check algorithm, format, and policy requirements; no signature written",
+        ),
+        reqwest::StatusCode::TOO_MANY_REQUESTS => match step {
+            Step::PollStatus => Cow::Borrowed(
+                "rate limited (HTTP 429) while checking request status: wait and query the submitted request ID (do not resubmit); no signature written",
+            ),
+            Step::LookupPolicy | Step::Submit => Cow::Borrowed(
+                "rate limited (HTTP 429): too many requests for this credential; wait before retrying; no signature written",
+            ),
+        },
+        reqwest::StatusCode::BAD_GATEWAY => match step {
+            Step::Submit => Cow::Borrowed(
+                "signing or timestamping failed (HTTP 502): the signing backend, certificate, or required timestamp service failed; check the server log and query request status before retrying; no signature written",
+            ),
+            Step::LookupPolicy | Step::PollStatus => Cow::Borrowed(
+                "server gateway error (HTTP 502): upstream signing service failed; no signature written",
+            ),
+        },
+        reqwest::StatusCode::SERVICE_UNAVAILABLE => Cow::Borrowed(
+            "server unavailable (HTTP 503): signing backend or database is unavailable; retry later; no signature written",
+        ),
+        _ if status.is_server_error() => match step {
+            Step::LookupPolicy => Cow::Owned(format!(
+                "server error (HTTP {code}) while looking up policy; no signature written"
+            )),
+            Step::Submit | Step::PollStatus => Cow::Owned(format!(
+                "server error (HTTP {code}): check request status before retrying; no signature written"
+            )),
+        },
+        _ => Cow::Owned(format!(
+            "server rejected request (HTTP {code}); no signature written"
+        )),
+    }
+}
+
+fn transport_error(step: Step, timeout: bool) -> &'static str {
+    match (step, timeout) {
+        (Step::LookupPolicy, true) => {
+            "timed out connecting to server while looking up policy; check --server and network access"
+        }
+        (Step::LookupPolicy, false) => {
+            "server connection failed: check --server, TLS trust (--ca-file), and network access"
+        }
+        (Step::Submit, true) => {
+            "signing request timed out; check request status before retrying (do not blindly resubmit)"
+        }
+        (Step::Submit, false) => {
+            "signing request interrupted; check request status before retrying (do not blindly resubmit)"
+        }
+        (Step::PollStatus, true) => {
+            "timed out while checking request status; query the submitted request ID (do not resubmit)"
+        }
+        (Step::PollStatus, false) => {
+            "cannot retrieve request status; query the submitted request ID (do not resubmit)"
+        }
+    }
+}
+
+fn wait_timeout_error(state: RequestState) -> &'static str {
+    match state {
+        RequestState::AwaitingApproval => {
+            "approval still pending; query the submitted request ID (do not resubmit)"
+        }
+        RequestState::Gating => {
+            "pre-sign check still running; query the submitted request ID (do not resubmit)"
+        }
+        RequestState::Signing => {
+            "signing still in progress; query the submitted request ID (do not resubmit)"
+        }
+        _ => "request still in progress; query the submitted request ID (do not resubmit)",
+    }
+}
+
+async fn bounded(response: reqwest::Response, step: Step) -> Result<Vec<u8>, Cow<'static, str>> {
+    let status = response.status();
+    if !status.is_success() {
+        return Err(http_status_error(step, status));
     }
     let mut bytes = vec![];
     let mut stream = response.bytes_stream();
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|_| "cannot read server response")?;
+        let chunk = chunk.map_err(|_| Cow::Borrowed("cannot read server response"))?;
         if bytes.len().saturating_add(chunk.len()) > 1_048_576 {
-            return Err("server response too large");
+            return Err(Cow::Borrowed("server response too large"));
         }
         bytes.extend_from_slice(&chunk);
     }
@@ -97,13 +225,126 @@ fn check_sidecars(
     Ok(())
 }
 
-fn check_terminal_state(state: RequestState) -> Result<(), &'static str> {
+fn is_safe_claim_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+}
+
+fn is_safe_gate_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+fn failed_gate_names(gate_results: &[brigalow_core::gates::Result]) -> Vec<&str> {
+    let mut names = Vec::new();
+    for result in gate_results {
+        if !result.passed
+            && is_safe_gate_name(&result.gate)
+            && !names.contains(&result.gate.as_str())
+        {
+            names.push(result.gate.as_str());
+            if names.len() == 8 {
+                break;
+            }
+        }
+    }
+    names
+}
+
+fn check_terminal_state(
+    state: RequestState,
+    failure: Option<&str>,
+    gate_results: &[brigalow_core::gates::Result],
+) -> Result<(), Cow<'static, str>> {
     match state {
         RequestState::Signed => Ok(()),
-        RequestState::Rejected => Err("signing request was rejected"),
-        RequestState::Expired => Err("signing request expired before approval"),
-        RequestState::Failed => Err("signing request failed"),
-        _ => Err("signature response does not match request"),
+        RequestState::Expired => Err(Cow::Borrowed("signing request expired before approval")),
+        RequestState::Rejected => Err(match failure {
+            Some("approval_denied") => {
+                Cow::Borrowed("signing request was rejected: denied by an approver")
+            }
+            Some("key_off") => Cow::Borrowed(
+                "signing request was rejected: signing key is disabled or retired; ask a key custodian or switch to a policy with an active key",
+            ),
+            Some("key_binding") => Cow::Borrowed(
+                "signing request was rejected: policy key binding is invalid (key inactive, wrong purpose, untrusted, or lab mode restriction)",
+            ),
+            Some("algorithm") => Cow::Borrowed(
+                "signing request was rejected: key algorithm is not permitted by this policy",
+            ),
+            Some("role") => Cow::Borrowed(
+                "signing request was rejected: credential lacks the Submitter role",
+            ),
+            Some("scope") => Cow::Borrowed(
+                "signing request was rejected: credential is not scoped to this project and policy",
+            ),
+            Some("unknown_policy_or_project") => {
+                Cow::Borrowed("signing request was rejected: policy or project was not found")
+            }
+            Some("attestation_claims_required") => Cow::Borrowed(
+                "signing request was rejected: policy requires verified workload OIDC claims (iss, sub, repository, sha, workflow) for build provenance",
+            ),
+            Some("credential_reissuance_required") => Cow::Borrowed(
+                "signing request was rejected: API token must be reissued to submit requests that require approval",
+            ),
+            Some("release_window_required_or_exhausted") => Cow::Borrowed(
+                "signing request was rejected: offline key has no open release window or its signature cap is reached; ask a key custodian to open a window",
+            ),
+            Some("policy_changed") => Cow::Borrowed(
+                "signing request was rejected: policy changed while the request was waiting; resubmit against the current policy",
+            ),
+            Some("gate_failed") => {
+                let failed = failed_gate_names(gate_results);
+                if failed.is_empty() {
+                    Cow::Borrowed("signing request was rejected: a required pre-sign check failed")
+                } else {
+                    Cow::Owned(format!(
+                        "signing request was rejected: required pre-sign check failed ({})",
+                        failed.join(", ")
+                    ))
+                }
+            }
+            Some(code) if code.starts_with("claim:") => {
+                let claim = &code["claim:".len()..];
+                if is_safe_claim_name(claim) {
+                    Cow::Owned(format!(
+                        "signing request was rejected: verified claim '{claim}' did not match policy"
+                    ))
+                } else {
+                    Cow::Borrowed(
+                        "signing request was rejected: verified identity claims did not match policy",
+                    )
+                }
+            }
+            _ => Cow::Borrowed("signing request was rejected"),
+        }),
+        RequestState::Failed => Err(match failure {
+            Some("signing_or_timestamp_failed") => Cow::Borrowed(
+                "signing request failed: signing backend, certificate validation, or required timestamp service failed; check the server log",
+            ),
+            Some("signing_outcome_unknown") => Cow::Borrowed(
+                "signing request failed: signing outcome is unknown after dispatch timeout; reconcile with server and HSM audit logs before retrying (do not blindly resubmit)",
+            ),
+            Some("gate_interrupted") => Cow::Borrowed(
+                "signing request failed: pre-sign check was interrupted before finishing; check request status before retrying",
+            ),
+            Some("key_off") => Cow::Borrowed(
+                "signing request failed: signing key is disabled or retired; ask a key custodian or switch to a policy with an active key",
+            ),
+            Some("signing_unavailable" | "store_unavailable" | "signing_request_failed") => {
+                Cow::Borrowed(
+                    "signing request failed: signing service was unavailable; check request status and server log before retrying",
+                )
+            }
+            _ => Cow::Borrowed("signing request failed"),
+        }),
+        _ => Err(Cow::Borrowed("signature response does not match request")),
     }
 }
 
@@ -152,7 +393,7 @@ fn parse_args(args: &[OsString]) -> Result<(BTreeMap<&str, &str>, PathBuf), &'st
     Ok((options, path))
 }
 
-pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
+pub async fn run(args: &[OsString]) -> Result<(), Cow<'static, str>> {
     if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
         println!("usage: brig sign --server <https://origin> --org <uuid> --project <uuid> --policy <id|name> --output <file> [--format raw|cms] [--ca-file <pem>] [--] <artifact>");
         return Ok(());
@@ -171,10 +412,10 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
         .parse()
         .map_err(|_| "invalid project")?;
     if org.is_nil() {
-        return Err("invalid organisation");
+        return Err(Cow::Borrowed("invalid organisation"));
     }
     if project.is_nil() {
-        return Err("invalid project");
+        return Err(Cow::Borrowed("invalid project"));
     }
     let base = reqwest::Url::parse(required("--server")?).map_err(|_| "invalid server URL")?;
     if base.scheme() != "https"
@@ -185,11 +426,15 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
         || base.query().is_some()
         || base.fragment().is_some()
     {
-        return Err("server requires HTTPS origin without path or URL credentials");
+        return Err(Cow::Borrowed(
+            "server requires HTTPS origin without path or URL credentials",
+        ));
     }
     let token = std::env::var("BRIGALOW_TOKEN").map_err(|_| "BRIGALOW_TOKEN required")?;
     if token.is_empty() || token.chars().any(char::is_control) {
-        return Err("BRIGALOW_TOKEN must be non-empty without control characters");
+        return Err(Cow::Borrowed(
+            "BRIGALOW_TOKEN must be non-empty without control characters",
+        ));
     }
     let mut builder = reqwest::Client::builder()
         .https_only(true)
@@ -204,12 +449,12 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
             .read_to_end(&mut cert)
             .map_err(|_| "cannot read server CA")?;
         if cert.len() > 262_144 {
-            return Err("invalid server CA");
+            return Err(Cow::Borrowed("invalid server CA"));
         }
         let certs =
             reqwest::Certificate::from_pem_bundle(&cert).map_err(|_| "invalid server CA")?;
         if certs.is_empty() {
-            return Err("invalid server CA");
+            return Err(Cow::Borrowed("invalid server CA"));
         }
         for root in certs {
             builder = builder.add_root_certificate(root);
@@ -221,7 +466,7 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
     let selector = required("--policy")?;
     let url = if let Ok(id) = selector.parse::<Uuid>() {
         if id.is_nil() {
-            return Err("invalid policy name");
+            return Err(Cow::Borrowed("invalid policy name"));
         }
         base.join(&format!("v1/orgs/{org}/policies/{id}"))
     } else {
@@ -238,7 +483,8 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
                 .bearer_auth(&token)
                 .send()
                 .await
-                .map_err(|_| "server connection failed")?,
+                .map_err(|e| transport_error(Step::LookupPolicy, e.is_timeout()))?,
+            Step::LookupPolicy,
         )
         .await?,
     )
@@ -246,19 +492,19 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
     check_policy(selector, project, &policy)?;
     let output = PathBuf::from(required("--output")?);
     if output.as_os_str().is_empty() {
-        return Err("invalid output path");
+        return Err(Cow::Borrowed("invalid output path"));
     }
     if path_occupied(&output)
         || (policy.timestamp != brigalow_core::policy::Timestamp::Disabled
             && path_occupied(&sidecar_path(&output, ".tsr")))
         || (policy.attestation && path_occupied(&sidecar_path(&output, ".dsse.json")))
     {
-        return Err("output already exists");
+        return Err(Cow::Borrowed("output already exists"));
     }
     let format = match options.get("--format").copied().unwrap_or("raw") {
         "raw" => Format::Raw,
         "cms" => Format::Cms,
-        _ => return Err("format must be raw or cms"),
+        _ => return Err(Cow::Borrowed("format must be raw or cms")),
     };
     let name = path
         .file_name()
@@ -266,7 +512,7 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
         .ok_or("invalid artifact name")?
         .to_string();
     if name.trim().is_empty() || name.chars().count() > 200 || name.chars().any(char::is_control) {
-        return Err("invalid artifact name");
+        return Err(Cow::Borrowed("invalid artifact name"));
     }
     let mut reader = std::fs::File::open(path).map_err(|_| "cannot read artifact")?;
     if reader
@@ -274,7 +520,7 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
         .map_err(|_| "cannot read artifact")?
         .is_dir()
     {
-        return Err("artifact path is a directory");
+        return Err(Cow::Borrowed("artifact path is a directory"));
     }
     let mut hash = Sha256::new();
     let mut buffer = [0u8; 65536];
@@ -306,8 +552,8 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
         .json(&submission)
         .send()
         .await
-        .map_err(|_| "signing request interrupted; check request status before retry")?;
-    let mut result: SignRequest = serde_json::from_slice(&bounded(response).await?)
+        .map_err(|e| transport_error(Step::Submit, e.is_timeout()))?;
+    let mut result: SignRequest = serde_json::from_slice(&bounded(response, Step::Submit).await?)
         .map_err(|_| "invalid signing response")?;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
     while matches!(
@@ -315,7 +561,7 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
         RequestState::AwaitingApproval | RequestState::Gating | RequestState::Signing
     ) {
         if std::time::Instant::now() >= deadline {
-            return Err("approval still pending; query the submitted request ID (do not resubmit)");
+            return Err(Cow::Borrowed(wait_timeout_error(result.state)));
         }
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         let status = base
@@ -328,13 +574,18 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
                     .bearer_auth(&token)
                     .send()
                     .await
-                    .map_err(|_| "cannot retrieve request status")?,
+                    .map_err(|e| transport_error(Step::PollStatus, e.is_timeout()))?,
+                Step::PollStatus,
             )
             .await?,
         )
         .map_err(|_| "invalid request status")?;
     }
-    check_terminal_state(result.state)?;
+    check_terminal_state(
+        result.state,
+        result.failure.as_deref(),
+        &result.gate_results,
+    )?;
     if result.submission.request_id != submission.request_id
         || result.submission.digest_alg != submission.digest_alg
         || result.submission.digest != submission.digest
@@ -342,7 +593,7 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
         || result.submission.format != submission.format
         || result.project != project
     {
-        return Err("signature response does not match request");
+        return Err(Cow::Borrowed("signature response does not match request"));
     }
     check_sidecars(
         policy.timestamp,
@@ -366,7 +617,7 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
     }
     files.push((output, signature));
     if files.iter().any(|(path, _)| path_occupied(path)) {
-        return Err("output already exists");
+        return Err(Cow::Borrowed("output already exists"));
     }
     let mut created = vec![];
     for (path, bytes) in &files {
@@ -374,7 +625,7 @@ pub async fn run(args: &[OsString]) -> Result<(), &'static str> {
             for owned in created {
                 let _ = std::fs::remove_file(owned);
             }
-            return Err(error);
+            return Err(Cow::Borrowed(error));
         }
         created.push(path);
     }
@@ -451,19 +702,282 @@ mod tests {
 
     #[test]
     fn terminal_states_report_actionable_errors() {
-        assert!(check_terminal_state(RequestState::Signed).is_ok());
+        assert!(check_terminal_state(RequestState::Signed, None, &[]).is_ok());
         assert_eq!(
-            check_terminal_state(RequestState::Rejected),
-            Err("signing request was rejected")
+            check_terminal_state(RequestState::Rejected, None, &[]).unwrap_err(),
+            "signing request was rejected"
         );
         assert_eq!(
-            check_terminal_state(RequestState::Expired),
-            Err("signing request expired before approval")
+            check_terminal_state(RequestState::Expired, None, &[]).unwrap_err(),
+            "signing request expired before approval"
         );
         assert_eq!(
-            check_terminal_state(RequestState::Failed),
-            Err("signing request failed")
+            check_terminal_state(RequestState::Failed, None, &[]).unwrap_err(),
+            "signing request failed"
         );
+        assert_eq!(
+            check_terminal_state(RequestState::Signing, None, &[]).unwrap_err(),
+            "signature response does not match request"
+        );
+
+        for (code, expected) in [
+            ("approval_denied", "denied by an approver"),
+            ("key_off", "signing key is disabled or retired"),
+            ("key_binding", "policy key binding is invalid"),
+            ("algorithm", "key algorithm is not permitted"),
+            ("role", "lacks the Submitter role"),
+            ("scope", "not scoped to this project and policy"),
+            (
+                "unknown_policy_or_project",
+                "policy or project was not found",
+            ),
+            (
+                "attestation_claims_required",
+                "verified workload OIDC claims",
+            ),
+            (
+                "credential_reissuance_required",
+                "API token must be reissued",
+            ),
+            (
+                "release_window_required_or_exhausted",
+                "no open release window",
+            ),
+            (
+                "policy_changed",
+                "policy changed while the request was waiting",
+            ),
+            ("claim:ref", "verified claim 'ref' did not match policy"),
+            (
+                "claim:repository",
+                "verified claim 'repository' did not match policy",
+            ),
+        ] {
+            let err = check_terminal_state(RequestState::Rejected, Some(code), &[]).unwrap_err();
+            assert!(err.contains(expected), "{code}: {err}");
+            assert!(!err.chars().any(char::is_control), "{code}: {err:?}");
+        }
+
+        // Unsafe claim names and unknown failure codes are never echoed verbatim.
+        for bad_claim in [
+            "claim:",
+            "claim:ref\nfake",
+            "claim:\x1b[31mevil",
+            "claim:has space",
+            &format!("claim:{}", "a".repeat(65)),
+        ] {
+            let err =
+                check_terminal_state(RequestState::Rejected, Some(bad_claim), &[]).unwrap_err();
+            assert_eq!(
+                err,
+                "signing request was rejected: verified identity claims did not match policy"
+            );
+        }
+        let secret_echo = "unknown_secret_token=brg_abc\x1b[31m";
+        assert_eq!(
+            check_terminal_state(RequestState::Rejected, Some(secret_echo), &[]).unwrap_err(),
+            "signing request was rejected"
+        );
+        assert_eq!(
+            check_terminal_state(RequestState::Failed, Some(secret_echo), &[]).unwrap_err(),
+            "signing request failed"
+        );
+
+        // Gate failures include only validated failed gate names, never untrusted gate reason strings.
+        let gates = vec![
+            brigalow_core::gates::Result {
+                gate: "malware".into(),
+                passed: true,
+                reason: "ok".into(),
+            },
+            brigalow_core::gates::Result {
+                gate: "rebuild".into(),
+                passed: false,
+                reason: "secret_token=brg_leak\x1b[31m".into(),
+            },
+            brigalow_core::gates::Result {
+                gate: "bad\ngate".into(),
+                passed: false,
+                reason: "ignored".into(),
+            },
+        ];
+        let gate_err =
+            check_terminal_state(RequestState::Rejected, Some("gate_failed"), &gates).unwrap_err();
+        assert_eq!(
+            gate_err,
+            "signing request was rejected: required pre-sign check failed (rebuild)"
+        );
+        assert!(!gate_err.contains("brg_leak"));
+        assert_eq!(
+            check_terminal_state(RequestState::Rejected, Some("gate_failed"), &[]).unwrap_err(),
+            "signing request was rejected: a required pre-sign check failed"
+        );
+
+        for (code, expected) in [
+            (
+                "signing_or_timestamp_failed",
+                "signing backend, certificate validation, or required timestamp service failed",
+            ),
+            ("signing_outcome_unknown", "do not blindly resubmit"),
+            ("gate_interrupted", "pre-sign check was interrupted"),
+            ("key_off", "signing key is disabled or retired"),
+            ("signing_unavailable", "signing service was unavailable"),
+        ] {
+            let err = check_terminal_state(RequestState::Failed, Some(code), &[]).unwrap_err();
+            assert!(err.contains(expected), "{code}: {err}");
+            assert!(!err.chars().any(char::is_control), "{code}: {err:?}");
+        }
+    }
+
+    #[test]
+    fn http_status_errors_are_actionable_per_step() {
+        use reqwest::StatusCode;
+        let cases = [
+            (
+                Step::LookupPolicy,
+                StatusCode::FOUND,
+                "HTTP 302",
+                "redirects are not followed",
+            ),
+            (
+                Step::Submit,
+                StatusCode::BAD_REQUEST,
+                "HTTP 400",
+                "malformed request",
+            ),
+            (
+                Step::LookupPolicy,
+                StatusCode::UNAUTHORIZED,
+                "HTTP 401",
+                "BRIGALOW_TOKEN",
+            ),
+            (
+                Step::PollStatus,
+                StatusCode::UNAUTHORIZED,
+                "HTTP 401",
+                "do not resubmit",
+            ),
+            (
+                Step::LookupPolicy,
+                StatusCode::FORBIDDEN,
+                "HTTP 403",
+                "reading policy",
+            ),
+            (Step::Submit, StatusCode::FORBIDDEN, "HTTP 403", "audit log"),
+            (
+                Step::PollStatus,
+                StatusCode::FORBIDDEN,
+                "HTTP 403",
+                "reading request status",
+            ),
+            (
+                Step::LookupPolicy,
+                StatusCode::NOT_FOUND,
+                "HTTP 404",
+                "policy not found",
+            ),
+            (
+                Step::Submit,
+                StatusCode::NOT_FOUND,
+                "HTTP 404",
+                "project or policy not found",
+            ),
+            (
+                Step::PollStatus,
+                StatusCode::NOT_FOUND,
+                "HTTP 404",
+                "signing request not found",
+            ),
+            (
+                Step::Submit,
+                StatusCode::CONFLICT,
+                "HTTP 409",
+                "request ID already exists",
+            ),
+            (
+                Step::Submit,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "HTTP 422",
+                "algorithm, format",
+            ),
+            (
+                Step::Submit,
+                StatusCode::TOO_MANY_REQUESTS,
+                "HTTP 429",
+                "wait before retrying",
+            ),
+            (
+                Step::PollStatus,
+                StatusCode::TOO_MANY_REQUESTS,
+                "HTTP 429",
+                "do not resubmit",
+            ),
+            (
+                Step::Submit,
+                StatusCode::BAD_GATEWAY,
+                "HTTP 502",
+                "signing or timestamping failed",
+            ),
+            (
+                Step::LookupPolicy,
+                StatusCode::BAD_GATEWAY,
+                "HTTP 502",
+                "gateway error",
+            ),
+            (
+                Step::Submit,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "HTTP 503",
+                "server unavailable",
+            ),
+            (
+                Step::Submit,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "HTTP 500",
+                "check request status",
+            ),
+            (
+                Step::LookupPolicy,
+                StatusCode::GATEWAY_TIMEOUT,
+                "HTTP 504",
+                "looking up policy",
+            ),
+            (
+                Step::Submit,
+                StatusCode::IM_A_TEAPOT,
+                "HTTP 418",
+                "server rejected request",
+            ),
+        ];
+        for (step, status, code, detail) in cases {
+            let msg = http_status_error(step, status);
+            assert!(msg.contains(code), "{step:?} {status}: {msg}");
+            assert!(msg.contains(detail), "{step:?} {status}: {msg}");
+            assert!(
+                msg.contains("no signature written"),
+                "{step:?} {status}: {msg}"
+            );
+            assert!(
+                !msg.chars().any(char::is_control),
+                "{step:?} {status}: {msg:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn transport_and_wait_timeout_errors_distinguish_cause() {
+        assert!(transport_error(Step::LookupPolicy, true).contains("timed out"));
+        assert!(transport_error(Step::LookupPolicy, false).contains("--ca-file"));
+        assert!(transport_error(Step::Submit, true).contains("do not blindly resubmit"));
+        assert!(transport_error(Step::Submit, false).contains("do not blindly resubmit"));
+        assert!(transport_error(Step::PollStatus, true).contains("do not resubmit"));
+        assert!(transport_error(Step::PollStatus, false).contains("do not resubmit"));
+
+        assert!(
+            wait_timeout_error(RequestState::AwaitingApproval).contains("approval still pending")
+        );
+        assert!(wait_timeout_error(RequestState::Gating).contains("pre-sign check still running"));
+        assert!(wait_timeout_error(RequestState::Signing).contains("signing still in progress"));
     }
 
     #[test]
