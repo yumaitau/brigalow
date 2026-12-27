@@ -1664,6 +1664,9 @@ async fn page(
         });
         page.stop();
     }
+    if let Some(look) = tenant.last_look(id).await? {
+        page.steps[1].again = Some((When(look.at), look.finished));
+    }
     if let Some(file) = tenant.found_later(Which::One(id)).await?.pop() {
         let by = file.read.iter().map(|(who, _)| who.as_str());
         let people = People::load(&tenant, &session.principal.actor, by).await?;

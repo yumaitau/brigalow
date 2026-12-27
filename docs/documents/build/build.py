@@ -59,6 +59,8 @@ def control(doc):
     text = "## About this document {.unnumbered .unlisted}\n\n" + doc["about"] + "\n\n"
     text += "## Document control {.unnumbered .unlisted}\n\n| Item | Detail |\n|---|---|\n" + "".join(f"| {a} | {b} |\n" for a, b in rows)
     history = doc.get("history", COMMON["history"])
+    if history[-1][:2] != [COMMON["version"], COMMON["date"]]:
+        raise SystemExit(f"Version {COMMON['version']} isn't the last one in the version history. Add what changed to documents.json.")
     # Six rows leave room on the page for the approval table under them.
     text += "\n## Version history {.unnumbered .unlisted}\n\n| Version | Date | What changed |\n|---|---|---|\n" + "".join(f"| {a} | {b} | {c} |\n" for a, b, c in history[-6:])
     if len(history) > 6:

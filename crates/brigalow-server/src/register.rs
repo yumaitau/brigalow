@@ -288,7 +288,7 @@ async fn reader(
     }
     Ok(session)
 }
-const HEADINGS: &str = "\u{feff}\"File\",\"Where it was in its folder\",\"Signed (UTC)\",\"Approved by\",\"Uploaded by\",\"Uploaded (UTC)\",\"Ticket or change number\",\"Where it came from\",\"What the checks found\",\"Now\",\"Found since\",\"Read since by\",\"Stopped by\",\"SHA-256 of the original\",\"Key\",\"Link\"\r\n";
+const HEADINGS: &str = "\u{feff}\"File\",\"Where it was in its folder\",\"Signed (UTC)\",\"Approved by\",\"Uploaded by\",\"Uploaded (UTC)\",\"Ticket or change number\",\"Where it came from\",\"What the checks found\",\"Now\",\"Found since\",\"Last checked again (UTC)\",\"Read since by\",\"Stopped by\",\"SHA-256 of the original\",\"Key\",\"Link\"\r\n";
 /// One file for a spreadsheet. It names people in full, because whoever reads it may not know them.
 fn row(file: &SignedFile, people: &People, org: Uuid, site: &str) -> String {
     let intake = &file.listed.intake;
@@ -328,6 +328,11 @@ fn row(file: &SignedFile, people: &People, org: Uuid, site: &str) -> String {
         }
         .into(),
         since.join("; "),
+        match file.again {
+            Some(look) if look.finished => at(Some(look.at)),
+            Some(look) => format!("Didn\u{2019}t finish {}", When(look.at).plain()),
+            None => String::new(),
+        },
         by(file.stopped.is_none()),
         by(file.stopped.is_some()),
         intake.sha256.clone(),

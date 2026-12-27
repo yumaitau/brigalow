@@ -1,5 +1,6 @@
 //! Every uploaded file that's been signed: for auditors, and for finding out what a key signed.
 use crate::{
+    again::{last_look, LastLook},
     approvals::{progress, Progress},
     intake::Listed,
     *,
@@ -57,6 +58,8 @@ pub struct SignedFile {
     pub read_since: Option<String>,
     pub stopped: Option<String>,
     pub since: Option<Since>,
+    /// When it was last checked again.
+    pub again: Option<LastLook>,
 }
 macro_rules! found {
     () => {
@@ -95,13 +98,16 @@ impl Tenant {
             Option<String>,
             Option<String>,
             Option<String>,
+            Option<i64>,
+            Option<bool>,
         );
         let mut tx = self.begin().await?;
         let rows: Vec<Row> = sqlx::query_as(concat!(
             "SELECT i.record, floor(extract(epoch FROM i.created_at))::bigint,
                     floor(extract(epoch FROM i.checked_at))::bigint, floor(extract(epoch FROM i.deleted_at))::bigint, ",
             progress!(),
-            ", (r.record->'policy'->>'key')::uuid, i.folder_path, c.found, c.read_by, c.stopped_reason, s.since",
+            ", (r.record->'policy'->>'key')::uuid, i.folder_path, c.found, c.read_by, c.stopped_reason, s.since, ",
+            last_look!(),
             found!(),
             " AND ($10::uuid IS NULL OR (r.closed_at, r.id) < (SELECT b.closed_at, b.id FROM brigalow.sign_requests b WHERE b.org_id=$1 AND b.id=$10))
              ORDER BY r.closed_at DESC, r.id DESC LIMIT $11"
@@ -132,6 +138,8 @@ impl Tenant {
             read_since,
             stopped,
             since,
+            looked_at,
+            finished,
         ): Row| {
             let request = request.map(|r: Json<Progress>| r.0);
             SignedFile {
@@ -149,6 +157,7 @@ impl Tenant {
                 read_since,
                 stopped,
                 since: since.as_deref().and_then(Since::parse),
+                again: LastLook::of(looked_at, finished),
             }
         };
         Ok(rows.into_iter().map(file).collect())

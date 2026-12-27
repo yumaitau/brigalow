@@ -63,6 +63,25 @@ impl LaterFile {
                 || self.owner.as_deref().is_some_and(|o| !o.is_empty()))
     }
 }
+/// The last daily look at one signed file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LastLook {
+    pub at: i64,
+    pub finished: bool,
+}
+/// Columns for a `LastLook`. Stopping a file makes a row too, and that isn't a look at it.
+macro_rules! last_look {
+    () => {
+        "CASE WHEN c.kit IS NOT NULL OR c.unfinished > 0 THEN floor(extract(epoch FROM c.checked_at))::bigint END, c.kit IS NOT NULL"
+    };
+}
+pub(crate) use last_look;
+impl LastLook {
+    pub(crate) fn of(at: Option<i64>, finished: Option<bool>) -> Option<Self> {
+        let finished = finished.unwrap_or(false);
+        at.map(|at| Self { at, finished })
+    }
+}
 /// Which files to list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Which {
@@ -290,6 +309,21 @@ impl Tenant {
             }
         };
         Ok(rows.into_iter().map(file).collect())
+    }
+    /// The last daily look at this file, if there's been one.
+    pub async fn last_look(&self, id: Uuid) -> Result<Option<LastLook>, Error> {
+        let mut tx = self.begin().await?;
+        let row: Option<(Option<i64>, Option<bool>)> = sqlx::query_as(concat!(
+            "SELECT ",
+            last_look!(),
+            " FROM brigalow.rechecks c WHERE c.org_id=$1 AND c.intake_id=$2"
+        ))
+        .bind(self.org_id)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(row.and_then(|(at, finished)| LastLook::of(at, finished)))
     }
     /// Which of these files were blocked after they were signed.
     pub async fn blocked_since(&self, files: &[Uuid]) -> Result<Vec<Uuid>, Error> {

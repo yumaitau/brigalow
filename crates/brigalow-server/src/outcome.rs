@@ -595,6 +595,8 @@ pub(crate) struct Step {
     pub mark: Mark,
     pub note: String,
     pub at: Option<When>,
+    /// For the checks on a signed file: when they last ran again, and whether they finished.
+    pub again: Option<(When, bool)>,
 }
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Mark {
@@ -631,6 +633,7 @@ pub(crate) fn steps(listed: &Listed, people: &People) -> [Step; 4] {
         mark,
         note: note.into(),
         at: at.map(When),
+        again: None,
     };
     let state = state(listed);
     let kind = kind(&listed.intake.name);

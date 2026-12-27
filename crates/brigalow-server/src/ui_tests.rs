@@ -756,6 +756,7 @@ fn later(
         stopped: stopped.map(Into::into),
     };
     let news = crate::again::news(&file, &person(viewer), viewer == "alex", &people(viewer));
+    page.steps[1].again = Some((When(NOW - 3600), true));
     page.tell(news);
     page
 }
@@ -1489,6 +1490,11 @@ fn pages() -> Vec<(&'static str, String)> {
             render(page.render())
         }),
         ("script-news-harmful", render(later(Concern::Harmful, "sam", None, None).render())),
+        ("script-again-unfinished", {
+            let mut page = script(Sample::Signed, "sam");
+            page.steps[1].again = Some((When(NOW - 3600), false));
+            render(page.render())
+        }),
         // Nothing risky was found, but this organisation has a person read everything.
         ("script-review-by-choice", {
             let (mut listed, _) = sample(Sample::Waiting);

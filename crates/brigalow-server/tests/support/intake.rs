@@ -1732,6 +1732,8 @@ async fn signed_files_are_looked_at_again(
     const NONE: [bool; 5] = [false; 5];
     // They've only just been checked, so there's nothing to do.
     assert_eq!(look().await, nothing);
+    let again = |id: Uuid| async move { f.store.tenant(org).last_look(id).await.unwrap() };
+    assert!(again(fine).await.is_none() && !page(author, fine).await.contains("Checked again"));
     assert_eq!(
         (listed(to_read).await, listed(blocked).await),
         (NONE.into(), NONE.into())
@@ -1747,6 +1749,24 @@ async fn signed_files_are_looked_at_again(
     ];
     look_at_all().await;
     assert_eq!(news().await, [3, 0, 0, 0]);
+    // Its page and the spreadsheet say when, and don't call one that couldn't finish checked.
+    assert!(again(fine).await.unwrap().finished && !again(slow).await.unwrap().finished);
+    assert!(page(author, fine).await.contains("Checked again <time"));
+    let shown = page(author, slow).await;
+    assert!(shown.contains("A later check didn\u{2019}t finish <time"));
+    assert!(!shown.contains("Checked again"));
+    let sheet = fetch(f, reviewer, &format!("/orgs/{org}/signed/export")).await.2;
+    let sheet = String::from_utf8(sheet).unwrap();
+    let line = |id: Uuid| sheet.lines().find(|l| l.contains(&id.to_string())).unwrap();
+    let at: String = sqlx::query_scalar(
+        "SELECT to_char(to_timestamp($1) AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI')",
+    )
+    .bind(again(fine).await.unwrap().at)
+    .fetch_one(&f.admin)
+    .await
+    .unwrap();
+    assert!(line(fine).contains(&format!("\"{at}\"")), "{}", line(fine));
+    assert!(line(slow).contains("\"Didn\u{2019}t finish 20"));
     assert_eq!(listed(to_read).await, [false, true, false, false, true]);
     assert_eq!(listed(blocked).await, [true, false, false, false, false]);
     // Malware can't be downloaded any more, signed or not, and nobody can say it's fine.
@@ -2158,6 +2178,8 @@ async fn signed_files_are_looked_at_again(
         .await
         .unwrap();
     assert_eq!(halt(author, one, "Too+old").await, done);
+    // Stopping a file isn't a check of it.
+    assert!(tenant.last_look(one).await.unwrap().is_none());
     assert_eq!(download(two, "download").await, StatusCode::OK);
     let both = fetch(f, &auditor, &list).await.2;
     assert_eq!(deny(&both).len(), blocked.len() + 6);

@@ -498,7 +498,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    source "$W/app-command"
    ```
 
-**Check it worked.** Upload a harmless script. Its page shows the ClamAV version and date under **What the checks found**. Within a day, Brigalow also checks the files it's already signed against the new list. **Signed files** says when it last did.
+**Check it worked.** Upload a harmless script. Its page shows the ClamAV version and date under **What the checks found**. Within a day, Brigalow also checks the files it's already signed against the new list. The page of any signed file says when it was last checked again. **Download for Excel** in **Signed files** says it for all of them.
 
 **If it goes wrong.** Brigalow keeps using the old image until the app command finishes, so nothing breaks. Try the build again later.
 
