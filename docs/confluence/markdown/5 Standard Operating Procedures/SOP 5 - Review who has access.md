@@ -7,7 +7,7 @@
 | When      | Every three months                   |
 | Time      | 30 minutes                           |
 
-1.  Open **Users**. Make a list of everyone and their roles.
+1.  Open **Users** and choose **Download for Excel**. It lists everyone who has ever signed in, with their roles and where each came from, the types of file they can upload, when they last signed in, and who last changed their access.
 
     ![Everyone with a role, and where it came from](images/users.png)
 
@@ -18,7 +18,7 @@
 3.  With the system owner, go through the list and ask:
 
     - Do they still work here, in the same job?
-    - Have they used it in the last three months? Their page shows when they last signed in.
+    - Have they used it in the last three months? Sort the list by **Days since then**.
     - Does each submitter still need every type of file they can upload? Look hardest at programs and installers.
     - Is anyone both an administrator and a key custodian? Split them up.
     - Are there still at least two administrators and two approvers?
@@ -29,4 +29,4 @@
 
 **Check it worked.** The list matches what the system owner agreed to.
 
-**Record.** The dated list, who reviewed it, and what changed.
+**Record.** The spreadsheet with its date, who reviewed it, and what changed. The audit log shows who downloaded it and when.
