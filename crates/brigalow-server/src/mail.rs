@@ -5,13 +5,19 @@ use askama::Template;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use brigalow_core::{
     again::Concern,
+    keys::KeyState,
     policy::{RequestState, SignRequest},
     rbac::{Action, Principal, Role},
 };
 use brigalow_store::{access::User, again::Which, mail::Mail, Tenant};
 use serde::Deserialize;
 use serde_json::json;
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -343,6 +349,97 @@ fn expires(der: &[u8]) -> Option<i64> {
     let end = certificate.tbs_certificate.validity.not_after;
     i64::try_from(end.to_unix_duration().as_secs()).ok()
 }
+/// Short display prefix for a key UUID, matching the Keys page.
+fn key_short_id(id: Uuid) -> String {
+    let text = id.to_string();
+    text[..8].to_string()
+}
+/// Administrators and key custodians who aren't blocked, each listed once.
+fn certificate_recipients<'a>(people: &'a [(&'a User, Principal)]) -> Vec<&'a str> {
+    let mut seen = BTreeSet::new();
+    people
+        .iter()
+        .filter(|(u, p)| {
+            !u.access.blocked && (p.allows(Action::ManageIdentity) || p.allows(Action::ManageKey))
+        })
+        .map(|(u, _)| u.actor.as_str())
+        .filter(|actor| seen.insert(*actor))
+        .collect()
+}
+/// Which reminder mark applies to a certificate ending at `end`, or `None` if it isn't due yet.
+/// `0` means it has already expired, distinct from pre-expiry day marks so expiry itself is sent once.
+fn certificate_mark(end: i64, now: i64) -> Option<i64> {
+    if end <= now {
+        return Some(0);
+    }
+    let days = (end - now).div_euclid(24 * HOUR);
+    CERTIFICATE_DAYS.into_iter().find(|d| days <= *d)
+}
+/// Email content for an expiring or already-expired signing certificate.
+fn certificate_item(
+    id: Uuid,
+    project: Option<&str>,
+    end: i64,
+    now: i64,
+    moment: String,
+    link: String,
+) -> Item {
+    let expired = end <= now;
+    let mut lines = vec![("Key", key_short_id(id))];
+    if let Some(project) = project.filter(|p| !p.is_empty()) {
+        lines.push(("Project", project.to_string()));
+    }
+    if expired {
+        lines.push(("Expired", moment));
+        lines.push((
+            "What to do",
+            "Brigalow can\u{2019}t sign with this key until it\u{2019}s replaced. SOP 8 in the Standard Operating Procedures has the steps.".into(),
+        ));
+    } else {
+        lines.push(("Expires", moment));
+        lines.push((
+            "What to do",
+            "Start replacing it now. SOP 8 in the Standard Operating Procedures has the steps."
+                .into(),
+        ));
+    }
+    Item {
+        title: if expired {
+            "A signing certificate has expired"
+        } else {
+            "A signing certificate is about to expire"
+        }
+        .into(),
+        link,
+        lines,
+    }
+}
+/// The signing key bound to a request, or `None` if missing or inconsistent.
+fn request_key_id(request: &SignRequest) -> Option<Uuid> {
+    match (&request.policy, &request.key) {
+        (Some(policy), Some(key)) if policy.key == key.key.id => Some(policy.key),
+        (Some(_), Some(_)) => None,
+        (Some(policy), None) => Some(policy.key),
+        (None, Some(key)) => Some(key.key.id),
+        (None, None) => None,
+    }
+}
+/// Whether a request's signing key is in the set of currently active keys.
+fn request_key_active(request: &SignRequest, active: &BTreeSet<Uuid>) -> bool {
+    request_key_id(request).is_some_and(|id| active.contains(&id))
+}
+async fn request_key_is_active(
+    tenant: &Tenant,
+    request: &SignRequest,
+) -> Result<bool, brigalow_store::Error> {
+    let Some(key_id) = request_key_id(request) else {
+        return Ok(false);
+    };
+    Ok(tenant
+        .key(key_id)
+        .await?
+        .is_some_and(|k| k.state == KeyState::Active))
+}
 impl Mailer {
     /// Works out who needs telling about what. Safe to repeat: each reason is only ever queued once.
     pub async fn plan(
@@ -363,6 +460,8 @@ impl Mailer {
             .map(|(u, _)| u.actor.as_str())
             .collect();
         let none = json!({});
+        let active_keys = tenant.active_keys().await?;
+        let active_ids: BTreeSet<Uuid> = active_keys.iter().map(|k| k.key.id).collect();
         let pending = tenant.pending_requests().await?;
         let ids: Vec<_> = pending.iter().map(|r| r.submission.request_id).collect();
         let sources = tenant.sources(&ids).await?;
@@ -379,11 +478,15 @@ impl Mailer {
                     .await?;
             }
         }
-        let mut told = std::collections::BTreeSet::new();
+        let mut told = BTreeSet::new();
         for request in &pending {
             let Some(approval) = &request.approval else {
                 continue;
             };
+            // Don't ask reviewers to decide on requests whose signing key has been turned off.
+            if !request_key_active(request, &active_ids) {
+                continue;
+            }
             let id = request.submission.request_id;
             // For a file from a folder, everything below is about the folder, at most once a day.
             let folder = sources.get(&id);
@@ -459,18 +562,20 @@ impl Mailer {
             }
         }
         let mut alerts: Vec<(String, &str, String, serde_json::Value)> = vec![];
-        for key in tenant.active_keys().await? {
+        let cert_recipients = certificate_recipients(&people);
+        for key in &active_keys {
             // A certificate its own service replaces doesn't need anyone to do anything.
             let end = key.chain.first().and_then(|c| expires(c));
             if let (Some(end), true) = (end, key.profile_ekus.is_empty()) {
-                let days = (end - now).div_euclid(24 * HOUR);
-                if let Some(mark) = CERTIFICATE_DAYS.into_iter().find(|d| days <= *d) {
-                    alerts.push((
-                        format!("certificate:{}:{end}:{mark}", key.key.id),
-                        "certificate",
-                        key.key.id.to_string(),
-                        json!({ "ends": end }),
-                    ));
+                if let Some(mark) = certificate_mark(end, now) {
+                    let details = json!({ "ends": end });
+                    let subject = key.key.id.to_string();
+                    for to in &cert_recipients {
+                        let reason = format!("certificate:{subject}:{end}:{mark}:{to}");
+                        tenant
+                            .queue_mail(&reason, to, "certificate", &subject, &details)
+                            .await?;
+                    }
                 }
             }
         }
@@ -649,8 +754,11 @@ impl Mailer {
                     let wanted = request.state == RequestState::AwaitingApproval
                         && request.approval.as_ref().is_some_and(|a| {
                             a.expires_at > now
-                                && (mail.kind == "nobody" || a.may_decide(person, now))
-                        });
+                                && ((mail.kind == "nobody"
+                                    && person.allows(Action::ManageIdentity))
+                                    || a.may_decide(person, now))
+                        })
+                        && request_key_is_active(tenant, &request).await?;
                     if !wanted {
                         return Ok(None);
                     }
@@ -688,11 +796,17 @@ impl Mailer {
                 }
                 let now = crate::auth::now();
                 let pending = tenant.pending_requests().await?;
+                let active: BTreeSet<Uuid> = tenant
+                    .active_keys()
+                    .await?
+                    .into_iter()
+                    .map(|k| k.key.id)
+                    .collect();
                 let ids: Vec<_> = pending.iter().map(|r| r.submission.request_id).collect();
                 let sources = tenant.sources(&ids).await?;
                 let theirs = pending.iter().filter(|r| {
                     let source = sources.get(&r.submission.request_id);
-                    source.is_some_and(|s| s.folder == id)
+                    source.is_some_and(|s| s.folder == id) && request_key_active(r, &active)
                 });
                 let closes: Vec<_> = theirs
                     .filter_map(|r| r.approval.as_ref())
@@ -713,28 +827,79 @@ impl Mailer {
                 ];
                 item(folder.name, &format!("{path}?show=review"), lines)
             }
-            "certificate" => item(
-                "The signing certificate is about to expire".into(),
-                "",
-                vec![("Expires", moment),
-                     ("What to do", "Start replacing it now. SOP 8 in the Standard Operating Procedures has the steps.".into())],
-            ),
+            "certificate" => {
+                if !(person.allows(Action::ManageIdentity) || person.allows(Action::ManageKey)) {
+                    return Ok(None);
+                }
+                let Ok(id) = mail.subject.parse::<Uuid>() else {
+                    return Ok(None);
+                };
+                let Some(key) = tenant.key(id).await? else {
+                    return Ok(None);
+                };
+                if key.state != KeyState::Active || !key.profile_ekus.is_empty() {
+                    return Ok(None);
+                }
+                let Some(end) = key
+                    .chain
+                    .first()
+                    .and_then(|c| expires(c))
+                    .or_else(|| mail.details["ends"].as_i64())
+                else {
+                    return Ok(None);
+                };
+                let now = crate::auth::now();
+                if certificate_mark(end, now).is_none() {
+                    return Ok(None);
+                }
+                let moment = if mail.details["ends"].as_i64() == Some(end) && !moment.is_empty() {
+                    moment
+                } else {
+                    self.time(tenant, end).await
+                };
+                let project = tenant.project_name(key.project).await?;
+                Some(certificate_item(
+                    id,
+                    project.as_deref(),
+                    end,
+                    now,
+                    moment,
+                    self.page(&format!("keys/{id}")),
+                ))
+            }
             "siem" => item(
                 format!("{} isn\u{2019}t getting audit entries", mail.subject),
                 "siem",
-                vec![("Since", moment), ("Good to know", "Nothing is lost. Brigalow keeps trying.".into())],
+                vec![
+                    ("Since", moment),
+                    (
+                        "Good to know",
+                        "Nothing is lost. Brigalow keeps trying.".into(),
+                    ),
+                ],
             ),
             "feed" => item(
                 format!("The {} threat list can\u{2019}t be updated", mail.subject),
                 "threats",
-                vec![("Since", moment), ("Good to know", "Scripts are still checked against the last copy.".into())],
+                vec![
+                    ("Since", moment),
+                    (
+                        "Good to know",
+                        "Scripts are still checked against the last copy.".into(),
+                    ),
+                ],
             ),
             "threat" => item(
                 text("script"),
                 &format!("scripts/{}", mail.subject),
-                vec![("Now on", format!("the {} threat list", text("feed"))),
-                     ("Because it mentions", text("found")),
-                     ("What to do", "Tell your security team. Copies already on computers still run.".into())],
+                vec![
+                    ("Now on", format!("the {} threat list", text("feed"))),
+                    ("Because it mentions", text("found")),
+                    (
+                        "What to do",
+                        "Tell your security team. Copies already on computers still run.".into(),
+                    ),
+                ],
             ),
             "blocked" => {
                 let file = mail.subject.parse().unwrap_or_default();
@@ -749,14 +914,13 @@ impl Mailer {
                 // Something harmful is news even if a person had already stopped it.
                 if file.stopped.is_none() || file.later.concern == Concern::Harmful {
                     let found = file.later.reasons.first();
-                    why.push(("What we found", found.map(|r| r.detail.clone()).unwrap_or_default()));
+                    why.push((
+                        "What we found",
+                        found.map(|r| r.detail.clone()).unwrap_or_default(),
+                    ));
                 }
                 why.push(("What to do", "Don\u{2019}t run it. Tell your IT security team now. Nobody can download it from Brigalow, but copies already on computers still run.".into()));
-                item(
-                    file.name,
-                    &format!("scripts/{}", mail.subject),
-                    why,
-                )
+                item(file.name, &format!("scripts/{}", mail.subject), why)
             }
             "unread" => {
                 let unread = tenant.found_later(Which::Unread).await?;
@@ -811,12 +975,12 @@ impl Mailer {
                          ("What to do", "Nothing, if you expected this. If you didn\u{2019}t, open the file and put it on hold again. Then tell your security team.".into())],
                 )
             }
-            "access" => item(
-                text("name"),
-                "users",
-                vec![("Sign-in name", text("login"))],
+            "access" => item(text("name"), "users", vec![("Sign-in name", text("login"))]),
+            "test" => item(
+                "It works".into(),
+                "email",
+                vec![("Asked for by", "You".into())],
             ),
-            "test" => item("It works".into(), "email", vec![("Asked for by", "You".into())]),
             _ => None,
         })
     }
@@ -999,7 +1163,7 @@ const KINDS: [(&str, &str, &str); 17] = [
     ("nobody", "Nobody can approve this", "Open the request"),
     ("outcome", "Your upload", "See the details"),
     ("folder-done", "Your folder", "Open the folder"),
-    ("certificate", "Signing certificate", "Open Brigalow"),
+    ("certificate", "Signing certificate", "Open the key"),
     ("siem", "Audit log", "Open the page"),
     ("feed", "Threat lists", "Open the page"),
     ("access", "Waiting for access", "Open Users"),
@@ -1405,5 +1569,278 @@ mod tests {
         let lines = result_lines(RequestState::Rejected, &progress, &|a| a.to_string()).unwrap();
         assert!(lines.contains(&("Rejected by", "sam".into())));
         assert!(lines.contains(&("Why", "Contains hardcoded credential".into())));
+    }
+    #[test]
+    fn certificate_recipients_includes_admins_and_custodians_once_and_skips_blocked() {
+        let org = Uuid::from_u128(1);
+        let mk = |actor: &str, roles: Vec<Role>, blocked: bool| User {
+            actor: actor.into(),
+            name: actor.into(),
+            login: Some(format!("{actor}@example.test")),
+            seen_at: 0,
+            group_roles: roles,
+            access: brigalow_store::access::Access {
+                blocked,
+                ..Default::default()
+            },
+            changed_by: None,
+            changed_at: None,
+        };
+        let users = [
+            mk("priya", vec![Role::OrgAdmin], false),
+            mk("cara", vec![Role::KeyCustodian], false),
+            mk("dana", vec![Role::OrgAdmin, Role::KeyCustodian], false),
+            mk("dana", vec![Role::KeyCustodian], false),
+            mk("fay", vec![Role::KeyCustodian], true),
+            mk("blocked-admin", vec![Role::OrgAdmin], true),
+            mk("alex", vec![Role::Approver], false),
+            mk("sam", vec![Role::Submitter, Role::ProjectAdmin], false),
+            mk("pat", vec![Role::Auditor], false),
+            mk("kim", vec![], false),
+        ];
+        let people: Vec<_> = users.iter().map(|u| (u, principal(org, u))).collect();
+        assert_eq!(
+            certificate_recipients(&people),
+            vec!["priya", "cara", "dana"]
+        );
+    }
+    #[test]
+    fn certificate_mark_distinguishes_expired_from_pre_expiry_reminders() {
+        let now = 1_800_000_000;
+        let day = 24 * HOUR;
+        assert_eq!(certificate_mark(now + 61 * day, now), None);
+        assert_eq!(certificate_mark(now + 60 * day, now), Some(60));
+        assert_eq!(certificate_mark(now + 30 * day, now), Some(30));
+        assert_eq!(certificate_mark(now + 14 * day, now), Some(14));
+        assert_eq!(certificate_mark(now + 7 * day, now), Some(7));
+        assert_eq!(certificate_mark(now + day, now), Some(1));
+        assert_eq!(certificate_mark(now + HOUR, now), Some(1));
+        // Crossing expiry produces mark 0, distinct from 1, so the expired alert still queues once.
+        assert_eq!(certificate_mark(now, now), Some(0));
+        assert_eq!(certificate_mark(now - day, now), Some(0));
+        assert_ne!(
+            certificate_mark(now + HOUR, now),
+            certificate_mark(now - HOUR, now)
+        );
+    }
+    #[test]
+    fn certificate_item_links_to_key_escapes_project_and_distinguishes_expired() {
+        let org = Uuid::from_u128(1);
+        let key_id = Uuid::parse_str("12345678-9abc-4def-8012-3456789abcde").unwrap();
+        let link = format!("https://brigalow.test/orgs/{org}/keys/{key_id}");
+        let now = 1_800_000_000;
+
+        let expiring = certificate_item(
+            key_id,
+            Some("Finance <script>"),
+            now + 5 * 24 * HOUR,
+            now,
+            "1 Jan 2027, 10:00 AEST".into(),
+            link.clone(),
+        );
+        assert_eq!(expiring.title, "A signing certificate is about to expire");
+        assert_eq!(expiring.link, link);
+        assert!(expiring.lines.contains(&("Key", "12345678".into())));
+        assert!(expiring
+            .lines
+            .contains(&("Project", "Finance <script>".into())));
+        assert!(expiring
+            .lines
+            .contains(&("Expires", "1 Jan 2027, 10:00 AEST".into())));
+        assert!(expiring
+            .lines
+            .iter()
+            .any(|(k, v)| *k == "What to do" && v.contains("Start replacing it now")));
+
+        let expired = certificate_item(
+            key_id,
+            Some("Finance <script>"),
+            now - HOUR,
+            now,
+            "27 Dec 2026, 09:00 AEST".into(),
+            link.clone(),
+        );
+        assert_eq!(expired.title, "A signing certificate has expired");
+        assert_eq!(expired.link, link);
+        assert!(expired.lines.contains(&("Key", "12345678".into())));
+        assert!(expired
+            .lines
+            .contains(&("Expired", "27 Dec 2026, 09:00 AEST".into())));
+        assert!(!expired.lines.iter().any(|(k, _)| *k == "Expires"));
+        assert!(expired
+            .lines
+            .iter()
+            .any(|(k, v)| *k == "What to do" && v.contains("can\u{2019}t sign with this key")));
+
+        let (_, heading, button) = KINDS
+            .iter()
+            .copied()
+            .find(|(kind, _, _)| *kind == "certificate")
+            .unwrap();
+        assert_eq!(button, "Open the key");
+        let section = Section {
+            heading,
+            button,
+            items: vec![expired],
+        };
+        let subj = subject(std::slice::from_ref(&section));
+        assert_eq!(subj, "A signing certificate has expired");
+        let html = MailTemplate {
+            subject: subj,
+            name: "Cara".into(),
+            org_name: "Department of Examples".into(),
+            sections: vec![section],
+            site: "https://brigalow.test".into(),
+            support: None,
+            logo: LOGO_ID,
+        }
+        .render()
+        .unwrap();
+        assert!(html.contains(&link));
+        assert!(html.contains(">Open the key<"));
+        assert!(html.contains("12345678"));
+        assert!(html.contains("Finance &#60;script&#62;") && !html.contains("<script>"));
+    }
+    #[test]
+    fn request_key_active_requires_matching_active_key() {
+        use brigalow_core::{
+            keys::{Algorithm, DigestAlgorithm, Key, KeyRecord},
+            policy::{Format, Policy, Submission, Timestamp},
+            Purpose, TrustTier,
+        };
+        let project = Uuid::from_u128(10);
+        let key_a = Uuid::from_u128(20);
+        let key_b = Uuid::from_u128(21);
+        let policy_id = Uuid::from_u128(30);
+        let make_policy = |key: Uuid| Policy {
+            id: policy_id,
+            name: "review".into(),
+            project,
+            key,
+            purpose: Purpose::Intake,
+            claims: BTreeMap::new(),
+            algorithms: vec![Algorithm::Rsa3072],
+            timestamp: Timestamp::Disabled,
+            approval: None,
+            gates: vec![],
+            attestation: false,
+            attestation_key: None,
+        };
+        let make_key = |id: Uuid| KeyRecord {
+            key: Key {
+                id,
+                algorithm: Algorithm::Rsa3072,
+                purpose: Purpose::Intake,
+            },
+            project,
+            backend: "software".into(),
+            state: KeyState::Active,
+            offline: false,
+            trust: TrustTier::Lab,
+            anchor: None,
+            public_key: vec![],
+            chain: vec![],
+            profile_ekus: vec![],
+            revision: 0,
+        };
+        let base = SignRequest {
+            submission: Submission {
+                request_id: Uuid::from_u128(40),
+                policy: policy_id,
+                digest_alg: DigestAlgorithm::Sha256,
+                digest: [1; 32],
+                artifact_name: "Test.ps1".into(),
+                format: Format::Raw,
+                metadata: BTreeMap::new(),
+            },
+            project,
+            requester: "sam".into(),
+            verified_claims: BTreeMap::new(),
+            state: RequestState::AwaitingApproval,
+            policy: Some(make_policy(key_a)),
+            key: None,
+            output: None,
+            timestamp: None,
+            failure: None,
+            approval: None,
+            principal: None,
+            window: None,
+            gate_results: vec![],
+            attestation: None,
+        };
+        let active_a = BTreeSet::from([key_a]);
+        let active_b = BTreeSet::from([key_b]);
+        let active_both = BTreeSet::from([key_a, key_b]);
+
+        // Like pending_requests(): policy present, key stripped.
+        assert!(request_key_active(&base, &active_a));
+        assert!(!request_key_active(&base, &active_b));
+        assert!(!request_key_active(&base, &BTreeSet::new()));
+
+        // Like sign_request(): both policy and key present.
+        let mut with_key = base.clone();
+        with_key.key = Some(make_key(key_a));
+        assert!(request_key_active(&with_key, &active_a));
+        assert!(!request_key_active(&with_key, &active_b));
+
+        // Mismatched policy/key IDs fail closed.
+        let mut mismatch = base.clone();
+        mismatch.key = Some(make_key(key_b));
+        assert!(!request_key_active(&mismatch, &active_both));
+
+        // Missing both policy and key fails closed.
+        let mut missing = base;
+        missing.policy = None;
+        assert!(!request_key_active(&missing, &active_both));
+        missing.key = Some(make_key(key_a));
+        assert!(request_key_active(&missing, &active_a));
+    }
+    #[test]
+    fn expires_reads_certificate_not_after() {
+        use der::{
+            asn1::{BitString, ObjectIdentifier},
+            Encode,
+        };
+        use std::str::FromStr;
+        use x509_cert::{
+            name::Name,
+            serial_number::SerialNumber,
+            spki::{AlgorithmIdentifierOwned, SubjectPublicKeyInfoOwned},
+            time::{Time, Validity},
+            Certificate, TbsCertificate, Version,
+        };
+        let end = 1_800_086_400_u64;
+        let to_time = |secs: u64| {
+            let dt = der::DateTime::from_unix_duration(Duration::from_secs(secs)).unwrap();
+            Time::UtcTime(der::asn1::UtcTime::from_date_time(dt).unwrap())
+        };
+        let alg = AlgorithmIdentifierOwned {
+            oid: ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.11"),
+            parameters: None,
+        };
+        let cert = Certificate {
+            tbs_certificate: TbsCertificate {
+                version: Version::V3,
+                serial_number: SerialNumber::new(&[1]).unwrap(),
+                signature: alg.clone(),
+                issuer: Name::from_str("CN=Test").unwrap(),
+                validity: Validity {
+                    not_before: to_time(end - 86_400),
+                    not_after: to_time(end),
+                },
+                subject: Name::from_str("CN=Test").unwrap(),
+                subject_public_key_info: SubjectPublicKeyInfoOwned {
+                    algorithm: alg.clone(),
+                    subject_public_key: BitString::from_bytes(&[0]).unwrap(),
+                },
+                issuer_unique_id: None,
+                subject_unique_id: None,
+                extensions: None,
+            },
+            signature_algorithm: alg,
+            signature: BitString::from_bytes(&[0]).unwrap(),
+        };
+        let der = cert.to_der().unwrap();
+        assert_eq!(expires(&der), Some(end as i64));
     }
 }

@@ -557,10 +557,45 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
         ..Default::default()
     };
     tenant.set_access("priya", "lee", &blocked).await.unwrap();
+    let make_key = |id: Uuid, state: &str, chain: Vec<Vec<u8>>, profile_ekus: Vec<&str>| {
+        let key = json!({
+            "key": {"id": id, "algorithm": "rsa3072", "purpose": "intake"},
+            "project": project,
+            "backend": "software",
+            "state": state,
+            "offline": false,
+            "trust": "lab",
+            "anchor": null,
+            "public_key": [],
+            "chain": chain,
+            "profile_ekus": profile_ekus,
+            "revision": 0,
+        });
+        serde_json::from_value::<brigalow_core::keys::KeyRecord>(key.clone()).unwrap();
+        key
+    };
+    let active_key = make_key(f.objects[0][1], "active", vec![], vec![]);
+    sqlx::query("UPDATE brigalow.signing_keys SET record=$3 WHERE org_id=$1 AND id=$2")
+        .bind(org)
+        .bind(f.objects[0][1])
+        .bind(&active_key)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    let review_policy = json!({"id":f.objects[0][2],"name":"review","project":project,"key":f.objects[0][1],"purpose":"intake","claims":{},
+        "algorithms":["rsa3072"],"timestamp":"disabled","approval":{"approvers":["role:approver"],"required":1,"ttl_seconds":604_800}});
+    serde_json::from_value::<brigalow_core::policy::Policy>(review_policy.clone()).unwrap();
+    sqlx::query("UPDATE brigalow.policies SET name='review', record=$3 WHERE org_id=$1 AND id=$2")
+        .bind(org)
+        .bind(f.objects[0][2])
+        .bind(&review_policy)
+        .execute(&f.admin)
+        .await
+        .unwrap();
     let request = |id: Uuid, name: &str, left: i64| {
         json!({"submission":{"request_id":id,"policy":f.objects[0][2],"digest_alg":"sha256","digest":vec![1;32],
                    "artifact_name":name,"format":"raw","metadata":{}},
-               "project":f.objects[0][0],"requester":"sam","verified_claims":{},"state":"awaiting_approval","policy":null,"key":null,
+               "project":f.objects[0][0],"requester":"sam","verified_claims":{},"state":"awaiting_approval","policy":review_policy,"key":active_key,
                "output":null,"timestamp":null,"failure":null,
                "approval":{"rule":{"approvers":["role:approver"],"required":1,"ttl_seconds":604_800},
                            "requester":"sam","expires_at":auth::now() + left,"decisions":{}}})
@@ -785,6 +820,361 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
         subjects(&sent),
         [to("priya", &blocked), to("sam", &blocked)]
     );
+
+    // Certificate expiry alerts go to both administrators and key custodians (deduped, skipping
+    // blocked/no-address users, self-renewing keys, and inactive keys), link directly to the key,
+    // and distinguish expired from expiring soon.
+    let cert_der = |not_before: i64, not_after: i64| -> Vec<u8> {
+        use der::{
+            asn1::{BitString, ObjectIdentifier},
+            Encode,
+        };
+        use std::{str::FromStr, time::Duration};
+        use x509_cert::{
+            name::Name,
+            serial_number::SerialNumber,
+            spki::{AlgorithmIdentifierOwned, SubjectPublicKeyInfoOwned},
+            time::{Time, Validity},
+            Certificate, TbsCertificate, Version,
+        };
+        let to_time = |secs: i64| {
+            let dt = der::DateTime::from_unix_duration(Duration::from_secs(secs as u64)).unwrap();
+            if dt.year() <= der::asn1::UtcTime::MAX_YEAR {
+                Time::UtcTime(der::asn1::UtcTime::from_date_time(dt).unwrap())
+            } else {
+                Time::GeneralTime(der::asn1::GeneralizedTime::from_date_time(dt))
+            }
+        };
+        let alg = AlgorithmIdentifierOwned {
+            oid: ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.11"),
+            parameters: None,
+        };
+        Certificate {
+            tbs_certificate: TbsCertificate {
+                version: Version::V3,
+                serial_number: SerialNumber::new(&[1]).unwrap(),
+                signature: alg.clone(),
+                issuer: Name::from_str("CN=Test").unwrap(),
+                validity: Validity {
+                    not_before: to_time(not_before),
+                    not_after: to_time(not_after),
+                },
+                subject: Name::from_str("CN=Test").unwrap(),
+                subject_public_key_info: SubjectPublicKeyInfoOwned {
+                    algorithm: alg.clone(),
+                    subject_public_key: BitString::from_bytes(&[0]).unwrap(),
+                },
+                issuer_unique_id: None,
+                subject_unique_id: None,
+                extensions: None,
+            },
+            signature_algorithm: alg,
+            signature: BitString::from_bytes(&[0]).unwrap(),
+        }
+        .to_der()
+        .unwrap()
+    };
+    for (who, name, login, roles) in [
+        (
+            "cara",
+            "Cara",
+            "cara@example.test",
+            vec![Role::KeyCustodian],
+        ),
+        (
+            "dana",
+            "Dana",
+            "dana@example.test",
+            vec![Role::OrgAdmin, Role::KeyCustodian],
+        ),
+        ("eli", "Eli", "eli", vec![Role::KeyCustodian]),
+        ("fay", "Fay", "fay@example.test", vec![Role::KeyCustodian]),
+    ] {
+        tenant
+            .remember_person(who, name, Some(login), &roles)
+            .await
+            .unwrap();
+    }
+    let blocked_access = brigalow_store::access::Access {
+        blocked: true,
+        ..Default::default()
+    };
+    tenant
+        .set_access("priya", "fay", &blocked_access)
+        .await
+        .unwrap();
+    // Drain any pre-existing admin alerts for the newly added OrgAdmin (`dana`).
+    // Custodians without admin rights (`cara`, `eli`, `fay`) must not receive those admin alerts.
+    let before_drain = outside.sent().len();
+    mailer.plan(&state, &tenant).await.unwrap();
+    mailer.deliver(&state, &tenant, 0).await.unwrap();
+    let drained = outside.sent()[before_drain..].to_vec();
+    assert!(
+        drained
+            .iter()
+            .all(|(recipient, _, _)| recipient == "dana@example.test"),
+        "{drained:?}"
+    );
+
+    let insert_key = |id: Uuid, record: Value| {
+        let admin = f.admin.clone();
+        async move {
+            sqlx::query("INSERT INTO brigalow.signing_keys (org_id,id,project_id,record,revision) VALUES ($1,$2,$3,$4,0)")
+                .bind(org)
+                .bind(id)
+                .bind(project)
+                .bind(record)
+                .execute(&admin)
+                .await
+                .unwrap();
+        }
+    };
+    let now = auth::now();
+    let expiring_key = Uuid::new_v4();
+    let managed_key = Uuid::new_v4();
+    let disabled_cert_key = Uuid::new_v4();
+    insert_key(
+        expiring_key,
+        make_key(
+            expiring_key,
+            "active",
+            vec![cert_der(now - 86_400, now + 5 * 86_400)],
+            vec![],
+        ),
+    )
+    .await;
+    insert_key(
+        managed_key,
+        make_key(
+            managed_key,
+            "active",
+            vec![cert_der(now - 86_400, now + 2 * 86_400)],
+            vec!["1.3.6.1.4.1.311.97.1"],
+        ),
+    )
+    .await;
+    insert_key(
+        disabled_cert_key,
+        make_key(
+            disabled_cert_key,
+            "disabled",
+            vec![cert_der(now - 86_400, now + 2 * 86_400)],
+            vec![],
+        ),
+    )
+    .await;
+    let mark = outside.sent().len();
+    for _ in 0..2 {
+        mailer.plan(&state, &tenant).await.unwrap();
+        mailer.deliver(&state, &tenant, 0).await.unwrap();
+    }
+    let expiring_sent = outside.sent()[mark..].to_vec();
+    let expiring_subject = "A signing certificate is about to expire";
+    assert_eq!(
+        subjects(&expiring_sent),
+        [
+            to("cara", expiring_subject),
+            to("dana", expiring_subject),
+            to("priya", expiring_subject),
+        ]
+    );
+    let expiring_link = format!("https://brigalow.test/orgs/{org}/keys/{expiring_key}");
+    let expiring_short = &expiring_key.to_string()[..8];
+    for (_, _, body) in &expiring_sent {
+        assert!(body.contains(&expiring_link) && body.contains(">Open the key<"));
+        assert!(body.contains(expiring_short) && body.contains("project"));
+        assert!(body.contains("Expires:") && body.contains("Start replacing it now"));
+        assert!(
+            !body.contains(&managed_key.to_string())
+                && !body.contains(&disabled_cert_key.to_string())
+        );
+    }
+
+    let expired_key = Uuid::new_v4();
+    insert_key(
+        expired_key,
+        make_key(
+            expired_key,
+            "active",
+            vec![cert_der(now - 10 * 86_400, now - 3600)],
+            vec![],
+        ),
+    )
+    .await;
+    let mark = outside.sent().len();
+    for _ in 0..2 {
+        mailer.plan(&state, &tenant).await.unwrap();
+        mailer.deliver(&state, &tenant, 0).await.unwrap();
+    }
+    let expired_sent = outside.sent()[mark..].to_vec();
+    let expired_subject = "A signing certificate has expired";
+    assert_eq!(
+        subjects(&expired_sent),
+        [
+            to("cara", expired_subject),
+            to("dana", expired_subject),
+            to("priya", expired_subject),
+        ]
+    );
+    let expired_link = format!("https://brigalow.test/orgs/{org}/keys/{expired_key}");
+    let expired_short = &expired_key.to_string()[..8];
+    for (_, _, body) in &expired_sent {
+        assert!(body.contains(&expired_link) && body.contains(">Open the key<"));
+        assert!(body.contains(expired_short) && body.contains("Expired:"));
+        assert!(body.contains("can\u{2019}t sign with this key"));
+    }
+
+    // Disabling a key before delivery drops its stale queued certificate expiry email too.
+    let cancel_cert_key = Uuid::new_v4();
+    insert_key(
+        cancel_cert_key,
+        make_key(
+            cancel_cert_key,
+            "active",
+            vec![cert_der(now - 86_400, now + 3 * 86_400)],
+            vec![],
+        ),
+    )
+    .await;
+    let mark = outside.sent().len();
+    mailer.plan(&state, &tenant).await.unwrap();
+    sqlx::query("UPDATE brigalow.signing_keys SET record=jsonb_set(record,'{state}','\"disabled\"') WHERE org_id=$1 AND id=$2")
+        .bind(org)
+        .bind(cancel_cert_key)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    mailer.deliver(&state, &tenant, 0).await.unwrap();
+    assert!(outside.sent()[mark..].is_empty());
+
+    // Disabling or retiring a key stops reviewer emails: stale queued review/folder items are
+    // dropped on delivery, and plan() skips new review/remind/closing/folder emails.
+    let off_key_id = Uuid::new_v4();
+    let off_policy_id = Uuid::new_v4();
+    let off_key_record = make_key(off_key_id, "active", vec![], vec![]);
+    insert_key(off_key_id, off_key_record.clone()).await;
+    let off_policy = json!({"id":off_policy_id,"name":"off-review","project":project,"key":off_key_id,"purpose":"intake","claims":{},
+        "algorithms":["rsa3072"],"timestamp":"disabled","approval":{"approvers":["role:approver"],"required":1,"ttl_seconds":604_800}});
+    serde_json::from_value::<brigalow_core::policy::Policy>(off_policy.clone()).unwrap();
+    sqlx::query("INSERT INTO brigalow.policies (org_id,id,project_id,key_id,name,record) VALUES ($1,$2,$3,$4,'off-review',$5)")
+        .bind(org)
+        .bind(off_policy_id)
+        .bind(project)
+        .bind(off_key_id)
+        .bind(&off_policy)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    let put_off = |id: Uuid, name: &'static str, left: i64| {
+        let (admin, policy, key) = (f.admin.clone(), off_policy.clone(), off_key_record.clone());
+        async move {
+            let record = json!({"submission":{"request_id":id,"policy":off_policy_id,"digest_alg":"sha256","digest":vec![2;32],
+                       "artifact_name":name,"format":"raw","metadata":{}},
+                   "project":project,"requester":"sam","verified_claims":{},"state":"awaiting_approval","policy":policy,"key":key,
+                   "output":null,"timestamp":null,"failure":null,
+                   "approval":{"rule":{"approvers":["role:approver"],"required":1,"ttl_seconds":604_800},
+                               "requester":"sam","expires_at":auth::now() + left,"decisions":{}}});
+            serde_json::from_value::<brigalow_core::policy::SignRequest>(record.clone()).unwrap();
+            sqlx::query("INSERT INTO brigalow.sign_requests (org_id,id,project_id,policy_id,state,record) VALUES ($1,$2,$3,$4,'awaiting_approval',$5)")
+                .bind(org)
+                .bind(id)
+                .bind(project)
+                .bind(off_policy_id)
+                .bind(record)
+                .execute(&admin)
+                .await
+                .unwrap();
+        }
+    };
+    let attach_to_folder = |folder_id: Uuid, intake_id: Uuid, path: &'static str| {
+        let admin = f.admin.clone();
+        async move {
+            let record = json!({"id":intake_id,"project":project,"name":"Off.ps1","sha256":"00","size":1,"state":"submitted",
+                "principal":{"org_id":org,"actor":"sam","credential_owner":null,"roles":["submitter"],"scope":null,"human":true,"claims":{}},
+                "report":null,"verdict":null,"failure":null});
+            serde_json::from_value::<brigalow_core::intake::Intake>(record.clone()).unwrap();
+            sqlx::query("INSERT INTO brigalow.script_intakes (org_id,id,project_id,submitter,content,state,record,folder_id) VALUES ($1,$2,$3,'sam','x','submitted',$4,$5)")
+                .bind(org)
+                .bind(intake_id)
+                .bind(project)
+                .bind(record)
+                .bind(folder_id)
+                .execute(&admin)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO brigalow.folder_files (org_id,folder_id,path,intake_id) VALUES ($1,$2,$3,$4)")
+                .bind(org)
+                .bind(folder_id)
+                .bind(path)
+                .bind(intake_id)
+                .execute(&admin)
+                .await
+                .unwrap();
+            sqlx::query("UPDATE brigalow.folders SET created_at=created_at-interval '1 hour' WHERE org_id=$1 AND id=$2")
+                .bind(org)
+                .bind(folder_id)
+                .execute(&admin)
+                .await
+                .unwrap();
+            sqlx::query("UPDATE brigalow.folder_files SET added_at=added_at-interval '1 hour' WHERE org_id=$1 AND folder_id=$2")
+                .bind(org)
+                .bind(folder_id)
+                .execute(&admin)
+                .await
+                .unwrap();
+        }
+    };
+    // Queue review + folder emails while the key is still active, then disable before delivery.
+    let stale_req = Uuid::new_v4();
+    let stale_folder_req = Uuid::new_v4();
+    let stale_folder = tenant
+        .create_folder("sam", project, "Stale folder", None, 1)
+        .await
+        .unwrap();
+    put_off(stale_req, "StaleOff.ps1", week - 60).await;
+    put_off(stale_folder_req, "StaleFolderOff.ps1", week - 3600).await;
+    attach_to_folder(stale_folder, stale_folder_req, "StaleFolderOff.ps1").await;
+    tenant.finish_folder("sam", stale_folder).await.unwrap();
+    let mark = outside.sent().len();
+    mailer.plan(&state, &tenant).await.unwrap();
+    assert!(tenant.mail_status().await.unwrap().waiting > 0);
+    sqlx::query("UPDATE brigalow.signing_keys SET record=jsonb_set(record,'{state}','\"disabled\"') WHERE org_id=$1 AND id=$2")
+        .bind(org)
+        .bind(off_key_id)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    mailer.deliver(&state, &tenant, 0).await.unwrap();
+    assert!(outside.sent()[mark..].is_empty());
+
+    // New requests (including remind/closing/folder windows) on disabled or retired keys are never queued.
+    let quiet_req = Uuid::new_v4();
+    let quiet_folder_req = Uuid::new_v4();
+    let quiet_folder = tenant
+        .create_folder("sam", project, "Quiet folder", None, 1)
+        .await
+        .unwrap();
+    put_off(quiet_req, "NeverRemind.ps1", 12 * 3600).await;
+    put_off(quiet_folder_req, "NeverFolder.ps1", 12 * 3600).await;
+    attach_to_folder(quiet_folder, quiet_folder_req, "NeverFolder.ps1").await;
+    tenant.finish_folder("sam", quiet_folder).await.unwrap();
+    for state_name in ["disabled", "retired"] {
+        sqlx::query("UPDATE brigalow.signing_keys SET record=jsonb_set(record,'{state}',to_jsonb($3::text)) WHERE org_id=$1 AND id=$2")
+            .bind(org)
+            .bind(off_key_id)
+            .bind(state_name)
+            .execute(&f.admin)
+            .await
+            .unwrap();
+        mailer.plan(&state, &tenant).await.unwrap();
+        assert_eq!(
+            tenant.mail_status().await.unwrap().waiting,
+            0,
+            "{state_name}"
+        );
+        mailer.deliver(&state, &tenant, 0).await.unwrap();
+        assert!(outside.sent()[mark..].is_empty(), "{state_name}");
+    }
     f.store.close().await;
     f.admin.close().await;
 }
