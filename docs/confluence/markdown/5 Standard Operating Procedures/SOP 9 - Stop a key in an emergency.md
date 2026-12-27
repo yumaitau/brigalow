@@ -49,7 +49,7 @@
 
 **Find out what was signed**
 
-If you can still open Brigalow and you trust the server, start with **Keys**, choose the key, then **See the files it signed**. **Download for Excel** gives you the list. The next two steps don’t rely on the server, so do them as well.
+If you can still open Brigalow and you trust the server, start with **Keys**, choose the key, then **See the files it signed**. You need to be an administrator, approver or auditor. **Download for Excel** gives you the list. The next two steps don’t rely on the server, so do them as well.
 
 4.  Get every signature Brigalow asked for. In your SIEM:
 
