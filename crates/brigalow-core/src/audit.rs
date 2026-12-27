@@ -113,6 +113,11 @@ impl Verifier {
         self.count
     }
 
+    /// The hash of the last entry that was accepted, to compare with another copy of the log.
+    pub fn last_hash(&self) -> Option<&str> {
+        self.previous.as_deref()
+    }
+
     pub fn push(&mut self, entry: &Entry) -> Result<(), AuditError> {
         let err = |reason| AuditError {
             seq: self.count + 1,

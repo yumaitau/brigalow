@@ -21,7 +21,7 @@
       brig audit verify /work/brigalow-audit.jsonl
     ```
 
-3.  Check that nothing is missing from the end. Note the last entry’s `seq` and `entry_hash`, then compare them with the copy in your SIEM:
+3.  Check that this is the same log your SIEM has. The tool prints the last entry’s number and hash. Look up that number in your SIEM, and compare the hash:
 
     ```kusto
     Brigalow_CL | where Seq == <number> | project Seq, EntryHash
@@ -33,7 +33,7 @@
 
 5.  Save both files, named with the date, where only auditors can change them.
 
-**Check it worked.** The tool says how many entries it verified, and both hashes are the same.
+**Check it worked.** The tool says how many entries it verified, and both hashes are the same. That number is higher than last month’s.
 
 **If it goes wrong.** If verification fails or the hashes differ, **treat it as a security incident**. Keep the file, don’t change anything, and compare it with last month’s copy to find where they first differ.
 

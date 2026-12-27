@@ -6,7 +6,7 @@ use std::io::{BufRead, BufReader, Read};
 fn verify(
     path: &std::ffi::OsStr,
     checkpoint: Option<(&std::ffi::OsStr, &std::ffi::OsStr)>,
-) -> Result<u64, String> {
+) -> Result<(u64, String), String> {
     let file = std::fs::File::open(path).map_err(|_| "cannot open audit export")?;
     let mut reader = BufReader::new(file);
     let mut verifier = Verifier::default();
@@ -51,7 +51,9 @@ fn verify(
             return Err("audit export does not match exact signed checkpoint".into());
         }
     }
-    verifier.finish().map_err(|e| e.to_string())
+    let last = verifier.last_hash().unwrap_or_default().to_owned();
+    let count = verifier.finish().map_err(|e| e.to_string())?;
+    Ok((count, last))
 }
 
 const USAGE: &str = "\
@@ -352,13 +354,17 @@ async fn main() -> std::process::ExitCode {
         return std::process::ExitCode::FAILURE;
     };
     match verify(export, checkpoint) {
-        Ok(count) => {
+        Ok((count, last)) => {
             if checkpoint.is_some() {
                 println!("Verified {count} audit entries and exact signed checkpoint.");
             } else {
                 println!(
                     "Verified {count} audit entries (chain integrity only; no signed checkpoint)."
                 );
+            }
+            println!("Last entry: {count}\nIts hash:   {last}");
+            if checkpoint.is_none() {
+                println!("Entry {count} in your SIEM should have the same hash.");
             }
             std::process::ExitCode::SUCCESS
         }

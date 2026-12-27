@@ -67,6 +67,8 @@ The assessor checks the evidence file with the `brig` tool:
 brig audit verify brigalow-audit.jsonl
 ```
 
+It says how many entries it checked, then prints the last entry’s number and hash. The entry with that number in the SIEM should have the same hash. If the SIEM has later entries from before the file was downloaded, some are missing from the end of the file.
+
 ## 5.4 What that check proves, and what it doesn’t
 
 | Question | Does it answer it? |

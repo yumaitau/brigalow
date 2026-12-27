@@ -35,11 +35,22 @@ fn at_aud_01_cli_verifies_1000_entries_and_detects_tampering() {
         prev = entry.entry_hash.clone();
         entries.push(entry);
     }
-    assert!(verify(&entries).status.success());
+    let said = |entries: &[Entry]| {
+        let result = verify(entries);
+        assert!(result.status.success());
+        String::from_utf8(result.stdout).unwrap()
+    };
+    let hash = |n: usize| format!("Its hash:   {}\n", entries[n - 1].entry_hash);
+    let whole = said(&entries);
+    assert!(whole.contains("Last entry: 1000\n") && whole.contains(&hash(1000)));
+    assert!(whole.contains("Entry 1000 in your SIEM should have the same hash."));
+    // A log with its end cut off is still a good chain. Only the number and hash give it away.
+    let short = said(&entries[..990]);
+    assert!(short.contains("Last entry: 990\n") && short.contains(&hash(990)));
     let mut tampered = entries.clone();
     tampered[499].details["name"] = "Original".into();
     let result = verify(&tampered);
-    assert!(!result.status.success());
+    assert!(!result.status.success() && result.stdout.is_empty());
     assert!(String::from_utf8_lossy(&result.stderr).contains("seq 500"));
     entries.remove(9);
     let result = verify(&entries);
