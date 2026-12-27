@@ -25,10 +25,12 @@ use brigalow_core::{
 use brigalow_crypto::{artifact_signing, certificates};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use uuid::Uuid;
 
-const EXPIRY_WARN_SECS: i64 = 30 * 86_400;
+/// Replacing a key takes about two months, because other teams have to act too. Emails start then as well.
+pub(crate) const EXPIRY_WARN_DAYS: i64 = 60;
+const EXPIRY_WARN_SECS: i64 = EXPIRY_WARN_DAYS * 86_400;
 
 pub(crate) fn algorithm_label(alg: Algorithm) -> &'static str {
     match alg {
@@ -90,7 +92,7 @@ fn readable(principal: &Principal) -> Result<()> {
 }
 
 /// A badge's colour and words for a certificate's dates, and whether someone needs to act.
-fn dates(from: i64, to: i64, now: i64) -> (&'static str, String, bool) {
+pub(crate) fn dates(from: i64, to: i64, now: i64) -> (&'static str, String, bool) {
     if now >= to {
         return ("bad", "Expired".into(), true);
     }
@@ -121,13 +123,41 @@ pub(crate) fn expiry_status(key: &KeyRecord, now: i64) -> (&'static str, String,
         None => ("", "None yet".into(), false),
     }
 }
-/// How many of these certificates have ended, or will within 30 days.
-pub(crate) fn ending_soon(certificates_in_use: Vec<Vec<u8>>, now: i64) -> usize {
-    certificates_in_use
+/// Which of these certificates have ended, or will soon.
+pub(crate) fn ending_soon(certificates: Vec<(Uuid, Vec<u8>)>, now: i64) -> Vec<Uuid> {
+    certificates
         .into_iter()
-        .filter_map(|der| certificates::inspect_chain(&[der]).into_iter().next())
-        .filter(|leaf| dates(leaf.not_before, leaf.not_after, now).2)
-        .count()
+        .filter(|(_, der)| {
+            certificates::inspect_chain(std::slice::from_ref(der))
+                .first()
+                .is_some_and(|leaf| dates(leaf.not_before, leaf.not_after, now).2)
+        })
+        .map(|(id, _)| id)
+        .collect()
+}
+/// Keys that uploads have moved on from. They stay active so people can download what they signed, and nobody needs
+/// to do anything when their certificates end.
+pub(crate) async fn replaced(
+    state: &AppState,
+    org: Uuid,
+) -> std::result::Result<HashSet<Uuid>, brigalow_store::Error> {
+    let uploads: Vec<(Uuid, String)> = crate::intake::policies_in_use(state, org)
+        .into_iter()
+        .map(|(project, name, _)| (project, name))
+        .collect();
+    let keys = state.store.tenant(org).replaced_keys(&uploads).await?;
+    Ok(keys.into_iter().collect())
+}
+/// How many certificates someone needs to replace now.
+pub(crate) async fn to_replace(state: &AppState, org: Uuid) -> Result<usize> {
+    let certificates = state.store.tenant(org).active_certificates().await?;
+    let mut ending = ending_soon(certificates, auth::now());
+    // This runs for every page, and there's usually nothing to look up.
+    if !ending.is_empty() {
+        let replaced = replaced(state, org).await?;
+        ending.retain(|id| !replaced.contains(id));
+    }
+    Ok(ending.len())
 }
 
 fn short_id(id: Uuid) -> String {
@@ -404,6 +434,7 @@ pub(crate) fn keys_view(
     keys: &[KeyRecord],
     projects: &[(Uuid, String)],
     service: Option<&KeyService>,
+    replaced: &HashSet<Uuid>,
     can_manage_keys: bool,
     now: i64,
     entered: Entered,
@@ -420,8 +451,10 @@ pub(crate) fn keys_view(
         .map(|k| {
             let (state_tone, state_label) = state_view(k.state);
             let (trust_tone, trust_label) = trust_view(k);
-            let (expiry_tone, expiry_label, needs_attention) = expiry_status(k, now);
-            if k.state == KeyState::Active && needs_attention {
+            let (mut expiry_tone, expiry_label, needs_attention) = expiry_status(k, now);
+            if replaced.contains(&k.key.id) {
+                expiry_tone = "";
+            } else if k.state == KeyState::Active && needs_attention {
                 if expiry_tone == "bad" {
                     expired_count += 1;
                 } else {
@@ -526,8 +559,14 @@ fn upload_use(policy: &Policy, in_use: &[(Uuid, String, bool)]) -> (Option<&'sta
 
 impl KeyTemplate {
     /// Adds what it still has to sign, and which files it signed have no timestamp.
-    async fn counted(mut self, tenant: &brigalow_store::Tenant, p: &Principal) -> Result<Self> {
+    async fn counted(mut self, state: &AppState, p: &Principal) -> Result<Self> {
+        let tenant = state.store.tenant(p.org_id);
         self.lists_files = crate::intake::sees_all(p);
+        if replaced(state, p.org_id).await?.contains(&self.id) {
+            for certificate in &mut self.certs {
+                certificate.expiry_tone = "";
+            }
+        }
         let waiting = tenant.waiting_for_key(self.id).await?;
         let find = |unstamped| brigalow_store::register::Find {
             key: Some(self.id),
@@ -933,6 +972,7 @@ pub async fn keys_list(
             &keys,
             &projects,
             state.keys.as_ref(),
+            &replaced(&state, org).await?,
             credential.principal.allows(Action::ManageKey),
             auth::now(),
             Entered::default(),
@@ -982,6 +1022,7 @@ pub async fn create_key_form(
             &tenant.keys().await?,
             &tenant.projects().await?,
             state.keys.as_ref(),
+            &replaced(&state, org).await?,
             true,
             auth::now(),
             Entered(entered.0.clone()),
@@ -1154,7 +1195,7 @@ pub async fn key_page(
             None,
         )
         .with_in_use(&policies, &record, &in_use, now)
-        .counted(&tenant, &credential.principal)
+        .counted(&state, &credential.principal)
         .await?
         .render(),
     )
@@ -1274,7 +1315,7 @@ pub async fn mutate_key_form(
                             error,
                         )
                         .with_in_use(&policies, &rec, &in_use, now)
-                        .counted(&state.store.tenant(org), &cred.principal)
+                        .counted(&state, &cred.principal)
                         .await?
                         .render(),
                     )?,
@@ -2010,7 +2051,7 @@ pub async fn close_window_form(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -2083,7 +2124,7 @@ mod tests {
         }
     }
 
-    fn cert_der(not_before: i64, not_after: i64) -> Vec<u8> {
+    pub(crate) fn cert_der(not_before: i64, not_after: i64) -> Vec<u8> {
         use der::{
             asn1::{BitString, ObjectIdentifier, UtcTime},
             Encode,

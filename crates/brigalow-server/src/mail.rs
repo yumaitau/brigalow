@@ -31,7 +31,7 @@ const FOLDER_SETTLES: i64 = 10 * 60;
 const LOGO: &[u8] = include_bytes!("../static/mail-logo.png");
 pub(crate) const LOGO_ID: &str = "brigalow-logo";
 /// Certificates are worth a reminder this many days before they expire.
-const CERTIFICATE_DAYS: [i64; 5] = [1, 7, 14, 30, 60];
+const CERTIFICATE_DAYS: [i64; 5] = [1, 7, 14, 30, crate::manage::EXPIRY_WARN_DAYS];
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -563,7 +563,8 @@ impl Mailer {
         }
         let mut alerts: Vec<(String, &str, String, serde_json::Value)> = vec![];
         let cert_recipients = certificate_recipients(&people);
-        for key in &active_keys {
+        let replaced = crate::manage::replaced(state, self.org).await?;
+        for key in active_keys.iter().filter(|k| !replaced.contains(&k.key.id)) {
             // A certificate its own service replaces doesn't need anyone to do anything.
             let end = key.chain.first().and_then(|c| expires(c));
             if let (Some(end), true) = (end, key.profile_ekus.is_empty()) {
@@ -837,7 +838,12 @@ impl Mailer {
                 let Some(key) = tenant.key(id).await? else {
                     return Ok(None);
                 };
-                if key.state != KeyState::Active || !key.profile_ekus.is_empty() {
+                if key.state != KeyState::Active
+                    || !key.profile_ekus.is_empty()
+                    || crate::manage::replaced(state, self.org)
+                        .await?
+                        .contains(&id)
+                {
                     return Ok(None);
                 }
                 let Some(end) = key

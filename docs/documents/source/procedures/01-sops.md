@@ -263,7 +263,7 @@ We rehearsed these steps on a test site in Azure, with a throwaway certificate a
 
 **Set up the new key**
 
-1. Open **Keys** and check when the certificate ends. From 30 days before, there's also a number next to **Keys** in the menu.
+1. Open **Keys** and check when the certificate ends. From 60 days before, there's also a number next to **Keys** in the menu, and key custodians and administrators get an email if email is set up.
 2. Choose the key and look at **Timestamps**. If any files have none, they stop working on that date, so each has to be signed again first. Choose **See them**, then **Download for Excel**, and keep that list.
 3. Open a working session (*Azure Deployment Guide*, section 12). Step 4 restarts Brigalow. Files being checked start again by themselves, so they take a few minutes longer.
 4. Make the new key in the vault and connect it. Put the month in its name:
@@ -300,7 +300,7 @@ We rehearsed these steps on a test site in Azure, with a throwaway certificate a
 
     Then store the private folder again.
 
-13. Leave the old key **active** on the **Keys** page for as long as people need to download files it signed. It can't sign anything new, because it's no longer connected.
+13. Leave the old key **active** on the **Keys** page for as long as people need to download files it signed. It can't sign anything new, because it's no longer connected. Brigalow doesn't warn you about its certificate any more.
 14. Sign the files on your list from step 2 again. Upload the originals, because Brigalow doesn't accept a script, program or installer that's already signed.
 
 **Check it worked.** A newly signed script and an old one both show `Valid` on a normal computer. If you sign programs, a new one and an old one both run where App Control is on. **Policies** shows the new ones as **In use for uploads**.

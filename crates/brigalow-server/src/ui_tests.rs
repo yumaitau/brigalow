@@ -2198,6 +2198,7 @@ fn pages() -> Vec<(&'static str, String)> {
                     id: "hsm-sydney".into(),
                     anchors: vec![],
                 }),
+                &Default::default(),
                 true,
                 NOW,
                 Default::default(),
@@ -3814,6 +3815,35 @@ fn keys_and_policies_pages_say_what_each_thing_does_before_someone_does_it() {
     }
 }
 #[test]
+fn a_replaced_key_stops_asking_to_be_replaced() {
+    let mut key = signing_key(1, KeyState::Active, Purpose::Intake);
+    let end = |days: i64| crate::manage::dates(NOW - 1, NOW + days * 86_400, NOW);
+    assert_eq!(end(60), ("warn", "Expires in 60 days".to_string(), true));
+    assert_eq!(end(61), ("ok", "61 days left".to_string(), false));
+    key.chain = vec![crate::manage::tests::cert_der(
+        NOW - 86_400,
+        NOW + 9 * 86_400,
+    )];
+    let page = |replaced: &[Uuid]| {
+        crate::manage::keys_view(
+            administrator("keys"),
+            std::slice::from_ref(&key),
+            &[],
+            None,
+            &replaced.iter().copied().collect(),
+            false,
+            NOW,
+            Default::default(),
+            None,
+        )
+    };
+    let now = page(&[]);
+    assert_eq!((now.expiring_count, now.rows[0].expiry_tone), (1, "warn"));
+    let after = page(&[key.key.id]);
+    assert_eq!((after.expiring_count, after.rows[0].expiry_tone), (0, ""));
+    assert_eq!(after.rows[0].expiry_label, "Expires in 9 days");
+}
+#[test]
 fn a_certificate_that_renews_itself_never_asks_anyone_to_renew_it() {
     let mut key = signing_key(1, KeyState::Active, Purpose::Intake);
     assert_eq!(crate::manage::expiry_status(&key, NOW).1, "None yet");
@@ -3824,8 +3854,11 @@ fn a_certificate_that_renews_itself_never_asks_anyone_to_renew_it() {
     );
     // The menu is on every page, so one odd record can't be allowed to break it.
     assert_eq!(
-        crate::manage::ending_soon(vec![vec![], vec![1, 2, 3]], NOW),
-        0
+        crate::manage::ending_soon(
+            vec![(Uuid::nil(), vec![]), (Uuid::nil(), vec![1, 2, 3])],
+            NOW
+        ),
+        Vec::<Uuid>::new()
     );
 }
 

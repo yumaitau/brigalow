@@ -1024,6 +1024,59 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
         assert!(body.contains("can\u{2019}t sign with this key"));
     }
 
+    // Once uploads use another key, the old one stays active for downloads, and nobody has to replace it again.
+    let old_key = Uuid::new_v4();
+    insert_key(
+        old_key,
+        make_key(
+            old_key,
+            "active",
+            vec![cert_der(now - 86_400, now + 4 * 86_400)],
+            vec![],
+        ),
+    )
+    .await;
+    let uploads = [
+        (project, "auto".to_string()),
+        (project, "review".to_string()),
+    ];
+    // With no policy, it could be a new key that's waiting for its turn.
+    assert!(tenant.replaced_keys(&uploads).await.unwrap().is_empty());
+    let old_policy = Uuid::new_v4();
+    let record = json!({"id":old_policy,"name":"old-review","project":project,"key":old_key,"purpose":"intake","claims":{},
+        "algorithms":["rsa3072"],"timestamp":"disabled","approval":{"approvers":["role:approver"],"required":1,"ttl_seconds":604_800}});
+    serde_json::from_value::<brigalow_core::policy::Policy>(record.clone()).unwrap();
+    sqlx::query("INSERT INTO brigalow.policies (org_id,id,project_id,key_id,name,record) VALUES ($1,$2,$3,$4,'old-review',$5)")
+        .bind(org)
+        .bind(old_policy)
+        .bind(project)
+        .bind(old_key)
+        .bind(&record)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    assert_eq!(tenant.replaced_keys(&uploads).await.unwrap(), [old_key]);
+    // It counts as replaced only while another key does its job.
+    assert!(tenant.replaced_keys(&[]).await.unwrap().is_empty());
+    let going_back = [(project, "old-review".to_string())];
+    assert!(!tenant
+        .replaced_keys(&going_back)
+        .await
+        .unwrap()
+        .contains(&old_key));
+    let mark = outside.sent().len();
+    mailer.plan(&state, &tenant).await.unwrap();
+    mailer.deliver(&state, &tenant, 0).await.unwrap();
+    assert!(outside.sent()[mark..].is_empty());
+    // An email that was already waiting when uploads moved on isn't sent either.
+    let before = AppState {
+        intake: None,
+        ..state.clone()
+    };
+    mailer.plan(&before, &tenant).await.unwrap();
+    mailer.deliver(&state, &tenant, 0).await.unwrap();
+    assert!(outside.sent()[mark..].is_empty());
+
     // Disabling a key before delivery drops its stale queued certificate expiry email too.
     let cancel_cert_key = Uuid::new_v4();
     insert_key(

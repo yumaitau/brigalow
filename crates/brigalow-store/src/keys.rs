@@ -38,11 +38,36 @@ impl Tenant {
         tx.commit().await?;
         Ok(rows)
     }
-    /// The first certificate of every key in use, leaving out keys whose service replaces the certificate itself.
-    pub async fn certificates_in_use(&self) -> Result<Vec<Vec<u8>>, Error> {
+    /// Active keys that signed uploads until another active key took over. `uploads` has the project and name of each
+    /// policy that uploads use now. A key with no policy yet is only waiting for its turn, so it isn't one of these.
+    pub async fn replaced_keys(&self, uploads: &[(Uuid, String)]) -> Result<Vec<Uuid>, Error> {
+        let (projects, names): (Vec<Uuid>, Vec<String>) = uploads.iter().cloned().unzip();
         let mut tx = self.begin().await?;
-        let rows: Vec<serde_json::Value> = sqlx::query_scalar(
-            "SELECT record->'chain'->0 FROM brigalow.signing_keys WHERE org_id=$1 AND record->>'state'='active'
+        let rows = sqlx::query_scalar(
+            "WITH used AS (
+                 SELECT p.project_id, p.key_id FROM brigalow.policies p
+                 JOIN unnest($2::uuid[], $3::text[]) AS u(project, name) ON u.project=p.project_id AND u.name=p.name
+                 WHERE p.org_id=$1)
+             SELECT k.id FROM brigalow.signing_keys k
+             WHERE k.org_id=$1 AND k.record->>'state'='active' AND k.record->'key'->>'purpose'='intake'
+               AND EXISTS (SELECT 1 FROM brigalow.policies p WHERE p.org_id=$1 AND p.key_id=k.id)
+               AND NOT EXISTS (SELECT 1 FROM used WHERE used.key_id=k.id)
+               AND EXISTS (SELECT 1 FROM used JOIN brigalow.signing_keys n ON n.org_id=$1 AND n.id=used.key_id
+                   WHERE used.project_id=k.project_id AND n.record->>'state'='active')",
+        )
+        .bind(self.org_id)
+        .bind(projects)
+        .bind(names)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows)
+    }
+    /// The first certificate of every active key, leaving out keys whose service replaces the certificate itself.
+    pub async fn active_certificates(&self) -> Result<Vec<(Uuid, Vec<u8>)>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<(Uuid, serde_json::Value)> = sqlx::query_as(
+            "SELECT id, record->'chain'->0 FROM brigalow.signing_keys WHERE org_id=$1 AND record->>'state'='active'
              AND jsonb_typeof(record->'chain'->0)='array'
              AND coalesce(record->'profile_ekus','[]'::jsonb)='[]'::jsonb",
         )
@@ -52,7 +77,7 @@ impl Tenant {
         tx.commit().await?;
         Ok(rows
             .into_iter()
-            .filter_map(|row| serde_json::from_value(row).ok())
+            .filter_map(|(id, row)| Some((id, serde_json::from_value(row).ok()?)))
             .collect())
     }
     pub async fn insert_key(

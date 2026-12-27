@@ -36,7 +36,7 @@
 <section class="panel" aria-labelledby="certs-heading">
 <div class="panel-header"><h2 id="certs-heading">Certificate</h2><p>{% if certs.is_empty() %}{% if attests %}This kind of key doesn’t need one.{% else %}This key doesn’t have one yet.{% endif %}{% else if renews %}Microsoft replaces this certificate every day, so nobody needs to renew it. These are the details from when the key was added.{% endif %}</p></div>
 {% for c in certs %}{% if !loop.first %}<details class="disclosure"><summary>{{ c.role }}</summary>{% endif %}<dl class="details">
-<dt>{% if loop.first %}{{ c.role }}{% else %}Time left{% endif %}</dt><dd><span class="badge" data-tone="{{ c.expiry_tone }}">{{ c.expiry_label }}</span></dd>
+<dt>{% if loop.first %}{{ c.role }}{% else %}Time left{% endif %}</dt><dd><span class="badge"{% if !c.expiry_tone.is_empty() %} data-tone="{{ c.expiry_tone }}"{% endif %}>{{ c.expiry_label }}</span></dd>
 <dt>Issued to</dt><dd><code>{{ c.subject }}</code></dd>
 <dt>Issued by</dt><dd><code>{{ c.issuer }}</code></dd>
 <dt>Serial number</dt><dd><code>{{ c.serial }}</code></dd>

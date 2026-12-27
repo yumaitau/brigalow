@@ -169,7 +169,7 @@ Only a key custodian can move a key from one stage to the next:
 
 ![The Keys page. One certificate ends soon, and another renews itself](images/keys.png)
 
-Administrators and auditors can open **Keys** too, but can't change anything there. From 30 days before a certificate ends, a number appears next to **Keys** in the menu.
+Administrators and auditors can open **Keys** too, but can't change anything there. From 60 days before a certificate ends, a number appears next to **Keys** in the menu. It goes once uploads use a new key.
 
 ## Add a key
 

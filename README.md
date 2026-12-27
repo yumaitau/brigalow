@@ -191,7 +191,7 @@ Windows marks anything you download, and the mark goes with the file when you co
 
 ![The Retention page: deleting starts in a day, with how many files will go, and boxes for the number of days](docs/documents/images/retention.png)
 
-**Look after keys and policies.** **Keys** shows each signing key and when its certificate ends. From 30 days before, a number appears next to **Keys** in the menu. **Policies** says which key signs and who has to approve. Only a key custodian can change a key, and disabling one asks first, because it can't be undone.
+**Look after keys and policies.** **Keys** shows each signing key and when its certificate ends. From 60 days before, a number appears next to **Keys** in the menu. **Policies** says which key signs and who has to approve. Only a key custodian can change a key, and disabling one asks first, because it can't be undone.
 
 ![The Keys page. One certificate ends in 9 days, and another renews itself](docs/documents/images/keys.png)
 

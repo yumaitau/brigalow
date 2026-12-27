@@ -111,7 +111,7 @@ pub(crate) struct Shell {
     pub to_admit: i64,
     /// True for key custodians, project administrators, organisation administrators and auditors.
     pub can_see_keys: bool,
-    /// Active keys whose certificate has expired or expires within 30 days.
+    /// Certificates that have expired or soon will, on keys nobody has replaced.
     pub expiring_keys: usize,
     pub can_audit: bool,
     /// SIEMs that aren't accepting entries, for people who can see the audit log.
@@ -149,7 +149,7 @@ impl Shell {
         let can_audit = session.principal.allows(Action::Audit);
         let can_see_keys = crate::manage::may_see(&session.principal);
         let expiring_keys = if can_see_keys {
-            crate::manage::ending_soon(tenant.certificates_in_use().await?, auth::now())
+            crate::manage::to_replace(state, org).await?
         } else {
             0
         };
