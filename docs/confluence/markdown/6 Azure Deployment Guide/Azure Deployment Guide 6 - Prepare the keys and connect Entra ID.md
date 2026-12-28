@@ -82,4 +82,22 @@ az ad group member add -g brigalow-admins --member-id "$ME"
 az ad group member add -g brigalow-custodians --member-id "$ME"
 ```
 
-> **Note:** Entra ID leaves groups out of the sign-in for people who belong to more than about 200. They’ll have no roles from groups. Give them roles on Brigalow’s **Users** page instead.
+## 6.3 If people are in many groups
+
+Entra ID doesn’t list the groups of anyone in more than about 200, so those people get no roles from groups. Big organisations often have some. Brigalow tells them why they can’t get in, and the **Users** page says **In too many groups to list** beside their name.
+
+- **For one or two people,** give them roles on the **Users** page. That works for every role except **Key custodian**.
+
+- **For everyone,** have Entra ID send only the groups Brigalow uses:
+
+  1.  In the Microsoft Entra admin centre, open **Enterprise applications**, then **Brigalow**, then **Users and groups**. Add the four groups. This needs Entra ID P1.
+
+  2.  Then change what the app asks for:
+
+      ``` bash
+      az ad app update --id "$APP" --set groupMembershipClaims=ApplicationGroup
+      ```
+
+  3.  Ask someone from each group to sign in, and check their roles on the **Users** page.
+
+> **Warning:** **People have to be in those groups directly.** With this setting, someone in a group that’s inside one of the four gets no role. These steps come from Microsoft’s documentation, and we haven’t tested them ourselves, so try them on your test site first. To go back, use `SecurityGroup` in step 2.

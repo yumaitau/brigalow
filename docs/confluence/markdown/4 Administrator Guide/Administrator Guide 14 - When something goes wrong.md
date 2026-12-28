@@ -5,7 +5,7 @@
 | The page won’t load, or says access is denied | The person’s network isn’t on the allow list | Add the range (SOP 6) |
 | Microsoft says the reply address doesn’t match | The app registration’s address is wrong | Compare it with the *Azure Deployment Guide*, section 6 |
 | **You don’t have access yet** | No role | Give them one, or add them to a group |
-| Someone in the right group has no roles | They joined after signing in, or belong to so many groups that Entra ID leaves the list out | Ask them to sign in again. If that doesn’t help, give the role on the **Users** page |
+| Someone in the right group has no roles | They joined after signing in. Or they’re in more than about 200 groups, and Entra ID didn’t list them. Their page on **Users** says if that’s why | Ask them to sign in again. If that doesn’t help, give the role on the **Users** page |
 | **Couldn’t finish**, once | A sandbox didn’t start | Ask them to upload it again |
 | **Couldn’t finish**, every time | Sandboxes can’t start. The registry, network or Azure quota may have changed | Look at the sandbox resource group, whose name ends in `-sandbox` |
 | Everything needs review | That’s normal for scripts that change things, and for all Office files, programs and installers | Read guide 3 in the *User Guide* |
