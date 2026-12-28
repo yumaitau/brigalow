@@ -52,6 +52,13 @@ impl CaStore {
             tenant: Tenant { pool, org_id: org },
         })
     }
+    /// The database's time, which is the one certificates are issued by.
+    pub async fn clock(&self) -> Result<i64, Error> {
+        let clock = "SELECT floor(extract(epoch FROM clock_timestamp()))::bigint";
+        Ok(sqlx::query_scalar(clock)
+            .fetch_one(&self.tenant.pool)
+            .await?)
+    }
     /// A profile is immutable across issuer rotation; changed identity needs a new profile UUID, or this is `Forbidden`.
     /// `Conflict` means today's has already been started.
     pub async fn reserve(

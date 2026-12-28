@@ -134,10 +134,6 @@ fn database(error: brigalow_store::Error) -> String {
     }
     .into()
 }
-fn now() -> u64 {
-    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-    since.map_or(0, |d| d.as_secs())
-}
 fn init(backend: &dyn KeyBackend, subject: &str, output: &Path) -> Done {
     if subject.len() > 1024 || subject.trim().is_empty() {
         return Err(
@@ -145,7 +141,13 @@ fn init(backend: &dyn KeyBackend, subject: &str, output: &Path) -> Done {
                 .into(),
         );
     }
-    // First, so that a folder that's already there doesn't leave an unused key behind in the HSM.
+    if subject.parse::<x509_cert::name::Name>().is_err() {
+        return Err(
+            "That --subject can\u{2019}t be used. Write it like CN=Internal signing intermediate."
+                .into(),
+        );
+    }
+    // Before the key, so that a folder that's already there doesn't leave an unused one behind in the HSM.
     let _folder = make_folder(output)?;
     let key = backend
         .generate(Algorithm::P256, Purpose::Release)
@@ -157,7 +159,7 @@ fn init(backend: &dyn KeyBackend, subject: &str, output: &Path) -> Done {
         )
     };
     let csr = certificates::csr(backend, &key, subject)
-        .map_err(|_| left("Can\u{2019}t make a request for that --subject. Write it like CN=Internal signing intermediate."))?;
+        .map_err(|_| left("The HSM couldn\u{2019}t sign the request."))?;
     let written = serde_json::to_vec(&key).is_ok_and(|reference| {
         write(&output.join("issuer-key.json"), &reference)
             .and_then(|_| write(&output.join("issuer.csr"), csr.as_bytes()))
@@ -197,9 +199,8 @@ fn load(path: Option<&Path>) -> Result<CaConfig, String> {
     Ok(ca)
 }
 async fn execute(args: Args) -> Done {
-    let config = Config::load()
-        .and_then(|config| config.check_database_ca().map(|()| config))
-        .map_err(|e| format!("Your settings can\u{2019}t be used: {e}."))?;
+    let unusable = |e| format!("Your settings can\u{2019}t be used: {e}.");
+    let config = Config::load().map_err(unusable)?;
     if config.backend != Backend::Pkcs11 {
         return Err(
             "A certificate authority needs its key in your own HSM. Set backend to pkcs11.".into(),
@@ -213,6 +214,7 @@ async fn execute(args: Args) -> Done {
         Command::Init { subject, output } => return init(backend.as_ref(), &subject, &output),
         command => command,
     };
+    config.check_database_ca().map_err(unusable)?;
     let ca = load(args.ca.as_deref())?;
     let key: Key = serde_json::from_slice(&read(&ca.issuer_key_file)?).map_err(|_| {
         format!(
@@ -266,22 +268,20 @@ async fn issue(
     let csr = csr.to_der().map_err(|_| unusable)?;
     let public = private_ca::csr_public_key(&csr).map_err(|_| unusable)?;
     let record = serde_json::to_value(profile).map_err(|_| "Can\u{2019}t use that profile.")?;
-    // There's only one a day, so everything that can be checked is checked before today's is used up.
-    if !issuer.outlasts_a_leaf(now()) {
+    // There's only one a day, so what can be checked without signing is checked before today's is used up.
+    let now = store.clock().await.map_err(database)?;
+    if !u64::try_from(now).is_ok_and(|now| issuer.outlasts_a_leaf(now)) {
         return Err("The issuing certificate isn\u{2019}t valid for the next 72 hours, which is how long this one would last. Have your root sign a new one. Today\u{2019}s hasn\u{2019}t been used up.".into());
     }
     let _folder = make_folder(output)?;
-    let leaf = store
-        .reserve(key.id, profile.id, record, public)
-        .await
-        .map_err(|e| match e {
-            brigalow_store::Error::Forbidden => "This profile isn\u{2019}t the same as when it was first used. Put it back as it was, or give the changed one a new ID.".into(),
-            brigalow_store::Error::Conflict => {
-                let day = now() / 86_400;
-                format!("This profile has already had its certificate for today, and there\u{2019}s only one a day. To get it again, use export with --day {day}.")
-            }
-            e => database(e),
-        })?;
+    let leaf = match store.reserve(key.id, profile.id, record, public).await {
+        Ok(leaf) => leaf,
+        Err(brigalow_store::Error::Forbidden) => return Err("This profile isn\u{2019}t the same as when it was first used. Put it back as it was, or give the changed one a new ID.".into()),
+        Err(brigalow_store::Error::Conflict) => return Err(already(store, profile.id).await),
+        // It can stop answering just after saving it.
+        Err(brigalow_store::Error::Unreachable) => return Err("The database stopped answering, so today\u{2019}s certificate may or may not have been started. Nothing was signed. Run this again, and it will say if it was.".into()),
+        Err(e) => return Err(database(e)),
+    };
     let day = leaf.day;
     let started = |why: &str| {
         format!("{why} Today\u{2019}s certificate for this profile was started but not finished, so there can\u{2019}t be another until tomorrow, UTC. It\u{2019}s day {day} in the audit log.")
@@ -310,6 +310,21 @@ async fn issue(
         output.display()
     ))
 }
+/// Why there can't be another today: it's finished, or something stopped it partway.
+async fn already(store: &CaStore, profile: Uuid) -> String {
+    let today = store.clock().await.map(|now| now.div_euclid(86_400));
+    let found = match today {
+        Ok(day) => store.leaf(profile, day).await.map(|leaf| (day, leaf)),
+        Err(e) => Err(e),
+    };
+    match found {
+        Ok((day, Some(leaf))) if leaf.chain.is_some() => format!("This profile has already had its certificate for today, and there\u{2019}s only one a day. To get it again, use export with --day {day}."),
+        Ok((day, Some(_))) => format!("Today\u{2019}s certificate for this profile was started but isn\u{2019}t finished, and there\u{2019}s only one a day. Another issue may still be running. If not, it was interrupted, and there can\u{2019}t be another until tomorrow, UTC. It\u{2019}s day {day} in the audit log."),
+        // The day changed in between.
+        Ok((_, None)) => "A new day has just started, UTC. Run this again.".into(),
+        Err(e) => database(e),
+    }
+}
 async fn recover(store: &CaStore, profile: Uuid, day: i64, output: &Path) -> Done {
     let leaf = store.leaf(profile, day).await.map_err(database)?;
     let leaf = leaf.ok_or_else(|| nothing(day))?;
@@ -326,13 +341,14 @@ async fn recover(store: &CaStore, profile: Uuid, day: i64, output: &Path) -> Don
     ))
 }
 fn nothing(day: i64) -> String {
-    format!("Nothing was issued for that profile on day {day}. Days are counted from 1 January 1970, UTC. Today is {}.", now() / 86_400)
+    format!("Nothing was issued for that profile on day {day}. Days are counted from 1 January 1970, UTC, and issue says which day it was.")
 }
 async fn revoke(store: &CaStore, profile: Uuid, day: i64) -> Done {
     match store.revoke(profile, day).await {
         Ok(()) => Ok(format!("Revoked the certificate for day {day}. Computers won\u{2019}t know until you make a new CRL with crl, and publish it.")),
         // It's already revoked, or was never there. The difference matters to someone in a hurry.
         Err(brigalow_store::Error::Conflict) => match store.leaf(profile, day).await {
+            Ok(Some(leaf)) if leaf.revoked_at.is_none() => Err("It wasn\u{2019}t revoked, because it was only just being issued. Run this again.".into()),
             Ok(Some(_)) => Err(format!("The certificate for day {day} was already revoked. Check that a CRL has been published since.")),
             Ok(None) => Err(nothing(day)),
             Err(e) => Err(database(e)),

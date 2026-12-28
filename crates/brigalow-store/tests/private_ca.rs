@@ -94,6 +94,8 @@ async fn ca_ledger_separates_roles_reserves_once_and_rejects_stale_crls() {
     }
     assert_eq!(successes.len(), 1);
     let leaf = &successes[0];
+    let clock = ca.clock().await.unwrap();
+    assert!((leaf.issued_at..leaf.issued_at + 60).contains(&clock));
     assert!(other.leaf(profile, leaf.day).await.unwrap().is_none());
     // Telling these apart decides what the operator is told to do.
     let changed = serde_json::json!({"changed":true});

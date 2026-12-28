@@ -68,6 +68,7 @@ db_ca_file = "/test-secrets/ca.crt"
     refused("in the --ca file", *args, "issue", "--profile", str(uuid.uuid4()), "--csr", "leaf.csr", "--output", "stranger")
     refused("signed by that key", *args, "issue", "--profile", profile, "--csr", "root.pem", "--output", "not-a-csr")
     refused("Nothing was issued", *args, "export", "--profile", profile, "--day", "1", "--output", "long-ago")
+    refused("Write it like", binary, "init", "--subject", "not a name", "--output", "no-name")
     refused("Nothing was issued", *args, "revoke", "--profile", profile, "--day", "1")
     refused("Add --ca", binary, *issue, "no-ca")
     changed = json.loads(pathlib.Path("ca.json").read_text())
@@ -77,18 +78,25 @@ db_ca_file = "/test-secrets/ca.crt"
     # An issuer that ends too soon is found before a new profile's certificate for the day is used up.
     run("openssl", "x509", "-req", "-in", "issuer/issuer.csr", "-CA", "root.pem", "-CAkey", "root.key",
         "-set_serial", "2", "-days", "2", "-extfile", "issuer.ext", "-outform", "DER", "-out", "short.der")
-    fresh = str(uuid.uuid4())
+    fresh, broken = str(uuid.uuid4()), str(uuid.uuid4())
     changed = json.loads(pathlib.Path("ca.json").read_text())
     changed["profiles"].append({**changed["profiles"][0], "id": fresh})
     pathlib.Path("both.json").write_text(json.dumps(changed))
     pathlib.Path("short.json").write_text(json.dumps({**changed, "chain": ["short.der"]}))
     fresh_issue = ["issue", "--profile", fresh, "--csr", "leaf.csr", "--output"]
     refused("been used up", binary, "--ca", "short.json", *fresh_issue, "short")
+    # One that starts but can't finish keeps the day, and the next try doesn't call it issued.
+    lost = {**changed, "anchors": ["issued/leaf.der"], "profiles": [{**changed["profiles"][0], "id": broken}]}
+    pathlib.Path("lost.json").write_text(json.dumps(lost))
+    broken_issue = ["issue", "--profile", broken, "--csr", "leaf.csr", "--output", "broken"]
+    refused("lead back to the root", binary, "--ca", "lost.json", *broken_issue)
+    refused("started but isn", binary, "--ca", "lost.json", *broken_issue)
+    refused("never finished", binary, "--ca", "lost.json", "export", "--profile", broken, "--day", day, "--output", "broken")
     # An empty folder that was already there isn't this tool's to remove.
     pathlib.Path("mine").mkdir()
     refused("Choose one that", binary, "--ca", "both.json", *fresh_issue, "mine")
     assert pathlib.Path("mine").is_dir()
-    for name in ["duplicate", "stranger", "not-a-csr", "long-ago", "no-ca", "changed", "short"]:
+    for name in ["duplicate", "stranger", "not-a-csr", "long-ago", "no-name", "no-ca", "changed", "short", "broken"]:
         assert not pathlib.Path(name).exists(), name
     run(binary, "--ca", "both.json", *fresh_issue, "after-short")
     run(*args, "export", "--profile", profile, "--day", day, "--output", "recovered")

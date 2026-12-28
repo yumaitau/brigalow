@@ -105,7 +105,14 @@ fn audit_only(backend: Backend, key: &Key) -> bool {
 
 fn execute(args: Args) -> Result<String, String> {
     let config = Config::load()
-        .and_then(|config| config.check_database_ca().map(|()| config))
+        .and_then(|config| {
+            // Making a key in your own HSM doesn't use the database.
+            let alone = matches!(args.command, Command::Init { .. });
+            match alone && config.backend == Backend::Pkcs11 {
+                true => Ok(config),
+                false => config.check_database_ca().map(|()| config),
+            }
+        })
         .map_err(|e| format!("Your settings can\u{2019}t be used: {e}."))?;
     if !supported_backend(config.backend) {
         return Err(
