@@ -383,6 +383,7 @@ All 273 passed on 26 December 2026, on GitHub, which now runs them for every cha
 | A big folder could lose files because a container never started, or a timestamp service didn't answer once | Brigalow now tries again. A failed check still never counts as a clean one |
 | A restart lost every file being checked. They stayed at **Checking** and then failed | The checks now start again by themselves |
 | Our first version of *What changed* could mislead a reviewer. It didn't say when nobody had read the earlier version, or that cells in a workbook weren't compared | A reviewer of our own found this before release. It now says so |
+| A script with a password, a cloud key or a database login written in it could be signed with nobody reading it | We found this on 28 December 2026. Brigalow now points out ones it recognises, and a person has to look. It never repeats the password. The daily check gives scripts it signed earlier to a reviewer too |
 | In our first Windows sandbox, a script could print a line that looked like PowerShell saying it had run a command | A reviewer of our own found this before release. Only PowerShell's own words count now, and it's one of the tests |
 
 While updating these documents, we also found that a file waiting more than 30 minutes behind others was given up on. Brigalow now lets it wait.

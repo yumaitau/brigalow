@@ -274,6 +274,7 @@ Scripts that only read files, calculate or print, in ways Brigalow recognises. T
 - commands the sandbox doesn't have, such as `Get-ADUser`. Your organisation may have chosen to trust common ones that only read. Brigalow's **Help** says which applies to you
 - anything that isn't plain to read, such as a path the script works out as it runs, a class, or a command it finds with `Get-Command`
 - handling passwords. `Get-Credential` is safer than writing one in the script, but it still needs a reviewer
+- a password, key or token written in the script, even in a comment
 
 So does every Office file, program and installer, whatever the checks find.
 
@@ -324,6 +325,16 @@ For an Office file, see guide 7. For a program or installer, see guide 9.
 | This file matches known malware, or is on a threat list | Don't run it or upload it again. Tell your IT security team now |
 | This same file was signed before, and then someone stopped it | Read the reason they gave. Fix what's wrong, then upload the changed file. Brigalow won't sign the old one again |
 | Mentions an address which is on a threat list | Don't open the address. If you didn't write that part, don't run the script, and tell your IT security team. If you know the address is safe, ask them to have it left out, then upload the script again |
+
+## If it has a password or key in it
+
+The page says **Looks like it has a password or key written in it**, and which line it's on. A reviewer has to look, because everyone who can open the script can read it.
+
+1. **Change that password or key now,** wherever it's used. Taking it out of the script isn't enough, because Brigalow keeps the file you uploaded.
+2. Have the script ask for it with `Get-Credential`, or get it from a vault your organisation uses.
+3. Upload the new version.
+
+Brigalow looks for names such as `Password` and `ApiKey`, logins in database connections, and keys with a well-known format. It can miss others.
 
 ## If a reviewer rejected it
 
@@ -428,7 +439,7 @@ For an Office file, only the code and forms are compared. Cells, text and pictur
 | Names of servers, or `*` | It may touch more than the author meant | Which computers should this run on? |
 | Deleting or overwriting | It may not be reversible | What's the backup? Does it list what it will delete first? |
 | Web addresses | What's there can change after you approve | Can the content go in the script instead? |
-| Passwords or keys | Everyone who can read the script can read them | Can it use a managed identity or a vault? |
+| Passwords or keys. Brigalow points out ones it recognises | Everyone who can read the script can read them | Can it use a managed identity or a vault? |
 | Services stopping or restarting | People may be using them | When will it run? |
 | Text you can't read | It may be hiding something | What does this part do, in plain words? |
 | Something the ticket doesn't mention | It may have been slipped in | Why is this here? |

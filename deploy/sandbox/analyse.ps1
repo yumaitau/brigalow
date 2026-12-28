@@ -1619,6 +1619,25 @@ foreach ($p in $patterns) {
     $m = [regex]::Match($(if ($p[2][0] -eq '`') { $body } else { $scanBody }), $p[2])
     if ($m.Success) { Add-Finding $p[0] $p[1] $p[3] ($scanBody.Substring(0, $m.Index).Split("`n").Count) }
 }
+# Passwords and keys. Everyone who can open the script can read them, and Brigalow keeps it. A person looks at what's found
+# here, and the message never repeats it. Comments count, because that's where people leave them.
+$secrets = @(
+    # Something named like one that's given a fixed value: $adminPassword = '...', Password = '...', -Password '...', "password": "..."
+    '(?i)(password|passwd|passphrase|secret|api_?key|access_?key|account_?key|(sas|auth|access|bearer|api)_?token)["'']?(\s{0,20}[=:]\s{0,20}(\[[\w.]{1,60}\]\s{0,20})?|(?<=-\w{1,60})\s{1,20})(["''])(?![<{*%$#]|\.\.\.|x{3}|(https?|\w{2,}):[\\/])[^"''\s$]{4,200}\5',
+    # A login inside a connection string.
+    '(?i);\s{0,20}(password|pwd)\s{0,20}=\s{0,20}(?![<{*%$#])[^;"''\s$]{3,200}',
+    # Ones with a format that nothing else has: AWS, private keys, GitHub, GitLab, Slack, Azure Storage, Google, Stripe and signed tokens.
+    '\b(AKIA|ASIA)[0-9A-Z]{16}\b|-----BEGIN ([A-Z]+ ){0,3}PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]{36}|\bgithub_pat_\w{50}|\bglpat-[\w-]{20}|\bxox[abprs]-[\w-]{10}|AccountKey=[A-Za-z0-9+/]{40}|[?&]sig=[\w%+/]{30}|\bAIza[\w-]{35}\b|\bsk_live_\w{16}|\beyJ[\w-]{10,2000}\.eyJ[\w-]{10,4000}\.[\w-]{10}'
+)
+$places = [System.Collections.Generic.SortedSet[int]]::new()
+foreach ($p in $secrets) {
+    $m = [regex]::Match($body, $p); $line = 1; $from1 = 0
+    while ($m.Success -and $places.Count -lt 50) {
+        $line += [regex]::Matches($body.Substring($from1, $m.Index - $from1), "`n").Count; $from1 = $m.Index
+        [void]$places.Add($line); $m = $m.NextMatch()
+    }
+}
+foreach ($line in $places) { Add-Finding 'stored-password' 'medium' 'Looks like it has a password or key written in it. Everyone who can open the script can read that' $line }
 $web = [regex]::Match($scanBody, '(?i)(Net\.WebClient|Net\.Http\.HttpClient|Net\.(Http)?WebRequest|Net\.Sockets\.(TcpClient|Socket|UdpClient)|DownloadString|DownloadFile|DownloadData|GetStringAsync|GetByteArrayAsync|GetStreamAsync)')
 if ($web.Success) {
     $at = $scanBody.Substring(0, $web.Index).Split("`n").Count

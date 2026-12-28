@@ -412,6 +412,20 @@ $rank = @{ info = 0; low = 1; medium = 2; high = 3 }
 $failed = 0
 # More of each, kept as text because they're full of quotes.
 function Read-Samples($Name) { [regex]::Split([IO.File]::ReadAllText("$PSScriptRoot/samples/$Name.txt"), '(?m)^=== \d+\n') | Select-Object -Skip 1 | ForEach-Object { $_.TrimEnd("`n") } }
+# Passwords and keys written in a script. They're put together here, so that nothing in this file looks like a real one.
+$letters = 'Ab3' * 20; $value = 'Winter' + '2026!'
+$secrets = @(
+    "`$password = '$value'", "`$adminPassword='$value'", "`$cfg = @{ User = 'svc'; Password = `"$value`" }", "param([string]`$ApiKey = '$value'); Write-Output 1",
+    "[string]`$script:client_secret = [string]'$value'", "Write-Output 1 # old password: '$value'", "`$j = '{ `"api_key`": `"$value`" }'", "`$c = 'Server=db1;User Id=svc;Password=$value;'", "`$c = `"Data Source=db1;Pwd=$value`"",
+    ("`$k = 'AK" + "IAIOSFODNN7EXAMPLE'"), ("`$t = 'gh" + "p_$($letters.Substring(0, 36))'"), ("# -----BEGIN RSA PRIV" + "ATE KEY-----"), ("`$s = 'DefaultEndpointsProtocol=https;Account" + "Key=$letters=='"),
+    ("`$u = 'https://a.blob.example/b?sv=1&s" + "ig=$letters'"), ("`$j = 'ey" + "J$($letters.Substring(0, 20)).ey" + "J$($letters.Substring(0, 20)).$($letters.Substring(0, 20))'")
+)
+$clean += @(
+    '$passwordLength = "12"; Write-Output $passwordLength', '$password = ""; Write-Output $password.Length', 'param([string]$SecretName = "payroll"); Write-Output $SecretName', 'Write-Output "Your password: ask the service desk"',
+    '$heading = "Name;Password;Email"; Write-Output $heading', '# Never write the password here. Password = "<yours>"
+Write-Output 1', '$text = "password = `"***`""; Write-Output $text', '$apiKey = "$env:API_KEY"; Write-Output $apiKey.Length', '$rule = "The password must have 12 letters"; Write-Output $rule',
+    '$secretUrl = "https://vault.example/secrets/a"; Write-Output $secretUrl', '$token = "abc"; Write-Output $token', '$tokens = "one two" -split " "; Write-Output $tokens'
+)
 $clean += Read-Samples ordinary
 $tricks = Read-Samples tricks
 foreach ($set in @(@('reads', $reads, $true), @('not just reads', $notJustReads, $false))) {
@@ -443,6 +457,13 @@ $path = Join-Path ([IO.Path]::GetTempPath()) 'alone.ps1xml'
 [IO.File]::WriteAllText($path, '<Types><Type><Name>x; Remove-Item C:\a #</Name></Type></Types>')
 $alone = & (Get-Process -Id $PID).Path -NoLogo -NoProfile -NonInteractive -File "$PSScriptRoot/analyse.ps1" $path | ConvertFrom-Json
 if (@($alone.findings).Count -ne 1 -or $alone.findings[0].detail -notlike 'Runs Remove-Item*') { $failed++; Write-Output "WRONG (alone): $($alone.findings.detail -join ',')" }
-$total = 2 + $reads.Count + $notJustReads.Count + $clean.Count + $review.Count + $tricks.Count + $block.Count + $loads.Count + $plain.Count + $layouts.Count + $riskyLayouts.Count + $blockedLayouts.Count
+foreach ($code in $secrets) {
+    $path = Join-Path ([IO.Path]::GetTempPath()) 'secret.ps1'
+    [IO.File]::WriteAllText($path, $code); $found = @((& "$PSScriptRoot/analyse.ps1" $path | ConvertFrom-Json).findings | Where-Object rule -eq 'stored-password')
+    if ($found.Count -ne 1 -or $found[0].severity -ne 'medium') { $failed++; "NOT NOTICED: $($code.Substring(0, 12))..." }
+    # Findings are shown to everyone who can open the file, and go in emails and logs.
+    if ("$($found.detail)" -match 'Winter|Ab3Ab3|EXAMPLE') { $failed++; 'A finding repeated the password' }
+}
+$total = 2 + $secrets.Count + $reads.Count + $notJustReads.Count + $clean.Count + $review.Count + $tricks.Count + $block.Count + $loads.Count + $plain.Count + $layouts.Count + $riskyLayouts.Count + $blockedLayouts.Count
 Write-Output "$($total - $failed) of $total script rules correct"
 exit [int]($failed -gt 0)
