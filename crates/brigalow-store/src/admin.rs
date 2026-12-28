@@ -1,10 +1,93 @@
 //! Explicit operator-only bootstrap. Never used by the HTTP runtime.
-use crate::{Error, Tenant, MIGRATOR};
+use crate::{Tenant, MIGRATOR};
 use sqlx::{
+    migrate::MigrateError,
     postgres::{PgConnectOptions, PgPoolOptions},
     ConnectOptions, PgPool,
 };
 use uuid::Uuid;
+
+/// What went wrong, for whoever is setting up or upgrading the database.
+/// Never the database's own words: they can have submitted data or a password in them. Its error codes can't.
+#[derive(Debug, PartialEq, thiserror::Error)]
+pub enum Error {
+    #[error("Can\u{2019}t reach the database. Check its address and port, that it\u{2019}s running, and that it accepts connections from here.")]
+    Unreachable,
+    #[error("Can\u{2019}t make a secure connection to the database. Check the CA file in your settings, and that the address is the one in the database\u{2019}s certificate.")]
+    Tls,
+    #[error("The database refused this login. Check the user name and password, and that it can sign in from here.")]
+    Login,
+    #[error("The database server has no database with that name. Create it, or correct the name in your settings.")]
+    NoDatabase,
+    #[error("This login can\u{2019}t set up the database. Use the owner\u{2019}s login, not the one the website uses.")]
+    UnsafeRole,
+    #[error("The database isn\u{2019}t set up yet. Run brigalow-admin migrate first.")]
+    NotSetUp,
+    #[error("A newer version of Brigalow has already updated this database. Use the brigalow-admin that came with that version.")]
+    Newer,
+    #[error("Update {0} in this database isn\u{2019}t the one that came with this version, so nothing was changed. Check that you\u{2019}re using an official release.")]
+    Different(i64),
+    #[error(
+        "Use a name of 1 to 200 characters, on one line, and an ID that isn\u{2019}t all zeros."
+    )]
+    Invalid,
+    #[error("That ID is already in use with a different name. Nothing was changed.")]
+    Conflict,
+    #[error("There\u{2019}s no organisation with that ID. Run brigalow-admin org-create first.")]
+    NoOrganisation,
+    #[error("The database reported an error{}. Its own log says more.", .0.as_ref().map(|c| format!(" (code {c})")).unwrap_or_default())]
+    Database(Option<String>),
+}
+impl From<sqlx::Error> for Error {
+    fn from(error: sqlx::Error) -> Self {
+        let code = match &error {
+            sqlx::Error::Tls(_) => return Self::Tls,
+            // A certificate that isn't trusted, or a CA file that can't be read, comes back as one of these.
+            sqlx::Error::Io(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::InvalidData | std::io::ErrorKind::NotFound
+                ) =>
+            {
+                return Self::Tls
+            }
+            sqlx::Error::Database(e) => e.code().map(|c| c.into_owned()),
+            _ => None,
+        };
+        match code.as_deref() {
+            Some("28000" | "28P01") => Self::Login,
+            Some("3D000") => Self::NoDatabase,
+            // No such schema or table.
+            Some("3F000" | "42P01") => Self::NotSetUp,
+            _ => match crate::Error::from(error) {
+                crate::Error::Unreachable => Self::Unreachable,
+                _ => Self::Database(code),
+            },
+        }
+    }
+}
+impl From<crate::Error> for Error {
+    fn from(error: crate::Error) -> Self {
+        match error {
+            crate::Error::Unreachable => Self::Unreachable,
+            _ => Self::Database(None),
+        }
+    }
+}
+impl From<MigrateError> for Error {
+    fn from(error: MigrateError) -> Self {
+        match error {
+            MigrateError::VersionMissing(_) => Self::Newer,
+            MigrateError::VersionMismatch(version) => Self::Different(version),
+            MigrateError::Execute(e) | MigrateError::ExecuteMigration(e, _) => match e.into() {
+                // Running this again is what they've just done.
+                Self::NotSetUp => Self::Database(None),
+                e => e,
+            },
+            _ => Self::Database(None),
+        }
+    }
+}
 
 pub struct Admin {
     pool: PgPool,
@@ -32,7 +115,7 @@ impl Admin {
         })
     }
     pub async fn migrate(&self) -> Result<(), Error> {
-        MIGRATOR.run(&self.pool).await.map_err(|_| Error::Database)
+        Ok(MIGRATOR.run(&self.pool).await?)
     }
     /// Same UUID/name is idempotent; conflicts never rename an existing tenant.
     pub async fn create_org(&self, org_id: Uuid, name: &str) -> Result<bool, Error> {
@@ -95,6 +178,17 @@ impl Admin {
             pool: self.pool.clone(),
             org_id,
         };
+        let mut tx = self.pool.begin().await?;
+        let known: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM brigalow.organisations WHERE org_id=$1)",
+        )
+        .bind(org_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !known {
+            return Err(Error::NoOrganisation);
+        }
+        tx.rollback().await?;
         let mut tx = tenant.begin().await?;
         tenant.lock_audit(&mut tx).await?;
         let created = sqlx::query(
