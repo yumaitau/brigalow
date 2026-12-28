@@ -219,7 +219,7 @@ To stop Brigalow sending, the mailbox’s tenant can delete the app from its **E
 People can then upload Word, Excel and PowerPoint files, and a reviewer reads every macro before it’s signed.
 
 1.  If you installed or last upgraded Brigalow before 24 December 2026, upgrade it first (section 13). That builds a new sandbox image, which has to come before this option. An old one can’t scan Office files, so they’d all end as **Couldn’t finish**. An old version of Brigalow won’t start with this option at all.
-2.  Add `--macros` to `$W/app-command` and run it. Leave it there. If a later run doesn’t have it, Office files are turned off again.
+2.  Add `--macros` to `$W/app-command` and run it. Leave it there.
 3.  On the **Users** page, check who can upload Office files. Anyone who could already upload every type of file can upload these too.
 
 ![The Scripts page when Office files are turned on](images/macro-scripts.png)
@@ -233,7 +233,7 @@ People can then upload Word, Excel and PowerPoint files, and a reviewer reads ev
 People can then upload `.exe`, `.dll` and `.msi` files of up to 50 MB each. They have to say where each one came from, and a reviewer decides on every one.
 
 1.  If you installed or last upgraded Brigalow on or before 24 December 2026, upgrade it first (section 13). That builds a new sandbox image and makes a database change, number 19. Both have to come before this option, for the same reasons as in section 10.7.
-2.  Add `--programs` to `$W/app-command` and run it. If you use `--macros`, keep that too. Leaving either one out of a later run turns that feature off.
+2.  Add `--programs` to `$W/app-command` and run it. If you use `--macros`, keep that too.
 3.  On the **Users** page, check who can upload programs and installers. Anyone who could already upload every type of file can upload these too.
 4.  Do the test in SOP 20 before anyone relies on it.
 

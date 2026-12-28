@@ -32,6 +32,6 @@
 
 **If a script doesn’t show what it ran on Windows,** Azure may have had no room for a Windows container, or six scripts were already ahead of it. A person decides, as before. Look for `couldn't be tried on Windows` in Log Analytics.
 
-**If it goes wrong.** Take `--windows-sandbox` out of `$W/app-command` and run it again. Scripts that are already signed stay signed. The next daily check goes by what was tried before each one was signed.
+**If it goes wrong.** In `$W/app-command`, replace `--windows-sandbox` with `--turn-off windows-sandbox` and run it. Then take `--turn-off windows-sandbox` out too, so it isn’t there next time. Scripts that are already signed stay signed. The next daily check goes by what was tried before each one was signed.
 
 **Record.** Who agreed to it, and when.

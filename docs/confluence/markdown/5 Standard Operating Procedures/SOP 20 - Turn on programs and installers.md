@@ -91,8 +91,8 @@
 
 **Check it worked.** The **Scripts** page asks **Where did it come from?**, and a pilot computer runs a signed program and blocks an unsigned one.
 
-**Keep `--programs` in `app-command` from now on.** A later run without it turns this off.
+**Keep `--programs` in `app-command` from now on.** A later run without it stops and tells you.
 
-**If it goes wrong.** Take `--programs` out of `$W/app-command` and run it again. Nobody can upload new programs. Ones already waiting can still be approved, so reject those in **Approvals**. People can still download the ones already signed. If App Control is stopping work people need, put it back in audit mode for them while you find out why.
+**If it goes wrong.** In `$W/app-command`, replace `--programs` with `--turn-off programs` and run it. Then take `--turn-off programs` out too, so it isn’t there next time. Nobody can upload new programs. Ones already waiting can still be approved, so reject those in **Approvals**. People can still download the ones already signed. If App Control is stopping work people need, put it back in audit mode for them while you find out why.
 
 **Record.** The change number, the version of Windows you tested, the result of each test, and who can upload and review programs.

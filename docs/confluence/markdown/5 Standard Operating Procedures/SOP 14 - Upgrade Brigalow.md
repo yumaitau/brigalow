@@ -37,7 +37,7 @@
     source "$W/app-command"
     ```
 
-    **Always run `app-command`, and don’t type the command yourself.** Every run starts from nothing, so leaving out `--macros` or `--programs` turns that feature off. The same goes for `--sentinel` and the others.
+    **Always run `app-command`, and don’t type the command yourself.** Every run starts from nothing, so an option that’s left out would turn that feature off. If one was there last time and isn’t now, the command stops, says which, and changes nothing.
 
 **Check it worked.** `/healthz` says `ok`, a harmless script gets signed (after someone approves it, if a person reads every script), a risky one waits for review, and the SIEM page says **Up to date**. If you’ve turned on Office macros or programs, the **Scripts** page still accepts them.
 
