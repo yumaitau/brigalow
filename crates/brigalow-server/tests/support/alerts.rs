@@ -500,6 +500,32 @@ async fn at_mail_03_a_late_email_only_says_what_still_matters_to_who_may_know() 
     mailer.deliver(&state, &tenant, 0).await.unwrap();
     assert_eq!(outside.sent().len(), already + 1);
     assert_eq!(tenant.mail_status().await.unwrap().waiting, 0);
+
+    // Someone who's blocked while an email waits doesn't get it. Once they're let back in, they do, if it still matters.
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    tenant.set_retention("priya", Some(50), None).await.unwrap();
+    mailer.plan(&state, &tenant).await.unwrap();
+    let already = outside.sent().len();
+    let mut access = brigalow_store::access::Access {
+        blocked: true,
+        ..Default::default()
+    };
+    tenant.set_access("priya", "drew", &access).await.unwrap();
+    for _ in 0..2 {
+        mailer.deliver(&state, &tenant, 0).await.unwrap();
+        mailer.plan(&state, &tenant).await.unwrap();
+    }
+    assert_eq!(tenant.mail_status().await.unwrap().waiting, 0);
+    access.blocked = false;
+    tenant.set_access("priya", "drew", &access).await.unwrap();
+    for _ in 0..2 {
+        mailer.plan(&state, &tenant).await.unwrap();
+        mailer.deliver(&state, &tenant, 0).await.unwrap();
+    }
+    let sent = outside.sent()[already..].to_vec();
+    let who: Vec<_> = sent.iter().map(|m| m.0.as_str()).collect();
+    assert_eq!(who, ["priya@example.test", "drew@example.test"]);
+    assert!(sent[1].2.contains("Kept for 50 days"));
     f.store.close().await;
     f.admin.close().await;
 }

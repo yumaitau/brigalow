@@ -1157,7 +1157,16 @@ impl Mailer {
                 .map(|u| (u.actor.clone(), u.name.clone()))
                 .collect();
             let Some(user) = users.iter().find(|u| u.actor == actor && !u.access.blocked) else {
-                tenant.mail_done(&ids, "no longer has access").await?;
+                // If they're let back in, what still matters is queued again. `plan` leaves out anyone who's blocked, except
+                // for finished folders and uploads, so forgetting those would queue them for ever. A test is only for now.
+                let (once, rest): (Vec<_>, Vec<_>) = due
+                    .iter()
+                    .partition(|m| matches!(&*m.kind, "folder-done" | "outcome" | "test"));
+                let ids = |mail: &[&Mail]| mail.iter().map(|m| m.id).collect::<Vec<_>>();
+                tenant
+                    .mail_done(&ids(&once), "no longer has access")
+                    .await?;
+                tenant.mail_forget(&ids(&rest)).await?;
                 continue;
             };
             let Some(to) = user.login.as_deref().filter(|l| address(l)) else {
