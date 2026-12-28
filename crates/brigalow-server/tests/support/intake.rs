@@ -1947,6 +1947,15 @@ async fn every_signed_file_is_listed(
             "{print}"
         );
     }
+    // Someone else's might exist, and this can't say so. It says it's possible either way.
+    for print in [of_copy.clone(), "0".repeat(64)] {
+        let page = read(other, format!("?q={print}")).await;
+        assert!(
+            page.contains("No signed file of yours has")
+                && page.contains("uploaded by someone else")
+        );
+        assert!(page.contains("See if it was uploaded but not signed"));
+    }
     let narrowed = read(reviewer, format!("?read=blocked&q={of_copy}")).await;
     assert!(narrowed.contains("in this list has this SHA-256"));
     assert!(narrowed.contains("Search every signed file"));
