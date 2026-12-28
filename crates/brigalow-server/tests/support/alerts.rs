@@ -1233,6 +1233,73 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
         mailer.deliver(&state, &tenant, 0).await.unwrap();
         assert!(outside.sent()[mark..].is_empty(), "{state_name}");
     }
+
+    // A nightly job stops when its token does, so administrators hear first. Nobody needs to about one that was only
+    // for a few days, or one that's been turned off.
+    let now = brigalow_server::auth::now();
+    let token = |days: i64| {
+        let principal = brigalow_core::rbac::Principal {
+            org_id: org,
+            credential_owner: None,
+            actor: format!("api:{}", Uuid::new_v4()),
+            roles: vec![Role::Submitter],
+            scope: Some(brigalow_core::rbac::Scope {
+                project,
+                policy: f.objects[0][2],
+            }),
+            human: false,
+            claims: Default::default(),
+        };
+        let hash = brigalow_server::auth::hash(&principal.actor);
+        let tenant = &tenant;
+        async move {
+            tenant
+                .issue_credential(&hash, &principal, None, now + days * 86_400, "priya")
+                .await
+                .unwrap()
+        }
+    };
+    let made = |id: Uuid, days: i64| {
+        let admin = f.admin.clone();
+        async move {
+            let sql = "UPDATE brigalow.credentials SET made_at=clock_timestamp()-make_interval(days => $3::int) WHERE org_id=$1 AND id=$2";
+            let done = sqlx::query(sql)
+                .bind(org)
+                .bind(id)
+                .bind(days)
+                .execute(&admin)
+                .await;
+            assert_eq!(done.unwrap().rows_affected(), 1);
+        }
+    };
+    let (nightly, short, off) = (token(4).await, token(2).await, token(4).await);
+    let working = tenant.working_tokens().await.unwrap();
+    let recorded = working
+        .iter()
+        .find(|t| t.id == nightly)
+        .unwrap()
+        .made
+        .unwrap();
+    assert!((now - 5..=now + 60).contains(&recorded), "{recorded} {now}");
+    made(nightly, 25).await;
+    made(off, 25).await;
+    mailer.plan(&state, &tenant).await.unwrap();
+    tenant.revoke_credential(off, "priya").await.unwrap();
+    for _ in 0..2 {
+        mailer.deliver(&state, &tenant, 0).await.unwrap();
+        mailer.plan(&state, &tenant).await.unwrap();
+    }
+    let sent = outside.sent()[mark..].to_vec();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(
+        (sent[0].0.as_str(), sent[0].1.as_str()),
+        (
+            "priya@example.test",
+            "An API token is about to stop working"
+        )
+    );
+    assert!(sent[0].2.contains(&nightly.to_string()));
+    assert!(!sent[0].2.contains(&short.to_string()) && !sent[0].2.contains(&off.to_string()));
     f.store.close().await;
     f.admin.close().await;
 }

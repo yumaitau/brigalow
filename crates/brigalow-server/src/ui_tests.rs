@@ -141,7 +141,37 @@ fn token(id: u128, owner: &str, days: i64) -> brigalow_store::identity::Token {
         project: "Internal scripts".into(),
         policy: "uploads".into(),
         ends: NOW + days * 86_400,
+        made: Some(NOW - 86_400),
     }
+}
+#[test]
+fn a_token_is_warned_about_before_it_ends_but_not_if_it_was_only_for_a_few_days() {
+    let with = |lasts: i64, left: i64| brigalow_store::identity::Token {
+        ends: NOW + left,
+        made: Some(NOW + left - lasts),
+        ..token(1, "priya", 0)
+    };
+    const DAY: i64 = 86_400;
+    let month = 30 * DAY;
+    for (left, mark) in [
+        (5 * DAY + 1, None),
+        (5 * DAY, Some(5)),
+        (DAY + 1, Some(5)),
+        (DAY, Some(1)),
+        (1, Some(1)),
+        (0, None),
+        (-DAY, None),
+    ] {
+        assert_eq!(with(month, left).warning(NOW), mark, "{left}");
+    }
+    assert_eq!(with(3 * DAY, DAY).warning(NOW), None);
+    assert_eq!(with(7 * DAY, DAY).warning(NOW), Some(1));
+    // Nobody recorded when the older ones were made.
+    let old = brigalow_store::identity::Token {
+        made: None,
+        ..with(month, DAY)
+    };
+    assert_eq!(old.warning(NOW), Some(1));
 }
 #[test]
 fn the_users_page_says_what_is_wrong_with_the_roles() {
@@ -1278,6 +1308,7 @@ fn overview(viewer: &str) -> HomeTemplate {
         }),
         daily: Default::default(),
         old_list: None,
+        ending_tokens: 0,
     }
 }
 fn waiting(name: &str, who: &str, who_can: Option<&str>) -> Pending {
@@ -1419,6 +1450,7 @@ fn pages() -> Vec<(&'static str, String)> {
                         windows_down: true,
                     },
                     old_list: Some(12),
+                    ending_tokens: 1,
                     ..overview("alex")
                 }
                 .render(),

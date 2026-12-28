@@ -362,6 +362,7 @@ Brigalow can email people from a Microsoft 365 mailbox when something needs them
 | Administrators | A signed file turns up on a threat list |
 | Administrators | Someone chooses when old files will be deleted |
 | Administrators | The audit log hasn't reached your SIEM for an hour, or a threat list hasn't updated for a day |
+| Administrators | An API token stops working in 5 days, and again a day before. Ones made to last less than a week are left out |
 | Administrators and key custodians | A signing certificate expires in 60, 30, 14, 7 or 1 days, or has expired. Certificates that renew themselves are left out |
 
 Several things for one person go in one email. If something is dealt with before the email goes, it's left out.
@@ -977,6 +978,9 @@ A token can upload the same types of file as the person who made it. For a progr
 
 3. Copy `token` from the answer straight into your build system's secret store. Brigalow can't show it again.
 4. **Users** now lists the token under **API tokens**, with its ID. You need that to turn it off.
+5. **Note where you put it,** with its ID. Brigalow can't tell you which build system or computer uses it.
+
+**Before it runs out,** the **Overview** warns administrators from 5 days before, and they get an email then and again a day before. Make a new token, put it where the old one was, then turn the old one off. The warning goes when you do. Tokens made to last less than a week don't have a warning.
 
 ## Let someone send thousands of files
 

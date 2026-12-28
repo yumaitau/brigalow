@@ -176,6 +176,10 @@ A token can upload the same types of file as the person who made it. For a progr
 
 4.  **Users** now lists the token under **API tokens**, with its ID. You need that to turn it off.
 
+5.  **Note where you put it,** with its ID. Brigalow can’t tell you which build system or computer uses it.
+
+**Before it runs out,** the **Overview** warns administrators from 5 days before, and they get an email then and again a day before. Make a new token, put it where the old one was, then turn the old one off. The warning goes when you do. Tokens made to last less than a week don’t have a warning.
+
 ## 12.7 Let someone send thousands of files
 
 `Send-ForSigning.ps1` sends a folder of any size from PowerShell, and saves the signed copies. Give the person who runs it:

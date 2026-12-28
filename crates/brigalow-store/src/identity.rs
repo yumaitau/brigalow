@@ -18,6 +18,21 @@ pub struct Token {
     pub project: String,
     pub policy: String,
     pub ends: i64,
+    /// Not recorded for ones made before December 2026.
+    pub made: Option<i64>,
+}
+impl Token {
+    /// How many days before it ends this is due a warning, or `None` if it isn't. One made to last less than a week
+    /// doesn't need any: whoever made it knows.
+    pub fn warning(&self, now: i64) -> Option<i64> {
+        const DAY: i64 = 86_400;
+        if self.ends <= now || self.made.is_some_and(|made| self.ends - made < 7 * DAY) {
+            return None;
+        }
+        [1, 5]
+            .into_iter()
+            .find(|days| self.ends - now <= days * DAY)
+    }
 }
 impl Tenant {
     pub async fn policy_key(&self, id: Uuid) -> Result<Option<Uuid>, Error> {
@@ -75,10 +90,10 @@ impl Tenant {
     /// Every API token that still works, the first to end first. Never the token itself, which isn't kept.
     pub async fn working_tokens(&self) -> Result<Vec<Token>, Error> {
         let mut tx = self.begin().await?;
-        type Row = (Uuid, Option<String>, String, String, i64);
+        type Row = (Uuid, Option<String>, String, String, i64, Option<i64>);
         let rows: Vec<Row> = sqlx::query_as(
             "SELECT c.id, c.principal->>'credential_owner' AS owner, j.name AS project, coalesce(p.name,'') AS policy,
-                    extract(epoch FROM c.expires_at)::bigint AS ends
+                    extract(epoch FROM c.expires_at)::bigint AS ends, extract(epoch FROM c.made_at)::bigint AS made
              FROM brigalow.credentials c
              JOIN brigalow.projects j ON j.org_id=c.org_id AND j.id=c.project_id
              JOIN brigalow.policies p ON p.org_id=c.org_id AND p.id=c.policy_id
@@ -91,12 +106,13 @@ impl Tenant {
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
-        let token = |(id, owner, project, policy, ends): Row| Token {
+        let token = |(id, owner, project, policy, ends, made): Row| Token {
             id,
             owner,
             project,
             policy,
             ends,
+            made,
         };
         Ok(rows.into_iter().map(token).collect())
     }

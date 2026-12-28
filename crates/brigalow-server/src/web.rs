@@ -1075,6 +1075,8 @@ pub(crate) struct HomeTemplate {
     pub daily: brigalow_store::intake::Daily,
     /// How many days old the list of malware is, if it needs refreshing.
     pub old_list: Option<i64>,
+    /// API tokens that stop working soon.
+    pub ending_tokens: usize,
 }
 pub async fn home(
     State(state): State<AppState>,
@@ -1094,13 +1096,21 @@ pub async fn home(
     let can_manage = credential.principal.allows(Action::ManageProject);
     let no_projects = can_manage && state.store.tenant(org).projects().await?.is_empty();
     let tenant = state.store.tenant(org);
-    let (mut daily, old_list) = match credential.principal.allows(Action::ManageIdentity) {
-        true => (
-            tenant.daily().await?,
-            crate::again::old_list(&tenant.scanner_said().await?),
-        ),
-        false => Default::default(),
-    };
+    let now = auth::now();
+    let (mut daily, old_list, ending_tokens) =
+        match credential.principal.allows(Action::ManageIdentity) {
+            true => (
+                tenant.daily().await?,
+                crate::again::old_list(&tenant.scanner_said().await?),
+                tenant
+                    .working_tokens()
+                    .await?
+                    .iter()
+                    .filter(|t| t.warning(now).is_some())
+                    .count(),
+            ),
+            false => Default::default(),
+        };
     // Turning it off isn't a fault.
     let intake = state.intake.as_ref();
     daily.windows_down &= intake.is_some_and(|s| s.scanner.has_windows());
@@ -1113,6 +1123,7 @@ pub async fn home(
             uploads,
             daily,
             old_list,
+            ending_tokens,
         }
         .render()
         .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?,

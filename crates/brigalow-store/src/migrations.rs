@@ -217,6 +217,13 @@ pub static MIGRATOR: LazyLock<Migrator> = LazyLock::new(|| {
             include_str!("../migrations/0030_on_windows.sql").into_sql_str(),
             false,
         ),
+        Migration::new(
+            31,
+            "token made".into(),
+            MigrationType::Simple,
+            include_str!("../migrations/0031_token_made.sql").into_sql_str(),
+            false,
+        ),
     ])
 });
 

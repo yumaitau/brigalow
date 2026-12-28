@@ -580,6 +580,16 @@ impl Mailer {
                 }
             }
         }
+        for token in tenant.working_tokens().await? {
+            if let Some(mark) = token.warning(now) {
+                alerts.push((
+                    format!("token:{}:{mark}", token.id),
+                    "token",
+                    token.id.to_string(),
+                    json!({ "ends": token.ends }),
+                ));
+            }
+        }
         for feed in state.portal.feeds.iter().filter(|f| f.org == self.org) {
             if let Some(since) = tenant.feed(&feed.name).await?.failing_since {
                 if since + HOUR < now {
@@ -873,6 +883,25 @@ impl Mailer {
                     self.page(&format!("keys/{id}")),
                 ))
             }
+            "token" => {
+                // One that's been turned off since isn't there any more.
+                let working = tenant.working_tokens().await?;
+                let Some(token) = working.iter().find(|t| t.id.to_string() == mail.subject) else {
+                    return Ok(None);
+                };
+                let maker = token.owner.as_deref().map(name);
+                item(
+                    "An API token is about to stop working".into(),
+                    "users#tokens-heading",
+                    vec![
+                        ("Made by", maker.unwrap_or_else(|| "Not recorded".into())),
+                        ("Project", token.project.clone()),
+                        ("ID", token.id.to_string()),
+                        ("Stops working", moment),
+                        ("What to do", "Make a new one, and put it wherever this one is used. If that\u{2019}s been done, turn this one off. The Administrator Guide, guide 12, has the steps.".into()),
+                    ],
+                )
+            }
             "siem" => item(
                 format!("{} isn\u{2019}t getting audit entries", mail.subject),
                 "siem",
@@ -1144,7 +1173,7 @@ impl Mailer {
     }
 }
 /// Every kind of message, in the order they appear, with its heading and button.
-const KINDS: [(&str, &str, &str); 17] = [
+const KINDS: [(&str, &str, &str); 18] = [
     (
         "blocked",
         "Signed files that are now blocked",
@@ -1170,6 +1199,7 @@ const KINDS: [(&str, &str, &str); 17] = [
     ("outcome", "Your upload", "See the details"),
     ("folder-done", "Your folder", "Open the folder"),
     ("certificate", "Signing certificate", "Open the key"),
+    ("token", "API token", "Open Users"),
     ("siem", "Audit log", "Open the page"),
     ("feed", "Threat lists", "Open the page"),
     ("access", "Waiting for access", "Open Users"),
