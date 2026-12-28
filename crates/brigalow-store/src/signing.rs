@@ -18,6 +18,7 @@ impl Tenant {
         Ok(ids)
     }
     /// Commit exclusive dispatch before external I/O. An expired dispatch is never replayed: it comes back failed.
+    /// One whose key was turned off while it waited comes back rejected.
     pub async fn claim_signing_job(&self, id: Uuid) -> Result<Option<SignRequest>, Error> {
         let mut tx = self.begin().await?;
         self.lock_audit(&mut tx).await?;
@@ -48,6 +49,27 @@ impl Tenant {
                 .await?;
             tx.commit().await?;
             return Ok(Some(request));
+        }
+        // The request has the key as it was when it was made. Turning a key off takes the same lock as this, so no
+        // request is claimed after that. The HSM may not refuse by itself: Brigalow can't turn a key off in Azure.
+        let key = request.key.as_ref().map(|k| k.key.id);
+        if let Some(key) = key.filter(|_| request.state == RequestState::Signing) {
+            let off: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM brigalow.signing_keys
+                 WHERE org_id=$1 AND id=$2 AND record->>'state' IN ('disabled','retired'))",
+            )
+            .bind(self.org_id)
+            .bind(key)
+            .fetch_one(&mut *tx)
+            .await?;
+            if off {
+                request.failure = Some("key_off".into());
+                request.state = RequestState::Rejected;
+                self.persist_request(&mut tx, &request, "system", "request.rejected")
+                    .await?;
+                tx.commit().await?;
+                return Ok(Some(request));
+            }
         }
         sqlx::query(
             "UPDATE brigalow.sign_requests SET dispatched=true,

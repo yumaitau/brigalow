@@ -269,7 +269,7 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
         if request.state == RequestState::Signing {
             break request;
         }
-        if request.state == RequestState::Failed {
+        if matches!(request.state, RequestState::Failed | RequestState::Rejected) {
             state.notifications.finished(&tenant, &request);
             return Ok(Some(request));
         }
@@ -357,6 +357,33 @@ type Produced = (
     Option<serde_json::Value>,
     Option<Vec<Vec<u8>>>,
 );
+/// The key that signs this request's attestation, if it may be used right now.
+async fn attestor(
+    state: &AppState,
+    request: &SignRequest,
+) -> std::result::Result<brigalow_core::keys::KeyRecord, brigalow_crypto::Error> {
+    use brigalow_crypto::Error;
+    let service = state.keys.as_ref().ok_or(Error::Unavailable)?;
+    let key = request.key.as_ref().ok_or(Error::Unavailable)?;
+    let policy = request.policy.as_ref().ok_or(Error::Unavailable)?;
+    let org = request.principal.as_ref().ok_or(Error::Unavailable)?.org_id;
+    let id = policy.attestation_key.ok_or(Error::Unavailable)?;
+    let record = state
+        .store
+        .tenant(org)
+        .key(id)
+        .await
+        .map_err(|_| Error::Unavailable)?
+        .ok_or(Error::Unavailable)?;
+    if !record.can_attest(request.project)
+        || record.backend != service.id
+        || record.key.id == key.key.id
+        || record.public_key == key.public_key
+    {
+        return Err(Error::Unavailable);
+    }
+    Ok(record)
+}
 async fn produce(
     state: &AppState,
     request: &SignRequest,
@@ -391,27 +418,10 @@ async fn produce(
             return Err(Error::Certificate);
         }
     }
-    let attestor = if policy.attestation {
-        let org = request.principal.as_ref().ok_or(Error::Unavailable)?.org_id;
-        let id = policy.attestation_key.ok_or(Error::Unavailable)?;
-        let record = state
-            .store
-            .tenant(org)
-            .key(id)
-            .await
-            .map_err(|_| Error::Unavailable)?
-            .ok_or(Error::Unavailable)?;
-        if !record.can_attest(request.project)
-            || record.backend != service.id
-            || record.key.id == key.key.id
-            || record.public_key == key.public_key
-        {
-            return Err(Error::Unavailable);
-        }
-        Some(record)
-    } else {
-        None
-    };
+    if policy.attestation {
+        // Before the file is signed, so a wrong setting doesn't leave a signature that can't be attested.
+        attestor(state, request).await?;
+    }
     let backend = service.backend.clone();
     let record = key;
     let key = key.clone();
@@ -466,7 +476,9 @@ async fn produce(
             output = cms::attach_timestamp(&output, token)?;
         }
     }
-    let attestation = if let Some(attestor) = attestor {
+    let attestation = if policy.attestation {
+        // Looked at again: the timestamp may have taken a while, and someone may have turned this key off meanwhile.
+        let attestor = attestor(state, request).await?;
         let backend = service.backend.clone();
         let request = request.clone();
         Some(

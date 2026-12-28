@@ -1281,6 +1281,35 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
     assert_eq!(head.seq, entries.len() as u64);
     assert_eq!(head.key_id, dedicated_audit_key.id);
 
+    // A key can be turned off while requests wait their turn. None of those is signed, whatever the HSM thinks.
+    let waiting = [Uuid::new_v4(), Uuid::new_v4()];
+    for id in waiting {
+        let sub = submission(online_policy.id, id);
+        let made = tenant.prepare_sign(&submitter, project, sub, true).await;
+        assert_eq!(made.unwrap().state, RequestState::Signing);
+    }
+    let first = tenant.claim_signing_job(waiting[0]).await.unwrap().unwrap();
+    assert_eq!(first.state, RequestState::Signing);
+    let mut off = tenant.key(online_key.key.id).await.unwrap().unwrap();
+    off.state = KeyState::Disabled;
+    tenant
+        .update_key("custodian", "key.disabled", &off)
+        .await
+        .unwrap();
+    let second = tenant.claim_signing_job(waiting[1]).await.unwrap().unwrap();
+    let said = |r: &brigalow_core::policy::SignRequest| (r.state, r.failure.clone());
+    assert_eq!(
+        said(&second),
+        (RequestState::Rejected, Some("key_off".into()))
+    );
+    let stored = tenant.sign_request(waiting[1]).await.unwrap().unwrap();
+    assert_eq!(said(&stored), said(&second));
+    assert!(tenant
+        .claim_signing_job(waiting[1])
+        .await
+        .unwrap()
+        .is_none());
+
     store.close().await;
     admin.close().await;
 }
