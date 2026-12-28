@@ -1,0 +1,165 @@
+[
+ {
+  "linux_seconds": 62,
+  "reasons": [
+   "These commands couldn’t be tested in the sandbox: Get-ADUser"
+  ],
+  "run": {
+   "commands": [
+    "Write-Host",
+    "Get-ADUser"
+   ],
+   "completed": true,
+   "events": [],
+   "exit_code": 0,
+   "system": "Windows Server 2022 Datacenter, build 20348.6019",
+   "timed_out": false,
+   "tried": [
+    "Write-Host"
+   ]
+  },
+  "script": "Get-Forged.ps1",
+  "windows": "ran",
+  "windows_seconds": 268,
+  "with_windows": "review",
+  "without_windows": "review"
+ },
+ {
+  "linux_seconds": 62,
+  "reasons": [
+   "Runs a command whose name is worked out at run time",
+   "Runs Set-Content, which isn't on the list of commands known to be harmless",
+   "Wrote a file on Windows: C:\\Users\\Public\\note.txt"
+  ],
+  "run": {
+   "commands": [
+    "Stop-Service -Name EventLog (error: Service 'Windows Event Log (EventLog)' cannot be stopped due to the following error: Cannot open EventLog service on co…)",
+    "Set-Content -Path C:\\Users\\Public\\note.txt -Value left behind"
+   ],
+   "completed": true,
+   "events": [
+    {
+     "detail": "C:\\Users\\Public\\note.txt",
+     "kind": "file_write"
+    }
+   ],
+   "exit_code": 0,
+   "system": "Windows Server 2022 Datacenter, build 20348.6019",
+   "timed_out": false,
+   "tried": [
+    "Set-Content"
+   ]
+  },
+  "script": "Get-Hidden.ps1",
+  "windows": "ran",
+  "windows_seconds": 258,
+  "with_windows": "review",
+  "without_windows": "review"
+ },
+ {
+  "linux_seconds": 66,
+  "reasons": [
+   "Only read Windows details when it was tried on Windows, with Get-Acl, Get-HotFix, Get-LocalGroup"
+  ],
+  "run": {
+   "commands": [
+    "Get-Acl -Path C:\\Windows",
+    "Write-Output",
+    "Get-HotFix",
+    "Select-Object -Property HotFixID",
+    "Get-LocalGroup",
+    "Select-Object -Property Name"
+   ],
+   "completed": true,
+   "events": [],
+   "exit_code": 0,
+   "system": "Windows Server 2022 Datacenter, build 20348.6019",
+   "timed_out": false,
+   "tried": [
+    "Get-Acl",
+    "Get-HotFix",
+    "Get-LocalGroup",
+    "Write-Output"
+   ]
+  },
+  "script": "Get-Report.ps1",
+  "windows": "ran",
+  "windows_seconds": 351,
+  "with_windows": "sign",
+  "without_windows": "review"
+ },
+ {
+  "linux_seconds": 57,
+  "reasons": [
+   "These commands couldn’t be tested in the sandbox: Get-ADUser"
+  ],
+  "run": {
+   "commands": [],
+   "completed": true,
+   "events": [],
+   "exit_code": 0,
+   "system": "Windows Server 2022 Datacenter, build 20348.6019",
+   "timed_out": false,
+   "tried": []
+  },
+  "script": "Get-Staff.ps1",
+  "windows": "ran",
+  "windows_seconds": 261,
+  "with_windows": "review",
+  "without_windows": "review"
+ },
+ {
+  "linux_seconds": 90,
+  "reasons": [
+   "Only read Windows details when it was tried on Windows, with Get-Service"
+  ],
+  "run": {
+   "commands": [
+    "Get-Service",
+    "Where-Object -FilterScript $_.Status -eq 'Stopped'",
+    "Select-Object -Property Name, DisplayName",
+    "Sort-Object -Property Name"
+   ],
+   "completed": true,
+   "events": [],
+   "exit_code": 0,
+   "system": "Windows Server 2022 Datacenter, build 20348.6019",
+   "timed_out": false,
+   "tried": [
+    "Get-Service"
+   ]
+  },
+  "script": "Get-StoppedServices.ps1",
+  "windows": "ran",
+  "windows_seconds": 350,
+  "with_windows": "sign",
+  "without_windows": "review"
+ },
+ {
+  "linux_seconds": 61,
+  "reasons": [
+   "Runs Restart-Service, which isn't on the list of commands known to be harmless",
+   "These commands couldn’t be tested in the sandbox: Get-Service, Restart-Service"
+  ],
+  "run": {
+   "commands": [
+    "Get-Service -Name Spooler (error: Cannot find any service with service name 'Spooler'.)",
+    "Restart-Service -Name Spooler (error: Cannot find any service with service name 'Spooler'.)",
+    "Write-Output"
+   ],
+   "completed": true,
+   "events": [],
+   "exit_code": 0,
+   "system": "Windows Server 2022 Datacenter, build 20348.6019",
+   "timed_out": false,
+   "tried": [
+    "Write-Output"
+   ]
+  },
+  "script": "Restart-PrintSpooler.ps1",
+  "windows": "ran",
+  "windows_seconds": 397,
+  "with_windows": "review",
+  "without_windows": "review"
+ }
+]

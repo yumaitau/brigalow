@@ -35,13 +35,13 @@ With `nothing`, a person still reads every script. They also see what it ran on 
 - **It shows what an ordinary user can do.** A script that needs an administrator is refused, and the page shows the error.
 - **It's a small Windows,** with fewer services than a real computer. There's no print spooler, for example. A command that asks for something missing fails, so it doesn't count as tried.
 - **There's no domain,** so Active Directory commands can't be tried. They still need a person.
-- **It usually takes about six minutes a script,** nearly all of it fetching the image. One of ours took 14, because Azure was slow to give us a container. Three run at once and three more can wait. The rest go to a person without it.
+- **It usually takes four to seven minutes a script,** nearly all of it fetching the image. One of ours took 14, because Azure was slow to give us a container. Three run at once and three more can wait. The rest go to a person without it.
 - **It's Windows PowerShell 5.1 on Windows Server 2022.** Azure had no room for Windows Server 2025 containers on a private network when we tried.
 - **Programs, installers and macros aren't run.**
 
 ## What a reviewer found
 
-Before this was released, a fresh reviewer tried to get past it. They found six things, all fixed. The worst: PowerShell also writes down what a script prints, so a script could print something that looked like PowerShell saying it had run a command. Now only the start of each entry counts, which a script can't write. That's one of the tests.
+Before this was released, a fresh reviewer tried to get past it. They found six things, all fixed. [The test in Azure](../proof/windows-sandbox/README.md) shows the result. The worst: PowerShell also writes down what a script prints, so a script could print something that looked like PowerShell saying it had run a command. Now only the start of each entry counts, which a script can't write. That's one of the tests.
 
 ## Alternatives
 
