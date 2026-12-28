@@ -21,6 +21,9 @@ Brigalow can email people from a Microsoft 365 mailbox when something needs them
 | Administrators | A signed file turns up on a threat list |
 | Administrators | Someone chooses when old files will be deleted |
 | Administrators | The audit log hasn’t reached your SIEM for an hour, or a threat list hasn’t updated for a day |
+| Administrators and whoever uploaded it | A signed file is blocked afterwards, because of something found later or because a reviewer stopped it |
+| Administrators, and reviewers who can read it | A signed file that nobody read needs a reviewer. One message a day, however many there are |
+| Administrators | Someone ends a hold on a file |
 | Administrators | An API token stops working in 5 days, and again a day before. Ones made to last less than a week are left out |
 | Administrators and key custodians | A signing certificate expires in 60, 30, 14, 7 or 1 days, or has expired. Certificates that renew themselves are left out |
 

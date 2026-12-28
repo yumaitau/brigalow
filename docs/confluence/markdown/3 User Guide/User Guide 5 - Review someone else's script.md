@@ -62,6 +62,7 @@ Brigalow compares the new script with the last version that was signed. The two 
 - **This exact file was approved before** means nothing in it has changed since a reviewer approved it. Brigalow can still tell after it’s deleted its copy. Check that it’s still needed, and that you still agree.
 - If Brigalow has **deleted its copy** of the last version and this file is different, it can’t show what changed. Read it as new.
 - **New** beside a finding means the last version didn’t have it. Read the other findings too, because the code they’re about may have changed.
+- **The same uploader has since sent another file with this name** means this one may be out of date. Read the newer one too, before you decide. If it replaces this one, reject this one and say so. Files that came in two different folders have to have been in the same place.
 - **A reviewer rejected an earlier version** says who and why. Check that it’s been fixed. If it hasn’t, reject this one too.
 
 ![A file that’s exactly the same as one approved before](images/review-same.png)
