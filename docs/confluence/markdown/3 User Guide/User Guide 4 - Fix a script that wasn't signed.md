@@ -40,6 +40,8 @@ For an Office file, see guide 7. For a program or installer, see guide 9.
 
 The page says **Looks like it has a password or key written in it**, and which line it’s on. A reviewer has to look, because everyone who can open the script can read it.
 
+If it’s a real one, don’t wait for the reviewer:
+
 1.  **Change that password or key now,** wherever it’s used. Taking it out of the script isn’t enough, because Brigalow keeps the file you uploaded.
 2.  Have the script ask for it with `Get-Credential`, or get it from a vault your organisation uses.
 3.  Upload the new version.
