@@ -42,18 +42,19 @@ pub struct Remote {
 /// Why Brigalow said no, going by the status alone.
 fn refused(status: u16) -> Why {
     match status {
-        300..=399 => "The server address in the settings file goes to another address. Use that one.".into(),
+        300..=399 => "The server address in the settings file sent this somewhere else, so it stopped. Check the address, and that this network isn\u{2019}t asking you to sign in first.".into(),
         401 => "Brigalow didn\u{2019}t accept BRIGALOW_TOKEN. It may be wrong, expired or revoked.".into(),
         403 => "Brigalow doesn\u{2019}t allow this. BRIGALOW_TOKEN may be for another policy, or the policy\u{2019}s rules, its key or its release window may have refused it.".into(),
         404 => "Brigalow can\u{2019}t find that with this token. Check org, project and policy in the settings file.".into(),
-        429 => "Brigalow is getting too many requests. Wait a minute, then try again.".into(),
+        429 => "Brigalow is getting too many requests with this token. Wait a minute.".into(),
         502 => "Brigalow\u{2019}s signing key or timestamp service failed.".into(),
         500.. => format!("Brigalow isn\u{2019}t working properly at the moment (HTTP {status})."),
         _ => format!("Brigalow didn\u{2019}t accept the request (HTTP {status})."),
     }
 }
 const UNREACHABLE: &str = "Can\u{2019}t reach Brigalow, or make a secure connection to it. Check server and ca_file in the settings file, and the network.";
-const ODD_ANSWER: &str = "The answer didn\u{2019}t come from Brigalow, or was cut short. Check server in the settings file.";
+const ODD_ANSWER: &str =
+    "Couldn\u{2019}t read the answer. It may have been cut short, or not have come from Brigalow.";
 fn decode<T: DeserializeOwned>(
     response: reqwest::Result<reqwest::blocking::Response>,
 ) -> Result<T, Why> {
@@ -68,11 +69,19 @@ fn decode<T: DeserializeOwned>(
     }
     serde_json::from_slice(&bytes).map_err(|_| ODD_ANSWER.into())
 }
+const LOOK_FIRST: &str =
+    "Look at it in Brigalow before you sign again, or there could be two signatures.";
+/// Whether a request that got this answer may have been signed all the same: Brigalow, or something in front of it, can
+/// fail after the key has been used. A plain refusal comes before that.
+fn may_be_signed(status: u16) -> bool {
+    status < 300 || status == 409 || status >= 500
+}
 /// Why a request that Brigalow accepted wasn't signed. Its failure codes are short words, and anything else isn't shown.
 fn unsigned(state: RequestState, failure: Option<&str>, id: Uuid) -> Why {
     let why = match (state, failure) {
-        (RequestState::AwaitingApproval, _) => return format!("Nobody approved request {id} within five minutes, so nothing was signed. Signing again makes a new request, which needs its own approval. Have someone ready to approve it."),
-        (RequestState::Gating | RequestState::Signing, _) => return format!("Request {id} isn\u{2019}t finished after five minutes, and may still be signed. Look at it in Brigalow before you sign again."),
+        (RequestState::AwaitingApproval, _) => return format!("Nobody approved request {id} within five minutes, so your tool has no signature. The request is still open, and can still be approved and signed. Have it rejected before you sign again. A new request needs its own approval, so have someone ready."),
+        (_, Some("signing_outcome_unknown")) => return format!("Signing was interrupted, so request {id} may have been signed. {LOOK_FIRST}"),
+        (RequestState::Gating | RequestState::Signing, _) => return format!("Request {id} isn\u{2019}t finished after five minutes, and may still be signed. {LOOK_FIRST}"),
         (RequestState::Expired, _) => "nobody approved it in time",
         (_, Some("approval_denied")) => "a reviewer said no",
         (_, Some("key_off")) => "the signing key has been turned off",
@@ -210,11 +219,14 @@ impl Remote {
             .bearer_auth(self.token.as_str())
             .json(&input)
             .send();
-        if sent.is_err() {
-            return Err(format!("{UNREACHABLE} Request {id} may have arrived all the same, so look for it in Brigalow before you sign again."));
-        }
-        let mut result: SignRequest =
-            decode(sent).map_err(|why| format!("{why} This was request {id}."))?;
+        let unsure = match &sent {
+            Ok(answer) => may_be_signed(answer.status().as_u16()),
+            Err(_) => true,
+        };
+        let mut result: SignRequest = decode(sent).map_err(|why| match unsure {
+            true => format!("{why} Request {id} may have been signed all the same. {LOOK_FIRST}"),
+            false => format!("{why} This was request {id}, and it wasn\u{2019}t signed."),
+        })?;
         let deadline = Instant::now() + Duration::from_secs(300);
         while matches!(
             result.state,
@@ -229,7 +241,8 @@ impl Remote {
                 self.config.server, self.config.org
             );
             let asked = self.client.get(status).bearer_auth(self.token.as_str());
-            result = decode(asked.send()).map_err(|why| format!("{why} Request {id} may still be signed, so look at it in Brigalow before you sign again."))?;
+            result = decode(asked.send())
+                .map_err(|why| format!("{why} Request {id} may still be signed. {LOOK_FIRST}"))?;
         }
         if result.state != RequestState::Signed {
             return Err(unsigned(result.state, result.failure.as_deref(), id));
@@ -321,6 +334,17 @@ mod tests {
         assert!(!odd.contains("elsewhere") && !odd.contains('\u{1b}'));
         // Signing again after a wait for approval starts another wait, so it must never just say to try again.
         let waiting = unsigned(RequestState::AwaitingApproval, None, id);
-        assert!(waiting.contains("needs its own approval"));
+        assert!(
+            waiting.contains("still open") && waiting.contains("rejected before you sign again")
+        );
+        // Nor may anything say it wasn't signed when it might have been.
+        for status in [200, 201, 202, 409, 500, 502, 503, 504] {
+            assert!(may_be_signed(status), "{status}");
+        }
+        for status in [302, 400, 401, 403, 404, 422, 429] {
+            assert!(!may_be_signed(status), "{status}");
+        }
+        let unknown = unsigned(RequestState::Failed, Some("signing_outcome_unknown"), id);
+        assert!(unknown.contains("may have been signed"));
     }
 }

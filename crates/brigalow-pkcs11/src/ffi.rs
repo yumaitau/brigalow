@@ -110,6 +110,8 @@ pub unsafe extern "C" fn C_Initialize(args: *mut c_void) -> CK_RV {
                 CKR_OK
             }
             Err(why) => {
+                // Nobody else should wait while this is written.
+                drop(guard);
                 say(&why);
                 CKR_FUNCTION_FAILED
             }
@@ -662,6 +664,7 @@ unsafe fn finish_sign(
     require_hash: bool,
 ) -> CK_RV {
     let mut prepared: Option<(Arc<Remote>, [u8; 32])> = None;
+    let mut not_sha256 = false;
     let prep_rv = state(|s| {
         if len.is_null() {
             return CKR_ARGUMENTS_BAD;
@@ -699,11 +702,14 @@ unsafe fn finish_sign(
                 CKR_OK
             }
             Err(e) => {
-                say("Only SHA-256 signatures are allowed. Set your signing tool to use SHA-256.");
+                not_sha256 = true;
                 e
             }
         }
     });
+    if not_sha256 {
+        say("Only SHA-256 signatures are allowed. Set your signing tool to use SHA-256.");
+    }
     if prep_rv != CKR_OK {
         return prep_rv;
     }
