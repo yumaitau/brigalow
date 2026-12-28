@@ -111,6 +111,11 @@ jobs:
           persist-credentials: false
       - name: Trying scripts on Windows, in the sandbox's own image
         run: |
+          # GitHub's computers have Docker, but don't always start it.
+          if ((Get-Service docker).Status -ne 'Running') { Start-Service docker }
+          foreach ($try in 1..30) { docker info *> $null; if (-not $LASTEXITCODE) { break }; Start-Sleep 2 }
+          docker info --format '{{.OSType}} containers on {{.OperatingSystem}}'
+          if ($LASTEXITCODE) { throw "Docker didn't start." }
           docker build --target test --tag windows-sandbox-test deploy/sandbox-windows
           if ($LASTEXITCODE) { throw 'The Windows sandbox failed its tests.' }
   windows:
