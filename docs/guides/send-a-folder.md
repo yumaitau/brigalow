@@ -51,6 +51,7 @@ It stops once every file has been checked. **Files that need a reviewer don't ho
 | `-Application` | Signs in as you. It's the ID of Brigalow's app in Microsoft Entra |
 | `-Tenant` | Your Microsoft Entra tenant, if your Azure CLI knows about more than one |
 | `-Ticket` | A change or ticket number to show with every file |
+| `-RemoveSignatures` | Takes old signatures off your scripts before sending them. [When to use it](#if-your-scripts-are-already-signed) |
 | `-BatchSize` | How many files to send as one folder. The usual number is 1,000, which is also the most |
 
 ## Read the result
@@ -66,9 +67,20 @@ Signed copies are in the same places under `-SignedFolder`. `Signing results.csv
 | **Blocked** or **Rejected** | It's dangerous, or a reviewer said no | Follow the link to see why. Fix the original, then run it again |
 | **Couldn't finish** | Something went wrong during the checks | Run it again |
 | **Not reviewed in time** | Nobody decided before the time limit | Run it again to ask again |
-| **Can't be signed** | It's already signed, too big, or a kind that can't have a signature, such as `.bat` | Read the details |
+| **Can't be signed** | It's already signed, too big, or a kind that can't have a signature, such as `.bat` | Read the details. If it's your own script and already signed, use `-RemoveSignatures` |
 
 `$LASTEXITCODE` is 0 if everything that can be signed is, 2 if some are waiting for a reviewer, 3 if some weren't signed, and 1 if it had to stop.
+
+## If your scripts are already signed
+
+Brigalow doesn't accept a script that's already signed, because a second signature would hide the first. If your organisation wrote the scripts and signed them another way, add `-RemoveSignatures`:
+
+- Each script is sent without its old signature, exactly as it was before it was signed. Brigalow then checks it like any other, and a person may have to approve it.
+- **Your own files don't change.** Replace them with the signed copies when you're ready.
+- `Signing results.csv` says which scripts this was done to. Its SHA-256 is for the script without the old signature, so `Get-FileHash` gives a different one for your file.
+- It only takes off a whole signature at the very end of a script. If there's anything odd about it, such as code after it, the script is left out as before. Look at those yourself.
+
+**Don't use it for a supplier's scripts.** Trust the supplier's certificate instead, so people can still see who wrote them. Office files don't need it, because Brigalow replaces their old signatures itself.
 
 ## Run it every night
 

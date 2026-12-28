@@ -70,6 +70,11 @@ next build after it's approved collects it.
 .PARAMETER Ticket
 A change or ticket number to show with every file.
 
+.PARAMETER RemoveSignatures
+Takes the old signature off each script before sending it, for scripts you've signed before. Brigalow doesn't accept signed
+ones, because a second signature would hide the first. Your own files don't change. Don't use it for a supplier's scripts:
+trust the supplier's certificate instead. Office files don't need it.
+
 .EXAMPLE
 .\Send-ForSigning.ps1 -Folder D:\ToSign -SignedFolder D:\Signed -Server https://brigalow.example.gov.au -Organisation 11111111-1111-1111-1111-111111111111 -Project 22222222-2222-2222-2222-222222222222
 #>
@@ -116,6 +121,8 @@ param(
 
     [ValidateLength(0, 100)]
     [string] $Ticket = '',
+
+    [switch] $RemoveSignatures,
 
     [Parameter(ParameterSetName = 'Folder')]
     [ValidateRange(1, 1000)]
@@ -334,6 +341,36 @@ function Invoke-Brigalow {
 }
 function ConvertTo-Body { param($Value) , [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json $Value -Compress)) }
 function ConvertFrom-Answer { param($Answer) [Text.Encoding]::UTF8.GetString($Answer.Bytes) | ConvertFrom-Json }
+function Get-Unsigned {
+    # A script without the signature at its end, or nothing if there isn't one. Only a whole signature is taken off, with
+    # nothing else in it and nothing after it. Brigalow refuses anything else, and somebody should look at it.
+    param([string] $Path, [byte[]] $Bytes)
+    $type = [IO.Path]::GetExtension($Path)
+    if ($type -notin $scriptTypes) { return }
+    # Each byte or pair of bytes becomes one letter, so a place in the text is a place in the file.
+    $wide = $Bytes.Length -ge 2 -and $Bytes[0] -eq 0xff -and $Bytes[1] -eq 0xfe
+    $text = $(if ($wide) { [Text.Encoding]::Unicode } else { [Text.Encoding]::GetEncoding(28591) }).GetString($Bytes)
+    $open, $shut = if ($type -eq '.ps1xml') { '<!-- ', ' -->' } else { '# ', '' }
+    $at = $text.IndexOf("`n${open}SIG # Begin signature block", [StringComparison]::Ordinal)
+    if ($at -lt 0) { return }
+    # The line break before it was added with it.
+    if ($at -gt 0 -and $text[$at - 1] -eq "`r") { $at-- }
+    $whole = '\A\r?\n{0}SIG # Begin signature block{1}\r?\n(?:{0}[A-Za-z0-9+/=]+{1}\r?\n)+{0}SIG # End signature block{1}\s*\z' -f $open, $shut
+    if (-not [regex]::IsMatch($text.Substring($at), $whole)) { return }
+    $left = New-Object byte[] $(if ($wide) { 2 * $at } else { $at })
+    [Array]::Copy($Bytes, $left, $left.Length)
+    , $left
+}
+function Read-File {
+    # What to send for a file, which is all of it unless its old signature is coming off.
+    param([string] $Path)
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    if ($RemoveSignatures) {
+        $left = Get-Unsigned $Path $bytes
+        if ($null -ne $left) { $unsigned[$Path] = $true; $bytes = $left }
+    }
+    , $bytes
+}
 function Get-Sha256 {
     param([byte[]] $Bytes)
     $hasher = [Security.Cryptography.SHA256]::Create()
@@ -489,7 +526,7 @@ function Send-File {
     if (-not $File.Send) { $path += '&skipped=not_sent' }
     elseif ($File.Size -gt $biggest) { $path += '&skipped=big' }
     else {
-        try { $body = [IO.File]::ReadAllBytes($File.FullName) } catch { $path += '&skipped=unreadable' }
+        try { $body = Read-File $File.FullName } catch { $path += '&skipped=unreadable' }
     }
     if ($body.Length) { $File.Sha256 = Get-Sha256 $body }
     # Brigalow only takes so many at a time. While it catches up, collect what's ready.
@@ -505,6 +542,8 @@ function Send-File {
 }
 
 $marked = @{}
+# Files sent without the signature they had.
+$unsigned = @{}
 function Write-Finding {
     # Each has to stay on one line, because Visual Studio Code turns a line into a mark in the script. It also keeps only
     # one for each place, so findings about the same line start a letter apart.
@@ -521,7 +560,8 @@ function Send-OneFile {
     $called = [IO.Path]::GetFileName($Path)
     if ([IO.Path]::GetExtension($Path) -notin $sendTypes) { throw [StopSending] "$called isn't a kind of file that can be sent from here. Use Brigalow's website for programs and installers." }
     if ((New-Object IO.FileInfo($Path)).Length -gt $biggest) { throw [StopSending] "$called is too big. The most is $($biggest / 1MB) MB." }
-    $bytes = [IO.File]::ReadAllBytes($Path)
+    $bytes = Read-File $Path
+    if ($unsigned.Count) { Say "Sending $called without its old signature. Your own file hasn't changed." }
     $sha256 = Get-Sha256 $bytes
     # Its lines, to put each mark where the code starts. An Office file's lines are in its macros, not here.
     $isScript = [IO.Path]::GetExtension($Path) -in $scriptTypes
@@ -752,7 +792,7 @@ try {
     if ($batches.Count) {
         foreach ($file in $files.Values) {
             if (-not $file.Send -or $file.Size -gt $biggest) { continue }
-            try { $file.Sha256 = Get-Sha256 ([IO.File]::ReadAllBytes($file.FullName)) } catch { continue }
+            try { $file.Sha256 = Get-Sha256 (Read-File $file.FullName) } catch { continue }
         }
         # The last run may have saved a copy already. It's only worth having if the original hasn't changed since.
         if ([IO.File]::Exists($report)) {
@@ -769,7 +809,7 @@ try {
     if ($Pipeline) {
         foreach ($file in $files.Values) {
             if (-not $file.Send -or $file.Size -gt $biggest) { continue }
-            try { $file.Sha256 = Get-Sha256 ([IO.File]::ReadAllBytes($file.FullName)) } catch { continue }
+            try { $file.Sha256 = Get-Sha256 (Read-File $file.FullName) } catch { continue }
         }
         Update-Known @($files.Values | Where-Object { $_.Sha256 })
         Say "Already signed, and not changed since: $already of $(Get-Number @($files.Values | Where-Object { $_.Send }).Count 'file')."
@@ -850,6 +890,7 @@ try {
         if ($said) {
             $result = if ($names.ContainsKey($said.status)) { $names[$said.status] } else { $said.status }
             if (-not $details) { $details = $said.message }
+            if (-not $details -and $unsigned[$file.FullName]) { $details = 'Sent without its old signature' }
             if ($said.id) { $link = "$site/orgs/$Organisation/scripts/$($said.id)" }
         }
         if ($file.Saved) {
@@ -880,6 +921,15 @@ try {
     Say ''
     Say "Full report: $report"
     if ($counts['Needs review']) { Say "$($counts['Needs review']) $(if ($counts['Needs review'] -eq 1) { 'needs' } else { 'need' }) a reviewer. Run this again when they've decided." }
+    if ($unsigned.Count) { Say "$(Get-Number $unsigned.Count 'script') had an old signature, which was taken off before sending. Your own files haven't changed." }
+    elseif (-not $RemoveSignatures) {
+        $old = 0
+        foreach ($file in $files.Values) {
+            if (-not $file.Answer -or $file.Answer.status -ne 'left_out' -or $file.Size -gt $biggest) { continue }
+            try { if ($null -ne (Get-Unsigned $file.FullName ([IO.File]::ReadAllBytes($file.FullName)))) { $old++ } } catch { continue }
+        }
+        if ($old) { Say "$(Get-Number $old 'script') couldn't be sent because of an old signature. If your organisation wrote $(if ($old -eq 1) { 'it' } else { 'them' }), run this again with -RemoveSignatures." }
+    }
     if ($Pipeline) { Show-Findings; Write-Summary $all }
     $lost = @('Blocked', 'Rejected', 'Not reviewed in time', 'Couldn''t finish', 'Not sent' | Where-Object { $counts[$_] }).Count
     if ($Pipeline) {

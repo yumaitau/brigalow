@@ -461,6 +461,71 @@ try {
     $src = $from2
     foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $kept[$name]) }
 
+    # Scripts signed before Brigalow, with their old signatures taken off on the way.
+    $env:BRIGALOW_TOKEN = "brg_$org.good"
+    $old = Join-Path $work 'Old scripts'
+    $oldOut = Join-Path $work 'Old scripts signed'
+    [void] [IO.Directory]::CreateDirectory($old)
+    $bom = { param($Encoding, $Text) [byte[]] ($Encoding.GetPreamble() + $Encoding.GetBytes($Text)) }
+    $utf8 = New-Object Text.UTF8Encoding($true)
+    $wide = New-Object Text.UnicodeEncoding($false, $true)
+    $block = "`r`n# SIG # Begin signature block`r`n# MIIFuQYJKoZIhvcNAQcCoIIF`r`n# qjCCBaYCAQExDzANBgkqhk==`r`n# SIG # End signature block`r`n"
+    $accent = "Get-Date # caf$([char] 0xe9) $([char] 0x65e5)`r`n"
+    # What each one was before it was signed, and what's in the file now.
+    $was = @{
+        'Plain.ps1' = @((& $bom $utf8 "Get-Date`r`n"), (& $bom $utf8 "Get-Date`r`n$block"))
+        'Accent.psm1' = @((& $bom $utf8 $accent), (& $bom $utf8 ($accent + $block)))
+        'Wide.ps1' = @((& $bom $wide $accent), (& $bom $wide ($accent + $block)))
+        'No end.ps1' = @((& $bom $utf8 'Get-Date'), (& $bom $utf8 "Get-Date$block"))
+        'Linux.ps1' = @((& $bom $utf8 "Get-Date`n"), (& $bom $utf8 "Get-Date`n$($block.Replace("`r", ''))"))
+        'Shapes.ps1xml' = @((& $bom $utf8 "<Types/>`r`n"), (& $bom $utf8 "<Types/>`r`n`r`n<!-- SIG # Begin signature block -->`r`n<!-- MIIFuQ== -->`r`n<!-- SIG # End signature block -->`r`n"))
+        'Never signed.ps1' = @((& $bom $utf8 "Get-Host`r`n"), (& $bom $utf8 "Get-Host`r`n"))
+    }
+    if ($env:OS -eq 'Windows_NT') {
+        # Real signatures, made by Windows.
+        $made = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Send-ForSigning test' -CertStoreLocation Cert:\CurrentUser\My
+        try {
+            foreach ($name in 'Real.ps1', 'Real wide.ps1', 'Real.psd1') {
+                $encoding = if ($name -like '*wide*') { $wide } else { $utf8 }
+                $before2 = & $bom $encoding $accent
+                [IO.File]::WriteAllBytes((Join-Path $old $name), $before2)
+                [void] (Set-AuthenticodeSignature -LiteralPath (Join-Path $old $name) -Certificate $made)
+                $was[$name] = @($before2, [IO.File]::ReadAllBytes((Join-Path $old $name)))
+            }
+        } finally { Remove-Item -LiteralPath $made.PSPath }
+        Check 'Windows really signed the test scripts' (@('Real.ps1', 'Real wide.ps1', 'Real.psd1' | Where-Object { $was[$_][1].Length -gt $was[$_][0].Length + 500 }).Count -eq 3)
+    }
+    foreach ($name in $was.Keys) { [IO.File]::WriteAllBytes((Join-Path $old $name), $was[$name][1]) }
+    # None of these is a whole signature at the end, so nothing may be taken out of them.
+    $strange = @{
+        'Code after.ps1' = "Get-Date`r`n${block}Remove-Item C:\`r`n"
+        'Code inside.ps1' = "Get-Date`r`n$($block.Replace('# qj', "Remove-Item C:\`r`n# qj"))"
+        'Words inside.ps1' = "Get-Date`r`n$($block.Replace('# qj', "# not a signature`r`n# qj"))"
+        'Two.ps1' = "Get-Date`r`n$block$block"
+        'Cut short.ps1' = "Get-Date`r`n`r`n# SIG # Begin signature block`r`n# MIIFuQ==`r`n"
+    }
+    foreach ($name in $strange.Keys) { [IO.File]::WriteAllBytes((Join-Path $old $name), (& $bom $utf8 $strange[$name])) }
+    $hash = { param($Bytes) $sha = [Security.Cryptography.SHA256]::Create(); -join ($sha.ComputeHash([byte[]] $Bytes) | ForEach-Object { $_.ToString('x2') }) }
+    $signedBefore = @($was.Keys | Where-Object { $_ -ne 'Never signed.ps1' -and $_ -notlike '*.ps1xml' })
+    $files1 = @(Get-ChildItem $old -File | Sort-Object Name | ForEach-Object { (Get-FileHash -LiteralPath $_.FullName).Hash })
+    $kept1 = & $run @() $oldOut $old
+    $all = & $results $oldOut
+    Check 'signed scripts are left out unless you ask, and it says how' (@($signedBefore | Where-Object { $all[$_].Result -eq 'Can''t be signed' }).Count -eq $signedBefore.Count -and $kept1.Said -like "*couldn't be sent because of an old signature*-RemoveSignatures*")
+    $taken = & $run @('-RemoveSignatures') $oldOut $old
+    $all = & $results $oldOut
+    Check 'what''s sent is exactly what was there before it was signed' (-not @($was.Keys | Where-Object { $all[$_].'SHA-256 of the original' -ne (& $hash $was[$_][0]) }).Count)
+    Check 'they come back signed, and the report says what was done' (-not @($signedBefore | Where-Object { $all[$_].Result -ne 'Signed' -or $all[$_].Details -ne 'Sent without its old signature' }).Count -and $all['Never signed.ps1'].Result -eq 'Signed' -and -not $all['Never signed.ps1'].Details -and $taken.Said -like '*taken off before sending*')
+    Check 'anything odd about a signature leaves the script alone' (-not @($strange.Keys | Where-Object { $all[$_].Result -ne 'Can''t be signed' -or [IO.File]::Exists((Join-Path $oldOut $_)) }).Count)
+    [void] (& $log)
+    $once = & $run @('-RemoveSignatures') $oldOut $old
+    Check 'running it again sends none of them twice' (-not @(& $log | Where-Object { $_.What -eq 'file' -and $was.ContainsKey($_.Name) }).Count)
+    Check 'the signed files on this computer don''t change' (-not (Compare-Object $files1 @(Get-ChildItem $old -File | Sort-Object Name | ForEach-Object { (Get-FileHash -LiteralPath $_.FullName).Hash })))
+    $ErrorActionPreference = 'Continue'
+    $single = & $shell -NoProfile -ExecutionPolicy Bypass -File $tool -OneFile (Join-Path $old 'Accent.psm1') -Server $site -Organisation $org -Project $project -Every 1 -RemoveSignatures 2>&1 | Out-String
+    $singleCode = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    Check 'one script can go the same way' ($singleCode -eq 0 -and $single -like '*without its old signature*' -and [IO.File]::Exists((Join-Path $old 'Signed/Accent.psm1')))
+
     # As a person, with a stand-in for the Azure CLI. The session ends part way, as a real one does after an hour.
     $env:BRIGALOW_TOKEN = $null
     $app = [string] [guid]::NewGuid()

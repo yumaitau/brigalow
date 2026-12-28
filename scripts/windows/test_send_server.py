@@ -14,6 +14,10 @@ TOKENS = {"Bearer brg_" + ORG + ".good": "one", "Bearer brg_" + ORG + ".newer": 
 SESSIONS = {}
 PIPELINES = {}
 SIGNED_MARK = b"# SIG # Begin signature block"
+def is_signed(body):
+    """Like Brigalow, which reads a script as text first, whatever it's saved as."""
+    text = body.decode("utf-16", "replace") if body.startswith(b"\xff\xfe") else body.decode("utf-8", "replace")
+    return "SIG # Begin signature block" in text
 folders, uploads, log = {}, {}, []
 trouble = {"429": 0, "503": 0, "401": 0}
 key_state = {"current": 1, "disabled": set(), "block_on_download": False}
@@ -160,7 +164,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer(200, {"files": [{"name": u["path"].split("/")[-1], "sha256": u["sha256"], "id": u["id"], "status": "blocked" if u["blocked_since"] else status(u), "message": "", "settled": True} for u in mine]})
         if method == "POST" and what == ["projects", PROJECT, "scripts"]:
             note("one", query["name"], query.get("reference", ""))
-            if SIGNED_MARK in body:
+            if is_signed(body):
                 return self.answer(422, {"error": "This script already has a signature block. Upload your original instead."})
             made = {"id": str(uuid.uuid4()), "owner": owner, "path": query["name"], "content": body, "sha256": hashlib.sha256(body).hexdigest(), "status": "scanning", "looks": 0, "key": None, "blocked_since": False, "failure": None}
             uploads[made["id"]] = made
@@ -210,7 +214,7 @@ class Handler(BaseHTTPRequestHandler):
             if query.get("skipped"):
                 files[path] = "It can't be signed here (" + query["skipped"] + ")"
                 return self.answer(200, {"result": "left_out", "message": files[path]})
-            if SIGNED_MARK in body:
+            if is_signed(body):
                 files[path] = "It already has a signature"
                 return self.answer(200, {"result": "left_out", "message": files[path]})
             if b"FORMULA_MSG" in body:
