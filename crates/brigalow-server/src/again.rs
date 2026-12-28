@@ -325,8 +325,7 @@ pub(crate) async fn blocked(
 ) -> std::result::Result<BTreeSet<Uuid>, Error> {
     let tenant = state.store.tenant(org);
     let feeds = crate::threats::of(&state.portal.threats, org);
-    let most = i64::try_from(files.len()).unwrap_or(i64::MAX);
-    let late = crate::threats::late_among(&feeds, &tenant, Some(files), most).await?;
+    let late = crate::threats::late_among(&feeds, &tenant, Some(files), files.len()).await?;
     let mut blocked: BTreeSet<Uuid> = tenant.blocked_since(files).await?.into_iter().collect();
     blocked.extend(late.into_iter().map(|l| l.intake));
     Ok(blocked)

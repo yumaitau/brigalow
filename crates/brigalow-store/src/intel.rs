@@ -1,7 +1,7 @@
 //! Threat feeds, what they list, and which scripts mention any of it.
 use crate::*;
 use brigalow_core::intel::{parents, within, Kind, Match, Observable};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One indicator, already in the form scripts are compared in.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +43,8 @@ pub struct LateMatch {
     pub script: String,
     pub found_at: i64,
     pub found: Match,
+    /// Something else in this script was listed before, so people may have heard about that and not this.
+    pub again: bool,
 }
 /// Only indicators that apply today.
 macro_rules! current {
@@ -338,9 +340,11 @@ current!(),
         tx.commit().await?;
         Ok(ids)
     }
-    /// Finds signed scripts that a feed has listed since, and records each one once. A script whose
+    /// Finds signed scripts that a feed has listed since, and records one match for each, up to
+    /// 100 at a time. A script whose
     /// reviewer already saw a threat finding isn't news. Ignored matches are skipped so they can't
-    /// mask a real match on the same script.
+    /// mask a real match on the same script. If the recorded one is ignored later, or its feed is gone,
+    /// the script is looked at again, because it may match something else too.
     pub async fn find_late_matches(
         &self,
         feeds: &[String],
@@ -364,19 +368,36 @@ current!(),
         const PAGE: usize = 2000;
         const MOST: usize = 100;
         let mut tx = self.begin().await?;
-        let (mut after, mut found): (Uuid, Vec<LateMatch>) = (Uuid::nil(), vec![]);
+        // Where the last page ended. One script can fill several pages, and all of it has to be read: the entries
+        // that come first may be ignored ones.
+        let mut after = (Uuid::nil(), [const { String::new() }; 4]);
+        let mut best: BTreeMap<Uuid, LateMatch> = BTreeMap::new();
+        // Scripts whose every recorded match has stopped counting.
+        let known: Vec<(Json<Match>, Vec<Uuid>)> = sqlx::query_as(
+            "SELECT match, array_agg(intake_id) FROM brigalow.late_matches WHERE org_id=$1 GROUP BY match",
+        )
+        .bind(self.org_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let (counts, rest): (Vec<_>, Vec<_>) = known
+            .into_iter()
+            .partition(|(m, _)| feeds.contains(&m.feed) && !ignored(m));
+        let counts: BTreeSet<Uuid> = counts.into_iter().flat_map(|(_, ids)| ids).collect();
+        let rest: BTreeSet<Uuid> = rest.into_iter().flat_map(|(_, ids)| ids).collect();
+        let reopened: Vec<Uuid> = rest.difference(&counts).copied().collect();
         // Reading needs no lock, and usually finds nothing. A listed domain covers the ones under it, so each
         // domain in a script is also looked up by its parents. That way an index does the work.
-        while found.len() < MOST {
-            let mut rows: Vec<Row> = sqlx::query_as(concat!(
+        while best.len() < MOST {
+            let rows: Vec<Row> = sqlx::query_as(concat!(
                 "WITH said AS (
                      SELECT o.intake_id, o.kind, o.value, o.line, s.record->>'name' AS script
                      FROM brigalow.script_observables o
                      JOIN brigalow.sign_requests r ON r.org_id=o.org_id AND r.id=o.intake_id AND r.state='signed'
                      JOIN brigalow.script_intakes s ON s.org_id=o.org_id AND s.id=o.intake_id
-                     WHERE o.org_id=$1 AND o.intake_id>$3
+                     WHERE o.org_id=$1 AND o.intake_id>=$3
                        AND NOT coalesce(s.record->'verdict'->'reasons', '[]'::jsonb) @> '[{\"rule\":\"threat-list\"}]'::jsonb
-                       AND NOT EXISTS (SELECT 1 FROM brigalow.late_matches l WHERE l.org_id=o.org_id AND l.intake_id=o.intake_id)
+                       AND (o.intake_id=ANY($4)
+                            OR NOT EXISTS (SELECT 1 FROM brigalow.late_matches l WHERE l.org_id=o.org_id AND l.intake_id=o.intake_id))
                  ), looked AS (
                      SELECT intake_id, script, line, value, kind, value AS wanted FROM said
                      UNION ALL
@@ -399,68 +420,74 @@ current!(),
                  SELECT DISTINCT ON (intake_id, feed, kind, listed, value)
                         intake_id, script, feed, id, name, kind, listed, value, line,
                         floor(extract(epoch FROM clock_timestamp()))::bigint
-                 FROM hits ORDER BY intake_id, feed, kind, listed, value, id LIMIT 2000"
+                 FROM hits WHERE (intake_id, feed, kind, listed, value) > ($3, $5, $6, $7, $8)
+                 ORDER BY intake_id, feed, kind, listed, value, id LIMIT 2000"
             ))
             .bind(self.org_id)
             .bind(feeds)
-            .bind(after)
+            .bind(after.0)
+            .bind(&reopened)
+            .bind(&after.1[0])
+            .bind(&after.1[1])
+            .bind(&after.1[2])
+            .bind(&after.1[3])
             .fetch_all(&mut *tx)
             .await?;
             let more = rows.len() == PAGE;
-            let Some(last) = rows.last().map(|r| r.0) else {
+            let Some((script, _, feed, _, _, kind, listed, said, ..)) = rows.last() else {
                 break;
             };
-            after = last;
-            // The last script on a full page may have more to come, so it's read again with the next one.
-            if more && rows[0].0 != last {
-                rows.retain(|r| r.0 != last);
-                after = rows.last().map_or(last, |r| r.0);
+            after = (*script, [feed, kind, listed, said].map(String::clone));
+            for (intake, script, feed, indicator, name, kind, listed, said, line, found_at) in rows
+            {
+                let Some(kind) = Kind::parse(&kind) else {
+                    continue;
+                };
+                let found = Match {
+                    feed,
+                    indicator,
+                    name,
+                    kind,
+                    listed,
+                    found: said,
+                    line: line.and_then(|l| u32::try_from(l).ok()),
+                };
+                if ignored(&found) {
+                    continue;
+                }
+                // An exact match says more than one for a domain or range it's in.
+                let order = |m: &Match| (m.listed != m.found, m.feed.clone(), m.indicator.clone());
+                if best
+                    .get(&intake)
+                    .is_some_and(|b| order(&b.found) <= order(&found))
+                {
+                    continue;
+                }
+                let again = reopened.contains(&intake);
+                let item = LateMatch {
+                    intake,
+                    script,
+                    found_at,
+                    found,
+                    again,
+                };
+                best.insert(intake, item);
             }
-            let page = rows.into_iter().filter_map(
-                |(intake, script, feed, indicator, name, kind, listed, said, line, found_at)| {
-                    let found = Match {
-                        feed,
-                        indicator,
-                        name,
-                        kind: Kind::parse(&kind)?,
-                        listed,
-                        found: said,
-                        line: line.and_then(|l| u32::try_from(l).ok()),
-                    };
-                    (!ignored(&found)).then_some(LateMatch {
-                        intake,
-                        script,
-                        found_at,
-                        found,
-                    })
-                },
-            );
-            let mut page: Vec<_> = page.collect();
-            // An exact match says more than one for a domain or range it's in.
-            page.sort_by(|a, b| {
-                let near = |m: &LateMatch| m.found.listed != m.found.found;
-                (a.intake, near(a), &a.found.feed, &a.found.indicator).cmp(&(
-                    b.intake,
-                    near(b),
-                    &b.found.feed,
-                    &b.found.indicator,
-                ))
-            });
-            page.dedup_by_key(|m| m.intake);
-            found.extend(page);
             if !more {
                 break;
             }
         }
-        found.truncate(MOST);
+        let found: Vec<_> = best.into_values().take(MOST).collect();
         if found.is_empty() {
             return Ok(vec![]);
         }
         self.lock_audit(&mut tx).await?;
         let mut out = vec![];
         for item in found {
+            // Another server may have recorded it since this one looked.
             let new = sqlx::query(
-                "INSERT INTO brigalow.late_matches (org_id,intake_id,match) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING",
+                "INSERT INTO brigalow.late_matches (org_id,intake_id,match) SELECT $1,$2,$3
+                 WHERE NOT EXISTS (SELECT 1 FROM brigalow.late_matches WHERE org_id=$1 AND intake_id=$2 AND match=$3)",
             )
             .bind(self.org_id)
             .bind(item.intake)
@@ -483,31 +510,33 @@ current!(),
         tx.commit().await?;
         Ok(out)
     }
-    /// The newest first, up to `most`. With `files`, only theirs.
+    /// The newest first, up to `most`. With `files`, every one of theirs.
     pub async fn late_matches(
         &self,
         files: Option<&[Uuid]>,
         most: i64,
     ) -> Result<Vec<LateMatch>, Error> {
         let mut tx = self.begin().await?;
-        let rows: Vec<(Uuid, String, i64, Json<Match>)> = sqlx::query_as(
-            "SELECT l.intake_id, s.record->>'name', floor(extract(epoch FROM l.found_at))::bigint, l.match
+        let rows: Vec<(Uuid, String, i64, Json<Match>, bool)> = sqlx::query_as(
+            "SELECT l.intake_id, s.record->>'name', floor(extract(epoch FROM l.found_at))::bigint, l.match,
+                    EXISTS (SELECT 1 FROM brigalow.late_matches e WHERE e.org_id=l.org_id AND e.intake_id=l.intake_id AND e.found_at<l.found_at)
              FROM brigalow.late_matches l JOIN brigalow.script_intakes s ON s.org_id=l.org_id AND s.id=l.intake_id
              WHERE l.org_id=$1 AND ($2::uuid[] IS NULL OR l.intake_id=ANY($2)) ORDER BY l.found_at DESC, l.intake_id LIMIT $3",
         )
         .bind(self.org_id)
         .bind(files)
-        .bind(most)
+        .bind(files.is_none().then_some(most))
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
         Ok(rows
             .into_iter()
-            .map(|(intake, script, found_at, found)| LateMatch {
+            .map(|(intake, script, found_at, found, again)| LateMatch {
                 intake,
                 script,
                 found_at,
                 found: found.0,
+                again,
             })
             .collect())
     }

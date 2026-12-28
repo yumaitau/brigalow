@@ -627,9 +627,15 @@ impl Mailer {
                 }
             }
         }
-        for late in crate::threats::late(&threats, tenant, None).await? {
+        for late in crate::threats::late_among(&threats, tenant, None, 10_000).await? {
+            // A second match on the same script is news too.
+            let which = if late.again {
+                format!("threat:{}:{}", late.intake, late.found_at)
+            } else {
+                format!("threat:{}", late.intake)
+            };
             alerts.push((
-                format!("threat:{}", late.intake),
+                which,
                 "threat",
                 late.intake.to_string(),
                 json!({"script":late.script,"feed":late.found.feed,"found":late.found.found}),
@@ -702,12 +708,20 @@ impl Mailer {
                 ));
             }
         }
+        let all: Vec<String> = alerts
+            .iter()
+            .flat_map(|(reason, ..)| admins.iter().map(move |to| format!("{reason}:{to}")))
+            .collect();
+        // Nearly always every one of them, so there's nothing more to do.
+        let known = tenant.mail_known(&all).await?;
         for (reason, kind, subject, details) in alerts {
             for to in &admins {
                 let reason = format!("{reason}:{to}");
-                tenant
-                    .queue_mail(&reason, to, kind, &subject, &details)
-                    .await?;
+                if !known.contains(&reason) {
+                    tenant
+                        .queue_mail(&reason, to, kind, &subject, &details)
+                        .await?;
+                }
             }
         }
         Ok(())

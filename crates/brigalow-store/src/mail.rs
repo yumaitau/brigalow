@@ -46,6 +46,25 @@ impl Tenant {
         tx.commit().await?;
         Ok(done.rows_affected() == 1)
     }
+    /// Which of these reasons have been queued before.
+    pub async fn mail_known(
+        &self,
+        reasons: &[String],
+    ) -> Result<std::collections::HashSet<String>, Error> {
+        if reasons.is_empty() {
+            return Ok(Default::default());
+        }
+        let mut tx = self.begin().await?;
+        let known: Vec<String> = sqlx::query_scalar(
+            "SELECT reason FROM brigalow.outbox WHERE org_id=$1 AND reason=ANY($2)",
+        )
+        .bind(self.org_id)
+        .bind(reasons)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(known.into_iter().collect())
+    }
     /// Atomically claims everything due for whoever has waited longest, so several things go in one
     /// message and concurrent replicas never double-send the same batch. New items wait `settle`
     /// seconds, in case more are on the way.

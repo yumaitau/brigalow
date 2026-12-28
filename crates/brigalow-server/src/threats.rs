@@ -618,7 +618,7 @@ pub(crate) async fn check(
     }
     Ok((findings, compared))
 }
-/// Signed scripts a feed has listed since, that nobody has chosen to ignore.
+/// Signed scripts a feed has listed since, each with its newest match that nobody has chosen to ignore.
 pub(crate) async fn late(
     feeds: &[Arc<Feed>],
     tenant: &Tenant,
@@ -632,17 +632,21 @@ pub(crate) async fn late_among(
     feeds: &[Arc<Feed>],
     tenant: &Tenant,
     files: Option<&[Uuid]>,
-    most: i64,
+    most: usize,
 ) -> Result<Vec<brigalow_store::intel::LateMatch>, brigalow_store::Error> {
     if feeds.is_empty() {
         return Ok(vec![]);
     }
-    let mut all = tenant.late_matches(files, most).await?;
+    // Ones that don't count any more mustn't use up the limit.
+    let mut all = tenant.late_matches(files, 100_000).await?;
     all.retain(|l| {
         feeds
             .iter()
             .any(|f| f.name == l.found.feed && !f.ignores(&l.found))
     });
+    let mut seen = std::collections::BTreeSet::new();
+    all.retain(|l| seen.insert(l.intake));
+    all.truncate(most);
     Ok(all)
 }
 /// Runs until the server stops: refreshes each feed when it's due, then looks again at signed scripts.
@@ -682,13 +686,23 @@ pub async fn tick(tenant: &Tenant, feeds: &[Arc<Feed>]) -> Result<(), brigalow_s
             feed.refresh(tenant).await?;
         }
     }
+    compare_signed(tenant, feeds).await
+}
+/// Looks for signed scripts that are on a list now. The server does this once before it answers anyone: an
+/// administrator may have just chosen to ignore one address in a script that has another listed one.
+pub async fn compare_signed(
+    tenant: &Tenant,
+    feeds: &[Arc<Feed>],
+) -> Result<(), brigalow_store::Error> {
     let indicator_feeds = names(feeds, FeedKind::Indicators);
     if !indicator_feeds.is_empty() {
-        tenant
-            .find_late_matches(&indicator_feeds, |m| {
-                feeds.iter().any(|f| f.name == m.feed && f.ignores(m))
-            })
-            .await?;
+        let ignored = |m: &Match| feeds.iter().any(|f| f.name == m.feed && f.ignores(m));
+        // It records some at a time.
+        while !tenant
+            .find_late_matches(&indicator_feeds, ignored)
+            .await?
+            .is_empty()
+        {}
     }
     Ok(())
 }

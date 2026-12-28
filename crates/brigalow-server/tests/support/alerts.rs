@@ -558,6 +558,9 @@ pub(crate) async fn a_feed_changes_what_can_be_signed(
     assert_eq!(status, "signed");
     assert!(page.contains("threat list hasn\u{2019}t loaded yet"));
     assert!(page.contains("No malware found, but addresses weren\u{2019}t compared"));
+    let two = "iwr https://later.example/a; iwr https://second.example/b";
+    let (two, status, _) = send("Two.ps1", two).await;
+    assert_eq!(status, "signed");
 
     outside.say(
         "objects.json",
@@ -648,6 +651,50 @@ pub(crate) async fn a_feed_changes_what_can_be_signed(
         mailer.deliver(&state, &tenant, 0).await.unwrap();
     }
     assert_eq!(told(), 1);
+
+    // A script can match more than one thing. When the one that was found first is ignored, the other still counts, and
+    // administrators hear about it. Only when both are ignored can it be downloaded.
+    outside.say(
+        "objects.json",
+        &listing(&[
+            (3, indicator(3, "[domain-name:value = 'later.example']")),
+            (4, indicator(4, "[domain-name:value = 'second.example']")),
+        ]),
+    );
+    assert!(state.portal.threats[0].refresh(&tenant).await.unwrap());
+    threats::compare_signed(&tenant, &state.portal.threats)
+        .await
+        .unwrap();
+    let two = format!("/orgs/{org}/scripts/{two}");
+    for (ignored, open) in [
+        (&["later.example"][..], false),
+        (&["later.example", "second.example"][..], true),
+    ] {
+        let mut config = outside.feed(org);
+        config.ignore = ignored.iter().map(|i| i.to_string()).collect();
+        let fewer = tokio::task::spawn_blocking(move || threats::build(&[config]).unwrap())
+            .await
+            .unwrap();
+        // The server does this before it answers anyone.
+        threats::compare_signed(&tenant, &fewer).await.unwrap();
+        f.router = site(&fewer);
+        let answer = fetch(f, author, &format!("{two}/download")).await.0;
+        assert_eq!(answer, if open { 200 } else { 409 });
+        let page = String::from_utf8(fetch(f, author, &two).await.2).unwrap();
+        let said = "This signed script is now on a threat list";
+        assert_eq!(page.contains(said), !open);
+        assert_eq!(fetch(f, author, &download).await.0, 200);
+        state.portal.threats = fewer;
+        for _ in 0..2 {
+            mailer.plan(&state, &tenant).await.unwrap();
+            mailer.deliver(&state, &tenant, 0).await.unwrap();
+        }
+        assert_eq!(told(), 2);
+    }
+    let sent = outside.sent();
+    let last = sent.iter().rfind(|m| m.0 == "drew@example.test").unwrap();
+    assert!(last.2.contains("Two.ps1") && last.2.contains("second.example"));
+    assert!(!last.2.contains("Early.ps1") && !last.2.contains("later.example"));
     f.router = old;
 }
 fn sending(f: &Fixture, mailer: &Arc<mail::Mailer>) -> AppState {

@@ -545,6 +545,99 @@ async fn at_ten_01_store_isolation_and_atomic_audit() {
     assert_eq!(late[0].intake, script_id);
     assert_eq!(late[0].found.found, "c2.evil-sub.example");
 
+    // What's recorded can stop counting later. Then whatever else the script matches is recorded too, once.
+    let look = |ignored: &'static [&'static str]| {
+        let tenant = &search_tenant;
+        async move {
+            let ignored = |m: &brigalow_core::intel::Match| ignored.contains(&m.found.as_str());
+            let feeds = ["Feed".into()];
+            tenant.find_late_matches(&feeds, ignored).await.unwrap()
+        }
+    };
+    assert!(look(&[]).await.is_empty(), "one that counts is enough");
+    let both = look(&["ignored.example", "c2.evil-sub.example"]).await;
+    assert!(both.is_empty(), "there's nothing else to record");
+    let next = look(&["c2.evil-sub.example"]).await;
+    assert_eq!(next.len(), 1);
+    assert!(next[0].found.found == "ignored.example" && next[0].again);
+    assert!(
+        look(&["c2.evil-sub.example"]).await.is_empty(),
+        "recorded once"
+    );
+    assert!(look(&["ignored.example"]).await.is_empty());
+    let all = search_tenant
+        .late_matches(Some(&[script_id]), 1)
+        .await
+        .unwrap();
+    let all: Vec<_> = all
+        .iter()
+        .map(|l| (l.found.found.as_str(), l.again))
+        .collect();
+    assert_eq!(
+        all,
+        [("ignored.example", true), ("c2.evil-sub.example", false)]
+    );
+
+    // A script can have more ignored names than fit on a page, and still match something real after them. A lot of
+    // scripts can also need another look at once.
+    let copies: Vec<Uuid> = (0..130).map(|_| Uuid::new_v4()).collect();
+    for sql in [
+        "INSERT INTO brigalow.script_intakes (org_id,id,project_id,submitter,content,state,record)
+         SELECT i.org_id,c,i.project_id,i.submitter,i.content,i.state,jsonb_set(i.record,'{id}',to_jsonb(c))
+         FROM brigalow.script_intakes i, unnest($2::uuid[]) c WHERE i.id=$1",
+        "INSERT INTO brigalow.sign_requests (org_id,id,project_id,policy_id,state)
+         SELECT r.org_id,c,r.project_id,r.policy_id,r.state FROM brigalow.sign_requests r, unnest($2::uuid[]) c WHERE r.id=$1",
+        "INSERT INTO brigalow.script_observables (org_id,intake_id,kind,value,line)
+         SELECT o.org_id,c,o.kind,o.value,o.line FROM brigalow.script_observables o, unnest($2::uuid[]) c WHERE o.intake_id=$1",
+    ] {
+        sqlx::query(sql)
+            .bind(script_id)
+            .bind(&copies)
+            .execute(&admin)
+            .await
+            .unwrap();
+    }
+    let crowded = copies[0];
+    sqlx::query("INSERT INTO brigalow.script_observables (org_id,intake_id,kind,value,line)
+                 SELECT $1,$2,'domain','a'||n||'.c2.evil-sub.example',3 FROM generate_series(1,2100) n")
+        .bind(search_org)
+        .bind(crowded)
+        .execute(&admin)
+        .await
+        .unwrap();
+    // They're all recorded under a name that's then ignored, along with everything else in its domain.
+    let feeds = ["Feed".to_string()];
+    let noisy = |m: &brigalow_core::intel::Match| m.listed == "ignored.example";
+    let evil = |m: &brigalow_core::intel::Match| m.listed == "evil-sub.example";
+    let all_of = |ignored: fn(&brigalow_core::intel::Match) -> bool| {
+        let (tenant, feeds) = (&search_tenant, &feeds);
+        async move {
+            let (mut found, mut looks) = (vec![], 0);
+            loop {
+                let some = tenant.find_late_matches(feeds, ignored).await.unwrap();
+                if some.is_empty() {
+                    return (found, looks);
+                }
+                looks += 1;
+                found.extend(
+                    some.into_iter()
+                        .map(|l| (l.intake, l.found.listed, l.again)),
+                );
+            }
+        }
+    };
+    let (first, looks) = all_of(noisy).await;
+    assert_eq!((first.len(), looks), (130, 2));
+    assert!(first
+        .iter()
+        .all(|(_, listed, again)| listed == "evil-sub.example" && !again));
+    let (second, looks) = all_of(evil).await;
+    assert_eq!((second.len(), looks), (130, 2));
+    assert!(second
+        .iter()
+        .all(|(_, listed, again)| listed == "ignored.example" && *again));
+    assert!(second.iter().any(|(id, ..)| *id == crowded));
+
     store.close().await;
     app.close().await;
     admin.close().await;

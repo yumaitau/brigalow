@@ -746,7 +746,7 @@ Brigalow has stopped anyone downloading it, but copies on computers still run.
 Do this only when your security team agrees that the address is safe.
 
 1. Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**.
-2. In `$W/threat-feeds.json`, add the domain or address to that feed's `ignore` list, such as `"ignore": ["github.com"]`. This covers every name under it too.
+2. In `$W/threat-feeds.json`, add the domain or address to that feed's `ignore` list, such as `"ignore": ["github.com"]`. This covers every name under it too. A file that matches something else on a list stays blocked, and administrators get an email about that.
 3. Run `source "$W/app-command"`, then store the private folder again.
 4. Tell the feed's owner, so they can correct it.
 
