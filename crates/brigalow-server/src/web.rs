@@ -22,14 +22,31 @@ pub type Result<T> = std::result::Result<T, WebError>;
 pub struct WebError(pub StatusCode);
 impl IntoResponse for WebError {
     fn into_response(self) -> Response {
-        (
-            self.0,
-            Json(
-                serde_json::json!({"error":self.0.canonical_reason().unwrap_or("request failed")}),
-            ),
-        )
-            .into_response()
+        (self.0, Json(refusal(self.0))).into_response()
     }
+}
+/// What the API says when it refuses. `message` goes by the status alone, so it can't give away anything the status doesn't,
+/// such as whether something exists in another project.
+pub fn refusal(status: StatusCode) -> serde_json::Value {
+    let message = match status {
+        StatusCode::BAD_REQUEST => "Brigalow couldn\u{2019}t read this request. Check its address, headers and JSON.",
+        StatusCode::UNAUTHORIZED => "Brigalow didn\u{2019}t accept this sign-in. The token may be wrong, expired or revoked. A pipeline that signs in without a token needs a rule that trusts it.",
+        StatusCode::FORBIDDEN => "This sign-in isn\u{2019}t allowed to do that. Check its role, the project and policy it\u{2019}s for, and what the policy asks for.",
+        StatusCode::NOT_FOUND => "There\u{2019}s nothing here that this sign-in can see. Check the IDs in the address, and which project the token is for.",
+        StatusCode::CONFLICT => "This can\u{2019}t be done as things are now. It may not be ready, may have been done already, or may have been stopped. Look at how it is now before you try again.",
+        StatusCode::PAYLOAD_TOO_LARGE => "This is too big. A file can be up to 20 MB, or 50 MB for a program or installer.",
+        StatusCode::GONE => "This file has been deleted, because it was older than your organisation keeps files.",
+        StatusCode::UNPROCESSABLE_ENTITY => "Something in this request isn\u{2019}t allowed, or isn\u{2019}t in the right form.",
+        StatusCode::TOO_MANY_REQUESTS => "There have been too many requests. Wait a minute, then try again.",
+        StatusCode::INTERNAL_SERVER_ERROR => "Something went wrong in Brigalow. Ask your administrator to look in its log.",
+        StatusCode::BAD_GATEWAY => "The signing key or the timestamp service failed. Check the request before you send it again.",
+        StatusCode::SERVICE_UNAVAILABLE => "Brigalow can\u{2019}t reach something it needs, such as its database or signing key. Wait, then check whether your request arrived before you send it again.",
+        _ => "Brigalow couldn\u{2019}t do that.",
+    };
+    serde_json::json!({
+        "error": status.canonical_reason().unwrap_or("request failed"),
+        "message": message,
+    })
 }
 impl From<crate::auth::AuthError> for WebError {
     fn from(_: crate::auth::AuthError) -> Self {
@@ -1198,6 +1215,22 @@ pub async fn project_page(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_refusal_has_its_own_explanation() {
+        let message = |code| {
+            let body = refusal(StatusCode::from_u16(code).unwrap());
+            body["message"].as_str().unwrap().to_string()
+        };
+        // The one for anything else.
+        let mut seen = std::collections::BTreeSet::from([message(418)]);
+        for code in [400, 401, 403, 404, 409, 410, 413, 422, 429, 500, 502, 503] {
+            assert!(
+                seen.insert(message(code)),
+                "{code} says the same as another"
+            );
+        }
+    }
 
     #[test]
     fn sign_in_only_returns_to_this_organisations_pages() {

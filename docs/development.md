@@ -107,6 +107,8 @@ An org/project admin creates a named policy using `POST /v1/orgs/<org>/projects/
 
 `POST /v1/orgs/<org>/projects/<project>/sign-requests` accepts `request_id`, `policy` UUID, `digest_alg = "sha256"`, `digest` (32 bytes), `artifact_name`, `format` (`raw` or `cms`) and optional self-reported `metadata`. No artifact upload field exists. Request IDs never retry a signature. Query `/v1/orgs/<org>/requests/<request>` after interruption; `signing_outcome_unknown` requires operator reconciliation using the request ID and HSM audit. Required timestamp failure produces a failed record with no output. Offline keys require an active release window.
 
+When the API refuses a request, it answers in JSON with `error`, the status's short name, and `message`, which says what to check. For an upload, both say why that file wasn't accepted. In a program, go by the HTTP status, because the wording can change. JSON that's in the wrong form can get plain text back instead.
+
 For a TSA, add `[tsa]` with `url`, optional `tls_ca_file` (PEM), `signer_file` (pinned TSA certificate) and `anchors` (CA paths), all DER or PEM. The signer must have critical, exclusive timeStamping EKU. This configuration is independent of code-signing trust anchors. No real TSA is needed for tests: Compose includes a generated-key HTTPS OpenSSL TSA.
 
 ```sh

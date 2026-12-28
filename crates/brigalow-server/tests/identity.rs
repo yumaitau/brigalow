@@ -294,7 +294,7 @@ async fn settled(f: &Fixture, body: &str) -> Option<(StatusCode, String)> {
         RequestState::Rejected => StatusCode::FORBIDDEN,
         _ => return Some((StatusCode::CREATED, serde_json::to_string(&done).unwrap())),
     };
-    let error = json!({"error":status.canonical_reason()});
+    let error = brigalow_server::web::refusal(status);
     Some((status, error.to_string()))
 }
 /// A request, once nothing is being checked or signed for it.
@@ -4354,6 +4354,48 @@ async fn audited(f: &Fixture, org: Uuid, action: &str, event: &str) {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     panic!("no {action} entry for {event}");
+}
+/// People with only a status to go on asked what to do. The answer mustn't say more than the status does, though.
+#[tokio::test]
+async fn refusals_say_what_to_check_and_nothing_more() {
+    let f = fixture().await;
+    let org = f.orgs[0];
+    let submitter = role_session(&f, "refused-s", vec![Role::Submitter]).await;
+    let ask = |path: String| {
+        let (f, who) = (&f, &submitter);
+        async move {
+            let (status, _, body) =
+                request(f, "GET", &path, Some(&who.0), None, None, json!({})).await;
+            (status, serde_json::from_str::<Value>(&body).unwrap())
+        }
+    };
+    let (_, _, body) = request(
+        &f,
+        "GET",
+        &format!("/v1/orgs/{org}/keys/{}", Uuid::new_v4()),
+        None,
+        Some("not-a-token"),
+        None,
+        json!({}),
+    )
+    .await;
+    let refused: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(refused["error"], "Unauthorized");
+    assert!(refused["message"]
+        .as_str()
+        .unwrap()
+        .contains("wrong, expired or revoked"));
+    // One that doesn't exist, and one that belongs to another organisation.
+    let nothing = ask(format!("/v1/orgs/{org}/policies/{}", Uuid::new_v4())).await;
+    let theirs = ask(format!("/v1/orgs/{org}/policies/{}", f.objects[1][2])).await;
+    assert_eq!(nothing.0, StatusCode::NOT_FOUND);
+    assert_eq!(nothing, theirs);
+    assert!(nothing.1["message"]
+        .as_str()
+        .unwrap()
+        .contains("Check the IDs"));
+    f.store.close().await;
+    f.admin.close().await;
 }
 #[tokio::test]
 async fn at_apr_05_lifecycle_webhooks_hmac_filter_and_audit() {

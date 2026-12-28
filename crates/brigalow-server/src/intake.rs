@@ -2354,7 +2354,9 @@ async fn upload_api(
                     Refused::Full => StatusCode::TOO_MANY_REQUESTS,
                     Refused::Broken | Refused::Undecided => StatusCode::SERVICE_UNAVAILABLE,
                 };
-                let answer = Json(serde_json::json!({"error":refused.message()}));
+                // Programs that were written before `message` read `error`.
+                let why = refused.message();
+                let answer = Json(serde_json::json!({"error": why, "message": why}));
                 (status, answer).into_response()
             }
         },
