@@ -201,7 +201,7 @@ class Handler(BaseHTTPRequestHandler):
             for path, item in files.items():
                 upload = item if isinstance(item, dict) else None
                 now = ("blocked" if upload["blocked_since"] else status(upload)) if upload else "left_out"
-                each.append({"path": path, "id": upload and upload["id"], "status": now, "message": "" if upload else item,
+                each.append({"path": path, "id": upload and upload["id"], "status": now, "message": item if not upload else "Passed every check" if now == "signed" else "",
                              "sha256": upload and upload["sha256"], "settled": bool(upload) and now != "failed"})
             # A name nobody sent, which must never be written anywhere.
             each.append({"path": "../escaped.ps1", "id": str(uuid.uuid4()), "status": "signed", "message": "", "sha256": "", "settled": True})
@@ -215,6 +215,9 @@ class Handler(BaseHTTPRequestHandler):
                 files[path] = "It can't be signed here (" + query["skipped"] + ")"
                 return self.answer(200, {"result": "left_out", "message": files[path]})
             if is_signed(body):
+                # One that was sent before stays as it was.
+                if isinstance(files.get(path), dict):
+                    return self.answer(200, {"result": "same", "message": ""})
                 files[path] = "It already has a signature"
                 return self.answer(200, {"result": "left_out", "message": files[path]})
             if b"FORMULA_MSG" in body:

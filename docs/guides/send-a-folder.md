@@ -51,6 +51,7 @@ It stops once every file has been checked. **Files that need a reviewer don't ho
 | `-Application` | Signs in as you. It's the ID of Brigalow's app in Microsoft Entra |
 | `-Tenant` | Your Microsoft Entra tenant, if your Azure CLI knows about more than one |
 | `-Ticket` | A change or ticket number to show with every file |
+| `-Exclude` | Files to leave out, such as `'vendor/*'` |
 | `-RemoveSignatures` | Takes old signatures off your scripts before sending them. [When to use it](#if-your-scripts-are-already-signed) |
 | `-BatchSize` | How many files to send as one folder. The usual number is 1,000, which is also the most |
 
@@ -77,10 +78,11 @@ Brigalow doesn't accept a script that's already signed, because a second signatu
 
 - Each script is sent without its old signature, exactly as it was before it was signed. Brigalow then checks it like any other, and a person may have to approve it.
 - **Your own files don't change.** Replace them with the signed copies when you're ready.
-- `Signing results.csv` says which scripts this was done to. Its SHA-256 is for the script without the old signature, so `Get-FileHash` gives a different one for your file.
+- **Use it every time you send that folder.** Otherwise the next run says the scripts still have old signatures.
+- At the end, it lists whose certificates the old signatures were made with. `Signing results.csv` says it for each script. Its SHA-256 is for the script without the old signature, so `Get-FileHash` gives a different one for your file.
 - It only takes off a whole signature at the very end of a script. If there's anything odd about it, such as code after it, the script is left out as before. Look at those yourself.
 
-**Don't use it for a supplier's scripts.** Trust the supplier's certificate instead, so people can still see who wrote them. Office files don't need it, because Brigalow replaces their old signatures itself.
+**Leave out a supplier's scripts,** with `-Exclude 'vendor/*'`. Trust the supplier's certificate instead, so people can still see who wrote them. Reviewers can't tell that a script had another signature, so tell them if it matters. Office files don't need it, because Brigalow replaces their old signatures itself.
 
 ## Run it every night
 

@@ -492,7 +492,7 @@ try {
                 [void] (Set-AuthenticodeSignature -LiteralPath (Join-Path $old $name) -Certificate $made)
                 $was[$name] = @($before2, [IO.File]::ReadAllBytes((Join-Path $old $name)))
             }
-        } finally { Remove-Item -LiteralPath $made.PSPath }
+        } finally { Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($made.Thumbprint)" }
         Check 'Windows really signed the test scripts' (@('Real.ps1', 'Real wide.ps1', 'Real.psd1' | Where-Object { $was[$_][1].Length -gt $was[$_][0].Length + 500 }).Count -eq 3)
     }
     foreach ($name in $was.Keys) { [IO.File]::WriteAllBytes((Join-Path $old $name), $was[$name][1]) }
@@ -514,11 +514,15 @@ try {
     $taken = & $run @('-RemoveSignatures') $oldOut $old
     $all = & $results $oldOut
     Check 'what''s sent is exactly what was there before it was signed' (-not @($was.Keys | Where-Object { $all[$_].'SHA-256 of the original' -ne (& $hash $was[$_][0]) }).Count)
-    Check 'they come back signed, and the report says what was done' (-not @($signedBefore | Where-Object { $all[$_].Result -ne 'Signed' -or $all[$_].Details -ne 'Sent without its old signature' }).Count -and $all['Never signed.ps1'].Result -eq 'Signed' -and -not $all['Never signed.ps1'].Details -and $taken.Said -like '*taken off before sending*')
+    Check 'they come back signed, and the report says what was done' (-not @($signedBefore | Where-Object { $all[$_].Result -ne 'Signed' -or $all[$_].Details -notlike 'Passed every check. Sent without its old signature*' }).Count -and $all['Never signed.ps1'].Result -eq 'Signed' -and $all['Never signed.ps1'].Details -eq 'Passed every check' -and $taken.Said -like '*went without their old signatures*')
+    if ($env:OS -eq 'Windows_NT') { Check 'it says whose signature came off' ($all['Real.ps1'].Details -like '*from Send-ForSigning test' -and $taken.Said -like '*3  Send-ForSigning test*' -and $kept1.Said -like '*3  Send-ForSigning test*') }
     Check 'anything odd about a signature leaves the script alone' (-not @($strange.Keys | Where-Object { $all[$_].Result -ne 'Can''t be signed' -or [IO.File]::Exists((Join-Path $oldOut $_)) }).Count)
     [void] (& $log)
     $once = & $run @('-RemoveSignatures') $oldOut $old
-    Check 'running it again sends none of them twice' (-not @(& $log | Where-Object { $_.What -eq 'file' -and $was.ContainsKey($_.Name) }).Count)
+    Check 'running it again sends none of them twice, or says it did' ($once.Code -eq 0 -and $once.Said -like '*12 files*'.Replace('12', [string] ($was.Count + $strange.Count)) -and $once.Said -notlike '*went without*' -and -not @(& $log | Where-Object { $_.What -eq 'file' -and $was.ContainsKey($_.Name) }).Count)
+    [IO.File]::Delete((Join-Path $oldOut 'Plain.ps1'))
+    $forgot = & $run @() $oldOut $old
+    Check 'leaving it off the next time says so, and not that something broke' ((& $results $oldOut)['Plain.ps1'].Details -like '*Add -RemoveSignatures again*' -and $forgot.Said -like '*run this again with -RemoveSignatures*')
     Check 'the signed files on this computer don''t change' (-not (Compare-Object $files1 @(Get-ChildItem $old -File | Sort-Object Name | ForEach-Object { (Get-FileHash -LiteralPath $_.FullName).Hash })))
     $ErrorActionPreference = 'Continue'
     $single = & $shell -NoProfile -ExecutionPolicy Bypass -File $tool -OneFile (Join-Path $old 'Accent.psm1') -Server $site -Organisation $org -Project $project -Every 1 -RemoveSignatures 2>&1 | Out-String

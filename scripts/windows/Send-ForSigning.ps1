@@ -60,7 +60,7 @@ SYSTEM_ACCESSTOKEN: $(System.AccessToken) under env. If the BRIGALOW_TOKEN envir
 instead, for build systems that can't say which pipeline is running.
 
 .PARAMETER Exclude
-With -Pipeline, files to leave out, such as 'vendor/*' or 'tests/*'. Every other PowerShell and Office file has to end up
+Files to leave out, such as 'vendor/*' or 'tests/*'. With -Pipeline, every other PowerShell and Office file has to end up
 signed by Brigalow, or the build fails.
 
 .PARAMETER AllowWaiting
@@ -72,8 +72,8 @@ A change or ticket number to show with every file.
 
 .PARAMETER RemoveSignatures
 Takes the old signature off each script before sending it, for scripts you've signed before. Brigalow doesn't accept signed
-ones, because a second signature would hide the first. Your own files don't change. Don't use it for a supplier's scripts:
-trust the supplier's certificate instead. Office files don't need it.
+ones, because a second signature would hide the first. Your own files don't change. Use it every time you send that folder.
+Leave out a supplier's scripts with -Exclude, and trust the supplier's certificate instead. Office files don't need it.
 
 .EXAMPLE
 .\Send-ForSigning.ps1 -Folder D:\ToSign -SignedFolder D:\Signed -Server https://brigalow.example.gov.au -Organisation 11111111-1111-1111-1111-111111111111 -Project 22222222-2222-2222-2222-222222222222
@@ -355,11 +355,27 @@ function Get-Unsigned {
     if ($at -lt 0) { return }
     # The line break before it was added with it.
     if ($at -gt 0 -and $text[$at - 1] -eq "`r") { $at-- }
-    $whole = '\A\r?\n{0}SIG # Begin signature block{1}\r?\n(?:{0}[A-Za-z0-9+/=]+{1}\r?\n)+{0}SIG # End signature block{1}\s*\z' -f $open, $shut
+    $whole = '\A\r?\n{0}SIG # Begin signature block{1}\r?\n(?:{0}[A-Za-z0-9+/=]+{1}\r?\n)+{0}SIG # End signature block{1}(?:\r?\n)?\z' -f $open, $shut
     if (-not [regex]::IsMatch($text.Substring($at), $whole)) { return }
     $left = New-Object byte[] $(if ($wide) { 2 * $at } else { $at })
     [Array]::Copy($Bytes, $left, $left.Length)
     , $left
+}
+function Get-Signer {
+    # Whose certificate an old signature was made with, where Windows can say.
+    param([string] $Path)
+    if (-not (Get-Command Get-AuthenticodeSignature -ErrorAction Ignore)) { return '' }
+    try { $by = (Get-AuthenticodeSignature -LiteralPath $Path).SignerCertificate } catch { return '' }
+    if ($by) { $by.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) } else { '' }
+}
+function Show-Signers {
+    # Somebody else's scripts are easy to miss in a big folder.
+    param($These)
+    $who = @{}
+    foreach ($file in $These) { $by = Get-Signer $file.FullName; if ($by) { $who[$by] = 1 + $who[$by] } }
+    if ($who.Count) { Say 'The old signatures are from:' }
+    foreach ($by in $who.Keys | Sort-Object) { Say ('{0,9:N0}  {1}' -f $who[$by], $by) }
+    Say 'Leave a supplier''s scripts out, with -Exclude. Trust the supplier''s certificate instead, so people can still see who wrote them.'
 }
 function Read-File {
     # What to send for a file, which is all of it unless its old signature is coming off.
@@ -879,6 +895,8 @@ try {
     }
 
     $names = @{ scanning = 'Being checked'; signing = 'Being signed'; gating = 'Being signed'; awaiting_approval = 'Needs review'; signed = 'Signed'; blocked = 'Blocked'; rejected = 'Rejected'; expired = 'Not reviewed in time'; failed = 'Couldn''t finish'; left_out = 'Can''t be signed' }
+    # Scripts that would go if their old signatures came off, or did last time.
+    $held = New-Object Collections.Generic.List[object]
     $counts = [ordered] @{}
     $all = New-Object Collections.Generic.List[object]
     $rows = foreach ($file in $files.Values | Sort-Object Path) {
@@ -890,7 +908,6 @@ try {
         if ($said) {
             $result = if ($names.ContainsKey($said.status)) { $names[$said.status] } else { $said.status }
             if (-not $details) { $details = $said.message }
-            if (-not $details -and $unsigned[$file.FullName]) { $details = 'Sent without its old signature' }
             if ($said.id) { $link = "$site/orgs/$Organisation/scripts/$($said.id)" }
         }
         if ($file.Saved) {
@@ -902,6 +919,17 @@ try {
             # Signed, but not here: it was changed after it was sent, or the copy couldn't be downloaded.
             $result = 'Couldn''t finish'
             $details = 'The signed copy couldn''t be downloaded. Run this again'
+        }
+        if (-not $RemoveSignatures -and -not $file.Saved -and $said -and $file.Size -le $biggest -and ($said.status -eq 'left_out' -or $said.sha256 -ne $file.Sha256)) {
+            try { $isOld = $null -ne (Get-Unsigned $file.FullName ([IO.File]::ReadAllBytes($file.FullName))) } catch { $isOld = $false }
+            if ($isOld) {
+                $held.Add($file)
+                if ($said.status -ne 'left_out') { $details = 'It was sent without its old signature last time. Add -RemoveSignatures again' }
+            }
+        }
+        if ($unsigned.ContainsKey($file.FullName) -and $said) {
+            $by = Get-Signer $file.FullName
+            $details = (@($details, "Sent without its old signature$(if ($by) { " from $by" })") | Where-Object { $_ }) -join '. '
         }
         $counts[$result] = 1 + $counts[$result]
         $all.Add([pscustomobject] @{ Path = $file.Path; Result = $result; Link = $link })
@@ -921,14 +949,14 @@ try {
     Say ''
     Say "Full report: $report"
     if ($counts['Needs review']) { Say "$($counts['Needs review']) $(if ($counts['Needs review'] -eq 1) { 'needs' } else { 'need' }) a reviewer. Run this again when they've decided." }
-    if ($unsigned.Count) { Say "$(Get-Number $unsigned.Count 'script') had an old signature, which was taken off before sending. Your own files haven't changed." }
-    elseif (-not $RemoveSignatures) {
-        $old = 0
-        foreach ($file in $files.Values) {
-            if (-not $file.Answer -or $file.Answer.status -ne 'left_out' -or $file.Size -gt $biggest) { continue }
-            try { if ($null -ne (Get-Unsigned $file.FullName ([IO.File]::ReadAllBytes($file.FullName)))) { $old++ } } catch { continue }
-        }
-        if ($old) { Say "$(Get-Number $old 'script') couldn't be sent because of an old signature. If your organisation wrote $(if ($old -eq 1) { 'it' } else { 'them' }), run this again with -RemoveSignatures." }
+    $took = @($files.Values | Where-Object { $_.Sent -and $unsigned.ContainsKey($_.FullName) })
+    if ($took.Count) {
+        Say "$(Get-Number $took.Count 'script') went without $(if ($took.Count -eq 1) { 'its old signature' } else { 'their old signatures' }). Your own files haven't changed."
+        Show-Signers $took
+    }
+    if ($held.Count) {
+        Say "$(Get-Number $held.Count 'script') couldn't be sent because of an old signature. If your organisation wrote $(if ($held.Count -eq 1) { 'it' } else { 'them all' }), run this again with -RemoveSignatures."
+        Show-Signers $held
     }
     if ($Pipeline) { Show-Findings; Write-Summary $all }
     $lost = @('Blocked', 'Rejected', 'Not reviewed in time', 'Couldn''t finish', 'Not sent' | Where-Object { $counts[$_] }).Count
