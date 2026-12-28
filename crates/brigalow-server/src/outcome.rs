@@ -503,14 +503,27 @@ fn waiting(
         again: false,
     }
 }
+/// What blocked it.
+pub(crate) fn stops(listed: &Listed) -> Vec<&brigalow_core::intake::Finding> {
+    let reasons = listed.intake.verdict.iter().flat_map(|v| &v.reasons);
+    reasons.filter(|r| r.severity == Severity::High).collect()
+}
+/// How to fix each thing that blocked a script, in the same order. The same advice is only given once.
+pub(crate) fn fixes(listed: &Listed) -> Vec<Option<&'static str>> {
+    let stops = stops(listed);
+    let has = |rule: &str| stops.iter().any(|r| r.rule == rule);
+    let script = kind(&listed.intake.name) == Kind::Script;
+    let mut given = std::collections::HashSet::new();
+    let one = |r: &&brigalow_core::intake::Finding| {
+        // Nobody should be told to fetch or fix something that's known to be harmful.
+        let harmful = has("antivirus") || (has("threat-list") && r.rule == "download-and-run");
+        let fix = fix(&r.rule).filter(|_| script && !harmful)?;
+        given.insert(fix).then_some(fix)
+    };
+    stops.iter().map(one).collect()
+}
 fn blocked(listed: &Listed, page: usize, reading: &Reading) -> Outcome {
-    let stops: Vec<_> = listed
-        .intake
-        .verdict
-        .iter()
-        .flat_map(|v| &v.reasons)
-        .filter(|r| r.severity == Severity::High)
-        .collect();
+    let stops = stops(listed);
     let malware = stops.iter().any(|r| r.rule == "antivirus");
     let kind = kind(&listed.intake.name);
     let (headline, next) = if malware {
@@ -543,29 +556,19 @@ fn blocked(listed: &Listed, page: usize, reading: &Reading) -> Outcome {
             },
         )
     };
-    let listed_address = stops.iter().any(|r| r.rule == "threat-list");
-    let mut advice = std::collections::HashSet::new();
     let mut rows = vec![
         (
             "Why",
             Value::Findings(
                 stops
                     .iter()
-                    .map(|r| Found {
+                    .zip(fixes(listed))
+                    .map(|(r, fix)| Found {
                         detail: r.detail.clone(),
                         line: r
                             .line
                             .map(|l| (reading.place(l), crate::intake::line_link(l, page))),
-                        fix: match kind {
-                            // Nobody should be told to fetch or fix something that's known to be harmful.
-                            Kind::Script
-                                if !malware
-                                    && !(listed_address && r.rule == "download-and-run") =>
-                            {
-                                fix(&r.rule).filter(|f| advice.insert(*f))
-                            }
-                            _ => None,
-                        },
+                        fix,
                     })
                     .collect(),
             ),

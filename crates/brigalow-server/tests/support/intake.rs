@@ -71,6 +71,8 @@ async fn sandbox(headers: HeaderMap, Json(input): Json<Value>) -> (StatusCode, J
     };
     let findings = if text.contains("RISKY") {
         json!([{"rule":"can-change-things","severity":"medium","detail":"<img src=x> changes things","line":1}])
+    } else if text.contains("FETCHES") {
+        json!([{"rule":"download-and-run","severity":"high","detail":"Downloads code and runs it","line":1}])
     } else {
         json!([])
     };
@@ -1577,6 +1579,16 @@ async fn the_organisation_chooses_what_people_read(
     // A dangerous one is still blocked, whatever was chosen.
     let blocked = decided(f, service, author, b"VIRUS", WithoutReview::Nothing).await;
     assert_eq!(blocked["status"], "blocked");
+    // Editors and pipelines are told how to fix what can be fixed, as the file's page says.
+    assert_eq!(blocked["fixes"], json!([]));
+    let fetches = decided(f, service, author, b"FETCHES", WithoutReview::Plain).await;
+    assert_eq!(fetches["status"], "blocked");
+    let fix = "Download that code yourself, read it, put it in your script and upload the result.";
+    assert_eq!(
+        fetches["fixes"],
+        json!([{"rule":"download-and-run","line":1,"fix":fix}])
+    );
+    assert_eq!(read["fixes"], json!([]));
 }
 /// AT-WIN-02: with a Windows sandbox, a script that only reads Windows details is tried there. If it does nothing else, it
 /// doesn't need a person. Everything that goes wrong leaves it to one, as before.

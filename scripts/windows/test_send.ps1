@@ -165,7 +165,7 @@ try {
     Check 'a reviewer''s reason is an error in the script' ($no.Code -eq 3 -and (& $marks $no 'Two.ps1') -contains '1 error A reviewer said no. Use the new server name')
     & $put 'Bad.ps1' "Get-Date`nVIRUS`n"
     $bad = & $one 'Code [1]/Bad.ps1'
-    Check 'what blocks a file is an error on its line, however it was written' ($bad.Code -eq 3 -and ((& $marks $bad 'Bad.ps1') -join '|') -eq '1 info This script has Mac or Linux line endings.|2 error Downloads code and runs it' -and -not [IO.File]::Exists((Join-Path $code 'Signed/Bad.ps1')))
+    Check 'what blocks a file is an error on its line, however it was written' ($bad.Code -eq 3 -and ((& $marks $bad 'Bad.ps1') -join '|') -eq '1 info This script has Mac or Linux line endings.|2 error Downloads code and runs it. To fix it: Download that code yourself, read it, put it in your script and upload the result.' -and -not [IO.File]::Exists((Join-Path $code 'Signed/Bad.ps1')))
     # Visual Studio Code drops all but one of the marks in the same place.
     & $put 'Same.ps1' "Get-Date`r`n    RISKY VIRUS`r`n"
     $same = & $one 'Code [1]/Same.ps1'
@@ -301,6 +301,15 @@ try {
         (Protect-Cell 'say "hi", then go') -eq '"say ""hi"", then go"' -and
         (Protect-Cell '  plain.ps1') -eq '"  plain.ps1"' -and
         (Protect-Cell "a`n=1") -eq """a`n=1"""
+    )
+
+    foreach ($name in 'Get-Field', 'Get-Detail') { . ([scriptblock]::Create($ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true).Extent.Text)) }
+    $said = [pscustomobject] @{ fixes = @([pscustomobject] @{ rule = 'x'; line = 2; fix = 'Take it out.' }) }
+    $found = { param($Line) [pscustomobject] @{ rule = 'x'; line = $Line; detail = 'Clears event logs.' } }
+    Check 'how to fix something goes with that thing only, and an older Brigalow doesn''t say' (
+        (Get-Detail $said (& $found 2)) -eq 'Clears event logs. To fix it: Take it out.' -and
+        (Get-Detail $said (& $found 3)) -eq 'Clears event logs.' -and
+        (Get-Detail ([pscustomobject] @{ id = 1 }) (& $found 2)) -eq 'Clears event logs.'
     )
 
     # In a build. Each one starts with nothing but the files, as a clean agent does.

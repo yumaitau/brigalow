@@ -201,6 +201,14 @@ function Get-Field {
     if ($Object -and $Object.PSObject.Properties[$Name]) { return $Object.$Name }
     $null
 }
+function Get-Detail {
+    # What was found, and how to fix it if that's what blocked the file. Older versions of Brigalow don't say how.
+    param($Said, $One)
+    foreach ($fix in @(Get-Field $Said 'fixes')) {
+        if ($fix -and $fix.rule -eq $One.rule -and $fix.line -eq $One.line) { return "$(([string] $One.detail).TrimEnd('.')). To fix it: $($fix.fix)" }
+    }
+    $One.detail
+}
 function Get-FailureText {
     # Stored failure codes in plain words, matching Brigalow's web pages.
     param([string] $Code)
@@ -442,7 +450,7 @@ function Show-Findings {
         }
         $verdict = Get-Field $said 'verdict'
         $found = @(if ($verdict) { $verdict.reasons | Where-Object { $_.rule -notin $reminders -and $_.severity -in 'high', 'medium' } })
-        foreach ($one in $found) { Write-Issue $file.FullName $(if ($scriptTypes -contains [IO.Path]::GetExtension($file.Path)) { $one.line }) $(if ($one.severity -eq 'high') { 'error' } else { 'warning' }) $one.detail }
+        foreach ($one in $found) { Write-Issue $file.FullName $(if ($scriptTypes -contains [IO.Path]::GetExtension($file.Path)) { $one.line }) $(if ($one.severity -eq 'high') { 'error' } else { 'warning' }) (Get-Detail $said $one) }
         $no = @((Get-Field $said 'decisions') | Where-Object { $_ -and $_.decision -ne 'approve' })
         if ($said.status -eq 'rejected' -and $no.Count) { Write-Issue $file.FullName 1 'error' "A reviewer said no. $($no[-1].reason)" }
         elseif ($said.status -eq 'failed' -or ($said.status -eq 'rejected' -and -not $no.Count)) { Write-Issue $file.FullName 1 'error' (Get-FailureText ([string] (Get-Field $said 'failure'))) }
@@ -596,7 +604,7 @@ function Send-OneFile {
     foreach ($one in $(if ($verdict) { $verdict.reasons })) {
         $kind = if ($one.rule -in $reminders) { 'info' } else { @{ high = 'error'; medium = 'warning' }[$one.severity] }
         if (($said.status -eq 'signed' -or $blockedSince) -and $kind) { $kind = 'info' }
-        Write-Finding $Path $(if ($isScript) { $one.line }) $(if ($kind) { $kind } else { 'info' }) $one.detail
+        Write-Finding $Path $(if ($isScript) { $one.line }) $(if ($kind) { $kind } else { 'info' }) (Get-Detail $said $one)
     }
     if ($blockedSince) {
         Write-Finding $Path 1 'error' 'This file was blocked after it was signed. Don''t use it.'

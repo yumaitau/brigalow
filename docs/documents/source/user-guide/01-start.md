@@ -189,7 +189,7 @@ Press **Ctrl+Shift+B** while you're writing a script, and Brigalow checks it. Wh
 
 | Mark | What it means | What to do |
 |---|---|---|
-| Red | Brigalow won't sign the script while this is in it, or a reviewer said no | Fix it, then press **Ctrl+Shift+B** again |
+| Red | Brigalow won't sign the script while this is in it, or a reviewer said no | Fix it, then press **Ctrl+Shift+B** again. If the checks blocked it, the message says how |
 | Yellow | A reviewer has to read the script because of this | Wait for them, or change it if you don't need it. Once they've approved it, press **Ctrl+Shift+B** again to get the signed copy |
 | Blue | It's worth knowing | Usually nothing |
 

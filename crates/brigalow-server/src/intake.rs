@@ -2468,6 +2468,12 @@ async fn status_api(
     let signing = listed.request.as_ref().filter(|r| !outcome::by_a_person(r));
     let failure = listed.intake.failure.as_ref();
     let failure = failure.or(signing.and_then(|r| r.failure.as_ref()));
+    // For editors and pipelines, which don't show the file's page.
+    let fixes: Vec<_> = outcome::stops(&listed)
+        .into_iter()
+        .zip(outcome::fixes(&listed))
+        .filter_map(|(r, fix)| Some(serde_json::json!({"rule":r.rule,"line":r.line,"fix":fix?})))
+        .collect();
     Ok(Json(serde_json::json!({
         "id": id,
         "name": listed.intake.name,
@@ -2479,6 +2485,7 @@ async fn status_api(
         "status": if listed.blocked_since { "blocked" } else { outcome::state(&listed) },
         "blocked_since_signed": listed.blocked_since,
         "verdict": listed.intake.verdict,
+        "fixes": fixes,
         "report": listed.intake.report,
         "failure": failure,
         "compared": listed.intake.compared,
