@@ -322,6 +322,7 @@ These were done from 23 to 28 December 2026, in Azure Australia East.
 | Sent three scripts from the command that Visual Studio Code uses, signed in with the Azure CLI | One signed, one waiting for a reviewer and one blocked, each with its line numbers. In Visual Studio Code on Windows, the same answers were underlined in the script. `docs/proof/vs-code` has pictures |
 | Checked signed files from the site with `brig verify`, without Windows | It accepted all 15: 12 scripts, an installer, a program and a workbook. It refused every script, program and installer once we'd changed its contents or added to its end |
 | Tried six scripts in a second sandbox, on Windows | Two that only read Windows details no longer needed a person. The other four still did, including one that faked having run a command. The reviewer of a script that hid `Stop-Service` in pieces would see the real command. `docs/proof/windows-sandbox` has the details |
+| Turned that sandbox on for the test site, and uploaded two scripts through the website | One that lists stopped services was signed after five and a half minutes, with no person. One that restarts a service went to a reviewer, who could see the service's name even though the script had split it in two |
 
 ![Four pipelines on a real GitLab server. Two of them pass because they check that Brigalow refuses them](../proof/gitlab/pipelines.png)
 
@@ -403,7 +404,6 @@ While updating these documents, we also found that a file waiting more than 30 m
 | Real use with a screen reader, voice control or magnifier | Ask people who use them to try it first |
 | Browsers other than Edge | Try yours. The warnings will differ |
 | Heavy use by many people | One person sent 120 files at once. Try your own busiest day |
-| The Windows sandbox on the website, with real uploads | We tested it with the same code and rules, and the website with a stand-in. Follow SOP 23 on your test site first |
 
 # Check it yourself
 

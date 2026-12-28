@@ -2,7 +2,7 @@
 
 Brigalow can try scripts in a second sandbox, on Windows. [Decision 0016](../../decisions/0016-windows-sandbox.md) explains why, and what it can't see.
 
-We tested it in Azure Australia East on 28 December 2026. Six scripts went through both sandboxes, with Brigalow's own code asking Azure for the containers and applying the real rules, set to `plain`. We didn't use the website for this. The automated tests cover that part.
+We tested it in Azure Australia East on 28 December 2026. Six scripts went through both sandboxes, with Brigalow's own code asking Azure for the containers and applying the real rules, set to `plain`. The next section covers real uploads.
 
 | Script | Without Windows | With it | Why |
 |---|---|---|---|
@@ -14,6 +14,20 @@ We tested it in Azure Australia East on 28 December 2026. Six scripts went throu
 | Prints something that looks like PowerShell saying it ran a command | Needs a person | Needs a person | A made-up line doesn't count as running it |
 
 [Everything each one ran, and what was found](results.json)
+
+## With real uploads
+
+The same day, we turned it on for our test site and uploaded two scripts through the website, as anyone would.
+
+**One lists stopped services.** It was signed after five and a half minutes, with no person reading it. Before, it would have waited for one.
+
+![What the first script ran on Windows](stopped.png)
+
+**The other restarts the time service,** with the service's name split in two. After seven minutes it went to a reviewer, who can see the whole name, and that Windows refused an ordinary user.
+
+![What the second script ran on Windows](restart.png)
+
+Both pages said that the script was being tried on Windows while it was there.
 
 ## How long it took
 

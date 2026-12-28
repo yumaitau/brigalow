@@ -1619,7 +1619,7 @@ async fn scripts_are_tried_on_windows(
     slow_on_windows_is_not_stuck(f, author, tried["id"].as_str().unwrap().parse().unwrap()).await;
     let said = tried["verdict"]["reasons"][0]["detail"].as_str().unwrap();
     assert!(
-        said.contains("tried on Windows, with Get-Service"),
+        said.contains("Tried on Windows, where these only read details: Get-Service"),
         "{said}"
     );
     // The page shows what it ran, and nothing in that can become part of the page.

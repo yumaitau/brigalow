@@ -327,7 +327,7 @@ impl Report {
                 "windows-tried",
                 Severity::Info,
                 format!(
-                    "Only read Windows details when it was tried on Windows, with {}",
+                    "Tried on Windows, where these only read details: {}",
                     ran.join(", ")
                 ),
             );
@@ -351,10 +351,17 @@ impl Report {
             add(
                 "not-exercised",
                 Severity::Medium,
-                format!(
-                    "These commands couldn\u{2019}t be tested in the sandbox: {}",
-                    untested.join(", ")
-                ),
+                match &self.windows {
+                    // It may have been refused there, or never got that far.
+                    Some(_) => format!(
+                        "These commands didn\u{2019}t run properly in either sandbox: {}",
+                        untested.join(", ")
+                    ),
+                    None => format!(
+                        "These commands couldn\u{2019}t be tested in the sandbox: {}",
+                        untested.join(", ")
+                    ),
+                },
             );
         }
         if let Some(windows) = &self.windows {
@@ -624,7 +631,7 @@ mod tests {
         let v = of(&r, WithoutReview::Plain).unwrap();
         assert!(v.reasons[0]
             .detail
-            .ends_with("on Windows, with Get-Service"));
+            .ends_with("only read details: Get-Service"));
         assert_eq!(of(&r, WithoutReview::Nothing).unwrap().route, Route::Review);
         // Nothing else is cleared by it: not a command the rules don't know, and not anything they found.
         let mut other = r.clone();
