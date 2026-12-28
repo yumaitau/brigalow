@@ -83,8 +83,8 @@ async fn fingerprints(state: &AppState, org: Uuid) -> std::result::Result<(), Er
 /// Runs until the server stops.
 pub async fn run(state: AppState, org: Uuid) {
     loop {
-        if fingerprints(&state, org).await.is_err() {
-            tracing::warn!("couldn't work out what some signed files are known by; will retry");
+        if let Err(why) = fingerprints(&state, org).await {
+            tracing::warn!(%why, "couldn't work out what some signed files are known by; will retry");
         }
         // New rules arrive with a new sandbox image, and that restarts the server. So this is soon enough.
         let wait = match look(&state, org).await {

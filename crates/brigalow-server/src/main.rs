@@ -201,29 +201,28 @@ async fn run() -> Result<(), &'static str> {
                 }
                 for org in &orgs {
                     let tenant = state.store.tenant(*org);
-                    if brigalow_server::signing::recover_jobs(&state, *org)
-                        .await
-                        .is_err()
-                    {
-                        tracing::warn!("signing queue unavailable");
+                    if let Err(why) = brigalow_server::signing::recover_jobs(&state, *org).await {
+                        tracing::warn!(%why, "signing queue unavailable");
                     }
-                    if tenant.prune_rate_limits().await.is_err() {
-                        tracing::warn!("rate limit cleanup failed");
+                    if let Err(why) = tenant.prune_rate_limits().await {
+                        tracing::warn!(%why, "rate limit cleanup failed");
                     }
                     let working = state.intake.as_ref().map(|s| s.working());
                     let working = working.unwrap_or_default();
-                    if tenant.expire_intakes(&working).await.is_err() {
-                        tracing::warn!("script intake maintenance failed");
+                    if let Err(why) = tenant.expire_intakes(&working).await {
+                        tracing::warn!(%why, "script intake maintenance failed");
                     }
-                    if saying && brigalow_server::intake::resume(&state, *org).await.is_err() {
-                        tracing::warn!("couldn't look for interrupted checks; will retry");
+                    if saying {
+                        if let Err(why) = brigalow_server::intake::resume(&state, *org).await {
+                            tracing::warn!(%why, "couldn't look for interrupted checks; will retry");
+                        }
                     }
                     if looking {
                         match tenant.delete_expired_files().await {
                             Ok(0) => {}
                             // There may be more, so look again straight away.
                             Ok(_) => look_for_old_files = now,
-                            Err(_) => tracing::warn!("deleting old files failed; will retry"),
+                            Err(why) => tracing::warn!(%why, "deleting old files failed; will retry"),
                         }
                     }
                     match tenant.expire_requests().await {
@@ -232,7 +231,7 @@ async fn run() -> Result<(), &'static str> {
                                 state.notifications.finished(&tenant, request);
                             }
                         }
-                        Err(_) => tracing::warn!("approval expiry maintenance failed"),
+                        Err(why) => tracing::warn!(%why, "approval expiry maintenance failed"),
                     }
                 }
             }

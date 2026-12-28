@@ -649,8 +649,8 @@ pub(crate) async fn late_among(
 pub async fn run(store: Store, org: Uuid, feeds: Vec<Arc<Feed>>) {
     let tenant = store.tenant(org);
     loop {
-        if tick(&tenant, &feeds).await.is_err() {
-            tracing::warn!("threat feed upkeep failed; will retry");
+        if let Err(why) = tick(&tenant, &feeds).await {
+            tracing::warn!(%why, "threat feed upkeep failed; will retry");
         }
         tokio::time::sleep(Duration::from_secs(30)).await;
     }

@@ -39,6 +39,9 @@ pub enum Error {
     Invalid,
     #[error("database operation failed")]
     Database,
+    /// It's restarting, or can't be reached. Nothing is wrong with what was asked, so trying again can work.
+    #[error("the database didn\u{2019}t answer")]
+    Unreachable,
     #[error("request already used")]
     Conflict,
     #[error("runtime database role must be restricted and inherit brigalow_app")]
@@ -51,8 +54,24 @@ pub enum Error {
     Kept,
 }
 impl From<sqlx::Error> for Error {
-    fn from(_: sqlx::Error) -> Self {
-        Self::Database
+    fn from(error: sqlx::Error) -> Self {
+        // Only which kind it was. The error itself can have people's data in it.
+        let gone = match &error {
+            sqlx::Error::Io(_)
+            | sqlx::Error::Tls(_)
+            | sqlx::Error::PoolTimedOut
+            | sqlx::Error::PoolClosed
+            | sqlx::Error::WorkerCrashed => true,
+            // Postgres says so itself when it's stopping or starting, or has lost the connection.
+            sqlx::Error::Database(e) => e
+                .code()
+                .is_some_and(|c| c.starts_with("08") || c.starts_with("57P0")),
+            _ => false,
+        };
+        match gone {
+            true => Self::Unreachable,
+            false => Self::Database,
+        }
     }
 }
 
@@ -274,4 +293,20 @@ pub async fn schema_current(connection: &mut sqlx::PgConnection) -> Result<bool,
                     && *version == expected.version
                     && checksum.as_slice() == expected.checksum.as_ref()
             }))
+}
+
+#[cfg(test)]
+mod error_tests {
+    use super::Error;
+    #[test]
+    fn only_a_database_that_didnt_answer_is_worth_trying_again() {
+        let lost = std::io::Error::other("host=db.internal password=hunter2");
+        for error in [sqlx::Error::Io(lost), sqlx::Error::PoolTimedOut] {
+            let error = Error::from(error);
+            assert!(matches!(error, Error::Unreachable));
+            assert!(!format!("{error} {error:?}").contains("hunter2"));
+        }
+        let wrong = Error::from(sqlx::Error::RowNotFound);
+        assert!(matches!(wrong, Error::Database));
+    }
 }

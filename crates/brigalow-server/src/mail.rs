@@ -1307,8 +1307,8 @@ pub async fn run(state: AppState, mailer: Arc<Mailer>) {
             mailer.deliver(&state, &tenant, 45).await?;
             tenant.forget_old_mail().await
         };
-        if done.await.is_err() {
-            tracing::warn!("email upkeep failed; will retry");
+        if let Err(why) = done.await {
+            tracing::warn!(%why, "email upkeep failed; will retry");
         }
         tokio::time::sleep(Duration::from_secs(20)).await;
     }

@@ -599,8 +599,8 @@ pub(crate) async fn accept(
         // The database has the content now. Waiting uploads don't hold it in memory as well.
         drop(content);
         let _working = working;
-        if process(&state, record, folder).await.is_err() {
-            tracing::warn!(%id, "script intake interrupted");
+        if let Err(why) = process(&state, record, folder).await {
+            tracing::warn!(%id, %why, "script intake interrupted");
         }
     });
     Ok(Accepted { id, unix })
@@ -619,8 +619,8 @@ pub async fn resume(state: &AppState, org: Uuid) -> std::result::Result<(), brig
         tracing::info!(%id, "a server stopped while checking this file, so its checks are starting again");
         tokio::spawn(async move {
             let _working = working;
-            if process(&state, record, folder).await.is_err() {
-                tracing::warn!(%id, "script intake interrupted");
+            if let Err(why) = process(&state, record, folder).await {
+                tracing::warn!(%id, %why, "script intake interrupted");
             }
         });
     }

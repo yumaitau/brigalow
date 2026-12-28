@@ -43,6 +43,7 @@ impl From<brigalow_store::Error> for WebError {
             brigalow_store::Error::Invalid => StatusCode::UNPROCESSABLE_ENTITY,
             brigalow_store::Error::Conflict | brigalow_store::Error::Kept => StatusCode::CONFLICT,
             brigalow_store::Error::NotFound => StatusCode::NOT_FOUND,
+            brigalow_store::Error::Unreachable => StatusCode::SERVICE_UNAVAILABLE,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         })
     }
@@ -308,6 +309,10 @@ fn error_page(status: StatusCode, path: &str) -> Option<Response> {
             "Each file can be up to 20 MB (50 MB for a program or installer), and one upload up to 100 MB. Upload fewer or smaller files.",
         ),
         StatusCode::TOO_MANY_REQUESTS => ("Too many requests", "Wait a minute, then try again."),
+        StatusCode::SERVICE_UNAVAILABLE => (
+            "Brigalow isn\u{2019}t available just now",
+            "This is usually over in a minute. Wait, then try again. What you\u{2019}ve already uploaded is safe. Tell your administrator if it keeps happening.",
+        ),
         s if s.is_client_error() => (
             "That didn\u{2019}t work",
             "Go back, refresh the page and try again.",

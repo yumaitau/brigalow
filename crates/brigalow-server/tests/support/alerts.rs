@@ -302,6 +302,10 @@ async fn at_intel_01_a_feed_is_followed_and_never_trusted() {
     );
     assert_eq!(other.techniques(&names, &["T1059.001"]).await.unwrap(), []);
     f.store.close().await;
+    // Someone reading the log needs to know that it was the database, and nothing more than that.
+    let gone = f.store.tenant(f.orgs[0]).users().await.unwrap_err();
+    assert!(matches!(gone, brigalow_store::Error::Unreachable));
+    assert_eq!(gone.to_string(), "the database didn\u{2019}t answer");
     f.admin.close().await;
 }
 /// Part of the portal test, which has a key, policies and a scripted sandbox ready.
