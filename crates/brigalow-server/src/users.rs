@@ -61,6 +61,10 @@ pub(crate) struct TokenRow {
     pub project: String,
     pub policy: String,
     pub ends: When,
+    pub used: Option<When>,
+    pub use_recorded: bool,
+    /// Finds what it did in the audit log.
+    pub actor: String,
 }
 impl TokenRow {
     pub(crate) fn new(token: &Token, people: &People) -> Self {
@@ -71,6 +75,9 @@ impl TokenRow {
             project: token.project.clone(),
             policy: token.policy.clone(),
             ends: When(token.ends),
+            used: token.used.map(When),
+            use_recorded: token.use_recorded,
+            actor: token.actor.clone(),
         }
     }
 }

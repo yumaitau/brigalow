@@ -55,7 +55,7 @@
 
 4. Ask them to sign in again.
 5. Open their page once more. If a role you took out of a group now has a tick box, it was given in Brigalow as well. Untick it and save.
-6. If they're no longer an administrator and their page says that API tokens they made still work, ask them what uses each one, or look for the note made when it was created. If one is still needed, make a new one from your own account and put it in place. Then turn the old one off (*Administrator Guide*, "Turn a token off").
+6. If they're no longer an administrator and their page says that API tokens they made still work, find out what uses each one: ask them, or choose **See what it did** beside it on **Users**. If one is still needed, make a new one from your own account and put it in place. Then turn the old one off (*Administrator Guide*, "Turn a token off").
 
 **Check it worked.** Their page shows only the roles they should have.
 
@@ -189,7 +189,7 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
    - Does each submitter still need every type of file they can upload? Look hardest at programs and installers.
    - Does **Users** say **Check who has these roles**? It shows if anyone is both an administrator and a key custodian, or if there's only one administrator or approver. Put those right.
 4. Change or block people with SOPs 2 and 3.
-5. Look for API tokens nobody needs. **Users** lists the ones that still work under **API tokens**, with who made each one and when it stops working. To turn one off, see the *Administrator Guide*, guide 12.
+5. Look for API tokens nobody needs. **Users** lists the ones that still work under **API tokens**, with who made each one, when it was last used and when it stops working. **See what it did** shows the files it sent, which usually tells you what uses it. If **Last used** says **Not since the last update**, Brigalow doesn't know about earlier use, so always look there first. To turn one off, see the *Administrator Guide*, guide 12.
 
 **Check it worked.** The list matches what the system owner agreed to.
 

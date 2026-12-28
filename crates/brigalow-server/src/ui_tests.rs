@@ -142,6 +142,9 @@ fn token(id: u128, owner: &str, days: i64) -> brigalow_store::identity::Token {
         policy: "uploads".into(),
         ends: NOW + days * 86_400,
         made: Some(NOW - 86_400),
+        used: (id == 1).then_some(NOW - 7200),
+        use_recorded: id != 3,
+        actor: format!("api:{}", Uuid::from_u128(id)),
     }
 }
 #[test]
@@ -2017,6 +2020,7 @@ fn pages() -> Vec<(&'static str, String)> {
                     tokens: vec![
                         users::TokenRow::new(&token(1, "priya", 3), &people("priya")),
                         users::TokenRow::new(&token(2, "alex", 26), &people("priya")),
+                        users::TokenRow::new(&token(3, "alex", 9), &people("priya")),
                     ],
                 }
                 .render(),

@@ -217,6 +217,38 @@ async fn at_usr_01_administrators_decide_who_gets_in() {
         line.unwrap().to_owned()
     };
     assert!(priya(get(&f, &admin, &export).await.1).contains(",\"2\",\"20"));
+    // Neither has been used. Once one is, its row says so, and links to what it did.
+    let unused = "Never<a";
+    assert_eq!(page.matches(unused).count(), 2);
+    let bearer = format!("Bearer {}", made[1]["token"].as_str().unwrap());
+    for _ in 0..2 {
+        let used = Request::builder()
+            .uri(format!("/v1/orgs/{org}/projects/{project}"))
+            .header("authorization", &bearer)
+            .body(Body::empty())
+            .unwrap();
+        let status = f.router.clone().oneshot(used).await.unwrap().status();
+        assert_eq!(status, 200);
+    }
+    let page = get(&f, &admin, &users).await.1;
+    assert_eq!(page.matches(unused).count(), 1);
+    // Nobody knows that about one made before Brigalow recorded it.
+    let older = "UPDATE brigalow.credentials SET use_recorded=$3 WHERE org_id=$1 AND id=$2";
+    for (recorded, said) in [(false, "Not since the last update<a"), (true, unused)] {
+        let done = sqlx::query(older)
+            .bind(org)
+            .bind(id(0).parse::<Uuid>().unwrap())
+            .bind(recorded)
+            .execute(&f.admin)
+            .await;
+        assert_eq!(done.unwrap().rows_affected(), 1);
+        assert!(get(&f, &admin, &users).await.1.contains(said));
+    }
+    let working = f.store.tenant(org).working_tokens().await.unwrap();
+    let used = working.iter().find(|t| t.id.to_string() == id(1)).unwrap();
+    assert!((used.used.unwrap() - auth::now()).abs() < 120);
+    let actor = used.actor.replace(':', "%3A");
+    assert!(page.contains(&format!("/audit?q={actor}")), "{actor}");
     // A person's own page says so too, because taking away their role doesn't stop them.
     let theirs =
         "kim Example made an API token that still works.</strong> They\u{2019}re no longer";

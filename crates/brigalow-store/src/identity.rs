@@ -20,6 +20,12 @@ pub struct Token {
     pub ends: i64,
     /// Not recorded for ones made before December 2026.
     pub made: Option<i64>,
+    /// Within an hour of when it was last used, if that's been recorded.
+    pub used: Option<i64>,
+    /// Every use has been recorded, so without one it's never been used.
+    pub use_recorded: bool,
+    /// The name it goes by in the audit log.
+    pub actor: String,
 }
 impl Token {
     /// How many days before it ends this is due a warning, or `None` if it isn't. One made to last less than a week
@@ -54,6 +60,12 @@ impl Tenant {
         let row:Option<(Uuid,Json<Principal>,Option<String>,i64)>=sqlx::query_as("SELECT id,principal,csrf,extract(epoch FROM expires_at)::bigint FROM brigalow.credentials WHERE org_id=$1 AND secret_hash=$2 AND kind=$3 AND NOT revoked AND expires_at>clock_timestamp()
              AND NOT EXISTS (SELECT 1 FROM brigalow.access a WHERE a.org_id=$1 AND a.blocked AND a.actor IN (principal->>'actor', principal->>'credential_owner'))")
             .bind(self.org_id).bind(hash).bind(kind).fetch_optional(&mut *tx).await?;
+        // A busy token would otherwise write something for every request.
+        if let Some((id, ..)) = row.as_ref().filter(|_| kind == "api") {
+            sqlx::query("UPDATE brigalow.credentials SET used_at=clock_timestamp() WHERE org_id=$1 AND id=$2
+                         AND (used_at IS NULL OR used_at<clock_timestamp()-interval '1 hour')")
+                .bind(self.org_id).bind(id).execute(&mut *tx).await?;
+        }
         tx.commit().await?;
         Ok(row.map(|(id, p, csrf, expires_at)| Credential {
             id,
@@ -92,10 +104,21 @@ impl Tenant {
     /// Every API token that still works, the first to end first. Never the token itself, which isn't kept.
     pub async fn working_tokens(&self) -> Result<Vec<Token>, Error> {
         let mut tx = self.begin().await?;
-        type Row = (Uuid, Option<String>, String, String, i64, Option<i64>);
+        type Row = (
+            Uuid,
+            Option<String>,
+            String,
+            String,
+            i64,
+            Option<i64>,
+            Option<i64>,
+            bool,
+            String,
+        );
         let rows: Vec<Row> = sqlx::query_as(
             "SELECT c.id, c.principal->>'credential_owner' AS owner, j.name AS project, coalesce(p.name,'') AS policy,
-                    extract(epoch FROM c.expires_at)::bigint AS ends, extract(epoch FROM c.made_at)::bigint AS made
+                    extract(epoch FROM c.expires_at)::bigint AS ends, extract(epoch FROM c.made_at)::bigint AS made,
+                    extract(epoch FROM c.used_at)::bigint AS used, c.use_recorded, c.principal->>'actor' AS actor
              FROM brigalow.credentials c
              JOIN brigalow.projects j ON j.org_id=c.org_id AND j.id=c.project_id
              JOIN brigalow.policies p ON p.org_id=c.org_id AND p.id=c.policy_id
@@ -108,14 +131,18 @@ impl Tenant {
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
-        let token = |(id, owner, project, policy, ends, made): Row| Token {
-            id,
-            owner,
-            project,
-            policy,
-            ends,
-            made,
-        };
+        let token =
+            |(id, owner, project, policy, ends, made, used, use_recorded, actor): Row| Token {
+                id,
+                owner,
+                project,
+                policy,
+                ends,
+                made,
+                used,
+                use_recorded,
+                actor,
+            };
         Ok(rows.into_iter().map(token).collect())
     }
     pub async fn issue_credential(
