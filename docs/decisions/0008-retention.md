@@ -6,7 +6,7 @@ Status: accepted. Built, and off until an administrator chooses a period. Date: 
 
 An administrator can choose how many days Brigalow keeps the files people upload, on the **Retention** page. There's one period for signed files and one for files that weren't signed.
 
-1. **Nothing is deleted until someone chooses.** An upgrade never deletes anything by itself.
+1. **Nothing is deleted until someone chooses.** An upgrade never deletes any file by itself.
 2. **Only the file goes.** That's the upload, and what was read in a program. Brigalow makes the signed copy from the upload, so it goes too. The record stays: name, size, hash, who uploaded and decided, the reasons and the findings.
 3. **The audit log is never deleted.** Each deleted file adds an entry, so there's a record of the disposal.
 4. **Days count from when the file was signed, blocked, rejected or closed.** A file that waited a week for a reviewer still gets its whole period.

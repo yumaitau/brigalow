@@ -184,6 +184,23 @@ impl Tenant {
         tx.commit().await?;
         Ok(id)
     }
+    /// Deletes a few sign-in sessions that ended more than 30 days ago, and returns how many. The database refuses to
+    /// delete any others, or an API token.
+    pub async fn forget_old_sessions(&self) -> Result<u64, Error> {
+        let mut tx = self.begin().await?;
+        // An index can find what's older than now(), but not than clock_timestamp(), which changes as it runs.
+        let gone = sqlx::query(
+            "DELETE FROM brigalow.credentials WHERE org_id=$1 AND id IN (
+                 SELECT id FROM brigalow.credentials
+                 WHERE org_id=$1 AND kind='session' AND expires_at < now() - interval '30 days'
+                 ORDER BY expires_at LIMIT 500 FOR UPDATE SKIP LOCKED)",
+        )
+        .bind(self.org_id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(gone.rows_affected())
+    }
     pub async fn revoke_credential(&self, id: Uuid, actor: &str) -> Result<bool, Error> {
         let mut tx = self.begin().await?;
         self.lock_audit(&mut tx).await?;

@@ -234,6 +234,9 @@ async fn run() -> Result<(), &'static str> {
                         }
                     }
                     if looking {
+                        if let Err(why) = tenant.forget_old_sessions().await {
+                            tracing::warn!(%why, "clearing old sign-in sessions failed; will retry");
+                        }
                         match tenant.delete_expired_files().await {
                             Ok(0) => {}
                             // There may be more, so look again straight away.

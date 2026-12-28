@@ -260,6 +260,59 @@ async fn at_ten_01_store_isolation_and_atomic_audit() {
     ] {
         assert!(sqlx::query(change).execute(&app).await.is_err(), "{change}");
     }
+    // Sign-in sessions go 30 days after they end. Newer ones and API tokens stay, even if the website asks for more.
+    let kept: Vec<Uuid> = (0..5).map(|_| Uuid::new_v4()).collect();
+    for (id, org, kind, hours) in [
+        (kept[0], a, "session", -31 * 24),
+        (kept[1], a, "session", -29 * 24),
+        (kept[2], a, "session", 1),
+        (kept[3], a, "api", -31 * 24),
+        (kept[4], b, "session", -31 * 24),
+    ] {
+        sqlx::query("INSERT INTO brigalow.credentials (org_id,id,secret_hash,kind,principal,csrf,project_id,policy_id,expires_at)
+                     SELECT $1,$2,encode(sha256($2::text::bytea),'hex'),$3,jsonb_build_object('org_id',$1,'actor','alice'),
+                            CASE WHEN $3='session' THEN 'x' END, CASE WHEN $3='api' THEN $4::uuid END,
+                            CASE WHEN $3='api' THEN $5::uuid END, clock_timestamp()+make_interval(hours=>$6)")
+            .bind(org)
+            .bind(id)
+            .bind(kind)
+            .bind(fixture[0][0])
+            .bind(fixture[0][2])
+            .bind(hours)
+            .execute(&admin)
+            .await
+            .unwrap();
+    }
+    let left = || async {
+        let left: Vec<Uuid> =
+            sqlx::query_scalar("SELECT id FROM brigalow.credentials WHERE id=ANY($1)")
+                .bind(&kept)
+                .fetch_all(&admin)
+                .await
+                .unwrap();
+        kept.iter().map(|id| left.contains(id)).collect::<Vec<_>>()
+    };
+    assert_eq!(left().await, [true; 5]);
+    let mut tx = app.begin().await.unwrap();
+    sqlx::query("SELECT set_config('brigalow.org_id',$1,true)")
+        .bind(a.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let all = "DELETE FROM brigalow.credentials";
+    let all = sqlx::query(all).execute(&mut *tx).await.unwrap();
+    assert_eq!(
+        all.rows_affected(),
+        1,
+        "the database lets only the old one go"
+    );
+    tx.rollback().await.unwrap();
+    assert_eq!(left().await, [true; 5]);
+    assert_eq!(store.tenant(a).forget_old_sessions().await.unwrap(), 1);
+    assert_eq!(left().await, [false, true, true, true, true]);
+    assert_eq!(store.tenant(a).forget_old_sessions().await.unwrap(), 0);
+    assert_eq!(store.tenant(b).forget_old_sessions().await.unwrap(), 1);
+    assert_eq!(left().await, [false, true, true, true, false]);
     // Upgrading fills in who decided earlier requests, and when, from the audit log.
     let mut tx = admin.begin().await.unwrap();
     for (seq, at, action, details) in [

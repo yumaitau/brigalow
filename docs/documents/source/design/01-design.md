@@ -312,7 +312,7 @@ This is also how to sign a program bigger than 50 MB, using `signtool`, `osslsig
 | `retention_changes` | How long files are kept, who chose that and when it starts | Add only |
 | `access` | Roles and file types given in Brigalow, and blocks | Yes, by administrators |
 | `people` | Names and sign-ins, to show on pages | Updated at sign-in |
-| `credentials` | Hashes of sessions and API tokens | Can be revoked |
+| `credentials` | Hashes of sessions and API tokens | Can be revoked. Sessions are deleted 30 days after they end |
 | `audit_entries` | Everything that happened | Add only |
 | `event_feeds` | The last entry each SIEM accepted | Yes, by the feed |
 | `outbox`, `mail_status` | Emails waiting to go, and whether sending works | Yes, by the scheduler |
