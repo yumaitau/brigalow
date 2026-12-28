@@ -597,7 +597,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    deploy --stage migrate && source "$W/app-command"
    ```
 
-   If the update fails, the new version isn't started. The command waits up to 12 minutes for Azure to hand over what went wrong, then shows it. Fix that and run the same line again.
+   If the update fails, the new version isn't started. The command waits up to 12 minutes for Azure to hand over what went wrong, then shows it. Fix that and run the same line again. If it says the update may still be running, follow what it says first.
 
    **Always run `app-command`, and don't type the command yourself.** Every run starts from nothing, so an option that's left out would turn that feature off. If one was there last time and isn't now, the command stops, says which, and changes nothing.
 
@@ -637,7 +637,7 @@ This makes a temporary copy and leaves the real database alone. The copy costs m
    deploy --stage check-restore --server "$PG-drill"
    ```
 
-4. Wait two minutes, then read the answer in Log Analytics:
+4. Wait ten minutes, then read the answer in Log Analytics:
 
    ```kusto
    ContainerAppConsoleLogs
@@ -772,11 +772,10 @@ Nobody has to choose, type or see these passwords. The tool makes new ones and p
    deploy --stage azure
    ```
 
-2. Replace the website's database password and the one that fetches the sandbox image. **Run both lines together,** because the site can't work properly between them:
+2. Replace the website's database password and the one that fetches the sandbox image. **This does both in one go,** because the site can't work properly between them. If the first fails, run it again:
 
    ```bash
-   deploy --stage passwords
-   source "$W/app-command"
+   deploy --stage passwords && source "$W/app-command"
    ```
 
 3. For each threat feed with a password, get a new one from its owner. Then run this and type it in:

@@ -32,11 +32,11 @@ class DeployHelpersTest(unittest.TestCase):
         self.assertIsNone(deploy.job_ending(stopped, pause=0))
         # It has to outlast the time that Azure gives a job.
         limit = int((pathlib.Path(deploy.__file__).parent / "job.bicep").read_text().split("replicaTimeout: ")[1].split()[0])
-        self.assertGreater(deploy.JOB_CHECKS * 5, limit)
+        self.assertGreater(deploy.JOB_CHECKS * deploy.JOB_PAUSE, limit)
 
-    def run_migration(self, *statuses, log="", start=True):
-        """The whole migrate stage, with a pretend Azure. Returns what was printed, how it ended and what was asked."""
-        asked, waiting = [], iter(statuses)
+    def run_stage(self, *statuses, stage="migrate", log="", start=True, runs=(None, []), delete=True):
+        """A whole stage, with a pretend Azure. Returns what was printed, how it ended and what was asked."""
+        asked, waiting, known = [], iter(statuses), iter(runs)
         outputs = {name: {"value": name} for name in ("identityPrincipalId", "setupPrincipalId", "registryServer", "registryName", "vaultName", "databaseHost", "workspaceName")}
         def az(command, **_):
             said = " ".join(command)
@@ -48,6 +48,11 @@ class DeployHelpersTest(unittest.TestCase):
                 answer = outputs
             elif "/start?" in said:
                 answer, code = {"name": "db-migrate-abc123"}, 0 if start else 1
+            elif "/executions?" in said:
+                found = next(known)
+                answer, code = {"value": [{"properties": {"status": status}} for status in found or []]}, 0 if found is not None else 1
+            elif "job delete" in said:
+                code = 0 if delete else 1
             elif "/executions/" in said:
                 status = next(waiting)
                 if status is KeyboardInterrupt:
@@ -59,9 +64,9 @@ class DeployHelpersTest(unittest.TestCase):
                 answer = {"tables": [{"rows": [[log]]}]}
             elif "acr repository show" in said:
                 answer = "sha256:0"
-            return types.SimpleNamespace(returncode=code, stdout=json.dumps(answer), stderr="no answer")
+            return types.SimpleNamespace(returncode=code, stdout=json.dumps(answer) if "job delete" not in said else "", stderr="no answer")
         with tempfile.TemporaryDirectory() as work, mock.patch.object(deploy.subprocess, "run", az), mock.patch.object(deploy.time, "sleep"), mock.patch.object(deploy.os, "umask"), \
-                mock.patch.object(sys, "argv", ["deploy.py", "--subscription", "s", "--group", "g", "--work", work, "--entra", "e", "--stage", "migrate"]), \
+                mock.patch.object(sys, "argv", ["deploy.py", "--subscription", "s", "--group", "g", "--work", work, "--entra", "e", "--stage", stage]), \
                 contextlib.redirect_stdout(io.StringIO()) as printed:
             os.chmod(work, 0o700)
             try:
@@ -71,20 +76,42 @@ class DeployHelpersTest(unittest.TestCase):
         return printed.getvalue(), ended, [i for i, said in enumerate(asked) if "job delete" in said], asked
 
     def test_a_job_is_removed_once_it_has_finished_and_never_before(self):
-        printed, ended, removed, asked = self.run_migration("Running", None, "Succeeded")
+        printed, ended, removed, asked = self.run_stage("Running", None, "Succeeded")
         self.assertEqual((ended, len(removed)), (None, 1))
         self.assertGreater(removed[0], max(i for i, said in enumerate(asked) if "/executions/" in said))
         # A failure says why, and only after the job, which can read passwords, has gone.
-        printed, ended, removed, asked = self.run_migration("Running", "Failed", log="Update 31 didn't finish (code 42501).")
+        printed, ended, removed, asked = self.run_stage("Running", "Failed", log="Update 31 didn't finish (code 42501).")
         self.assertIn("Update 31 didn't finish (code 42501).", ended)
         self.assertEqual(len(removed), 1)
         self.assertLess(removed[0], next(i for i, said in enumerate(asked) if "/query" in said))
         # Whoever stops waiting doesn't cut the update off, and is told how to tidy up.
-        printed, ended, removed, asked = self.run_migration("Running", KeyboardInterrupt)
+        printed, ended, removed, asked = self.run_stage("Running", KeyboardInterrupt)
         self.assertEqual(removed, [])
         self.assertIn("az containerapp job delete -g g -n db-migrate --yes", ended)
-        # One that never started isn't left behind.
-        self.assertEqual(len(self.run_migration(start=False)[2]), 1)
+        # One that never started isn't left behind. One that may have started is, whatever happened to Azure's reply.
+        self.assertEqual(len(self.run_stage(start=False, runs=(None, []))[2]), 1)
+        self.assertEqual(len(self.run_stage(start=False, runs=(None, ["Failed"]))[2]), 1)
+        for known in (["Running"], None):
+            printed, ended, removed, asked = self.run_stage(start=False, runs=(None, known))
+            self.assertEqual(removed, [])
+            self.assertIn("job execution list", ended)
+        # Running it again never replaces one that's still at work.
+        printed, ended, removed, asked = self.run_stage(runs=(["Succeeded", "Running"],))
+        self.assertEqual(removed, [])
+        self.assertIn("nothing was started", ended)
+        self.assertFalse(any("job.bicep" in said or "/start?" in said for said in asked))
+        # One that can't be removed is never kept quiet.
+        printed, ended, removed, asked = self.run_stage("Succeeded", delete=False)
+        self.assertIsNone(ended)
+        self.assertIn("Couldn't remove db-migrate", printed)
+
+    def test_what_the_password_job_wrote_is_never_shown(self):
+        printed, ended, removed, asked = self.run_stage("Failed", stage="passwords", log="PASSWORD 'secret-value'")
+        self.assertIn("db-runtime: Failed", ended)
+        self.assertNotIn("secret-value", printed + ended)
+        self.assertFalse(any("/query" in said for said in asked))
+        # Every other job's words are.
+        self.assertIn("It said:", self.run_stage("Failed", log="Can't reach the database.")[1])
 
     def test_a_failed_job_can_say_why(self):
         rows = [["Can\u2019t reach the database."], [""], [None], ["\x1b[2Jmore\n"]]

@@ -193,16 +193,21 @@ def key_bindings(state):
 
 
 # Azure stops a job after 30 minutes (job.bicep), so this waits a little longer than that.
-JOB_CHECKS = 420
+JOB_PAUSE, JOB_CHECKS = 5, 420
+JOB_WORKING = ("Running", "Processing", "Unknown")
 
 
-def job_ending(ask, pause=5, checks=JOB_CHECKS):
+def any_running(runs):
+    return any((run.get("properties") or {}).get("status") in JOB_WORKING for run in (runs or {}).get("value") or [])
+
+
+def job_ending(ask, pause=JOB_PAUSE, checks=JOB_CHECKS):
     """How a job ended, or None if nobody can say yet. `ask` gives None when Azure doesn't answer."""
     try:
         for _ in range(checks):
             answer = ask()
             status = ((answer or {}).get("properties") or {}).get("status")
-            if status and status not in ("Running", "Processing", "Unknown"):
+            if status and status not in JOB_WORKING:
                 return status
             time.sleep(pause)
     except KeyboardInterrupt:
@@ -338,21 +343,49 @@ def main():
 
 
     def job(name, image, command, settings=()):
-        deploy("job.bicep", {"jobName": name, "location": location, "image": image, "registryServer": out["registryServer"], "command": command,
-                             "settings": list(settings), "vaultName": out["vaultName"]}, name)
         # The CLI's own job start sends an empty body, which the service rejects (415).
         base = f"https://management.azure.com/subscriptions/{a.subscription}/resourceGroups/{a.group}/providers/Microsoft.App/jobs/{name}"
-        delete = ("containerapp", "job", "delete", "-g", a.group, "-n", name, "--yes")
+        where = ("-g", a.group, "-n", name)
+        by_hand = (f"See if it has finished:\naz containerapp job execution list {' '.join(where)} --subscription {a.subscription} -o table\n"
+                   f"Then remove it, because it can read the database's passwords:\naz containerapp job delete {' '.join(where)} --yes --subscription {a.subscription}")
+        left_alone = f"{name} may still be running, so it was left alone. {by_hand}"
+
+        def runs():
+            """What Azure knows of this job's runs, or None if it doesn't answer or there's no such job."""
+            return az("rest", "--method", "get", "--url", base + "/executions?api-version=2024-03-01", quiet=True)
+
+        def remove():
+            try:
+                az("containerapp", "job", "delete", *where, "--yes", parse=False)
+            except (SystemExit, KeyboardInterrupt):
+                print(f"Couldn't remove {name}. {by_hand}", flush=True)
+
+        # Starting over would replace one that's still at work, and might remove it.
+        if any_running(runs()):
+            raise SystemExit(f"{name} is still running from an earlier time, so nothing was started. {by_hand}")
+        try:
+            deploy("job.bicep", {"jobName": name, "location": location, "image": image, "registryServer": out["registryServer"], "command": command,
+                                 "settings": list(settings), "vaultName": out["vaultName"]}, name)
+        except BaseException:
+            print(f"{name} wasn't started, but it may have been made. {by_hand}", flush=True)
+            raise
         try:
             run = az("rest", "--method", "post", "--url", base + "/start?api-version=2024-03-01", "--body", "{}")["name"]
-        except BaseException:
-            az(*delete, parse=False, quiet=True)
+        except KeyboardInterrupt:
+            raise SystemExit(left_alone)
+        except SystemExit:
+            # Azure can start it and lose the reply.
+            time.sleep(10)
+            known = runs()
+            if known is None or any_running(known):
+                raise SystemExit(left_alone)
+            remove()
             raise
         # A missed answer isn't a finished job, so this asks again.
         status = job_ending(lambda: az("rest", "--method", "get", "--url", f"{base}/executions/{run}?api-version=2024-03-01", quiet=True))
         if not status:
-            raise SystemExit(f"{name} may still be running, so it was left alone. When it has finished, remove it, because it can read the database's passwords:\naz {' '.join(delete)} --subscription {a.subscription}")
-        az(*delete, parse=False, quiet=True)
+            raise SystemExit(left_alone)
+        remove()
         print(name, status, flush=True)
         if status != "Succeeded":
             raise SystemExit(f"{name}: {status}\n{what_it_said(name, run)}")
@@ -360,11 +393,13 @@ def main():
 
     def what_it_said(name, run):
         query = job_query(run)
-        by_hand = f"To see why, choose Logs in the workspace {out.get('workspaceName', 'brigalow-logs')}, and run:\n{query}"
+        by_hand = (f"To see why, choose Logs in the workspace {out.get('workspaceName', 'brigalow-logs')}, and run:\n{query}\n"
+                   f"If that shows nothing, it was stopped after 30 minutes or never started. Azure's own notes say which:\n"
+                   f'ContainerAppSystemLogs | where JobName == "{name}" | order by TimeGenerated desc | project TimeGenerated, Reason, Log | take 20')
         # This one sets a password, and Postgres can repeat a command that it couldn't read.
         if name == "db-runtime":
             return by_hand
-        print("Waiting for what it said. Azure takes up to ten minutes to hand it over. Press Ctrl+C to stop waiting.", flush=True)
+        print("Waiting for what it said. Azure can take 12 minutes to hand it over. Press Ctrl+C to stop waiting.", flush=True)
         try:
             workspace = az("monitor", "log-analytics", "workspace", "show", "-g", a.group, "-n", out["workspaceName"], "--query", "customerId", quiet=True)
             for _ in range(24 if workspace else 0):

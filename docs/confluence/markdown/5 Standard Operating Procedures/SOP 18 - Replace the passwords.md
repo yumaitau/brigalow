@@ -17,11 +17,10 @@ Nobody has to choose, type or see these passwords. The tool makes new ones and p
     deploy --stage azure
     ```
 
-2.  Replace the website’s database password and the one that fetches the sandbox image. **Run both lines together,** because the site can’t work properly between them:
+2.  Replace the website’s database password and the one that fetches the sandbox image. **This does both in one go,** because the site can’t work properly between them. If the first fails, run it again:
 
     ``` bash
-    deploy --stage passwords
-    source "$W/app-command"
+    deploy --stage passwords && source "$W/app-command"
     ```
 
 3.  For each threat feed with a password, get a new one from its owner. Then run this and type it in:

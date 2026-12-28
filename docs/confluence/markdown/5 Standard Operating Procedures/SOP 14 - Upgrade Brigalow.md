@@ -36,7 +36,7 @@
     deploy --stage migrate && source "$W/app-command"
     ```
 
-    If the update fails, the new version isn’t started. The command waits up to 12 minutes for Azure to hand over what went wrong, then shows it. Fix that and run the same line again.
+    If the update fails, the new version isn’t started. The command waits up to 12 minutes for Azure to hand over what went wrong, then shows it. Fix that and run the same line again. If it says the update may still be running, follow what it says first.
 
     **Always run `app-command`, and don’t type the command yourself.** Every run starts from nothing, so an option that’s left out would turn that feature off. If one was there last time and isn’t now, the command stops, says which, and changes nothing.
 

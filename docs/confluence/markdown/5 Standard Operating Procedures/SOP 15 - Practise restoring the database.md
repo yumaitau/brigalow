@@ -25,7 +25,7 @@ This makes a temporary copy and leaves the real database alone. The copy costs m
     deploy --stage check-restore --server "$PG-drill"
     ```
 
-4.  Wait two minutes, then read the answer in Log Analytics:
+4.  Wait ten minutes, then read the answer in Log Analytics:
 
     ```kusto
     ContainerAppConsoleLogs

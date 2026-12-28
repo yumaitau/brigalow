@@ -19,9 +19,7 @@ You installed an earlier version, which kept passwords in that folder. Do this o
 1.  Build both images as in section 5.3, then run:
 
     ``` bash
-    deploy --stage azure
-    deploy --stage passwords
-    deploy --stage migrate && source "$W/app-command"
+    deploy --stage azure && deploy --stage passwords && deploy --stage migrate && source "$W/app-command"
     ```
 
 2.  Check that you can sign in, and that a harmless script gets signed once someone approves it. If you let plain scripts through without a reviewer, it’s signed by itself. If you use Microsoft Sentinel, choose **Send a test entry** too, and check that it arrives.
