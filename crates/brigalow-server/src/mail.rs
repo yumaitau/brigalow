@@ -710,6 +710,53 @@ impl Mailer {
         let page = format!("{}/orgs/{}/{path}", self.site, self.org);
         page.trim_end_matches('/').into()
     }
+    /// Whether an alert still applies, and this person may still know. `plan` asks the same things. An email can wait for
+    /// days if the mailbox isn't working, and by then it may be fixed, or they may not be an administrator any more.
+    async fn applies(
+        &self,
+        state: &AppState,
+        tenant: &Tenant,
+        mail: &Mail,
+        person: &Principal,
+    ) -> Result<bool, brigalow_store::Error> {
+        let admin = person.allows(Action::ManageIdentity);
+        let since = mail.details["since"].as_i64();
+        Ok(match mail.kind.as_str() {
+            "siem" => {
+                let mut feeds = state.portal.feeds.iter().filter(|f| f.org == self.org);
+                admin
+                    && feeds.any(|f| f.name == mail.subject)
+                    && since.is_some()
+                    && tenant.feed(&mail.subject).await?.failing_since == since
+            }
+            "feed" => {
+                let feeds = crate::threats::of(&state.portal.threats, self.org);
+                admin
+                    && feeds.iter().any(|f| f.name == mail.subject)
+                    && since.is_some()
+                    && tenant.threat_feed(&mail.subject).await?.failing_since == since
+            }
+            "access" => {
+                let users = tenant.users().await?;
+                let user = users.iter().find(|u| u.actor == mail.subject);
+                admin && user.is_some_and(|u| !u.access.blocked && u.roles().is_empty())
+            }
+            "threat" | "retention" | "hold" | "token" => admin,
+            "blocked" if !admin => {
+                let id = mail.subject.parse().unwrap_or_default();
+                let file = tenant.found_later(Which::One(id)).await?.pop();
+                file.is_some_and(|f| {
+                    f.uploader == person.actor || f.owner.as_ref() == Some(&person.actor)
+                })
+            }
+            "unread" if !admin => {
+                let unread = tenant.found_later(Which::Unread).await?;
+                let projects = unread.iter().map(|f| f.project);
+                crate::again::reviews_any(state, person, projects).await?
+            }
+            _ => true,
+        })
+    }
     /// What to say about one queued message, or `None` if it isn't needed any more.
     async fn item(
         &self,
@@ -884,9 +931,6 @@ impl Mailer {
                 ))
             }
             "token" => {
-                if !person.allows(Action::ManageIdentity) {
-                    return Ok(None);
-                }
                 // One that's been turned off since isn't there any more.
                 let working = tenant.working_tokens().await?;
                 let Some(token) = working.iter().find(|t| t.id.to_string() == mail.subject) else {
@@ -1054,10 +1098,14 @@ impl Mailer {
             };
             let person = principal(self.org, user);
             let mut sections: Vec<Section> = vec![];
-            let (mut used, mut stale) = (vec![], vec![]);
+            let (mut used, mut stale, mut over) = (vec![], vec![], vec![]);
             for (kind, heading, button) in KINDS {
                 let mut items: Vec<Item> = vec![];
                 for mail in due.iter().filter(|m| m.kind == kind) {
+                    if !self.applies(state, tenant, mail, &person).await? {
+                        over.push(mail.id);
+                        continue;
+                    }
                     match self.item(state, tenant, mail, &person, &names).await? {
                         // Two reminders about one script say the same thing.
                         Some(item) => {
@@ -1087,6 +1135,8 @@ impl Mailer {
                 }
             }
             tenant.mail_done(&stale, "not needed any more").await?;
+            // If it applies to them again one day, it's queued again.
+            tenant.mail_forget(&over).await?;
             if sections.is_empty() {
                 tenant.mail_done(&used, "not needed any more").await?;
                 continue;

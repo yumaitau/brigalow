@@ -97,6 +97,20 @@ impl Tenant {
             })
             .collect())
     }
+    /// Takes messages out of the queue as if they'd never been in it, so the same ones can be queued again.
+    pub async fn mail_forget(&self, ids: &[Uuid]) -> Result<(), Error> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let mut tx = self.begin().await?;
+        sqlx::query("DELETE FROM brigalow.outbox WHERE org_id=$1 AND id=ANY($2)")
+            .bind(self.org_id)
+            .bind(ids)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
     /// `outcome` is "sent", or why it wasn't needed any more.
     pub async fn mail_done(&self, ids: &[Uuid], outcome: &str) -> Result<(), Error> {
         if ids.is_empty() {

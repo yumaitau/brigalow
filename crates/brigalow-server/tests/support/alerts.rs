@@ -308,6 +308,105 @@ async fn at_intel_01_a_feed_is_followed_and_never_trusted() {
     assert_eq!(gone.to_string(), "the database didn\u{2019}t answer");
     f.admin.close().await;
 }
+/// An email can wait for days if the mailbox isn't working. By then things may be fixed, and people may have other roles.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn at_mail_03_a_late_email_only_says_what_still_matters_to_who_may_know() {
+    let f = fixture().await;
+    let org = f.orgs[0];
+    let tenant = f.store.tenant(org);
+    let outside = Outside::start();
+    let mailer = {
+        let outside = &outside;
+        tokio::task::block_in_place(|| outside.mailer(org))
+    };
+    let mut state = sending(&f, &mailer);
+    let feed = |name: &str| brigalow_server::feeds::Config {
+        org,
+        name: name.into(),
+        to: brigalow_server::feeds::To::Syslog {
+            host: "127.0.0.1".into(),
+            port: 9,
+            tls_ca_file: std::env::var("BRIGALOW_TEST_DB_CA_FILE").unwrap().into(),
+        },
+    };
+    let feeds = [feed("Main SIEM"), feed("Spare SIEM")];
+    state.portal.feeds = Portal::new(None, None, &feeds).unwrap().feeds;
+    for (who, roles) in [
+        ("priya", vec![Role::OrgAdmin]),
+        ("drew", vec![Role::OrgAdmin]),
+        ("kim", vec![]),
+        ("robin", vec![]),
+    ] {
+        let login = format!("{who}@example.test");
+        let name = who.to_uppercase();
+        tenant
+            .remember_person(who, &name, Some(&login), &roles)
+            .await
+            .unwrap();
+    }
+    for name in ["Main SIEM", "Spare SIEM"] {
+        tenant.feed_failed(name, "It didn't answer").await.unwrap();
+    }
+    sqlx::query("UPDATE brigalow.event_feeds SET failing_since=failing_since-interval '2 hours' WHERE org_id=$1")
+        .bind(org)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    tenant.set_retention("priya", Some(90), None).await.unwrap();
+    mailer.plan(&state, &tenant).await.unwrap();
+    // Two SIEMs, two people and the retention period, for both administrators.
+    assert_eq!(tenant.mail_status().await.unwrap().waiting, 10);
+
+    sqlx::query("UPDATE brigalow.event_feeds SET failing_since=NULL, problem=NULL WHERE org_id=$1 AND name='Spare SIEM'")
+        .bind(org)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    for (who, role) in [("kim", Role::Submitter), ("drew", Role::Approver)] {
+        let login = format!("{who}@example.test");
+        let name = who.to_uppercase();
+        tenant
+            .remember_person(who, &name, Some(&login), &[role])
+            .await
+            .unwrap();
+    }
+    mailer.deliver(&state, &tenant, 0).await.unwrap();
+    let sent = outside.sent();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].0, "priya@example.test");
+    for still in ["Main SIEM", "ROBIN", "Old files will be deleted"] {
+        assert!(sent[0].2.contains(still), "{still}");
+    }
+    for over in ["Spare SIEM", "KIM"] {
+        assert!(!sent[0].2.contains(over), "{over}");
+    }
+    assert_eq!(tenant.mail_status().await.unwrap().waiting, 0);
+
+    // Losing the role for a while doesn't mean never hearing about it. Neither does it for someone who needs access again.
+    let drew = "drew@example.test";
+    for (who, roles) in [("drew", vec![Role::OrgAdmin]), ("kim", vec![])] {
+        let login = format!("{who}@example.test");
+        tenant
+            .remember_person(who, &who.to_uppercase(), Some(&login), &roles)
+            .await
+            .unwrap();
+    }
+    for _ in 0..2 {
+        mailer.plan(&state, &tenant).await.unwrap();
+        mailer.deliver(&state, &tenant, 0).await.unwrap();
+    }
+    let mut sent = outside.sent()[1..].to_vec();
+    sent.sort();
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(sent[0].0, drew);
+    for still in ["Main SIEM", "ROBIN", "KIM", "Old files will be deleted"] {
+        assert!(sent[0].2.contains(still), "{still}");
+    }
+    assert!(sent[1].0 == "priya@example.test" && sent[1].2.contains("KIM"));
+    assert!(!sent[1].2.contains("ROBIN"), "already told");
+    f.store.close().await;
+    f.admin.close().await;
+}
 /// Part of the portal test, which has a key, policies and a scripted sandbox ready.
 pub(crate) async fn a_feed_changes_what_can_be_signed(
     f: &mut Fixture,
