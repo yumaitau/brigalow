@@ -28,7 +28,7 @@
 | If you see | Do this |
 |----|----|
 | Requests that close soon | Remind the reviewers. **Approvals** says who can decide |
-| Files still checking after 15 minutes | Programs and installers are checked one at a time, so a few big ones can hold up the rest. If nothing moves, see the *Administrator Guide*, “When something goes wrong” |
+| Files still checking after 15 minutes | Programs and installers are checked one at a time, so a few big ones can hold up the rest. Scripts being tried on Windows aren’t listed until 45 minutes have gone. If nothing moves, see the *Administrator Guide*, “When something goes wrong” |
 | Files that couldn’t be finished | Ask for them to be uploaded again. If it keeps happening, see the *Administrator Guide*, “When something goes wrong” |
 | Certificates that end soon | SOP 8 |
 | An old list of known malware | SOP 12 |
