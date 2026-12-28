@@ -103,11 +103,13 @@ impl Tenant {
             return Ok(());
         }
         let mut tx = self.begin().await?;
-        sqlx::query("DELETE FROM brigalow.outbox WHERE org_id=$1 AND id=ANY($2)")
-            .bind(self.org_id)
-            .bind(ids)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "DELETE FROM brigalow.outbox WHERE org_id=$1 AND id=ANY($2) AND done_at IS NULL",
+        )
+        .bind(self.org_id)
+        .bind(ids)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         Ok(())
     }

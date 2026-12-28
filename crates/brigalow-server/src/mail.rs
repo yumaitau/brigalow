@@ -741,7 +741,8 @@ impl Mailer {
                 let user = users.iter().find(|u| u.actor == mail.subject);
                 admin && user.is_some_and(|u| !u.access.blocked && u.roles().is_empty())
             }
-            "threat" | "retention" | "hold" | "token" => admin,
+            "threat" | "retention" | "hold" | "token" | "nobody" => admin,
+            "certificate" => admin || person.allows(Action::ManageKey),
             "blocked" if !admin => {
                 let id = mail.subject.parse().unwrap_or_default();
                 let file = tenant.found_later(Which::One(id)).await?.pop();
