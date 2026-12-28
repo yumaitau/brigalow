@@ -15,6 +15,7 @@
     - signed files that are now blocked, or need a reviewer
     - certificates that end soon
     - a list of known malware that’s more than a week old
+    - the Windows sandbox not working, if you use it
     - your SIEM, email or threat lists not working
 
     ![The Overview page with several things to look at](images/overview-alerts.png)
@@ -32,6 +33,7 @@
 | Files that couldn’t be finished | Ask for them to be uploaded again. If it keeps happening, see the *Administrator Guide*, “When something goes wrong” |
 | Certificates that end soon | SOP 8 |
 | An old list of known malware | SOP 12 |
+| **Scripts aren’t being tried on Windows** | “If it stops working”, at the end of SOP 23. Nothing is signed that shouldn’t be, but reviewers get more to read |
 | **Not getting through** on the SIEM page | SOP 11 |
 | A warning on **Email** or **Threat lists** | SOP 16 |
 | **Signed files now on a threat list**, or **now blocked** on the Overview | SOP 17, straight away |
