@@ -1,3 +1,10 @@
+> [!IMPORTANT]
+> **Brigalow has moved to Entire: [et/jusso-dev/brigalow](https://entire.com/et/jusso-dev/brigalow).** This copy is no longer updated, so don't install from it.
+>
+> To get the current code, [install the Entire command](https://docs.entire.com/installation), sign in with `entire login`, then run `entire repo clone et/jusso-dev/brigalow`.
+>
+> Issues and [private vulnerability reports](https://github.com/yumaitau/brigalow/security/advisories/new) are still here.
+
 # Brigalow
 
 Brigalow checks files, asks a person when it matters, and signs them with a key nobody can copy. With the right settings, Windows then refuses scripts, macros and programs that aren't signed. It's open source, and you run it yourself.
