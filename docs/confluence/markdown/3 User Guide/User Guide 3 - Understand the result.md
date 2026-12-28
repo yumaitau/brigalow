@@ -71,6 +71,7 @@ Scripts that only read files, calculate or print, in ways Brigalow recognises. T
 - commands the sandbox doesn’t have, such as `Get-ADUser`. Your organisation may have chosen to trust common ones that only read. Brigalow’s **Help** says which applies to you
 - anything that isn’t plain to read, such as a path the script works out as it runs, a class, or a command it finds with `Get-Command`
 - handling passwords. `Get-Credential` is safer than writing one in the script, but it still needs a reviewer
+- a password, key or token written in the script, even in a comment
 
 So does every Office file, program and installer, whatever the checks find.
 

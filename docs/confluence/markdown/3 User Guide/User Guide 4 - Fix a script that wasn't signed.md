@@ -36,7 +36,17 @@ For an Office file, see guide 7. For a program or installer, see guide 9.
 | This same file was signed before, and then someone stopped it | Read the reason they gave. Fix what’s wrong, then upload the changed file. Brigalow won’t sign the old one again |
 | Mentions an address which is on a threat list | Don’t open the address. If you didn’t write that part, don’t run the script, and tell your IT security team. If you know the address is safe, ask them to have it left out, then upload the script again |
 
-## 4.3 If a reviewer rejected it
+## 4.3 If it has a password or key in it
+
+The page says **Looks like it has a password or key written in it**, and which line it’s on. A reviewer has to look, because everyone who can open the script can read it.
+
+1.  **Change that password or key now,** wherever it’s used. Taking it out of the script isn’t enough, because Brigalow keeps the file you uploaded.
+2.  Have the script ask for it with `Get-Credential`, or get it from a vault your organisation uses.
+3.  Upload the new version.
+
+Brigalow looks for names such as `Password` and `ApiKey`, logins in database connections, and keys with a well-known format. It can miss others.
+
+## 4.4 If a reviewer rejected it
 
 ![A rejected script, with the reviewer’s reason, name and time](images/rejected.png)
 
@@ -46,7 +56,7 @@ For an Office file, see guide 7. For a program or installer, see guide 9.
 2.  If it isn’t clear, contact the reviewer. Their name and sign-in are beside **Rejected by**.
 3.  Make the change and choose **Upload again**.
 
-## 4.4 If the upload wasn’t accepted
+## 4.5 If the upload wasn’t accepted
 
 **It’s already signed.** Upload your original instead. If you only have the signed copy, delete everything from `# SIG # Begin signature block` to the end, then upload that.
 
@@ -62,7 +72,7 @@ For an Office file, see guide 7. For a program or installer, see guide 9.
 
 **Signing Office macros, or programs and installers, isn’t turned on.** Ask your administrator.
 
-## 4.5 If it couldn’t finish
+## 4.6 If it couldn’t finish
 
 ![The checks couldn’t finish. This is a fault with Brigalow, not the script](images/failed.png)
 

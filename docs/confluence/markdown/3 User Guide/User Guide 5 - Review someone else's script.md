@@ -83,7 +83,7 @@ For an Office file, only the code and forms are compared. Cells, text and pictur
 | Names of servers, or `*` | It may touch more than the author meant | Which computers should this run on? |
 | Deleting or overwriting | It may not be reversible | What’s the backup? Does it list what it will delete first? |
 | Web addresses | What’s there can change after you approve | Can the content go in the script instead? |
-| Passwords or keys | Everyone who can read the script can read them | Can it use a managed identity or a vault? |
+| Passwords or keys. Brigalow points out ones it recognises | Everyone who can read the script can read them | Can it use a managed identity or a vault? |
 | Services stopping or restarting | People may be using them | When will it run? |
 | Text you can’t read | It may be hiding something | What does this part do, in plain words? |
 | Something the ticket doesn’t mention | It may have been slipped in | Why is this here? |
