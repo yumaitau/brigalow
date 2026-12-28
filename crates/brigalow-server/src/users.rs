@@ -164,6 +164,10 @@ pub(crate) struct UserTemplate {
     pub done: Option<(String, &'static str)>,
     /// The policy for risky scripts names its reviewers, so the Approver role isn't enough.
     pub named_reviewers: bool,
+    /// How many API tokens they made that still work. Only administrators can make them, but losing that role doesn't
+    /// stop them.
+    pub tokens: usize,
+    pub administrator: bool,
 }
 /// In the order people meet them.
 pub(crate) const EVERY: [Role; 6] = [
@@ -536,6 +540,9 @@ pub async fn page(
     let mut page = view(shell, &user, is_self, changed_by, &provider, takes);
     page.done = done(&query.done, &user.name);
     page.named_reviewers = crate::intake::names_reviewers(&state, org).await?;
+    let tokens = state.store.tenant(org).working_tokens().await?;
+    let theirs = |t: &&Token| t.owner.as_ref() == Some(&user.actor);
+    page.tokens = tokens.iter().filter(theirs).count();
     html(page.render())
 }
 pub(crate) fn view(
@@ -591,6 +598,8 @@ pub(crate) fn view(
         changed: changed_by.zip(user.changed_at.map(When)),
         done: None,
         named_reviewers: false,
+        tokens: 0,
+        administrator: user.roles().contains(&Role::OrgAdmin),
     }
 }
 /// The form repeats a field for each ticked box, so it's read as pairs.

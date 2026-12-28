@@ -217,6 +217,23 @@ async fn at_usr_01_administrators_decide_who_gets_in() {
         line.unwrap().to_owned()
     };
     assert!(priya(get(&f, &admin, &export).await.1).contains(",\"2\",\"20"));
+    // A person's own page says so too, because taking away their role doesn't stop them.
+    let theirs =
+        "kim Example made an API token that still works.</strong> They\u{2019}re no longer";
+    assert!(!get(&f, &admin, &kim).await.1.contains(theirs));
+    let give = "UPDATE brigalow.credentials SET principal=jsonb_set(principal,'{credential_owner}',to_jsonb(
+                    (SELECT actor FROM brigalow.people WHERE org_id=$1 AND login=$3))) WHERE org_id=$1 AND id=$2";
+    for (login, said) in [("kim@example.test", true), ("priya@example.test", false)] {
+        let done = sqlx::query(give)
+            .bind(org)
+            .bind(id(0).parse::<Uuid>().unwrap())
+            .bind(login)
+            .execute(&f.admin)
+            .await;
+        assert_eq!(done.unwrap().rows_affected(), 1);
+        let page = get(&f, &admin, &kim).await.1;
+        assert_eq!(page.contains(theirs), said);
+    }
     let off = format!("{tokens}/{}", id(0));
     let off = request(
         &f,

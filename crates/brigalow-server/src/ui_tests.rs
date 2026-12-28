@@ -2053,6 +2053,15 @@ fn pages() -> Vec<(&'static str, String)> {
                 .render(),
             ),
         ),
+        ("user-tokens", {
+            let user = user("Jo Nguyen", &[Role::Submitter], &[Role::OrgAdmin], false);
+            let mut page = users::view(administrator("users"), &user, false, Some("you".into()), &provider(), Takes::default());
+            page.tokens = 2;
+            let html = render(page.render());
+            let words = "Jo Nguyen made 2 API tokens that still work.</strong> Taking away their Administrator role";
+            assert!(html.contains(words));
+            html
+        }),
         ("user-too-many-groups", {
             let user = User { groups_left_out: true, ..user("Lee Park", &[], &[], false) };
             render(users::view(administrator("users"), &user, false, None, &provider(), Takes::default()).render())
