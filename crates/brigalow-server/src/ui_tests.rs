@@ -3309,6 +3309,73 @@ fn no_page_promises_a_quick_signature_when_a_person_reads_everything() {
     // Nobody is told that where the checks did find something.
     assert!(!page("script-review").contains("a person read every script"));
 }
+/// Someone whose script is blocked shouldn't have to go looking for how to fix it.
+#[test]
+fn every_block_on_a_script_says_how_to_fix_it() {
+    let rules = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../deploy/sandbox/analyse.ps1"
+    );
+    let rules = std::fs::read_to_string(rules).unwrap();
+    let mut names = std::collections::BTreeSet::new();
+    for (at, _) in rules.match_indices("'high'") {
+        let before = rules[..at].trim_end_matches([' ', ',', '\'']);
+        let name = before.rsplit('\'').next().unwrap();
+        if !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') {
+            names.insert(name);
+        }
+    }
+    assert!(
+        names.len() >= 11 && names.contains("download-and-run"),
+        "{names:?}"
+    );
+    let help = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/templates/help/not-signed.html"
+    ))
+    .unwrap();
+    for name in names.into_iter().chain(["threat-list"]) {
+        let fix = crate::outcome::fix(name).unwrap_or_else(|| panic!("{name} has no advice"));
+        assert!(help.contains(fix), "Help says something else about {name}");
+    }
+    let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+    let blocked = page("script-blocked");
+    // This one downloads from an address on a threat list, so nobody is told to go and get it.
+    assert_eq!(blocked.matches("To fix it:").count(), 1);
+    assert!(
+        blocked.contains("open the address") && !blocked.contains("Download that code yourself")
+    );
+    let with = |rules: &[&str]| {
+        let (mut listed, _) = sample(Sample::Blocked);
+        let one = |rule: &&str| Finding {
+            rule: rule.to_string(),
+            severity: Severity::High,
+            detail: rule.to_string(),
+            line: Some(1),
+        };
+        listed.intake.verdict.as_mut().unwrap().reasons = rules.iter().map(one).collect();
+        view(
+            developer("scripts"),
+            &person("sam"),
+            NOW,
+            &listed,
+            &Reading::default(),
+            1,
+            &people("sam"),
+        )
+        .render()
+        .unwrap()
+    };
+    let several = with(&["download-and-run", "syntax-error", "syntax-error"]);
+    assert!(several.contains("Download that code yourself"));
+    // The same advice isn't repeated.
+    assert_eq!(several.matches("To fix it:").count(), 2);
+    assert!(!with(&["antivirus", "download-and-run"]).contains("To fix it:"));
+    // Changing a macro or a program takes different advice, which is already there.
+    for other in ["macro-blocked", "script-signed", "script-review"] {
+        assert!(!page(other).contains("To fix it:"), "{other}");
+    }
+}
 #[test]
 fn reviewers_see_what_a_script_ran_on_windows() {
     let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;

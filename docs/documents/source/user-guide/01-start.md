@@ -300,7 +300,7 @@ For an Office file, see guide 7. For a program or installer, see guide 9.
 ## Find out why
 
 1. Open **Scripts** and choose the script.
-2. Read the red box at the top. It says why, who decided, when, and **What to do next**.
+2. Read the red box at the top. It says why, who decided, when, and **What to do next**. If the checks blocked a script, each reason has **To fix it** below it.
 3. Choose a line number to jump to that line.
 4. Fix your **original** file on your computer. You can't edit a script in Brigalow.
 5. Choose **Upload again** and upload the fixed file. It's checked from the start.
@@ -323,7 +323,7 @@ For an Office file, see guide 7. For a program or installer, see guide 9.
 | Loads a program straight from memory, or injects code | Take it out, or ask your IT team for another way to do the job |
 | This file matches known malware, or is on a threat list | Don't run it or upload it again. Tell your IT security team now |
 | This same file was signed before, and then someone stopped it | Read the reason they gave. Fix what's wrong, then upload the changed file. Brigalow won't sign the old one again |
-| Mentions an address which is on a threat list | If you didn't write that part, don't run the script, and tell your IT security team. If you know the address is safe, ask them to have it left out, then upload the script again |
+| Mentions an address which is on a threat list | Don't open the address. If you didn't write that part, don't run the script, and tell your IT security team. If you know the address is safe, ask them to have it left out, then upload the script again |
 
 ## If a reviewer rejected it
 
@@ -385,9 +385,10 @@ Some requests come from a build system that sends only a file's fingerprint. Bri
 ![A script waiting for a decision](images/review.png)
 
 1. Look at **What the checks found**. Choose a line number to jump to that line.
-2. Read all of **Source**. Don't stop at the lines that were flagged.
-3. If it's very long, it's split into pages. The bar at the bottom tells you if you've only seen part of it.
-4. For a very long script, choose **Download the original** and read it in an editor. It's saved as a text file, so it can't run by accident.
+2. If there's **What it ran on Windows**, look at that too. It lists each command with what it was really given, which helps when a script hides something. It can't show everything, and a script can add made-up lines to it, so don't stop there.
+3. Read all of **Source**. Don't stop at the lines that were flagged.
+4. If it's very long, it's split into pages. The bar at the bottom tells you if you've only seen part of it.
+5. For a very long script, choose **Download the original** and read it in an editor. It's saved as a text file, so it can't run by accident.
 
 Then ask yourself:
 
@@ -641,7 +642,7 @@ Nobody can override a block. If you didn't write the macros, **don't open the fi
 | Uses Windows functions for putting code into memory | Take it out. If you didn't write that part, tell your IT security team |
 | Refers to password-stealing tools | Take the name out, even if it's only in a message |
 | This file matches known malware, or is on a threat list | Don't open it or upload it again. Tell your IT security team now |
-| Mentions an address which is on a threat list | If you didn't write that part, tell your IT security team. If you know the address is safe, ask them to have it left out, then upload the file again |
+| Mentions an address which is on a threat list | Don't open the address. If you didn't write that part, tell your IT security team. If you know the address is safe, ask them to have it left out, then upload the file again |
 
 If a reviewer rejected it, their reason is on the file's page. Make the change in your own copy, then upload it again.
 

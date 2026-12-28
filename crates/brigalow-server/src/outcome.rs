@@ -50,9 +50,33 @@ pub(crate) enum Value {
     Text(String),
     /// Someone's own words.
     Quote(String),
-    /// What the checks found, with the line each one is on.
-    Findings(Vec<(String, Option<(String, String)>)>),
+    /// What the checks found, with the line each one is on and how to fix it.
+    Findings(Vec<Found>),
     Time(When),
+}
+pub(crate) struct Found {
+    pub detail: String,
+    /// Where it is, and a link to there.
+    pub line: Option<(String, String)>,
+    /// Left out if the same advice is already above.
+    pub fix: Option<&'static str>,
+}
+/// How to fix what blocked a script. The Help page has the same words, and a test holds them together.
+pub(crate) fn fix(rule: &str) -> Option<&'static str> {
+    Some(match rule {
+        "syntax-error" => "There\u{2019}s a typing mistake. Open the script in Visual Studio Code or PowerShell ISE, which underline it in red.",
+        "download-and-run" => "Download that code yourself, read it, put it in your script and upload the result.",
+        "hidden-code" => "Replace the encoded text with the ordinary commands it stands for.",
+        "encoded-command" => "Write the command in plain text instead of using -EncodedCommand.",
+        "system-tool-abuse" => "Use a PowerShell command instead of certutil, bitsadmin, mshta and similar tools. For example, use Get-FileHash instead of certutil.",
+        "defender-tamper" => "Take it out. Ask your IT team to change those settings centrally.",
+        "credential-theft" => "Take the name out, even if it\u{2019}s only in a comment.",
+        "amsi-bypass" => "Take it out. If you didn\u{2019}t write that part, don\u{2019}t run the script, and tell your IT security team.",
+        "log-tamper" => "Take it out.",
+        "threat-list" => "Don\u{2019}t open the address. If you didn\u{2019}t write that part, don\u{2019}t run the script, and tell your IT security team. If you know the address is safe, ask them to have it left out.",
+        "reflective-load" | "native-injection" => "Take it out, or ask your IT team for another way to do the job.",
+        _ => return None,
+    })
 }
 pub(crate) struct Outcome {
     pub headline: String,
@@ -519,17 +543,29 @@ fn blocked(listed: &Listed, page: usize, reading: &Reading) -> Outcome {
             },
         )
     };
+    let listed_address = stops.iter().any(|r| r.rule == "threat-list");
+    let mut advice = std::collections::HashSet::new();
     let mut rows = vec![
         (
             "Why",
             Value::Findings(
                 stops
                     .iter()
-                    .map(|r| {
-                        let line = r
+                    .map(|r| Found {
+                        detail: r.detail.clone(),
+                        line: r
                             .line
-                            .map(|l| (reading.place(l), crate::intake::line_link(l, page)));
-                        (r.detail.clone(), line)
+                            .map(|l| (reading.place(l), crate::intake::line_link(l, page))),
+                        fix: match kind {
+                            // Nobody should be told to fetch or fix something that's known to be harmful.
+                            Kind::Script
+                                if !malware
+                                    && !(listed_address && r.rule == "download-and-run") =>
+                            {
+                                fix(&r.rule).filter(|f| advice.insert(*f))
+                            }
+                            _ => None,
+                        },
                     })
                     .collect(),
             ),
