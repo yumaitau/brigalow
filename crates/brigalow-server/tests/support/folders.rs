@@ -156,7 +156,7 @@ pub(crate) async fn a_folder_is_only_a_list(
     );
     let virus = id("Bad/Virus.ps1").unwrap();
     assert_eq!(settle(f, author, virus).await["status"], "blocked");
-    let counts = tenant.folder(folder).await.unwrap().unwrap().counts;
+    let counts = tenant.folder(folder, &[]).await.unwrap().unwrap().counts;
     let all = (counts.files, counts.signed, counts.review, counts.stopped);
     assert_eq!(all, (11, 2, 1, 1));
     assert_eq!((counts.busy, counts.left_out), (0, 7));
@@ -326,7 +326,13 @@ pub(crate) async fn a_folder_is_only_a_list(
     let quick = upload(f, other, &[("Quick.ps1", b"Get-Date\r\n")]).await;
     let quick = id_from(&quick.1);
     assert_eq!(settle(f, other, quick).await["status"], "signed");
-    let busy = tenant.folder(folder).await.unwrap().unwrap().counts.busy;
+    let busy = tenant
+        .folder(folder, &[])
+        .await
+        .unwrap()
+        .unwrap()
+        .counts
+        .busy;
     assert_eq!(busy, 4, "the folder's files should still be waiting");
     for file in tenant.folder_files(folder).await.unwrap() {
         if slow.contains(&file.path) {
@@ -337,7 +343,7 @@ pub(crate) async fn a_folder_is_only_a_list(
 
     // The database keeps folders apart, whatever the website asks for.
     let elsewhere = f.store.tenant(f.orgs[1]);
-    assert!(elsewhere.folder(folder).await.unwrap().is_none());
+    assert!(elsewhere.folder(folder, &[]).await.unwrap().is_none());
     assert!(elsewhere.folder_files(folder).await.unwrap().is_empty());
     assert!(elsewhere.folder_key_off(folder).await.unwrap().is_empty());
     assert!(elsewhere.sources(&[total]).await.unwrap().is_empty());

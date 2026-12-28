@@ -631,6 +631,24 @@ pub(crate) async fn a_feed_changes_what_can_be_signed(
         403
     );
 
+    // Its folder says the same as its own page, now and once that name is ignored.
+    let project = f.objects[0][0];
+    let folder = tenant.create_folder("someone", project, "Listed", None, 1);
+    let folder = folder.await.unwrap();
+    sqlx::query("INSERT INTO brigalow.folder_files (org_id,folder_id,path,intake_id) VALUES ($1,$2,'Early.ps1',$3)")
+        .bind(org)
+        .bind(folder)
+        .bind(signed)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    tenant.finish_folder("someone", folder).await.unwrap();
+    let folder = format!("orgs/{org}/folders/{folder}");
+    let api: Value =
+        serde_json::from_slice(&fetch(f, admin, &format!("/v1/{folder}")).await.2).unwrap();
+    assert_eq!(api["counts"]["blocked_since_signed"], 1, "{api}");
+    let page = String::from_utf8(fetch(f, admin, &format!("/{folder}")).await.2).unwrap();
+    assert!(page.contains("1 now blocked"));
     // Told to ignore that name, Brigalow lets it out again.
     let mut config = outside.feed(org);
     config.ignore = vec!["later.example".into()];
@@ -639,6 +657,16 @@ pub(crate) async fn a_feed_changes_what_can_be_signed(
         .unwrap();
     f.router = site(&calmer);
     assert_eq!(fetch(f, author, &download).await.0, 200);
+    let api: Value =
+        serde_json::from_slice(&fetch(f, admin, &format!("/v1/{folder}")).await.2).unwrap();
+    assert_eq!(api["counts"]["blocked_since_signed"], 0, "{api}");
+    assert_eq!(api["counts"]["signed"], 1, "{api}");
+    let page = String::from_utf8(fetch(f, admin, &format!("/{folder}")).await.2).unwrap();
+    assert!(page.contains("1 signed") && !page.contains("now blocked"));
+    let log = fetch(f, admin, &format!("/orgs/{org}/audit")).await.2;
+    assert!(String::from_utf8(log)
+        .unwrap()
+        .contains("later.example, on the Example CERT list"));
 
     // An email about it that was still waiting isn't sent either. If the name counts again, it is.
     let mailer = {
@@ -1079,11 +1107,19 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
         .await
         .unwrap();
     // A folder doesn't count a blocked file as signed either.
-    let counts = tenant.folder(folder).await.unwrap().unwrap().counts;
-    assert_eq!(
-        (counts.signed, counts.blocked_since, counts.stopped),
-        (1, 1, 28)
-    );
+    // One that a threat list named only counts as blocked until an administrator ignores that, or removes the list.
+    sqlx::query("INSERT INTO brigalow.late_matches (org_id,intake_id,match) VALUES ($1,$2,$3)")
+        .bind(org)
+        .bind(ids[1])
+        .bind(json!({"feed":"Feed","indicator":"i","name":"","kind":"domain","listed":"bad.example","found":"bad.example","line":1}))
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    for (listed, expected) in [(&[][..], (1, 1, 28)), (&ids[..2], (0, 2, 28))] {
+        let folder = tenant.folder(folder, listed).await.unwrap().unwrap();
+        let c = folder.counts;
+        assert_eq!((c.signed, c.blocked_since, c.stopped), expected);
+    }
     look().await;
     let sent = look().await[3..].to_vec();
     let subjects = |sent: &[(String, String, String)]| {

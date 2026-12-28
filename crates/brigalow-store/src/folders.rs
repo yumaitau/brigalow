@@ -98,7 +98,7 @@ const FOLDERS: &str =
      LEFT JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
      CROSS JOIN LATERAL (SELECT EXISTS (SELECT 1 FROM brigalow.rechecks c WHERE c.org_id=i.org_id AND c.intake_id=i.id
              AND c.found IS NOT NULL AND (c.found->>'concern'='harmful' OR c.stopped_reason IS NOT NULL))
-         OR EXISTS (SELECT 1 FROM brigalow.late_matches l WHERE l.org_id=i.org_id AND l.intake_id=i.id) AS blocked) b
+         OR i.id IN (SELECT unnest($5::uuid[])) AS blocked) b
      WHERE f.org_id=$1 AND ($2::uuid IS NULL OR f.id=$2) AND ($3::text IS NULL OR f.owner=$3)
        AND ($4::int IS NULL OR f.sent_at > clock_timestamp() - make_interval(days => $4))
      GROUP BY f.org_id, f.id ORDER BY coalesce(f.sent_at, f.created_at) DESC, f.id LIMIT 100";
@@ -189,22 +189,26 @@ impl Tenant {
             _ => Err(Error::NotFound),
         }
     }
-    /// Newest first. `owner` limits the list to one person's own, and `days` to ones sent recently.
+    /// Newest first. `owner` limits the list to one person's own, and `days` to ones sent recently. `listed` is the signed
+    /// files that a threat list names now. Only the caller knows which matches an administrator has chosen to ignore.
     pub async fn folders(
         &self,
         owner: Option<&str>,
         days: Option<i32>,
+        listed: &[Uuid],
     ) -> Result<Vec<Folder>, Error> {
-        self.some_folders(None, owner, days).await
+        self.some_folders(None, owner, days, listed).await
     }
-    pub async fn folder(&self, id: Uuid) -> Result<Option<Folder>, Error> {
-        Ok(self.some_folders(Some(id), None, None).await?.pop())
+    pub async fn folder(&self, id: Uuid, listed: &[Uuid]) -> Result<Option<Folder>, Error> {
+        let found = self.some_folders(Some(id), None, None, listed).await?;
+        Ok(found.into_iter().next())
     }
     async fn some_folders(
         &self,
         id: Option<Uuid>,
         owner: Option<&str>,
         days: Option<i32>,
+        listed: &[Uuid],
     ) -> Result<Vec<Folder>, Error> {
         let mut tx = self.begin().await?;
         let rows: Vec<FolderRow> = sqlx::query_as(FOLDERS)
@@ -212,6 +216,7 @@ impl Tenant {
             .bind(id)
             .bind(owner)
             .bind(days)
+            .bind(listed)
             .fetch_all(&mut *tx)
             .await?;
         tx.commit().await?;

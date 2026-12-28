@@ -178,8 +178,9 @@ async fn index(
     let p = &session.principal;
     let all = intake::sees_all(p);
     let tenant = state.store.tenant(org);
+    let listed = crate::again::listed(&state, org).await?;
     let mut folders = tenant
-        .folders((!all).then_some(p.actor.as_str()), None)
+        .folders((!all).then_some(p.actor.as_str()), None, &listed)
         .await?;
     folders.retain(|f| p.permits_scope(f.project, None));
     let owners = folders.iter().map(|f| f.owner.as_str());
@@ -281,14 +282,20 @@ async fn start(state: &AppState, p: &Principal, project: Uuid, new: NewFolder) -
 }
 /// A folder this person may see. Everyone else is told it doesn't exist.
 async fn visible(state: &AppState, p: &Principal, id: Uuid) -> Result<Folder> {
-    let folder = state.store.tenant(p.org_id).folder(id).await?;
+    let listed = crate::again::listed(state, p.org_id).await?;
+    find(state, p, id, &listed).await
+}
+/// `listed` is the files a threat list names now. Without it, those count as signed.
+async fn find(state: &AppState, p: &Principal, id: Uuid, listed: &[Uuid]) -> Result<Folder> {
+    let folder = state.store.tenant(p.org_id).folder(id, listed).await?;
     folder
         .filter(|f| p.permits_scope(f.project, None) && (intake::sees_all(p) || f.owner == p.actor))
         .ok_or(WebError(StatusCode::NOT_FOUND))
 }
 /// The same, for someone who wants to add to it.
 async fn own(state: &AppState, p: &Principal, id: Uuid) -> Result<Folder> {
-    let folder = visible(state, p, id).await?;
+    // This runs for every file someone sends, and none of that needs the totals.
+    let folder = find(state, p, id, &[]).await?;
     match p.allows(Action::Submit) && folder.owner == p.actor {
         true => Ok(folder),
         false => Err(WebError(StatusCode::FORBIDDEN)),
@@ -443,7 +450,8 @@ async fn api_caller(
     id: Uuid,
     mutating: bool,
 ) -> Result<Principal> {
-    let folder = state.store.tenant(org).folder(id).await?;
+    // Only its project matters here, not how many files are blocked.
+    let folder = state.store.tenant(org).folder(id, &[]).await?;
     intake::caller(state, headers, org, folder.map(|f| f.project), mutating).await
 }
 #[derive(Deserialize)]

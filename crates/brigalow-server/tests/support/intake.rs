@@ -1189,7 +1189,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     let folder = f
         .store
         .tenant(org)
-        .folders(None, None)
+        .folders(None, None, &[])
         .await
         .unwrap()
         .into_iter()

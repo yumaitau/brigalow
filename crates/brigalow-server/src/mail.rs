@@ -476,7 +476,8 @@ impl Mailer {
         let ids: Vec<_> = pending.iter().map(|r| r.submission.request_id).collect();
         let sources = tenant.sources(&ids).await?;
         // A folder can have hundreds of files, so it's one message a day for each person, not one for each file.
-        for folder in tenant.folders(None, Some(FOLDER_DAYS)).await? {
+        // Which files are blocked doesn't change whether it's finished. The message itself looks again.
+        for folder in tenant.folders(None, Some(FOLDER_DAYS), &[]).await? {
             let c = folder.counts;
             let done = c.files > 0 && c.busy == 0 && c.review == 0;
             if done && users.iter().any(|u| u.actor == folder.owner) {
@@ -885,7 +886,8 @@ impl Mailer {
                 let Ok(id) = mail.subject.parse::<Uuid>() else {
                     return Ok(None);
                 };
-                let Some(folder) = tenant.folder(id).await? else {
+                let listed = crate::again::listed(state, self.org).await?;
+                let Some(folder) = tenant.folder(id, &listed).await? else {
                     return Ok(None);
                 };
                 let c = folder.counts;

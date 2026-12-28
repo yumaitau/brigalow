@@ -353,7 +353,15 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
         "script.register_exported" => said("downloaded the list of signed files"),
         "siem.tested" => said("sent a test entry to your SIEM"),
         "email.sent" => said("sent an email"),
-        "threat.found_later" => said("found a signed file on a threat list"),
+        "threat.found_later" => (
+            "found a signed file on a threat list".into(),
+            match (text("found"), text("listed")) {
+                (found, listed) if found == listed => {
+                    format!("{found}, on the {} list", text("feed"))
+                }
+                (found, listed) => format!("{found} ({listed}), on the {} list", text("feed")),
+            },
+        ),
         other => said(&other.replace(['.', '_'], " ")),
     }
 }
