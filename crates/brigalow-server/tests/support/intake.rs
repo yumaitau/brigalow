@@ -1898,6 +1898,58 @@ async fn every_signed_file_is_listed(
             })
             .collect()
     };
+    // Someone who finds a signed copy on a computer has its fingerprint, which isn't the original's.
+    let mine: (Uuid, String) = sqlx::query_as(
+        "SELECT i.id, i.record->>'sha256' FROM brigalow.script_intakes i JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
+         LEFT JOIN brigalow.rechecks c ON c.org_id=i.org_id AND c.intake_id=i.id
+         WHERE i.org_id=$1 AND r.state='signed' AND i.submitter='script-author' AND c.stopped_reason IS NULL AND i.content IS NOT NULL
+         ORDER BY r.closed_at DESC LIMIT 1",
+    )
+    .bind(org)
+    .fetch_one(&f.admin)
+    .await
+    .unwrap();
+    let (status, _, copy) = fetch(
+        f,
+        author,
+        &format!("/orgs/{org}/scripts/{}/download", mine.0),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let of_copy = {
+        use sha2::Digest;
+        format!("{:X}", sha2::Sha256::digest(&copy))
+    };
+    assert_ne!(of_copy.to_lowercase(), mine.1);
+    for (who, print, found) in [
+        // PowerShell gives it in capitals.
+        (reviewer, of_copy.clone(), true),
+        (author, of_copy.to_lowercase(), true),
+        (reviewer, mine.1.clone(), true),
+        // It isn't theirs, and part of one could be anything.
+        (other, of_copy.clone(), false),
+        (reviewer, of_copy[..40].to_string(), false),
+        (reviewer, "0".repeat(64), false),
+    ] {
+        let page = read(who, format!("?q={print}")).await;
+        assert_eq!(listed(&page).contains(&mine.0), found, "{print}");
+        assert_eq!(
+            page.contains("has this SHA-256, before or after it was signed"),
+            !found && print.len() == 64,
+            "{print}"
+        );
+        let (_, _, scripts) =
+            fetch(f, who, &format!("/orgs/{org}/scripts?show=all&q={print}")).await;
+        let link = format!("/scripts/{}\"", mine.0);
+        assert_eq!(
+            String::from_utf8(scripts).unwrap().contains(&link),
+            found,
+            "{print}"
+        );
+    }
+    let narrowed = read(reviewer, format!("?read=blocked&q={of_copy}")).await;
+    assert!(narrowed.contains("in this list has this SHA-256"));
+    assert!(narrowed.contains("Search every signed file"));
     // Every one, newest first, and the two groups split them exactly.
     let ids = |keep: &dyn Fn(&Signed) -> bool| -> Vec<Uuid> {
         expect.iter().filter(|e| keep(e)).map(|e| e.0).collect()

@@ -3,7 +3,7 @@ use crate::{
     again::{last_look, LastLook},
     approvals::{progress, Progress},
     intake::Listed,
-    people::uploaded_by,
+    people::{downloaded_as, uploaded_by},
     *,
 };
 use brigalow_core::{again::Later, intake::Intake};
@@ -77,6 +77,8 @@ macro_rules! found {
            AND ($3::text IS NULL OR strpos(lower(concat_ws(' ', i.record->>'name', i.record->>'reference', i.record->>'sha256')), lower($3)) > 0
                 OR ",
         uploaded_by!(),
+        " OR ",
+        downloaded_as!(),
         "
                 OR EXISTS (SELECT 1 FROM brigalow.people p WHERE p.org_id=$1
                     AND strpos(lower(concat_ws(' ', p.name, p.login)), lower($3)) > 0

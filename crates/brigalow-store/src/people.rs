@@ -23,6 +23,15 @@ macro_rules! uploaded_by {
     };
 }
 pub(crate) use uploaded_by;
+/// Whether $3 is the SHA-256 of a signed copy of `i` that someone has downloaded. Signing changes a file, so whoever finds one
+/// on a computer has this, and not the original's. Only for a whole SHA-256, because it looks through the audit log.
+macro_rules! downloaded_as {
+    () => {
+        "(lower($3) ~ '^[0-9a-f]{64}$' AND i.id::text IN (SELECT a.entry->>'subject' FROM brigalow.audit_entries a
+              WHERE a.org_id=$1 AND a.entry->>'action'='script.downloaded' AND a.entry->'details'->>'signed_sha256'=lower($3)))"
+    };
+}
+pub(crate) use downloaded_as;
 impl Tenant {
     pub async fn remember_person(
         &self,

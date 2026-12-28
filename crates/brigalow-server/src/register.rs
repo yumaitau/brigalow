@@ -208,6 +208,18 @@ pub(crate) struct RegisterTemplate {
     pub left_out: usize,
 }
 impl RegisterTemplate {
+    /// Whether they searched for a fingerprint. Not finding one is easy to read too much into.
+    fn fingerprint(&self) -> bool {
+        self.search.len() == 64 && self.search.bytes().all(|b| b.is_ascii_hexdigit())
+    }
+    /// Whether anything besides the search does.
+    fn narrowed_more(&self) -> bool {
+        self.read != "all"
+            || self.key.is_some()
+            || self.unstamped
+            || !self.from.is_empty()
+            || !self.to.is_empty()
+    }
     /// Whether anything narrows the list down.
     fn narrowed(&self) -> bool {
         self.read != "all" || !self.carry.is_empty()

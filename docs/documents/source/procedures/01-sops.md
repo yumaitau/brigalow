@@ -104,7 +104,15 @@ You can't change your own access. Ask another administrator.
 
 A signed file keeps working wherever it is, even if you block whoever uploaded it. So stop it in Brigalow first, then on the computers.
 
-1. Open the file's page. At the bottom, choose **Stop this file** and say why. Nobody can download it after that, and administrators and whoever uploaded it get an email. You can't undo this, and Brigalow won't sign the same file again. Note the file's name, who uploaded it, who approved it and when. For a program or installer, note what **The uploader says** too.
+1. Open the file's page. **If all you have is a copy from a computer,** run this in PowerShell, then open **Scripts**, choose **Signed files** and search for the result:
+
+   ```powershell
+   (Get-FileHash -Algorithm SHA256 -Path .\Example.ps1).Hash
+   ```
+
+   It finds the original or the signed copy, unless someone has changed the file since. **Finding nothing doesn't prove that Brigalow didn't sign it.** Search for its name as well.
+
+   At the bottom of the file's page, choose **Stop this file** and say why. Nobody can download it after that, and administrators and whoever uploaded it get an email. You can't undo this, and Brigalow won't sign the same file again. Note the file's name, who uploaded it, who approved it and when. For a program or installer, note what **The uploader says** too.
 
    ![A signed script's page](images/signed.png){.part}
 

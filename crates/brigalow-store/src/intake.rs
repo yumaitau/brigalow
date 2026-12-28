@@ -1,7 +1,7 @@
 use crate::{
     approvals::{progress, Progress},
     folders::Place,
-    people::uploaded_by,
+    people::{downloaded_as, uploaded_by},
     *,
 };
 use brigalow_core::{
@@ -100,6 +100,8 @@ macro_rules! chosen {
            AND ($3::text IS NULL OR strpos(lower(concat_ws(' ', i.record->>'name', i.record->>'reference', i.record->>'sha256')), lower($3)) > 0
                 OR ",
         uploaded_by!(),
+        " OR ",
+        downloaded_as!(),
         ")"
         )
     };

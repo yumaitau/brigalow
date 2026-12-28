@@ -1470,6 +1470,13 @@ fn pages() -> Vec<(&'static str, String)> {
                 .render(),
             ),
         ),
+        ("signed-files-no-such-print", {
+            let mut page = crate::register::sample(administrator("scripts"), vec![], "all");
+            (page.total, page.older) = (0, None);
+            page.search = "4C7F".repeat(16);
+            page.carry = format!("q={}", page.search);
+            render(page.render())
+        }),
         ("signed-files", {
             let entry = |n: u128, name: &str, by: Option<&str>, who: &str| crate::register::Entry {
                 id: Uuid::from_u128(n),
