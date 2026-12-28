@@ -52,7 +52,8 @@ impl CaStore {
             tenant: Tenant { pool, org_id: org },
         })
     }
-    /// A profile is immutable across issuer rotation; changed identity needs a new profile UUID.
+    /// A profile is immutable across issuer rotation; changed identity needs a new profile UUID, or this is `Forbidden`.
+    /// `Conflict` means today's has already been started.
     pub async fn reserve(
         &self,
         issuer: Uuid,
@@ -75,7 +76,7 @@ impl CaStore {
         .fetch_one(&mut *tx)
         .await?;
         if existing.0 != record {
-            return Err(Error::Conflict);
+            return Err(Error::Forbidden);
         }
         let at: i64 =
             sqlx::query_scalar("SELECT floor(extract(epoch FROM clock_timestamp()))::bigint")

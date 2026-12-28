@@ -56,15 +56,48 @@ db_ca_file = "/test-secrets/ca.crt"
         "-keyout", "leaf.key", "-out", "leaf.csr", "-subj", "/CN=Untrusted CSR name")
     args = [binary, "--ca", "ca.json"]
     run(*args, "issue", "--profile", profile, "--csr", "leaf.csr", "--output", "issued")
-    # New process: same day cannot issue again, even for the same key.
-    run(*args, "issue", "--profile", profile, "--csr", "leaf.csr", "--output", "duplicate", ok=False)
+    # New process: same day cannot issue again, even for the same key. Each refusal says why, and leaves no empty folder.
+    def refused(words, *command):
+        result = subprocess.run(command, capture_output=True, text=True, timeout=60)
+        assert result.returncode == 1 and words in result.stderr, f"expected: {words}"
+        assert pin not in result.stderr
     day = str(int(__import__("time").time()) // 86400)
+    issue = ["issue", "--profile", profile, "--csr", "leaf.csr", "--output"]
+    refused(f"export with --day {day}", *args, *issue, "duplicate")
+    refused("Choose one that", *args, *issue, "issued")
+    refused("in the --ca file", *args, "issue", "--profile", str(uuid.uuid4()), "--csr", "leaf.csr", "--output", "stranger")
+    refused("signed by that key", *args, "issue", "--profile", profile, "--csr", "root.pem", "--output", "not-a-csr")
+    refused("Nothing was issued", *args, "export", "--profile", profile, "--day", "1", "--output", "long-ago")
+    refused("Nothing was issued", *args, "revoke", "--profile", profile, "--day", "1")
+    refused("Add --ca", binary, *issue, "no-ca")
+    changed = json.loads(pathlib.Path("ca.json").read_text())
+    changed["profiles"][0]["subject"] = "CN=Another"
+    pathlib.Path("changed.json").write_text(json.dumps(changed))
+    refused("when it was first used", binary, "--ca", "changed.json", *issue, "changed")
+    # An issuer that ends too soon is found before a new profile's certificate for the day is used up.
+    run("openssl", "x509", "-req", "-in", "issuer/issuer.csr", "-CA", "root.pem", "-CAkey", "root.key",
+        "-set_serial", "2", "-days", "2", "-extfile", "issuer.ext", "-outform", "DER", "-out", "short.der")
+    fresh = str(uuid.uuid4())
+    changed = json.loads(pathlib.Path("ca.json").read_text())
+    changed["profiles"].append({**changed["profiles"][0], "id": fresh})
+    pathlib.Path("both.json").write_text(json.dumps(changed))
+    pathlib.Path("short.json").write_text(json.dumps({**changed, "chain": ["short.der"]}))
+    fresh_issue = ["issue", "--profile", fresh, "--csr", "leaf.csr", "--output"]
+    refused("been used up", binary, "--ca", "short.json", *fresh_issue, "short")
+    # An empty folder that was already there isn't this tool's to remove.
+    pathlib.Path("mine").mkdir()
+    refused("Choose one that", binary, "--ca", "both.json", *fresh_issue, "mine")
+    assert pathlib.Path("mine").is_dir()
+    for name in ["duplicate", "stranger", "not-a-csr", "long-ago", "no-ca", "changed", "short"]:
+        assert not pathlib.Path(name).exists(), name
+    run(binary, "--ca", "both.json", *fresh_issue, "after-short")
     run(*args, "export", "--profile", profile, "--day", day, "--output", "recovered")
     assert pathlib.Path("issued/leaf.der").read_bytes() == pathlib.Path("recovered/leaf.der").read_bytes()
     run("openssl", "x509", "-inform", "DER", "-in", "issued/leaf.der", "-out", "leaf.pem")
     run("openssl", "verify", "-purpose", "any", "-CAfile", "root.pem", "-untrusted", "issuer.pem", "leaf.pem")
     run(*args, "crl", "--output", "before.crl")
     run(*args, "revoke", "--profile", profile, "--day", day)
+    refused("already revoked", *args, "revoke", "--profile", profile, "--day", day)
     run(*args, "crl", "--output", "after.crl")
     for name in ["before", "after"]:
         run("openssl", "crl", "-inform", "DER", "-in", name + ".crl", "-out", name + ".pem")
@@ -78,21 +111,17 @@ db_ca_file = "/test-secrets/ca.crt"
     run(audit, "init", "--output", "audit-key")
     run(audit, "checkpoint", "--org", org, "--key", "audit-key/audit-key.json", "--output", "checkpoint")
     # Each problem says what it is, and leaves no empty folder behind.
-    def refused(words, *args):
-        result = subprocess.run([audit, *args], capture_output=True, text=True, timeout=60)
-        assert result.returncode == 1 and words in result.stderr, f"expected: {words}"
-        assert pin not in result.stderr
-    making = ["checkpoint", "--org", org, "--key", "audit-key/audit-key.json", "--output"]
+    making = [audit, "checkpoint", "--org", org, "--key", "audit-key/audit-key.json", "--output"]
     refused("already a checkpoint at entry", *making, "again")
     refused("Choose one that", *making, "checkpoint")
-    refused("nothing in its audit log", "checkpoint", "--org", str(uuid.uuid4()), *making[3:], "stranger")
-    refused("an audit key", "checkpoint", "--org", org, "--key", "root.pem", "--output", "wrong-key")
-    refused("only for Azure Key Vault", "init", "--output", "vault", "--org", org)
+    refused("nothing in its audit log", audit, "checkpoint", "--org", str(uuid.uuid4()), *making[4:], "unknown")
+    refused("an audit key", audit, "checkpoint", "--org", org, "--key", "root.pem", "--output", "wrong-key")
+    refused("only for Azure Key Vault", audit, "init", "--output", "vault", "--org", org)
     limited = pathlib.Path("runtime.toml").read_text()
     pathlib.Path("runtime.toml").write_text(limited.replace("brigalow_runtime", db_user))
     refused("wrong database login", *making, "login")
     pathlib.Path("runtime.toml").write_text(limited)
-    for name in ["stranger", "wrong-key", "vault", "login"]:
+    for name in ["unknown", "wrong-key", "vault", "login"]:
         assert not pathlib.Path(name).exists(), name
     verify = ["/work/target/debug/brig", "audit", "verify", "checkpoint/audit.jsonl", "--checkpoint",
               "checkpoint/checkpoint.json", "--public-key", "audit-key/audit-public.der"]

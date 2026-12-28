@@ -1,5 +1,5 @@
 #![cfg(feature = "integration")]
-use brigalow_store::{private_ca::CaStore, Store, MIGRATOR};
+use brigalow_store::{private_ca::CaStore, Error, Store, MIGRATOR};
 use sqlx::{
     postgres::{PgConnectOptions, PgSslMode},
     ConnectOptions, PgPool,
@@ -95,15 +95,17 @@ async fn ca_ledger_separates_roles_reserves_once_and_rejects_stale_crls() {
     assert_eq!(successes.len(), 1);
     let leaf = &successes[0];
     assert!(other.leaf(profile, leaf.day).await.unwrap().is_none());
-    assert!(ca
-        .reserve(
-            issuer,
-            profile,
-            serde_json::json!({"changed":true}),
-            vec![1; 64]
-        )
-        .await
-        .is_err());
+    // Telling these apart decides what the operator is told to do.
+    let changed = serde_json::json!({"changed":true});
+    assert!(matches!(
+        ca.reserve(issuer, profile, changed, vec![1; 64]).await,
+        Err(Error::Forbidden)
+    ));
+    let same = serde_json::json!({"id":profile,"oid":"1.3.6.1.4.1.32473.1"});
+    assert!(matches!(
+        ca.reserve(issuer, profile, same, vec![1; 64]).await,
+        Err(Error::Conflict)
+    ));
     ca.finish(leaf, vec![vec![1; 100]]).await.unwrap();
     assert!(ca.finish(leaf, vec![vec![2; 100]]).await.is_err());
     let stale = ca.reserve_crl(issuer).await.unwrap();

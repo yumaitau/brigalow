@@ -103,6 +103,15 @@ fn exercise(backend: &dyn KeyBackend) {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_secs();
+    // The issuer has to outlast what it signs.
+    let ends = {
+        let issuer = Certificate::from_der(&intermediate).unwrap();
+        let validity = issuer.tbs_certificate.validity;
+        validity.not_after.to_unix_duration().as_secs()
+    };
+    let leaf = brigalow_crypto::private_ca::LEAF_SECONDS;
+    assert!(ca.outlasts_a_leaf(now) && ca.outlasts_a_leaf(ends - leaf));
+    assert!(!ca.outlasts_a_leaf(ends - leaf + 1) && !ca.outlasts_a_leaf(0));
     // 32473 is the reserved documentation PEN, never a production allocation.
     let profile = Profile {
         id: Uuid::new_v4(),

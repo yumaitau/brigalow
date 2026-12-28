@@ -131,6 +131,14 @@ impl<'a> Issuer<'a> {
             authority_cert_serial_number: None,
         })
     }
+    /// Whether a leaf made at this time would end before the issuer does.
+    pub fn outlasts_a_leaf(&self, at: u64) -> bool {
+        let validity = &self.certificate.tbs_certificate.validity;
+        at >= validity.not_before.to_unix_duration().as_secs()
+            && at
+                .checked_add(LEAF_SECONDS)
+                .is_some_and(|end| end <= validity.not_after.to_unix_duration().as_secs())
+    }
     /// Exactly 72 hours. Profile extension is noncritical UTF8String containing its durable UUID.
     pub fn issue(
         &self,
