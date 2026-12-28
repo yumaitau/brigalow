@@ -14,7 +14,7 @@
 
 **Can I delete a file I uploaded?** No. Brigalow keeps what was signed so it can be checked later. If you uploaded something private, such as a password, tell your administrator and change that password now.
 
-**Does a signature expire?** It depends on your organisation’s settings. With a timestamp, the file keeps working. Without one, it stops when the certificate expires. Ask your administrator which you have.
+**Does a signature expire?** The file’s page tells you. If it has a timestamp, it keeps working after your organisation’s certificate expires. If it doesn’t, the page says when it stops working. Upload your original again before then.
 
 **My file was signed, but now I can’t download it. Why?** Open its page. It gives one of these reasons:
 

@@ -107,7 +107,7 @@ If you miss a `.ps1xml` file, PowerShell says it “is not digitally signed”, 
 
 4.  Keep your original somewhere separate. You’ll need it to make changes.
 
-> **Warning:** If the page says **Download it before**, Brigalow deletes its copy after that date. Yours keeps working.
+> **Warning:** If the page says **Download it before**, Brigalow deletes its copy after that date. If it says **Stops working**, get a new copy before that date by uploading your original again.
 >
 > Never edit the signed copy, or save it from an editor. Even one extra space breaks the signature. Change your original and upload it again.
 
