@@ -620,6 +620,34 @@ pub(crate) async fn a_feed_changes_what_can_be_signed(
         .unwrap();
     f.router = site(&calmer);
     assert_eq!(fetch(f, author, &download).await.0, 200);
+
+    // An email about it that was still waiting isn't sent either. If the name counts again, it is.
+    let mailer = {
+        let outside = &outside;
+        tokio::task::block_in_place(|| outside.mailer(org))
+    };
+    tenant
+        .remember_person("drew", "Drew", Some("drew@example.test"), &[Role::OrgAdmin])
+        .await
+        .unwrap();
+    let told = || {
+        let about = |m: &(String, String, String)| {
+            m.0 == "drew@example.test" && m.2.contains("the Example CERT threat list")
+        };
+        outside.sent().iter().filter(|m| about(m)).count()
+    };
+    let mut state = sending(f, &mailer);
+    state.portal.threats = feeds.clone();
+    mailer.plan(&state, &tenant).await.unwrap();
+    state.portal.threats = calmer;
+    mailer.deliver(&state, &tenant, 0).await.unwrap();
+    assert_eq!(told(), 0);
+    state.portal.threats = feeds;
+    for _ in 0..2 {
+        mailer.plan(&state, &tenant).await.unwrap();
+        mailer.deliver(&state, &tenant, 0).await.unwrap();
+    }
+    assert_eq!(told(), 1);
     f.router = old;
 }
 fn sending(f: &Fixture, mailer: &Arc<mail::Mailer>) -> AppState {
@@ -1530,6 +1558,48 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
         );
         assert!(!text.contains(&weekly.to_string()));
     }
+
+    // Nobody could approve a file, but someone can by the time email is back. If they leave again, it's news after all.
+    sqlx::query("UPDATE brigalow.signing_keys SET record=$3 WHERE org_id=$1 AND id=$2")
+        .bind(org)
+        .bind(f.objects[0][1])
+        .bind(&active_key)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    let reviewers = |roles: &'static [Role]| {
+        let tenant = &tenant;
+        async move {
+            for who in ["alex", "jo"] {
+                let login = format!("{who}@example.test");
+                tenant
+                    .remember_person(who, who, Some(&login), roles)
+                    .await
+                    .unwrap();
+            }
+        }
+    };
+    let stuck = || {
+        let about = |m: &&(String, String, String)| {
+            m.0 == "priya@example.test" && m.2.contains("Nobody can approve this")
+        };
+        outside.sent().iter().filter(about).count()
+    };
+    reviewers(&[]).await;
+    put(Uuid::new_v4(), "Stuck.ps1", week - 60).await;
+    mailer.plan(&state, &tenant).await.unwrap();
+    reviewers(&[Role::Approver]).await;
+    for _ in 0..2 {
+        mailer.deliver(&state, &tenant, 0).await.unwrap();
+        mailer.plan(&state, &tenant).await.unwrap();
+    }
+    assert_eq!(stuck(), 0);
+    reviewers(&[]).await;
+    for _ in 0..2 {
+        mailer.plan(&state, &tenant).await.unwrap();
+        mailer.deliver(&state, &tenant, 0).await.unwrap();
+    }
+    assert_eq!(stuck(), 1);
     f.store.close().await;
     f.admin.close().await;
 }

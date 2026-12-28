@@ -751,7 +751,34 @@ impl Mailer {
                 let user = users.iter().find(|u| u.actor == mail.subject);
                 admin && user.is_some_and(|u| !u.access.blocked && u.roles().is_empty())
             }
-            "threat" | "retention" | "hold" | "token" | "nobody" => admin,
+            "threat" => {
+                let feeds = crate::threats::of(&state.portal.threats, self.org);
+                let file = mail.subject.parse().unwrap_or_default();
+                let late = crate::threats::late(&feeds, tenant, Some(file)).await?;
+                let said = |key: &str| mail.details[key].as_str();
+                admin
+                    && late.iter().any(|l| {
+                        said("feed") == Some(l.found.feed.as_str())
+                            && said("found") == Some(l.found.found.as_str())
+                    })
+            }
+            // In a folder it's about one file for the whole day, so once that's settled `plan` can choose another.
+            "nobody" => {
+                let id = mail.subject.parse().unwrap_or_default();
+                let request = tenant.sign_request(id).await?;
+                let waiting = request.filter(|r| r.state == RequestState::AwaitingApproval);
+                let (users, now) = (tenant.users().await?, crate::auth::now());
+                let someone = |a: &brigalow_core::approvals::Approval| {
+                    users
+                        .iter()
+                        .any(|u| !u.access.blocked && a.may_decide(&principal(self.org, u), now))
+                };
+                admin
+                    && waiting
+                        .and_then(|r| r.approval)
+                        .is_some_and(|a| a.expires_at > now && !someone(&a))
+            }
+            "retention" | "hold" | "token" => admin,
             "certificate" => admin || person.allows(Action::ManageKey),
             "blocked" if !admin => {
                 let id = mail.subject.parse().unwrap_or_default();
