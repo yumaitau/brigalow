@@ -1,6 +1,6 @@
 # Test Evidence 10 - What we tested in Azure
 
-These were done from 23 to 26 December 2026, in Azure Australia East.
+These were done from 23 to 28 December 2026, in Azure Australia East.
 
 | What we did | What happened |
 |----|----|
@@ -26,6 +26,7 @@ These were done from 23 to 26 December 2026, in Azure Australia East.
 | Stopped one of two identical signed scripts | Both were blocked, and the same script was refused when we uploaded it again. The block list had the hash that `osslsigncode` works out from the signed copy |
 | Sent three scripts from the command that Visual Studio Code uses, signed in with the Azure CLI | One signed, one waiting for a reviewer and one blocked, each with its line numbers. In Visual Studio Code on Windows, the same answers were underlined in the script. `docs/proof/vs-code` has pictures |
 | Checked signed files from the site with `brig verify`, without Windows | It accepted all 15: 12 scripts, an installer, a program and a workbook. It refused every script, program and installer once we’d changed its contents or added to its end |
+| Tried six scripts in a second sandbox, on Windows | Two that only read Windows details no longer needed a person. The other four still did, including one that faked having run a command. The reviewer of a script that hid `Stop-Service` in pieces would see the real command. `docs/proof/windows-sandbox` has the details |
 
 ![Four pipelines on a real GitLab server. Two of them pass because they check that Brigalow refuses them](images/gitlab-pipelines.png)
 

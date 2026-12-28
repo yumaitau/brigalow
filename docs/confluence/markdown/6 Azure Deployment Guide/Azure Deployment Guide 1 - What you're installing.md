@@ -9,7 +9,7 @@ Brigalow checks PowerShell scripts and signs the ones that pass. If you turn the
 | Azure service | What it does here | Size in our template |
 |----|----|----|
 | **Container Apps** | Runs Brigalow’s website and API | One copy, 0.5 CPU, 1 GB of memory |
-| **Container Instances** | Scans each upload, and runs scripts, in a throwaway sandbox | 2 CPU, 4 GB, for a few minutes per upload |
+| **Container Instances** | Scans each upload, and runs scripts, in a throwaway sandbox | 2 CPU, 4 GB, for a few minutes per upload. The Windows sandbox, if you turn it on, takes about six minutes a script |
 | **Key Vault Premium** | Holds the signing keys in an HSM, and every password | RSA 3072-bit keys that can’t be exported |
 | **Private endpoint** | The only way in to Key Vault | One |
 | **Azure Database for PostgreSQL** | Keeps uploaded files, decisions and the audit log | Version 16, Burstable B1ms, 32 GB |
