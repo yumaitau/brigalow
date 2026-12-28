@@ -456,8 +456,17 @@ impl Config {
         text: &str,
         env: impl Fn(&str) -> Result<Option<String>, ConfigError>,
     ) -> Result<Self, ConfigError> {
-        // Never include parser diagnostics: they contain input snippets, including rejected secrets.
-        let file: FileConfig = toml::from_str(text).map_err(|_| ConfigError("invalid configuration file (only non-secret settings and secret file paths allowed)"))?;
+        // Never include parser diagnostics: they contain input snippets, including rejected secrets. The line is safe.
+        let file: FileConfig = toml::from_str(text).map_err(|error| {
+            let before = error.span().and_then(|at| text.get(..at.start));
+            let Some(before) = before else {
+                return ConfigError("invalid configuration file (only non-secret settings and secret file paths allowed)");
+            };
+            let line = before.matches('\n').count() + 1;
+            let why = format!("invalid configuration file at line {line}, or in the section that starts there: check the spelling, quotes and kind of value (only non-secret settings and secret file paths allowed)");
+            // Made once, just before whatever read the file stops.
+            ConfigError(Box::leak(why.into_boxed_str()))
+        })?;
         let mode = match env("BRIGALOW_MODE")? {
             Some(value) => match value.as_str() {
                 "lab" => Mode::Lab,
@@ -834,6 +843,16 @@ mod tests {
         assert!(load("", &[("BRIGALOW_MODE", "unknown")]).is_err());
         assert!(load("", &[]).is_err());
         assert!(load("", &[("BRIGALOW_DB_PASSWORD", "")]).is_err());
+        // Says where a mistake is, but never what's there.
+        for (text, line) in [
+            (format!("mode='lab'\n\ndb_password='{secret}'\n"), 3),
+            (format!("mode='lab'\ndb_port='{secret}'\n"), 2),
+            (format!("db_host='{secret}\n"), 1),
+        ] {
+            let error = load(&text, &[]).unwrap_err().to_string();
+            assert!(error.contains(&format!("at line {line},")), "{error}");
+            assert!(!error.contains(&secret));
+        }
         let error = load(&format!("db_password='{secret}'"), &[]).unwrap_err();
         assert!(!format!("{error:?} {error}").contains(&secret));
     }

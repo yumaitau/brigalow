@@ -43,7 +43,7 @@ Set `BRIGALOW_CONFIG` to a TOML file, optionally starting from `deploy/dev/briga
 | `db_password_file` | `BRIGALOW_DB_PASSWORD_FILE` |
 | `hsm_pin_file` | `BRIGALOW_HSM_PIN_FILE` |
 
-Alternatively supply secret values in `BRIGALOW_DB_PASSWORD` and `BRIGALOW_HSM_PIN`. The password is required; only the PKCS#11 backend needs the PIN. The password for fetching the sandbox image on Azure comes from `BRIGALOW_SANDBOX_REGISTRY_PASSWORD` or `BRIGALOW_SANDBOX_REGISTRY_PASSWORD_FILE`. Configuring both a value and file for one secret fails closed. Secret files require Unix, regular-file type, no symlink, exact mode `0600`, at most 4096 bytes and non-empty UTF-8 content. One terminal newline is removed. Errors never echo raw input, file paths, database diagnostics or secret values. Non-Unix hosts must use environment secrets.
+Alternatively supply secret values in `BRIGALOW_DB_PASSWORD` and `BRIGALOW_HSM_PIN`. The password is required; only the PKCS#11 backend needs the PIN. The password for fetching the sandbox image on Azure comes from `BRIGALOW_SANDBOX_REGISTRY_PASSWORD` or `BRIGALOW_SANDBOX_REGISTRY_PASSWORD_FILE`. Configuring both a value and file for one secret fails closed. Secret files require Unix, regular-file type, no symlink, exact mode `0600`, at most 4096 bytes and non-empty UTF-8 content. One terminal newline is removed. Errors never echo raw input, file paths, database diagnostics or secret values. For a mistake in this file or the identity file, they give the line or the field to check. Non-Unix hosts must use environment secrets.
 
 Everything else is set only in the file:
 

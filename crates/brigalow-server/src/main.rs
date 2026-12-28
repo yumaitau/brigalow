@@ -30,12 +30,16 @@ async fn run() -> Result<(), &'static str> {
             if bytes.len() > 1_048_576 {
                 return Err("invalid identity configuration");
             }
-            let settings: IdentityConfig =
-                serde_json::from_slice(&bytes).map_err(|_| "invalid identity configuration")?;
-            Some(
-                Identity::new(settings, config.mode)
-                    .map_err(|_| "invalid identity configuration")?,
-            )
+            let settings: IdentityConfig = serde_json::from_slice(&bytes).map_err(|error| {
+                // Not the parser's own words, which can repeat what's in the file.
+                tracing::error!(line = error.line(), "identity configuration rejected: check the spelling, commas and kind of value at this line");
+                "invalid identity configuration"
+            })?;
+            let identity = Identity::new(settings, config.mode).map_err(|why| {
+                tracing::error!(%why, "identity configuration rejected");
+                "invalid identity configuration"
+            })?;
+            Some(identity)
         }
         Err(std::env::VarError::NotPresent) => None,
         Err(_) => return Err("invalid identity configuration path"),
@@ -126,8 +130,18 @@ async fn run() -> Result<(), &'static str> {
             tracing::error!(error=%e, "script intake configuration rejected");
             "script intake startup failed"
         })?;
-    let store = Store::connect(config.database_options()).await.map_err(|_| {
-        tracing::error!(?config, "database startup failed; check availability, TLS, migrations and restricted runtime role");
+    config.check_database_ca().map_err(|error| {
+        tracing::error!(%error, "configuration rejected");
+        "invalid configuration"
+    })?;
+    let store = Store::connect(config.database_options()).await.map_err(|error| {
+        use brigalow_store::Error;
+        let why = match error {
+            Error::Unreachable => "it can't be reached, or its certificate isn't trusted: check its address and port, db_ca_file, and that it's running",
+            Error::UnsafeRole => "this login can do too much: use the limited one made for the website, not the owner's",
+            _ => "it refused: check the user name and password, and that brigalow-admin migrate has been run for this version",
+        };
+        tracing::error!(?config, why, "database startup failed");
         "database startup failed"
     })?;
     let listener = tokio::net::TcpListener::bind(config.bind)

@@ -404,6 +404,102 @@ mod tests {
     }
 
     #[test]
+    fn a_mistake_in_the_identity_file_is_named_but_not_repeated() {
+        let good = serde_json::json!({
+            "public_url": "https://brigalow.test",
+            "authorities": [
+                {"org_id": Uuid::from_u128(1), "name": "github", "issuer": "https://ci.test", "jwks_url": "https://ci.test/jwks"},
+                {"org_id": Uuid::from_u128(1), "name": "entra", "issuer": "https://id.test", "jwks_url": "https://id.test/jwks",
+                 "human": {"client_id": "c", "authorization_url": "https://id.test/a", "token_url": "https://id.test/t",
+                           "subject_claim": "oid", "cli": {"scope": "s", "clients": ["az"]}},
+                 "workloads": [{"project": Uuid::from_u128(2), "policy": Uuid::from_u128(3), "claims": {"repository": "acme/app"}}]}
+            ]
+        });
+        let load = |value: &serde_json::Value| {
+            Identity::new(serde_json::from_value(value.clone()).unwrap(), Mode::Lab).err()
+        };
+        assert_eq!(load(&good), None);
+        let odd = "http://what-was-typed";
+        let nil = Uuid::nil().to_string();
+        for (place, value, words) in [
+            ("/public_url", odd, "public_url"),
+            (
+                "/authorities/0/org_id",
+                &nil,
+                "entry 1 in authorities: org_id",
+            ),
+            (
+                "/authorities/0/issuer",
+                odd,
+                "entry 1 in authorities: issuer",
+            ),
+            (
+                "/authorities/1/jwks_url",
+                odd,
+                "entry 2 in authorities: jwks_url",
+            ),
+            ("/authorities/1/name", "github", "has this name"),
+            (
+                "/authorities/1/name",
+                "what was typed",
+                "entry 2 in authorities: name",
+            ),
+            (
+                "/authorities/1/human/authorization_url",
+                odd,
+                "human.authorization_url",
+            ),
+            ("/authorities/1/human/token_url", odd, "human.token_url"),
+            ("/authorities/1/human/client_id", "", "human.client_id"),
+            (
+                "/authorities/1/human/subject_claim",
+                "what-was-typed",
+                "human.subject_claim has to be",
+            ),
+            (
+                "/authorities/1/human/subject_claim",
+                "sub",
+                "human.cli needs",
+            ),
+            (
+                "/authorities/1/human/cli/scope",
+                "what was typed",
+                "human.cli.scope",
+            ),
+            (
+                "/authorities/1/human/cli/clients/0",
+                "",
+                "human.cli.clients",
+            ),
+            ("/authorities/1/workloads/0/policy", &nil, "all zeros"),
+            (
+                "/authorities/1/workloads/0/claims/repository",
+                "",
+                "no claims",
+            ),
+        ] {
+            let mut bad = good.clone();
+            *bad.pointer_mut(place).unwrap() = value.into();
+            let why = load(&bad).unwrap_or_else(|| panic!("{place} was accepted"));
+            assert!(why.contains(words), "{place}: {why}");
+            assert!(
+                !why.contains("what") && !why.contains(".test"),
+                "{place}: {why}"
+            );
+        }
+        let mut scope = good.clone();
+        scope["authorities"][1]["human"]["scope"] = "profile".into();
+        assert!(load(&scope).unwrap().contains("human.scope"));
+        let mut two = good.clone();
+        let mut again = two["authorities"][1].clone();
+        again["name"] = "other".into();
+        again["human"]["subject_claim"] = "sub".into();
+        again["human"]["cli"] = serde_json::Value::Null;
+        two["authorities"].as_array_mut().unwrap().push(again);
+        assert!(load(&two).unwrap().contains("count as two"));
+    }
+
+    #[test]
     fn identity_rejects_public_url_with_query_or_path() {
         for bad in [
             "https://brigalow.test/?x=1",

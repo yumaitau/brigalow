@@ -108,7 +108,8 @@ pub fn now() -> i64 {
         .as_secs() as i64
 }
 impl Identity {
-    pub fn new(config: IdentityConfig, _mode: Mode) -> Result<Arc<Self>, AuthError> {
+    /// The error says what to fix. It names fields and counts entries, but never repeats what's in them.
+    pub fn new(config: IdentityConfig, _mode: Mode) -> Result<Arc<Self>, String> {
         fn valid(url: &str) -> bool {
             url::Url::parse(url).is_ok_and(|u| {
                 u.scheme() == "https"
@@ -118,52 +119,83 @@ impl Identity {
                     && u.fragment().is_none()
             })
         }
-        let public = url::Url::parse(&config.public_url).map_err(|_| AuthError)?;
+        const ADDRESS: &str = "has to be an https:// address, with no password or # in it";
+        let public = url::Url::parse(&config.public_url).ok();
         if !valid(&config.public_url)
-            || config.authorities.len() > 100
-            || public.path() != "/"
-            || public.query().is_some()
+            || public.is_none_or(|u| u.path() != "/" || u.query().is_some())
         {
-            return Err(AuthError);
+            return Err(
+                "public_url has to be just https:// and a name, such as https://signing.example"
+                    .into(),
+            );
+        }
+        if config.authorities.len() > 100 {
+            return Err("authorities can have at most 100 entries".into());
         }
         let mut names = std::collections::HashSet::new();
-        for a in &config.authorities {
-            if a.org_id.is_nil()
-                || !valid(&a.issuer)
-                || !valid(&a.jwks_url)
-                || a.name.is_empty()
+        for (n, a) in (1..).zip(&config.authorities) {
+            let no = |why: &str| Err(format!("entry {n} in authorities: {why}"));
+            if a.org_id.is_nil() {
+                return no("org_id is all zeros");
+            }
+            for (field, url) in [("issuer", &a.issuer), ("jwks_url", &a.jwks_url)] {
+                if !valid(url) {
+                    return no(&format!("{field} {ADDRESS}"));
+                }
+            }
+            if a.name.is_empty()
                 || a.name.len() > 64
                 || !a
                     .name
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-                || !names.insert((a.org_id, a.name.clone()))
             {
-                return Err(AuthError);
+                return no("name has to be 1 to 64 letters, numbers, - or _");
+            }
+            if !names.insert((a.org_id, a.name.clone())) {
+                return no("another entry for the same organisation has this name");
             }
             if let Some(h) = &a.human {
-                if !valid(&h.authorization_url)
-                    || !valid(&h.token_url)
-                    || h.client_id.is_empty()
-                    || h.client_id.chars().any(char::is_control)
-                    || h.scope.chars().any(char::is_control)
-                    || !h.scope.split(' ').any(|s| s == "openid")
-                    || !["sub", "oid"].contains(&h.subject_claim.as_str())
-                {
-                    return Err(AuthError);
+                let addresses = [
+                    ("authorization_url", &h.authorization_url),
+                    ("token_url", &h.token_url),
+                ];
+                for (field, url) in addresses {
+                    if !valid(url) {
+                        return no(&format!("human.{field} {ADDRESS}"));
+                    }
                 }
-                if h.cli.as_ref().is_some_and(|c| {
-                    h.subject_claim != "oid"
-                        || c.scope.is_empty()
+                if h.client_id.is_empty() || h.client_id.chars().any(char::is_control) {
+                    return no("human.client_id is empty, or has a line break in it");
+                }
+                if h.scope.chars().any(char::is_control)
+                    || !h.scope.split(' ').any(|s| s == "openid")
+                {
+                    return no("human.scope has to include openid, with a space between each one");
+                }
+                if !["sub", "oid"].contains(&h.subject_claim.as_str()) {
+                    return no("human.subject_claim has to be sub or oid");
+                }
+                if let Some(c) = &h.cli {
+                    if h.subject_claim != "oid" {
+                        return no("human.cli needs human.subject_claim to be oid");
+                    }
+                    if c.scope.is_empty()
                         || c.scope
                             .chars()
                             .any(|ch| ch.is_whitespace() || ch.is_control())
-                        || c.clients.is_empty()
+                    {
+                        return no("human.cli.scope is empty, or has a space in it");
+                    }
+                    if c.clients.is_empty()
                         || c.clients
                             .iter()
                             .any(|cl| cl.is_empty() || cl.chars().any(char::is_control))
-                }) {
-                    return Err(AuthError);
+                    {
+                        return no(
+                            "human.cli.clients has to have at least one ID, and none can be empty",
+                        );
+                    }
                 }
                 // One person must be one actor however they sign in, or they could submit as
                 // one identity and approve as the other.
@@ -174,19 +206,19 @@ impl Identity {
                             .as_ref()
                             .is_some_and(|other| other.subject_claim != h.subject_claim)
                 }) {
-                    return Err(AuthError);
+                    return no("another entry for the same organisation and issuer has a different human.subject_claim, so one person could count as two");
                 }
             }
             if !workload::strict_enough(a) {
-                return Err(AuthError);
+                return no("a rule in workloads would trust too much. See the pipelines guide for the claims it needs");
             }
             for r in &a.workloads {
-                if r.project.is_nil()
-                    || r.policy.is_nil()
-                    || r.claims.is_empty()
-                    || r.claims.iter().any(|(k, v)| k.is_empty() || v.is_empty())
+                if r.project.is_nil() || r.policy.is_nil() {
+                    return no("a rule in workloads has a project or policy that's all zeros");
+                }
+                if r.claims.is_empty() || r.claims.iter().any(|(k, v)| k.is_empty() || v.is_empty())
                 {
-                    return Err(AuthError);
+                    return no("a rule in workloads has no claims, or an empty one");
                 }
             }
         }
@@ -196,11 +228,14 @@ impl Identity {
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(5));
         if let Some(path) = &config.ca_file {
-            builder = crate::config::add_ca_bundle(builder, path).map_err(|_| AuthError)?;
+            builder = crate::config::add_ca_bundle(builder, path)
+                .map_err(|_| "ca_file can't be read, or isn't a PEM certificate")?;
         }
         Ok(Arc::new(Self {
             config,
-            http: builder.build().map_err(|_| AuthError)?,
+            http: builder
+                .build()
+                .map_err(|_| "can't start a secure connection")?,
             keys: Mutex::new(HashMap::new()),
             pending: Mutex::new(HashMap::new()),
         }))
