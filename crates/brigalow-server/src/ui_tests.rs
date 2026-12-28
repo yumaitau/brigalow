@@ -165,7 +165,8 @@ fn a_token_is_warned_about_before_it_ends_but_not_if_it_was_only_for_a_few_days(
         assert_eq!(with(month, left).warning(NOW), mark, "{left}");
     }
     assert_eq!(with(3 * DAY, DAY).warning(NOW), None);
-    assert_eq!(with(7 * DAY, DAY).warning(NOW), Some(1));
+    assert_eq!(with(7 * DAY - 60, DAY).warning(NOW), Some(1));
+    assert_eq!(with(6 * DAY, DAY).warning(NOW), None);
     // Nobody recorded when the older ones were made.
     let old = brigalow_store::identity::Token {
         made: None,

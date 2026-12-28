@@ -1272,34 +1272,69 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
             assert_eq!(done.unwrap().rows_affected(), 1);
         }
     };
-    let (nightly, short, off) = (token(4).await, token(2).await, token(4).await);
+    let (nightly, weekly, short, off) = (
+        token(4).await,
+        token(4).await,
+        token(2).await,
+        token(4).await,
+    );
     let working = tenant.working_tokens().await.unwrap();
-    let recorded = working
-        .iter()
-        .find(|t| t.id == nightly)
-        .unwrap()
-        .made
-        .unwrap();
+    let recorded = working.iter().find(|t| t.id == nightly);
+    let recorded = recorded.unwrap().made.unwrap();
     assert!((now - 5..=now + 60).contains(&recorded), "{recorded} {now}");
-    made(nightly, 25).await;
-    made(off, 25).await;
+    for id in [nightly, weekly, off] {
+        made(id, 25).await;
+    }
     mailer.plan(&state, &tenant).await.unwrap();
     tenant.revoke_credential(off, "priya").await.unwrap();
-    for _ in 0..2 {
-        mailer.deliver(&state, &tenant, 0).await.unwrap();
-        mailer.plan(&state, &tenant).await.unwrap();
+    let users = tenant.users().await.unwrap();
+    let mut admins: Vec<String> = users
+        .iter()
+        .filter(|u| !u.access.blocked && u.roles().contains(&Role::OrgAdmin))
+        .filter_map(|u| u.login.clone().filter(|l| l.contains('@')))
+        .collect();
+    admins.sort();
+    assert!(admins.contains(&"priya@example.test".to_string()));
+    let hear = |from: usize| {
+        let (mailer, state, tenant, outside) = (&mailer, &state, &tenant, &outside);
+        async move {
+            for _ in 0..2 {
+                mailer.deliver(state, tenant, 0).await.unwrap();
+                mailer.plan(state, tenant).await.unwrap();
+            }
+            let mut sent = outside.sent()[from..].to_vec();
+            sent.sort();
+            sent
+        }
+    };
+    let sent = hear(mark).await;
+    let who: Vec<_> = sent.iter().map(|m| m.0.clone()).collect();
+    assert_eq!(who, admins, "every administrator, once, and nobody else");
+    for (_, _, text) in &sent {
+        // Both of the ones that end together.
+        assert!(text.contains(&nightly.to_string()) && text.contains(&weekly.to_string()));
+        assert!(!text.contains(&short.to_string()) && !text.contains(&off.to_string()));
     }
-    let sent = outside.sent()[mark..].to_vec();
-    assert_eq!(sent.len(), 1, "{sent:?}");
-    assert_eq!(
-        (sent[0].0.as_str(), sent[0].1.as_str()),
-        (
-            "priya@example.test",
-            "An API token is about to stop working"
-        )
-    );
-    assert!(sent[0].2.contains(&nightly.to_string()));
-    assert!(!sent[0].2.contains(&short.to_string()) && !sent[0].2.contains(&off.to_string()));
+    // Once more, a day before.
+    let mark = outside.sent().len();
+    assert!(hear(mark).await.is_empty());
+    sqlx::query("UPDATE brigalow.credentials SET expires_at=clock_timestamp()+interval '20 hours' WHERE org_id=$1 AND id=$2")
+        .bind(org)
+        .bind(nightly)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    mailer.plan(&state, &tenant).await.unwrap();
+    let sent = hear(mark).await;
+    assert_eq!(sent.len(), admins.len());
+    for (_, title, text) in &sent {
+        let short = &nightly.to_string()[..8];
+        assert_eq!(
+            *title,
+            format!("API token {short} is about to stop working")
+        );
+        assert!(!text.contains(&weekly.to_string()));
+    }
     f.store.close().await;
     f.admin.close().await;
 }

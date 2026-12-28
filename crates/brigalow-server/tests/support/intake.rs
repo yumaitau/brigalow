@@ -2236,6 +2236,40 @@ async fn the_overview_has_the_daily_check(
             String::from_utf8(page.2).unwrap()
         }
     };
+    // A token that's about to end, for administrators only, until it's turned off.
+    let principal = brigalow_core::rbac::Principal {
+        org_id: org,
+        credential_owner: None,
+        actor: format!("api:{}", Uuid::new_v4()),
+        roles: vec![Role::Submitter],
+        scope: Some(brigalow_core::rbac::Scope {
+            project: f.objects[0][0],
+            policy: f.objects[0][2],
+        }),
+        human: false,
+        claims: Default::default(),
+    };
+    let tenant = f.store.tenant(org);
+    let hash = brigalow_server::auth::hash(&principal.actor);
+    let ends = brigalow_server::auth::now() + 4 * 86_400;
+    let token = tenant
+        .issue_credential(&hash, &principal, None, ends, "script-admin")
+        .await;
+    let token = token.unwrap();
+    let said = "1 API token stops working within 5 days";
+    assert!(!page(admin).await.contains("working within 5 days"));
+    change(
+        "UPDATE brigalow.credentials SET made_at=NULL WHERE org_id=$1 AND id=$2",
+        token,
+    )
+    .await;
+    assert!(page(admin).await.contains(said));
+    assert!(!page(author).await.contains("working within 5 days"));
+    tenant
+        .revoke_credential(token, "script-admin")
+        .await
+        .unwrap();
+    assert!(!page(admin).await.contains("working within 5 days"));
     // The list of malware only gets newer when someone builds the sandbox again.
     let checked = send("Daily-List.ps1", "Get-Date").await;
     for (days, old) in [(12, true), (3, false)] {

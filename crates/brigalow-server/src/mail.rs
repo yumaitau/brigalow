@@ -884,14 +884,19 @@ impl Mailer {
                 ))
             }
             "token" => {
+                if !person.allows(Action::ManageIdentity) {
+                    return Ok(None);
+                }
                 // One that's been turned off since isn't there any more.
                 let working = tenant.working_tokens().await?;
                 let Some(token) = working.iter().find(|t| t.id.to_string() == mail.subject) else {
                     return Ok(None);
                 };
                 let maker = token.owner.as_deref().map(name);
+                // Two can end together, and items that look the same are only sent once.
+                let short = key_short_id(token.id);
                 item(
-                    "An API token is about to stop working".into(),
+                    format!("API token {short} is about to stop working"),
                     "users#tokens-heading",
                     vec![
                         ("Made by", maker.unwrap_or_else(|| "Not recorded".into())),

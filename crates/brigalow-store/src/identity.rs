@@ -26,7 +26,9 @@ impl Token {
     /// doesn't need any: whoever made it knows.
     pub fn warning(&self, now: i64) -> Option<i64> {
         const DAY: i64 = 86_400;
-        if self.ends <= now || self.made.is_some_and(|made| self.ends - made < 7 * DAY) {
+        // Whoever asks for a week works out when it ends just before it's made.
+        const WEEK: i64 = 7 * DAY - 3600;
+        if self.ends <= now || self.made.is_some_and(|made| self.ends - made < WEEK) {
             return None;
         }
         [1, 5]
