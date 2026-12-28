@@ -1911,7 +1911,15 @@ async fn every_signed_file_is_listed(
     .await
     .unwrap();
     let one = ids(&|e| e.2 == Some(key) && bare.contains(&e.0))[0];
+    // Its own page says so as well, and stops saying it once there's a timestamp.
+    let own = |id: Uuid| {
+        let path = format!("/orgs/{org}/scripts/{id}");
+        async move { String::from_utf8(fetch(f, reviewer, &path).await.2).unwrap() }
+    };
+    assert!(own(one).await.contains("It has no timestamp"));
     stamp(one, "[1]").await.unwrap();
+    let stamped = own(one).await;
+    assert!(stamped.contains("It has a timestamp") && !stamped.contains("Stops working"));
     let page = read(reviewer, "?timestamp=no".into()).await;
     assert_eq!(listed(&page), ids(&|e| bare.contains(&e.0) && e.0 != one));
     assert!(page.contains("Only files with no timestamp"));

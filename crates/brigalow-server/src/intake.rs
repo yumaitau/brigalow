@@ -1875,6 +1875,17 @@ async fn page(
                 true => page.cannot_sign(),
                 false => page.key_off(),
             }
+        } else if let Some((stamped, chain)) = request
+            .filter(|_| page.can_download)
+            .and_then(|r| Some((r.timestamp.is_some(), r.key?.chain)))
+        {
+            // The certificate that made this signature, which isn't always the one the key has now.
+            let certificate = brigalow_crypto::certificates::inspect_chain(&chain);
+            let ends = certificate.first().map(|c| c.not_after);
+            if stamped || ends.is_some() {
+                let now = crate::auth::now();
+                page.outcome.works_until(ends.filter(|_| !stamped), now);
+            }
         }
     }
     if page.can_download {

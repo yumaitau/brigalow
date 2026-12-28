@@ -1752,10 +1752,11 @@ fn pages() -> Vec<(&'static str, String)> {
             render(page.render())
         }),
         ("script-own", render(script(Sample::Waiting, "sam").render())),
-        (
-            "script-signed",
-            render(script(Sample::Signed, "sam").render()),
-        ),
+        ("script-signed", {
+            let mut page = script(Sample::Signed, "sam");
+            page.outcome.works_until(None, NOW);
+            render(page.render())
+        }),
         ("script-review-key-off", {
             let mut page = script(Sample::Waiting, "alex");
             page.cannot_sign();
@@ -2154,7 +2155,13 @@ fn pages() -> Vec<(&'static str, String)> {
         }),
         ("script-kept", {
             let mut page = script(Sample::Signed, "sam");
+            page.outcome.works_until(None, NOW);
             page.outcome.kept_until(NOW + 86_400 * 90);
+            render(page.render())
+        }),
+        ("script-no-timestamp", {
+            let mut page = script(Sample::Signed, "sam");
+            page.outcome.works_until(Some(NOW + 86_400 * 212), NOW);
             render(page.render())
         }),
         ("script-deleted", {
@@ -2736,7 +2743,20 @@ fn retention_pages_say_when_files_go_and_how_to_stop_it() {
     let error = page("retention-error");
     assert!(error.matches("aria-invalid").count() == 1 && error.contains("from 7 to 36,500."));
     assert!(error.contains("Nothing was saved") && error.contains("value=\"3 months\""));
-    assert!(page("script-kept").contains("Download it before"));
+    let kept = page("script-kept");
+    assert!(
+        kept.contains("Download it before")
+            && kept.contains("keeps working after the certificate expires")
+    );
+    let bare = page("script-no-timestamp");
+    assert!(
+        bare.contains("<dt>Stops working</dt>")
+            && bare.contains("Upload the original again before then")
+    );
+    let mut late = script(Sample::Signed, "sam");
+    late.outcome.works_until(Some(NOW - 60), NOW);
+    let late = late.render().unwrap();
+    assert!(late.contains("<dt>Stopped working</dt>") && !late.contains("before then"));
     let deleted = page("script-deleted");
     assert!(
         deleted.contains("has since deleted its copy")
