@@ -225,6 +225,7 @@ Group changes reach a browser at the next sign-in. The Azure CLI can take about 
 | --- | --- |
 | The page doesn't load, or says access is denied | Your address isn't in `--allow`. Run the `app` stage again with every range you need |
 | Microsoft says the reply address doesn't match | Compare the app registration's redirect address with `$B/auth/$ORG/entra/callback` |
+| "You're in so many groups that your organisation's sign-in didn't list them" | Give them a role on the **Users** page. To fix it for everyone, see *If people are in many groups* in the *Azure Deployment Guide*, section 6 |
 | "You don't have access yet" | Give them a role on the **Users** page, or add them to a group |
 | "Sign-in didn't finish" | They took more than five minutes, or their browser used the wrong account. They can choose **Use a different account** |
 | A file says "The checks couldn't finish" | Look for errors in the sandbox resource group, whose name ends in `-sandbox` |

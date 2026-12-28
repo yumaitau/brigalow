@@ -38,6 +38,8 @@ pub(crate) struct Row {
     pub status: &'static str,
     pub tone: &'static str,
     pub seen: When,
+    /// Their groups weren't listed, because they're in too many.
+    pub left_out: bool,
 }
 #[derive(Template)]
 #[template(path = "users.html")]
@@ -277,6 +279,7 @@ pub(crate) fn row(user: &User, provider: &str) -> Row {
         status,
         tone,
         seen: When(user.seen_at),
+        left_out: user.groups_left_out,
     }
 }
 async fn admin(state: &AppState, headers: &HeaderMap, org: Uuid) -> Result<Credential> {

@@ -1585,6 +1585,7 @@ mod tests {
             login: Some(format!("{actor}@example.test")),
             seen_at: 0,
             group_roles: roles,
+            groups_left_out: false,
             access: brigalow_store::access::Access {
                 blocked,
                 ..Default::default()

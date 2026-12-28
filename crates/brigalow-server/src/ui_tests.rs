@@ -124,6 +124,7 @@ fn user(name: &str, groups: &[Role], given: &[Role], blocked: bool) -> User {
         login: Some(format!("{login}@example.gov.au")),
         seen_at: NOW - 5400,
         group_roles: groups.to_vec(),
+        groups_left_out: false,
         access: Access {
             roles: given.to_vec(),
             file_types: None,
@@ -1998,6 +1999,10 @@ fn pages() -> Vec<(&'static str, String)> {
                 .render(),
             ),
         ),
+        ("user-too-many-groups", {
+            let user = User { groups_left_out: true, ..user("Lee Park", &[], &[], false) };
+            render(users::view(administrator("users"), &user, false, None, &provider(), Takes::default()).render())
+        }),
         (
             "user-blocked",
             render({
@@ -3531,6 +3536,12 @@ fn users_page_explains_its_limits() {
     ] {
         assert!(list.contains(text), "{text}");
     }
+    let many = page("user-too-many-groups");
+    assert!(
+        many.contains("Lee Park is in too many groups to list")
+            && many.contains("more than about 200")
+    );
+    assert!(!page("user-blocked").contains("too many groups"));
     let blocked = page("user-blocked");
     assert!(
         blocked.contains("<h2>Lee Park is blocked</h2>") && blocked.contains(">Unblock Lee Park<")

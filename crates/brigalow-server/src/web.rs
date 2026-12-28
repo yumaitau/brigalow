@@ -908,7 +908,13 @@ async fn admit(state: &AppState, org: Uuid, person: &mut auth::SignedIn) -> Resu
         .unwrap_or_else(|| crate::people::short_id(&actor));
     let groups = std::mem::take(&mut person.principal.roles);
     tenant
-        .remember_person(&actor, &name, person.login.as_deref(), &groups)
+        .remember_sign_in(
+            &actor,
+            &name,
+            person.login.as_deref(),
+            &groups,
+            person.groups_left_out,
+        )
         .await?;
     let access = tenant.access(&actor).await?;
     person.principal.roles = brigalow_store::access::combined(&groups, &access.roles);
@@ -926,7 +932,11 @@ fn no_access(state: &AppState, org: Uuid, provider: &str, person: &auth::SignedI
         .unwrap_or_default();
     let page = ErrorTemplate {
         heading: "You don\u{2019}t have access yet",
-        advice: format!("{who}Ask a Brigalow administrator to give you access. They can already see your name in their list of users.").into(),
+        advice: match person.groups_left_out {
+            true => format!("{who}You\u{2019}re in so many groups that your organisation\u{2019}s sign-in didn\u{2019}t list them, so Brigalow can\u{2019}t tell if one of them gives you access. Ask a Brigalow administrator to give it to you directly. They can see your name in their list of users, and the reason."),
+            false => format!("{who}Ask a Brigalow administrator to give you access. They can already see your name in their list of users."),
+        }
+        .into(),
         support: state.portal.support.clone(),
         actions: vec![
             (format!("/auth/{org}/{provider}/login"), "Try again"),

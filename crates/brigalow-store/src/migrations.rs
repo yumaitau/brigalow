@@ -203,6 +203,13 @@ pub static MIGRATOR: LazyLock<Migrator> = LazyLock::new(|| {
             include_str!("../migrations/0028_collected.sql").into_sql_str(),
             false,
         ),
+        Migration::new(
+            29,
+            "too many groups".into(),
+            MigrationType::Simple,
+            include_str!("../migrations/0029_too_many_groups.sql").into_sql_str(),
+            false,
+        ),
     ])
 });
 

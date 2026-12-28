@@ -526,8 +526,27 @@ async fn at_id_04_command_line_sign_in_is_the_same_person_with_the_same_limits()
         assert_eq!(response.status(), 403);
         assert!(response.headers().get("set-cookie").is_none());
     }
+    // Entra ID leaves out the groups of someone in more than about 200, and says so. That's worth telling an
+    // administrator, because it looks the same as being in none of them. It never gives anyone a role.
+    let left_out = || async {
+        let users = f.store.tenant(org).users().await.unwrap();
+        let mut found = users
+            .into_iter()
+            .filter(|u| u.actor.contains("test-object"));
+        let user = found.next().unwrap();
+        assert!(found.next().is_none());
+        (user.groups_left_out, user.group_roles.len())
+    };
+    assert_eq!(left_out().await, (false, 0));
+    let source = json!({"src1":{"endpoint":"https://graph.example.test/getMemberObjects"}});
+    let too_many = json!({"groups":null,"_claim_names":{"groups":"src1"},"_claim_sources":source});
+    let response = call(&f, &mint(too_many, false).await).await;
+    assert_eq!(response.status(), 403);
+    assert!(response.headers().get("set-cookie").is_none());
+    assert_eq!(left_out().await, (true, 0));
     let response = call(&f, &valid).await;
     assert_eq!(response.status(), 200);
+    assert_eq!(left_out().await, (false, 1));
     let cookie = response.headers()["set-cookie"]
         .to_str()
         .unwrap()

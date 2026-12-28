@@ -193,6 +193,9 @@ impl Identity {
                 }
             }
         }
+        // Microsoft Entra ID says that it left them out, and where a program could ask. Brigalow has no permission to.
+        let groups_left_out = !claims["groups"].is_array()
+            && (claims["_claim_names"]["groups"].is_string() || claims["hasgroups"] == true);
         let text = |name: &str, max| {
             claims[name]
                 .as_str()
@@ -203,6 +206,7 @@ impl Identity {
             expires: claims["exp"].as_i64().ok_or(AuthError)?.min(now() + 3600),
             name: text("name", 200),
             login: text("preferred_username", 320).or_else(|| text("email", 320)),
+            groups_left_out,
         })
     }
 }

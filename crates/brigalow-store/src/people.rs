@@ -31,11 +31,23 @@ impl Tenant {
         login: Option<&str>,
         group_roles: &[Role],
     ) -> Result<(), Error> {
+        self.remember_sign_in(actor, name, login, group_roles, false)
+            .await
+    }
+    /// The same, for someone whose identity provider may have left out their groups because there were too many.
+    pub async fn remember_sign_in(
+        &self,
+        actor: &str,
+        name: &str,
+        login: Option<&str>,
+        group_roles: &[Role],
+        groups_left_out: bool,
+    ) -> Result<(), Error> {
         let mut tx = self.begin().await?;
         sqlx::query(
-            "INSERT INTO brigalow.people (org_id,actor,name,login,group_roles) VALUES ($1,$2,$3,$4,$5)
+            "INSERT INTO brigalow.people (org_id,actor,name,login,group_roles,groups_left_out) VALUES ($1,$2,$3,$4,$5,$6)
              ON CONFLICT (org_id,actor) DO UPDATE SET name=excluded.name, login=excluded.login,
-                 group_roles=excluded.group_roles, seen_at=clock_timestamp()",
+                 group_roles=excluded.group_roles, groups_left_out=excluded.groups_left_out, seen_at=clock_timestamp()",
         )
         .bind(self.org_id)
         .bind(actor)
@@ -47,6 +59,7 @@ impl Tenant {
                 .map(|r| r.as_str().to_string())
                 .collect::<Vec<_>>(),
         )
+        .bind(groups_left_out)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;

@@ -7,7 +7,7 @@
 <div class="panel-header panel-header-row"><div><h2 id="waiting-heading">Waiting for access</h2>{% if waiting.len() > 1 %}<p>Choose a name to give someone access.</p>{% endif %}</div>{% if let Some(first) = waiting.first() %}<a data-slot="button" data-variant="solid" href="/orgs/{{ shell.org }}/users/{{ first.key }}">Give {{ first.name }} access</a>{% endif %}</div>
 <table class="table" data-even>
 <thead><tr><th scope="col">Name</th><th scope="col">Sign-in name</th><th scope="col">Signed in</th></tr></thead>
-<tbody>{% for r in waiting %}<tr><td data-label="Name"><a class="cell-link" href="/orgs/{{ shell.org }}/users/{{ r.key }}">{{ r.name }}</a></td><td data-label="Sign-in name">{{ r.login }}</td><td data-label="Signed in">{{ r.seen }}</td></tr>{% endfor %}</tbody>
+<tbody>{% for r in waiting %}<tr><td data-label="Name"><a class="cell-link" href="/orgs/{{ shell.org }}/users/{{ r.key }}">{{ r.name }}</a>{% if r.left_out %}<br><small>In too many groups to list</small>{% endif %}</td><td data-label="Sign-in name">{{ r.login }}</td><td data-label="Signed in">{{ r.seen }}</td></tr>{% endfor %}</tbody>
 </table>
 </section>{% endif %}
 {% if !gaps.is_empty() %}<section class="panel" data-tone="warn" aria-labelledby="gaps-heading"><div class="panel-header"><h2 id="gaps-heading">Check who has these roles</h2></div><ul class="panel-body bullets">{% for gap in gaps %}<li>{{ gap }}</li>{% endfor %}</ul></section>{% endif %}

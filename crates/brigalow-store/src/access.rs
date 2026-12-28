@@ -21,6 +21,8 @@ pub struct User {
     pub seen_at: i64,
     /// Roles their groups gave them at the last sign-in.
     pub group_roles: Vec<Role>,
+    /// Their identity provider wouldn't list their groups then, because there were too many.
+    pub groups_left_out: bool,
     pub access: Access,
     pub changed_by: Option<String>,
     pub changed_at: Option<i64>,
@@ -49,6 +51,7 @@ type Row = (
     Option<String>,
     i64,
     Vec<String>,
+    bool,
     Option<Vec<String>>,
     Option<Vec<String>>,
     Option<bool>,
@@ -78,8 +81,8 @@ impl Tenant {
     pub async fn users(&self) -> Result<Vec<User>, Error> {
         let mut tx = self.begin().await?;
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT actor, name, login, seen, group_roles, roles, file_types, blocked, changed_by, changed FROM (
-                 SELECT p.actor, p.name, p.login, floor(extract(epoch FROM p.seen_at))::bigint AS seen, p.group_roles,
+            "SELECT actor, name, login, seen, group_roles, groups_left_out, roles, file_types, blocked, changed_by, changed FROM (
+                 SELECT p.actor, p.name, p.login, floor(extract(epoch FROM p.seen_at))::bigint AS seen, p.group_roles, p.groups_left_out,
                         a.roles, a.file_types, a.blocked, a.changed_by, floor(extract(epoch FROM a.changed_at))::bigint AS changed
                  FROM brigalow.people p LEFT JOIN brigalow.access a ON a.org_id=p.org_id AND a.actor=p.actor
                  WHERE p.org_id=$1
@@ -100,6 +103,7 @@ impl Tenant {
                     login,
                     seen_at,
                     groups,
+                    groups_left_out,
                     given,
                     file_types,
                     blocked,
@@ -111,6 +115,7 @@ impl Tenant {
                     login,
                     seen_at,
                     group_roles: roles(groups),
+                    groups_left_out,
                     access: Access {
                         roles: roles(given.unwrap_or_default()),
                         file_types,
