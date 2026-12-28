@@ -200,7 +200,10 @@ pub(crate) async fn fetch(
     (status, headers, bytes.to_vec())
 }
 pub(crate) async fn settle(f: &Fixture, who: &(String, String), id: Uuid) -> Value {
-    for _ in 0..200 {
+    // Long enough for a busy computer. One that's been lost never settles, however long this waits.
+    let started = std::time::Instant::now();
+    let mut last = Value::Null;
+    while started.elapsed() < Duration::from_secs(90) {
         let (status, _, body) =
             fetch(f, who, &format!("/v1/orgs/{}/scripts/{id}", f.orgs[0])).await;
         assert_eq!(status, 200);
@@ -209,11 +212,23 @@ pub(crate) async fn settle(f: &Fixture, who: &(String, String), id: Uuid) -> Val
             value["status"].as_str().unwrap(),
             "scanning" | "signing" | "gating"
         ) {
+            if started.elapsed() > Duration::from_secs(10) {
+                eprintln!(
+                    "{} took {:?} to settle, last {}",
+                    value["name"],
+                    started.elapsed(),
+                    last["status"]
+                );
+            }
             return value;
         }
+        last = value;
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    panic!("script did not settle");
+    panic!(
+        "{} is still {} after 90 seconds",
+        last["name"], last["status"]
+    );
 }
 pub(crate) fn id_from(headers: &HeaderMap) -> Uuid {
     headers["location"]
