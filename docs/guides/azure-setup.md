@@ -134,7 +134,7 @@ source "$W/app-command"
 curl "$B/healthz"
 ```
 
-The `app` stage rebuilds all of Brigalow's settings from the options you give it. **If you leave one out next time, such as `--sentinel`, `--macros` or `--programs`, that feature turns off.** That's why the command goes in a file.
+The `app` stage rebuilds all of Brigalow's settings from the options you give it, so keep the whole command in that file. **If you leave out an option you had last time, it stops, tells you what you'd lose, and changes nothing.** To turn something off on purpose, add `--turn-off` with its name, once.
 
 You should see `"status":"ok"`.
 

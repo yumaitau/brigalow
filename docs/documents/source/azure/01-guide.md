@@ -272,6 +272,7 @@ These need Entra ID P1. Temporary access and access reviews need P2 or Entra ID 
 | `--programs` | Accepts programs and installers: `.exe`, `.dll` and `.msi` files (section 10.8) |
 | `--without-review <choice>` | What can be signed with no person reading it: `nothing`, `plain` or `reports`. The command in section 8 has `nothing`, so a person reads every script to begin with. If it's never been set, it's `plain`. SOP 22 changes it |
 | `--windows-sandbox` | Also tries scripts on Windows, when the Linux sandbox can't fully try them or a person has to read them. SOP 23 has the steps |
+| `--turn-off <options>` | Says that you mean to leave out options you had last time. Use it once, then take it out |
 | `--support-name`, `--support-email`, `--support-phone`, `--support-url` | Shows people where to get help, on every page |
 | `--logo <file>` | Shows your organisation's logo on every page. A PNG or SVG file, 256 KB or less |
 | `--webhook <address>` | Tells another system of yours when something happens. Store its key first, with `--stage webhook-key`. `docs/guides/webhooks.md` has the steps |
@@ -279,7 +280,9 @@ These need Entra ID P1. Temporary access and access reviews need P2 or Entra ID 
 | `--artifact-signing <file>` | Adds Azure Artifact Signing |
 
 ::: danger
-Every run of the `app` stage starts from nothing. An option you leave out is turned off. Leave out `--macros` or `--programs`, for example, and people can't upload those files any more. Keep the full command in the `app-command` file, change it there, and always run it from there.
+Every run of the `app` stage starts from nothing, so keep the full command in the `app-command` file, change it there, and always run it from there.
+
+**If an option was there last time and isn't now, the command stops.** It says what you'd lose, and changes nothing. If you mean to turn something off, name it once with `--turn-off`, such as `--turn-off macros`, then take that out of the file again. The tool remembers what's on in `state.json`, in your private folder. If you use a folder from before 28 December 2026, it can't check the first run, so read that command carefully.
 
 `--without-review` is the exception. It stays as it was until you choose again, so a missing option can't start signing scripts that people were meant to read.
 :::
@@ -389,7 +392,7 @@ It can take a few minutes the first time.
 People can then upload Word, Excel and PowerPoint files, and a reviewer reads every macro before it's signed.
 
 1. If you installed or last upgraded Brigalow before 24 December 2026, upgrade it first (section 13). That builds a new sandbox image, which has to come before this option. An old one can't scan Office files, so they'd all end as **Couldn't finish**. An old version of Brigalow won't start with this option at all.
-2. Add `--macros` to `$W/app-command` and run it. Leave it there. If a later run doesn't have it, Office files are turned off again.
+2. Add `--macros` to `$W/app-command` and run it. Leave it there.
 3. On the **Users** page, check who can upload Office files. Anyone who could already upload every type of file can upload these too.
 
 ![The Scripts page when Office files are turned on](images/macro-scripts.png)
@@ -403,7 +406,7 @@ We've tested signed files in Office 2024, and in Excel in Microsoft 365 Apps. Do
 People can then upload `.exe`, `.dll` and `.msi` files of up to 50 MB each. They have to say where each one came from, and a reviewer decides on every one.
 
 1. If you installed or last upgraded Brigalow on or before 24 December 2026, upgrade it first (section 13). That builds a new sandbox image and makes a database change, number 19. Both have to come before this option, for the same reasons as in section 10.7.
-2. Add `--programs` to `$W/app-command` and run it. If you use `--macros`, keep that too. Leaving either one out of a later run turns that feature off.
+2. Add `--programs` to `$W/app-command` and run it. If you use `--macros`, keep that too.
 3. On the **Users** page, check who can upload programs and installers. Anyone who could already upload every type of file can upload these too.
 4. Do the test in SOP 20 before anyone relies on it.
 

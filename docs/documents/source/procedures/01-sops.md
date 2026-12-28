@@ -596,7 +596,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    source "$W/app-command"
    ```
 
-   **Always run `app-command`, and don't type the command yourself.** Every run starts from nothing, so leaving out `--macros` or `--programs` turns that feature off. The same goes for `--sentinel` and the others.
+   **Always run `app-command`, and don't type the command yourself.** Every run starts from nothing, so an option that's left out would turn that feature off. If one was there last time and isn't now, the command stops, says which, and changes nothing.
 
 **Check it worked.** `/healthz` says `ok`, a harmless script gets signed (after someone approves it, if a person reads every script), a risky one waits for review, and the SIEM page says **Up to date**. If you've turned on Office macros or programs, the **Scripts** page still accepts them.
 
@@ -877,9 +877,9 @@ AZKVAuditLogs
 
 **Check it worked.** The **Scripts** page accepts Office files with macros, and a signed macro runs on a pilot computer that refuses unsigned ones.
 
-**Keep `--macros` in `app-command` from now on.** A later run without it turns this off.
+**Keep `--macros` in `app-command` from now on.** A later run without it stops and tells you.
 
-**If it goes wrong.** Take `--macros` out of `$W/app-command` and run it again. Nobody can upload new Office files. Ones already waiting can still be approved, so reject those in **Approvals**. People can still download the ones already signed. If Office is stopping work people need, undo the policy for them while you find out why.
+**If it goes wrong.** In `$W/app-command`, replace `--macros` with `--turn-off macros` and run it. Then take `--turn-off macros` out too, so it isn't there next time. Nobody can upload new Office files. Ones already waiting can still be approved, so reject those in **Approvals**. People can still download the ones already signed. If Office is stopping work people need, undo the policy for them while you find out why.
 
 **Record.** The change number, the version of Office you tested, the result of each test, and who can upload and review macros.
 
@@ -967,9 +967,9 @@ AZKVAuditLogs
 
 **Check it worked.** The **Scripts** page asks **Where did it come from?**, and a pilot computer runs a signed program and blocks an unsigned one.
 
-**Keep `--programs` in `app-command` from now on.** A later run without it turns this off.
+**Keep `--programs` in `app-command` from now on.** A later run without it stops and tells you.
 
-**If it goes wrong.** Take `--programs` out of `$W/app-command` and run it again. Nobody can upload new programs. Ones already waiting can still be approved, so reject those in **Approvals**. People can still download the ones already signed. If App Control is stopping work people need, put it back in audit mode for them while you find out why.
+**If it goes wrong.** In `$W/app-command`, replace `--programs` with `--turn-off programs` and run it. Then take `--turn-off programs` out too, so it isn't there next time. Nobody can upload new programs. Ones already waiting can still be approved, so reject those in **Approvals**. People can still download the ones already signed. If App Control is stopping work people need, put it back in audit mode for them while you find out why.
 
 **Record.** The change number, the version of Windows you tested, the result of each test, and who can upload and review programs.
 
@@ -1091,6 +1091,6 @@ For `reports`, also upload one with the line `Get-Service`. It should be signed,
 
 **If a script doesn't show what it ran on Windows,** Azure may have had no room for a Windows container, or six scripts were already ahead of it. A person decides, as before. Look for `couldn't be tried on Windows` in Log Analytics.
 
-**If it goes wrong.** Take `--windows-sandbox` out of `$W/app-command` and run it again. Scripts that are already signed stay signed. The next daily check goes by what was tried before each one was signed.
+**If it goes wrong.** In `$W/app-command`, replace `--windows-sandbox` with `--turn-off windows-sandbox` and run it. Then take `--turn-off windows-sandbox` out too, so it isn't there next time. Scripts that are already signed stay signed. The next daily check goes by what was tried before each one was signed.
 
 **Record.** Who agreed to it, and when.

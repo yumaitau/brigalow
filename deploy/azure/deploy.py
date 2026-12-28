@@ -142,6 +142,48 @@ def choose_without_review(state, asked):
     return {**state, "without_review": asked or state.get("without_review", "plain")}
 
 
+# Everything the app stage turns on, by its option, and what people would lose without it.
+FEATURES = {
+    "allow": "the networks that can reach the site",
+    "artifact-signing": "Azure Artifact Signing",
+    "email-from": "emails",
+    "logo": "your logo",
+    "macros": "Office files with macros",
+    "pipelines": "build pipelines that sign in without a password",
+    "policies": "the signing policies you chose",
+    "programs": "programs and installers",
+    "sentinel": "sending the audit log to Microsoft Sentinel",
+    "support": "your help desk's details",
+    "threat-feeds": "threat lists",
+    "tsa": "timestamps, so new signatures would stop working when the certificate expires",
+    "webhook": "telling your other system when something happens",
+    "windows-sandbox": "trying scripts on Windows",
+}
+
+
+def turned_on(options):
+    """Which of those this run asks for."""
+    asked = {name: getattr(options, name.replace("-", "_"), None) for name in FEATURES if name != "support"}
+    asked["support"] = any(getattr(options, f"support_{part}", None) for part in ("name", "email", "phone", "url"))
+    return sorted(name for name, value in asked.items() if value)
+
+
+def check_nothing_is_lost(state, options):
+    """Every run starts from nothing, so an option someone forgot would quietly turn that feature off. This stops first."""
+    meant = [name.strip().lstrip("-") for name in (options.turn_off or "").split(",") if name.strip()]
+    if unknown := [name for name in meant if name not in FEATURES]:
+        raise SystemExit(f"--turn-off doesn't know {', '.join(unknown)}. It takes: {', '.join(FEATURES)}")
+    now = turned_on(options)
+    if both := [name for name in meant if name in now]:
+        raise SystemExit(f"This both uses and turns off {', '.join(both)}. Take one of them out")
+    lost = [name for name in state.get("features", []) if name not in now and name not in meant]
+    if lost:
+        listed = "".join(f"\n  --{name}{'-name and the others' if name == 'support' else ''}: {FEATURES[name]}" for name in lost)
+        raise SystemExit(f"Nothing has changed. The last run had these, and this one would turn them off:{listed}\n"
+                         f"Put them back in the command. If you mean to turn them off, add --turn-off {','.join(lost)} this once.")
+    return now
+
+
 def key_bindings(state):
     """The keys Brigalow can use: its ID for each, what it's for, and its name in the vault."""
     keys = [(state["script_key"], "intake", state.get("script_key_name", "script-signing"))]
@@ -156,7 +198,8 @@ def main():
         p.add_argument("--" + name, required=True)
     p.add_argument("--allow", action="append", default=[], help="CIDR allowed to reach the portal; repeatable")
     p.add_argument("--organisation", help="name shown on every page; needed once, for the database stage")
-    p.add_argument("--policies", default="scripts-auto,scripts-review", help="automatic and review policy names")
+    p.add_argument("--policies", help="automatic and review policy names; scripts-auto,scripts-review if you never set them")
+    p.add_argument("--turn-off", metavar="OPTIONS", help="options you had last time and mean to leave out now, with commas between them. Without this, the app stage stops instead of turning something off")
     p.add_argument("--macros", action="store_true", help="let people upload Office files with macros; a person approves every one")
     p.add_argument("--without-review", choices=["nothing", "plain", "reports"], help="which scripts can be signed with no person reading them: nothing, plain ones that only read or calculate, or also reports that use commands such as Get-Service. It stays as it was until you choose again. A new site starts with plain")
     p.add_argument("--programs", action="store_true", help="let people upload .exe, .dll and .msi files; a person approves every one")
@@ -346,12 +389,13 @@ def main():
         set_app_password()
     else:
         entra = json.loads(pathlib.Path(a.entra).read_text())
+        features = check_nothing_is_lost(state, a)
         # Before anything changes, so a mistake in the file leaves the site as it was.
         trusted = pipelines.authorities(json.loads(pathlib.Path(a.pipelines).read_text()), state["org"], state["project"]) if a.pipelines else []
         tenant = az("account", "show")["tenantId"]
         version = lambda key: in_vault("keys", key)["keyUriWithVersion"].rsplit("/", 1)[1]
         q = json.dumps
-        auto, review = parse_policies(a.policies)
+        auto, review = parse_policies(a.policies or "scripts-auto,scripts-review")
         certificates = [{"name": "root", "value": (work / "root.pem").read_text().strip() + "\n"}]
         extra = ""
         # In the same repository, so the login that fetches the Linux one can fetch this too.
@@ -496,6 +540,8 @@ without_review = {q(state["without_review"])}
                       "group_roles": {entra["admins"]: "org_admin", entra["custodians"]: "key_custodian", entra["submitters"]: "submitter", entra["approvers"]: "approver"}}}, *trusted]}
         deploy("app.bicep", {"location": location, "image": digest("brigalow"), "registryServer": out["registryServer"], "allowedAddresses": a.allow, "config": config,
                              "identityConfig": json.dumps(identity), "certificates": certificates, "vaultName": out["vaultName"]}, "brigalow-app")
+        # Only once it's worked, so a run that failed is compared with the last one that didn't.
+        state_file.write_text(json.dumps({**state, "features": features}))
         print(url, "sign in at", f"{url}/auth/{state['org']}/entra/login")
         print("Signed with no person reading them:", WITHOUT_REVIEW[state["without_review"]])
 

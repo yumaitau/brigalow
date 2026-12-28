@@ -60,7 +60,7 @@ Add `--sentinel` to the `app` stage. Brigalow signs in as its managed identity a
 
 Add `--macros` to the `app` stage to accept [Office files with macros](../../docs/script-portal.md#office-files-with-macros). Rebuild the sandbox image first, or none of them will finish.
 
-**Keep it in the command you save.** Every `app` run starts from nothing, so a later one without `--macros` turns this off again.
+**Keep it in the command you save.** Every `app` run starts from nothing. A later one without `--macros` stops and tells you, unless you add `--turn-off macros`.
 
 ### Accept programs and installers
 

@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+import types
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -145,6 +146,35 @@ class DeployHelpersTest(unittest.TestCase):
             state = deploy.choose_without_review({"org": "o"}, choice)
             self.assertEqual(deploy.choose_without_review(state, None), state)
         self.assertEqual(deploy.choose_without_review({"without_review": "nothing"}, "plain")["without_review"], "plain")
+
+
+    def test_a_forgotten_option_never_turns_something_off(self):
+        nothing = {name.replace("-", "_"): None for name in deploy.FEATURES if name != "support"} | {"turn_off": None}
+        def run(state, **options):
+            return deploy.check_nothing_is_lost(state, types.SimpleNamespace(**{**nothing, **options}))
+        on = run({}, tsa="tsa", sentinel=True, macros=True, allow=["203.0.113.0/28"], support_phone="02 5550 1234")
+        self.assertEqual(on, ["allow", "macros", "sentinel", "support", "tsa"])
+        state = {"features": on}
+        same = {"tsa": "other", "sentinel": True, "allow": ["198.51.100.0/24"], "support_name": "Service Desk"}
+        # Adding something, or changing how it's set, is fine. An older private folder has nothing to compare with.
+        self.assertIn("programs", run(state, macros=True, programs=True, **same))
+        self.assertEqual(run({"org": "o"}), [])
+        with self.assertRaises(SystemExit) as stopped:
+            run(state, allow=["203.0.113.0/28"], macros=True)
+        said = str(stopped.exception)
+        for text in ("Nothing has changed", "--sentinel: ", "--support-name and the others: ", "--tsa: timestamps", "--turn-off sentinel,support,tsa "):
+            self.assertIn(text, said)
+        self.assertNotIn("--macros", said)
+        # Someone can mean it, but only by naming each one.
+        self.assertNotIn("macros", run(state, turn_off="macros", **same))
+        for wrong in ({"turn_off": "macro", **same}, {"turn_off": "macros", "macros": True, **same}, {"turn_off": "sentinel", **same}):
+            with self.assertRaises(SystemExit):
+                run(state, **wrong)
+
+    def test_every_option_that_turns_something_on_is_remembered(self):
+        source = pathlib.Path(deploy.__file__).read_text()
+        for name in deploy.FEATURES:
+            self.assertIn(f'"--{name}"' if name != "support" else '"--support-"', source, name)
 
 
 if __name__ == "__main__":
