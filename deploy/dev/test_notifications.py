@@ -33,9 +33,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_error(409)
             return
         seen.add(event["event_id"])
+        # Before the event is written down, because the test changes the answer as soon as it sees it.
+        status = int((root / "status").read_text())
         with (root / "events.jsonl").open("a") as out:
             out.write(json.dumps(event) + "\n")
-        status = int((root / "status").read_text())
         self.send_response(status)
         if status == 302:
             self.send_header("Location", "/redirected")
