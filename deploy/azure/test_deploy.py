@@ -1,5 +1,9 @@
 """Unit tests for pure input-validation and rendering helpers in deploy.py (never contacts Azure)."""
 import base64
+import contextlib
+import io
+import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -7,12 +11,90 @@ import tempfile
 import tomllib
 import types
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import deploy
 
 
 class DeployHelpersTest(unittest.TestCase):
+    def test_a_job_is_only_finished_when_azure_says_so(self):
+        def after(*answers):
+            waiting = iter(answers)
+            return deploy.job_ending(lambda: next(waiting), pause=0, checks=len(answers))
+        said = lambda status: {"properties": {"status": status}}
+        # Azure not answering isn't the job failing. It used to be, and the job was then deleted partway through.
+        self.assertEqual(after(None, said("Running"), None, said("Succeeded")), "Succeeded")
+        self.assertEqual(after(said("Processing"), said("Failed")), "Failed")
+        self.assertIsNone(after(None, said("Running"), said("Unknown"), {}, {"properties": None}))
+        def stopped():
+            raise KeyboardInterrupt
+        self.assertIsNone(deploy.job_ending(stopped, pause=0))
+        # It has to outlast the time that Azure gives a job.
+        limit = int((pathlib.Path(deploy.__file__).parent / "job.bicep").read_text().split("replicaTimeout: ")[1].split()[0])
+        self.assertGreater(deploy.JOB_CHECKS * 5, limit)
+
+    def run_migration(self, *statuses, log="", start=True):
+        """The whole migrate stage, with a pretend Azure. Returns what was printed, how it ended and what was asked."""
+        asked, waiting = [], iter(statuses)
+        outputs = {name: {"value": name} for name in ("identityPrincipalId", "setupPrincipalId", "registryServer", "registryName", "vaultName", "databaseHost", "workspaceName")}
+        def az(command, **_):
+            said = " ".join(command)
+            asked.append(said)
+            answer, code = {}, 0
+            if " group show -n" in said and "deployment" not in said:
+                answer = {"location": "australiaeast"}
+            elif "deployment group show" in said:
+                answer = outputs
+            elif "/start?" in said:
+                answer, code = {"name": "db-migrate-abc123"}, 0 if start else 1
+            elif "/executions/" in said:
+                status = next(waiting)
+                if status is KeyboardInterrupt:
+                    raise KeyboardInterrupt
+                answer, code = {"properties": {"status": status}}, 0 if status else 1
+            elif "workspace show" in said:
+                answer = "00000000-0000-0000-0000-000000000000"
+            elif "/query" in said:
+                answer = {"tables": [{"rows": [[log]]}]}
+            elif "acr repository show" in said:
+                answer = "sha256:0"
+            return types.SimpleNamespace(returncode=code, stdout=json.dumps(answer), stderr="no answer")
+        with tempfile.TemporaryDirectory() as work, mock.patch.object(deploy.subprocess, "run", az), mock.patch.object(deploy.time, "sleep"), mock.patch.object(deploy.os, "umask"), \
+                mock.patch.object(sys, "argv", ["deploy.py", "--subscription", "s", "--group", "g", "--work", work, "--entra", "e", "--stage", "migrate"]), \
+                contextlib.redirect_stdout(io.StringIO()) as printed:
+            os.chmod(work, 0o700)
+            try:
+                ended = deploy.main()
+            except SystemExit as error:
+                ended = str(error.code)
+        return printed.getvalue(), ended, [i for i, said in enumerate(asked) if "job delete" in said], asked
+
+    def test_a_job_is_removed_once_it_has_finished_and_never_before(self):
+        printed, ended, removed, asked = self.run_migration("Running", None, "Succeeded")
+        self.assertEqual((ended, len(removed)), (None, 1))
+        self.assertGreater(removed[0], max(i for i, said in enumerate(asked) if "/executions/" in said))
+        # A failure says why, and only after the job, which can read passwords, has gone.
+        printed, ended, removed, asked = self.run_migration("Running", "Failed", log="Update 31 didn't finish (code 42501).")
+        self.assertIn("Update 31 didn't finish (code 42501).", ended)
+        self.assertEqual(len(removed), 1)
+        self.assertLess(removed[0], next(i for i, said in enumerate(asked) if "/query" in said))
+        # Whoever stops waiting doesn't cut the update off, and is told how to tidy up.
+        printed, ended, removed, asked = self.run_migration("Running", KeyboardInterrupt)
+        self.assertEqual(removed, [])
+        self.assertIn("az containerapp job delete -g g -n db-migrate --yes", ended)
+        # One that never started isn't left behind.
+        self.assertEqual(len(self.run_migration(start=False)[2]), 1)
+
+    def test_a_failed_job_can_say_why(self):
+        rows = [["Can\u2019t reach the database."], [""], [None], ["\x1b[2Jmore\n"]]
+        self.assertEqual(deploy.job_lines({"tables": [{"rows": rows}]}), ["Can\u2019t reach the database.", "[2Jmore"])
+        for nothing in (None, {}, {"tables": []}, {"tables": [{"rows": []}]}):
+            self.assertEqual(deploy.job_lines(nothing), [])
+        self.assertIn('startswith "db-migrate-abc123"', deploy.job_query("db-migrate-abc123"))
+        with self.assertRaises(AssertionError):
+            deploy.job_query('x" | union *')
+
     def test_feed_secret_names(self):
         self.assertEqual(deploy.feed_secret("ACSC CTIS Feed"), "threat-feed-acsc-ctis-feed")
         for bad in ("", "!!!", "a" * 116):

@@ -192,6 +192,36 @@ def key_bindings(state):
     return [*keys, (state["file_key"], "test", state.get("file_key_name", "file-signing"))]
 
 
+# Azure stops a job after 30 minutes (job.bicep), so this waits a little longer than that.
+JOB_CHECKS = 420
+
+
+def job_ending(ask, pause=5, checks=JOB_CHECKS):
+    """How a job ended, or None if nobody can say yet. `ask` gives None when Azure doesn't answer."""
+    try:
+        for _ in range(checks):
+            answer = ask()
+            status = ((answer or {}).get("properties") or {}).get("status")
+            if status and status not in ("Running", "Processing", "Unknown"):
+                return status
+            time.sleep(pause)
+    except KeyboardInterrupt:
+        pass
+    return None
+
+
+def job_query(run):
+    assert re.fullmatch(r"[a-z0-9-]{1,80}", run), "Azure gave the job an odd name"
+    return f'ContainerAppConsoleLogs | where ContainerGroupName startswith "{run}" | order by TimeGenerated asc | project Log | take 50'
+
+
+def job_lines(answer):
+    """What a job wrote, from a Log Analytics answer. Control characters could rewrite the screen, so they go."""
+    tables = (answer or {}).get("tables") or [{}]
+    rows = [str(row[0] or "") for row in tables[0].get("rows", [])]
+    return [clean for row in rows if (clean := "".join(c for c in row if c.isprintable()).strip())]
+
+
 def main():
     p = argparse.ArgumentParser()
     for name in ("subscription", "group", "work", "entra"):
@@ -312,18 +342,40 @@ def main():
                              "settings": list(settings), "vaultName": out["vaultName"]}, name)
         # The CLI's own job start sends an empty body, which the service rejects (415).
         base = f"https://management.azure.com/subscriptions/{a.subscription}/resourceGroups/{a.group}/providers/Microsoft.App/jobs/{name}"
+        delete = ("containerapp", "job", "delete", "-g", a.group, "-n", name, "--yes")
         try:
             run = az("rest", "--method", "post", "--url", base + "/start?api-version=2024-03-01", "--body", "{}")["name"]
-            for _ in range(60):
-                status = az("rest", "--method", "get", "--url", f"{base}/executions/{run}?api-version=2024-03-01")["properties"]["status"]
-                if status not in ("Running", "Processing", "Unknown"):
-                    break
-                time.sleep(4)
-            print(name, status, flush=True)
-            if status != "Succeeded":
-                raise SystemExit(f"{name}: {status}; see the environment's Log Analytics workspace")
-        finally:
-            az("containerapp", "job", "delete", "-g", a.group, "-n", name, "--yes", parse=False, quiet=True)
+        except BaseException:
+            az(*delete, parse=False, quiet=True)
+            raise
+        # A missed answer isn't a finished job, so this asks again.
+        status = job_ending(lambda: az("rest", "--method", "get", "--url", f"{base}/executions/{run}?api-version=2024-03-01", quiet=True))
+        if not status:
+            raise SystemExit(f"{name} may still be running, so it was left alone. When it has finished, remove it, because it can read the database's passwords:\naz {' '.join(delete)} --subscription {a.subscription}")
+        az(*delete, parse=False, quiet=True)
+        print(name, status, flush=True)
+        if status != "Succeeded":
+            raise SystemExit(f"{name}: {status}\n{what_it_said(name, run)}")
+
+
+    def what_it_said(name, run):
+        query = job_query(run)
+        by_hand = f"To see why, choose Logs in the workspace {out.get('workspaceName', 'brigalow-logs')}, and run:\n{query}"
+        # This one sets a password, and Postgres can repeat a command that it couldn't read.
+        if name == "db-runtime":
+            return by_hand
+        print("Waiting for what it said. Azure takes up to ten minutes to hand it over. Press Ctrl+C to stop waiting.", flush=True)
+        try:
+            workspace = az("monitor", "log-analytics", "workspace", "show", "-g", a.group, "-n", out["workspaceName"], "--query", "customerId", quiet=True)
+            for _ in range(24 if workspace else 0):
+                lines = job_lines(az("rest", "--method", "post", "--url", f"https://api.loganalytics.io/v1/workspaces/{workspace}/query", "--resource", "https://api.loganalytics.io",
+                                     "--body", json.dumps({"query": query}), quiet=True))
+                if lines:
+                    return "It said:\n" + "\n".join("  " + line for line in lines)
+                time.sleep(30)
+        except KeyboardInterrupt:
+            pass
+        return by_hand
 
 
     database = [{"name": "BRIGALOW_DB_HOST", "value": out["databaseHost"]}, {"name": "BRIGALOW_DB_USER", "value": "brigalow_owner"}, {"name": "BRIGALOW_BACKEND", "value": "disabled"}]

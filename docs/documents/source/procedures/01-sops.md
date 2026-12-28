@@ -594,9 +594,10 @@ The sandbox has no network, so it can't update itself. Its malware list is built
 6. Update the database, then start the new version:
 
    ```bash
-   deploy --stage migrate
-   source "$W/app-command"
+   deploy --stage migrate && source "$W/app-command"
    ```
+
+   If the update fails, the new version isn't started. The command waits up to 12 minutes for Azure to hand over what went wrong, then shows it. Fix that and run the same line again.
 
    **Always run `app-command`, and don't type the command yourself.** Every run starts from nothing, so an option that's left out would turn that feature off. If one was there last time and isn't now, the command stops, says which, and changes nothing.
 

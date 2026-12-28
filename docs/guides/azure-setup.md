@@ -265,9 +265,10 @@ When you finish, delete `session.txt` and `session.json`. If anything else in th
 Open a working session, and check that nothing is **Checking**. Build both images as in step 3, then apply database changes before starting the new version:
 
 ```bash
-deploy --stage migrate
-source "$W/app-command"
+deploy --stage migrate && source "$W/app-command"
 ```
+
+If the update fails, the new version isn't started. The command waits up to 12 minutes for Azure to hand over what went wrong, then shows it.
 
 **Turning on `--macros` or `--programs` for the first time?** Do all of this first, then add the option to `$W/app-command` and run it again. An old sandbox image can't scan those files, and programs need database migration 19.
 
@@ -280,8 +281,7 @@ You installed an earlier version, which kept passwords in that folder. Do this o
    ```bash
    deploy --stage azure
    deploy --stage passwords
-   deploy --stage migrate
-   source "$W/app-command"
+   deploy --stage migrate && source "$W/app-command"
    ```
 
 2. Check that you can sign in, and that a harmless script gets signed once someone approves it. If you let plain scripts through without a reviewer, it's signed by itself. If you use Microsoft Sentinel, choose **Send a test entry** too, and check that it arrives.
