@@ -26,6 +26,7 @@
 | **Scripts** or **Folders** says **Nothing can be signed right now** (or **Some files can’t be signed right now**) | A signing key uploads use has been turned off | Replace the key (SOP 8 from step 3) |
 | **Not getting through** on the SIEM page | An expired token, a changed address or an untrusted certificate | SOP 11 |
 | **Not getting through** on the Email page, or **Can’t update** on Threat lists | A changed permission, password or address | SOP 16 |
+| Several warnings in the log within seconds, each with **the database didn’t answer** | The database restarted, often because Azure was updating it. People see **Brigalow isn’t available just now** meanwhile | Nothing, if it stops within a few minutes. Brigalow carries on by itself. If it doesn’t, look at the database in the Azure portal |
 | The whole site is unavailable | Look at `/healthz`. It checks the database and the vault | See below |
 
 ## 14.1 Check the site’s health
