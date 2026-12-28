@@ -24,6 +24,16 @@ use zeroize::Zeroizing;
 const HOUR: i64 = 3600;
 /// Folders sent longer ago than this have nothing left to say. No request stays open for more than a week.
 const FOLDER_DAYS: i32 = 40;
+/// About a week of tries, so a mailbox that breaks over a long weekend doesn't lose what still matters by then.
+const MOST_TRIES: i32 = 6 + 7 * 24;
+/// How long to wait after a message has failed this many times before. A minute at first, then longer. After an hour
+/// of that it's tried on the hour, so everything waiting for one person goes in one message when email is back.
+fn wait_after(tries: i32, now: i64) -> i64 {
+    match tries {
+        ..=5 => 60 << tries.max(0),
+        _ => HOUR - now.rem_euclid(HOUR),
+    }
+}
 /// How long a file from a folder waits before its reviewers hear about it, in case more are on the way.
 const FOLDER_SETTLES: i64 = 10 * 60;
 /// Travels inside each message, so it shows without anyone's mail system fetching a picture. It's
@@ -778,6 +788,7 @@ impl Mailer {
         let moment = ["since", "ends", "starts"]
             .iter()
             .find_map(|k| mail.details[*k].as_i64());
+        let passed = moment.is_some_and(|at| at <= crate::auth::now());
         let moment = match moment {
             Some(at) => self.time(tenant, at).await,
             None => String::new(),
@@ -1035,29 +1046,42 @@ impl Mailer {
                 let period = |key: &str| {
                     crate::retention::period(mail.details[key].as_i64()).replacen('k', "K", 1)
                 };
+                let (title, starts, first) = if passed {
+                    (
+                        "Old files can now be deleted",
+                        "Started",
+                        "open the page now",
+                    )
+                } else {
+                    ("Old files will be deleted", "Starts", "open the page")
+                };
                 item(
-                    "Old files will be deleted".into(),
+                    title.into(),
                     "retention",
                     vec![("Changed by", name(&mail.subject)),
                          ("Signed files", period("signed")),
                          ("Not signed", period("other")),
-                         ("Starts", moment),
-                         ("What to do", "Nothing, if you expected this. If you didn\u{2019}t, open the page, empty both boxes and save. Then tell your security team.".into())],
+                         (starts, moment),
+                         ("What to do", format!("Nothing, if you expected this. If you didn\u{2019}t, {first}, empty both boxes and save. Then tell your security team."))],
                 )
             }
             "hold" => {
                 let file = mail.subject.parse().unwrap_or_default();
-                let latest = tenant.holds(Some(file)).await?.pop();
-                if latest.map(|h| h.changed_at) != mail.details["changed_at"].as_i64() {
+                if tenant.hold_changed(file).await? != mail.details["changed_at"].as_i64() {
                     return Ok(None);
                 }
+                let again = if passed {
+                    "open the file now. If it\u{2019}s still there, put it on hold again."
+                } else {
+                    "open the file and put it on hold again."
+                };
                 item(
                     text("name"),
                     &format!("scripts/{}", mail.subject),
                     vec![("Hold ended by", name(&text("by"))),
                          ("Reason", text("reason")),
                          ("Can be deleted from", moment),
-                         ("What to do", "Nothing, if you expected this. If you didn\u{2019}t, open the file and put it on hold again. Then tell your security team.".into())],
+                         ("What to do", format!("Nothing, if you expected this. If you didn\u{2019}t, {again} Then tell your security team."))],
                 )
             }
             "access" => item(text("name"), "users", vec![("Sign-in name", text("login"))]),
@@ -1169,13 +1193,15 @@ impl Mailer {
                 }
                 Err(problem) => {
                     tracing::warn!(problem, "email failed; will retry");
-                    // Old news isn't worth sending when the mailbox comes back.
-                    if first.tries >= 40 {
-                        tenant.mail_done(&used, "gave up").await?;
-                    } else {
-                        let wait = (60_i64 << first.tries.clamp(0, 6)).min(HOUR);
-                        tenant.mail_later(&used, wait).await?;
-                    }
+                    // Each one has its own tries, or something new would be dropped along with something old.
+                    let (old, rest): (Vec<_>, Vec<_>) = due
+                        .iter()
+                        .filter(|m| used.contains(&m.id))
+                        .partition(|m| m.tries >= MOST_TRIES);
+                    let ids = |mail: &[&Mail]| mail.iter().map(|m| m.id).collect::<Vec<_>>();
+                    tenant.mail_done(&ids(&old), "gave up").await?;
+                    let wait = wait_after(first.tries, crate::auth::now());
+                    tenant.mail_later(&ids(&rest), wait).await?;
                     tenant.mail_result(Some(problem)).await?;
                     return Ok(());
                 }
@@ -1661,6 +1687,20 @@ mod tests {
         let lines = result_lines(RequestState::Rejected, &progress, &|a| a.to_string()).unwrap();
         assert!(lines.contains(&("Rejected by", "sam".into())));
         assert!(lines.contains(&("Why", "Contains hardcoded credential".into())));
+    }
+    #[test]
+    fn a_message_is_tried_for_a_week() {
+        let day = 24 * HOUR;
+        for start in [0, 59, 1800, 3599] {
+            let end = (0..MOST_TRIES).fold(start, |now, tries| now + wait_after(tries, now));
+            assert!((7 * day..8 * day).contains(&(end - start)), "{start}");
+            assert_eq!(
+                end % HOUR,
+                0,
+                "on the hour, with everything else that's waiting"
+            );
+        }
+        assert_eq!((wait_after(0, 7), wait_after(5, 7)), (60, 1920));
     }
     #[test]
     fn certificate_recipients_includes_admins_and_custodians_once_and_skips_blocked() {

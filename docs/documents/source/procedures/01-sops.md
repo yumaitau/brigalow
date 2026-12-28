@@ -684,7 +684,7 @@ We did this on Azure on 23 December 2026. The copy was ready in 8 minutes with e
 | Time | 15 to 60 minutes |
 :::
 
-Brigalow keeps trying while either is down. When email is back, it sends the ones that still matter, but it gives up on each one after about a day and a half. Files are compared with the last copy of the list, and each file's page says so.
+Brigalow keeps trying while either is down. When email is back, it sends the ones that still matter, but it gives up on each one after about a week. Files are compared with the last copy of the list, and each file's page says so.
 
 1. Open the page and read **What's wrong** and since when.
 
@@ -705,7 +705,7 @@ Brigalow keeps trying while either is down. When email is back, it sends the one
 
 3. For email, choose **Send me a test email**. For a threat list, wait five minutes and refresh the page.
 
-**Check it worked.** The **Email** page says **Working**, and the red box on **Threat lists** is gone. If email was down for more than a day, look at **Approvals**, **Users** and **Threat lists** for anything people weren't told about.
+**Check it worked.** The **Email** page says **Working**, and the red box on **Threat lists** is gone. If email was down for more than a day, look at **Approvals**, **Users**, **Threat lists** and **Retention** for anything people weren't told about in time. Check the **Audit log** for holds that were ended, too.
 
 **Record.** How long it was down, and why.
 

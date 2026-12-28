@@ -133,6 +133,6 @@ The **Email** page says what's wrong.
 | Azure didn't give Brigalow a sign-in token | The managed identity was removed from the app. Run the app command again |
 | Brigalow couldn't reach Microsoft Graph, or Microsoft's sign-in service | Something is blocking `graph.microsoft.com` or `login.microsoftonline.com` |
 
-Brigalow keeps trying. When email is back, it sends what still matters and leaves out anything that's been dealt with. It gives up on a message after about a day and a half, so after a longer outage, look at **Approvals**, **Users** and **Threat lists** yourself.
+Brigalow keeps trying. When email is back, it sends what still matters and leaves out anything that's been dealt with. It gives up on a message after about a week. If email was down for more than a day, some may be too late to act on, so look at **Approvals**, **Users**, **Threat lists** and **Retention** yourself. Check the **Audit log** for holds that were ended, too.
 
 We tested this against a stand-in for Microsoft Graph, including an outage. On Azure, Brigalow then sent a real review email from a shared mailbox in another tenant, and the reviewer received it. We haven't tried a mailbox in Brigalow's own tenant, which skips one step, so send the test email before you rely on it.

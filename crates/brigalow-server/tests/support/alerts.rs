@@ -404,6 +404,102 @@ async fn at_mail_03_a_late_email_only_says_what_still_matters_to_who_may_know() 
     }
     assert!(sent[1].0 == "priya@example.test" && sent[1].2.contains("KIM"));
     assert!(!sent[1].2.contains("ROBIN"), "already told");
+
+    // After a week of failing, the oldest are given up on. Something newer in the same message isn't.
+    let already = outside.sent().len();
+    // These are told apart by the second they happened in.
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    tenant
+        .feed_failed("Spare SIEM", "It didn't answer")
+        .await
+        .unwrap();
+    sqlx::query("UPDATE brigalow.event_feeds SET failing_since=failing_since-interval '2 hours' WHERE org_id=$1 AND name='Spare SIEM'")
+        .bind(org)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    mailer.plan(&state, &tenant).await.unwrap();
+    assert_eq!(tenant.mail_status().await.unwrap().waiting, 2);
+    sqlx::query("UPDATE brigalow.outbox SET tries=1000 WHERE org_id=$1 AND done_at IS NULL")
+        .bind(org)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    tenant.set_retention("priya", Some(60), None).await.unwrap();
+    mailer.plan(&state, &tenant).await.unwrap();
+    assert_eq!(tenant.mail_status().await.unwrap().waiting, 4);
+    outside.say("status", "503");
+    for _ in 0..2 {
+        mailer.deliver(&state, &tenant, 0).await.unwrap();
+    }
+    assert_eq!(outside.sent().len(), already);
+    assert_eq!(tenant.mail_status().await.unwrap().waiting, 2);
+    outside.say("status", "202");
+    sqlx::query("UPDATE brigalow.outbox SET next_try=clock_timestamp() WHERE org_id=$1")
+        .bind(org)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    mailer.deliver(&state, &tenant, 0).await.unwrap();
+    let sent = outside.sent()[already..].to_vec();
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    for (_, subject, body) in &sent {
+        assert_eq!(subject, "Old files will be deleted");
+        assert!(body.contains("Kept for 60 days") && !body.contains("Spare SIEM"));
+    }
+
+    // Someone ended a hold, and set a period, while email was down. The day to stop either has gone by the time it's back.
+    let already = outside.sent().len();
+    let (file, week_ago) = (Uuid::new_v4(), auth::now() - 7 * 86_400);
+    let record = json!({"id":file,"project":f.objects[0][0],"name":"Evidence.ps1","sha256":"00","size":1,"state":"submitted",
+        "principal":{"org_id":org,"actor":"kim","credential_owner":null,"roles":["submitter"],"scope":null,"human":true,"claims":{}},
+        "report":null,"verdict":null,"failure":null});
+    sqlx::query("INSERT INTO brigalow.script_intakes (org_id,id,project_id,submitter,content,state,record) VALUES ($1,$2,$3,'kim','x','submitted',$4)")
+        .bind(org).bind(file).bind(f.objects[0][0]).bind(record).execute(&f.admin).await.unwrap();
+    sqlx::query("INSERT INTO brigalow.file_holds (org_id,intake_id,held,reason,changed_by,changed_at) VALUES ($1,$2,false,'Case closed','drew',to_timestamp($3::double precision))")
+        .bind(org).bind(file).bind(week_ago as f64).execute(&f.admin).await.unwrap();
+    assert!(tenant.holds(Some(file)).await.unwrap().is_empty());
+    let changed: i64 = tenant.retention().await.unwrap().unwrap().changed_at;
+    for (kind, subject, details) in [
+        (
+            "hold",
+            file.to_string(),
+            json!({"name":"Evidence.ps1","by":"drew","reason":"Case closed","ends":week_ago + 86_400,"changed_at":week_ago}),
+        ),
+        (
+            "retention",
+            "priya".to_string(),
+            json!({"starts":week_ago + 86_400,"changed_at":changed,"signed":60,"other":null}),
+        ),
+    ] {
+        tenant
+            .queue_mail(&format!("late:{kind}"), "priya", kind, &subject, &details)
+            .await
+            .unwrap();
+    }
+    mailer.deliver(&state, &tenant, 0).await.unwrap();
+    let sent = outside.sent()[already..].to_vec();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    for said in [
+        "Evidence.ps1",
+        "Case closed",
+        "still there, put it on hold again",
+        "Old files can now be deleted",
+        "Started",
+    ] {
+        assert!(sent[0].2.contains(said), "{said}");
+    }
+    // Once it's back on hold, there's nothing to tell.
+    let details = json!({"name":"Evidence.ps1","by":"drew","reason":"Case closed","ends":week_ago + 86_400,"changed_at":week_ago});
+    tenant
+        .queue_mail("late:again", "priya", "hold", &file.to_string(), &details)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO brigalow.file_holds (org_id,intake_id,held,reason,changed_by) VALUES ($1,$2,true,'Reopened','priya')")
+        .bind(org).bind(file).execute(&f.admin).await.unwrap();
+    mailer.deliver(&state, &tenant, 0).await.unwrap();
+    assert_eq!(outside.sent().len(), already + 1);
+    assert_eq!(tenant.mail_status().await.unwrap().waiting, 0);
     f.store.close().await;
     f.admin.close().await;
 }

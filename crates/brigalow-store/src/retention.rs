@@ -85,6 +85,20 @@ impl Tenant {
         };
         Ok(rows.into_iter().map(hold).collect())
     }
+    /// When a file was last put on hold or had its hold ended, however long ago. `holds` forgets one a day after it ends.
+    pub async fn hold_changed(&self, file: Uuid) -> Result<Option<i64>, Error> {
+        let mut tx = self.begin().await?;
+        let at = sqlx::query_scalar(
+            "SELECT floor(extract(epoch FROM changed_at))::bigint FROM brigalow.file_holds
+             WHERE org_id=$1 AND intake_id=$2 ORDER BY changed_at DESC LIMIT 1",
+        )
+        .bind(self.org_id)
+        .bind(file)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(at)
+    }
     /// Puts a file on hold, or ends its hold a day from now. Says so if that's already how it is, or it's too late.
     pub async fn set_hold(
         &self,
