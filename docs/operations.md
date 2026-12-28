@@ -102,7 +102,7 @@ An administrator can have uploaded files deleted after a period, on the **Retent
 
 1. Back up the database, and keep the latest audit checkpoint or SIEM copy.
 2. If you use the script portal, build the new sandbox image. An older one refuses file types it doesn't know, so they'd all end as "Couldn't finish".
-3. Stop the previous server and run `brigalow-admin migrate` with the operator login. There are 29 migrations, and running it again is safe.
+3. Stop the previous server and run `brigalow-admin migrate` with the operator login. There are 30 migrations, and running it again is safe.
 4. Start the new server. It checks every migration's checksum and won't start if one is missing or changed.
 5. Turn on anything new, such as `programs = true`, only after that. Programs need migration 0019, and Office macros need 0018. Migration 0020 adds the **Retention** page, which deletes nothing until an administrator chooses a period. Migration 0022 adds holds for single files. After migration 0028, a signed file's period starts again each time a build collects it.
 

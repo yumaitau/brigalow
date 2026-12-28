@@ -107,7 +107,7 @@ macro_rules! chosen {
 /// What the daily check looks for. Files are named, because a list of the latest uploads may not go back far enough.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Daily {
-    /// Files that have been checking for over 15 minutes, the oldest first.
+    /// Files that have been checking for over 15 minutes, the oldest first. One being tried on Windows gets 45 from then.
     pub slow: Vec<(Uuid, String)>,
     /// Files that couldn't be finished lately, that nobody has uploaded again, the newest first.
     pub unfinished: Vec<(Uuid, String)>,
@@ -325,7 +325,7 @@ impl Tenant {
         let slow = sqlx::query_as(
             "SELECT i.id, i.record->>'name' FROM brigalow.script_intakes i
              WHERE i.org_id=$1 AND i.state='scanning' AND i.folder_id IS NULL
-               AND i.created_at < clock_timestamp()-interval '15 minutes'
+               AND coalesce(i.windows_at+interval '45 minutes', i.created_at+interval '15 minutes') < clock_timestamp()
              ORDER BY i.created_at, i.id LIMIT 1000",
         )
         .bind(self.org_id)
@@ -571,7 +571,7 @@ impl Tenant {
     pub async fn begin_scan(&self, id: Uuid) -> Result<bool, Error> {
         let mut tx = self.begin().await?;
         let begun = sqlx::query(
-            "UPDATE brigalow.script_intakes SET starts=starts+1, seen_at=clock_timestamp()
+            "UPDATE brigalow.script_intakes SET starts=starts+1, seen_at=clock_timestamp(), windows_at=NULL
              WHERE org_id=$1 AND id=$2 AND state='scanning'",
         )
         .bind(self.org_id)
@@ -581,6 +581,31 @@ impl Tenant {
         .rows_affected();
         tx.commit().await?;
         Ok(begun == 1)
+    }
+    /// Notes that a script has gone to the Windows sandbox, or is waiting for a turn there.
+    pub async fn going_to_windows(&self, id: Uuid) -> Result<(), Error> {
+        let mut tx = self.begin().await?;
+        sqlx::query("UPDATE brigalow.script_intakes SET windows_at=clock_timestamp() WHERE org_id=$1 AND id=$2 AND state='scanning'")
+            .bind(self.org_id)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    /// Whether a script is there now.
+    pub async fn on_windows(&self, id: Uuid) -> Result<bool, Error> {
+        let mut tx = self.begin().await?;
+        let there = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM brigalow.script_intakes
+             WHERE org_id=$1 AND id=$2 AND state='scanning' AND windows_at IS NOT NULL)",
+        )
+        .bind(self.org_id)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(there)
     }
     /// Takes files that another server had in hand when it stopped, and whether each came in a folder. Their checks
     /// start again from the beginning, so nothing half finished is ever relied on.

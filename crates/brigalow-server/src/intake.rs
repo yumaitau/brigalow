@@ -714,6 +714,7 @@ async fn process(
                 // It takes minutes, so others can have this turn meanwhile. Nothing else gives its turn up early, because
                 // turns also limit how much is in memory.
                 drop((slot, folder_slot));
+                tenant.going_to_windows(record.id).await?;
                 report.windows = on_windows(&service, &record, &content).await?;
             }
             report
@@ -1862,6 +1863,9 @@ async fn page(
             .await?
             .pop();
         page.can_hold = session.principal.allows(Action::ManageIdentity) && page.deleted.is_none();
+    }
+    if outcome::state(&listed) == "scanning" && tenant.on_windows(id).await? {
+        page.outcome.on_windows();
     }
     let waiting = outcome::state(&listed) == "awaiting_approval";
     if page.can_download || waiting {

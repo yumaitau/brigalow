@@ -106,6 +106,10 @@ impl Outcome {
         self.rows.push((NEXT, text(next)));
     }
     /// Says how long someone has to download it, and what happens then.
+    /// The usual checks are done, and this one takes much longer.
+    pub fn on_windows(&mut self) {
+        self.intro = "The other checks are done, and now it\u{2019}s being tried on Windows. This often takes six minutes, and can take 15 or more if others are ahead of it. You can leave this page.".into();
+    }
     pub fn kept_until(&mut self, until: i64) {
         self.rows
             .push(("Download it before", Value::Time(When(until))));

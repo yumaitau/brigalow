@@ -210,6 +210,13 @@ pub static MIGRATOR: LazyLock<Migrator> = LazyLock::new(|| {
             include_str!("../migrations/0029_too_many_groups.sql").into_sql_str(),
             false,
         ),
+        Migration::new(
+            30,
+            "on windows".into(),
+            MigrationType::Simple,
+            include_str!("../migrations/0030_on_windows.sql").into_sql_str(),
+            false,
+        ),
     ])
 });
 

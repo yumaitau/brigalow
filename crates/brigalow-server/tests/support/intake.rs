@@ -1604,6 +1604,7 @@ async fn scripts_are_tried_on_windows(
     let tried = decided(f, &service, author, b"READS Get-Service\r\n#1\r\n", plain).await;
     assert_eq!(tried["status"], "signed");
     assert_eq!(tried["report"]["windows"]["tried"], json!(["Get-Service"]));
+    slow_on_windows_is_not_stuck(f, author, tried["id"].as_str().unwrap().parse().unwrap()).await;
     let said = tried["verdict"]["reasons"][0]["detail"].as_str().unwrap();
     assert!(
         said.contains("tried on Windows, with Get-Service"),
@@ -1659,6 +1660,44 @@ async fn scripts_are_tried_on_windows(
     let simple = decided(f, &service, author, b"Get-Date #3\r\n", plain).await;
     assert_eq!(simple["status"], "signed");
     assert!(simple["report"].get("windows").is_none());
+}
+/// Windows takes far longer than the other checks, so a script that's there isn't called stuck until 45 minutes have gone.
+async fn slow_on_windows_is_not_stuck(f: &Fixture, author: &(String, String), id: Uuid) {
+    let org = f.orgs[0];
+    let tenant = f.store.tenant(org);
+    let set = |sql: &'static str| sqlx::query(sql).bind(org).bind(id).execute(&f.admin);
+    let slow = || async {
+        let daily = tenant.daily().await.unwrap();
+        daily.slow.iter().any(|(file, _)| *file == id)
+    };
+    let sent: bool = sqlx::query_scalar(
+        "SELECT windows_at IS NOT NULL FROM brigalow.script_intakes WHERE org_id=$1 AND id=$2",
+    )
+    .bind(org)
+    .bind(id)
+    .fetch_one(&f.admin)
+    .await
+    .unwrap();
+    assert!(sent && !tenant.on_windows(id).await.unwrap());
+    // As if it were still being checked. This server has it in hand, so nothing else takes it.
+    set("UPDATE brigalow.script_intakes SET state='scanning', record=jsonb_set(record,'{state}','\"scanning\"'), seen_at=clock_timestamp()+interval '1 hour',
+         created_at=created_at-interval '20 minutes' WHERE org_id=$1 AND id=$2").await.unwrap();
+    assert!(tenant.on_windows(id).await.unwrap() && !slow().await);
+    let page = fetch(f, author, &format!("/orgs/{org}/scripts/{id}"))
+        .await
+        .2;
+    let page = String::from_utf8(page).unwrap();
+    assert!(
+        page.contains("being tried on Windows") && !page.contains("usually takes a few minutes")
+    );
+    set("UPDATE brigalow.script_intakes SET windows_at=windows_at-interval '46 minutes' WHERE org_id=$1 AND id=$2").await.unwrap();
+    assert!(slow().await);
+    set("UPDATE brigalow.script_intakes SET windows_at=NULL WHERE org_id=$1 AND id=$2")
+        .await
+        .unwrap();
+    assert!(slow().await && !tenant.on_windows(id).await.unwrap());
+    set("UPDATE brigalow.script_intakes SET state='submitted', record=jsonb_set(record,'{state}','\"submitted\"'), seen_at=clock_timestamp(),
+         created_at=created_at+interval '20 minutes', windows_at=clock_timestamp() WHERE org_id=$1 AND id=$2").await.unwrap();
 }
 /// AT-SCR-20: PowerShell won't load a module until these are signed too. The code in them runs whenever someone uses it.
 async fn formatting_files_need_a_person(
