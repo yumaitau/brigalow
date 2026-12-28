@@ -113,6 +113,8 @@ pub struct Daily {
     pub unfinished: Vec<(Uuid, String)>,
     /// Requests that close within a day, or are past half their time if they had less than two, with no decision.
     pub closing: i64,
+    /// The last three scripts that had a turn in the Windows sandbox all came back with nothing.
+    pub windows_down: bool,
 }
 impl Tenant {
     /// `place` is where it goes in its owner's folder, if it came with one.
@@ -354,11 +356,22 @@ impl Tenant {
         .bind(self.org_id)
         .fetch_one(&mut *tx)
         .await?;
+        // One can fail because Azure was busy for a moment. Three in a row need someone to look.
+        let windows_down = sqlx::query_scalar(
+            "SELECT count(*)=3 AND bool_and(ran IS NULL) FROM (
+                 SELECT i.record->'report'->'windows' AS ran FROM brigalow.script_intakes i
+                 WHERE i.org_id=$1 AND i.windows_at > clock_timestamp()-interval '7 days' AND i.state IN ('submitted','blocked')
+                 ORDER BY i.windows_at DESC LIMIT 3) latest",
+        )
+        .bind(self.org_id)
+        .fetch_one(&mut *tx)
+        .await?;
         tx.commit().await?;
         Ok(Daily {
             slow,
             unfinished,
             closing,
+            windows_down,
         })
     }
     /// Newest first. `submitter` limits the list to one person's own uploads, and `search` to names,

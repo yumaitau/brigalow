@@ -1668,6 +1668,23 @@ async fn scripts_are_tried_on_windows(
         let reasons = asked["verdict"]["reasons"].to_string();
         assert!(reasons.contains(why), "{why}: {reasons}");
     }
+    // One that fails is bad luck. Three in a row, and the Overview says so, until one works again.
+    let down = || async {
+        f.store
+            .tenant(f.orgs[0])
+            .daily()
+            .await
+            .unwrap()
+            .windows_down
+    };
+    for n in 1..=3 {
+        assert!(!down().await, "{n}");
+        let script = format!("READS NO-WINDOWS #{n}\r\n");
+        decided(f, &service, author, script.as_bytes(), plain).await;
+    }
+    assert!(down().await);
+    decided(f, &service, author, b"READS #4\r\n", plain).await;
+    assert!(!down().await);
     // One with nothing Windows-only in it isn't sent there.
     let simple = decided(f, &service, author, b"Get-Date #3\r\n", plain).await;
     assert_eq!(simple["status"], "signed");

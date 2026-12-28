@@ -423,6 +423,7 @@ If you can still open Brigalow and you trust the server, start with **Keys**, ch
    - signed files that are now blocked, or need a reviewer
    - certificates that end soon
    - a list of known malware that's more than a week old
+   - the Windows sandbox not working, if you use it
    - your SIEM, email or threat lists not working
 
    ![The Overview page with several things to look at](images/overview-alerts.png)
@@ -437,6 +438,7 @@ If you can still open Brigalow and you trust the server, start with **Keys**, ch
 | Files that couldn't be finished | Ask for them to be uploaded again. If it keeps happening, see the *Administrator Guide*, "When something goes wrong" |
 | Certificates that end soon | SOP 8 |
 | An old list of known malware | SOP 12 |
+| **Scripts aren't being tried on Windows** | "If it stops working", at the end of SOP 23. Nothing is signed that shouldn't be, but reviewers get more to read |
 | **Not getting through** on the SIEM page | SOP 11 |
 | A warning on **Email** or **Threat lists** | SOP 16 |
 | **Signed files now on a threat list**, or **now blocked** on the Overview | SOP 17, straight away |
@@ -1090,6 +1092,23 @@ For `reports`, also upload one with the line `Get-Service`. It should be signed,
 **Check it worked.** Upload a script with one line, `Get-Service -Name EventLog`. It says **Checking** for longer than usual. That's often six minutes, and can be 15. Then its page has **What it ran on Windows**, with that command in it. With `plain`, it's **Signed**.
 
 **If a script doesn't show what it ran on Windows,** Azure may have had no room for a Windows container, or six scripts were already ahead of it. A person decides, as before. Look for `couldn't be tried on Windows` in Log Analytics.
+
+**If it stops working,** the **Overview** tells administrators after three scripts in a row. In Log Analytics, find why:
+
+```kusto
+ContainerAppConsoleLogs
+| where Log has "couldn't be tried on Windows"
+| project TimeGenerated, Log
+| order by TimeGenerated desc
+```
+
+| It says | What to do |
+|---|---|
+| `sandbox_start` or `sandbox_start_timeout` | Azure had no room, or was slow. Wait an hour. If it goes on, ask Microsoft about Windows containers in your region |
+| `sandbox_refused` | Something changed, such as a policy, a quota or the image. Look at the sandbox resource group, then build the image again with step 2 and run step 3 |
+| `sandbox_unreachable`, `sandbox_unavailable` or `sandbox_address` | Brigalow couldn't reach the container. Check that nobody has changed the sandbox network or its rules |
+| `sandbox_identity` | Azure didn't give Brigalow a sign-in token. Run step 3 |
+| Anything else | The image doesn't match this version of Brigalow. Build it again with step 2 and run step 3 |
 
 **If it goes wrong.** In `$W/app-command`, replace `--windows-sandbox` with `--turn-off windows-sandbox` and run it. Then take `--turn-off windows-sandbox` out too, so it isn't there next time. Scripts that are already signed stay signed. The next daily check goes by what was tried before each one was signed.
 

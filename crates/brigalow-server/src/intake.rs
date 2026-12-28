@@ -714,8 +714,7 @@ async fn process(
                 // It takes minutes, so others can have this turn meanwhile. Nothing else gives its turn up early, because
                 // turns also limit how much is in memory.
                 drop((slot, folder_slot));
-                tenant.going_to_windows(record.id).await?;
-                report.windows = on_windows(&service, &record, &content).await?;
+                report.windows = on_windows(&service, &tenant, &record, &content).await?;
             }
             report
                 .verdict(nonce, &record.name, &record.sha256, choice)
@@ -762,12 +761,15 @@ async fn process(
 /// stopping, so that the next one starts on the file again.
 async fn on_windows(
     service: &Service,
+    tenant: &brigalow_store::Tenant,
     record: &Intake,
     content: &[u8],
 ) -> std::result::Result<Option<intake::OnWindows>, brigalow_store::Error> {
     let Ok(_place) = service.windows_line.clone().try_acquire_owned() else {
         return Ok(None);
     };
+    // Only for one that has a place, so its page and the Overview never talk about a run that wasn't going to happen.
+    tenant.going_to_windows(record.id).await?;
     let turn = service.windows.clone().acquire_owned().await;
     let _turn = turn.map_err(|_| brigalow_store::Error::Invalid)?;
     let (scanner, nonce) = (service.scanner.clone(), Uuid::new_v4());

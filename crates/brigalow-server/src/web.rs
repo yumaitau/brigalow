@@ -1077,13 +1077,16 @@ pub async fn home(
     let can_manage = credential.principal.allows(Action::ManageProject);
     let no_projects = can_manage && state.store.tenant(org).projects().await?.is_empty();
     let tenant = state.store.tenant(org);
-    let (daily, old_list) = match credential.principal.allows(Action::ManageIdentity) {
+    let (mut daily, old_list) = match credential.principal.allows(Action::ManageIdentity) {
         true => (
             tenant.daily().await?,
             crate::again::old_list(&tenant.scanner_said().await?),
         ),
         false => Default::default(),
     };
+    // Turning it off isn't a fault.
+    let intake = state.intake.as_ref();
+    daily.windows_down &= intake.is_some_and(|s| s.scanner.has_windows());
     Ok(Html(
         HomeTemplate {
             shell,

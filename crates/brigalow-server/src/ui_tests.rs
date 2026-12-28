@@ -1416,6 +1416,7 @@ fn pages() -> Vec<(&'static str, String)> {
                             .map(|n| (Uuid::from_u128(n), format!("Get-Report-{n:02}.ps1")))
                             .collect(),
                         closing: 2,
+                        windows_down: true,
                     },
                     old_list: Some(12),
                     ..overview("alex")
@@ -4088,6 +4089,10 @@ fn overview_shows_key_email_and_threat_alerts_and_hides_empty_state() {
         (
             "1 file has been checking for over 15 minutes",
             ">Setup 4.2.msi</a>",
+        ),
+        (
+            "Scripts aren\u{2019}t being tried on Windows",
+            "SOP 23 in the",
         ),
         (
             "7 files couldn\u{2019}t be finished in the last 3 days",
