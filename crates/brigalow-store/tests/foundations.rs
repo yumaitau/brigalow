@@ -965,6 +965,32 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
             .await,
         Err(brigalow_store::Error::Invalid)
     ));
+    // Nothing new since the last one is ordinary. A log that disagrees with it isn't, and mustn't look the same.
+    let signed =
+        |checkpoint: &brigalow_core::audit::Checkpoint| brigalow_core::audit::SignedCheckpoint {
+            checkpoint: checkpoint.clone(),
+            signature: vec![1],
+        };
+    let mut rewritten = cp.clone();
+    rewritten.entry_hash = "0".repeat(64);
+    assert!(matches!(
+        tenant.save_checkpoint(&signed(&rewritten)).await,
+        Err(brigalow_store::Error::Audit)
+    ));
+    tenant.save_checkpoint(&signed(&cp)).await.unwrap();
+    assert!(matches!(
+        tenant.save_checkpoint(&signed(&cp)).await,
+        Err(brigalow_store::Error::Conflict)
+    ));
+    sqlx::query("UPDATE brigalow.audit_checkpoints SET record=jsonb_set(record, '{checkpoint,entry_hash}', '\"another\"') WHERE org_id=$1")
+        .bind(org)
+        .execute(&admin)
+        .await
+        .unwrap();
+    assert!(matches!(
+        tenant.save_checkpoint(&signed(&cp)).await,
+        Err(brigalow_store::Error::Audit)
+    ));
     let mut overflow_cp = cp;
     overflow_cp.seq = u64::MAX;
     assert!(matches!(

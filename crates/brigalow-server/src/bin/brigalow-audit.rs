@@ -1,7 +1,7 @@
 //! Operator-only audit checkpoint signing; dedicated HSM key, never a policy key.
 //! Works with a PKCS#11 HSM or Azure Key Vault.
 use brigalow_core::{audit::Verifier, Purpose};
-use brigalow_crypto::{Algorithm, Key};
+use brigalow_crypto::{Algorithm, Key, KeyBackend};
 use brigalow_server::config::{Backend, Config};
 use brigalow_store::Store;
 use clap::{Parser, Subcommand};
@@ -12,6 +12,9 @@ use std::{
 use uuid::Uuid;
 
 #[derive(Parser)]
+#[command(
+    about = "Signs checkpoints of the audit log, with a key made only for that. For operators only"
+)]
 struct Args {
     #[command(subcommand)]
     command: Command,
@@ -19,7 +22,9 @@ struct Args {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Get a key ready for signing checkpoints. Do this once.
     Init {
+        /// A folder to make. It can't exist yet.
         #[arg(long)]
         output: PathBuf,
         /// Azure Key Vault only: the ID your configuration gives the audit key. Its purpose must be attestation.
@@ -32,26 +37,42 @@ enum Command {
         #[arg(long)]
         project: Option<Uuid>,
     },
+    /// Check the whole audit log, copy it out, and sign where it ends.
     Checkpoint {
+        /// The organisation's ID.
         #[arg(long)]
         org: Uuid,
+        /// The audit-key.json that init made.
         #[arg(long)]
         key: PathBuf,
+        /// A folder to make. It can't exist yet.
         #[arg(long)]
         output: PathBuf,
     },
 }
 
-fn write(path: &Path, bytes: &[u8]) -> Result<(), ()> {
+fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut file = std::fs::OpenOptions::new()
         .create_new(true)
         .write(true)
-        .open(path)
-        .map_err(|_| ())?;
-    file.write_all(bytes)
-        .and_then(|_| file.sync_all())
-        .map_err(|_| ())
+        .open(path)?;
+    file.write_all(bytes).and_then(|_| file.sync_all())
 }
+
+/// Never the database's own words, which can have people's data in them.
+fn database(error: brigalow_store::Error) -> String {
+    use brigalow_store::Error;
+    match error {
+        Error::Unreachable => "Can\u{2019}t reach the database, or make a secure connection to it. Check its address, port and CA file, and that it\u{2019}s running.",
+        Error::UnsafeRole => "This is the wrong database login. Use the limited one the website uses, not the owner\u{2019}s.",
+        Error::NotFound => "That organisation has nothing in its audit log. Check its ID.",
+        Error::Forbidden => "Brigalow already uses that key to sign files, so it can\u{2019}t sign checkpoints too. Use a key made only for this.",
+        _ => "The database refused. Check the login and the organisation\u{2019}s ID, and that brigalow-admin migrate has been run for this version. The database\u{2019}s own log says more.",
+    }
+    .into()
+}
+const NOT_WRITTEN: &str = "Can\u{2019}t write to the output folder. Check that there\u{2019}s space, and that you\u{2019}re allowed to.";
+const DAMAGED: &str = "The audit log doesn\u{2019}t add up, so nothing was signed. Someone may have changed or removed an entry. Keep the output folder, and tell your IT security team.";
 
 fn supported_backend(backend: Backend) -> bool {
     matches!(backend, Backend::Pkcs11 | Backend::AzureKeyVault)
@@ -63,153 +84,231 @@ fn audit_only(backend: Backend, key: &Key) -> bool {
     backend == Backend::Pkcs11 || key.purpose == Purpose::Attestation
 }
 
-fn execute(args: Args) -> Result<(), ()> {
-    let config = Config::load().map_err(|_| ())?;
+fn execute(args: Args) -> Result<String, String> {
+    let config = Config::load()
+        .and_then(|config| config.check_database_ca().map(|()| config))
+        .map_err(|e| format!("Your settings can\u{2019}t be used: {e}."))?;
     if !supported_backend(config.backend) {
-        return Err(());
+        return Err(
+            "Checkpoints need a real HSM. Set backend to pkcs11 or azure_key_vault.".into(),
+        );
     }
     // Construct and call the key backend outside any Tokio runtime (reqwest::blocking safe).
-    let backend = config.key_backend().map_err(|_| ())?.ok_or(())?;
+    let backend = config
+        .key_backend()
+        .map_err(|e| format!("Can\u{2019}t open the HSM: {e}."))?
+        .ok_or("Can\u{2019}t open the HSM.")?;
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .map_err(|_| ())?;
-    match args.command {
+        .map_err(|_| "Can\u{2019}t start.")?;
+    let output = match &args.command {
+        Command::Init { output, .. } | Command::Checkpoint { output, .. } => output.clone(),
+    };
+    // First, so that a folder that's already there doesn't leave an unused key behind in the HSM.
+    std::fs::create_dir(&output).map_err(|_| {
+        format!(
+            "Can\u{2019}t make the folder {}. Choose one that doesn\u{2019}t exist yet, somewhere you can write.",
+            output.display()
+        )
+    })?;
+    let done = match args.command {
         Command::Init {
-            output,
             remote_key,
             org,
             project,
-        } => {
-            // First, so that a folder that's already there doesn't leave an unused key behind in the HSM.
-            std::fs::create_dir(&output).map_err(|_| ())?;
-            let key = match config.backend {
-                Backend::Pkcs11 => {
-                    if remote_key.is_some() || org.is_some() || project.is_some() {
-                        return Err(());
-                    }
-                    backend
-                        .generate(Algorithm::P256, Purpose::Release)
-                        .map_err(|_| ())?
-                }
-                Backend::AzureKeyVault => {
-                    let (Some(id), Some(org_id), Some(project_id)) = (remote_key, org, project)
-                    else {
-                        return Err(());
-                    };
-                    if id.is_nil() || org_id.is_nil() || project_id.is_nil() {
-                        return Err(());
-                    }
-                    let key = backend.remote_key(id, org_id, project_id).map_err(|_| ())?;
-                    // Ephemeral managed-certificate profiles cannot be pinned as long-lived audit keys.
-                    if backend.managed(&key) || !audit_only(config.backend, &key) {
-                        return Err(());
-                    }
-                    // Refuse any key already registered in brigalow.signing_keys.
-                    let already_signing = rt.block_on(async {
-                        let store = Store::connect(config.database_options()).await.ok()?;
-                        let found = store.tenant(org_id).key(key.id).await.ok()?;
-                        store.close().await;
-                        Some(found.is_some())
-                    });
-                    if already_signing != Some(false) {
-                        return Err(());
-                    }
-                    key
-                }
-                _ => return Err(()),
-            };
-            let public = backend.public_key(&key).map_err(|_| ())?;
-            write(
-                &output.join("audit-key.json"),
-                &serde_json::to_vec(&key).map_err(|_| ())?,
-            )?;
-            write(&output.join("audit-public.der"), &public)?;
+            ..
+        } => init(
+            &config,
+            backend.as_ref(),
+            &rt,
+            &output,
+            (remote_key, org, project),
+        ),
+        Command::Checkpoint { org, key, .. } => {
+            checkpoint(&config, backend.as_ref(), &rt, &output, org, &key)
         }
-        Command::Checkpoint { org, key, output } => {
-            // Create output directory first, but no signature is published until persistence succeeds.
-            std::fs::create_dir(&output).map_err(|_| ())?;
-            let mut bytes = vec![];
-            std::fs::File::open(key)
-                .map_err(|_| ())?
-                .take(4097)
-                .read_to_end(&mut bytes)
-                .map_err(|_| ())?;
-            if bytes.len() > 4096 {
-                return Err(());
-            }
-            let key: Key = serde_json::from_slice(&bytes).map_err(|_| ())?;
-            if backend.managed(&key) || !audit_only(config.backend, &key) {
-                return Err(());
-            }
-            let checkpoint = rt.block_on(async {
-                let store = Store::connect(config.database_options())
-                    .await
-                    .map_err(|_| ())?;
-                let tenant = store.tenant(org);
-                let checkpoint = tenant.checkpoint_head(&key).await.map_err(|_| ())?;
-                let mut verifier = Verifier::default();
-                let mut file = std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(output.join("audit.jsonl"))
-                    .map_err(|_| ())?;
-                while verifier.count() < checkpoint.seq {
-                    let after = i64::try_from(verifier.count()).map_err(|_| ())?;
-                    let entries = tenant.audit_page(after, 1000).await.map_err(|_| ())?;
-                    if entries.is_empty() {
-                        return Err(());
-                    }
-                    for entry in entries
-                        .into_iter()
-                        .take((checkpoint.seq - verifier.count()) as usize)
-                    {
-                        verifier.push(&entry).map_err(|_| ())?;
-                        serde_json::to_writer(&mut file, &entry).map_err(|_| ())?;
-                        file.write_all(b"\n").map_err(|_| ())?;
-                    }
-                }
-                if !verifier.matches_checkpoint(&checkpoint) {
-                    return Err(());
-                }
-                file.sync_all().map_err(|_| ())?;
-                store.close().await;
-                Ok::<_, ()>(checkpoint)
-            })?;
-            // Sign with the HSM synchronously outside the Tokio runtime.
-            let signed =
-                brigalow_crypto::audit::sign(backend.as_ref(), &key, checkpoint).map_err(|_| ())?;
-            rt.block_on(async {
-                let store = Store::connect(config.database_options())
-                    .await
-                    .map_err(|_| ())?;
-                store
-                    .tenant(org)
-                    .save_checkpoint(&signed)
-                    .await
-                    .map_err(|_| ())?;
-                store.close().await;
-                Ok::<_, ()>(())
-            })?;
-            write(
-                &output.join("checkpoint.json"),
-                &serde_json::to_vec(&signed).map_err(|_| ())?,
-            )?;
-            write(
-                &output.join("checkpoint.bytes"),
-                &signed.checkpoint.message().map_err(|_| ())?,
-            )?;
-            write(&output.join("checkpoint.sig"), &signed.signature)?;
+    };
+    done.map_err(|why| {
+        // Only goes if it's empty. Whatever was finished stays.
+        match std::fs::remove_dir(&output) {
+            Ok(()) => why,
+            Err(_) => format!(
+                "{why}\nWhat was finished is in {}. Use a new folder next time.",
+                output.display()
+            ),
         }
+    })
+}
+
+fn init(
+    config: &Config,
+    backend: &dyn KeyBackend,
+    rt: &tokio::runtime::Runtime,
+    output: &Path,
+    remote: (Option<Uuid>, Option<Uuid>, Option<Uuid>),
+) -> Result<String, String> {
+    let made = config.backend == Backend::Pkcs11;
+    let key = if made {
+        if remote != (None, None, None) {
+            return Err("Leave out --remote-key, --org and --project. They\u{2019}re only for Azure Key Vault. Your HSM makes a new key.".into());
+        }
+        backend
+            .generate(Algorithm::P256, Purpose::Release)
+            .map_err(|_| "The HSM couldn\u{2019}t make a key.")?
+    } else {
+        let (Some(id), Some(org_id), Some(project_id)) = remote else {
+            return Err("Azure Key Vault needs --remote-key, --org and --project.".into());
+        };
+        let key = backend
+            .remote_key(id, org_id, project_id)
+            .map_err(|_| "Can\u{2019}t use that key. Check that your settings list it with that ID, organisation and project, and that Key Vault lets you use it.")?;
+        usable(config, backend, &key)?;
+        // Refuse any key already registered in brigalow.signing_keys.
+        let already_signing = rt.block_on(async {
+            let store = Store::connect(config.database_options()).await?;
+            let found = store.tenant(org_id).key(key.id).await;
+            store.close().await;
+            found
+        });
+        if already_signing.map_err(database)?.is_some() {
+            return Err(database(brigalow_store::Error::Forbidden));
+        }
+        key
+    };
+    let left = |why: &str| match made {
+        true => format!(
+            "{why} The HSM has already made the key {}, and nothing uses it.",
+            key.id
+        ),
+        false => why.to_string(),
+    };
+    let public = backend
+        .public_key(&key)
+        .map_err(|_| left("Can\u{2019}t read the public key from the HSM."))?;
+    let reference = serde_json::to_vec(&key).map_err(|_| left(NOT_WRITTEN))?;
+    write(&output.join("audit-key.json"), &reference)
+        .and_then(|_| write(&output.join("audit-public.der"), &public))
+        .map_err(|_| left(NOT_WRITTEN))?;
+    Ok(format!(
+        "The audit key is ready, in {}. Give audit-public.der to whoever checks the log, by a route you trust.",
+        output.display()
+    ))
+}
+
+/// Refuses keys that could sign files, and short-lived ones, which can't be pinned.
+fn usable(config: &Config, backend: &dyn KeyBackend, key: &Key) -> Result<(), String> {
+    match backend.managed(key) || !audit_only(config.backend, key) {
+        true => Err("That key can\u{2019}t sign checkpoints. In your settings, its purpose has to be attestation, and it can\u{2019}t come from Artifact Signing.".into()),
+        false => Ok(()),
     }
-    eprintln!("Audit operation complete. Retain checkpoint independently; pin the audit public key out of band.");
-    Ok(())
+}
+
+fn read_key(path: &Path) -> Result<Key, String> {
+    let mut bytes = vec![];
+    std::fs::File::open(path)
+        .and_then(|file| file.take(4097).read_to_end(&mut bytes))
+        .map_err(|_| format!("Can\u{2019}t read {}.", path.display()))?;
+    let key = (bytes.len() <= 4096).then(|| serde_json::from_slice(&bytes).ok());
+    key.flatten().ok_or_else(|| {
+        format!(
+            "{} isn\u{2019}t an audit key. Use the audit-key.json that brigalow-audit init made.",
+            path.display()
+        )
+    })
+}
+
+fn checkpoint(
+    config: &Config,
+    backend: &dyn KeyBackend,
+    rt: &tokio::runtime::Runtime,
+    output: &Path,
+    org: Uuid,
+    key: &Path,
+) -> Result<String, String> {
+    let key = read_key(key)?;
+    usable(config, backend, &key)?;
+    let checkpoint = rt.block_on(async {
+        let store = Store::connect(config.database_options())
+            .await
+            .map_err(database)?;
+        let tenant = store.tenant(org);
+        let checkpoint = tenant.checkpoint_head(&key).await.map_err(database)?;
+        let mut verifier = Verifier::default();
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(output.join("audit.jsonl"))
+            .map_err(|_| NOT_WRITTEN)?;
+        while verifier.count() < checkpoint.seq {
+            let after = i64::try_from(verifier.count()).map_err(|_| DAMAGED)?;
+            let entries = tenant.audit_page(after, 1000).await.map_err(database)?;
+            if entries.is_empty() {
+                return Err(DAMAGED.into());
+            }
+            for entry in entries
+                .into_iter()
+                .take((checkpoint.seq - verifier.count()) as usize)
+            {
+                verifier.push(&entry).map_err(|_| DAMAGED)?;
+                serde_json::to_writer(&mut file, &entry).map_err(|_| NOT_WRITTEN)?;
+                file.write_all(b"\n").map_err(|_| NOT_WRITTEN)?;
+            }
+        }
+        if !verifier.matches_checkpoint(&checkpoint) {
+            return Err(DAMAGED.into());
+        }
+        file.sync_all().map_err(|_| NOT_WRITTEN)?;
+        store.close().await;
+        Ok::<_, String>(checkpoint)
+    })?;
+    let seq = checkpoint.seq;
+    // Sign with the HSM synchronously outside the Tokio runtime.
+    let signed = brigalow_crypto::audit::sign(backend, &key, checkpoint).map_err(|_| {
+        "The HSM couldn\u{2019}t sign the checkpoint. Check that the key is still there and turned on."
+    })?;
+    rt.block_on(async {
+        let store = Store::connect(config.database_options())
+            .await
+            .map_err(database)?;
+        let saved = store.tenant(org).save_checkpoint(&signed).await;
+        store.close().await;
+        saved.map_err(|e| not_saved(e, seq))
+    })?;
+    // From here on it's in the database, and a second one at the same entry is refused.
+    let message = signed.checkpoint.message().ok();
+    let record = serde_json::to_vec(&signed).ok();
+    let written = message.zip(record).is_some_and(|(message, record)| {
+        write(&output.join("checkpoint.json"), &record)
+            .and_then(|_| write(&output.join("checkpoint.bytes"), &message))
+            .and_then(|_| write(&output.join("checkpoint.sig"), &signed.signature))
+            .is_ok()
+    });
+    if !written {
+        return Err(format!("The checkpoint at entry {seq} is saved in the database, but not all of it could be written to the output folder. Don\u{2019}t make another. Copy its record from the table brigalow.audit_checkpoints."));
+    }
+    Ok(format!(
+        "Signed a checkpoint at entry {seq}, in {}. Keep a copy somewhere other than the database.",
+        output.display()
+    ))
+}
+
+fn not_saved(error: brigalow_store::Error, seq: u64) -> String {
+    match error {
+        brigalow_store::Error::Conflict => format!("There\u{2019}s already a checkpoint at entry {seq}, and nothing has been added to the audit log since. The earlier one still covers everything."),
+        // It can stop answering just after saving it.
+        brigalow_store::Error::Unreachable => format!("The database stopped answering while the checkpoint at entry {seq} was being saved, so it may or may not be there. Look in the table brigalow.audit_checkpoints before you make another."),
+        e => database(e),
+    }
 }
 
 fn main() {
-    if execute(Args::parse()).is_err() {
-        eprintln!("Audit operation failed; reconcile persisted checkpoints before retrying.");
-        std::process::exit(1);
+    match execute(Args::parse()) {
+        Ok(done) => eprintln!("{done}"),
+        Err(why) => {
+            eprintln!("{why}");
+            std::process::exit(1);
+        }
     }
 }
 

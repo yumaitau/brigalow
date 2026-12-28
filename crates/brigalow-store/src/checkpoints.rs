@@ -35,6 +35,7 @@ impl Tenant {
             algorithm: key.algorithm,
         })
     }
+    /// `Conflict` means there's already one here that agrees with the log. `Audit` means the log itself has changed.
     pub async fn save_checkpoint(&self, signed: &SignedCheckpoint) -> Result<(), Error> {
         let checkpoint = &signed.checkpoint;
         let seq = i64::try_from(checkpoint.seq).map_err(|_| Error::Invalid)?;
@@ -55,12 +56,22 @@ impl Tenant {
         .fetch_optional(&mut *tx)
         .await?;
         if hash.as_deref() != Some(&checkpoint.entry_hash) {
-            return Err(Error::Conflict);
+            return Err(Error::Audit);
         }
         // A checkpoint authenticates this exact prefix, even if new events have arrived.
         let changed=sqlx::query("INSERT INTO brigalow.audit_checkpoints(org_id,seq,record) VALUES($1,$2,$3) ON CONFLICT DO NOTHING").bind(self.org_id).bind(seq).bind(Json(signed)).execute(&mut *tx).await?.rows_affected();
         if changed != 1 {
-            return Err(Error::Conflict);
+            // Whoever rewrites the log has to leave the earlier checkpoint behind, so it gives them away.
+            let earlier: Option<String> = sqlx::query_scalar("SELECT record->'checkpoint'->>'entry_hash' FROM brigalow.audit_checkpoints WHERE org_id=$1 AND seq=$2")
+                .bind(self.org_id)
+                .bind(seq)
+                .fetch_optional(&mut *tx)
+                .await?
+                .flatten();
+            return Err(match earlier.as_deref() == Some(&checkpoint.entry_hash) {
+                true => Error::Conflict,
+                false => Error::Audit,
+            });
         }
         tx.commit().await?;
         Ok(())

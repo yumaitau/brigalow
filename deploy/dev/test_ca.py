@@ -77,6 +77,23 @@ db_ca_file = "/test-secrets/ca.crt"
     audit = "/work/target/debug/brigalow-audit"
     run(audit, "init", "--output", "audit-key")
     run(audit, "checkpoint", "--org", org, "--key", "audit-key/audit-key.json", "--output", "checkpoint")
+    # Each problem says what it is, and leaves no empty folder behind.
+    def refused(words, *args):
+        result = subprocess.run([audit, *args], capture_output=True, text=True, timeout=60)
+        assert result.returncode == 1 and words in result.stderr, f"expected: {words}"
+        assert pin not in result.stderr
+    making = ["checkpoint", "--org", org, "--key", "audit-key/audit-key.json", "--output"]
+    refused("already a checkpoint at entry", *making, "again")
+    refused("Choose one that", *making, "checkpoint")
+    refused("nothing in its audit log", "checkpoint", "--org", str(uuid.uuid4()), *making[3:], "stranger")
+    refused("an audit key", "checkpoint", "--org", org, "--key", "root.pem", "--output", "wrong-key")
+    refused("only for Azure Key Vault", "init", "--output", "vault", "--org", org)
+    limited = pathlib.Path("runtime.toml").read_text()
+    pathlib.Path("runtime.toml").write_text(limited.replace("brigalow_runtime", db_user))
+    refused("wrong database login", *making, "login")
+    pathlib.Path("runtime.toml").write_text(limited)
+    for name in ["stranger", "wrong-key", "vault", "login"]:
+        assert not pathlib.Path(name).exists(), name
     verify = ["/work/target/debug/brig", "audit", "verify", "checkpoint/audit.jsonl", "--checkpoint",
               "checkpoint/checkpoint.json", "--public-key", "audit-key/audit-public.der"]
     run(*verify)
