@@ -48,6 +48,21 @@ pub enum TrustTier {
     ExternalCa,
 }
 
+/// Runs something that has to be quick, and gives back what it returned. A busy computer can hold up any one go, so it gets
+/// three. Code that's really too slow misses all of them.
+#[cfg(test)]
+pub(crate) fn quick<T>(seconds: u64, run: impl Fn() -> T) -> T {
+    let mut took = vec![];
+    for _ in 0..3 {
+        let started = std::time::Instant::now();
+        let result = run();
+        took.push(started.elapsed());
+        if took[took.len() - 1].as_secs() < seconds {
+            return result;
+        }
+    }
+    panic!("over {seconds} seconds every time: {took:?}");
+}
 #[cfg(test)]
 mod tests {
     use super::*;

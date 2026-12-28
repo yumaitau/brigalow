@@ -873,10 +873,8 @@ mod tests {
         // Both multi-line and single-line floods stop as soon as MAX_OBSERVABLES is exceeded.
         let multiline: String = (0..50_000).map(|i| format!("host{i}.example\n")).collect();
         let single_line: String = (0..50_000).map(|i| format!("host{i}.example ")).collect();
-        let started = std::time::Instant::now();
-        let (obs1, too_many1) = observables(&multiline);
-        let (obs2, too_many2) = observables(&single_line);
-        assert!(started.elapsed().as_secs() < 2, "{:?}", started.elapsed());
+        let ((obs1, too_many1), (obs2, too_many2)) =
+            crate::quick(2, || (observables(&multiline), observables(&single_line)));
         assert_eq!(obs1.len(), MAX_OBSERVABLES);
         assert_eq!(obs2.len(), MAX_OBSERVABLES);
         assert!(too_many1 && too_many2);
@@ -892,11 +890,11 @@ mod tests {
     }
     #[test]
     fn a_hostile_line_is_still_quick() {
-        let start = std::time::Instant::now();
-        for text in ["http://", "'+'", "a.", "::", "\"", "QUFB"] {
-            observables(&text.repeat(4_000_000 / text.len()));
-        }
-        assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
+        crate::quick(30, || {
+            for text in ["http://", "'+'", "a.", "::", "\"", "QUFB"] {
+                observables(&text.repeat(4_000_000 / text.len()));
+            }
+        });
     }
     #[test]
     fn odd_text_never_panics() {

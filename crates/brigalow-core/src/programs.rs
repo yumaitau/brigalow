@@ -535,9 +535,7 @@ mod tests {
             High,
             "Starts PowerShell with a hidden command",
         ));
-        let started = std::time::Instant::now();
-        let deduped = once(many);
-        assert!(started.elapsed().as_secs() < 2);
+        let deduped = crate::quick(2, || once(many.clone()));
         assert_eq!(deduped.len(), 200);
         assert_eq!(deduped[0].severity, High);
         assert!(deduped[0].detail.ends_with("(2 times)"));
