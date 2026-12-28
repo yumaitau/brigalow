@@ -218,4 +218,4 @@ Find its ID on the **Users** page, under **API tokens**. Then, signed in as an a
 api "$B/v1/orgs/$ORG/tokens/<id>" --request DELETE
 ```
 
-Blocking the person who made a token also turns it off.
+Blocking the person who made a token also turns it off. Taking away their role doesn’t, so their page says if any of their tokens still work.

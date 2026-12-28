@@ -7,7 +7,7 @@
 | When | On the day someone leaves, or as soon as an account may be compromised |
 | Time | 2 minutes |
 
-1.  Open **Users** and choose their name.
+1.  Open **Users** and choose their name. If it says that API tokens they made still work, blocking stops those too, and anything that uses them. Unless the account may be compromised, replace the ones that are needed first, as in step 6 of SOP 2.
 2.  Under **Remove or pause access**, choose the red **Block** button with their name on it.
 3.  Remove them from the Brigalow groups in Entra ID.
 4.  Open **Approvals**. If anything was waiting only for them, ask another approver to look, or ask the author to upload it again.
