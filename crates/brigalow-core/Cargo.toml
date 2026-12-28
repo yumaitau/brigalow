@@ -17,3 +17,7 @@ thiserror.workspace = true
 sha2 = "0.10"
 base64 = "0.22"
 serde_json_canonicalizer = "0.4.1"
+
+[target.'cfg(unix)'.dev-dependencies]
+# For tests that have to be quick, on a computer that may be busy.
+rustix = { version = "1", features = ["time"] }

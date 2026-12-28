@@ -278,6 +278,7 @@ name = "brigalow-core"
 version = "0.0.1"
 dependencies = [
  "base64 0.22.1",
+ "rustix",
  "serde",
  "serde_json",
  "serde_json_canonicalizer",

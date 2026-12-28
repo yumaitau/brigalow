@@ -48,15 +48,27 @@ pub enum TrustTier {
     ExternalCa,
 }
 
-/// Runs something that has to be quick, and gives back what it returned. A busy computer can hold up any one go, so it gets
-/// three. Code that's really too slow misses all of them.
+/// The processor time this thread has used. Unlike a clock, it stands still while other programs have their turn.
+#[cfg(all(test, unix))]
+fn used() -> std::time::Duration {
+    let time = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
+    std::time::Duration::try_from(time).expect("processor time")
+}
+/// Windows has nothing like it that's safe to call from here, so this is the time by the clock.
+#[cfg(all(test, not(unix)))]
+fn used() -> std::time::Duration {
+    static BEGAN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    BEGAN.get_or_init(std::time::Instant::now).elapsed()
+}
+/// Runs something that has to be quick, and gives back what it returned. It goes by processor time, but a crowded processor
+/// is slower too, so it gets three goes. Code that's really too slow misses all of them.
 #[cfg(test)]
 pub(crate) fn quick<T>(seconds: u64, run: impl Fn() -> T) -> T {
     let mut took = vec![];
     for _ in 0..3 {
-        let started = std::time::Instant::now();
+        let started = used();
         let result = run();
-        took.push(started.elapsed());
+        took.push(used().saturating_sub(started));
         if took[took.len() - 1].as_secs() < seconds {
             return result;
         }
