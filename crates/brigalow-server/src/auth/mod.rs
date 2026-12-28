@@ -166,7 +166,7 @@ impl Identity {
                     }
                 }
                 if h.client_id.is_empty() || h.client_id.chars().any(char::is_control) {
-                    return no("human.client_id is empty, or has a line break in it");
+                    return no("human.client_id is empty, or has a character it can't have");
                 }
                 if h.scope.chars().any(char::is_control)
                     || !h.scope.split(' ').any(|s| s == "openid")
@@ -185,7 +185,7 @@ impl Identity {
                             .chars()
                             .any(|ch| ch.is_whitespace() || ch.is_control())
                     {
-                        return no("human.cli.scope is empty, or has a space in it");
+                        return no("human.cli.scope is empty, or has a space or another character it can't have");
                     }
                     if c.clients.is_empty()
                         || c.clients
@@ -193,7 +193,7 @@ impl Identity {
                             .any(|cl| cl.is_empty() || cl.chars().any(char::is_control))
                     {
                         return no(
-                            "human.cli.clients has to have at least one ID, and none can be empty",
+                            "human.cli.clients needs at least one ID, and none can be empty or have odd characters",
                         );
                     }
                 }
@@ -210,7 +210,7 @@ impl Identity {
                 }
             }
             if !workload::strict_enough(a) {
-                return no("a rule in workloads would trust too much. See the pipelines guide for the claims it needs");
+                return no("an Azure DevOps entry needs its issuer exactly as Azure DevOps gives it, no human section, and rules that each name one pipeline and that same organisation. See the pipelines guide");
             }
             for r in &a.workloads {
                 if r.project.is_nil() || r.policy.is_nil() {
@@ -235,7 +235,7 @@ impl Identity {
             config,
             http: builder
                 .build()
-                .map_err(|_| "can't start a secure connection")?,
+                .map_err(|_| "can't start a secure connection: check the certificate in ca_file")?,
             keys: Mutex::new(HashMap::new()),
             pending: Mutex::new(HashMap::new()),
         }))

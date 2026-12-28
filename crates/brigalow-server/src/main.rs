@@ -32,7 +32,7 @@ async fn run() -> Result<(), &'static str> {
             }
             let settings: IdentityConfig = serde_json::from_slice(&bytes).map_err(|error| {
                 // Not the parser's own words, which can repeat what's in the file.
-                tracing::error!(line = error.line(), "identity configuration rejected: check the spelling, commas and kind of value at this line");
+                tracing::error!(line = error.line(), "identity configuration rejected: check the spelling, commas and kind of value at this line and the one above, and that nothing is missing from the part that ends here");
                 "invalid identity configuration"
             })?;
             let identity = Identity::new(settings, config.mode).map_err(|why| {
@@ -137,9 +137,9 @@ async fn run() -> Result<(), &'static str> {
     let store = Store::connect(config.database_options()).await.map_err(|error| {
         use brigalow_store::Error;
         let why = match error {
-            Error::Unreachable => "it can't be reached, or its certificate isn't trusted: check its address and port, db_ca_file, and that it's running",
-            Error::UnsafeRole => "this login can do too much: use the limited one made for the website, not the owner's",
-            _ => "it refused: check the user name and password, and that brigalow-admin migrate has been run for this version",
+            Error::Unreachable => "it can't be reached, is out of connections, or its certificate isn't trusted: check its address and port, db_ca_file, and that it's running",
+            Error::UnsafeRole => "this is the wrong login: use the limited one made for the website, which has to be a member of brigalow_app and can't be an owner or administrator",
+            _ => "it refused: check db_name, the user name and password, that db_port is the database's, and that brigalow-admin migrate has been run for this version",
         };
         tracing::error!(?config, why, "database startup failed");
         "database startup failed"
