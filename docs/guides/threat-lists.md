@@ -14,7 +14,7 @@ It sees through simple hiding: an address split into pieces, written as `bad[.]e
 
 **What it reads depends on the file.** In a script, it reads everything. In an Office file, it reads the macros. In a program or installer, it reads only full web addresses, such as `https://bad.example/file`, so it misses a domain or IP address on its own. It doesn't look inside the files an installer carries.
 
-**It keeps checking after signing.** When a feed adds a file you've signed, or an address that one mentions, Brigalow stops anyone downloading it, shows it at the top of the **Threat lists** page, adds `threat.found_later` to the audit log, and emails administrators. Copies already on computers still run, so your security team has to deal with those.
+**It keeps checking after signing.** When a feed adds a file you've signed, or an address that one mentions, Brigalow stops anyone downloading it, shows it at the top of the **Threat lists** page, adds `threat.found_later` to the audit log, and emails administrators. Copies already on computers still run, so your security team has to deal with those. If a reviewer approved a file even though it matched a list, the entries they were shown don't stop it later, but any other one does.
 
 ## What a file's page says
 

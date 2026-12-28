@@ -638,6 +638,49 @@ async fn at_ten_01_store_isolation_and_atomic_audit() {
         .all(|(_, listed, again)| listed == "ignored.example" && *again));
     assert!(second.iter().any(|(id, ..)| *id == crowded));
 
+    // A reviewer who approved a script saw some of the entries it matches. Only the others are news, whichever name in
+    // the script they were shown for. If there's no record of what they saw, nothing is.
+    let approved: Vec<Uuid> = (0..3).map(|_| Uuid::new_v4()).collect();
+    let saw = |found: &[&str]| {
+        let found: Vec<_> = found
+            .iter()
+            .map(|l| serde_json::json!({"listed":l,"found":"first.name.shown"}))
+            .collect();
+        serde_json::json!({"matches":found})
+    };
+    let compared = [
+        saw(&["ignored.example"]),
+        saw(&["ignored.example", "evil-sub.example"]),
+        serde_json::Value::Null,
+    ];
+    for sql in [
+        "INSERT INTO brigalow.script_intakes (org_id,id,project_id,submitter,content,state,record)
+         SELECT i.org_id,c.id,i.project_id,i.submitter,i.content,i.state,
+                i.record || jsonb_build_object('id',c.id,'compared',c.compared,'verdict',jsonb_build_object('reasons','[{\"rule\":\"threat-list\"}]'::jsonb))
+         FROM brigalow.script_intakes i, unnest($2::uuid[],$3::jsonb[]) AS c(id,compared) WHERE i.id=$1",
+        "INSERT INTO brigalow.sign_requests (org_id,id,project_id,policy_id,state)
+         SELECT r.org_id,c.id,r.project_id,r.policy_id,r.state FROM brigalow.sign_requests r, unnest($2::uuid[],$3::jsonb[]) AS c(id,compared) WHERE r.id=$1",
+        "INSERT INTO brigalow.script_observables (org_id,intake_id,kind,value,line)
+         SELECT o.org_id,c.id,o.kind,o.value,o.line FROM brigalow.script_observables o, unnest($2::uuid[],$3::jsonb[]) AS c(id,compared) WHERE o.intake_id=$1",
+    ] {
+        sqlx::query(sql)
+            .bind(script_id)
+            .bind(&approved)
+            .bind(compared.to_vec())
+            .execute(&admin)
+            .await
+            .unwrap();
+    }
+    let late = search_tenant
+        .find_late_matches(&feeds, |_| false)
+        .await
+        .unwrap();
+    let late: Vec<_> = late
+        .iter()
+        .map(|l| (l.intake, l.found.found.as_str()))
+        .collect();
+    assert_eq!(late, [(approved[0], "c2.evil-sub.example")]);
+
     store.close().await;
     app.close().await;
     admin.close().await;

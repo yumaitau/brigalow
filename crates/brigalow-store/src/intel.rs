@@ -340,11 +340,10 @@ current!(),
         tx.commit().await?;
         Ok(ids)
     }
-    /// Finds signed scripts that a feed has listed since, and records one match for each, up to
-    /// 100 at a time. A script whose
-    /// reviewer already saw a threat finding isn't news. Ignored matches are skipped so they can't
-    /// mask a real match on the same script. If the recorded one is ignored later, or its feed is gone,
-    /// the script is looked at again, because it may match something else too.
+    /// Finds signed scripts that a feed has listed since, and records one match for each, up to 100 at a time.
+    /// List entries that a script's reviewer was shown aren't news, but any other one it matches is. Ignored
+    /// matches are skipped so they can't mask a real match on the same script. If the recorded one is ignored
+    /// later, or its feed is gone, the script is looked at again, because it may match something else too.
     pub async fn find_late_matches(
         &self,
         feeds: &[String],
@@ -390,29 +389,31 @@ current!(),
         while best.len() < MOST {
             let rows: Vec<Row> = sqlx::query_as(concat!(
                 "WITH said AS (
-                     SELECT o.intake_id, o.kind, o.value, o.line, s.record->>'name' AS script
+                     SELECT o.intake_id, o.kind, o.value, o.line, s.record->>'name' AS script,
+                            CASE WHEN f.flagged THEN s.record->'compared'->'matches' ELSE '[]'::jsonb END AS seen
                      FROM brigalow.script_observables o
                      JOIN brigalow.sign_requests r ON r.org_id=o.org_id AND r.id=o.intake_id AND r.state='signed'
                      JOIN brigalow.script_intakes s ON s.org_id=o.org_id AND s.id=o.intake_id
+                     CROSS JOIN LATERAL (SELECT coalesce(s.record->'verdict'->'reasons', '[]'::jsonb) @> '[{\"rule\":\"threat-list\"}]'::jsonb AS flagged) f
                      WHERE o.org_id=$1 AND o.intake_id>=$3
-                       AND NOT coalesce(s.record->'verdict'->'reasons', '[]'::jsonb) @> '[{\"rule\":\"threat-list\"}]'::jsonb
-                       AND (o.intake_id=ANY($4)
+                       AND (NOT f.flagged OR s.record->'compared'->'matches' IS NOT NULL)
+                       AND (o.intake_id IN (SELECT unnest($4::uuid[]))
                             OR NOT EXISTS (SELECT 1 FROM brigalow.late_matches l WHERE l.org_id=o.org_id AND l.intake_id=o.intake_id))
                  ), looked AS (
-                     SELECT intake_id, script, line, value, kind, value AS wanted FROM said
+                     SELECT intake_id, script, line, value, kind, seen, value AS wanted FROM said
                      UNION ALL
-                     SELECT d.intake_id, d.script, d.line, d.value, d.kind, array_to_string(d.parts[n:], '.')
+                     SELECT d.intake_id, d.script, d.line, d.value, d.kind, d.seen, array_to_string(d.parts[n:], '.')
                      FROM (SELECT said.*, string_to_array(value, '.') AS parts FROM said WHERE kind='domain') d
                      CROSS JOIN LATERAL generate_series(2, cardinality(d.parts) - 1) n
                  ), hits AS (
                      SELECT a.intake_id, a.script, i.feed, i.id, i.name, i.kind, i.value AS listed, a.value, a.line
                      FROM looked a JOIN brigalow.indicators i ON i.kind=a.kind AND i.value=a.wanted
-                     WHERE i.org_id=$1 AND i.feed=ANY($2) AND ",
+                     WHERE i.org_id=$1 AND i.feed=ANY($2) AND NOT a.seen @> jsonb_build_array(jsonb_build_object('listed', i.value)) AND ",
                 current!(),
                 "    UNION ALL
                      SELECT a.intake_id, a.script, i.feed, i.id, i.name, i.kind, i.value, a.value, a.line
                      FROM said a JOIN brigalow.indicators i ON i.kind='range' AND a.kind='ip'
-                     WHERE i.org_id=$1 AND i.feed=ANY($2)
+                     WHERE i.org_id=$1 AND i.feed=ANY($2) AND NOT a.seen @> jsonb_build_array(jsonb_build_object('listed', i.value))
                        AND CASE WHEN i.kind='range' AND a.kind='ip' THEN a.value::inet<<=i.value::inet ELSE false END AND ",
                 current!(),
                 "

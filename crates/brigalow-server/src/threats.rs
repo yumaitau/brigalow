@@ -585,13 +585,23 @@ pub(crate) async fn check(
             "Mentions more addresses than Brigalow can check against threat lists".into(),
         ));
     }
+    let mut more = false;
     for m in tenant.listed(&lists, &all).await? {
-        if let Some(feed) = feeds.iter().find(|f| f.name == m.feed) {
-            if !feed.ignores(&m) && compared.matches.len() < 50 {
+        if let Some(feed) = feeds.iter().find(|f| f.name == m.feed && !f.ignores(&m)) {
+            if compared.matches.len() < 50 {
                 findings.push(m.finding(feed.on_match));
                 compared.matches.push(m);
+            } else {
+                more = true;
             }
         }
+    }
+    if more {
+        // Whoever approves it hasn't seen the rest, so those can still stop it later.
+        findings.push(note(
+            Severity::Medium,
+            "Matches more than 50 threat list entries. Only the first 50 are shown".into(),
+        ));
     }
     for name in lists {
         let state = tenant.threat_feed(&name).await?;
@@ -688,8 +698,30 @@ pub async fn tick(tenant: &Tenant, feeds: &[Arc<Feed>]) -> Result<(), brigalow_s
     }
     compare_signed(tenant, feeds).await
 }
-/// Looks for signed scripts that are on a list now. The server does this once before it answers anyone: an
-/// administrator may have just chosen to ignore one address in a script that has another listed one.
+/// Does the look below for everyone before the server answers anyone, and returns whether it finished. It's quick unless a
+/// great many files are on a list. Then the rest are found while the site is up.
+pub async fn first_look(store: &Store, feeds: &[Arc<Feed>], most: Duration) -> bool {
+    let all = async {
+        for org in feeds
+            .iter()
+            .map(|f| f.org)
+            .collect::<std::collections::BTreeSet<_>>()
+        {
+            compare_signed(&store.tenant(org), &of(feeds, org)).await?;
+        }
+        Ok::<_, brigalow_store::Error>(())
+    };
+    match tokio::time::timeout(most, all).await {
+        Ok(Ok(())) => return true,
+        Ok(Err(why)) => {
+            tracing::warn!(%why, "couldn't compare signed files with the threat lists; will retry");
+        }
+        Err(_) => tracing::warn!("still comparing signed files with the threat lists"),
+    }
+    false
+}
+/// Looks for signed scripts that are on a list now. An administrator may have just chosen to ignore one address in a
+/// script that has another listed one.
 pub async fn compare_signed(
     tenant: &Tenant,
     feeds: &[Arc<Feed>],

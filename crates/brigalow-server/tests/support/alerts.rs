@@ -580,8 +580,24 @@ pub(crate) async fn a_feed_changes_what_can_be_signed(
     assert!(page.contains("No known indicators of compromise found"));
     assert!(page.contains("2 compared. None are on a threat list"));
     // One under a listed domain might be someone else's, so a person decides.
-    let (_, status, _) = send("Under.ps1", "iwr https://www.evil.example").await;
+    let under =
+        "iwr https://www.evil.example; iwr https://cdn.evil.example; iwr https://third.example/c";
+    let (under, status, _) = send("Under.ps1", under).await;
     assert_eq!(status, "awaiting_approval");
+    // Once someone has approved it, the entry they saw doesn't stop it, whichever name
+    // it's for. Another one that's listed later does.
+    let decide = format!("/v1/orgs/{org}/requests/{under}/decisions");
+    let done = json_as(f, &decide, reviewer, json!({"decision":"approve"})).await;
+    assert!(done.0.is_success(), "{}", done.2);
+    assert_eq!(settle(f, author, under).await["status"], "signed");
+    let under = format!("/orgs/{org}/scripts/{under}/download");
+    threats::tick(&tenant, &feeds).await.unwrap();
+    assert_eq!(fetch(f, author, &under).await.0, 200);
+    let third = indicator(5, "[domain-name:value = 'third.example']");
+    outside.say("objects.json", &listing(&[(3, third)]));
+    assert!(feeds[0].refresh(&tenant).await.unwrap());
+    threats::tick(&tenant, &feeds).await.unwrap();
+    assert_eq!(fetch(f, author, &under).await.0, 409);
     // The file itself, whatever it says. That's the SHA-256 of "Hello world!".
     let (_, status, page) = send("Known.ps1", "Hello world!").await;
     assert_eq!(status, "blocked");
@@ -592,7 +608,7 @@ pub(crate) async fn a_feed_changes_what_can_be_signed(
     assert_eq!(fetch(f, author, &download).await.0, 200);
     outside.say(
         "objects.json",
-        &listing(&[(3, indicator(3, "[domain-name:value = 'later.example']"))]),
+        &listing(&[(4, indicator(3, "[domain-name:value = 'later.example']"))]),
     );
     assert!(feeds[0].refresh(&tenant).await.unwrap());
     threats::tick(&tenant, &feeds).await.unwrap();
@@ -635,7 +651,8 @@ pub(crate) async fn a_feed_changes_what_can_be_signed(
         .unwrap();
     let told = || {
         let about = |m: &(String, String, String)| {
-            m.0 == "drew@example.test" && m.2.contains("the Example CERT threat list")
+            let names = ["later.example", "second.example"];
+            m.0 == "drew@example.test" && names.iter().any(|n| m.2.contains(n))
         };
         outside.sent().iter().filter(|m| about(m)).count()
     };
@@ -657,8 +674,8 @@ pub(crate) async fn a_feed_changes_what_can_be_signed(
     outside.say(
         "objects.json",
         &listing(&[
-            (3, indicator(3, "[domain-name:value = 'later.example']")),
-            (4, indicator(4, "[domain-name:value = 'second.example']")),
+            (4, indicator(3, "[domain-name:value = 'later.example']")),
+            (5, indicator(4, "[domain-name:value = 'second.example']")),
         ]),
     );
     assert!(state.portal.threats[0].refresh(&tenant).await.unwrap());
@@ -675,8 +692,10 @@ pub(crate) async fn a_feed_changes_what_can_be_signed(
         let fewer = tokio::task::spawn_blocking(move || threats::build(&[config]).unwrap())
             .await
             .unwrap();
-        // The server does this before it answers anyone.
-        threats::compare_signed(&tenant, &fewer).await.unwrap();
+        // The server does this before it answers anyone, but it doesn't keep them waiting for long.
+        let most = std::time::Duration::from_secs;
+        assert!(!threats::first_look(&f.store, &fewer, most(0)).await);
+        assert!(threats::first_look(&f.store, &fewer, most(60)).await);
         f.router = site(&fewer);
         let answer = fetch(f, author, &format!("{two}/download")).await.0;
         assert_eq!(answer, if open { 200 } else { 409 });

@@ -174,19 +174,8 @@ async fn run() -> Result<(), &'static str> {
         .map(|feed| tokio::spawn(brigalow_server::feeds::run(store.clone(), feed.clone())))
         .collect();
     let watched: std::collections::BTreeSet<_> = app.portal.threats.iter().map(|f| f.org).collect();
-    for org in &watched {
-        let feeds = brigalow_server::threats::of(&app.portal.threats, *org);
-        let tenant = store.tenant(*org);
-        let look = brigalow_server::threats::compare_signed(&tenant, &feeds);
-        // It's quick unless a great many files are on a list. Then the rest are found while the site is up.
-        match tokio::time::timeout(std::time::Duration::from_secs(20), look).await {
-            Ok(Ok(())) => {}
-            Ok(Err(why)) => {
-                tracing::warn!(%why, "couldn't compare signed files with the threat lists; will retry")
-            }
-            Err(_) => tracing::warn!("still comparing signed files with the threat lists"),
-        }
-    }
+    let most = std::time::Duration::from_secs(20);
+    brigalow_server::threats::first_look(&store, &app.portal.threats, most).await;
     background.extend(watched.into_iter().map(|org| {
         let feeds = brigalow_server::threats::of(&app.portal.threats, org);
         tokio::spawn(brigalow_server::threats::run(store.clone(), org, feeds))
