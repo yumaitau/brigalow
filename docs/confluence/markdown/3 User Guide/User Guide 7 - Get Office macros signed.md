@@ -86,7 +86,7 @@ Nobody can override a block. If you didn’t write the macros, **don’t open th
 | Uses Windows functions for putting code into memory | Take it out. If you didn’t write that part, tell your IT security team |
 | Refers to password-stealing tools | Take the name out, even if it’s only in a message |
 | This file matches known malware, or is on a threat list | Don’t open it or upload it again. Tell your IT security team now |
-| Mentions an address which is on a threat list | If you didn’t write that part, tell your IT security team. If you know the address is safe, ask them to have it left out, then upload the file again |
+| Mentions an address which is on a threat list | Don’t open the address. If you didn’t write that part, tell your IT security team. If you know the address is safe, ask them to have it left out, then upload the file again |
 
 If a reviewer rejected it, their reason is on the file’s page. Make the change in your own copy, then upload it again.
 

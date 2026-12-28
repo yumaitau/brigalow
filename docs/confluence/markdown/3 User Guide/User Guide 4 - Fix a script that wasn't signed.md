@@ -9,7 +9,7 @@ For an Office file, see guide 7. For a program or installer, see guide 9.
 ## 4.1 Find out why
 
 1.  Open **Scripts** and choose the script.
-2.  Read the red box at the top. It says why, who decided, when, and **What to do next**.
+2.  Read the red box at the top. It says why, who decided, when, and **What to do next**. If the checks blocked a script, each reason has **To fix it** below it.
 3.  Choose a line number to jump to that line.
 4.  Fix your **original** file on your computer. You can’t edit a script in Brigalow.
 5.  Choose **Upload again** and upload the fixed file. It’s checked from the start.
@@ -34,7 +34,7 @@ For an Office file, see guide 7. For a program or installer, see guide 9.
 | Loads a program straight from memory, or injects code | Take it out, or ask your IT team for another way to do the job |
 | This file matches known malware, or is on a threat list | Don’t run it or upload it again. Tell your IT security team now |
 | This same file was signed before, and then someone stopped it | Read the reason they gave. Fix what’s wrong, then upload the changed file. Brigalow won’t sign the old one again |
-| Mentions an address which is on a threat list | If you didn’t write that part, don’t run the script, and tell your IT security team. If you know the address is safe, ask them to have it left out, then upload the script again |
+| Mentions an address which is on a threat list | Don’t open the address. If you didn’t write that part, don’t run the script, and tell your IT security team. If you know the address is safe, ask them to have it left out, then upload the script again |
 
 ## 4.3 If a reviewer rejected it
 

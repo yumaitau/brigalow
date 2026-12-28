@@ -36,9 +36,10 @@ Some requests come from a build system that sends only a file’s fingerprint. B
 *Figure 4. A script waiting for a decision*
 
 1.  Look at **What the checks found**. Choose a line number to jump to that line.
-2.  Read all of **Source**. Don’t stop at the lines that were flagged.
-3.  If it’s very long, it’s split into pages. The bar at the bottom tells you if you’ve only seen part of it.
-4.  For a very long script, choose **Download the original** and read it in an editor. It’s saved as a text file, so it can’t run by accident.
+2.  If there’s **What it ran on Windows**, look at that too. It lists each command with what it was really given, which helps when a script hides something. It can’t show everything, and a script can add made-up lines to it, so don’t stop there.
+3.  Read all of **Source**. Don’t stop at the lines that were flagged.
+4.  If it’s very long, it’s split into pages. The bar at the bottom tells you if you’ve only seen part of it.
+5.  For a very long script, choose **Download the original** and read it in an editor. It’s saved as a text file, so it can’t run by accident.
 
 Then ask yourself:
 
