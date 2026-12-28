@@ -29,7 +29,7 @@ jobs:
           format: raw
 ```
 
-Consumers in other repositories must pin `yumaitau/brigalow/actions/sign` to a reviewed full commit SHA, and check the action can reach their self-hosted HTTPS endpoint. Do not expose an unprotected signing service to make a hosted runner connect. `ca-file` optionally supplies a private HTTPS CA to Brigalow; TLS verification is never disabled. The runner needs stable Rust and Python 3.
+GitHub can only fetch actions from GitHub, and Brigalow's code is now on Entire. The action also builds `brig` from the code around it. So copy the whole Brigalow repository, at a commit you've reviewed, into a GitHub repository of your own and pin `<your repository>/actions/sign` to that commit's full SHA. Check the action can reach your self-hosted HTTPS endpoint. Do not expose an unprotected signing service to make a hosted runner connect. `ca-file` optionally supplies a private HTTPS CA to Brigalow; TLS verification is never disabled. The runner needs stable Rust and Python 3.
 
 GitHub supplies `ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`. The wrapper accepts no workflow input overriding these. It replaces any endpoint audience with the exact organisation audience, refuses plaintext/credential-bearing URLs and redirects, bounds the response, and passes only the resulting ID token to `brig` through `BRIGALOW_TOKEN`. The GitHub token-minting credential is removed from the child environment. Neither token appears in argv or action output.
 

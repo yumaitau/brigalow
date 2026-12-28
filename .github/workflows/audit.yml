@@ -1,8 +1,7 @@
 name: dependency audit
+# The full suite in ci.yml runs this too.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_call:
   workflow_dispatch:
   schedule:
     - cron: "17 3 * * *"

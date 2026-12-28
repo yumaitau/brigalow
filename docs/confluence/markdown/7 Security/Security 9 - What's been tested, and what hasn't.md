@@ -20,7 +20,7 @@
 | Signed macros | Opened in Excel, Word and PowerPoint 2024 on 24 December 2026, with the strictest settings on. Signed files ran, and unsigned, altered and untrusted ones didn’t. A form in a signed workbook was shown and used. Excel in Microsoft 365 Apps gave the same results on Windows 11. Excel and PowerPoint there ran unsigned add-ins that were already installed, until we set the policy that stops them |
 | Reading Office files | Brigalow works out the same fingerprint as Microsoft’s own tool for four files made in Office 2024. We fed it 15,015 deliberately damaged files on 23 December 2026 with no failures, and every build repeats a shorter run |
 | Known flaws in Rust components | Checked in every build |
-| Secrets in the source code | Scanned on every pull request and every change to the main version |
+| Secrets in the source code | Scanned before every change to the main version |
 
 ## 9.2 What Windows did
 

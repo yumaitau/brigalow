@@ -291,7 +291,7 @@ We did the things people do with signed files on Windows 11, and [this is what h
 | The first daily check of 304 signed files. It found the one script that now needs a reviewer | [Checking signed files again](docs/proof/checking-again/README.md) |
 | The audit log reaching Microsoft Sentinel with no gaps, a changed copy being refused, restoring the database, the closed password vault, and email | [Running it day to day](docs/proof/operations/README.md) |
 
-There are also 273 automated tests. GitHub runs them on every change, against a real database and local stand-ins for the HSM and sign-in service. The [acceptance tests](docs/acceptance-tests.md) say what each one proves.
+There are also 273 automated tests. GitHub's computers run them before every release, against a real database and local stand-ins for the HSM and sign-in service. The [acceptance tests](docs/acceptance-tests.md) say what each one proves.
 
 ### What this doesn't show
 
@@ -366,7 +366,7 @@ cargo test --locked --workspace
 scripts/e2e.sh --context orbstack
 ```
 
-The full suite makes a throwaway database, HSM, sign-in service and timestamp service with new passwords and keys, runs everything against them, then removes them. It doesn't contact a CA or a real signing service. GitHub runs all of this on every change. See [local development](docs/development.md).
+The full suite makes a throwaway database, HSM, sign-in service and timestamp service with new passwords and keys, runs everything against them, then removes them. It doesn't contact a CA or a real signing service. GitHub's computers run all of this before every release. See [local development](docs/development.md).
 
 To check an audit log you've downloaded:
 

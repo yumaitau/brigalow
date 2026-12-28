@@ -2,7 +2,7 @@
 
 Date: 2026-11-12. Status: accepted.
 
-The application and fuzz lockfiles must pass `cargo audit --deny warnings`, without advisory exceptions. A pinned cargo-audit workflow checks both on pushes, pull requests and daily schedules. Keep lockfiles committed and use `--locked` for builds.
+The application and fuzz lockfiles must pass `cargo audit --deny warnings`, without advisory exceptions. A pinned cargo-audit job checks both as part of the full suite, before every release. Keep lockfiles committed and use `--locked` for builds.
 
 - All direct RSA/P-256 operations now use RustCrypto rsa 0.10 / p256 0.14 and patched crypto-bigint. Remove the temporary split between old public-verification and new private-signing dependencies.
 - jsonwebtoken 11 uses its vetted AWS-LC backend: its RustCrypto feature still depends on advisory-bearing older RSA/P-256 releases. AWS-LC is a library dependency, not an AWS service or a validation/compliance claim.

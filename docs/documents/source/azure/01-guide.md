@@ -149,7 +149,7 @@ You need:
 - permission in Microsoft Entra ID to create an app registration and groups
 - a certificate authority that can issue a code-signing certificate, or you can use a throwaway one for a test site
 - a computer with the Azure CLI, Python 3, OpenSSL, Git and `curl`
-- a copy of the repository: `git clone https://github.com/yumaitau/brigalow.git`
+- a copy of the repository. [Install the Entire command](https://docs.entire.com/installation), sign in with `entire login`, then run `entire repo clone et/jusso-dev/brigalow`
 
 ![Deployment, start to finish](diagrams/deploy-stages.png)
 

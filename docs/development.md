@@ -18,7 +18,7 @@ The harness uses random Compose project names and loopback-only database ports. 
 
 `cargo test --workspace` runs the tests that need no other services: rules, settings, secret redaction, every web page, and reading and signing Office files and programs. `--features integration` additionally requires the harness environment and never silently skips missing infrastructure.
 
-On every change, GitHub runs format, clippy (including integration code), these unit tests, the full Compose suite, the independent signature check, the sandbox test, fuzzing, chart rendering, a dependency audit and a full-history secret scan. The full suite takes about 16 minutes and runs beside the rest. All Actions are SHA-pinned and runners are GitHub-hosted.
+Before every release, GitHub's computers run format, clippy (including integration code), these unit tests, the full Compose suite, the independent signature check, the sandbox test, fuzzing, chart rendering, a dependency audit and a full-history secret scan. The full suite takes about 16 minutes and runs beside the rest. All Actions are SHA-pinned and runners are GitHub-hosted.
 
 For the script portal:
 

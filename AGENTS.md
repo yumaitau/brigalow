@@ -6,7 +6,7 @@ Read these before writing code, in this order:
 2. `docs/architecture.md`
 3. `docs/threat-model.md`
 4. `docs/acceptance-tests.md`
-5. `ROADMAP.md` and the open GitHub issues (one per phase)
+5. `ROADMAP.md`, and the issues on GitHub (one per phase)
 
 ## Rules
 
@@ -20,6 +20,12 @@ Read these before writing code, in this order:
 - Keep `brigalow-core` free of I/O.
 - Commit in small, reviewable steps with clear messages. No force pushes or history rewrites on `main`.
 - Pin GitHub Actions to full commit SHAs.
+
+## Where things are
+
+- The code's home is Entire: `et/jusso-dev/brigalow`. Push `main` and other branches there.
+- GitHub only runs the tests, from temporary branches. Its `main` is no longer updated. The issues and old pull requests are still there.
+- Never upload agent sessions. The repository is public, and sessions can hold private details. Use `--skip-push-sessions` with `entire enable`.
 
 ## Commands
 

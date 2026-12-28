@@ -57,6 +57,9 @@ jobs:
       - name: Full suite
         run: scripts/e2e.sh --context default
 
+  dependencies:
+    uses: ./.github/workflows/audit.yml
+
   secrets:
     runs-on: ubuntu-latest
     steps:

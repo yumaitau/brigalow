@@ -6,7 +6,7 @@ members = ["crates/brigalow-postgres", "crates/brigalow-pkcs11", "crates/brigalo
 version = "0.0.1"
 edition = "2021"
 license = "Apache-2.0"
-repository = "https://github.com/yumaitau/brigalow"
+repository = "https://entire.com/et/jusso-dev/brigalow"
 rust-version = "1.94"
 
 [workspace.dependencies]

@@ -8,10 +8,10 @@ It's for build systems. To upload scripts, Office files or programs in a browser
 
 Use a local macOS or Linux development machine with Git, current stable Rust, a native compiler toolchain, OpenSSL 3 on PATH, Python 3 and Docker with Compose. The first build downloads crates and container images. The harness generates its own private CA, service credentials and P-256 lab key.
 
-1. Open the repository root. For a new checkout, run the following commands.
+1. Open the repository root. For a new checkout, [install the Entire command](https://docs.entire.com/installation), sign in with `entire login`, then run the following commands.
 
    ```sh
-   git clone https://github.com/yumaitau/brigalow.git
+   entire repo clone et/jusso-dev/brigalow
    cd brigalow
    ```
 
