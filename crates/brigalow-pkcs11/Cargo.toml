@@ -19,7 +19,8 @@ serde_json.workspace = true
 uuid.workspace = true
 toml = "0.8"
 sha2 = "0.10"
-rsa = "0.10"
+# Asked for here too, so this builds by itself and not only beside the other crates.
+rsa = { version = "0.10", features = ["pkcs1v15"] }
 der = "0.7"
 x509-cert = "0.2"
 zeroize = "1"

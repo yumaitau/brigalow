@@ -35,6 +35,9 @@ jobs:
         run: python3 deploy/sandbox/test_supervisor.py
       - name: Test
         run: mkdir -p "$RUNNER_TEMP/pages" && BRIGALOW_UI_DIR="$RUNNER_TEMP/pages" cargo test --locked --workspace
+      # Built with everything else, a crate can lean on options that only another one asks for.
+      - name: The guides' own build commands
+        run: cargo check --locked -p brigalow-pkcs11 && cargo check --locked -p brig
       - name: Accessibility of every page
         run: python3 scripts/accessibility.py "$RUNNER_TEMP/pages"
       - name: Independent script signature verification

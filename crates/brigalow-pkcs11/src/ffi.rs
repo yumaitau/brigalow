@@ -34,6 +34,12 @@ fn state(f: impl FnOnce(&mut State) -> CK_RV) -> CK_RV {
         None => CKR_CRYPTOKI_NOT_INITIALIZED,
     }
 }
+/// PKCS#11 can only give the signing tool a number, so the reason goes where the tool's own errors do. Never to standard
+/// output, which could be the signature. It doesn't matter if nobody's listening.
+fn say(why: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr(), "Brigalow: {why}");
+}
 fn padded<const N: usize>(s: &str) -> [u8; N] {
     let mut out = [b' '; N];
     let n = s.len().min(N);
@@ -103,7 +109,10 @@ pub unsafe extern "C" fn C_Initialize(args: *mut c_void) -> CK_RV {
                 });
                 CKR_OK
             }
-            Err(()) => CKR_FUNCTION_FAILED,
+            Err(why) => {
+                say(&why);
+                CKR_FUNCTION_FAILED
+            }
         }
     }))
     .unwrap_or(CKR_GENERAL_ERROR)
@@ -689,7 +698,10 @@ unsafe fn finish_sign(
                 prepared = Some((Arc::clone(&s.remote), d));
                 CKR_OK
             }
-            Err(e) => e,
+            Err(e) => {
+                say("Only SHA-256 signatures are allowed. Set your signing tool to use SHA-256.");
+                e
+            }
         }
     });
     if prep_rv != CKR_OK {
@@ -700,7 +712,10 @@ unsafe fn finish_sign(
     };
     match remote.sign(d) {
         Ok(signature) => output(out, len, &signature),
-        Err(()) => CKR_FUNCTION_FAILED,
+        Err(why) => {
+            say(&why);
+            CKR_FUNCTION_FAILED
+        }
     }
 }
 #[no_mangle]

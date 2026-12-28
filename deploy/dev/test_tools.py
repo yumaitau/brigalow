@@ -36,6 +36,17 @@ run("openssl", "pkeyutl", "-engine", "pkcs11", "-keyform", "engine", "-inkey", u
     "-sign", "-pkeyopt", "digest:sha1", "-in", "sha1", "-out", "forbidden.sig", ok=False)
 run("pkcs11-tool", "--module", module, "--read-object", "--type", "privkey", ok=False)
 
+def explained(words, *args, **settings):
+    """The tool only gets an error number, so the module has to say why, without repeating a secret or touching standard output."""
+    result = subprocess.run(args, capture_output=True, text=True, env={**os.environ, **settings})
+    assert result.returncode and "Brigalow: " in result.stderr and words in result.stderr, f"expected: {words}"
+    assert "Brigalow: " not in result.stdout and "wrong-token" not in result.stderr
+listing = ("pkcs11-tool", "--module", module, "--list-objects")
+explained("accept BRIGALOW_TOKEN", *listing, BRIGALOW_TOKEN="wrong-token")
+explained("BRIGALOW_PKCS11_CONFIG names", *listing, BRIGALOW_PKCS11_CONFIG="/nowhere")
+explained("Only SHA-256", "openssl", "pkeyutl", "-engine", "pkcs11", "-keyform", "engine", "-inkey", uri,
+          "-sign", "-pkeyopt", "digest:sha1", "-in", "sha1", "-out", "forbidden.sig")
+
 pathlib.Path("hello.c").write_text("int main(void) { return 0; }\n")
 run("x86_64-w64-mingw32-gcc", "hello.c", "-o", "hello.exe")
 run("osslsigncode", "sign", "-pkcs11module", module,

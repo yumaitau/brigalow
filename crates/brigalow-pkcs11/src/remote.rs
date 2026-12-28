@@ -1,4 +1,4 @@
-//! Digest-only remote client. Errors never include URLs, credentials or response bodies.
+//! Digest-only remote client. Errors are sentences for whoever is signing. They never include URLs, credentials or response bodies.
 use brigalow_core::{
     keys::{Algorithm, KeyRecord},
     policy::{Format, Policy, RequestState, SignRequest, Submission},
@@ -15,17 +15,14 @@ use std::{
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-fn read_bounded(path: &Path, max: u64) -> Result<Vec<u8>, ()> {
+/// What went wrong, and what to do about it.
+type Why = String;
+
+fn read_bounded(path: &Path, max: u64) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .map_err(|_| ())?
-        .take(max + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| ())?;
-    if bytes.len() as u64 > max {
-        return Err(());
-    }
-    Ok(bytes)
+    let file = std::fs::File::open(path).ok()?;
+    file.take(max + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= max).then_some(bytes)
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,30 +39,66 @@ pub struct Remote {
     client: reqwest::blocking::Client,
     pub key: KeyRecord,
 }
-fn decode<T: DeserializeOwned>(response: reqwest::blocking::Response) -> Result<T, ()> {
+/// Why Brigalow said no, going by the status alone.
+fn refused(status: u16) -> Why {
+    match status {
+        300..=399 => "The server address in the settings file goes to another address. Use that one.".into(),
+        401 => "Brigalow didn\u{2019}t accept BRIGALOW_TOKEN. It may be wrong, expired or revoked.".into(),
+        403 => "Brigalow doesn\u{2019}t allow this. BRIGALOW_TOKEN may be for another policy, or the policy\u{2019}s rules, its key or its release window may have refused it.".into(),
+        404 => "Brigalow can\u{2019}t find that with this token. Check org, project and policy in the settings file.".into(),
+        429 => "Brigalow is getting too many requests. Wait a minute, then try again.".into(),
+        502 => "Brigalow\u{2019}s signing key or timestamp service failed.".into(),
+        500.. => format!("Brigalow isn\u{2019}t working properly at the moment (HTTP {status})."),
+        _ => format!("Brigalow didn\u{2019}t accept the request (HTTP {status})."),
+    }
+}
+const UNREACHABLE: &str = "Can\u{2019}t reach Brigalow, or make a secure connection to it. Check server and ca_file in the settings file, and the network.";
+const ODD_ANSWER: &str = "The answer didn\u{2019}t come from Brigalow, or was cut short. Check server in the settings file.";
+fn decode<T: DeserializeOwned>(
+    response: reqwest::Result<reqwest::blocking::Response>,
+) -> Result<T, Why> {
+    let response = response.map_err(|_| UNREACHABLE)?;
     if !response.status().is_success() {
-        return Err(());
+        return Err(refused(response.status().as_u16()));
     }
     let mut bytes = vec![];
-    response
-        .take(1048577)
-        .read_to_end(&mut bytes)
-        .map_err(|_| ())?;
-    if bytes.len() > 1048576 {
-        return Err(());
+    let read = response.take(1048577).read_to_end(&mut bytes);
+    if read.is_err() || bytes.len() > 1048576 {
+        return Err(ODD_ANSWER.into());
     }
-    serde_json::from_slice(&bytes).map_err(|_| ())
+    serde_json::from_slice(&bytes).map_err(|_| ODD_ANSWER.into())
+}
+/// Why a request that Brigalow accepted wasn't signed. Its failure codes are short words, and anything else isn't shown.
+fn unsigned(state: RequestState, failure: Option<&str>, id: Uuid) -> Why {
+    let why = match (state, failure) {
+        (RequestState::AwaitingApproval, _) => return format!("Nobody approved request {id} within five minutes, so nothing was signed. Signing again makes a new request, which needs its own approval. Have someone ready to approve it."),
+        (RequestState::Gating | RequestState::Signing, _) => return format!("Request {id} isn\u{2019}t finished after five minutes, and may still be signed. Look at it in Brigalow before you sign again."),
+        (RequestState::Expired, _) => "nobody approved it in time",
+        (_, Some("approval_denied")) => "a reviewer said no",
+        (_, Some("key_off")) => "the signing key has been turned off",
+        (_, Some("gate_failed")) => "a required check failed",
+        (_, Some("release_window_required_or_exhausted")) => "no release window was open",
+        (_, Some("policy_changed")) => "the policy changed while it was waiting",
+        (_, Some("signing_or_timestamp_failed")) => "the signing key or timestamp service failed",
+        (_, Some(code)) if code.starts_with("claim:") || code.ends_with("_required") => "it doesn\u{2019}t meet the policy\u{2019}s rules",
+        _ => "Brigalow couldn\u{2019}t sign it",
+    };
+    format!("Request {id} wasn\u{2019}t signed, because {why}. Its page in Brigalow says more.")
 }
 impl Remote {
-    pub fn load() -> Result<Self, ()> {
-        let config_path = std::env::var("BRIGALOW_PKCS11_CONFIG").map_err(|_| ())?;
-        let config_text =
-            String::from_utf8(read_bounded(Path::new(&config_path), 262_144)?).map_err(|_| ())?;
-        let config: Config = toml::from_str(&config_text).map_err(|_| ())?;
+    pub fn load() -> Result<Self, Why> {
+        let config_path = std::env::var("BRIGALOW_PKCS11_CONFIG")
+            .map_err(|_| "Set BRIGALOW_PKCS11_CONFIG to the path of the settings file.")?;
+        let config_text = read_bounded(Path::new(&config_path), 262_144)
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .ok_or("Can\u{2019}t read the settings file that BRIGALOW_PKCS11_CONFIG names.")?;
+        // The parser's own message can repeat what's in the file.
+        let config: Config = toml::from_str(&config_text).map_err(|_| "The settings file isn\u{2019}t in the right form. It needs server, org, project and policy, can have ca_file, and nothing else. The last three IDs have to be UUIDs, not names.")?;
         if config.org.is_nil() || config.project.is_nil() || config.policy.is_nil() {
-            return Err(());
+            return Err("The settings file has an ID that\u{2019}s all zeros.".into());
         }
-        let url = reqwest::Url::parse(&config.server).map_err(|_| ())?;
+        let bad_server = "server in the settings file has to be just https:// and a name, such as https://signing.example.";
+        let url = reqwest::Url::parse(&config.server).map_err(|_| bad_server)?;
         if url.scheme() != "https"
             || url.host_str().is_none()
             || !url.username().is_empty()
@@ -74,15 +107,17 @@ impl Remote {
             || url.query().is_some()
             || url.fragment().is_some()
         {
-            return Err(());
+            return Err(bad_server.into());
         }
         let config = Config {
             server: url.to_string().trim_end_matches('/').to_string(),
             ..config
         };
-        let token = Zeroizing::new(std::env::var("BRIGALOW_TOKEN").map_err(|_| ())?);
+        let token = Zeroizing::new(
+            std::env::var("BRIGALOW_TOKEN").map_err(|_| "Set BRIGALOW_TOKEN to an API token.")?,
+        );
         if token.is_empty() || token.chars().any(char::is_control) {
-            return Err(());
+            return Err("BRIGALOW_TOKEN is empty, or has a line break in it.".into());
         }
         let mut builder = reqwest::blocking::Client::builder()
             .https_only(true)
@@ -90,16 +125,17 @@ impl Remote {
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(60));
         if let Some(path) = &config.ca_file {
-            let certs = reqwest::Certificate::from_pem_bundle(&read_bounded(path, 262_144)?)
-                .map_err(|_| ())?;
-            if certs.is_empty() {
-                return Err(());
-            }
+            let certs = read_bounded(path, 262_144)
+                .and_then(|pem| reqwest::Certificate::from_pem_bundle(&pem).ok())
+                .filter(|certs| !certs.is_empty())
+                .ok_or("Can\u{2019}t use ca_file from the settings file. It has to be a PEM file with at least one certificate.")?;
             for cert in certs {
                 builder = builder.add_root_certificate(cert);
             }
         }
-        let client = builder.build().map_err(|_| ())?;
+        let client = builder
+            .build()
+            .map_err(|_| "Can\u{2019}t start a secure connection.")?;
         let policy: Policy = decode(
             client
                 .get(format!(
@@ -107,8 +143,7 @@ impl Remote {
                     config.server, config.org, config.policy
                 ))
                 .bearer_auth(token.as_str())
-                .send()
-                .map_err(|_| ())?,
+                .send(),
         )?;
         if policy.id != config.policy
             || policy.project != config.project
@@ -116,7 +151,7 @@ impl Remote {
             || policy.purpose == Purpose::Intake
             || !policy.algorithms.contains(&Algorithm::Rsa3072)
         {
-            return Err(());
+            return Err("That policy can\u{2019}t be used here. It has to belong to the project in the settings file, allow RSA 3072 keys, and not be the script portal\u{2019}s.".into());
         }
         let key: KeyRecord = decode(
             client
@@ -125,8 +160,7 @@ impl Remote {
                     config.server, config.org, policy.key
                 ))
                 .bearer_auth(token.as_str())
-                .send()
-                .map_err(|_| ())?,
+                .send(),
         )?;
         if key.key.id != policy.key
             || key.project != policy.project
@@ -135,17 +169,18 @@ impl Remote {
             || !rsa::PublicKey::from_public_key_der(&key.public_key)
                 .is_ok_and(|k| k.n().bit_width() == 3072)
         {
-            return Err(());
+            return Err(
+                "The policy\u{2019}s key can\u{2019}t be used here. It has to be an RSA 3072 key."
+                    .into(),
+            );
         }
-        if let Some(leaf_der) = key.chain.first() {
-            let cert = x509_cert::Certificate::from_der(leaf_der).map_err(|_| ())?;
-            let cert_spki = cert
-                .tbs_certificate
-                .subject_public_key_info
-                .to_der()
-                .map_err(|_| ())?;
-            if cert_spki != key.public_key {
-                return Err(());
+        if let Some(leaf) = key.chain.first() {
+            let cert = x509_cert::Certificate::from_der(leaf).ok();
+            let public = cert.and_then(|c| c.tbs_certificate.subject_public_key_info.to_der().ok());
+            if public.as_ref() != Some(&key.public_key) {
+                return Err(
+                    "The key\u{2019}s certificate in Brigalow is for a different key.".into(),
+                );
             }
         }
         Ok(Self {
@@ -155,7 +190,7 @@ impl Remote {
             key,
         })
     }
-    pub fn sign(&self, digest: [u8; 32]) -> Result<Vec<u8>, ()> {
+    pub fn sign(&self, digest: [u8; 32]) -> Result<Vec<u8>, Why> {
         let input = Submission {
             request_id: Uuid::new_v4(),
             policy: self.config.policy,
@@ -165,39 +200,44 @@ impl Remote {
             format: Format::Raw,
             metadata: Default::default(),
         };
-        let mut result: SignRequest = decode(
-            self.client
-                .post(format!(
-                    "{}/v1/orgs/{}/projects/{}/sign-requests",
-                    self.config.server, self.config.org, self.config.project
-                ))
-                .bearer_auth(self.token.as_str())
-                .json(&input)
-                .send()
-                .map_err(|_| ())?,
-        )?;
+        let id = input.request_id;
+        let sent = self
+            .client
+            .post(format!(
+                "{}/v1/orgs/{}/projects/{}/sign-requests",
+                self.config.server, self.config.org, self.config.project
+            ))
+            .bearer_auth(self.token.as_str())
+            .json(&input)
+            .send();
+        if sent.is_err() {
+            return Err(format!("{UNREACHABLE} Request {id} may have arrived all the same, so look for it in Brigalow before you sign again."));
+        }
+        let mut result: SignRequest =
+            decode(sent).map_err(|why| format!("{why} This was request {id}."))?;
         let deadline = Instant::now() + Duration::from_secs(300);
         while matches!(
             result.state,
             RequestState::AwaitingApproval | RequestState::Gating | RequestState::Signing
         ) {
             if Instant::now() >= deadline {
-                return Err(());
+                return Err(unsigned(result.state, None, id));
             }
             std::thread::sleep(Duration::from_secs(1));
-            result = decode(
-                self.client
-                    .get(format!(
-                        "{}/v1/orgs/{}/requests/{}",
-                        self.config.server, self.config.org, input.request_id
-                    ))
-                    .bearer_auth(self.token.as_str())
-                    .send()
-                    .map_err(|_| ())?,
-            )?;
+            let status = format!(
+                "{}/v1/orgs/{}/requests/{id}",
+                self.config.server, self.config.org
+            );
+            let asked = self.client.get(status).bearer_auth(self.token.as_str());
+            result = decode(asked.send()).map_err(|why| format!("{why} Request {id} may still be signed, so look at it in Brigalow before you sign again."))?;
         }
-        if result.state != RequestState::Signed
-            || result.submission.request_id != input.request_id
+        if result.state != RequestState::Signed {
+            return Err(unsigned(result.state, result.failure.as_deref(), id));
+        }
+        let odd = || {
+            format!("Brigalow\u{2019}s signature for request {id} doesn\u{2019}t match what was sent, so it wasn\u{2019}t used. Tell your administrator.")
+        };
+        if result.submission.request_id != input.request_id
             || result.submission.digest != digest
             || result.submission.policy != input.policy
             || result.project != self.config.project
@@ -207,16 +247,16 @@ impl Remote {
                 .as_ref()
                 .is_none_or(|k| k.key.id != self.key.key.id || k.public_key != self.key.public_key)
         {
-            return Err(());
+            return Err(odd());
         }
-        let signature = result.output.ok_or(())?;
-        if signature.len() != 384 {
-            return Err(());
-        }
+        let signature = result.output.filter(|s| s.len() == 384).ok_or_else(odd)?;
         rsa::PublicKey::from_public_key_der(&self.key.public_key)
-            .map_err(|_| ())?
-            .pkcs1v15_verify_prehash::<rsa::sha2::Sha256>(&digest, &signature)
-            .map_err(|_| ())?;
+            .ok()
+            .and_then(|key| {
+                key.pkcs1v15_verify_prehash::<rsa::sha2::Sha256>(&digest, &signature)
+                    .ok()
+            })
+            .ok_or_else(odd)?;
         Ok(signature)
     }
 
@@ -238,5 +278,49 @@ impl Remote {
                 .expect("test client"),
             key,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_reason_is_different_and_says_only_what_is_safe() {
+        let id = Uuid::from_u128(7);
+        let mut seen = std::collections::BTreeSet::new();
+        for status in [302, 401, 403, 404, 418, 429, 500, 502] {
+            assert!(seen.insert(refused(status)), "{status}");
+        }
+        for failure in [
+            "approval_denied",
+            "key_off",
+            "gate_failed",
+            "claim:ref",
+            "policy_changed",
+        ] {
+            let why = unsigned(RequestState::Rejected, Some(failure), id);
+            assert!(
+                why.contains(&id.to_string()) && seen.insert(why),
+                "{failure}"
+            );
+        }
+        for state in [
+            RequestState::AwaitingApproval,
+            RequestState::Signing,
+            RequestState::Expired,
+        ] {
+            assert!(seen.insert(unsigned(state, None, id)));
+        }
+        // A code this doesn't know could say anything, so it isn't repeated.
+        let odd = unsigned(
+            RequestState::Failed,
+            Some("\u{1b}[2Jhttps://elsewhere.example"),
+            id,
+        );
+        assert!(!odd.contains("elsewhere") && !odd.contains('\u{1b}'));
+        // Signing again after a wait for approval starts another wait, so it must never just say to try again.
+        let waiting = unsigned(RequestState::AwaitingApproval, None, id);
+        assert!(waiting.contains("needs its own approval"));
     }
 }
