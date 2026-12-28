@@ -13,4 +13,3 @@
 | Real use with a screen reader, voice control or magnifier | Ask people who use them to try it first |
 | Browsers other than Edge | Try yours. The warnings will differ |
 | Heavy use by many people | One person sent 120 files at once. Try your own busiest day |
-| The Windows sandbox on the website, with real uploads | We tested it with the same code and rules, and the website with a stand-in. Follow SOP 23 on your test site first |
