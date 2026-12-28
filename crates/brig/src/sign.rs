@@ -33,7 +33,7 @@ fn http_status_error(step: Step, status: reqwest::StatusCode) -> Cow<'static, st
         ),
         reqwest::StatusCode::UNAUTHORIZED => match step {
             Step::PollStatus => Cow::Borrowed(
-                "authentication failed (HTTP 401) while checking request status: BRIGALOW_TOKEN may have expired; query the submitted request ID with a fresh token (do not resubmit); no signature written",
+                "authentication failed (HTTP 401) while checking request status: BRIGALOW_TOKEN may have expired; get a new one, then run this again with --request and the ID above (do not resubmit); no signature written",
             ),
             Step::LookupPolicy | Step::Submit => Cow::Borrowed(
                 "authentication failed (HTTP 401): check BRIGALOW_TOKEN (missing, expired, revoked, or wrong issuer/audience); no signature written",
@@ -69,7 +69,7 @@ fn http_status_error(step: Step, status: reqwest::StatusCode) -> Cow<'static, st
         ),
         reqwest::StatusCode::TOO_MANY_REQUESTS => match step {
             Step::PollStatus => Cow::Borrowed(
-                "rate limited (HTTP 429) while checking request status: wait and query the submitted request ID (do not resubmit); no signature written",
+                "rate limited (HTTP 429) while checking request status: wait, then run this again with --request and the ID above (do not resubmit); no signature written",
             ),
             Step::LookupPolicy | Step::Submit => Cow::Borrowed(
                 "rate limited (HTTP 429): too many requests for this credential; wait before retrying; no signature written",
@@ -109,16 +109,16 @@ fn transport_error(step: Step, timeout: bool) -> &'static str {
             "server connection failed: check --server, TLS trust (--ca-file), and network access"
         }
         (Step::Submit, true) => {
-            "signing request timed out; check request status before retrying (do not blindly resubmit)"
+            "signing request timed out; run this again with --request and the ID above to see if it arrived (do not blindly resubmit)"
         }
         (Step::Submit, false) => {
-            "signing request interrupted; check request status before retrying (do not blindly resubmit)"
+            "signing request interrupted; run this again with --request and the ID above to see if it arrived (do not blindly resubmit)"
         }
         (Step::PollStatus, true) => {
-            "timed out while checking request status; query the submitted request ID (do not resubmit)"
+            "timed out while checking request status; run this again with --request and the ID above (do not resubmit)"
         }
         (Step::PollStatus, false) => {
-            "cannot retrieve request status; query the submitted request ID (do not resubmit)"
+            "cannot retrieve request status; run this again with --request and the ID above (do not resubmit)"
         }
     }
 }
@@ -126,15 +126,15 @@ fn transport_error(step: Step, timeout: bool) -> &'static str {
 fn wait_timeout_error(state: RequestState) -> &'static str {
     match state {
         RequestState::AwaitingApproval => {
-            "approval still pending; query the submitted request ID (do not resubmit)"
+            "approval still pending; run this again with --request and the ID above (do not resubmit)"
         }
         RequestState::Gating => {
-            "pre-sign check still running; query the submitted request ID (do not resubmit)"
+            "pre-sign check still running; run this again with --request and the ID above (do not resubmit)"
         }
         RequestState::Signing => {
-            "signing still in progress; query the submitted request ID (do not resubmit)"
+            "signing still in progress; run this again with --request and the ID above (do not resubmit)"
         }
-        _ => "request still in progress; query the submitted request ID (do not resubmit)",
+        _ => "request still in progress; run this again with --request and the ID above (do not resubmit)",
     }
 }
 
@@ -369,6 +369,7 @@ fn parse_args(args: &[OsString]) -> Result<(BTreeMap<&str, &str>, PathBuf), &'st
                 "--server",
                 "--output",
                 "--ca-file",
+                "--request",
             ]
             .contains(&value)
                 || i + 1 >= args.len()
@@ -393,9 +394,35 @@ fn parse_args(args: &[OsString]) -> Result<(BTreeMap<&str, &str>, PathBuf), &'st
     Ok((options, path))
 }
 
+async fn lookup(
+    client: &reqwest::Client,
+    status: &reqwest::Url,
+    token: &str,
+) -> Result<SignRequest, Cow<'static, str>> {
+    let response = client
+        .get(status.clone())
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|e| transport_error(Step::PollStatus, e.is_timeout()))?;
+    serde_json::from_slice(&bounded(response, Step::PollStatus).await?)
+        .map_err(|_| Cow::Borrowed("invalid request status"))
+}
+
+/// Whether this is the server's record of exactly what was sent. The name isn't compared, because only the digest is signed.
+fn answers(found: &SignRequest, sent: &Submission, project: Uuid) -> bool {
+    let theirs = &found.submission;
+    theirs.request_id == sent.request_id
+        && theirs.digest_alg == sent.digest_alg
+        && theirs.digest == sent.digest
+        && theirs.policy == sent.policy
+        && theirs.format == sent.format
+        && found.project == project
+}
+
 pub async fn run(args: &[OsString]) -> Result<(), Cow<'static, str>> {
     if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
-        println!("usage: brig sign --server <https://origin> --org <uuid> --project <uuid> --policy <id|name> --output <file> [--format raw|cms] [--ca-file <pem>] [--] <artifact>");
+        println!("usage: brig sign --server <https://origin> --org <uuid> --project <uuid> --policy <id|name> --output <file> [--format raw|cms] [--ca-file <pem>] [--request <uuid>] [--] <artifact>\n\n--request collects the signature for a request you sent earlier, such as one that was waiting for approval. Keep everything else the same.");
         return Ok(());
     }
     let (options, path) = parse_args(args)?;
@@ -417,6 +444,13 @@ pub async fn run(args: &[OsString]) -> Result<(), Cow<'static, str>> {
     if project.is_nil() {
         return Err(Cow::Borrowed("invalid project"));
     }
+    let earlier = match options.get("--request") {
+        Some(id) => match id.parse::<Uuid>() {
+            Ok(id) if !id.is_nil() => Some(id),
+            _ => return Err(Cow::Borrowed("invalid request ID")),
+        },
+        None => None,
+    };
     let base = reqwest::Url::parse(required("--server")?).map_err(|_| "invalid server URL")?;
     if base.scheme() != "https"
         || base.host_str().is_none()
@@ -534,7 +568,7 @@ pub async fn run(args: &[OsString]) -> Result<(), Cow<'static, str>> {
         hash.update(&buffer[..n]);
     }
     let submission = Submission {
-        request_id: Uuid::new_v4(),
+        request_id: earlier.unwrap_or_else(Uuid::new_v4),
         policy: policy.id,
         digest_alg: brigalow_core::keys::DigestAlgorithm::Sha256,
         digest: hash.finalize().into(),
@@ -542,19 +576,32 @@ pub async fn run(args: &[OsString]) -> Result<(), Cow<'static, str>> {
         format,
         metadata: Default::default(),
     };
-    let url = base
-        .join(&format!("v1/orgs/{org}/projects/{project}/sign-requests"))
-        .map_err(|_| "invalid signing URL")?;
-    eprintln!("Submitting request {}", submission.request_id);
-    let response = client
-        .post(url)
-        .bearer_auth(&token)
-        .json(&submission)
-        .send()
-        .await
-        .map_err(|e| transport_error(Step::Submit, e.is_timeout()))?;
-    let mut result: SignRequest = serde_json::from_slice(&bounded(response, Step::Submit).await?)
-        .map_err(|_| "invalid signing response")?;
+    let status = base
+        .join(&format!("v1/orgs/{org}/requests/{}", submission.request_id))
+        .map_err(|_| "invalid status URL")?;
+    let mut result = if earlier.is_some() {
+        eprintln!("Collecting request {}", submission.request_id);
+        let found = lookup(&client, &status, &token).await?;
+        // Said now, rather than after waiting for a signature that belongs to something else.
+        if !answers(&found, &submission, project) {
+            return Err(Cow::Borrowed("that request is for a different file, project, policy or format; use the same ones as when you sent it; no signature written"));
+        }
+        found
+    } else {
+        let url = base
+            .join(&format!("v1/orgs/{org}/projects/{project}/sign-requests"))
+            .map_err(|_| "invalid signing URL")?;
+        eprintln!("Submitting request {}", submission.request_id);
+        let response = client
+            .post(url)
+            .bearer_auth(&token)
+            .json(&submission)
+            .send()
+            .await
+            .map_err(|e| transport_error(Step::Submit, e.is_timeout()))?;
+        serde_json::from_slice(&bounded(response, Step::Submit).await?)
+            .map_err(|_| "invalid signing response")?
+    };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
     while matches!(
         result.state,
@@ -564,35 +611,14 @@ pub async fn run(args: &[OsString]) -> Result<(), Cow<'static, str>> {
             return Err(Cow::Borrowed(wait_timeout_error(result.state)));
         }
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-        let status = base
-            .join(&format!("v1/orgs/{org}/requests/{}", submission.request_id))
-            .map_err(|_| "invalid status URL")?;
-        result = serde_json::from_slice(
-            &bounded(
-                client
-                    .get(status)
-                    .bearer_auth(&token)
-                    .send()
-                    .await
-                    .map_err(|e| transport_error(Step::PollStatus, e.is_timeout()))?,
-                Step::PollStatus,
-            )
-            .await?,
-        )
-        .map_err(|_| "invalid request status")?;
+        result = lookup(&client, &status, &token).await?;
     }
     check_terminal_state(
         result.state,
         result.failure.as_deref(),
         &result.gate_results,
     )?;
-    if result.submission.request_id != submission.request_id
-        || result.submission.digest_alg != submission.digest_alg
-        || result.submission.digest != submission.digest
-        || result.submission.policy != policy.id
-        || result.submission.format != submission.format
-        || result.project != project
-    {
+    if !answers(&result, &submission, project) {
         return Err(Cow::Borrowed("signature response does not match request"));
     }
     check_sidecars(

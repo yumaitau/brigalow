@@ -58,7 +58,7 @@ fn verify(
 
 const USAGE: &str = "\
 usage:
-  brig sign --server <https://origin> --org <uuid> --project <uuid> --policy <id|name> --output <file> [--format raw|cms] [--ca-file <pem>] [--] <artifact>
+  brig sign --server <https://origin> --org <uuid> --project <uuid> --policy <id|name> --output <file> [--format raw|cms] [--ca-file <pem>] [--request <uuid>] [--] <artifact>
   brig verify --ca-file <anchor.pem|der> [--signature <detached.p7s>] [--tsa-ca-file <tsa-anchor.pem|der>] [--timestamp <token.tst>] [--json] [--] <artifact>
   brig audit verify [--checkpoint <checkpoint.json> --public-key <trusted.der>] [--] <export.jsonl>
   brig --version";

@@ -61,7 +61,7 @@ Use a separately provisioned test project for this step. The disposable demo rem
      --output artifact.cms artifact.bin
    ```
 
-3. Keep the printed request ID. On success, verify the original bytes against your independently obtained signing CA. OpenSSL's `-purpose any` avoids the default S/MIME email purpose for a code-signing certificate. Use your consuming system's signing-purpose and signer-identity rules before accepting a release.
+3. Keep the printed request ID. If the command stops waiting before someone approves it, run it again later with `--request <ID>` to collect the signature. On success, verify the original bytes against your independently obtained signing CA. OpenSSL's `-purpose any` avoids the default S/MIME email purpose for a code-signing certificate. Use your consuming system's signing-purpose and signer-identity rules before accepting a release.
 
    ```sh
    openssl cms -verify -binary -inform DER -in artifact.cms \
@@ -76,7 +76,7 @@ Use a separately provisioned test project for this step. The disposable demo rem
 | --- | --- |
 | Compose cannot read a secret or mount a file | Check the context endpoint and desktop file-sharing settings. Use a writable private temporary directory shared with the local engine. |
 | TLS or OIDC verification fails | Check the trusted CA, hostname, system clock, configured issuer and exact organisation audience. For a login, check the registered callback URI and IdP group mapping. |
-| CLI prints a request ID, then times out | Open the request under **Approvals** or query `GET /v1/orgs/<org>/requests/<id>` with the authorised credential. Review approval, gate and dispatch status before another submission. |
+| CLI prints a request ID, then times out | It waits five minutes, and an approval can take longer. Don't send it again. Open the request under **Approvals** to see what it's waiting for. Once it's signed, run the same command with `--request <ID>` to collect the signature. |
 | CLI reports a policy/output mismatch | Preserve the ID, check the immutable policy, investigate the server response and audit trail. An upstream signature may already exist. |
 | Server returns 503 at readiness | Check the restricted DB login, migration checksums and provider session. Use the separate owner command for migrations. See [operations](operations.md). |
 

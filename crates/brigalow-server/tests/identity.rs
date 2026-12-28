@@ -1879,6 +1879,7 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
         .map(|dir| dir.join("brig"))
         .find(|path| path.is_file())
         .expect("build the brig binary before running this test");
+    let mut sent = vec![];
     for format in ["raw", "cms"] {
         let mut command = std::process::Command::new(&binary);
         command.current_dir(d).env("BRIGALOW_TOKEN", &token).args([
@@ -1907,6 +1908,67 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
             "{}",
             String::from_utf8_lossy(&result.stderr)
         );
+        let said = String::from_utf8(result.stdout).unwrap();
+        sent.push(said.trim().rsplit(' ').next().unwrap().to_string());
+    }
+    // Someone who stopped waiting for an approval can collect the signature later, without sending another request.
+    std::fs::write(d.join("other.bin"), "not what was sent").unwrap();
+    let mut late = 0;
+    for (id, format, file, wrong) in [
+        (&sent[1], "cms", "artifact.bin", None),
+        (&sent[1], "cms", "other.bin", Some("a different file")),
+        (&sent[1], "raw", "artifact.bin", Some("a different file")),
+        (
+            &Uuid::new_v4().to_string(),
+            "cms",
+            "artifact.bin",
+            Some("HTTP 404"),
+        ),
+        (
+            &"last-week".to_string(),
+            "cms",
+            "artifact.bin",
+            Some("invalid request ID"),
+        ),
+    ] {
+        late += 1;
+        let output = format!("late{late}.sig");
+        let mut command = std::process::Command::new(&binary);
+        command.current_dir(d).env("BRIGALOW_TOKEN", &token).args([
+            "sign",
+            "--server",
+            &url,
+            "--org",
+            &org.to_string(),
+            "--project",
+            &project.to_string(),
+            "--policy",
+            "test",
+            "--format",
+            format,
+            "--output",
+            &output,
+            "--ca-file",
+            secrets.join("ca.crt").to_str().unwrap(),
+            "--request",
+            id,
+            file,
+        ]);
+        let result = tokio::task::spawn_blocking(move || command.output().unwrap())
+            .await
+            .unwrap();
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.success(), wrong.is_none(), "{late}: {error}");
+        match wrong {
+            Some(words) => {
+                assert!(error.contains(words), "{late}: {error}");
+                assert!(!d.join(&output).exists(), "{late}");
+            }
+            None => assert_eq!(
+                std::fs::read(d.join(&output)).unwrap(),
+                std::fs::read(d.join("artifact.cms")).unwrap()
+            ),
+        }
     }
     let bodies = captured.lock().unwrap().clone();
     assert_eq!(bodies.len(), 2);
