@@ -1753,6 +1753,16 @@ fn pages() -> Vec<(&'static str, String)> {
             });
             render(page.render())
         }),
+        ("script-review-newer", {
+            let mut page = script(Sample::Waiting, "alex");
+            page.newer = Some((Uuid::from_u128(9), When(NOW - 600)));
+            render(page.render())
+        }),
+        ("script-newer-author", {
+            let mut page = script(Sample::Waiting, "sam");
+            page.newer = Some((Uuid::from_u128(9), When(NOW - 600)));
+            render(page.render())
+        }),
         ("script-review-same", {
             let (listed, content) = sample(Sample::Waiting);
             let mut page = shown(&listed, &content, "alex");

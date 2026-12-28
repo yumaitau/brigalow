@@ -1475,9 +1475,36 @@ async fn reviewers_see_what_changed(
         assert!(seen.contains(part), "{part}");
     }
 
+    // A newer version sent while this one waits, so nobody approves the wrong one. The same file again isn't newer, and
+    // nor is somebody else's.
+    let newer = "id=\"newer-heading\"";
+    let (again, _) = send(author.clone(), risky).await;
+    send(other.clone(), b"Get-Date\r\n# RISKY, from someone else\r\n").await;
+    assert!(!page(reviewer.clone(), second).await.contains(newer));
+    let (better, status) = send(author.clone(), b"Get-Date\r\n# RISKY, but better\r\n").await;
+    assert_eq!(status, "awaiting_approval");
+    let link = format!("/orgs/{org}/scripts/{better}\">See the newer file");
+    for old in [second, again] {
+        let seen = page(reviewer.clone(), old).await;
+        assert!(
+            seen.contains(&link) && seen.contains("The same uploader has since sent another file")
+        );
+        let seen = page(author.clone(), old).await;
+        assert!(seen.contains(&link) && seen.contains("You’ve since sent another file"));
+    }
+    assert!(!page(reviewer.clone(), better).await.contains(newer));
+    // Going back to what it was makes the first one current again.
+    let (back, _) = send(author.clone(), risky).await;
+    assert!(!page(reviewer.clone(), second).await.contains(newer));
+    assert!(page(reviewer.clone(), better).await.contains(newer));
+    for id in [again, better, back] {
+        assert!(decide(id, json!({"decision":"deny","reason":"Only a test."})).await);
+    }
+
     // Rejected, then sent again. The next reviewer is told, and it's still compared with what was signed.
     let no = json!({"decision":"deny","reason":"Say which folder it lists."});
     assert!(decide(second, no).await);
+    assert!(!page(reviewer.clone(), second).await.contains(newer));
     let approved = b"Get-Date\r\nGet-ChildItem E:\\Backups\r\n# RISKY\r\n";
     let (third, _) = send(author.clone(), approved).await;
     let seen = page(reviewer.clone(), third).await;
@@ -1552,6 +1579,16 @@ async fn reviewers_see_what_changed(
     assert!(!seen.contains("approved before"));
     let (fifth, status) = send(author.clone(), approved).await;
     assert_eq!(status, "awaiting_approval");
+    // One sent by itself may replace one that came in a folder. One from somewhere else in a folder doesn't.
+    assert!(page(reviewer.clone(), fourth).await.contains(newer));
+    place(fifth, "Weekly/Get-Backups.ps1").await;
+    assert!(!page(reviewer.clone(), fourth).await.contains(newer));
+    sqlx::query("UPDATE brigalow.script_intakes SET folder_id=NULL, folder_path=NULL WHERE org_id=$1 AND id=$2")
+        .bind(org)
+        .bind(fifth)
+        .execute(&f.admin)
+        .await
+        .unwrap();
     let seen = page(reviewer.clone(), fifth).await;
     assert_eq!(
         seen.matches("This exact file was approved before").count(),

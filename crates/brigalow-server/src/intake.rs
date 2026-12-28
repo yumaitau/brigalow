@@ -1533,6 +1533,8 @@ pub(crate) struct PageTemplate {
     /// What's different since the last version that was signed, if there is one.
     pub changes: Option<Changes>,
     pub refused: Option<TurnedDown>,
+    /// What the same person has sent since, while this one waits.
+    pub newer: Option<(Uuid, When)>,
 }
 pub(crate) struct ModuleRow {
     pub name: String,
@@ -1816,6 +1818,10 @@ async fn page(
         let before = crate::changes::before(&state, p, &listed, reading, query.page.max(1));
         page.remember(before.await?);
     }
+    if outcome::state(&listed) == "awaiting_approval" {
+        // Whoever may see this one may see that one: it's from the same person, for the same project.
+        page.newer = tenant.newer(id).await?.map(|(id, at)| (id, When(at)));
+    }
     let feeds = crate::threats::of(&state.portal.threats, org);
     if let Some(verdict) = &listed.intake.verdict {
         let known = crate::threats::explain(&feeds, &tenant, &verdict.reasons).await?;
@@ -2071,6 +2077,7 @@ pub(crate) fn view(
         deleted: listed.deleted_at.map(When),
         changes: None,
         refused: None,
+        newer: None,
         decided: listed
             .request
             .as_ref()

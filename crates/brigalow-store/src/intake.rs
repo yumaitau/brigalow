@@ -302,6 +302,28 @@ impl Tenant {
         tx.commit().await?;
         Ok(row.map(listed))
     }
+    /// The last file the same person or build has sent since with the same name, for the same project, and when. It may well
+    /// replace this one. If both came in folders, they were in the same place there. One whose checks couldn't finish doesn't
+    /// count. If the last one is exactly this file, there's nothing newer, whatever came in between.
+    pub async fn newer(&self, than: Uuid) -> Result<Option<(Uuid, i64)>, Error> {
+        let mut tx = self.begin().await?;
+        let last: Option<(Uuid, i64, bool)> = sqlx::query_as(
+            "SELECT i.id, floor(extract(epoch FROM i.created_at))::bigint,
+                    i.record->>'sha256' IS NOT DISTINCT FROM n.record->>'sha256'
+             FROM brigalow.script_intakes n
+             JOIN brigalow.script_intakes i ON i.org_id=n.org_id AND i.project_id=n.project_id AND i.submitter=n.submitter
+                  AND lower(i.record->>'name')=lower(n.record->>'name') AND i.created_at > n.created_at
+             WHERE n.org_id=$1 AND n.id=$2 AND i.state<>'failed'
+               AND lower(coalesce(i.folder_path,n.folder_path,''))=lower(coalesce(n.folder_path,i.folder_path,''))
+             ORDER BY i.created_at DESC, i.id LIMIT 1",
+        )
+        .bind(self.org_id)
+        .bind(than)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(last.and_then(|(id, at, same)| (!same).then_some((id, at))))
+    }
     /// What the malware scanner said about itself in the latest check of a new file and of a signed one, and when.
     pub async fn scanner_said(&self) -> Result<Vec<(String, i64)>, Error> {
         let mut tx = self.begin().await?;
