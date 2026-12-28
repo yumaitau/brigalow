@@ -23,7 +23,7 @@ Verification uses independent tools where possible (OpenSSL and `osslsigncode`),
 ## Audit
 
 - **AT-AUD-01 Chain integrity.** Append 1,000 entries, export JSONL, `brig audit verify` passes. Change one byte in entry 500, verify fails and names seq 500. Delete entry 10, verify fails. It prints the last entry's number and hash, so a log with its end cut off, which is still a good chain, can be told apart by comparing them with the SIEM. It prints neither if the check fails.
-- **AT-AUD-02 Checkpoints.** Checkpoint signature verifies with the audit public key using `openssl pkeyutl -verify`; tampering with the checkpoint hash fails verification. App DB role has no UPDATE/DELETE on `audit_entries` (assert via `information_schema.role_table_grants`).
+- **AT-AUD-02 Checkpoints.** Checkpoint signature verifies with the audit public key using `openssl pkeyutl -verify`; tampering with the checkpoint hash fails verification. A log that has been changed, or that doesn't match an earlier checkpoint, isn't signed, and the tool says to tell the security team. App DB role has no UPDATE/DELETE on `audit_entries` (assert via `information_schema.role_table_grants`).
 
 ## Tenancy
 

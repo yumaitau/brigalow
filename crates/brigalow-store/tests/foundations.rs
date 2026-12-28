@@ -977,7 +977,12 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
         tenant.save_checkpoint(&signed(&rewritten)).await,
         Err(brigalow_store::Error::Audit)
     ));
+    assert!(tenant.earlier_checkpoints().await.unwrap().is_empty());
     tenant.save_checkpoint(&signed(&cp)).await.unwrap();
+    assert_eq!(
+        tenant.earlier_checkpoints().await.unwrap(),
+        [(cp.seq, Some(cp.entry_hash.clone()))].into()
+    );
     assert!(matches!(
         tenant.save_checkpoint(&signed(&cp)).await,
         Err(brigalow_store::Error::Conflict)

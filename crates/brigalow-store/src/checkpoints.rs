@@ -35,6 +35,22 @@ impl Tenant {
             algorithm: key.algorithm,
         })
     }
+    /// Where each earlier checkpoint was, and the hash it was signed for. A log that has been rewritten won't have the same ones.
+    pub async fn earlier_checkpoints(
+        &self,
+    ) -> Result<std::collections::BTreeMap<u64, Option<String>>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<(i64, Option<String>)> = sqlx::query_as(
+            "SELECT seq, record->'checkpoint'->>'entry_hash' FROM brigalow.audit_checkpoints WHERE org_id=$1",
+        )
+        .bind(self.org_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        rows.into_iter()
+            .map(|(seq, hash)| Ok((u64::try_from(seq).map_err(|_| Error::Audit)?, hash)))
+            .collect()
+    }
     /// `Conflict` means there's already one here that agrees with the log. `Audit` means the log itself has changed.
     pub async fn save_checkpoint(&self, signed: &SignedCheckpoint) -> Result<(), Error> {
         let checkpoint = &signed.checkpoint;
@@ -61,7 +77,6 @@ impl Tenant {
         // A checkpoint authenticates this exact prefix, even if new events have arrived.
         let changed=sqlx::query("INSERT INTO brigalow.audit_checkpoints(org_id,seq,record) VALUES($1,$2,$3) ON CONFLICT DO NOTHING").bind(self.org_id).bind(seq).bind(Json(signed)).execute(&mut *tx).await?.rows_affected();
         if changed != 1 {
-            // Whoever rewrites the log has to leave the earlier checkpoint behind, so it gives them away.
             let earlier: Option<String> = sqlx::query_scalar("SELECT record->'checkpoint'->>'entry_hash' FROM brigalow.audit_checkpoints WHERE org_id=$1 AND seq=$2")
                 .bind(self.org_id)
                 .bind(seq)
