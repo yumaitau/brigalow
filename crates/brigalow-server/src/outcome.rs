@@ -163,6 +163,11 @@ fn time(at: Option<i64>) -> Option<(&'static str, Value)> {
     at.map(|at| ("When", Value::Time(When(at))))
 }
 const NEXT: &str = "What to do next";
+// The checks can take an example for a real one, so none of these say for certain that it is.
+const STORED_PASSWORD: &str =
+    "It looks like it has a password or key written in it. If that\u{2019}s a real one, don\u{2019}t wait for the reviewer.";
+const STORED_PASSWORD_FIX: &str = "Change that password or key now, wherever it\u{2019}s used, because Brigalow keeps this file. Then have the script ask for it with Get-Credential, or get it from a vault, and upload the new version.";
+const STORED_PASSWORD_REVIEW: &str = "It looks like it has a password or key written in it. If that\u{2019}s a real one, reject this and ask for it to be changed and taken out. Everyone who gets a signed copy could read it.";
 
 /// A script's state, telling a reviewer's "no" apart from a fault that also stopped signing.
 pub(crate) fn state(listed: &Listed) -> &str {
@@ -419,6 +424,14 @@ pub(crate) fn script(
             } else if verdict.is_some_and(|v| v.only_by_choice()) {
                 let why = "Your organisation has a person read every script. The checks found nothing risky in this one.";
                 outcome.rows.insert(0, ("Why", text(why)));
+            }
+            if verdict.is_some_and(|v| v.reasons.iter().any(|r| r.rule == "stored-password")) {
+                if p.actor == *uploader {
+                    outcome.intro = STORED_PASSWORD.into();
+                    outcome.rows.insert(0, (NEXT, text(STORED_PASSWORD_FIX)));
+                } else if approval.may_decide(p, now) {
+                    outcome.rows.insert(0, ("Before you decide", text(STORED_PASSWORD_REVIEW)));
+                }
             }
             outcome
         }

@@ -1682,6 +1682,8 @@ fn pages() -> Vec<(&'static str, String)> {
             page.steps[1].again = Some((When(NOW - 3600), false));
             render(page.render())
         }),
+        ("script-review-password", render(with_password("alex").render())),
+        ("script-password-author", render(with_password("sam").render())),
         // Nothing risky was found, but this organisation has a person read everything.
         ("script-review-by-choice", {
             let (mut listed, _) = sample(Sample::Waiting);
@@ -3309,6 +3311,34 @@ fn no_page_promises_a_quick_signature_when_a_person_reads_everything() {
     assert!(waiting.contains("Nothing risky found"));
     // Nobody is told that where the checks did find something.
     assert!(!page("script-review").contains("a person read every script"));
+}
+/// A script that's waiting for a reviewer, with a password in it.
+fn with_password(who: &str) -> PageTemplate {
+    let (mut listed, content) = sample(Sample::Waiting);
+    let detail = "Looks like it has a password or key written in it. Everyone who can open the script can read that";
+    let reasons = &mut listed.intake.verdict.as_mut().unwrap().reasons;
+    reasons.push(finding(Severity::Medium, "stored-password", detail, 5));
+    let content = format!(
+        "{}\n$adminPassword = 'not a real one'\n",
+        content.trim_end()
+    );
+    shown(&listed, &content, who)
+}
+/// Whoever uploaded it was told they needn't do anything, while a password they'd have to change sat in the file.
+#[test]
+fn a_password_in_a_script_is_dealt_with_before_the_review() {
+    let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+    let author = page("script-password-author");
+    assert!(author.contains("Change that password or key now"));
+    assert!(!author.contains("need to do anything"));
+    assert!(!author.contains("Before you decide"));
+    let reviewer = page("script-review-password");
+    assert!(reviewer.contains("Before you decide") && reviewer.contains("reject this and ask"));
+    assert!(!reviewer.contains("Change that password or key now"));
+    // Nobody hears about a password when there isn't one.
+    for other in ["script-review", "script-review-by-choice"] {
+        assert!(!page(other).contains("password or key"), "{other}");
+    }
 }
 /// Someone whose script is blocked shouldn't have to go looking for how to fix it.
 #[test]
