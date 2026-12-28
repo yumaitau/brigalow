@@ -31,7 +31,9 @@ enum Command {
     },
 }
 async fn run(args: Args) -> Result<&'static str, String> {
-    let config = Config::load().map_err(|e| format!("Your settings can\u{2019}t be used: {e}."))?;
+    let config = Config::load()
+        .and_then(|config| config.check_database_ca().map(|()| config))
+        .map_err(|e| format!("Your settings can\u{2019}t be used: {e}."))?;
     let admin = Admin::connect(config.database_options())
         .await
         .map_err(|e| e.to_string())?;

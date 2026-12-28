@@ -11,7 +11,7 @@ use uuid::Uuid;
 /// Never the database's own words: they can have submitted data or a password in them. Its error codes can't.
 #[derive(Debug, PartialEq, thiserror::Error)]
 pub enum Error {
-    #[error("Can\u{2019}t reach the database. Check its address and port, that it\u{2019}s running, and that it accepts connections from here.")]
+    #[error("Can\u{2019}t reach the database. Check its address and port, that it\u{2019}s running and isn\u{2019}t out of connections, and that it accepts connections from here.")]
     Unreachable,
     #[error("Can\u{2019}t make a secure connection to the database. Check the CA file in your settings, and that the address is the one in the database\u{2019}s certificate.")]
     Tls,
@@ -27,6 +27,8 @@ pub enum Error {
     Newer,
     #[error("Update {0} in this database isn\u{2019}t the one that came with this version, so nothing was changed. Check that you\u{2019}re using an official release.")]
     Different(i64),
+    #[error("Update {0} didn\u{2019}t finish{code}. Nothing from it was kept, but earlier updates were. The database\u{2019}s own log says why. Once that\u{2019}s fixed, run this again.", code = in_brackets(.1))]
+    Update(i64, Option<String>),
     #[error(
         "Use a name of 1 to 200 characters, on one line, and an ID that isn\u{2019}t all zeros."
     )]
@@ -35,13 +37,19 @@ pub enum Error {
     Conflict,
     #[error("There\u{2019}s no organisation with that ID. Run brigalow-admin org-create first.")]
     NoOrganisation,
-    #[error("The database reported an error{}. Its own log says more.", .0.as_ref().map(|c| format!(" (code {c})")).unwrap_or_default())]
+    #[error("The database reported an error{code}. Its own log says more.", code = in_brackets(.0))]
     Database(Option<String>),
+}
+fn in_brackets(code: &Option<String>) -> String {
+    let code = code.as_ref();
+    code.map(|c| format!(" (code {c})")).unwrap_or_default()
 }
 impl From<sqlx::Error> for Error {
     fn from(error: sqlx::Error) -> Self {
         let code = match &error {
             sqlx::Error::Tls(_) => return Self::Tls,
+            // Whatever answered isn't Postgres, so it's the wrong address or port.
+            sqlx::Error::Protocol(_) => return Self::Unreachable,
             // A certificate that isn't trusted, or a CA file that can't be read, comes back as one of these.
             sqlx::Error::Io(e)
                 if matches!(
@@ -66,6 +74,15 @@ impl From<sqlx::Error> for Error {
         }
     }
 }
+impl Error {
+    /// For steps that don't need Brigalow's tables, where "run migrate first" would send people in a circle.
+    fn before_set_up(error: sqlx::Error) -> Self {
+        match error.into() {
+            Self::NotSetUp => Self::Database(None),
+            error => error,
+        }
+    }
+}
 impl From<crate::Error> for Error {
     fn from(error: crate::Error) -> Self {
         match error {
@@ -79,11 +96,15 @@ impl From<MigrateError> for Error {
         match error {
             MigrateError::VersionMissing(_) => Self::Newer,
             MigrateError::VersionMismatch(version) => Self::Different(version),
-            MigrateError::Execute(e) | MigrateError::ExecuteMigration(e, _) => match e.into() {
-                // Running this again is what they've just done.
-                Self::NotSetUp => Self::Database(None),
-                e => e,
-            },
+            MigrateError::ExecuteMigration(e, version) => {
+                let code = e.as_database_error().and_then(|e| e.code());
+                let code = code.map(|c| c.into_owned());
+                match e.into() {
+                    Self::Unreachable => Self::Unreachable,
+                    _ => Self::Update(version, code),
+                }
+            }
+            MigrateError::Execute(e) => Self::before_set_up(e),
             _ => Self::Database(None),
         }
     }
@@ -104,7 +125,7 @@ impl Admin {
         // These privileges must never be granted to the runtime login.
         let (name, allowed): (String, bool) = sqlx::query_as(
             "SELECT rolname, (rolsuper OR (rolcreaterole AND rolbypassrls)) AND has_schema_privilege(current_user, 'public', 'CREATE') FROM pg_roles WHERE rolname=current_user"
-        ).fetch_one(&pool).await?;
+        ).fetch_one(&pool).await.map_err(Error::before_set_up)?;
         if !allowed {
             pool.close().await;
             return Err(Error::UnsafeRole);

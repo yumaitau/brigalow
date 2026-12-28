@@ -756,6 +756,15 @@ impl Config {
         .map_err(ConfigError)
     }
 
+    /// Says so if the database's CA file can't be read, which otherwise looks like a network fault.
+    pub fn check_database_ca(&self) -> Result<(), ConfigError> {
+        match &self.db_ca_file {
+            Some(path) => std::fs::read(path)
+                .map(|_| ())
+                .map_err(|_| ConfigError("cannot read the database CA file")),
+            None => Ok(()),
+        }
+    }
     pub fn database_options(&self) -> PgConnectOptions {
         let options = PgConnectOptions::new()
             .host(&self.db_host)
@@ -775,6 +784,29 @@ impl Config {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+    #[test]
+    fn a_database_ca_file_has_to_be_readable() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("ca.crt");
+        let secret = uuid::Uuid::new_v4().to_string();
+        std::fs::write(&file, "a certificate").unwrap();
+        // Docker makes a folder where a file it was told to mount is missing.
+        for (path, readable) in [
+            (&file, true),
+            (&dir.path().join("none"), false),
+            (&dir.path().into(), false),
+        ] {
+            let config = load(
+                "",
+                &[
+                    ("BRIGALOW_DB_PASSWORD", &secret),
+                    ("BRIGALOW_DB_CA_FILE", path.to_str().unwrap()),
+                ],
+            )
+            .unwrap();
+            assert_eq!(config.check_database_ca().is_ok(), readable, "{path:?}");
+        }
+    }
     fn load(text: &str, values: &[(&str, &str)]) -> Result<Config, ConfigError> {
         let values: BTreeMap<_, _> = values.iter().copied().collect();
         Config::from_sources(text, |key| Ok(values.get(key).map(|s| (*s).to_string())))

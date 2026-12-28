@@ -104,6 +104,8 @@ async fn at_ops_04_owner_bootstrap_and_schema_readiness() {
 /// Each of these used to say the same thing, in the middle of an installation or an upgrade.
 #[tokio::test]
 async fn at_ops_04_operators_are_told_what_went_wrong() {
+    let admin = Admin::connect(options(true)).await.unwrap();
+    admin.migrate().await.unwrap();
     let why = |o| async { Admin::connect(o).await.err().unwrap() };
     let password = "not-the-password-in-this-test";
     let refused = why(options(true).password(password)).await;
@@ -145,6 +147,9 @@ async fn at_ops_04_operators_are_told_what_went_wrong() {
         empty.create_project(org, project, "p").await,
         Err(Error::NotSetUp)
     );
+    // The first update makes roles, which the whole server shares and already has. So here it fails partway.
+    let failed = empty.migrate().await;
+    assert_eq!(failed, Err(Error::Update(1, Some("42710".into()))));
     // The list of updates alone is enough to tell that it isn't this version's. Nothing else may be made there.
     let pool = PgPool::connect_with(options(true).database(&name))
         .await
@@ -178,8 +183,6 @@ async fn at_ops_04_operators_are_told_what_went_wrong() {
         .unwrap();
     owner.close().await;
 
-    let admin = Admin::connect(options(true)).await.unwrap();
-    admin.migrate().await.unwrap();
     let project_in = |org, name: &'static str| admin.create_project(org, project, name);
     assert_eq!(project_in(org, "p").await, Err(Error::NoOrganisation));
     assert_eq!(
