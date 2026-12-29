@@ -317,9 +317,87 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
             request.failure = Some("signing_or_timestamp_failed".into());
         }
     }
-    tenant.finish_sign(&request).await?;
+    let saved = || async {
+        let now = tenant.sign_request(id).await?;
+        let same = |r: SignRequest| {
+            (r.state, r.failure, r.output)
+                == (
+                    request.state,
+                    request.failure.clone(),
+                    request.output.clone(),
+                )
+        };
+        Ok(now.is_some_and(same))
+    };
+    let trying_again = || {
+        tracing::warn!(%org, %id, state = request.state.as_str(), "the database didn't answer, so how this request ended isn't saved yet; trying again");
+    };
+    keep(
+        || tenant.finish_sign(&request),
+        saved,
+        trying_again,
+        &SAVE_AGAIN,
+        SAVE_LIMIT,
+    )
+    .await?;
     state.notifications.finished(&tenant, &request);
     Ok(Some(request))
+}
+/// About two minutes in all. Another server gives up on a request ten minutes after it was started.
+const SAVE_AGAIN: [std::time::Duration; 8] = {
+    const fn secs(n: u64) -> std::time::Duration {
+        std::time::Duration::from_secs(n)
+    }
+    [
+        secs(1),
+        secs(2),
+        secs(4),
+        secs(8),
+        secs(15),
+        secs(30),
+        secs(30),
+        secs(30),
+    ]
+};
+/// How long one try can take. A database that vanishes doesn't always refuse: the connection can just go quiet.
+const SAVE_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+/// Saves how a request ended. The HSM has signed by then and won't be asked again, so if the database doesn't answer,
+/// this keeps trying. `saved` says whether it's there already: the database can save it and then lose the connection.
+async fn keep<S, C>(
+    save: impl Fn() -> S,
+    saved: impl Fn() -> C,
+    trying_again: impl Fn(),
+    waits: &[std::time::Duration],
+    limit: std::time::Duration,
+) -> std::result::Result<(), brigalow_store::Error>
+where
+    S: std::future::Future<Output = std::result::Result<(), brigalow_store::Error>>,
+    C: std::future::Future<Output = std::result::Result<bool, brigalow_store::Error>>,
+{
+    use brigalow_store::Error;
+    let mut unsure = false;
+    let mut waits = waits.iter();
+    loop {
+        let mut result = tokio::time::timeout(limit, save())
+            .await
+            .unwrap_or(Err(Error::Unreachable));
+        if unsure && matches!(result, Err(Error::Conflict)) {
+            let there = tokio::time::timeout(limit, saved()).await;
+            result = match there.unwrap_or(Err(Error::Unreachable)) {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(Error::Conflict),
+                Err(e) => Err(e),
+            };
+        }
+        match (result, waits.next()) {
+            (Err(Error::Unreachable), Some(wait)) => {
+                trying_again();
+                unsure = true;
+                tokio::time::sleep(*wait).await;
+            }
+            (result, _) => return result,
+        }
+    }
 }
 /// Asks again when the timestamp service is busy or doesn't answer. That's safe, because a timestamp covers a signature
 /// that's already made: the signing key isn't used again. A wrong answer is never asked for twice.
@@ -495,4 +573,82 @@ async fn produce(
         None
     };
     Ok((output, token, attestation, chain))
+}
+#[cfg(test)]
+mod tests {
+    use super::keep;
+    use brigalow_store::Error;
+    use std::{cell::RefCell, time::Duration};
+
+    const HANG: Duration = Duration::from_millis(20);
+    fn never() -> Result<bool, Error> {
+        panic!("nobody should ask")
+    }
+    /// Runs `keep` against these answers, and says how it ended and how many times it tried to save.
+    async fn run(
+        answers: Vec<Result<(), Error>>,
+        saved: fn() -> Result<bool, Error>,
+    ) -> (Result<(), Error>, usize) {
+        let left = RefCell::new(answers.into_iter());
+        let tries = RefCell::new(0);
+        let save = || {
+            *tries.borrow_mut() += 1;
+            let answer = left.borrow_mut().next().expect("it tried too often");
+            async { answer }
+        };
+        let waits = [Duration::ZERO; 3];
+        let end = keep(save, || async { saved() }, || (), &waits, HANG).await;
+        let tries = *tries.borrow();
+        (end, tries)
+    }
+    #[tokio::test]
+    async fn a_signature_isnt_lost_when_the_database_drops_out() {
+        let gone = || Err(Error::Unreachable);
+        assert!(matches!(run(vec![Ok(())], never).await, (Ok(()), 1)));
+        let back = vec![gone(), gone(), Ok(())];
+        assert!(matches!(run(back, never).await, (Ok(()), 3)));
+        // It was saved the first time, but the answer never came.
+        let lost = || vec![gone(), Err(Error::Conflict)];
+        assert!(matches!(run(lost(), || Ok(true)).await, (Ok(()), 2)));
+        // Something else got there first, so this isn't what's saved.
+        let other = run(lost(), || Ok(false)).await;
+        assert!(matches!(other, (Err(Error::Conflict), 2)));
+        // Without a lost answer, a conflict is what it says. It isn't tried again, and neither is any other error.
+        let conflict = run(vec![Err(Error::Conflict)], never).await;
+        assert!(matches!(conflict, (Err(Error::Conflict), 1)));
+        let broken = run(vec![Err(Error::Database)], never).await;
+        assert!(matches!(broken, (Err(Error::Database), 1)));
+        // It stops in the end.
+        let down = run(vec![gone(), gone(), gone(), gone()], never).await;
+        assert!(matches!(down, (Err(Error::Unreachable), 4)));
+        // Signing itself can take a few minutes, and another server gives up on the request after ten.
+        let waits: Duration = super::SAVE_AGAIN.iter().sum();
+        let tries = u32::try_from(super::SAVE_AGAIN.len() + 1).unwrap();
+        let longest = waits + super::SAVE_LIMIT * 2 * tries;
+        assert!((60..=300).contains(&longest.as_secs()), "{longest:?}");
+    }
+    #[tokio::test]
+    async fn a_database_that_goes_quiet_is_tried_again_too() {
+        let tries = RefCell::new(0);
+        let told = RefCell::new(0);
+        let save = || {
+            *tries.borrow_mut() += 1;
+            let first = *tries.borrow() == 1;
+            async move {
+                if first {
+                    std::future::pending::<()>().await;
+                }
+                Err(Error::Conflict)
+            }
+        };
+        // The first try was saved after all, and only the answer went missing.
+        let saved = || async { Ok(true) };
+        let waits = [Duration::ZERO; 3];
+        let end = keep(save, saved, || *told.borrow_mut() += 1, &waits, HANG).await;
+        assert!(matches!(end, Ok(())));
+        assert_eq!((*tries.borrow(), *told.borrow()), (2, 1));
+        let quiet = || std::future::pending::<Result<(), Error>>();
+        let end = keep(quiet, || async { never() }, || (), &waits, HANG).await;
+        assert!(matches!(end, Err(Error::Unreachable)));
+    }
 }
