@@ -1494,12 +1494,15 @@ pub async fn mutate_key_form(
             let Ok(mut trust) =
                 certificates::validate_chain(&record.public_key, &chain, &all_roots, at)
             else {
+                let why = certificates::unsupported(&chain, &all_roots).unwrap_or_else(|| {
+                    "That certificate can\u{2019}t be used. It must be for this key, in date and allowed to sign code. Put it first, then its issuers in order.".into()
+                });
                 return render_page(
                     StatusCode::UNPROCESSABLE_ENTITY,
                     &record,
                     None,
                     None,
-                    Some("That certificate can\u{2019}t be used. It must be for this key, in date and allowed to sign code. Put it first, then its issuers in order.".into()),
+                    Some(why),
                 )
                 .await;
             };

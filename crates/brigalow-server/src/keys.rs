@@ -200,7 +200,7 @@ pub async fn mutate(
     headers: HeaderMap,
     input: Input,
     operation: Operation,
-) -> Result<Json<serde_json::Value>> {
+) -> Result<(StatusCode, Json<serde_json::Value>)> {
     let p = authenticate(&state, &headers, org, None, true).await?;
     let tenant = state.store.tenant(org);
     let mut record = tenant
@@ -239,7 +239,7 @@ pub async fn mutate(
             tenant
                 .record(&p.actor, "key.csr", &id.to_string(), serde_json::json!({}))
                 .await?;
-            return Ok(Json(serde_json::json!({"csr":csr})));
+            return Ok((StatusCode::OK, Json(serde_json::json!({"csr":csr}))));
         }
         Operation::Import => {
             if !matches!(record.state, KeyState::Generated | KeyState::Certified) {
@@ -262,8 +262,19 @@ pub async fn mutate(
                 .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
             let all_roots: Vec<_> = service.anchors.iter().map(|a| a.der.clone()).collect();
             let mut trust =
-                certificates::validate_chain(&record.public_key, &chain, &all_roots, at)
-                    .map_err(crypto)?;
+                match certificates::validate_chain(&record.public_key, &chain, &all_roots, at) {
+                    Ok(trust) => trust,
+                    Err(error) => {
+                        // The status alone would leave whoever is installing with nothing to go on.
+                        let Some(why) = certificates::unsupported(&chain, &all_roots) else {
+                            return Err(crypto(error));
+                        };
+                        let status = StatusCode::UNPROCESSABLE_ENTITY;
+                        let mut body = crate::web::refusal(status);
+                        body["message"] = why.into();
+                        return Ok((status, Json(body)));
+                    }
+                };
             record.anchor = None;
             if trust == TrustTier::Private {
                 for anchor in &service.anchors {
@@ -342,7 +353,7 @@ pub async fn mutate(
             .map_err(crypto)?;
     }
     record.revision = record.revision.saturating_add(1);
-    Ok(Json(serde_json::to_value(record).map_err(|_| {
-        WebError(StatusCode::INTERNAL_SERVER_ERROR)
-    })?))
+    let record = serde_json::to_value(record);
+    let record = record.map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
+    Ok((StatusCode::OK, Json(record)))
 }

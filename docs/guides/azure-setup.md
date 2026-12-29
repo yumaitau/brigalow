@@ -180,6 +180,25 @@ api "$B/v1/orgs/$ORG/keys/$KEY/csr" --data '{"subject":"CN=Example Department Sc
 
 Send `script-signing.csr` to your certificate authority. Ask for a **code signing** certificate. The name you put in the subject is what people see as the publisher.
 
+**Check your authority can be used, ideally before you order.** Brigalow can't check everything a certificate can say, and refuses a chain it can't check. Some government authorities say things it can't. Run these on each of your authority's issuing certificates, on its root, and later on your new certificate:
+
+```bash
+for f in issuing-ca.der "$W/root.pem" script-signing.der; do
+  [ -f "$f" ] || continue
+  echo "== $f"
+  openssl x509 -in "$f" -noout -text | grep -E 'critical|secp521r1'
+  openssl x509 -in "$f" -noout -text | grep -A6 'Name Constraints' | grep DirName
+done
+```
+
+Brigalow can use your authority if:
+
+- every line with **critical** names one of **Key Usage**, **Basic Constraints**, **Name Constraints**, **Subject Alternative Name**, **Extended Key Usage** or **CRL Distribution Points**. The root is the exception: it can mark what it likes
+- there's no **secp521r1** anywhere
+- there's no **DirName** line. That means the authority limits which names it can issue, in a way Brigalow can't check
+
+If not, Brigalow can't use that authority today. Stop here and ask whoever runs it.
+
 **Using the throwaway authority from step 4?** Sign the request yourself, and leave `issuing-ca.der` out of the command that follows:
 
 ```bash
