@@ -60,6 +60,8 @@ Brigalow looks for names such as `Password` and `ApiKey`, logins in database con
 
 ## 4.5 If the upload wasn’t accepted
 
+**Brigalow isn’t available.** This is usually over in a minute. If you’d just sent something, it may not have been saved, so look under **Scripts** before you send it again. If you were signing out, you may still be signed in, so try again.
+
 **It’s already signed.** Upload your original instead. If you only have the signed copy, delete everything from `# SIG # Begin signature block` to the end, then upload that. For a whole folder, `Send-ForSigning.ps1 -RemoveSignatures` does it for you, without changing your files. Don’t do either to a supplier’s scripts: ask your IT team to trust the supplier instead.
 
 **Save it as UTF-8 with BOM.** In Visual Studio Code:

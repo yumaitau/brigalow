@@ -142,7 +142,7 @@ For thousands of files, or a folder that needs checking every week, use `Send-Fo
 
 You can also watch in Brigalow, under **Scripts**, then **Folders**.
 
-If it stops part way, or you close it, run the same command again. Nothing is sent twice.
+If Brigalow isn’t available, it keeps trying for five minutes. If it stops part way, or you close it, run the same command again. Nothing is sent twice.
 
 **If you can’t use the Azure CLI,** your administrator can give you an API token instead. Leave out `-Application`, and paste the token when it asks. Treat it like a password. A folder sent that way belongs to the token, so you can’t open it on the website.
 
