@@ -1232,7 +1232,10 @@ impl Mailer {
             .map_err(|_| brigalow_store::Error::Invalid)?;
             match self.post(to, &subject, &page).await {
                 Ok(()) => {
-                    tenant.mail_done(&used, "sent").await?;
+                    // It's gone. Unless this is saved, it goes again five minutes after `due_mail` handed it out.
+                    use crate::signing::{persist, SAVE_AGAIN};
+                    let save = || tenant.mail_done(&used, "sent");
+                    persist(save, &SAVE_AGAIN).await.0?;
                     tenant.mail_result(None).await?;
                     let kinds: std::collections::BTreeSet<_> = due
                         .iter()

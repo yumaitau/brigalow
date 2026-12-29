@@ -853,6 +853,35 @@ async fn at_mail_02_email_can_come_from_another_tenant() {
     f.store.close().await;
     f.admin.close().await;
 }
+/// Makes the next few changes like this to one organisation's rows fail, as if the database had gone away. Other tests
+/// share the database, so nothing else is touched.
+pub async fn no_answer(
+    admin: &sqlx::PgPool,
+    org: Uuid,
+    table: &str,
+    change: &str,
+    when: &str,
+    times: u32,
+) {
+    let name = format!("no_answer_{}", Uuid::new_v4().simple());
+    // A sequence keeps counting when the change itself is undone.
+    let sql = format!(
+        "CREATE SEQUENCE public.{name};
+         CREATE FUNCTION public.{name}() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+         BEGIN
+           IF nextval('public.{name}') <= {times} THEN
+             RAISE EXCEPTION 'going away' USING ERRCODE = '57P01';
+           END IF;
+           RETURN NEW;
+         END $$;
+         CREATE TRIGGER {name} BEFORE {change} ON brigalow.{table} FOR EACH ROW
+           WHEN (NEW.org_id = '{org}' AND {when}) EXECUTE FUNCTION public.{name}();"
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+        .execute(admin)
+        .await
+        .unwrap();
+}
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn at_mail_01_people_hear_once_about_what_needs_them() {
     let f = fixture().await;
@@ -982,9 +1011,17 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
         .execute(&f.admin)
         .await
         .unwrap();
+    // The database goes away for a moment, just after the first one has gone.
+    no_answer(&f.admin, org, "outbox", "UPDATE", "NEW.outcome = 'sent'", 1).await;
     for _ in 0..3 {
         mailer.plan(&state, &tenant).await.unwrap();
         mailer.deliver(&state, &tenant, 0).await.unwrap();
+        // As if the five minutes were up, so anything not saved as sent would go again.
+        sqlx::query("UPDATE brigalow.outbox SET next_try=clock_timestamp() WHERE org_id=$1 AND done_at IS NULL")
+            .bind(org)
+            .execute(&f.admin)
+            .await
+            .unwrap();
     }
     let sent = outside.sent();
     let to = |who: &str| sent.iter().filter(|(t, ..)| t == who).collect::<Vec<_>>();

@@ -944,23 +944,14 @@ async fn submit(
         ]
         .into(),
     };
-    let request = tenant
-        .prepare_sign(
-            &principal,
-            record.project,
-            submission,
-            state.mode == crate::config::Mode::Lab || keys.backend.is_lab(),
-        )
-        .await
-        .map_err(stop("signing_request_failed"))?;
-    match request.state {
-        RequestState::AwaitingApproval => {
-            state.notifications.requested(&tenant, &request);
-        }
-        RequestState::Rejected => state.notifications.finished(&tenant, &request),
-        _ => {
-            let _ = crate::signing::complete(state, request).await;
-        }
+    let lab = state.mode == crate::config::Mode::Lab || keys.backend.is_lab();
+    let prepared = crate::signing::prepare(state, &principal, record.project, submission, lab);
+    let request = prepared.await.map_err(stop("signing_request_failed"))?;
+    if !matches!(
+        request.state,
+        RequestState::AwaitingApproval | RequestState::Rejected
+    ) {
+        let _ = crate::signing::complete(state, request).await;
     }
     Ok(())
 }

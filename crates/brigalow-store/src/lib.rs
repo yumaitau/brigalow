@@ -363,6 +363,23 @@ impl Tenant {
         tx.commit().await?;
         Ok(entries.into_iter().map(|entry| entry.0).collect())
     }
+    /// Whether the audit log says other systems were just told about this, or that Brigalow couldn't tell them. Only
+    /// looks at the latest entries, because the log can be very long.
+    pub async fn told_others(&self, id: Uuid, event: &str) -> Result<bool, Error> {
+        let mut tx = self.begin().await?;
+        let told = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM (SELECT entry FROM brigalow.audit_entries WHERE org_id=$1 ORDER BY seq DESC LIMIT 10000) a
+               WHERE a.entry->>'subject'=$2 AND a.entry->'details'->>'event'=$3
+                 AND a.entry->>'action' IN ('notification.delivered','notification.failed'))",
+        )
+        .bind(self.org_id)
+        .bind(id.to_string())
+        .bind(event)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(told)
+    }
 }
 
 mod gates;

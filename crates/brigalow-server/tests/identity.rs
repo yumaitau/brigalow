@@ -4747,6 +4747,61 @@ async fn at_apr_05_lifecycle_webhooks_hmac_filter_and_audit() {
     assert!(!audit_page.contains(&webhook_secret));
     assert!(!audit_page.contains("/redirected"));
 
+    // 6. If the database's answer about saving a request is lost, they still hear about it, and only once.
+    std::fs::write(&status_file, "204").unwrap();
+    let before = webhook_events(&events_file, 9).await.lines().count();
+    alerts::no_answer(&f.admin, org, "sign_requests", "INSERT", "true", 2).await;
+    let (again, unheard) = (Uuid::new_v4(), Uuid::new_v4());
+    let body = |id: Uuid| {
+        json!({"request_id": id, "policy": policy.id, "digest_alg": "sha256", "digest": vec![31; 32],
+            "artifact_name": "app-lost-answer.bin", "format": "raw"})
+    };
+    for id in [again, unheard] {
+        assert_eq!(json_as(&f, &submit_path, &requester, body(id)).await.0, 503);
+    }
+    // One is sent again and denied, so they've heard everything about it already.
+    assert_eq!(
+        json_as(&f, &submit_path, &requester, body(again)).await.0,
+        202
+    );
+    let path = format!("/v1/orgs/{org}/requests/{again}/decisions");
+    let deny = json!({"decision": "deny", "reason": "Not this one."});
+    assert_eq!(json_as(&f, &path, &reviewer, deny).await.0, 200);
+    // The other was saved after all, and nobody was told.
+    let by = brigalow_core::rbac::Principal {
+        org_id: org,
+        credential_owner: None,
+        actor: "submitter-w".into(),
+        roles: vec![Role::Submitter],
+        scope: None,
+        human: true,
+        claims: Default::default(),
+    };
+    let input = serde_json::from_value(body(unheard)).unwrap();
+    let tenant = f.store.tenant(org);
+    let saved = tenant.prepare_sign(&by, project, input, true).await;
+    assert_eq!(saved.unwrap().state, RequestState::AwaitingApproval);
+    tokio::time::sleep(std::time::Duration::from_secs(33)).await;
+    let text = webhook_events(&events_file, before + 4).await;
+    let mut heard: Vec<(String, String)> = text
+        .lines()
+        .skip(before)
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .map(|e| {
+            let part = |name: &str| e[name].as_str().unwrap().to_string();
+            (part("request"), part("event"))
+        })
+        .collect();
+    heard.sort();
+    let mut wanted = vec![
+        (again.to_string(), "approval.decided".to_string()),
+        (again.to_string(), "approval.requested".to_string()),
+        (again.to_string(), "request.rejected".to_string()),
+        (unheard.to_string(), "approval.requested".to_string()),
+    ];
+    wanted.sort();
+    assert_eq!(heard, wanted);
+
     f.store.close().await;
     f.admin.close().await;
 }

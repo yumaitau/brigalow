@@ -1,4 +1,5 @@
 use crate::{
+    notifications::Event,
     web::{authenticate, Result, WebError},
     AppState,
 };
@@ -10,7 +11,7 @@ use axum::{
 use brigalow_core::{
     keys::Algorithm,
     policy::{Format, Policy, RequestState, SignRequest, Submission, Timestamp},
-    rbac::{Action, Scope},
+    rbac::{Action, Principal, Scope},
     Purpose,
 };
 use brigalow_store::{within, PATIENCE};
@@ -151,18 +152,9 @@ pub async fn submit(
         .keys
         .as_ref()
         .ok_or(WebError(StatusCode::SERVICE_UNAVAILABLE))?;
-    let request = tenant
-        .prepare_sign(
-            &p,
-            project,
-            input,
-            state.mode == crate::config::Mode::Lab || backend.backend.is_lab(),
-        )
-        .await?;
+    let lab = state.mode == crate::config::Mode::Lab || backend.backend.is_lab();
+    let request = prepare(&state, &p, project, input, lab).await?;
     if request.state == RequestState::Rejected {
-        if request.policy.is_some() {
-            state.notifications.finished(&tenant, &request);
-        }
         return Err(WebError(
             if matches!(
                 request.failure.as_deref(),
@@ -175,7 +167,6 @@ pub async fn submit(
         ));
     }
     if request.state == RequestState::AwaitingApproval {
-        state.notifications.requested(&tenant, &request);
         return Ok((StatusCode::ACCEPTED, Json(request)));
     }
     complete(&state, request).await
@@ -388,8 +379,8 @@ async fn take(
     }
     taken
 }
-/// About two minutes in all. Another server gives up on a request ten minutes after it was started.
-const SAVE_AGAIN: [std::time::Duration; 8] = {
+/// Two minutes of waiting, and up to ten seconds more for each try. Another server gives up on a request ten minutes after it was started.
+pub(crate) const SAVE_AGAIN: [std::time::Duration; 8] = {
     const fn secs(n: u64) -> std::time::Duration {
         std::time::Duration::from_secs(n)
     }
@@ -408,7 +399,7 @@ const SAVE_AGAIN: [std::time::Duration; 8] = {
 const SAVE_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// Does this again while the database doesn't answer. Also says whether an answer was lost, because then an earlier try
 /// may have been saved.
-async fn persist<T, F>(
+pub(crate) async fn persist<T, F>(
     work: impl Fn() -> F,
     waits: &[std::time::Duration],
 ) -> (std::result::Result<T, brigalow_store::Error>, bool)
@@ -424,6 +415,69 @@ where
         tokio::time::sleep(*wait).await;
     }
     (within(SAVE_LIMIT, work()).await, unsure)
+}
+/// Saves a new request, and tells other systems if it needs approval or was refused. That carries on if whoever asked
+/// hangs up, because the request can be saved by then.
+pub(crate) async fn prepare(
+    state: &AppState,
+    by: &Principal,
+    project: Uuid,
+    input: Submission,
+    lab: bool,
+) -> std::result::Result<SignRequest, brigalow_store::Error> {
+    let (state, by) = (state.clone(), by.clone());
+    let work = tokio::spawn(async move {
+        let (tenant, id) = (state.store.tenant(by.org_id), input.request_id);
+        let saving = tenant.prepare_sign(&by, project, input, lab);
+        let prepared = within(PATIENCE, saving).await;
+        match &prepared {
+            Ok(request) => {
+                if let Some(event) = news(request) {
+                    tell(&state, &tenant, request, event);
+                }
+            }
+            Err(brigalow_store::Error::Unreachable) => tell_later(state, by, id),
+            Err(_) => {}
+        }
+        prepared
+    });
+    work.await.unwrap_or(Err(brigalow_store::Error::Database))
+}
+/// What other systems hear about a request that was just saved. The signing queue tells them how any others end.
+fn news(request: &SignRequest) -> Option<Event> {
+    match request.state {
+        RequestState::AwaitingApproval => Some(Event::ApprovalRequested),
+        RequestState::Rejected if request.policy.is_some() => Some(Event::RequestRejected),
+        _ => None,
+    }
+}
+fn tell(state: &AppState, tenant: &brigalow_store::Tenant, request: &SignRequest, event: Event) {
+    match event {
+        Event::ApprovalRequested => state.notifications.requested(tenant, request),
+        _ => state.notifications.finished(tenant, request),
+    }
+}
+/// If the answer to saving a request was lost, this looks for it when things have settled, and tells other systems then,
+/// unless the audit log says they've heard. They don't hear if this server stops first, or the database stays away for
+/// several minutes.
+fn tell_later(state: AppState, by: Principal, id: Uuid) {
+    // By then the database has usually either saved it or given up on it.
+    const SETTLED: std::time::Duration = std::time::Duration::from_secs(30);
+    tokio::spawn(async move {
+        tokio::time::sleep(SETTLED).await;
+        let tenant = state.store.tenant(by.org_id);
+        let (found, _) = persist(|| tenant.sign_request(id), &SAVE_AGAIN).await;
+        // Someone else's request can have that ID, if this one was refused because of it.
+        let Some(request) = found.ok().flatten().filter(|r| r.requester == by.actor) else {
+            return;
+        };
+        let Some(event) = news(&request) else { return };
+        // The same request can have been sent again, or decided, since.
+        let told = persist(|| tenant.told_others(id, event.as_str()), &SAVE_AGAIN).await;
+        if matches!(told.0, Ok(false)) {
+            tell(&state, &tenant, &request, event);
+        }
+    });
 }
 /// Saves how a request ended. The HSM has signed by then and won't be asked again, so if the database doesn't answer,
 /// this keeps trying. `saved` says whether it's there already: the database can save it and then lose the connection.
