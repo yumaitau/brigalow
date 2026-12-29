@@ -1161,6 +1161,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     a_restart_loses_nothing(&f, &service, &author).await;
     the_overview_has_the_daily_check(&f, &author, &admin).await;
     folders::a_folder_is_only_a_list(&f, &author, &other, &reviewer, &admin).await;
+    folders::an_author_can_take_one_back(&f, &author, &other, &reviewer, &admin).await;
     formatting_files_need_a_person(&f, &author, &reviewer).await;
     macros::office_files_need_a_person(&mut f, &service, &author, &reviewer).await;
     programs::programs_need_a_person(&mut f, &service, &author, &reviewer).await;

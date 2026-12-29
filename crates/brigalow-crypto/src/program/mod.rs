@@ -200,6 +200,7 @@ pub fn check(name: &str, file: &[u8]) -> Read<()> {
         // Hashing reads every part of an installer, and describing it reads every table. If either can't be done, say
         // so now, not after the other checks.
         File::Msi(mut installer) => {
+            installer.fits()?;
             installer.hash()?;
             installer.inspect().map(|_| ())
         }

@@ -180,6 +180,8 @@ fn an_installer_with_too_much_in_it_is_refused() {
     };
     refused(&installer(&many));
     refused(&chained(installer(&many)));
+    // Version 1.85 accepted this one. Its signed copy still has to be put together each time someone downloads it.
+    program::digest("a.msi", &installer(&many)).unwrap();
     // One text of 60 KB, used by 1,000 actions.
     let long = Shape {
         actions: 1_000,

@@ -374,6 +374,75 @@ pub(crate) async fn a_folder_is_only_a_list(
     assert!(log.iter().any(|e| e.action == "folder.created"));
 }
 
+/// AT-APR-08: an author takes back one of a folder's files, from its page. Nobody else can, and it isn't sent again.
+pub(crate) async fn an_author_can_take_one_back(
+    f: &Fixture,
+    author: &Who,
+    other: &Who,
+    reviewer: &Who,
+    admin: &Who,
+) {
+    let (org, project) = (f.orgs[0], f.objects[0][0]);
+    let risky: &[u8] = b"RISKY and wrong\r\n";
+    let (_, made) = create(f, author, &author.1, project, "Taken back").await;
+    let folder: Uuid = made["id"].as_str().unwrap().parse().unwrap();
+    let (_, sent) = add(f, author, folder, "Wrong.ps1", Ok(risky)).await;
+    assert_eq!(sent["result"], "sent");
+    assert_eq!(progress(f, author, folder, None).await, 200);
+    let files = f.store.tenant(org).folder_files(folder).await.unwrap();
+    let id = files[0].file.as_ref().map(|l| l.intake.id).ok().unwrap();
+    assert_eq!(settle(f, author, id).await["status"], "awaiting_approval");
+    let page = format!("/orgs/{org}/scripts/{id}");
+    let button = "popovertarget=\"withdraw\"";
+    assert!(text(f, author, &page).await.1.contains(button));
+    assert!(!text(f, reviewer, &page).await.1.contains(button));
+    let ours = "https://brigalow.test";
+    let withdraw = |who: Who, origin: &'static str| {
+        let path = format!("{page}/withdraw");
+        async move {
+            let body = format!("csrf={}&reason=Wrong+server", who.1);
+            let kind = "application/x-www-form-urlencoded";
+            post(f, &who, &path, origin, kind, body.into()).await.0
+        }
+    };
+    for who in [other, reviewer, admin] {
+        assert_eq!(withdraw(who.clone(), ours).await, 404);
+    }
+    let forged = (author.0.clone(), "wrong".to_string());
+    assert_eq!(withdraw(forged, ours).await, 403);
+    assert_eq!(withdraw(author.clone(), "https://evil.example").await, 403);
+    assert_eq!(settle(f, author, id).await["status"], "awaiting_approval");
+    assert_eq!(withdraw(author.clone(), ours).await, 303);
+    // A second tab, still open from before.
+    assert_eq!(withdraw(author.clone(), ours).await, 409);
+
+    let (_, shown) = text(f, author, &page).await;
+    assert!(shown.contains("You withdrew this script") && shown.contains("Wrong server"));
+    let request = format!("/orgs/{org}/requests/{id}");
+    let (_, shown) = text(f, reviewer, &request).await;
+    assert!(shown.contains("Withdrew it") && !shown.contains(">Rejected<"));
+    let one = settle(f, author, id).await;
+    assert_eq!(
+        (&one["status"], &one["failure"]),
+        (&json!("failed"), &json!("withdrawn"))
+    );
+    // For a script that sends folders, it ended without a signature, and sending the same file again changes nothing.
+    let path = format!("/v1/orgs/{org}/folders/{folder}");
+    let (_, all) = text(f, author, &path).await;
+    let all: Value = serde_json::from_str(&all).unwrap();
+    let file = &all["files"][0];
+    assert_eq!(
+        (&file["status"], &file["settled"]),
+        (&json!("rejected"), &json!(true))
+    );
+    assert!(
+        file["message"].as_str().unwrap().contains("withdrew it"),
+        "{file}"
+    );
+    let (_, again) = add(f, author, folder, "Wrong.ps1", Ok(risky)).await;
+    assert_eq!(again["result"], "same", "{again}");
+}
+
 /// AT-FLD-07: a script with a token can send a folder. The rules are the browser's, and only a person decides.
 pub(crate) async fn a_token_can_send_one(f: &Fixture, tokens: [&str; 2], reviewer: &Who) {
     let (org, project) = (f.orgs[0], f.objects[0][0]);

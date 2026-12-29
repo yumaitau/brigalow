@@ -515,6 +515,9 @@ async fn api_folder(
         let listed = file.file.as_ref().ok();
         let status = match listed {
             Some(l) if l.blocked_since => "blocked",
+            // Copies of the sending script that are already out there know this one, and fail the run for it. The message
+            // says that its author took it back.
+            Some(l) if crate::outcome::state(l) == "withdrawn" => "rejected",
             Some(l) => crate::outcome::state(l),
             None => LEFT_OUT,
         }

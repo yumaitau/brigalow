@@ -238,6 +238,7 @@ function Get-FailureText {
         'policy_changed' { return 'The signing policy changed while this was waiting.' }
         'gate_failed' { return 'A required automatic check failed.' }
         'release_window_required_or_exhausted' { return 'No release window was open.' }
+        'withdrawn' { return 'Whoever sent it withdrew it in Brigalow, so it wasn''t signed.' }
         'key_off' { return 'Your organisation has turned off the signing key.' }
         'record_changed' { return 'What was waiting to be signed no longer matched what was uploaded and approved. Tell your administrator straight away.' }
         'approver_blocked' { return 'Someone who approved this is not an approver any more, so it needs a new decision.' }

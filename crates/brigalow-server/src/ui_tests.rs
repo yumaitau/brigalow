@@ -912,6 +912,14 @@ fn withdrawn(viewer: &str) -> PageTemplate {
         at: NOW - 600,
         counts: true,
     }];
+    let earlier = Decided {
+        actor: "alex".into(),
+        decision: Decision::Approve,
+        reason: None,
+        at: NOW - 900,
+        counts: true,
+    };
+    progress.decisions.insert(0, earlier);
     shown(&listed, &content, viewer)
 }
 #[test]
@@ -926,6 +934,8 @@ fn only_the_author_can_withdraw_and_it_never_looks_like_a_fault() {
     let (author, reviewer) = (html(withdrawn("sam")), html(withdrawn("alex")));
     assert!(author.contains("You withdrew this script") && author.contains("Upload again"));
     assert!(reviewer.contains("Sam Riley withdrew this script"));
+    // An approval it already had is still there for anyone to see.
+    assert!(author.contains("Approved before that by") && author.contains("Alex Chen"));
     // It isn't a decision, so the way back is the author's own list.
     let crumb = author.split("class=\"crumb\"").nth(1).unwrap();
     let crumb = crumb.split("</p>").next().unwrap();

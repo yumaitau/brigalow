@@ -49,6 +49,9 @@ def status(upload):
         elif b"KEY_OFF" in content:
             upload["status"] = "failed"
             upload["failure"] = "key_off"
+        elif b"TAKEN_BACK" in content:
+            upload["status"] = "failed"
+            upload["failure"] = "withdrawn"
         elif b"TSA_DOWN" in content:
             upload["status"] = "failed"
             upload["failure"] = "timestamp_unavailable"

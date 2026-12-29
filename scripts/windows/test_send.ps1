@@ -282,6 +282,9 @@ try {
     $keyOffEditor = & $one 'Code [1]/KeyOff.ps1' '-ForEditor'
     Check 'key_off failure is reported as an error in -OneFile and -ForEditor' ($keyOffOne.Code -eq 3 -and $keyOffEditor.Code -eq 0 -and (& $marks $keyOffOne 'KeyOff.ps1') -contains '1 error Your organisation has turned off the signing key.' -and (& $marks $keyOffEditor 'KeyOff.ps1') -contains '1 error Your organisation has turned off the signing key.')
 
+    & $put 'Back.ps1' "TAKEN_BACK`r`n"
+    $backOne = & $one 'Code [1]/Back.ps1'
+    Check 'a file its author withdrew says so, and isn''t called a fault' ($backOne.Code -eq 3 -and (& $marks $backOne 'Back.ps1') -contains "1 error Whoever sent it withdrew it in Brigalow, so it wasn't signed.")
     & $put 'TsaDown.ps1' "TSA_DOWN`r`n"
     $tsaOne = & $one 'Code [1]/TsaDown.ps1'
     Check 'timestamp failure code is reported in plain English in -OneFile' ($tsaOne.Code -eq 3 -and (& $marks $tsaOne 'TsaDown.ps1') -contains "1 error The timestamp service isn't available.")

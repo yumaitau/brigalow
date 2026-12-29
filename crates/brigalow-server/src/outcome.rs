@@ -343,6 +343,14 @@ fn ended(
                 rows.push(("Why", Value::Quote(d.reason.clone().unwrap_or_default())));
             }
             rows.extend(time(theirs.map(|d| d.at).or(progress.closed_at)));
+            let approved = progress
+                .decisions
+                .iter()
+                .filter(|d| d.decision == Decision::Approve);
+            let approved: Vec<_> = approved.map(|d| people.full(&d.actor)).collect();
+            if !approved.is_empty() {
+                rows.push(("Approved before that by", text(all_of(approved))));
+            }
             rows.push((
                 NEXT,
                 text(match mine {

@@ -109,7 +109,7 @@ const FOLDERS: &str =
 macro_rules! settled {
     () => {
         "(i.deleted_at IS NULL AND i.state<>'failed' AND coalesce(r.state,'') NOT IN ('expired','failed')
-          AND (r.state IS DISTINCT FROM 'rejected' OR r.record->>'failure'='approval_denied')
+          AND (r.state IS DISTINCT FROM 'rejected' OR r.record->>'failure' IN ('approval_denied','withdrawn'))
           AND (r.state IS DISTINCT FROM 'signed' OR EXISTS (SELECT 1 FROM brigalow.signing_keys k
                WHERE k.org_id=r.org_id AND k.id=(r.record->'key'->'key'->>'id')::uuid AND k.record->>'state'='active')))"
     };

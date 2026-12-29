@@ -394,16 +394,19 @@ pub async fn page(
             .flat_map(|p| &p.decisions)
             .map(|d| {
                 let approved = d.decision == Decision::Approve;
+                let theirs = !approved && d.actor == request.requester;
                 Entry {
                     who: people.full(&d.actor),
                     label: match approved {
                         true if !d.counts => "Approved, but no longer counts",
                         true => "Approved",
+                        false if theirs => "Withdrew it",
                         false => "Rejected",
                     },
                     tone: match approved {
                         true if !d.counts => "warn",
                         true => "ok",
+                        false if theirs => "",
                         false => "bad",
                     },
                     at: When(d.at),

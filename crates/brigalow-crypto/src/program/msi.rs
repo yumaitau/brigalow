@@ -22,8 +22,10 @@ const MAX_STREAM: u64 = 64 * 1_048_576;
 const MAX_ROWS: usize = 100_000;
 const MAX_STRINGS: usize = 1_000_000;
 const MAX_DEPTH: usize = 32;
-/// Streams and folders. Finding one can mean walking past all the others, so this also limits how long reading takes.
-const MAX_ENTRIES: usize = 10_000;
+const MAX_ENTRIES: usize = 100_000;
+/// Streams and folders in a new upload. Finding one can mean walking past all the others, so this also limits how long
+/// reading takes. It isn't checked again later, or a signed copy of an older upload couldn't be put together.
+const MAX_PARTS: usize = 10_000;
 /// Text in the rows Brigalow reads. An installer keeps each piece of text once, however many rows use it, so a small file
 /// could otherwise ask for the same long one to be read 100,000 times.
 const MAX_TEXT: usize = 50 * 1_048_576;
@@ -261,7 +263,7 @@ impl Installer {
         let mut out = Self {
             file,
             file_len,
-            // The tables are read once here and once to describe them.
+            // For a new upload, the tables are read once to measure them and once to describe them.
             read_left: file_len.saturating_mul(4).max(1_048_576),
             strings: vec![],
             wide: false,
@@ -285,9 +287,16 @@ impl Installer {
             let columns = out.tables.entry(row[0].text().into()).or_default();
             columns.push((row[2].text().into(), kind));
         }
+        Ok(out)
+    }
+    /// Whether there's more in it than Brigalow accepts in a new upload.
+    pub fn fits(&mut self) -> Read<()> {
+        if crate::artifact::crowded(&self.file, MAX_PARTS) {
+            return Err(ProgramError::TooMuch);
+        }
         let mut text = 0usize;
         for (table, columns) in READ {
-            for row in out.table(table, columns)? {
+            for row in self.table(table, columns)? {
                 text = row
                     .iter()
                     .fold(text, |n, c| n.saturating_add(c.text().len()));
@@ -296,7 +305,7 @@ impl Installer {
         if text > MAX_TEXT {
             return Err(ProgramError::TooMuch);
         }
-        Ok(out)
+        Ok(())
     }
     /// A stream by its plain name. Tables start with "!".
     fn named(&mut self, name: &str) -> Read<Option<Vec<u8>>> {
@@ -472,11 +481,7 @@ impl Installer {
     }
 }
 fn compound(file: &[u8]) -> Read<CompoundFile<Cursor<Vec<u8>>>> {
-    let file = CompoundFile::open(Cursor::new(file.to_vec())).map_err(|_| DAMAGED)?;
-    if crate::artifact::crowded(&file, MAX_ENTRIES) {
-        return Err(ProgramError::TooMuch);
-    }
-    Ok(file)
+    CompoundFile::open(Cursor::new(file.to_vec())).map_err(|_| DAMAGED)
 }
 fn root(name: &str) -> PathBuf {
     Path::new("/").join(name)
