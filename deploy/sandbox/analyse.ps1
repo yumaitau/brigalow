@@ -196,9 +196,9 @@ class Collector : System.Management.Automation.Language.AstVisitor2 {
         } else { $this.Strange($a, 'sets a variable in an unusual way') }
         return 'Continue'
     }
-    [System.Management.Automation.Language.AstVisitAction] VisitForEachStatement([System.Management.Automation.Language.ForEachStatementAst]$a) { $this.Named($a.Variable); $this.Note($a.Variable.VariablePath.UserPath, $null); $this.From($a.Variable.VariablePath.UserPath, $a.Condition); return 'Continue' }
+    [System.Management.Automation.Language.AstVisitAction] VisitForEachStatement([System.Management.Automation.Language.ForEachStatementAst]$a) { $this.CheckAssignTarget($a.Variable); $this.Named($a.Variable); $this.Note($a.Variable.VariablePath.UserPath, $null); $this.From($a.Variable.VariablePath.UserPath, $a.Condition); return 'Continue' }
     [System.Management.Automation.Language.AstVisitAction] VisitParameter([System.Management.Automation.Language.ParameterAst]$a) {
-        $this.Named($a.Name); $this.Note($a.Name.VariablePath.UserPath, $null); $this.From($a.Name.VariablePath.UserPath, $a)
+        $this.CheckAssignTarget($a.Name); $this.Named($a.Name); $this.Note($a.Name.VariablePath.UserPath, $null); $this.From($a.Name.VariablePath.UserPath, $a)
         if ($a.DefaultValue) { $this.Defaults.Add($a) }
         return 'Continue'
     }
@@ -1188,6 +1188,7 @@ function Test-Text($Node) {
 
 # A function with the name of one of PowerShell's own commands would be used instead of it.
 foreach ($f in $seen.Functions) { if ($allowed.Contains($f) -or $aliases.ContainsKey($f) -or $windowsReads.ContainsKey($f)) { Add-Finding 'not-plain' 'medium' "This script replaces PowerShell's own $f with a function" 1 } }
+$ownCalls = [System.Collections.Generic.List[object]]::new()
 foreach ($c in $seen.Commands) {
     $raw = $c.GetCommandName()
     $isDot = $c.InvocationOperator -eq [System.Management.Automation.Language.TokenKind]::Dot
@@ -1207,6 +1208,7 @@ foreach ($c in $seen.Commands) {
     $name = if ($aliases.ContainsKey($raw)) { $aliases[$raw] } elseif ($aliases.ContainsKey($base)) { $aliases[$base] } else { $base }
     if (-not $exists.ContainsKey($name)) { $exists[$name] = [bool](Get-Command -Name $name -ErrorAction Ignore) }
     $isLocal = (-not $hasPath) -and (-not $isDot) -and (-not $exists[$name]) -and (-not $aliases.ContainsKey($raw)) -and $defined.ContainsKey($raw) -and ($defined[$raw] -lt $c.Extent.StartOffset)
+    if ($isLocal) { $ownCalls.Add($c) }
     if (-not $hasPath -and -not $isDot -and -not $isLocal -and -not $raw.Contains('`') -and (Test-WindowsRead $c $name)) {
         $reads.Add($(if ($name -eq 'Import-Module') { "Import-Module $($c.CommandElements[1].Value)" } else { $name }))
         continue
@@ -1559,14 +1561,48 @@ if ($null -ne $ast.ScriptRequirements) {
         Add-Finding 'loads-code' 'medium' "Requires a .NET assembly: $asm" 1
     }
 }
+# Some of Windows' own modules bring other names for their commands, and a name like that wins over a script's own
+# function. "icim" becomes Invoke-CimMethod once CimCmdlets is loaded. Those names have no dash, or are one of these.
+$otherNames = '^(?i)[a-z]+-(Volume|FileSystemCache|PhysicalDisk|DiskSNV|Storage|SmbClient|Appx|AppPackage|AppSharedPackage|AppProvisioned|ProvisionedApp|WindowsUnattend|WindowsFeature|GPPermission|VM)'
+$otherReads = '^(?i)Get-(VMCheckpoint|GPPermissions|AppProvisioned\w*|AppxProvisioned\w*|ProvisionedApp\w*)$'
+# Some modules bring functions, which can replace a script's own when it's started with powershell -File. This sandbox
+# doesn't have them, so it can't look. Once one could be loaded, only a function that sounds as if it reads is still the
+# script's own, and not if it's in one of these families, because those commands can reach another computer.
+$families = '^(?i)[a-z]+-(Cim|Net|Smb|Dns|Disk|Partition|Volume|Storage|FileStorage|FileShare|Physical|Virtual|Masking|Initiator|Target|Pnp|Print|Mp|Windows|ServerManager)'
+$onlyRead = '^(?i)(Get|Test|Show|Find|Measure|Write|ConvertTo|ConvertFrom|Select|Group|Compare|Join|Split|Resolve)-'
+# The modules these come from have no functions, or are always there.
+$noFunctions = '^(?i)(Get-AD|Search-AD|Get-Local|Import-Module (ActiveDirectory|Microsoft\.PowerShell\.LocalAccounts)$|Get-(Acl|AuthenticodeSignature|ComputerInfo|HotFix|Service)$)'
+# Asking about a command loads the module it's in.
+$asked = @(foreach ($c in $seen.Commands) {
+    if ((Get-CommandNamed $c) -notin 'Get-Command', 'Get-Help') { continue }
+    $about = @($c.CommandElements | Select-Object -Skip 1 | Where-Object { $_ -isnot [System.Management.Automation.Language.CommandParameterAst] })
+    $about = if ($about.Count -and $about[0] -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $about[0].Value } else { '?' }
+    if (-not $allowed.Contains($about) -and $about -notmatch '^[\w.-]+\.exe$') { $about }
+})
+$loadsAnything = @($asked | Where-Object { -not $windowsReads.ContainsKey($_) }).Count
+$loadsFunctions = @(@($asked) + @($reads) | Where-Object { $_ -and $_ -notmatch $noFunctions }).Count
+foreach ($c in $ownCalls) {
+    $own = $c.GetCommandName()
+    if ($own -notmatch '-') { Add-Finding 'not-plain' 'medium' "Calls its own function $own. Windows can have a command with the same short name, and would run that. A name like Get-Total, with a dash, is safer" $c.Extent.StartLineNumber }
+    elseif (($own -match $otherNames -and $own -notmatch $onlyRead) -or $own -match $otherReads) { Add-Finding 'not-plain' 'medium' "Calls its own function $own, which could also be the name of a Windows command" $c.Extent.StartLineNumber }
+    elseif ($loadsAnything -or ($loadsFunctions -and ($own -notmatch $onlyRead -or $own -match $families))) { Add-Finding 'not-plain' 'medium' "Calls its own function $own, and can load a Windows module that has a command of the same name" $c.Extent.StartLineNumber }
+}
 # A module manifest has no commands, but it can name files that run as soon as someone imports the module. PowerShell
-# checks the signature on a script, but never on a program.
-if ([IO.Path]::GetExtension($Path) -eq '.psd1') {
-    $table = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.HashtableAst] }, $false)
+# checks the signature on a script, but never on a program. A signature doesn't cover a file's name, so a script that's
+# only a table can be turned into a manifest later. These are the only commands a manifest can use.
+$isManifest = [IO.Path]::GetExtension($Path) -eq '.psd1'
+$couldBeManifest = $isManifest -or -not ($seen.Commands | Where-Object { $_.GetCommandName() -notin 'Import-LocalizedData', 'ConvertFrom-StringData', 'Write-Host', 'Out-Host', 'Join-Path' })
+foreach ($table in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.HashtableAst] }, $true)) {
     foreach ($pair in $table.KeyValuePairs) {
         $key = if ($pair.Item1 -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $pair.Item1.Value } else { '' }
-        if (-not $key) { Add-Finding 'loads-code' 'medium' "Works out the name of a setting: $($pair.Item1.Extent.Text)" $pair.Item1.Extent.StartLineNumber }
-        if ($key -notmatch '^(?i)(RootModule|ModuleToProcess|NestedModules|RequiredModules|RequiredAssemblies|ScriptsToProcess|TypesToProcess|FormatsToProcess)$') { continue }
+        # A number can't be one of the names that matter.
+        if (-not $key -and $couldBeManifest -and $pair.Item1 -isnot [System.Management.Automation.Language.ConstantExpressionAst]) { Add-Finding 'loads-code' 'medium' "Works out the name of a setting: $($pair.Item1.Extent.Text)" $pair.Item1.Extent.StartLineNumber }
+        if ($key -notmatch '^(?i)(RootModule|ModuleToProcess|NestedModules|RequiredModules|RequiredAssemblies|ScriptsToProcess|TypesToProcess|FormatsToProcess|StartupScript|ModulesToImport|AssembliesToLoad)$') { continue }
+        # PowerShell turns anything else into text, so RootModule = 1 loads 1.dll.
+        if ($couldBeManifest) {
+            $odd = $pair.Item2.Find({ param($n) ($n -is [System.Management.Automation.Language.ConstantExpressionAst] -and $n -isnot [System.Management.Automation.Language.StringConstantExpressionAst]) -or ($n -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.VariablePath.UserPath -ne 'null') -or $n -is [System.Management.Automation.Language.CommandAst] -or $n -is [System.Management.Automation.Language.BinaryExpressionAst] -or $n -is [System.Management.Automation.Language.UnaryExpressionAst] }, $true)
+            if ($odd) { Add-Finding 'loads-code' 'medium' "Works out what importing this module loads: $key = $($pair.Item2.Extent.Text)" $odd.Extent.StartLineNumber }
+        }
         foreach ($text in $pair.Item2.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] -or $n -is [System.Management.Automation.Language.ExpandableStringExpressionAst] }, $true)) {
             if (-not $text.Value) { continue }
             # The usual case: a script module beside the manifest, which needs a signature of its own.

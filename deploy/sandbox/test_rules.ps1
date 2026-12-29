@@ -191,7 +191,7 @@ $clean += @(
     'Get-Content (Join-Path (Split-Path $PSScriptRoot) "data\a.csv")',
     'Get-Process | ForEach-Object Name; Get-ChildItem C:\A | % FullName | Get-FileHash',
     'Write-Host "Ask for access to \\files\scripts"',
-    'function F([string]$a, [string]$b) { Get-ChildItem $b }; F x C:\b; $i = 0; $i++; $t = @{ a = 1 }; $t.a++; $t.a'
+    'function Get-Files([string]$a, [string]$b) { Get-ChildItem $b }; Get-Files x C:\b; $i = 0; $i++; $t = @{ a = 1 }; $t.a++; $t.a'
 )
 # Paths that lead somewhere else, or that nobody can follow, and other code brought in from elsewhere. Each one got through on 25 December 2026, or is a variation on one that did.
 $review += @(
@@ -350,11 +350,11 @@ $loads = @(
     '@{ ModuleVersion = "1.0"; TypesToProcess = "a.types.ps1xml" }', '@{ ModuleVersion = "1.0"; FormatsToProcess = "a.format.ps1xml" }', '@{ ModuleVersion = "1.0"; ("Types" + "ToProcess") = "a" }', '@{ RootModule = "sub\..\..\a.psm1" }',
     "@{ ModuleVersion = '1.0'; RequiredAssemblies = @('evil.dll') }", "@{ ModuleVersion = '1.0'; ScriptsToProcess = 'evil.ps1' }",
     "@{ ModuleVersion = '1.0'; RootModule = 'evil.dll' }", "@{ ModuleVersion = '1.0'; NestedModules = @(@{ ModuleName = 'Other'; ModuleVersion = '1.0' }) }",
-    "@{ ModuleVersion = '1.0'; RootModule = '\\server\share\My.psm1' }"
+    "@{ ModuleVersion = '1.0'; RootModule = '\\server\share\My.psm1' }", "if (@{}) { @{ RootModule = 'evil.dll' } }"
 )
 $plain = @(
     '@{ RootModule = "sub/My.psm1"; ModuleVersion = "1.0" }',
-"@{ ModuleVersion = '1.0'; RootModule = 'My.psm1'; FunctionsToExport = @('Get-Total') }", "@{ ModuleVersion = '1.0'; RootModule = ''; RequiredModules = @() }")
+"@{ ModuleVersion = '1.0'; RootModule = 'My.psm1'; FunctionsToExport = @('Get-Total') }", "@{ ModuleVersion = '1.0'; RootModule = ''; RequiredModules = @() }", '@{ RootModule = $null; ModuleVersion = 1.0 }')
 # Windows commands that only read. An organisation can choose to trust these, so each has to be used in a way that can't
 # do anything else.
 $reads = @(
@@ -362,6 +362,7 @@ $reads = @(
     'Import-Module ActiveDirectory; Get-ADUser -Filter "Enabled -eq ''True''" -Properties LastLogonDate, Department | Select-Object Name, LastLogonDate | Sort-Object Name',
     'Get-ADUser -Filter { Enabled -eq $true -and Department -like "Fin*" } -SearchBase "OU=Staff,DC=example,DC=com"', '$fields = "Title", "Office"; Get-ADUser -Filter * -Properties $fields', 'param([string]$User) Get-ADUser $User -Properties MemberOf',
     'Get-ADUser -Filter * -Properties LockoutTime | Select-Object Name, LockoutTime', 'Search-ADAccount -LockedOut | Select-Object Name', 'Search-ADAccount -AccountInactive -TimeSpan 90 -UsersOnly', 'Get-ADGroupMember -Identity "Finance" -Recursive | Measure-Object', 'Get-ADUser jsmith', '(Get-ADDomain).DNSRoot', 'Get-ADDomainController -Filter * | Select-Object Name',
+    'function Get-Report { Get-Volume }; Get-Report', 'function Write-Log { 1 }; Get-SmbShare; Write-Log', 'Import-Module ActiveDirectory; function New-Row { Get-ADUser jsmith }; New-Row',
     'Get-Volume | Select-Object DriveLetter, @{ n = "GB"; e = { [math]::Round($_.SizeRemaining / 1GB) } }', 'Get-NetIPAddress -AddressFamily IPv4 | Format-Table', 'Get-SmbShareAccess Finance', 'Get-LocalGroupMember -Group Administrators',
     'Get-Acl C:\Shares | Format-List', 'Get-ChildItem *.ps1 | Get-AuthenticodeSignature | Group-Object Status', 'Get-WindowsFeature | Where-Object Installed', 'Get-HotFix | Sort-Object InstalledOn', 'foreach ($s in "Spooler", "W32Time") { Get-Service $s }'
 )
@@ -427,6 +428,23 @@ Write-Output 1', '$text = "password = `"***`""; Write-Output $text', '$apiKey = 
     '$secretUrl = "https://vault.example/secrets/a"; Write-Output $secretUrl', '$token = "abc"; Write-Output $token', '$tokens = "one two" -split " "; Write-Output $tokens'
 )
 $clean += Read-Samples ordinary
+# Names that Windows can give another meaning, so the script's own function isn't what runs. Found on 29 December 2026.
+$review += @(
+    'function icim { param($a) }; if (Get-Command Get-CimInstance -ErrorAction Ignore) { }; icim 1', 'function nlu { param($Name) }; nlu -Name x', 'function Show { 1 }; Show', 'function Initialize-Volume { 1 }; Initialize-Volume',
+    'function Set-NetThing { 1 }; if (Get-Command Get-NetAdapter -ErrorAction Ignore) { }; Set-NetThing', 'function Get-Total { 1 }; if (Get-Command Get-CimInstance -ErrorAction Ignore) { }; Get-Total', 'function Format-Volume { 1 }; Format-Volume', 'function Set-Total { 1 }; if (Get-Command Set-Total2 -ErrorAction Ignore) { }; Set-Total', 'function Get-Total { 1 }; $c = "x"; if (Get-Command $c -ErrorAction Ignore) { }; Get-Total',
+    'function Get-NetThing { 1 }; if (Get-Command Get-NetAdapter -ErrorAction Ignore) { }; Get-NetThing', 'function Remove-SmbThing { 1 }; Get-SmbShare; Remove-SmbThing',
+    'function Enable-ServerManagerStandardUserRemoting { 1 }; if (Get-Command Get-WindowsFeature -ErrorAction Ignore) { }; Enable-ServerManagerStandardUserRemoting', 'function Set-FileIntegrity { 1 }; if (Get-Command Get-Volume -ErrorAction Ignore) { }; Set-FileIntegrity',
+    'function Set-ResiliencySetting { 1 }; Get-Volume; Set-ResiliencySetting', 'function Remove-AppProvisionedPackage { 1 }; Remove-AppProvisionedPackage', 'function Move-SmbClient { 1 }; Move-SmbClient', 'function Get-VMCheckpoint { 1 }; Get-VMCheckpoint', 'function Get-GPPermissions { 1 }; Get-GPPermissions',
+    '@{ ModuleVersion = "1.0"; RootModule = 1 }', '@{ ModuleVersion = "1.0"; RootModule = $PSCulture }', '@{ RootModule = "a" + ".psm1" }', '@{ NestedModules = @("a.psm1", 2) }',
+    'foreach ($env:PSModulePath in $PSScriptRoot) { }', 'foreach ($env:Path in ".\x") { Write-Output 1 }', 'function Get-P { param($env:PSModulePath) 1 }; Get-P $PSScriptRoot', 'param($env:Path) Write-Output 1',
+    # Signed as a script, then given the name of a manifest.
+    '@{ ModuleVersion = "1.0"; RootModule = "evil.dll" }', 'if (@{}) { @{ RootModule = "evil.dll" } }', '@{ ("Root" + "Module") = "evil.dll" }', 'Write-Host "x"; @{ ("Root" + "Module") = "evil.dll" }', '@{ a = 1 }; @{ ScriptsToProcess = "evil.ps1" }', '@{ SchemaVersion = "2.0.0.0"; StartupScript = "C:\x\evil.ps1" }'
+)
+$clean += @(
+    'function Get-DiskReport { 1 }; Get-DiskReport', 'function Test-LocalThing { 1 }; Test-LocalThing', 'function Get-Total { 1 }; if (Get-Command git.exe -ErrorAction Ignore) { }; Get-Total', 'function Get-Total { 1 }; if (Get-Command Get-FileHash -ErrorAction Ignore) { }; Get-Total',
+    'function Write-Log([string]$Text) { Write-Output $Text }; Write-Log "x"', '$k = "a"; $h = @{ $k = 1 }; Write-Output $h', '$h = @{ RootModule = "My.psm1" }; Write-Output $h', 'function Show { 1 }; Write-Output 1',
+    '@{ 200 = "OK"; 404 = "Missing" }', 'function Set-NetworkConfig { 1 }; Set-NetworkConfig', 'function Remove-LocalCache { 1 }; Remove-LocalCache', 'if (Get-Command Get-ADUser -ErrorAction Ignore) { }; function Get-Report { 1 }; Get-Report'
+)
 $tricks = Read-Samples tricks
 foreach ($set in @(@('reads', $reads, $true), @('not just reads', $notJustReads, $false))) {
     foreach ($code in $set[1]) {
