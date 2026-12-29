@@ -63,7 +63,7 @@ A script is one piece of text, so its signature covers all of it. An Office file
 
 ## Programs and installers
 
-A program ends in `.exe`, or `.dll` if it's a library that other programs use. An installer ends in `.msi`. Brigalow can sign all three, if you turn it on.
+A program ends in `.exe`, or in `.dll` or `.ocx` if it's a part that other programs use. An installer ends in `.msi`. Brigalow can sign all of them, if you turn it on.
 
 The signature covers the whole file, as it does for a script. Two things are different:
 
@@ -88,7 +88,7 @@ Brigalow doesn't sign whatever it's given. Every script goes through the same ch
 
 | Result | What Brigalow does | Example |
 |---|---|---|
-| Harmless | Signs it straight away | A script that lists large files |
+| Harmless | Waits for a reviewer at a new site. You can choose to have these signed straight away | A script that lists large files |
 | Risky | Waits for a reviewer, who can't be the author | A script that restarts a service |
 | Dangerous | Blocks it. Nobody can override that | A script that downloads code and runs it |
 
@@ -262,7 +262,7 @@ $total = 1..10 | Measure-Object -Sum
 Write-Output "Hello $Name, the total is $($total.Sum)"
 ```
 
-**What Brigalow decided:** nothing risky found, so it was signed automatically. That took about a minute from upload.
+**What Brigalow decided:** nothing risky found, so it was signed automatically. That took about a minute from upload. A new site sends every script to a reviewer until you choose otherwise.
 
 **What was added:** a block that starts like this and runs for about 60 lines.
 
@@ -291,6 +291,8 @@ Issuer : CN=Yuma IT Brigalow Test Root,O=Yuma IT
 Signature verification: ok
 ```
 
+That's the test certificate we used. On your site, it has your organisation's name.
+
 | Line | What it tells you |
 |---|---|
 | **Current** and **Calculated** match | The script hasn't changed since it was signed |
@@ -315,7 +317,7 @@ Choose the version that fits your listener.
 ::: say
 "Scripts are small programs our IT people write to get work done. They're powerful, so attackers like them too. Today a computer can't tell our scripts from an attacker's.
 
-With Brigalow, each script is checked for malware, read by a set of rules and tried out in a sealed computer. Harmless ones are approved automatically. Risky ones go to a second person, who can't be the author. Dangerous ones are blocked, and nobody can wave them through.
+With Brigalow, each script is checked for malware, read by a set of rules and tried out in a sealed computer. Then a second person, who can't be the author, reads it. If we choose to, we can let the harmless ones through without that. Dangerous ones are blocked, and nobody can wave them through.
 
 Approved scripts get a digital seal. The key that makes the seal is locked in special hardware in Australia, and can't be copied. Everything is written to a log that shows if it's been tampered with, and our security team gets a copy as it happens.
 
@@ -371,7 +373,7 @@ Yes, if you turn it on. People upload Word, Excel and PowerPoint files the same 
 Signed macros ran in Excel, Word and PowerPoint 2024 with Office's strictest settings. Unsigned and altered ones didn't. Excel in Microsoft 365 Apps gave the same results. We haven't finished testing Word and PowerPoint there, or tested older versions, so test yours first. Office needs updates from about March 2021 or later.
 
 **Does this cover programs and installers?**
-Yes, if you turn it on. It takes `.exe`, `.dll` and `.msi` files up to 50 MB, and a person decides on every one. It doesn't sign Windows drivers, or files someone else has already signed. Without App Control, Windows still runs unsigned programs.
+Yes, if you turn it on. It takes `.exe`, `.dll`, `.ocx` and `.msi` files up to 50 MB, and a person decides on every one. It doesn't sign Windows drivers, or files someone else has already signed. Without App Control, Windows still runs unsigned programs.
 
 **Can we use a certificate from a public authority instead?**
 Brigalow signs with the certificate you give its key. For files that you only use on your own computers, your own authority is simpler, and you control it.

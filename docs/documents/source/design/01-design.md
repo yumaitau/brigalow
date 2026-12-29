@@ -128,7 +128,7 @@ The picture shows scripts. An Office file, program or installer never goes strai
 
 | Limit | Value |
 |---|---|
-| File types | `.ps1`, `.psm1`, `.psd1` and `.ps1xml`. Office files with macros, and `.exe`, `.dll` and `.msi` files, if they're turned on. Administrators can limit these for each person |
+| File types | `.ps1`, `.psm1`, `.psd1` and `.ps1xml`. Office files with macros, and `.exe`, `.dll`, `.ocx` and `.msi` files, if they're turned on. Administrators can limit these for each person |
 | File size | 20 MB, or 50 MB for a program or installer |
 | Upload size and count | 100 MB and 20 files. A folder can have 1,000 files, sent one at a time |
 | Uploads being received at the same time | 2. Others wait their turn |
@@ -175,7 +175,7 @@ A reviewer who downloads the code gets a text file, never the Office file, so no
 
 ## Programs and installers
 
-This is off unless you set `programs = true` for a project. Then the portal also accepts `.exe`, `.dll` and `.msi` files. They use the same page, malware scan, threat lists, approvals and audit log as scripts. This is what differs:
+This is off unless you set `programs = true` for a project. Then the portal also accepts `.exe`, `.dll`, `.ocx` and `.msi` files. They use the same page, malware scan, threat lists, approvals and audit log as scripts. This is what differs:
 
 | Step | What happens |
 |---|---|
@@ -323,7 +323,7 @@ This is also how to sign a program bigger than 50 MB, using `signtool`, `osslsig
 | `rechecks` | When each signed file was last checked again, what was found, and who read it | Yes, by the scheduler and by reviewers |
 | `rate_limits` | Recent request counts | Yes, and old ones are cleared |
 
-Some names say *script* because scripts came first. Those tables hold every kind of upload. A few tables aren't listed: used request IDs, release windows, signed checkpoints, and records for the optional certificate authority.
+Some names say *script* because scripts came first. Those tables hold every kind of upload. A few tables aren't listed: folders, files kept past their period, used request IDs, release windows, signed checkpoints, and records for the optional certificate authority.
 
 **Keeping organisations apart.** Every table that holds an organisation's data records which one it belongs to. The database itself enforces that, so a mistake in the code can't show one organisation another's data.
 
@@ -390,7 +390,7 @@ Pipelines use a short-lived identity from the build system, or an API token limi
 
 **What the chain proves.** Changing, moving or removing an entry breaks every link after it. Anyone can check that with `brig audit verify`, without trusting the server.
 
-**What it doesn't prove.** Someone with full control of the database could remove the newest entries, or rebuild the whole chain. A second copy shows that: your SIEM's, or a signed checkpoint. Checkpoints need an HSM connected through PKCS#11, so on Azure Key Vault, use the SIEM.
+**What it doesn't prove.** Someone with full control of the database could remove the newest entries, or rebuild the whole chain. A second copy shows that: your SIEM's, or a signed checkpoint. Checkpoints can use a key in your own HSM or in Key Vault, but we've tested Key Vault only with a stand-in and our Azure templates don't set it up. On Azure, use the SIEM.
 
 # Things it does by itself
 

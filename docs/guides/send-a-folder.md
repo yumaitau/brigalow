@@ -40,7 +40,7 @@ Your session lasts up to an hour. The script signs in again by itself if it need
 
 **With a token,** leave out `-Application` and paste the token when it asks. It isn't an option on the command line, because Windows can keep a record of commands.
 
-![While it waits for the checks. We've covered our address](../proof/folders/send-progress.png)
+![While it waits for the checks. The address is hidden](../proof/folders/send-progress.png)
 
 It stops once every file has been checked. **Files that need a reviewer don't hold it up.** Run the same command again when they've decided, and it collects them.
 
@@ -57,7 +57,7 @@ It stops once every file has been checked. **Files that need a reviewer don't ho
 
 ## Read the result
 
-![When it finishes. We've covered our address and IDs](../proof/folders/send-console.png)
+![When it finishes. The address and IDs are hidden](../proof/folders/send-console.png)
 
 Signed copies are in the same places under `-SignedFolder`. `Signing results.csv`, next to them, lists every file:
 
@@ -111,4 +111,4 @@ After that, run the same command again. It keeps a short list of what it has sen
 - **Send programs and installers.** Each one needs a note about where it came from, so upload those on the **Scripts** page.
 - **Go faster than the checks.** Each file gets a new sandbox. On Azure, 120 small scripts took [28 minutes](../proof/folders/README.md#a-bigger-folder).
 
-We test it with every change, in Windows PowerShell 5.1 and PowerShell 7 (AT-FLD-08).
+We test it with every change, in Windows PowerShell 5.1 and PowerShell 7.

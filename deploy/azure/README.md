@@ -1,6 +1,6 @@
 # Azure deployment (Australia)
 
-A small single-instance deployment for testing Brigalow, including the script portal. `main.bicep` accepts only `australiaeast` or `australiasoutheast`; every regional resource uses that one location. The two private DNS zones are global Azure objects, and hold only the internal addresses of the database and the vault.
+A small, single-instance deployment of Brigalow, including the script portal. The *Azure Deployment Guide*, section 11, says what to change before real use. `main.bicep` accepts only `australiaeast` or `australiasoutheast`; every regional resource uses that one location. The two private DNS zones are global Azure objects, and hold only the internal addresses of the database and the vault.
 
 | Part | Service |
 | --- | --- |
@@ -114,6 +114,7 @@ All of them are in Key Vault. `deploy.py` makes the passwords in memory and pipe
 | Database owner's password | `db-owner-password` | Database set-up jobs only. Brigalow can't read it |
 | Password that fetches the sandbox image | `sandbox-registry-password` | Brigalow |
 | Each threat feed's password | `threat-feed-<name>` | Brigalow |
+| The key that signs webhook messages | `webhook-key` | Brigalow |
 
 Everything else signs in with a managed identity and has no password: the vault, the audit log, email, the image registry and Azure itself.
 

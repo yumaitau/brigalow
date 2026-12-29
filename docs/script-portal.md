@@ -8,7 +8,7 @@ It can also sign [Office macros](#office-files-with-macros) and [programs and in
 
 ## What happens to a script
 
-1. **Upload.** `.ps1`, `.psm1` or `.psd1`, up to 20 MB each and 100 MB together, 20 at a time. Add a ticket number if you use them.
+1. **Upload.** `.ps1`, `.psm1`, `.psd1` or `.ps1xml`, up to 20 MB each and 100 MB together, 20 at a time. Add a ticket number if you use them.
 2. **Malware scan** with ClamAV.
 3. **Code review rules**, using PowerShell's own parser.
 4. **Sandbox run.** The script runs as an unprivileged user in a new container with no network. Brigalow records the programs it starts, files it writes or deletes and connections it attempts.
@@ -141,7 +141,7 @@ On Azure, `deploy.py` sets it to 6. **Azure allows about 300 new containers an h
 
 Build the sandbox from `deploy/sandbox` and rebuild it daily: malware signatures are baked in because the sandbox has no network. Never give it a route out, a cloud identity or access to other systems. With `kind = "http"`, isolation is your responsibility.
 
-**To try scripts on Windows as well,** build `deploy/sandbox-windows` and give its address as `windows_url`, or its image as `windows_image` on Azure. It's a separate container, with the same token and the same isolation. [Decision 0016](decisions/0016-windows-sandbox.md) says what it changes, and what it can't see.
+**To try scripts on Windows as well,** build `deploy/sandbox-windows` and give its address as `windows_url`. On Azure, `--windows-sandbox` does this for you, and SOP 23 has the steps. It's a separate container, with the same token and the same isolation. [Decision 0016](decisions/0016-windows-sandbox.md) says what it changes, and what it can't see.
 
 An `intake` key signs only files that went through these checks. Requests to sign a digest directly with it are refused.
 
@@ -154,7 +154,7 @@ curl --fail -H "Authorization: Bearer $BRIGALOW_TOKEN" "https://brigalow.example
 curl --fail -H "Authorization: Bearer $BRIGALOW_TOKEN" "https://brigalow.example/v1/orgs/$ORG/scripts/$ID/signed" -o Get-Report.ps1
 ```
 
-That uses an API token. A GitHub Actions pipeline can [sign in without one](guides/pipelines.md).
+That uses an API token. Pipelines on GitHub, GitLab and Azure DevOps can [sign in without one](guides/pipelines.md).
 
 The answer to an upload also has a list of `warnings`, usually empty. `unix-line-endings` means that saving the signed copy in an editor could break its signature. If your pipeline gets its scripts from Git on Linux, add `*.ps1 text=auto eol=crlf` to `.gitattributes` in the repository with your originals, and the same for `*.psm1` and `*.psd1`. Don't leave out `=auto`, because plain `text` damages UTF-16 scripts.
 

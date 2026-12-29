@@ -49,7 +49,7 @@ Never let production computers trust the test certificate. Anyone who can get a 
 | Who can reach the site | List your office and VPN ranges. Nobody else can connect | Network team |
 | Whether it's on the internet at all | On, but closed to everyone except the ranges you list. If your rules need it off the internet, choose that now, because it can't be changed later (section 5.3) | Network and security teams |
 | Network range | Brigalow's own network uses `10.60.0.0/16`. If you'll connect it to a network that already uses that, choose another now with `--network` (section 5.3) | Network team |
-| Certificate authority | Your organisation's own. A throwaway one is fine for a test site | Security team |
+| Certificate authority | Your organisation's own. Brigalow can't use every kind, so do the checks in section 9 before you install. A throwaway one is fine for a test site | Security team |
 | Name on the certificate | What people will recognise, such as *Example Department Script Signing*. Windows also shows it when someone installs a signed program, so choose one that suits both | Security team |
 | Timestamps | On. They keep signatures valid after the certificate expires. The service sees fingerprints only, but may be overseas | Security team |
 | How many approvals | 1 to start | System owner |
@@ -104,7 +104,8 @@ Use the [Azure pricing calculator](https://azure.microsoft.com/pricing/calculato
 | Brigalow | Key Vault, through its private endpoint | 443 | Yes |
 | Internet | Key Vault | any | **No** |
 | Brigalow | Entra ID, Azure, data collection endpoint | 443 | Yes |
-| Brigalow | Microsoft Graph and your threat feeds, if you use them | 443 | Yes |
+| Brigalow | Microsoft Graph, your threat feeds, build systems and webhook, if you use them | 443 | Yes |
+| Brigalow | The timestamp service | 80 or 443 | Yes |
 | Brigalow | Anywhere else | any | Yes. The template doesn't limit it. A firewall can (section 11) |
 
 ## Azure permissions
@@ -309,7 +310,7 @@ These need Entra ID P1. Temporary access and access reviews need P2 or Entra ID 
 ::: danger
 Every run of the `app` stage starts from nothing, so keep the full command in the `app-command` file, change it there, and always run it from there.
 
-**If an option was there last time and isn't now, the command stops.** It says what you'd lose, and changes nothing. If you mean to turn something off, name it once with `--turn-off`, such as `--turn-off macros`, then take that out of the file again. The tool remembers what's on in `state.json`, in your private folder. If you use a folder from before 28 December 2026, it can't check the first run, so read that command carefully.
+**If an option was there last time and isn't now, the command stops.** It says what you'd lose, and changes nothing. If you mean to turn something off, name it once with `--turn-off`, such as `--turn-off macros`, then take that out of the file again. The tool remembers what's on in `state.json`, in your private folder.
 
 `--without-review` is the exception. It stays as it was until you choose again, so a missing option can't start signing scripts that people were meant to read.
 :::
@@ -331,7 +332,7 @@ You need two accounts: one that can submit and one that can approve. Add them to
 | Check | How | You should see |
 |---|---|---|
 | It's healthy | Open `/healthz` | `"status":"ok"` |
-| Strangers are kept out | Open the site from a phone on mobile data | Access denied |
+| Strangers are kept out | Open the site from a phone on mobile data | Access denied. With `--internal`, the page doesn't load |
 | A person reads every script | Upload one that only prints text | **Needs review**, and "Your organisation has a person read every script" |
 | A risky script waits | Upload `Restart-Service Spooler` | **Needs review** |
 | You can't approve your own | Open it as the person who uploaded it | No approve button, and a reason why |
@@ -340,7 +341,7 @@ You need two accounts: one that can submit and one that can approve. Add them to
 | A dangerous script is blocked | Upload the test script below | **Blocked**, naming the line |
 | Windows accepts it | Run a signed script on a computer that trusts your certificate | `Valid`, and it runs |
 | Windows notices changes | Add a space to a signed script and check it | `HashMismatch` |
-| The vault's log is recording | Wait 20 minutes after the install. In the workspace, choose **Logs** and run `AZKVAuditLogs` | Entries with addresses that start with `10.60.` |
+| The vault's log is recording | Wait 20 minutes after the install. In the workspace, choose **Logs** and run `AZKVAuditLogs` | Entries with addresses in Brigalow's own network. They start with `10.60.` unless you chose another with `--network` |
 
 This is what a signed script looks like:
 
@@ -418,9 +419,8 @@ It can take a few minutes the first time.
 
 People can then upload Word, Excel and PowerPoint files, and a reviewer reads every macro before it's signed.
 
-1. If you installed or last upgraded Brigalow before 24 December 2026, upgrade it first (section 13). That builds a new sandbox image, which has to come before this option. An old one can't scan Office files, so they'd all end as **Couldn't finish**. An old version of Brigalow won't start with this option at all.
-2. Add `--macros` to `$W/app-command` and run it. Leave it there.
-3. On the **Users** page, check who can upload Office files. Anyone who could already upload every type of file can upload these too.
+1. Add `--macros` to `$W/app-command` and run it. Leave it there.
+2. On the **Users** page, check who can upload Office files. Anyone who could already upload every type of file can upload these too.
 
 ![The Scripts page when Office files are turned on](images/macro-scripts.png)
 
@@ -432,9 +432,8 @@ We've tested signed files in Office 2024, and in Excel in Microsoft 365 Apps. Do
 
 People can then upload `.exe`, `.dll` and `.msi` files of up to 50 MB each. They have to say where each one came from, and a reviewer decides on every one.
 
-1. If you installed or last upgraded Brigalow on or before 24 December 2026, upgrade it first (section 13). That builds a new sandbox image and makes a database change, number 19. Both have to come before this option, for the same reasons as in section 10.7.
-2. Add `--programs` to `$W/app-command` and run it. If you use `--macros`, keep that too.
-3. On the **Users** page, check who can upload programs and installers. Anyone who could already upload every type of file can upload these too.
+1. Add `--programs` to `$W/app-command` and run it. If you use `--macros`, keep that too.
+2. On the **Users** page, check who can upload programs and installers. Anyone who could already upload every type of file can upload these too.
 4. Do the test in SOP 20 before anyone relies on it.
 
 ![The Scripts page when Office files and programs are both turned on](images/program-upload.png)
@@ -544,7 +543,7 @@ Always upgrade the test site first.
 
 ## If an upgrade goes wrong
 
-If the new version doesn't start, Azure keeps the old one running. Fix the setting it's complaining about and run the command again. The messages are in Log Analytics:
+If the new version doesn't start, Azure keeps the old one running. Fix the setting it's complaining about and run the command again. **If the upgrade changed the database, do that straight away,** because the old version can't start again once it stops. The messages are in Log Analytics:
 
 ```kusto
 ContainerAppConsoleLogs

@@ -47,7 +47,7 @@ That's everything. There are no names, file names, reasons or signatures in it, 
    deploy --stage webhook-key
    ```
 
-3. Add the address to the end of the command in `$W/app-command`, then run it. **Leave it there,** or the next run turns the webhook off:
+3. Add the address to the end of the command in `$W/app-command`, then run it. **Leave it there.** A later run without it stops and changes nothing:
 
    ```bash
    --webhook https://hooks.internal.example/brigalow

@@ -161,7 +161,7 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
    Download and send a new list whenever something else is blocked. It replaces the old one. To take it away, run `CiTool --remove-policy $id`.
 
 6. If a malicious program or installer has already run on a computer, treat that computer as compromised. Stopping the file doesn't undo what it did.
-7. Work out how it got through. If a reviewer missed it, talk about what to look for. If the checks missed it, report it to the Brigalow project without including anything sensitive.
+7. Work out how it got through. If a reviewer missed it, talk about what to look for. If the checks missed it, tell whoever supports Brigalow for you, without including anything sensitive.
 
 **Check it worked.** The file no longer runs on a test computer that has the change.
 
@@ -344,6 +344,9 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
 1. **Fastest: cut Brigalow off from the vault.** This works even if someone controls Brigalow's server or has stolen its identity. The vault accepts connections only from Brigalow's network, and Brigalow isn't allowed to reconnect itself.
 
    ```bash
+   az login
+   S=<subscription ID>
+   G=<resource group>
    V=<vault name>
    C=$(az keyvault show --subscription "$S" -n "$V" \
      --query "properties.privateEndpointConnections[0].id" -o tsv)
@@ -357,7 +360,7 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
 
    ![Brigalow asks before it disables a key](images/key-disable.png)
 
-   Nothing more can be signed with it, and nobody can download files it signed. **This can't be undone.** If you've just joined the custodians group, run `az logout` and `az login` first, or Azure may not notice for 90 minutes.
+   Nothing more can be signed with it, and nobody can download files it signed. **This can't be undone.** If you've just joined the custodians group, sign out of Brigalow and sign in again first.
 
    Each file's page says why, and tells people to ask your security team about copies they already have:
 
@@ -484,7 +487,7 @@ Nothing is lost while it's down. Brigalow remembers the last entry that arrived 
    | The address didn't answer | Check the SIEM is running, and that the network allows the connection |
    | The certificate isn't trusted | Check whether the SIEM's certificate was replaced. Update `tls_ca_file` if you use your own authority |
    | Microsoft Sentinel refused it | Check that Brigalow's managed identity still has the **Monitoring Metrics Publisher** role on the `brigalow-audit-log` data collection rule, and that the `brigalow-dce` data collection endpoint still exists |
-   | The page has no connection at all | Someone ran the app command without `--sentinel`. Add it and run it again |
+   | The page has no connection at all | Someone used `--turn-off sentinel`. Put `--sentinel` back in `app-command` and run it |
 
 3. Wait up to five minutes, then refresh the page.
 4. Choose **Send a test entry**.
@@ -512,7 +515,7 @@ Brigalow_CL
 
 The sandbox has no network, so it can't update itself. Its malware list is built into its image, and the only way to refresh it is to build a new one. There's no automatic refresh yet. If the list is more than a week old, administrators see a warning on the **Overview**.
 
-1. Open a working session (*Azure Deployment Guide*, section 12). Step 3 restarts Brigalow. Files being checked start again by themselves, so they take a few minutes longer.
+1. Open a working session (*Azure Deployment Guide*, section 12), with the same version of the repository your site runs. A newer one would change the rules that read scripts too. Step 3 restarts Brigalow. Files being checked start again by themselves, so they take a few minutes longer.
 2. Build a new sandbox image. Azure builds it from scratch, so it fetches today's list:
 
    ```bash
@@ -591,7 +594,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
 
 **Steps**
 
-1. Note the time. You'd restore the database to this moment if you had to go back.
+1. Note the time, and the version you have now, which `git rev-parse HEAD` shows. If you had to go back, you'd restore the database to this moment and build that version.
 2. Download the audit log as evidence (SOP 13).
 3. Get the new version: `git fetch --tags`, then check out the version you tested.
 4. Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**.
@@ -924,7 +927,7 @@ AZKVAuditLogs
 
    If people use add-ins, also install an unsigned one and restart the program. The add-in shouldn't load.
 
-**If any result is different,** stop, turn macros off as described below, and report it to the Brigalow project without including anything sensitive.
+**If any result is different,** stop, turn macros off as described below, and tell whoever supports Brigalow for you, without including anything sensitive.
 
 **Move to production**
 
@@ -1009,7 +1012,7 @@ AZKVAuditLogs
 
    If the signed installer works but the program it installed is blocked, that program wasn't signed. Get it signed, build the installer again with the signed copy, then get the new installer signed.
 
-**If any result is different,** stop and check the App Control policy and the certificates. If they're right, turn programs off as described below, and report it to the Brigalow project without including anything sensitive.
+**If any result is different,** stop and check the App Control policy and the certificates. If they're right, turn programs off as described below, and tell whoever supports Brigalow for you, without including anything sensitive.
 
 **Move to production**
 

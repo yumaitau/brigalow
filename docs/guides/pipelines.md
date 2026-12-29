@@ -53,7 +53,7 @@ GitHub signs identities for everyone who uses it, so Brigalow has to know exactl
 
    All four lines under `trust` are needed, and each has to match exactly. For another pipeline, add another block to `trust`.
 
-4. Add `--pipelines "$W/pipelines.json"` to `$W/app-command`, then run it. Leave it there. If a later run doesn't have it, those pipelines can't sign in.
+4. Add `--pipelines "$W/pipelines.json"` to `$W/app-command`, then run it. Leave it there. A later run without it stops and changes nothing.
 
 5. On GitHub, protect the branch, so changes to it need a review. **Anyone who can change that branch can send files as this pipeline.**
 
@@ -63,7 +63,7 @@ If you ever change your signing policies, change `policy` in this file too.
 
 It works the same way, with your own GitLab server or gitlab.com. Brigalow has to be able to reach it, to check who signed each identity.
 
-Find your policy's ID as in step 2 above, then add this to `pipelines.json`, with your own values:
+Find your policy's ID as in step 2 above, then add this to `pipelines.json`, with your own values. If it's the only one in the file, put `[` before it and `]` after it:
 
 ```json
 {
@@ -95,10 +95,10 @@ Then follow steps 4 and 5 above. In GitLab, branches are protected under **Setti
 
 ## Trust an Azure DevOps pipeline
 
-It's for Azure DevOps Services, not a server you run yourself. Add this to `pipelines.json`:
+It's for Azure DevOps Services, not a server you run yourself. Find your policy's ID as in step 2 above, then save this as `pipelines.json` in your private folder. It's a list, so if the file already has a pipeline in it, add only the part between `[` and `]`, with a comma before it:
 
 ```json
-{
+[{
   "name": "azure-devops",
   "issuer": "https://vstoken.dev.azure.com/<organisation ID>",
   "jwks_url": "https://vstoken.dev.azure.com/.well-known/jwks",
@@ -112,7 +112,7 @@ It's for Azure DevOps Services, not a server you run yourself. Add this to `pipe
       "rpo_ref": "refs/heads/main"
     }
   ]
-}
+}]
 ```
 
 **You don't have to look these up.** Run the pipeline once before anyone trusts it. It stops, and its log has all five, with the address for `issuer`. None of them are secret. Check that `rpo_ref` is the branch you mean, and that `def_id` is the number after `definitionId=` in the pipeline's address.
@@ -268,7 +268,7 @@ The same script works on GitHub and GitLab, with the same options and the permis
 
 ### For all of them
 
-If you keep Brigalow private, GitHub's own computers can't reach it. Run the runner on your own network, but never leave one connected to a public repository, because other people may be able to run their code on it.
+Brigalow answers only the networks you list with `--allow`, so the computers GitHub, GitLab and Microsoft lend you can't reach it. Use your own runner or agent, and add the address it connects from to `--allow`. Never leave one connected to a public repository, because other people may be able to run their code on it.
 
 In Brigalow, the pipeline shows up as **example-org/scripts on GitHub**, **platform/scripts on GitLab**, or **Sign scripts in example/tools on Azure DevOps**. The audit log also has its full identity, with the branch.
 
@@ -283,7 +283,7 @@ Open **Audit log** in Brigalow and choose **Sign-ins and access**. The entry say
 
 | Answer | What to check |
 | --- | --- |
-| 401 | Compare all four values with the pipeline, including the branch. The identity may also have expired, so ask for a new one each time |
+| 401 | Compare every value under `trust` with the pipeline, including the branch. The identity may also have expired, so ask for a new one each time |
 | 404 | The organisation or project ID is wrong, or another pipeline uploaded that file |
 | The file ends as **Rejected** straight away | `policy` isn't the ID of your automatic policy |
 | GitHub says `ACTIONS_ID_TOKEN_REQUEST_URL` isn't set | The job is missing `id-token: write` |

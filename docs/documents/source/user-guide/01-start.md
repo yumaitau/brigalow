@@ -49,12 +49,15 @@ You stay signed in for up to an hour. If you're on a shared computer, sign out o
 | **Overview** | What needs your attention, and recent uploads | Everyone |
 | **Scripts** | Upload files of any kind, search for them and download signed copies | Everyone |
 | **Approvals** | Files waiting for a decision. An orange number means some are waiting for you | Everyone |
+| **Keys** and **Policies** | The signing keys, and the rules for using them | Key custodians, project administrators, administrators and auditors |
 | **Users** | Who can use Brigalow | Administrators |
 | **Audit log** | Everything that has happened | Administrators and auditors |
 | **Sentinel**, **Splunk** or **SIEM** | Whether your security team's system is getting a copy of the audit log | Administrators and auditors |
 | **Threat lists** | Lists of harmful files and addresses that uploads are compared with | Administrators and auditors |
 | **Email** | Whether Brigalow's emails are getting through | Administrators and auditors |
-| **Help** | Short versions of these guides | Everyone |
+| **Retention** | How long files are kept | Administrators and auditors |
+
+**Help** is at the top right of every page. It has short versions of these guides.
 
 ## Emails you may get
 
@@ -93,7 +96,7 @@ Anyone with the **Submitter** role.
 
 ## Upload your script
 
-1. Choose **Scripts** in the menu.
+1. Choose **Scripts** in the menu. If the page says **Nothing can be signed right now** or **Some files can't be signed right now**, ask your administrator before you upload.
 
    ![The Scripts page](images/scripts.png)
 
@@ -124,7 +127,7 @@ The checks usually take a few minutes. The page updates by itself, so you can cl
 
 ![A script while it's being checked](images/checking.png)
 
-The four steps across the page show where it's up to: **Uploaded**, **Checked**, **Reviewed** and **Signed**. A harmless script skips the review.
+The four steps across the page show where it's up to: **Uploaded**, **Checked**, **Reviewed** and **Signed**. A harmless script skips the review, unless your organisation has a person read every script.
 
 ## If it says saving the signed copy could stop it running
 
@@ -173,6 +176,8 @@ Never edit the signed copy, or save it from an editor. Even one extra space brea
 
 If you've lost your original, open the script's page and choose **Download the original**. It's saved with `.txt` on the end so it can't run by accident. Take that off the name before you use it.
 
+If you find out that a signed file shouldn't be used, open its page and choose **Stop this file**. Nobody can download it after that, and you can't undo it. Tell your IT security team if anyone already has a copy.
+
 ## From Visual Studio Code
 
 Press **Ctrl+Shift+B** while you're writing a script, and Brigalow checks it. What it finds is underlined on the line itself.
@@ -217,6 +222,8 @@ The audit log keeps your name, the script's name, the ticket number, the result 
 | **Blocked** | The checks found something Brigalow never signs | Fix it, or ask whoever made it to, and upload it again. Nobody can override a block |
 | **Not reviewed** | Nobody decided in time | Upload it again and let a reviewer know |
 | **Couldn't finish** | Something went wrong with Brigalow, not your file | Follow the advice on the file's page |
+| **Needs a reviewer** | It's signed, but nobody read it first. The rules have changed since, so someone should | If you uploaded it, nothing |
+| **Now blocked** | It was signed, but something harmful was found later, or someone stopped it | Don't use it. Tell your IT security team if anyone has a copy |
 
 ## What the checks look at
 
@@ -275,6 +282,8 @@ Scripts that only read files, calculate or print, in ways Brigalow recognises. T
 - anything that isn't plain to read, such as a path the script works out as it runs, a class, or a command it finds with `Get-Command`
 - handling passwords. `Get-Credential` is safer than writing one in the script, but it still needs a reviewer
 - a password, key or token written in the script, even in a comment
+- a name in the code with a letter that only looks like an ordinary one, or a character nobody can see. Text in quotes and comments can be in any language
+- calling a function of your own that has no dash in its name
 
 So does every Office file, program and installer, whatever the checks find.
 
@@ -283,6 +292,7 @@ Needing a review isn't a mark against your script. The usual sandbox runs Linux,
 A few habits help a harmless script get through on its own:
 
 - **Write options in full.** Use `-Recurse`, not `-rec`.
+- **Put a dash in the names of your own functions,** such as `Get-Total`.
 - **Start each path with something plain:** a folder such as `C:\Logs`, a parameter, or `$PSScriptRoot`.
 - **Save the file as "UTF-8 with BOM"** if it has a long dash, a curly quote or an accented letter in it. Without the BOM, Windows PowerShell 5.1 can read those as something else, and the script may break.
 
@@ -368,7 +378,11 @@ Brigalow looks for names such as `Password` and `ApiKey`, logins in database con
 
 ![The checks couldn't finish. This is a fault with Brigalow, not the script](images/failed.png)
 
-Upload it again. If it happens twice, tell your administrator and give them the script's name and the time.
+Read what the page says went wrong, then:
+
+- **The signing certificate has expired, or a signing key is off:** tell your administrator. Uploading it again won't help until that's fixed.
+- **What was waiting no longer matched what was uploaded and approved:** tell your administrator straight away. Someone may have changed Brigalow's records.
+- **Anything else:** upload it again. If it happens twice, tell your administrator, with the script's name and the time.
 
 # Review someone else's script
 
@@ -554,6 +568,10 @@ A signature doesn't give you any extra rights. If the script needs an administra
 If Windows asks whether to trust the publisher, check that the name is your organisation's before you agree. To run it this once, type **R** and press **Enter**. If you aren't sure, just press **Enter** to say no, and ask your IT team. Don't choose **A** or **V**, because they also change what happens next time.
 
 ![Windows asks about a publisher that this computer hasn't been told to trust](../proof/group-policy/publisher-question.png)
+
+Our pictures of Windows show the test certificate we used, *Yuma IT Script Signing (test)*. You'll see your own organisation's name there.
+
+If PowerShell 7.7 says "AuthorizationManager check failed", the script isn't the problem. Use Windows PowerShell or PowerShell 7.6.
 
 ::: danger
 If Windows says "running scripts is disabled on this system" or "is not digitally signed", don't change the setting yourself. Download the signed copy again and try that. If it still won't run, ask your IT team.
@@ -909,7 +927,7 @@ Brigalow can't run a program, and the checks can't see everything it does. **Whe
    ![What the checks found, and what the installer would do](images/program-findings.png){.part}
 
 5. Choose **download it to test**. The name ends in `.unsigned`, so it can't start by accident. Take that off on a spare computer that isn't connected to anything important, and try it there.
-6. Choose **Approve this installer** or **Reject this installer**. For other files, the buttons say **program** or **library**.
+6. Choose **Approve this installer** or **Reject this installer**. For other files, the buttons say **program**, **library** or **ActiveX control**.
 
 ::: danger
 Don't try it on your own computer. Nobody has approved it yet.
@@ -954,7 +972,7 @@ Ask your administrator for:
 - your organisation's ID and your project's ID
 - a way for the pipeline to sign in: a **short-lived identity** or an **API token**
 
-A short-lived identity is better, because there's no password to keep. We've tested it with GitHub, GitLab and Azure DevOps, and there are whole pipelines to copy below. A token works with any build system. Keep it in your build system's secret store, because it works like a password. It lasts up to 30 days.
+A short-lived identity is better, because there's no password to keep. We've tested it with GitHub, GitLab and Azure DevOps, and there are whole pipelines to copy below. A token works with any build system. Keep it in your build system's secret store, because it works like a password. It lasts up to 30 days, and stops sooner if an administrator turns it off or blocks the person who made it.
 
 The commands use these names:
 
@@ -1162,7 +1180,7 @@ Check the status every 15 seconds or so, until it's one of the results below. A 
 | `awaiting_approval` | Tell someone it needs a reviewer, then wait or stop |
 | `signed` | Download it |
 | `blocked`, `rejected`, `expired` | Stop, and show a link to the file's page. `rejected` means a person said no |
-| `failed` | Stop, and show `failure`, a short code for what went wrong, such as `key_off` when a signing key has been turned off. Send the file again once that's fixed |
+| `failed` | Stop, and show `failure`, a short code for what went wrong, such as `key_off` when a signing key has been turned off, `certificate_expired`, or `timestamp_unavailable`. Send the file again once that's fixed. If it's `record_changed`, tell your administrator straight away |
 
 ## If the answer has a warning
 

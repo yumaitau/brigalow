@@ -74,7 +74,7 @@ The sandbox is a separate image (`deploy/sandbox`) with no access to Brigalow, i
 - Office files: `brigalow-crypto`'s `office` module reads the macro project, writes a new one from the source and signs that. `brigalow-core`'s `macros` module looks for risks in the code. Both only ever read. The review policy always applies, even if nothing is found. See [ADR 0006](decisions/0006-office-macros.md).
 - Programs and installers: `brigalow-crypto`'s `program` module reads what they say about themselves, works out Windows' hash and adds the signature. `brigalow-core`'s `programs` module looks for risks. What was read is saved in `script_readings`. The review policy always applies. See [ADR 0007](decisions/0007-programs.md).
 
-Three files are checked at a time. A program or installer takes all three slots, because checking one holds a few copies of it in memory. If Brigalow restarts while it's checking a file, the file is marked as failed 30 minutes after its upload, and never signed. One that's only waiting keeps its place.
+Three files are checked at a time, or six on Azure, unless you change it. A program or installer takes every slot, because checking one holds a few copies of it in memory. If Brigalow restarts while it's checking a file, the check starts again. A file whose checks are cut off three times is marked as failed, and never signed. One that's only waiting keeps its place.
 
 Once a minute, the server erases files past the period an administrator has chosen, if there is one. The record and the audit log stay. The database checks the rule again, so the server can't erase a file early ([decision 0008](decisions/0008-retention.md)).
 

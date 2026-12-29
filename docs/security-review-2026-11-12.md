@@ -1,5 +1,7 @@
 # Security review: 12 November 2026
 
+**This is an old record, kept for history.** Brigalow has changed a lot since. The [Security document](documents/Brigalow-Security.pdf) and the [threat model](threat-model.md) are current.
+
 Reviewed commit: `2fdb83af347d132eaffaf106f439422154347ce3` (clean `main`).
 
 A separate, read-only Codex reviewer (`/root/security_review`, reviewer role) inspected the committed source against [the checklist](security-review-checklist.md). The implementation agent independently examined the authentication and dependency findings. This is an AI-assisted source review, not an external professional audit or certification.

@@ -30,6 +30,8 @@ mkdir "$W"
 
 ## 2. Create the Azure resources
 
+**If the site mustn't be on the internet at all,** or `10.60.0.0/16` is already used on a network you'll connect it to, don't run the last line below yet, because neither can be changed later. See *If the site mustn't be on the internet* in the *Azure Deployment Guide*, section 5.
+
 ```bash
 deploy() { python3 deploy/azure/deploy.py --subscription "$S" --group "$G" --work "$W" --entra "$W/entra.json" "$@"; }
 
@@ -38,8 +40,6 @@ deploy --stage azure
 ```
 
 This takes 5 to 15 minutes, and should end with `created`.
-
-**If the site mustn't be on the internet at all,** or `10.60.0.0/16` is already used on a network you'll connect it to, choose that now, because neither can be changed later. See *If the site mustn't be on the internet* in the *Azure Deployment Guide*, section 5.
 
 You won't be asked for a password or shown one. The tool makes each password itself and puts it straight into Key Vault, which only Brigalow's own network can reach.
 
@@ -298,31 +298,6 @@ Note the time and the version you have now (`git log -1`), in case you need to g
 deploy --stage migrate && source "$W/app-command"
 ```
 
-If the update fails, the new version isn't started. The command waits up to 12 minutes for Azure to hand over what went wrong, then shows it. If the new version doesn't start, the command says so and the old one keeps running.
+If the update fails, the new version isn't started. The command waits up to 12 minutes for Azure to hand over what went wrong, then shows it. If the new version doesn't start, the command says so and the old one keeps running. If the update changed the database, fix it straight away, because the old version can't start again once it stops.
 
 **Turning on `--macros` or `--programs` for the first time?** Do all of this first, then add the option to `$W/app-command` and run it again. An old sandbox image can't scan those files, and programs need database migration 19.
-
-### If your private folder has a file called `owner_password`
-
-You installed an earlier version, which kept passwords in that folder. Do this once instead. It moves every password into Key Vault, replaces them all, and closes the vault to the internet. The site is unavailable for about 10 minutes, so tell people first.
-
-1. Build both images as in step 3, then run:
-
-   ```bash
-   deploy --stage azure && deploy --stage passwords && deploy --stage migrate && source "$W/app-command"
-   ```
-
-2. Check that you can sign in, and that a harmless script gets signed once someone approves it. If you let plain scripts through without a reviewer, it's signed by itself. If you use Microsoft Sentinel, choose **Send a test entry** too, and check that it arrives.
-3. Delete the old passwords, which no longer work, and the permissions nobody needs now:
-
-   ```bash
-   rm -f "$W/owner_password" "$W/app_password" "$W/sandbox_registry"
-   V=$(az keyvault show --subscription "$S" -n "$(output vaultName)" --query id -o tsv)
-   for role in "Key Vault Crypto User" "Key Vault Crypto Officer"; do
-     az role assignment delete --subscription "$S" --role "$role" --scope "$V"
-   done
-   # Only if you use Sentinel:
-   az resource delete --subscription "$S" -g "$G" --resource-type Microsoft.Insights/dataCollectionRules -n brigalow-audit
-   ```
-
-   "No matched assignments" means that role was already gone, which is fine.

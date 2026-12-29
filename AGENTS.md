@@ -21,6 +21,13 @@ Read these before writing code, in this order:
 - Commit in small, reviewable steps with clear messages. No force pushes or history rewrites on `main`.
 - Pin GitHub Actions to full commit SHAs.
 
+## Before `main` moves
+
+- Every check has to pass on a clean checkout of the exact commit, not on your working folder. One batch at a time.
+- If `main` is ever broken, fix that before anything else.
+- GitHub runs `.github/workflows/ci.yml` on a temporary branch at that commit. `main` moves to it only when every job has passed. Rebuild the documents first if their text changed.
+- These can't run on a Mac, so only GitHub proves them: the Windows sandbox, the signing report, the folder tool, the read-only commands and the App Control block list.
+
 ## Where things are
 
 - The code's home is Entire: `et/jusso-dev/brigalow`. Push `main` and other branches there.
