@@ -481,8 +481,17 @@ pub(crate) async fn a_token_can_send_one(f: &Fixture, tokens: [&str; 2], reviewe
     assert!(status == 200 && page.contains("Batch 001") && page.contains("Restart-Batch.ps1"));
     // The reviewer sees who's behind the token, and not only its number.
     let script = format!("/orgs/{org}/scripts/{id}");
+    sqlx::query(
+        "INSERT INTO brigalow.people (org_id,actor,name)
+         SELECT DISTINCT org_id, principal->>'credential_owner', 'Kim Token-Maker' FROM brigalow.credentials
+         WHERE org_id=$1 AND kind='api' AND principal->>'credential_owner' IS NOT NULL ON CONFLICT DO NOTHING",
+    )
+    .bind(org)
+    .execute(&f.admin)
+    .await
+    .unwrap();
     let page = text(f, reviewer, &script).await.1;
-    assert!(page.contains("API token made by "), "{page}");
+    assert!(page.contains("API token made by Kim Token-Maker"), "{page}");
     assert!(json_as(f, &decide, reviewer, approve).await.0.is_success());
     settle(f, reviewer, id).await;
     assert_eq!(ask(ours.clone(), "GET", copy(&risky), vec![]).await.0, 200);
