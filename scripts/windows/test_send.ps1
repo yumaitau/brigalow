@@ -269,6 +269,32 @@ try {
     $tsaOne = & $one 'Code [1]/TsaDown.ps1'
     Check 'signing failure code is reported in plain English in -OneFile' ($tsaOne.Code -eq 3 -and (& $marks $tsaOne 'TsaDown.ps1') -contains "1 error The signing service didn't respond.")
 
+    # An answer can be lost after the file arrived. It's never sent twice, in this run or the next.
+    $sends = { @(& $log | Where-Object { $_.What -eq 'one' }).Count }
+    & $put 'Away.ps1' "Get-Date`r`n1`r`n"
+    & $put 'Lost.ps1' "Get-Date`r`n2`r`n"
+    & $put 'Gave up.ps1' "Get-Date`r`n3`r`n"
+    & $put 'Twice.ps1' "Get-Date`r`n4`r`n"
+    [void] (& $log)
+    [void] (& $control 'away/1')
+    $awayRun = & $one 'Code [1]/Away.ps1'
+    Check 'a file that never arrived is sent again' ($awayRun.Code -eq 0 -and (& $sends) -eq 1 -and ($awayRun.Said -join ' ') -like '*Still trying*')
+    [void] (& $control 'lost/1')
+    $lostRun = & $one 'Code [1]/Lost.ps1'
+    Check 'a file that arrived isn''t sent again because the answer was lost' ($lostRun.Code -eq 0 -and (& $sends) -eq 1 -and [IO.File]::Exists((Join-Path $code 'Signed/Lost.ps1')))
+    [void] (& $control 'lost/1')
+    $gaveUp = & $one 'Code [1]/Gave up.ps1' '-Patience', '1'
+    $firstSends = & $sends
+    $nextTime = & $one 'Code [1]/Gave up.ps1'
+    Check 'nor by the next run, if this one gave up' ($gaveUp.Code -eq 1 -and ($gaveUp.Said -join ' ') -like '*Try again in a few minutes*' -and $firstSends -eq 1 -and $nextTime.Code -eq 0 -and (& $sends) -eq 0)
+
+    # Someone sends the same file from another place, and it doesn't arrive. The older one isn't it.
+    $theirs = & $one 'Code [1]/Twice.ps1' '-SignedFolder', (Join-Path $work 'Elsewhere')
+    [void] (& $control 'replace-key')
+    [void] (& $control 'away/1')
+    $ours = & $one 'Code [1]/Twice.ps1'
+    Check 'an older upload never passes for one that didn''t arrive' ($theirs.Code -eq 0 -and $ours.Code -eq 0 -and (& $sends) -eq 2 -and [IO.File]::Exists((Join-Path $code 'Signed/Twice.ps1')))
+
     # CSV formula guard hardening (leading spaces before formula chars, leading newline in details, and CSV resume).
     $csvIn = Join-Path $work 'CsvGuard'
     $csvOut = Join-Path $work 'CsvSigned'
@@ -551,6 +577,13 @@ try {
     $did = & $log
     Check 'a person can send files as themselves, without a token' ($person.Code -eq 2 -and (& $copy 'Get-Total.ps1' $mine) -like '*# SIG*' -and ([IO.File]::ReadAllText((Join-Path $bin 'asked.txt'))) -like "*get-access-token*api://$app/cli*--subscription this-one*")
     Check 'it signs in again when the session ends, and carries on' (@($did | Where-Object { $_.What -eq 'sign in' }).Count -eq 2 -and @($did | Where-Object { $_.What -eq 'folder' }).Count -eq 1)
+    [void] (& $control 'signin/1')
+    $slow = & $run '-Application', $app, '-Tenant', $tenant $mine
+    Check 'signing in waits until Brigalow is back' ($slow.Code -eq 2 -and $slow.Said -like '*Still trying*')
+    [void] (& $control 'signin/9')
+    $shut = & $run '-Application', $app, '-Tenant', $tenant, '-Patience', '1' $mine
+    [void] (& $control 'signin/0')
+    Check 'if it doesn''t come back, nobody is told that their account is the problem' ($shut.Code -eq 1 -and $shut.Said -like '*Nothing is wrong with your account*' -and $shut.Said -notlike '*IDs are right*')
     [IO.File]::WriteAllText((Join-Path $bin 'out'), '')
     $out = & $run '-Application', $app $mine
     Check 'someone who isn''t signed in is told what to run' ($out.Code -eq 1 -and $out.Said -like "*az login --allow-no-subscriptions --scope api://$app/cli*")

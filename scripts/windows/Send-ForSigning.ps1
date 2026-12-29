@@ -75,6 +75,9 @@ Takes the old signature off each script before sending it, for scripts you've si
 ones, because a second signature would hide the first. Your own files don't change. Use it every time you send that folder.
 Leave out a supplier's scripts with -Exclude, and trust the supplier's certificate instead. Office files don't need it.
 
+.PARAMETER Patience
+How many seconds to keep trying when Brigalow doesn't answer. It's 300, which is five minutes, unless you say otherwise.
+
 .EXAMPLE
 .\Send-ForSigning.ps1 -Folder D:\ToSign -SignedFolder D:\Signed -Server https://brigalow.example.gov.au -Organisation 11111111-1111-1111-1111-111111111111 -Project 22222222-2222-2222-2222-222222222222
 #>
@@ -130,7 +133,10 @@ param(
 
     # How often to look for results, in seconds.
     [ValidateRange(1, 600)]
-    [int] $Every = 15
+    [int] $Every = 15,
+
+    [ValidateRange(0, 3600)]
+    [int] $Patience = 300
 )
 
 Set-StrictMode -Version 2
@@ -253,6 +259,16 @@ function Get-Plain {
 # Everything this prints goes through one of these two. Only the second can give a build system an order.
 function Say { param([string] $Text) foreach ($line in $Text -split "`r?`n") { [Console]::Out.WriteLine((Get-Plain $line)) } }
 function Send-Order { param([string] $Text) [Console]::Out.WriteLine($Text) }
+function Wait-ForServer {
+    # Waits a little after Brigalow didn't answer, which is usually over in a minute. Gives back nothing once it's been
+    # long enough.
+    param([Diagnostics.Stopwatch] $Away, [int] $Tries)
+    $pause = [Math]::Min(30, 5 * $Tries)
+    if ($Away.Elapsed.TotalSeconds + $pause -gt $Patience) { return $false }
+    if ($Tries -eq 1) { Say 'Brigalow isn''t answering properly. Still trying.' }
+    Start-Sleep -Seconds $pause
+    $true
+}
 function Connect-Person {
     # Swaps the Azure CLI's proof of who you are for an ordinary Brigalow session, which lasts up to an hour.
     $az = @(Get-Command az -CommandType Application -ErrorAction SilentlyContinue)
@@ -269,18 +285,25 @@ function Connect-Person {
     if ($LASTEXITCODE -or -not $proof) { throw [StopSending] "The Azure CLI couldn't sign you in. Run this, then try again: az login --allow-no-subscriptions --scope $scope$(if ($Tenant) { " --tenant $Tenant" })" }
     $headers = $client.DefaultRequestHeaders
     foreach ($name in 'Cookie', 'X-CSRF-Token', 'Origin') { [void] $headers.Remove($name) }
-    $request = New-Object Net.Http.HttpRequestMessage([Net.Http.HttpMethod]::Post, "$site/auth/$Organisation/entra/cli")
-    $request.Headers.Authorization = New-Object Net.Http.Headers.AuthenticationHeaderValue('Bearer', "$proof".Trim())
-    $proof = $null
-    try {
-        $response = $client.SendAsync($request).GetAwaiter().GetResult()
-        $status = [int] $response.StatusCode
-        $said = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
-    } catch {
-        throw [StopSending] "Couldn't reach $site. $($_.Exception.GetBaseException().Message)"
-    } finally {
-        $request.Dispose()
+    $away = [Diagnostics.Stopwatch]::StartNew()
+    for ($tries = 1; $true; $tries++) {
+        $request = New-Object Net.Http.HttpRequestMessage([Net.Http.HttpMethod]::Post, "$site/auth/$Organisation/entra/cli")
+        $request.Headers.Authorization = New-Object Net.Http.Headers.AuthenticationHeaderValue('Bearer', "$proof".Trim())
+        $status = 0
+        try {
+            $response = $client.SendAsync($request).GetAwaiter().GetResult()
+            $said = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+            $status = [int] $response.StatusCode
+        } catch {
+            $why = $_.Exception.GetBaseException().Message
+        } finally {
+            $request.Dispose()
+        }
+        if (($status -ne 0 -and $status -lt 500) -or -not (Wait-ForServer $away $tries)) { break }
     }
+    $proof = $null
+    if ($status -eq 0) { throw [StopSending] "Couldn't reach $site. $why" }
+    if ($status -ge 500) { throw [StopSending] "Brigalow isn't available just now ($status), so it couldn't sign you in. Nothing is wrong with your account. Try again in a few minutes, and tell your administrator if it keeps happening." }
     if ($status -ne 200) { throw [StopSending] "Brigalow didn't let you in ($status). Check that you can sign in to the website, and that the application and organisation IDs are right." }
     $cookie = @($response.Headers.GetValues('Set-Cookie') | Where-Object { $_ -like '__Host-brigalow=*' })[0]
     $headers.Add('Cookie', $cookie.Split(';')[0])
@@ -288,9 +311,11 @@ function Connect-Person {
     $headers.Add('Origin', $site)
 }
 function Invoke-Brigalow {
-    # One request. Waits while Brigalow is busy or the network is down, and stops for anything else.
-    param([string] $Method, [string] $Path, [byte[]] $Body, [string] $Type = 'application/json', [int[]] $Expect = @(), [scriptblock] $WhileBusy)
+    # One request. Waits while Brigalow is busy or the network is down, and stops for anything else. Something can arrive
+    # and only the answer be lost, so anything that mustn't be sent twice needs -Arrived, which gives back that answer.
+    param([string] $Method, [string] $Path, [byte[]] $Body, [string] $Type = 'application/json', [int[]] $Expect = @(), [scriptblock] $WhileBusy, [scriptblock] $Arrived)
     $failed = 0
+    $away = $null
     $signedInAgain = $false
     while ($true) {
         if ($Pipeline) { Connect-Pipeline }
@@ -320,10 +345,15 @@ function Invoke-Brigalow {
             $signedInAgain = $true
             if ($Pipeline) { Connect-Pipeline -Now } else { Connect-Person }
         } elseif ($status -eq 429) {
+            # It answered, so it's back.
+            $failed = 0
+            $away = $null
             if ($WhileBusy) { & $WhileBusy } else { Start-Sleep -Seconds 10 }
-        } elseif (($status -eq 0 -or $status -ge 500) -and $failed -lt 6) {
-            $failed++
-            Start-Sleep -Seconds (5 * $failed)
+        } elseif (($status -eq 0 -or $status -ge 500) -and (Wait-ForServer $(if ($away) { $away } else { ($away = [Diagnostics.Stopwatch]::StartNew()) }) (++$failed))) {
+            if ($Arrived) {
+                $answer = & $Arrived
+                if ($answer) { return $answer }
+            }
         } else {
             switch ($status) {
                 0 { throw [StopSending] "Couldn't reach $site. $why" }
@@ -334,6 +364,7 @@ function Invoke-Brigalow {
                 }
                 403 { throw [StopSending] "$(if ($Pipeline) { 'This pipeline' } elseif ($asMe) { 'Your account' } else { 'This token' }) isn't allowed to upload files. Ask your administrator." }
                 404 { throw [StopSending] 'Brigalow doesn''t know that organisation or project, or you can''t use it. Check both IDs.' }
+                { $_ -ge 500 } { throw [StopSending] "Brigalow isn't answering properly ($status). Try again in a few minutes." }
                 default { throw [StopSending] "Brigalow stopped answering properly ($status)." }
             }
         }
@@ -586,7 +617,7 @@ function Send-OneFile {
     # record of its own, because several can be sent at once.
     $record = [IO.Path]::Combine($target, '.sent', "$called.json")
     $place = Join-Path $target $called
-    $last = @{ from = ''; id = ''; sha256 = ''; to = '' }
+    $last = @{ from = ''; id = ''; sha256 = ''; to = ''; before = '' }
     if ([IO.File]::Exists($record)) {
         # One that's damaged says nothing, so the file is sent again.
         try { foreach ($one in ([IO.File]::ReadAllText($record) | ConvertFrom-Json).PSObject.Properties) { $last[$one.Name] = [string] $one.Value } } catch { $last.sha256 = '' }
@@ -613,12 +644,35 @@ function Send-OneFile {
         }
     }
     $copy = $null
+    # What Brigalow has of this file already, by its name and what's in it, and only what this account sent.
+    $known = {
+        $asked = Invoke-Brigalow POST "projects/$Project/scripts/known" (ConvertTo-Body @{ files = @(@{ name = $called; sha256 = $sha256 }) }) -Expect 404
+        if ($asked.Status -ne 404) { (ConvertFrom-Answer $asked).files | Where-Object { $_ } | ForEach-Object { [string] $_.id } }
+    }
+    # Whether it has a new one, for when the answer to sending it was lost. An older one had a reason to be sent again.
+    $before = @(([string] $last.before).Split(' ') | Where-Object { $_ })
+    $arrived = {
+        $new = @(& $known | Where-Object { $_ -notin $before })
+        if ($new.Count) { [pscustomobject] @{ Status = 202; Bytes = (ConvertTo-Body @{ id = $new[0]; warnings = @() }) } }
+    }
+    $remember = {
+        param([string] $Id)
+        [void] [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($record))
+        [IO.File]::WriteAllText($record, (ConvertTo-Json ([ordered] @{ from = $from; id = $Id; sha256 = $sha256; to = $to; before = $before -join ' ' })))
+    }
+    if (-not $id -and $last.sha256 -eq $sha256 -and $last.to -eq $to -and -not $last.id) {
+        # The last run stopped without hearing whether it arrived.
+        $answer = & $arrived
+        if ($answer) { $id = [string] [guid] (ConvertFrom-Answer $answer).id; & $remember $id }
+    }
     while ($true) {
         if (-not $id) {
             Say "Sending $called to $site"
+            $before = @(& $known)
+            & $remember ''
             $query = "projects/$Project/scripts?name=$([uri]::EscapeDataString($called))"
             if ($Ticket) { $query += "&reference=$([uri]::EscapeDataString($Ticket))" }
-            $answer = Invoke-Brigalow POST $query $bytes 'application/octet-stream' -Expect 413, 422
+            $answer = Invoke-Brigalow POST $query $bytes 'application/octet-stream' -Expect 413, 422 -Arrived $arrived
             if ($answer.Status -eq 413) { throw [StopSending] "$called is too big for Brigalow, or for something between here and there." }
             $made = ConvertFrom-Answer $answer
             if ($answer.Status -eq 422) {
@@ -627,8 +681,7 @@ function Send-OneFile {
             }
             $id = [string] [guid] $made.id
             foreach ($one in $made.warnings) { Write-Finding $Path 1 'info' $one.message }
-            [void] [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($record))
-            [IO.File]::WriteAllText($record, (ConvertTo-Json ([ordered] @{ from = $from; id = $id; sha256 = $sha256; to = $to })))
+            & $remember $id
         }
         while (-not $said -or $said.status -in $busy) {
             if ($said) { Start-Sleep -Seconds $Every }

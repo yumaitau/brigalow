@@ -19,7 +19,8 @@ def is_signed(body):
     text = body.decode("utf-16", "replace") if body.startswith(b"\xff\xfe") else body.decode("utf-8", "replace")
     return "SIG # Begin signature block" in text
 folders, uploads, log = {}, {}, []
-trouble = {"429": 0, "503": 0, "401": 0}
+# How many times: "away" doesn't get a file, "lost" gets it but its answer goes missing, and "signin" can't sign anyone in.
+trouble = {"429": 0, "503": 0, "401": 0, "away": 0, "lost": 0, "signin": 0}
 key_state = {"current": 1, "disabled": set(), "block_on_download": False}
 
 
@@ -103,6 +104,9 @@ class Handler(BaseHTTPRequestHandler):
                 trouble[parts[1]] = int(parts[2])
             return self.answer(200, {})
         if method == "POST" and url.path == f"/auth/{ORG}/entra/cli":
+            if trouble["signin"]:
+                trouble["signin"] -= 1
+                return self.answer(503, {})
             if self.headers.get("Authorization") != "Bearer proof-of-sam":
                 return self.answer(401, {})
             session = uuid.uuid4().hex
@@ -163,11 +167,17 @@ class Handler(BaseHTTPRequestHandler):
             mine = [newest[(f["name"], f["sha256"])] for f in asked if (f["name"], f["sha256"]) in newest]
             return self.answer(200, {"files": [{"name": u["path"].split("/")[-1], "sha256": u["sha256"], "id": u["id"], "status": "blocked" if u["blocked_since"] else status(u), "message": "", "settled": True} for u in mine]})
         if method == "POST" and what == ["projects", PROJECT, "scripts"]:
+            if trouble["away"]:
+                trouble["away"] -= 1
+                return self.answer(503, {})
             note("one", query["name"], query.get("reference", ""))
             if is_signed(body):
                 return self.answer(422, {"error": "This script already has a signature block. Upload your original instead."})
             made = {"id": str(uuid.uuid4()), "owner": owner, "path": query["name"], "content": body, "sha256": hashlib.sha256(body).hexdigest(), "status": "scanning", "looks": 0, "key": None, "blocked_since": False, "failure": None}
             uploads[made["id"]] = made
+            if trouble["lost"]:
+                trouble["lost"] -= 1
+                return self.answer(503, {})
             unix = b"\n" in body.replace(b"\r\n", b"")
             return self.answer(202, {"id": made["id"], "warnings": [{"code": "unix-line-endings", "message": "This script has Mac or Linux line endings."}] if unix else []})
         if method == "GET" and what[0] == "scripts" and len(what) == 2:
