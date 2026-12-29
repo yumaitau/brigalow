@@ -352,7 +352,7 @@ class DeployHelpersTest(unittest.TestCase):
     def test_a_slip_in_a_network_range_stops_it(self):
         good = ["203.0.113.10/32", "203.0.113.0/24", "198.51.100.7"]
         self.assertEqual(deploy.networks_allowed(good), good)
-        for wrong, said in (("203.0.113.10/2", "1,073,741,824"), ("203.0.113.10/24", "203.0.113.0/24"), ("203.0.113.300/32", "isn't a network range"), ("office", "isn't a network range")):
+        for wrong, said in (("203.0.113.10/2", "1,073,741,824 addresses. For the 256 around it, write 203.0.113.0/24. For one"), ("203.0.113.10/24", "203.0.113.0/24"), ("203.0.113.300/32", "isn't a network range"), ("office", "isn't a network range")):
             with self.assertRaises(SystemExit) as stopped:
                 deploy.networks_allowed([wrong])
             self.assertIn(said, str(stopped.exception))

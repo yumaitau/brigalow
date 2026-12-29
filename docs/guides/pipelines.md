@@ -274,12 +274,15 @@ In Brigalow, the pipeline shows up as **example-org/scripts on GitHub**, **platf
 
 ## If a file can't be signed
 
-The run's list of errors names each file, says why, and links to its page. One file that's refused doesn't stop the others being checked and signed, but the run fails so that nothing goes out half signed.
+The run's list of errors names each file, says why, and links to its page. One file that's refused doesn't stop the others being checked and signed, but the run fails so that nothing goes out half signed. If you cancel a run, start it again: nothing is sent twice.
 
 | It says | What to do |
 | --- | --- |
 | Two files have names that Windows can't tell apart | Rename one of them in the repository. Nothing was sent |
 | What was waiting to be signed no longer matched what was uploaded and approved | Tell your administrator straight away. Someone may have changed Brigalow's records. They follow SOP 24 |
+| Brigalow didn't accept the token in `BRIGALOW_TOKEN` | Only if you use an API token. It lasts up to 30 days, so it has probably ended. Ask your administrator for a new one, and put it in the same secret variable. Files that were waiting for a reviewer are sent again |
+| Something else has been sent in this file's place | Run the build again. If it keeps happening, tell your administrator, because someone else may be using this pipeline's identity. The other file was never saved with your build |
+| A reviewer has just approved this | Run the build again to collect it. A build also collects anything approved while it's still running |
 | Not signed, with a reason | Fix the file, or leave it out on purpose with `-Exclude` |
 
 ## If it's refused

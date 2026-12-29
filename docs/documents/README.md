@@ -1,6 +1,6 @@
 # Brigalow documents
 
-Each one comes as a PDF to read and a Word file to edit. They describe Brigalow as at 29 December 2026.
+Each one comes as a PDF to read and a Word file to edit. They describe Brigalow as at 30 December 2026.
 
 **Using Confluence, or want to read them here on GitHub?** The same words and pictures are in [`docs/confluence`](../confluence), with one Word and one Markdown file for each page.
 

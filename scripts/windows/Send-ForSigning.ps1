@@ -362,6 +362,8 @@ function Invoke-Brigalow {
             switch ($status) {
                 0 { throw [StopSending] "Couldn't reach $site. $why" }
                 401 {
+                    # An API token doesn't say which pipeline it's for, so there's nothing to give an administrator.
+                    if ($Pipeline -and -not $identity.Facts) { throw [StopSending] 'Brigalow didn''t accept the token in BRIGALOW_TOKEN. It may have expired, or been turned off. Ask your administrator for a new one, and put it where your build system keeps this one.' }
                     if ($Pipeline) { throw [StopSending] "Brigalow doesn't trust this pipeline. Give your administrator what's below, so they can add it.`n$((Get-Trust) -join "`n")" }
                     if ($asMe) { throw [StopSending] 'Brigalow signed you out. An administrator may have changed your access.' }
                     throw [StopSending] 'Brigalow didn''t accept the token. It may have expired, or been turned off. Ask your administrator for a new one.'
@@ -545,6 +547,8 @@ function Show-Findings {
         elseif ($said.status -eq 'expired') { Write-Issue $file.FullName 1 'error' 'Nobody made a decision in time.' }
         elseif ($said.status -eq 'awaiting_approval' -and -not $found.Count) { Write-Issue $file.FullName 1 'warning' 'A reviewer has to read this file' }
         elseif ($said.status -eq 'blocked' -and -not @($found | Where-Object { $_.severity -eq 'high' }).Count) { Write-Issue $file.FullName 1 'error' 'Brigalow blocked this file.' }
+        elseif ($said.status -eq 'signed' -and $file.Answer.status -eq 'awaiting_approval') { Write-Issue $file.FullName 1 'warning' 'A reviewer has just approved this. Run the build again to collect the signed copy.' }
+        elseif ($said.status -eq 'signed' -and $said.sha256 -ne $file.Sha256) { Write-Issue $file.FullName 1 'error' 'Something else has been sent in this file''s place, so it wasn''t collected. Run the build again. If this keeps happening, tell your administrator, because someone else may be using this pipeline''s identity.' }
         elseif ($said.status -eq 'signed') { Write-Issue $file.FullName 1 'error' 'The signed copy couldn''t be downloaded.' }
     }
 }
@@ -949,6 +953,13 @@ try {
         if (-not $left) { break }
         Show-Progress "Brigalow is checking $left files."
         Start-Sleep -Seconds $Every
+    }
+    # A reviewer may have decided while the others were being checked, so this looks once more before it says how it went.
+    $undecided = @($files.Values | Where-Object { $_.Answer -and -not $_.Saved -and $_.Answer.status -eq 'awaiting_approval' })
+    $old = @($undecided | Where-Object { -not $_.Batch })
+    if ($old.Count) { Update-Known $old }
+    foreach ($id in @($undecided | Where-Object { $_.Batch } | ForEach-Object { $_.Batch.Id } | Select-Object -Unique)) {
+        Update-Batch @($batches | Where-Object { $_.Id -eq $id })[0]
     }
 
     $names = @{ scanning = 'Being checked'; signing = 'Being signed'; gating = 'Being signed'; awaiting_approval = 'Needs review'; signed = 'Signed'; blocked = 'Blocked'; rejected = 'Rejected'; expired = 'Not reviewed in time'; failed = 'Couldn''t finish'; left_out = 'Can''t be signed' }

@@ -48,6 +48,10 @@ def status(upload):
         else:
             upload["status"] = "signed"
             upload["key"] = key_state["current"]
+    elif upload["status"] == "awaiting_approval" and b"APPROVED_SOON" in upload["content"]:
+        # A reviewer who decides while the build is still running.
+        upload["status"] = "signed"
+        upload["key"] = key_state["current"]
     return upload["status"]
 
 

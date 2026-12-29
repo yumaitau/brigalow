@@ -395,6 +395,11 @@ try {
     $only = & $build
     Check 'a build with nothing signed yet still says what''s waiting' ($names2.Count -ge 2 -and $only.Code -eq 2 -and $only.Said -like '*need a reviewer*' -and @($only.Said -split "`r?`n" | Where-Object { $_ -like '##vso?task.logissue type=warning*' }).Count -eq $names2.Count)
     Check 'no name or line of a script can give the build an order' (-not @(& $orders $only).Count -and -not @(& $orders $first).Count -and -not @(& $orders $second).Count)
+    $src = Join-Path $repo 'soon'
+    [void] [IO.Directory]::CreateDirectory($src)
+    & $add 'Soon.ps1' "RISKY APPROVED_SOON`r`n"
+    $soon = & $build
+    Check 'a file that''s approved while the build runs is collected by that build' ($soon.Code -eq 0 -and $soon.Said -like '*1 of 1 file signed*' -and $soon.Said -notlike '*couldn''t be downloaded*')
     $src = Join-Path $repo 'left out'
     [void] [IO.Directory]::CreateDirectory((Join-Path $src 'vendor'))
     & $add 'Fine.ps1' "Get-Date`r`n"
@@ -422,6 +427,9 @@ try {
     $once = @(& $log | Where-Object { $_.What -eq 'file' }).Count
     $tokened = & $build 'nobody' '-Exclude', 'vendor/*'
     Check 'a build can use a token instead, and still sends nothing twice' ($once -eq 1 -and $tokened.Code -eq 0 -and -not @(& $log | Where-Object { $_.What -in 'file', 'identity' }).Count)
+    $env:BRIGALOW_TOKEN = "brg_$org.ended"
+    $ended = & $build 'nobody' '-Exclude', 'vendor/*'
+    Check 'a build whose token has ended is told so' ($ended.Code -eq 1 -and $ended.Said -like '*didn''t accept the token in BRIGALOW_TOKEN*new one*' -and $ended.Said -notlike '*went wrong*')
     $env:BRIGALOW_TOKEN = $null
     $src = $from2
 

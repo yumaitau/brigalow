@@ -54,7 +54,10 @@ def networks_allowed(ranges: list[str]) -> list[str]:
         except ValueError:
             raise SystemExit(f"Nothing was changed. --allow {one} isn't a network range. Write one like 203.0.113.10/32 for one address, or 203.0.113.0/24 for 256")
         if "/" in one and one != str(whole):
-            raise SystemExit(f"Nothing was changed. --allow {one} is part of {whole}, which has {whole.num_addresses:,} addresses. For all of them, write {whole}. For one address, write {one.split('/')[0]}/32")
+            address = one.split("/")[0]
+            # Nobody means to let in more than this by accident, so don't suggest it.
+            all_of_them = f"For all of them, write {whole}" if whole.num_addresses <= 65536 else f"For the 256 around it, write {ipaddress.ip_network(address + '/24', strict=False)}"
+            raise SystemExit(f"Nothing was changed. --allow {one} would let in {whole.num_addresses:,} addresses. {all_of_them}. For one address, write {address}/32")
     return ranges
 
 
