@@ -3277,6 +3277,44 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
         .unwrap();
     }
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), before + 2);
+    // A request that's waiting for a reviewer, pushed into the queue by someone who can write to the database, is
+    // refused and not signed. So is one whose record no longer says it needs a reviewer.
+    let mut guarded = policy_input("pass");
+    guarded["name"] = json!("guarded");
+    guarded["gates"] = json!([]);
+    guarded["approval"] = json!({"approvers":["role:approver"],"required":1,"ttl_seconds":600});
+    let guarded: Policy =
+        serde_json::from_str(&json_as(&f, &policies, &admin, guarded).await.2).unwrap();
+    for forget_the_rule in [false, true] {
+        let submission = serde_json::from_value(input(guarded.id, vec![9; 32])).unwrap();
+        let prepared = tenant
+            .prepare_sign(&principal, project, submission, true)
+            .await
+            .unwrap();
+        assert_eq!(prepared.state, RequestState::AwaitingApproval);
+        let id = prepared.submission.request_id;
+        let mut record = serde_json::to_value(&prepared).unwrap();
+        record["state"] = json!("signing");
+        if forget_the_rule {
+            record["approval"] = Value::Null;
+            record["policy"]["approval"] = Value::Null;
+        }
+        sqlx::query("UPDATE brigalow.sign_requests SET state='signing', record=$3, dispatch_at=clock_timestamp() WHERE org_id=$1 AND id=$2")
+            .bind(org)
+            .bind(id)
+            .bind(record)
+            .execute(&f.admin)
+            .await
+            .unwrap();
+        brigalow_server::signing::recover_jobs(&worker_state, org)
+            .await
+            .unwrap();
+        let done = finished(&f, org, id).await;
+        assert_eq!(done.state, RequestState::Failed, "{forget_the_rule}");
+        assert_eq!(done.failure.as_deref(), Some("record_changed"));
+        assert!(done.output.is_none());
+    }
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), before + 2);
     let generated = json_as(
         &f,
         &format!("/v1/orgs/{org}/projects/{project}/keys"),

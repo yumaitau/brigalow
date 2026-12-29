@@ -231,6 +231,10 @@ fn fault(code: &str) -> (&'static str, bool) {
         "gate_failed" => ("A required automatic check failed.", false),
         "release_window_required_or_exhausted" => ("No release window was open.", false),
         "key_off" => ("Your organisation has turned off the signing key.", false),
+        "record_changed" => (
+            "What was waiting to be signed no longer matched what was uploaded and approved.",
+            false,
+        ),
         "certificate_expired" => ("The signing certificate has expired.", false),
         "timestamp_unavailable" => ("The timestamp service isn\u{2019}t available.", true),
         "timestamp_untrusted" => (
@@ -872,6 +876,7 @@ mod tests {
             "key_binding",
             "key_off",
             "certificate_expired",
+            "record_changed",
             "timestamp_unavailable",
             "timestamp_untrusted",
             "role",

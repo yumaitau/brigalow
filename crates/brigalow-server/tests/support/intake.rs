@@ -1157,6 +1157,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     scripts_are_tried_on_windows(&f, &service, &author, on_windows).await;
     every_signed_file_is_listed(&f, &author, &other, &reviewer).await;
     signed_files_are_looked_at_again(&f, &service, &author, &reviewer).await;
+    a_swapped_fingerprint_is_not_signed(&f, &service, &author).await;
     a_restart_loses_nothing(&f, &service, &author).await;
     the_overview_has_the_daily_check(&f, &author, &admin).await;
     folders::a_folder_is_only_a_list(&f, &author, &other, &reviewer, &admin).await;
@@ -1342,6 +1343,52 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     f.admin.close().await;
 }
 
+/// Someone who can write to the database gives a waiting upload an approval and another file's fingerprint. It isn't
+/// signed: the upload can't be changed, so its fingerprint no longer matches.
+async fn a_swapped_fingerprint_is_not_signed(
+    f: &Fixture,
+    service: &Service,
+    author: &(String, String),
+) {
+    let org = f.orgs[0];
+    let (status, headers, _) =
+        upload(f, author, &[("Swap.ps1", b"RISKY swap me\r\n" as &[u8])]).await;
+    assert_eq!(status, 303);
+    let id = id_from(&headers);
+    assert_eq!(settle(f, author, id).await["status"], "awaiting_approval");
+    sqlx::query("INSERT INTO brigalow.approval_decisions (org_id,request_id,actor,decision) VALUES ($1,$2,'script-reviewer','approve')")
+        .bind(org)
+        .bind(id)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE brigalow.sign_requests SET state='signing', record=jsonb_set(jsonb_set(record,'{state}','\"signing\"'),'{submission,digest}',$3), dispatch_at=clock_timestamp() WHERE org_id=$1 AND id=$2")
+        .bind(org)
+        .bind(id)
+        .bind(json!(vec![7; 32]))
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    let state = AppState {
+        intake: Some(service.clone()),
+        portal: Default::default(),
+        workers: Default::default(),
+        rate_limit: Default::default(),
+        gates: Default::default(),
+        notifications: Default::default(),
+        tsa: None,
+        keys: Some(f.keys.clone()),
+        store: f.store.clone(),
+        mode: Mode::Lab,
+        identity: Some(f.identity.clone()),
+    };
+    brigalow_server::signing::recover_jobs(&state, org)
+        .await
+        .unwrap();
+    let done = finished(f, org, id).await;
+    assert_eq!(done.failure.as_deref(), Some("record_changed"));
+    assert!(done.output.is_none());
+}
 /// AT-SCR-15: files a server had in hand when it stopped are checked by the next one, from the start.
 async fn a_restart_loses_nothing(f: &Fixture, service: &Service, author: &(String, String)) {
     let org = f.orgs[0];

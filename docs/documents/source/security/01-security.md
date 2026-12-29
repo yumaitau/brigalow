@@ -64,7 +64,7 @@ Be clear about these with anyone relying on it.
 
 # What could go wrong
 
-The last column names the automated test for each threat, where there is one. We run the full set before putting a new version on the test site. The public build runs part of it.
+The last column names the automated test for each threat, where there is one. GitHub's computers run the full set before every release.
 
 | Threat | Control | What's left | Test |
 |---|---|---|---|
@@ -85,6 +85,8 @@ The last column names the automated test for each threat, where there is one. We
 | Someone pretends to be a trusted build pipeline | The build system signs each identity. It has to match the exact project, its permanent number, the branch and more, and it lasts minutes | Anyone who can change that branch can send files, which still go through the checks. Protect the branch. Azure DevOps identities could also be reused by any service the pipeline sends one to | AT-ID-02, AT-ID-06, AT-ID-07, AT-SCR-11 |
 | A stolen build token | Tied to one project and policy, 30 days at most, and can be revoked. Using it after that is recorded | Until it's revoked, it can submit files, which still go through the checks | AT-SCR-09, AT-TEN-01 |
 | Someone fills the audit log with refused pipelines | Only ones Brigalow can identify are recorded, once an hour each and 50 an hour in all | They could use up the 50 to hide a later refusal. One entry says there were more | AT-SCR-12 |
+| Someone changes a waiting request in the database so it's signed without a reviewer, or for another file | Before signing, Brigalow checks the policy, the decisions and the uploaded file, which the website's database login can't rewrite | **Someone who can write to the database can still add an approval or a request of their own.** Protect the database like the signing server, and compare the SIEM's copy of the audit log | AT-SCR-25 |
+| Someone hides code from a reviewer with letters that look like others, or can't be seen | Names in code with such a letter need a person, and invisible ones are highlighted | Look-alike text in quotes or comments, which doesn't change what runs | AT-SCR-24 |
 | Someone edits the audit log | The database login can't. Entries are chained. A copy goes to the SIEM | A database owner could rewrite it all. The SIEM's copy would show that | AT-AUD-01, AT-AUD-02 |
 | Audit entries don't reach the SIEM | Brigalow keeps its place, tries again, and shows the problem | Syslog doesn't confirm arrival | AT-SIEM-01 |
 | Someone in another organisation sees your data | Every record has an owner, checked in the database as well as in the code | None known | AT-TEN-01 |
@@ -128,7 +130,7 @@ The usual sandbox runs Linux, so a script that only does harm on Windows can loo
 
 **A second sandbox can try scripts on Windows.** It's off until you turn it on. It's sealed in the same way: a new container each time, no network, no Azure identity, and an ordinary user who can't reach the program that's watching. It clears a command only if the code rules already say that command does no more than read, and it really ran. It sees less than the Linux one, because Windows doesn't let a container trace everything. A script can also tell that it's being watched, so a quiet run there doesn't clear anything else either.
 
-**A script signed without a person has been checked, not read.** The check reads only a plain part of PowerShell and sends everything else to a reviewer. On 25 and 26 December 2026 we had five separate attempts made to get past it. The first two found about 25 ways, and we rebuilt the check because of them. In the rebuilt one, the third found three more and the fourth found one. The fifth found two less serious kinds: codes that give orders to the window, and settings that outlive the script. It found no way to run other code, change a file or reach another computer. All of them are fixed, and the tricks are now tests that run on every change. All five attempts were our own, and someone determined on the inside may still find another. An independent security test should include this.
+**A script signed without a person has been checked, not read.** The check reads only a plain part of PowerShell and sends everything else to a reviewer. On 25 and 26 December 2026 we made five separate attempts to get past it. The first two found about 25 ways, and we rebuilt the check because of them. In the rebuilt one, the third found three more and the fourth found one. The fifth found two less serious kinds: codes that give orders to the window, and settings that outlive the script. It found no way to run other code, change a file or reach another computer. On 29 December we tried again, and found four more ways to get a script signed that should have gone to a person. One was a name with a letter that only looks like an ordinary one. All of them are fixed, and the tricks are now tests that run on every change. All the attempts were our own, with AI tools, and someone determined on the inside may still find another. An independent security test should include this.
 
 **When the rules improve, old signatures are checked too.** Each day, Brigalow looks again at the signed files it still keeps. A script it signed by itself that would now go to a person is given to one. Anything harmful can't be downloaded any more.
 
@@ -233,7 +235,7 @@ Someone with **Owner** on the resource group can give themselves access to the v
 
 | What | How |
 |---|---|
-| The controls in section 5 | 169 automated tests, against a real database, a software HSM and a test identity provider. All passed on 24 December 2026 |
+| The controls in section 5 | More than 300 automated tests, against a real database, a software HSM and a test identity provider. All of them have to pass before every release |
 | The whole flow, with people | On 24 December 2026, five people with their own accounts used the live Azure test site from five Windows Server 2025 computers in one domain. They uploaded, reviewed, rejected, signed, shared and ran files. Each could do only their own job, and someone who was blocked couldn't get back in |
 | The sandbox's network | A script on the live test site tried Azure's DNS and metadata services and the internet. Nothing got through |
 | Restoring the database | A real restore on Azure. Every audit entry was there |

@@ -308,7 +308,11 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
             return Ok(Some(next));
         }
     };
-    let result = produce(state, &request).await;
+    let (still, _) = persist(|| unchanged(&tenant, &request), &SAVE_AGAIN[..5]).await;
+    let result = match still? {
+        true => produce(state, &request).await,
+        false => Err(Unsigned::Changed),
+    };
     match result {
         Ok((output, timestamp, attestation, chain)) => {
             // Record the certificate that made this signature, not the one seen at registration.
@@ -330,6 +334,7 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
             let key = request.key.as_ref();
             let ended = || key.is_some_and(|k| crate::manage::has_ended(k, crate::auth::now()));
             let code = match e {
+                Unsigned::Changed => "record_changed",
                 Unsigned::Timestamp(Crypto::Backend | Crypto::Unavailable) => {
                     "timestamp_unavailable"
                 }
@@ -573,7 +578,55 @@ enum Unsigned {
     Key(#[from] brigalow_crypto::Error),
     #[error("timestamp: {0}")]
     Timestamp(brigalow_crypto::Error),
+    #[error("the request doesn't match what was uploaded and approved")]
+    Changed,
 }
+/// Whether a request that's about to be signed is still the one that was checked and approved. Whoever can write to the
+/// database can rewrite its record, but not the policy it was made under, a decision, or an uploaded file. This can't
+/// stop someone who adds rows of their own, but it does stop a change to one that's there.
+async fn unchanged(
+    tenant: &brigalow_store::Tenant,
+    request: &SignRequest,
+) -> std::result::Result<bool, brigalow_store::Error> {
+    let id = request.submission.request_id;
+    let Some((policy, decisions)) = tenant.fixed_facts(id).await? else {
+        return Ok(false);
+    };
+    let same =
+        serde_json::to_value(&request.policy).ok() == serde_json::to_value(Some(&policy)).ok();
+    if !same || request.key.as_ref().map(|k| k.key.id) != Some(policy.key) {
+        return Ok(false);
+    }
+    if let Some(rule) = &policy.approval {
+        let Some(asked) = &request.approval else {
+            return Ok(false);
+        };
+        let counting: Vec<_> = decisions
+            .iter()
+            .filter(|(actor, _)| rule.names(actor) && asked.independent_of(actor))
+            .collect();
+        if counting.iter().any(|(_, yes)| !yes) || counting.len() < usize::from(rule.required) {
+            return Ok(false);
+        }
+    }
+    // An upload's fingerprint was worked out from the file, which can't be changed.
+    if policy.purpose == Purpose::Intake {
+        let Some((listed, Some(content))) = tenant.intake(id).await? else {
+            return Ok(false);
+        };
+        let name = listed.intake.name;
+        let digest =
+            tokio::task::spawn_blocking(move || brigalow_crypto::artifact::digest(&name, &content))
+                .await;
+        let same =
+            matches!(digest, Ok(Ok(d)) if d.as_slice() == request.submission.digest.as_slice());
+        if !same {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// The key that signs this request's attestation, if it may be used right now.
 async fn attestor(
     state: &AppState,
