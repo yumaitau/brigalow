@@ -367,6 +367,11 @@ current!(),
         const PAGE: usize = 2000;
         const MOST: usize = 100;
         let mut tx = self.begin().await?;
+        // This reads everything that every signed file mentions, so it can take a while on a large site. It holds nothing
+        // that anyone else needs.
+        sqlx::query("SELECT set_config('statement_timeout', '1h', true)")
+            .execute(&mut *tx)
+            .await?;
         // Where the last page ended. One script can fill several pages, and all of it has to be read: the entries
         // that come first may be ignored ones.
         let mut after = (Uuid::nil(), [const { String::new() }; 4]);
@@ -479,9 +484,12 @@ current!(),
             }
         }
         let found: Vec<_> = best.into_values().take(MOST).collect();
+        // The limit on a query was only lifted for reading. Nobody else should wait long for the lock.
+        tx.commit().await?;
         if found.is_empty() {
             return Ok(vec![]);
         }
+        let mut tx = self.begin().await?;
         self.lock_audit(&mut tx).await?;
         let mut out = vec![];
         for item in found {

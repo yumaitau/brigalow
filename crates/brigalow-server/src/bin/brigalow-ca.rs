@@ -127,7 +127,7 @@ fn export(path: &Path, chain: &[Vec<u8>]) -> Option<()> {
 fn database(error: brigalow_store::Error) -> String {
     use brigalow_store::Error;
     match error {
-        Error::Unreachable => "Can\u{2019}t reach the database, or make a secure connection to it. Check its address, port and CA file, and that it\u{2019}s running.",
+        Error::Unreachable => "Can\u{2019}t reach the database or make a secure connection to it, or it took too long to answer. Check its address, port and CA file, and that it\u{2019}s running.",
         Error::UnsafeRole => "This is the wrong database login. It has to be the one made for the certificate authority, not the website\u{2019}s or the owner\u{2019}s.",
         Error::NotFound => "There\u{2019}s no organisation with that ID. Check org in the --ca file.",
         _ => "The database refused. Check the login, and that brigalow-admin migrate has been run for this version. The database\u{2019}s own log says more.",

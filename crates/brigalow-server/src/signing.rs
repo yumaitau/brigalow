@@ -13,6 +13,7 @@ use brigalow_core::{
     rbac::{Action, Scope},
     Purpose,
 };
+use brigalow_store::{within, PATIENCE};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -263,7 +264,7 @@ pub async fn complete(
 async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignRequest>> {
     let tenant = state.store.tenant(org);
     let mut request = loop {
-        let Some(request) = tenant.claim_signing_job(id).await? else {
+        let Some(request) = within(PATIENCE, tenant.claim_signing_job(id)).await? else {
             return Ok(None);
         };
         if request.state == RequestState::Signing {
@@ -283,13 +284,8 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
             .keys
             .as_ref()
             .ok_or(WebError(StatusCode::SERVICE_UNAVAILABLE))?;
-        let next = tenant
-            .finish_gates(
-                id,
-                outcome,
-                state.mode == crate::config::Mode::Lab || service.backend.is_lab(),
-            )
-            .await?;
+        let lab = state.mode == crate::config::Mode::Lab || service.backend.is_lab();
+        let next = within(PATIENCE, tenant.finish_gates(id, outcome, lab)).await?;
         if next.state == RequestState::Rejected {
             state.notifications.finished(&tenant, &next);
             return Ok(Some(next));
@@ -446,10 +442,8 @@ async fn attestor(
     let policy = request.policy.as_ref().ok_or(Error::Unavailable)?;
     let org = request.principal.as_ref().ok_or(Error::Unavailable)?.org_id;
     let id = policy.attestation_key.ok_or(Error::Unavailable)?;
-    let record = state
-        .store
-        .tenant(org)
-        .key(id)
+    let tenant = state.store.tenant(org);
+    let record = within(PATIENCE, tenant.key(id))
         .await
         .map_err(|_| Error::Unavailable)?
         .ok_or(Error::Unavailable)?;

@@ -4,7 +4,7 @@ use brigalow_server::{
     config::{Config, Mode},
     AppState,
 };
-use brigalow_store::Store;
+use brigalow_store::{within, Store, PATIENCE};
 use tracing_subscriber::{filter::Targets, layer::SubscriberExt, util::SubscriberInitExt};
 
 async fn run() -> Result<(), &'static str> {
@@ -201,6 +201,7 @@ async fn run() -> Result<(), &'static str> {
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let mut look_for_old_files = std::time::Instant::now();
             let mut say_whats_in_hand = std::time::Instant::now();
+            // One task does all of this, so nothing in it may wait for ever.
             loop {
                 interval.tick().await;
                 let now = std::time::Instant::now();
@@ -217,34 +218,34 @@ async fn run() -> Result<(), &'static str> {
                 }
                 for org in &orgs {
                     let tenant = state.store.tenant(*org);
-                    if let Err(why) = brigalow_server::signing::recover_jobs(&state, *org).await {
+                    if let Err(why) = within(PATIENCE, brigalow_server::signing::recover_jobs(&state, *org)).await {
                         tracing::warn!(%why, "signing queue unavailable");
                     }
-                    if let Err(why) = tenant.prune_rate_limits().await {
+                    if let Err(why) = within(PATIENCE, tenant.prune_rate_limits()).await {
                         tracing::warn!(%why, "rate limit cleanup failed");
                     }
                     let working = state.intake.as_ref().map(|s| s.working());
                     let working = working.unwrap_or_default();
-                    if let Err(why) = tenant.expire_intakes(&working).await {
+                    if let Err(why) = within(PATIENCE, tenant.expire_intakes(&working)).await {
                         tracing::warn!(%why, "script intake maintenance failed");
                     }
                     if saying {
-                        if let Err(why) = brigalow_server::intake::resume(&state, *org).await {
+                        if let Err(why) = within(PATIENCE, brigalow_server::intake::resume(&state, *org)).await {
                             tracing::warn!(%why, "couldn't look for interrupted checks; will retry");
                         }
                     }
                     if looking {
-                        if let Err(why) = tenant.forget_old_sessions().await {
+                        if let Err(why) = within(PATIENCE, tenant.forget_old_sessions()).await {
                             tracing::warn!(%why, "clearing old sign-in sessions failed; will retry");
                         }
-                        match tenant.delete_expired_files().await {
+                        match within(PATIENCE, tenant.delete_expired_files()).await {
                             Ok(0) => {}
                             // There may be more, so look again straight away.
                             Ok(_) => look_for_old_files = now,
                             Err(why) => tracing::warn!(%why, "deleting old files failed; will retry"),
                         }
                     }
-                    match tenant.expire_requests().await {
+                    match within(PATIENCE, tenant.expire_requests()).await {
                         Ok(expired) => {
                             for request in &expired {
                                 state.notifications.finished(&tenant, request);
@@ -289,9 +290,12 @@ async fn run() -> Result<(), &'static str> {
         task.abort();
         let _ = task.await;
     }
-    brigalow_server::intake::let_go(&stopping).await;
+    // Whatever isn't handed over in time is picked up by the next server two minutes later.
+    let handed_over = brigalow_server::intake::let_go(&stopping);
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), handed_over).await;
     workers.drain().await;
-    store.close().await;
+    // It waits for every connection to be handed back. One that's gone quiet isn't until there's a new one to swap it for.
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), store.close()).await;
     result.map_err(|_| "HTTP server stopped unexpectedly")
 }
 async fn shutdown() {

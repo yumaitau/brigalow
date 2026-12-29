@@ -3,7 +3,7 @@
 //! restart it carries on where it stopped, so an entry can arrive twice but is never skipped.
 //! `seq` is unique within an organisation, for removing repeats.
 use brigalow_core::audit::Entry;
-use brigalow_store::{Store, Tenant};
+use brigalow_store::{within, Store, Tenant, PATIENCE};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{path::PathBuf, sync::Arc, time::Duration};
@@ -437,14 +437,19 @@ impl Feed {
         }
     }
 }
+/// Far longer than one delivery takes. Without it, a connection that goes quiet would stop the feed until a restart.
+const LONGEST: Duration = Duration::from_secs(15 * 60);
 /// Runs until the server stops. A SIEM that's down is tried again every few seconds at first, then
 /// every five minutes.
 pub async fn run(store: Store, feed: Arc<Feed>) {
     let tenant = store.tenant(feed.org);
     let mut wait = Duration::from_secs(5);
     loop {
-        let more = feed.deliver(&tenant).await.unwrap_or(false);
-        let failing = match tenant.feed(&feed.name).await {
+        // Entries that were sent but not noted go again. They have the same number, so a SIEM can tell.
+        let more = within(LONGEST, feed.deliver(&tenant))
+            .await
+            .unwrap_or(false);
+        let failing = match within(PATIENCE, tenant.feed(&feed.name)).await {
             Ok(state) => state.failing_since.is_some(),
             Err(_) => true,
         };

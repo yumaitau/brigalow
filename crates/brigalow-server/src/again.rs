@@ -21,7 +21,7 @@ use brigalow_crypto::{artifact, office, program};
 use brigalow_store::{
     again::{Due, LaterFile, Look, Which},
     intake::Listed,
-    Error, Tenant,
+    within, Error, Tenant,
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -80,14 +80,17 @@ async fn fingerprints(state: &AppState, org: Uuid) -> std::result::Result<(), Er
     }
     tenant.stop_copies().await
 }
+/// Far longer than one look takes, but not for ever.
+const LONGEST: Duration = Duration::from_secs(4 * 3600);
 /// Runs until the server stops.
 pub async fn run(state: AppState, org: Uuid) {
     loop {
-        if let Err(why) = fingerprints(&state, org).await {
+        if let Err(why) = within(LONGEST, fingerprints(&state, org)).await {
             tracing::warn!(%why, "couldn't work out what some signed files are known by; will retry");
         }
         // New rules arrive with a new sandbox image, and that restarts the server. So this is soon enough.
-        let wait = match look(&state, org).await {
+        let looked = tokio::time::timeout(LONGEST, look(&state, org)).await;
+        let wait = match looked.unwrap_or(Err("took_too_long")) {
             Ok(Turn::Looked) => Duration::from_secs(5),
             Ok(Turn::Busy) => Duration::from_secs(60),
             Ok(Turn::Nothing) => Duration::from_secs(600),

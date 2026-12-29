@@ -67,7 +67,7 @@ fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 fn database(error: brigalow_store::Error) -> String {
     use brigalow_store::Error;
     match error {
-        Error::Unreachable => "Can\u{2019}t reach the database, or make a secure connection to it. Check its address, port and CA file, and that it\u{2019}s running.",
+        Error::Unreachable => "Can\u{2019}t reach the database or make a secure connection to it, or it took too long to answer. Check its address, port and CA file, and that it\u{2019}s running.",
         Error::UnsafeRole => "This is the wrong database login. Use the limited one the website uses, not the owner\u{2019}s.",
         Error::NotFound => "That organisation has nothing in its audit log. Check its ID.",
         Error::Forbidden => "Brigalow already uses that key to sign files, so it can\u{2019}t sign checkpoints too. Use a key made only for this.",

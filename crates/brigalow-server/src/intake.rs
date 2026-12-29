@@ -30,6 +30,7 @@ use brigalow_store::{
     again::Which,
     folders::{Place, Source},
     intake::{display_state, Group, Listed},
+    within, PATIENCE,
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -682,10 +683,11 @@ async fn process(
         .await
         .map_err(|_| Error::Invalid)?;
     // Another server may have got to it first.
-    if !tenant.begin_scan(record.id).await? {
+    if !within(PATIENCE, tenant.begin_scan(record.id)).await? {
         return Ok(());
     }
-    let (_, content) = tenant.intake(record.id).await?.ok_or(Error::NotFound)?;
+    let stored = within(PATIENCE, tenant.intake(record.id)).await?;
+    let (_, content) = stored.ok_or(Error::NotFound)?;
     let content = content.ok_or(Error::NotFound)?;
     let nonce = Uuid::new_v4();
     let choice = takes_in(state, record.principal.org_id, record.project).without_review;
@@ -725,7 +727,7 @@ async fn process(
         Err(reason) => Err(reason),
         Ok((report, verdict, None)) => Ok((report, verdict)),
         Ok((report, verdict, Some(reading))) => {
-            tenant.save_reading(record.id, &reading).await?;
+            within(PATIENCE, tenant.save_reading(record.id, &reading)).await?;
             Ok((report, verdict))
         }
     };
@@ -735,7 +737,8 @@ async fn process(
             let feeds = crate::threats::of(&state.portal.threats, record.principal.org_id);
             // Not being able to check a list isn't the same as not being on it.
             let file = (record.name.clone(), content.clone());
-            let checked = crate::threats::check(&feeds, &tenant, record.id, file, &report)
+            let checked = crate::threats::check(&feeds, &tenant, record.id, file, &report);
+            let checked = within(READING, checked)
                 .await
                 .map_err(stop("threat_check_failed"));
             settled(checked)?.map(|(found, compared)| (report, verdict.with(found), compared))
@@ -744,16 +747,18 @@ async fn process(
     let outcome = match outcome {
         Err(reason) => Err(reason),
         Ok((report, verdict, compared)) => {
-            settled(stopped_before(&tenant, &record, &content).await)?
+            settled(in_time(stopped_before(&tenant, &record, &content)).await)?
                 .map(|found| (report, verdict.with(found), compared))
         }
     };
-    let done = tenant.finish_scan(record.id, outcome).await?;
+    let done = within(PATIENCE, tenant.finish_scan(record.id, outcome)).await?;
     let Some(verdict) = done.verdict.filter(|v| v.route != Route::Block) else {
         return Ok(());
     };
-    if let Err(reason) = settled(submit(state, &service, &record, &verdict, &content).await)? {
-        tenant.fail_intake(record.id, reason).await?;
+    if let Err(reason) =
+        settled(in_time(submit(state, &service, &record, &verdict, &content)).await)?
+    {
+        within(PATIENCE, tenant.fail_intake(record.id, reason)).await?;
     }
     Ok(())
 }
@@ -775,6 +780,16 @@ fn stop(reason: &'static str) -> impl Fn(brigalow_store::Error) -> Stop {
         brigalow_store::Error::Unreachable => Stop::NoAnswer,
         _ => Stop::Failed(reason),
     }
+}
+/// For steps that read the whole file as well as asking the database. A server says it still has a file in hand while it
+/// waits, so one that waited for ever would keep the file from everyone else.
+const READING: std::time::Duration = std::time::Duration::from_secs(600);
+async fn in_time<T>(
+    work: impl std::future::Future<Output = std::result::Result<T, Stop>>,
+) -> std::result::Result<T, Stop> {
+    tokio::time::timeout(READING, work)
+        .await
+        .unwrap_or(Err(Stop::NoAnswer))
 }
 fn settled<T>(
     result: std::result::Result<T, Stop>,
@@ -798,7 +813,7 @@ async fn on_windows(
         return Ok(None);
     };
     // Only for one that has a place, so its page and the Overview never talk about a run that wasn't going to happen.
-    tenant.going_to_windows(record.id).await?;
+    within(PATIENCE, tenant.going_to_windows(record.id)).await?;
     let turn = service.windows.clone().acquire_owned().await;
     let _turn = turn.map_err(|_| brigalow_store::Error::Invalid)?;
     let (scanner, nonce) = (service.scanner.clone(), Uuid::new_v4());

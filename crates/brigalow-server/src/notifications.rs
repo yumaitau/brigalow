@@ -236,8 +236,9 @@ impl Notifications {
             };
             let outcome = endpoint.deliver(org, id, project, event).await;
             let (action, details) = audit_outcome(event, outcome);
-            if tenant
-                .record("system", action, &id.to_string(), details)
+            let subject = id.to_string();
+            let noted = tenant.record("system", action, &subject, details);
+            if brigalow_store::within(brigalow_store::PATIENCE, noted)
                 .await
                 .is_err()
             {

@@ -9,7 +9,7 @@ use brigalow_core::{
     policy::{RequestState, SignRequest},
     rbac::{Action, Principal, Role},
 };
-use brigalow_store::{access::User, again::Which, mail::Mail, Tenant};
+use brigalow_store::{access::User, again::Which, mail::Mail, within, Tenant};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -1462,6 +1462,8 @@ fn result_lines(
         _ => return None,
     })
 }
+/// Far longer than sending everything takes, but not for ever.
+const LONGEST: Duration = Duration::from_secs(3600);
 /// Runs until the server stops.
 pub async fn run(state: AppState, mailer: Arc<Mailer>) {
     let tenant = state.store.tenant(mailer.org);
@@ -1471,7 +1473,7 @@ pub async fn run(state: AppState, mailer: Arc<Mailer>) {
             mailer.deliver(&state, &tenant, 45).await?;
             tenant.forget_old_mail().await
         };
-        if let Err(why) = done.await {
+        if let Err(why) = within(LONGEST, done).await {
             tracing::warn!(%why, "email upkeep failed; will retry");
         }
         tokio::time::sleep(Duration::from_secs(20)).await;

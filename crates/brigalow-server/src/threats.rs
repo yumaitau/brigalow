@@ -20,7 +20,7 @@ use brigalow_core::{
 };
 use brigalow_store::{
     intel::{Indicator, Technique},
-    Store, Tenant,
+    within, Store, Tenant,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -659,11 +659,13 @@ pub(crate) async fn late_among(
     all.truncate(most);
     Ok(all)
 }
+/// Longer than the biggest list takes to load, but not for ever.
+const LONGEST: Duration = Duration::from_secs(12 * 3600);
 /// Runs until the server stops: refreshes each feed when it's due, then looks again at signed scripts.
 pub async fn run(store: Store, org: Uuid, feeds: Vec<Arc<Feed>>) {
     let tenant = store.tenant(org);
     loop {
-        if let Err(why) = tick(&tenant, &feeds).await {
+        if let Err(why) = within(LONGEST, tick(&tenant, &feeds)).await {
             tracing::warn!(%why, "threat feed upkeep failed; will retry");
         }
         tokio::time::sleep(Duration::from_secs(30)).await;

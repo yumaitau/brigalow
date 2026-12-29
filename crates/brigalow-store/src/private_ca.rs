@@ -2,11 +2,7 @@
 use crate::{Error, Tenant};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::{
-    postgres::{PgConnectOptions, PgPoolOptions},
-    types::Json,
-    ConnectOptions,
-};
+use sqlx::{postgres::PgConnectOptions, types::Json, ConnectOptions};
 use uuid::Uuid;
 
 #[derive(Clone)]
@@ -31,7 +27,7 @@ pub struct CrlIntent {
 }
 impl CaStore {
     pub async fn connect(options: PgConnectOptions, org: Uuid) -> Result<Self, Error> {
-        let pool = PgPoolOptions::new()
+        let pool = crate::limited(&options, crate::Limits::default())
             .max_connections(2)
             .acquire_timeout(std::time::Duration::from_secs(3))
             .connect_with(options.disable_statement_logging())

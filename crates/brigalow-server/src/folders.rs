@@ -1089,7 +1089,12 @@ async fn signed(
             let mut zip = zip::ZipWriter::new_stream(written.clone());
             let mut missing = vec![];
             for file in files {
-                match intake::signed(&state, &p, file.id).await {
+                // This carries on when the browser has gone, and only a few can run at once.
+                let signed = tokio::time::timeout(STALLED, intake::signed(&state, &p, file.id));
+                match signed
+                    .await
+                    .unwrap_or(Err(WebError(StatusCode::SERVICE_UNAVAILABLE)))
+                {
                     Ok((_, bytes)) => {
                         let path = format!("{top}/{}", file.path);
                         zip = write(zip, path, file.at, bytes).await?;

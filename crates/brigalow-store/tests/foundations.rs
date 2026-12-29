@@ -1,9 +1,19 @@
 #![cfg(feature = "integration")]
 use brigalow_core::audit::Verifier;
-use brigalow_store::{ObjectKind, Store, MIGRATOR};
+use brigalow_store::{within, Error, Limits, ObjectKind, Store, MIGRATOR};
 use sqlx::{
     postgres::{PgConnectOptions, PgSslMode},
     ConnectOptions, PgPool,
+};
+use std::{
+    io::{Read, Write},
+    net::{Shutdown, TcpListener, TcpStream},
+    sync::{
+        atomic::{AtomicBool, Ordering::SeqCst},
+        Arc, Mutex,
+    },
+    thread,
+    time::Duration,
 };
 use uuid::Uuid;
 
@@ -1311,5 +1321,152 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
         .is_none());
 
     store.close().await;
+    admin.close().await;
+}
+
+/// Stands between Brigalow and Postgres, and can stop passing anything on without closing the connection. That's what a
+/// failed switch or a firewall that forgets does. Connections made after that work.
+struct Line {
+    port: u16,
+    quiet: Arc<Mutex<Vec<Arc<AtomicBool>>>>,
+}
+impl Line {
+    fn to(database: u16) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let quiet: Arc<Mutex<Vec<Arc<AtomicBool>>>> = Arc::default();
+        let all = quiet.clone();
+        thread::spawn(move || {
+            for client in listener.incoming() {
+                let (Ok(client), Ok(server)) =
+                    (client, TcpStream::connect(("127.0.0.1", database)))
+                else {
+                    continue;
+                };
+                let cut = Arc::new(AtomicBool::new(false));
+                all.lock().unwrap().push(cut.clone());
+                let back = (server.try_clone().unwrap(), client.try_clone().unwrap());
+                for (mut from, mut into) in [(client, server), back] {
+                    let cut = cut.clone();
+                    thread::spawn(move || {
+                        let mut bytes = [0; 16_384];
+                        loop {
+                            let read = from.read(&mut bytes).unwrap_or(0);
+                            // Not even a goodbye gets through.
+                            while cut.load(SeqCst) {
+                                thread::sleep(Duration::from_millis(50));
+                            }
+                            if read == 0 || into.write_all(&bytes[..read]).is_err() {
+                                let _ = into.shutdown(Shutdown::Both);
+                                return;
+                            }
+                        }
+                    });
+                }
+            }
+        });
+        Self { port, quiet }
+    }
+    fn go_quiet(&self) {
+        for cut in self.quiet.lock().unwrap().iter() {
+            cut.store(true, SeqCst);
+        }
+    }
+}
+/// A connection that goes quiet in the middle of a change mustn't stop anyone else, or leave half of the change behind.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_connection_that_goes_quiet_is_given_up_on() {
+    let _guard = DB_SERIAL.lock().await;
+    let admin = PgPool::connect_with(options("postgres", "BRIGALOW_TEST_ADMIN_PASSWORD_FILE"));
+    let admin = admin.await.unwrap();
+    MIGRATOR.run(&admin).await.unwrap();
+    let password =
+        std::fs::read_to_string(std::env::var("BRIGALOW_TEST_APP_PASSWORD_FILE").unwrap()).unwrap();
+    let there = "SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='brigalow_runtime')";
+    let there: bool = sqlx::query_scalar(there).fetch_one(&admin).await.unwrap();
+    if !there {
+        let make = "SELECT format('CREATE ROLE brigalow_runtime LOGIN IN ROLE brigalow_app PASSWORD %L', $1::text)";
+        let make: String = sqlx::query_scalar(make)
+            .bind(&password)
+            .fetch_one(&admin)
+            .await
+            .unwrap();
+        let made = sqlx::query(sqlx::AssertSqlSafe(make)).execute(&admin).await;
+        assert!(made.is_ok(), "cannot provision test login");
+    }
+    let org = Uuid::new_v4();
+    sqlx::query("INSERT INTO brigalow.organisations VALUES ($1,'quiet')")
+        .bind(org)
+        .execute(&admin)
+        .await
+        .unwrap();
+    let port = std::env::var("BRIGALOW_TEST_DB_PORT").unwrap();
+    let line = Line::to(port.parse().unwrap());
+    let app = options("brigalow_runtime", "BRIGALOW_TEST_APP_PASSWORD_FILE");
+    let limits = Limits {
+        query: Duration::from_secs(60),
+        idle: Duration::from_secs(3),
+    };
+    let far = Store::connect_within(app.clone().port(line.port), limits);
+    let (far, near) = (far.await.unwrap(), Store::connect(app).await.unwrap());
+
+    // It waits in the middle of its transaction for the lock that every change needs.
+    let mut holding = admin.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(org.to_string())
+        .execute(&mut *holding)
+        .await
+        .unwrap();
+    let tenant = far.tenant(org);
+    let stuck = tokio::spawn(async move {
+        let change = tenant.record("someone", "test.lost", "x", serde_json::json!({}));
+        within(Duration::from_secs(20), change).await.map(|_| ())
+    });
+    let waiting = "SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted)";
+    let mut tries = 0;
+    while !sqlx::query_scalar::<_, bool>(waiting)
+        .fetch_one(&admin)
+        .await
+        .unwrap()
+    {
+        tries += 1;
+        assert!(tries < 300, "it never got as far as the lock");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // The line goes dead, and then Postgres gives it the lock. It never hears, so it never lets go.
+    line.go_quiet();
+    holding.commit().await.unwrap();
+    assert!(matches!(stuck.await.unwrap(), Err(Error::Unreachable)));
+
+    // Everyone else carries on, and so does the same server once it's noticed that its connections are gone.
+    for (store, said) in [(&near, "test.near"), (&far, "test.far")] {
+        let tenant = store.tenant(org);
+        let change = async {
+            loop {
+                let change = tenant.record("someone", said, "x", serde_json::json!({}));
+                match change.await {
+                    Err(Error::Unreachable) => tokio::time::sleep(Duration::from_millis(100)).await,
+                    done => return done,
+                }
+            }
+        };
+        let change = tokio::time::timeout(Duration::from_secs(40), change).await;
+        assert!(
+            matches!(change, Ok(Ok(_))),
+            "{said} is still waiting for the lock"
+        );
+    }
+    let entries = near.tenant(org).audit_page(0, 10).await.unwrap();
+    let said: Vec<_> = entries.iter().map(|e| e.action.as_str()).collect();
+    assert_eq!(said, ["test.near", "test.far"], "nothing was half saved");
+    let mut verifier = Verifier::default();
+    for entry in &entries {
+        verifier.push(entry).unwrap();
+    }
+    assert_eq!(verifier.finish().unwrap(), 2);
+    // The lost connection has been swapped for a new one, or this would wait for it.
+    let closed = tokio::time::timeout(Duration::from_secs(90), far.close()).await;
+    assert!(closed.is_ok(), "a lost connection still has its place");
+    near.close().await;
     admin.close().await;
 }

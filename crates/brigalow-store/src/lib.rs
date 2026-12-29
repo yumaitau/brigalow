@@ -3,7 +3,7 @@ use brigalow_core::audit::{Entry, Event, GENESIS};
 use sqlx::{
     postgres::{PgConnectOptions, PgPoolOptions},
     types::Json,
-    ConnectOptions, PgPool, Postgres, Transaction,
+    ConnectOptions, Connection, PgPool, Postgres, Transaction,
 };
 use std::time::Duration;
 use uuid::Uuid;
@@ -53,6 +53,10 @@ pub enum Error {
     #[error("an earlier version is still being decided")]
     Kept,
 }
+/// Postgres's code for closing a connection that sat idle in the middle of a transaction.
+const IDLE: &str = "25P03";
+/// And for stopping a query at its time limit. That's nearly always one that was waiting for a lock.
+const TOO_LONG: &str = "57014";
 impl From<sqlx::Error> for Error {
     fn from(error: sqlx::Error) -> Self {
         // Only which kind it was. The error itself can have people's data in it.
@@ -62,10 +66,10 @@ impl From<sqlx::Error> for Error {
             | sqlx::Error::PoolTimedOut
             | sqlx::Error::PoolClosed
             | sqlx::Error::WorkerCrashed => true,
-            // Postgres says so itself when it's stopping or starting, or has lost the connection.
-            sqlx::Error::Database(e) => e
-                .code()
-                .is_some_and(|c| c.starts_with("08") || c.starts_with("57P0")),
+            // Postgres says so itself when it's stopping or starting, or has lost or given up on the connection.
+            sqlx::Error::Database(e) => e.code().is_some_and(|c| {
+                c.starts_with("08") || c.starts_with("57P0") || c == IDLE || c == TOO_LONG
+            }),
             _ => false,
         };
         match gone {
@@ -73,6 +77,89 @@ impl From<sqlx::Error> for Error {
             false => Self::Database,
         }
     }
+}
+
+/// How long Postgres puts up with a connection from the website, the certificate tool or the audit tool. Updating the
+/// database uses other connections, which have no limits, so an update is never cut off.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// For one query, including waiting for a lock. Whoever asked for a page has given up by then.
+    pub query: Duration,
+    /// Between two queries of one transaction. If the network drops a connection, Postgres can't tell, and keeps the
+    /// locks it held. One of those is the audit lock, which everything that changes something needs.
+    pub idle: Duration,
+}
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            query: Duration::from_secs(120),
+            idle: Duration::from_secs(30),
+        }
+    }
+}
+/// Connections that keep to these limits. One that's gone quiet is swapped for a new one when it's handed back. sqlx tests
+/// and closes a connection without a time limit, and over TLS even closing waits for an answer, so each one would keep its
+/// place in the pool until the network gave up on it. It closes old and idle ones like that too, so none are retired for
+/// their age. They're all tested before they're used.
+pub(crate) fn limited(options: &PgConnectOptions, limits: Limits) -> PgPoolOptions {
+    // One that's only slow is still busy with a query that nobody's waiting for, so there's no hurry to swap it. Postgres
+    // would go on with that query beside the new connection.
+    const QUIET: Duration = Duration::from_secs(30);
+    let options = options.clone().disable_statement_logging();
+    PgPoolOptions::new()
+        .max_lifetime(None)
+        .idle_timeout(None)
+        .after_connect(move |connection, _| Box::pin(keep_to(connection, limits)))
+        .after_release(move |connection, _| {
+            let options = options.clone();
+            Box::pin(async move {
+                let answer = tokio::time::timeout(QUIET, connection.ping()).await;
+                if matches!(answer, Ok(Ok(()))) {
+                    return Ok(true);
+                }
+                loop {
+                    let fresh = tokio::time::timeout(Duration::from_secs(5), async {
+                        let mut fresh = options.connect().await?;
+                        keep_to(&mut fresh, limits).await?;
+                        Ok::<_, sqlx::Error>(fresh)
+                    });
+                    match (fresh.await, &answer) {
+                        // Dropping the old one closes it without saying goodbye.
+                        (Ok(Ok(fresh)), _) => {
+                            *connection = fresh;
+                            return Ok(true);
+                        }
+                        // It did answer, with an error, so closing it doesn't have to wait.
+                        (_, Ok(_)) => return Ok(false),
+                        _ => tokio::time::sleep(Duration::from_secs(1)).await,
+                    }
+                }
+            })
+        })
+}
+async fn keep_to(connection: &mut sqlx::PgConnection, limits: Limits) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "SELECT set_config('statement_timeout', $1, false),
+                set_config('idle_in_transaction_session_timeout', $2, false)",
+    )
+    .bind(limits.query.as_millis().to_string())
+    .bind(limits.idle.as_millis().to_string())
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+/// A little longer than a query can take, so the database gets to answer first.
+pub const PATIENCE: Duration = Duration::from_secs(150);
+/// Stops waiting after `limit`, as if the database hadn't answered. A connection can go quiet instead of closing, and
+/// waiting for that has no end. Dropping the work undoes a transaction that wasn't saved yet. One that was just being
+/// saved may be there after all, so only use this where doing it again does no harm.
+pub async fn within<T>(
+    limit: Duration,
+    work: impl std::future::Future<Output = Result<T, Error>>,
+) -> Result<T, Error> {
+    tokio::time::timeout(limit, work)
+        .await
+        .unwrap_or(Err(Error::Unreachable))
 }
 
 #[derive(Clone)]
@@ -106,7 +193,10 @@ impl ObjectKind {
 
 impl Store {
     pub async fn connect(options: PgConnectOptions) -> Result<Self, Error> {
-        let pool = PgPoolOptions::new()
+        Self::connect_within(options, Limits::default()).await
+    }
+    pub async fn connect_within(options: PgConnectOptions, limits: Limits) -> Result<Self, Error> {
+        let pool = limited(&options, limits)
             .max_connections(8)
             .acquire_timeout(Duration::from_secs(3))
             .connect_with(options.disable_statement_logging())

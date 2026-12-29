@@ -67,6 +67,8 @@ impl From<sqlx::Error> for Error {
             Some("3D000") => Self::NoDatabase,
             // No such schema or table.
             Some("3F000" | "42P01") => Self::NotSetUp,
+            // Something stopped it: a time limit set on the server, or a person. The database did answer.
+            Some("57014") => Self::Database(code),
             _ => match crate::Error::from(error) {
                 crate::Error::Unreachable => Self::Unreachable,
                 _ => Self::Database(code),
