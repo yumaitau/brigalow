@@ -399,6 +399,16 @@ function Get-Unsigned {
     [Array]::Copy($Bytes, $left, $left.Length)
     , $left
 }
+function Test-SignedCopy {
+    # Stops if a "signed copy" isn't the script that was sent, with a signature at its end. Something may be standing in for
+    # Brigalow, or the address may be wrong. It could even be another script that really was signed, which Windows would run.
+    # Brigalow rebuilds the macros in an Office file, so there's nothing here to compare one with. Windows checks those.
+    param([string] $Path, [byte[]] $Bytes, [string] $Sha256)
+    if ([IO.Path]::GetExtension($Path) -notin $scriptTypes) { return }
+    $left = Get-Unsigned $Path $Bytes
+    if ($left -and (Get-Sha256 $left) -eq $Sha256) { return }
+    throw [StopSending] "What came back for $Path isn't the script that was sent, so it wasn't saved. Something may be standing in for Brigalow. Don't use any copies from this run. Check -Server, and tell your security team."
+}
 function Get-Signer {
     # Whose certificate an old signature was made with, where Windows can say.
     param([string] $Path)
@@ -471,6 +481,7 @@ function Update-Batch {
         $place = Get-Place $file.Path
         $copy = Invoke-Brigalow GET "scripts/$($one.id)/signed" -Expect 404, 409, 410
         if ($copy.Status -ne 200) { continue }
+        Test-SignedCopy $file.Path $copy.Bytes $file.Sha256
         [void] [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($place))
         # A copy that was only half written is replaced next time, because it was never counted.
         [IO.File]::WriteAllBytes($place, $copy.Bytes)
@@ -506,6 +517,7 @@ function Update-Known {
                 $file.Answer = $null
                 continue
             }
+            Test-SignedCopy $file.Path $copy.Bytes $file.Sha256
             [void] [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($place))
             [IO.File]::WriteAllBytes($place, $copy.Bytes)
             $file.Saved = $true
@@ -731,6 +743,7 @@ function Send-OneFile {
     }
     if ($said.status -eq 'signed') {
         if (-not $copy -or $copy.Status -ne 200) { throw [StopSending] "It was signed, but the copy can't be downloaded. See $page" }
+        Test-SignedCopy $called $copy.Bytes $sha256
         [void] [IO.Directory]::CreateDirectory($target)
         [IO.File]::WriteAllBytes($place, $copy.Bytes)
         Say "Signed. Use this copy, and keep changing your own: $place"

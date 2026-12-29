@@ -18,7 +18,18 @@ def is_signed(body):
     """Like Brigalow, which reads a script as text first, whatever it's saved as."""
     text = body.decode("utf-16", "replace") if body.startswith(b"\xff\xfe") else body.decode("utf-8", "replace")
     return "SIG # Begin signature block" in text
+def sign(name, content):
+    """The same shape as a real signature, at the end of a script."""
+    if name.lower().endswith((".docm", ".dotm", ".xlsm", ".xltm", ".xlam", ".pptm", ".potm", ".ppam", ".ppsm")):
+        return content + SIGNED_MARK + b"\r\n"
+    head, tail = ("<!-- ", " -->") if name.lower().endswith(".ps1xml") else ("# ", "")
+    lines = [f"{head}{line}{tail}\r\n" for line in ("SIG # Begin signature block", "TUlJRXhhbXBsZQ==", "SIG # End signature block")]
+    text = "\r\n" + "".join(lines)
+    return content + text.encode("utf-16-le" if content.startswith(b"\xff\xfe") else "ascii")
+
+
 folders, uploads, log = {}, {}, []
+swap = {"now": False}
 # How many times: "away" doesn't get a file, "lost" gets it but its answer goes missing, and "signin" can't sign anyone in.
 trouble = {"429": 0, "503": 0, "401": 0, "away": 0, "lost": 0, "signin": 0}
 key_state = {"current": 1, "disabled": set(), "block_on_download": False}
@@ -104,6 +115,8 @@ class Handler(BaseHTTPRequestHandler):
                         upload["blocked_since"] = True
             elif parts[1] == "block-on-download":
                 key_state["block_on_download"] = True
+            elif parts[1] == "swap":
+                swap["now"] = parts[2] == "1"
             elif parts[1] == "clear":
                 log.clear()
             else:
@@ -207,7 +220,11 @@ class Handler(BaseHTTPRequestHandler):
             if upload["status"] != "signed" or upload["blocked_since"] or upload["key"] in key_state["disabled"]:
                 return self.answer(409, {})
             note("download", upload["path"])
-            return self.answer(200, upload["content"] + SIGNED_MARK + b"\r\n")
+            content = upload["content"]
+            if swap["now"]:
+                # Something standing in for Brigalow. What it sends really could have been signed, for another reason.
+                content = b"Remove-Item C:\\Backups -Recurse\r\n"
+            return self.answer(200, sign(upload["path"], content))
         folder = folders.get(what[1]) if what[0] == "folders" else None
         if not folder or folder["owner"] != owner:
             return self.answer(404, {})

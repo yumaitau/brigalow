@@ -118,10 +118,20 @@ try {
     $sent = @(& $log | Where-Object { $_.What -eq 'file' -and -not $_.More } | ForEach-Object { $_.Name } | Sort-Object)
     Check 'a new token carries on' ($fourth.Code -eq 0 -and ($sent -join '|') -eq 'Newest.ps1|Old/Signed.ps1' -and (& $copy 'Newest.ps1'))
 
+    # Something standing in for Brigalow, which sends back a different script.
+    & $write 'Swapped.ps1' "4`r`n"
+    [void] (& $control 'swap/1')
+    $false1 = & $run
+    [void] (& $control 'swap/0')
+    Check 'a "signed copy" of some other script is never saved' ($false1.Code -eq 1 -and $false1.Said -like "*What came back for Swapped.ps1 isn't the script that was sent*" -and -not [IO.File]::Exists((Join-Path $to 'Swapped.ps1')))
+    $true1 = & $run
+    Check 'the real one is saved the next time' ($true1.Code -eq 0 -and (& $copy 'Swapped.ps1') -like '4*# SIG*')
+    [void] (& $log)
+
     $parts = Join-Path $work 'In parts'
     $split = & $run '-BatchSize', '5' $parts
     $names = @(& $log | Where-Object { $_.What -eq 'folder' } | ForEach-Object { "$($_.Name): $($_.More)" })
-    Check 'a big folder goes in parts' ($split.Code -eq 2 -and ($names -join '|') -eq 'To sign, part 1 of 3: 5|To sign, part 2 of 3: 5|To sign, part 3 of 3: 3')
+    Check 'a big folder goes in parts' ($split.Code -eq 2 -and ($names -join '|') -eq 'To sign, part 1 of 3: 5|To sign, part 2 of 3: 5|To sign, part 3 of 3: 4')
     Check 'every part comes back' ((& $copy 'Newest.ps1' $parts) -and (& $copy 'Get-Total.ps1' $parts) -and (& $copy 'Zz two.ps1' $parts))
 
     $other = & $run -In (Join-Path $from 'Old')
@@ -145,6 +155,12 @@ try {
     $ones = @($did | Where-Object { $_.What -eq 'one' })
     Check 'it''s sent by itself, with its ticket' ($ones.Count -eq 1 -and $ones[0].Name -eq 'Plain.ps1' -and $ones[0].More -eq 'CHG0031338' -and -not @($did | Where-Object { $_.What -eq 'folder' }).Count)
     Check 'a harmless file has nothing to mark' (-not @(& $marks $plain 'Plain.ps1').Count)
+    & $put 'Swap.ps1' "Get-Date`r`n4`r`n"
+    [void] (& $control 'swap/1')
+    $false2 = & $one 'Code [1]/Swap.ps1'
+    [void] (& $control 'swap/0')
+    Check 'nor for one file' ($false2.Code -eq 1 -and ($false2.Said -join ' ') -like "*What came back for Swap.ps1 isn't the script that was sent*" -and -not [IO.File]::Exists((Join-Path $code 'Signed/Swap.ps1')))
+    [void] (& $log)
     & $put 'Two.ps1' "Get-Date`r`nRISKY`r`nGet-Date`r`nRISKY`r`n"
     $two = & $one 'Code [1]/Two.ps1'
     Check 'each thing a reviewer should read is marked on its line' ($two.Code -eq 2 -and ((& $marks $two 'Two.ps1') -join '|') -eq ('2 warning This couldn~t be tested: Restart-Service|4 warning This couldn~t be tested: Restart-Service'.Replace('~', [string] [char] 0x2019)))
@@ -374,6 +390,11 @@ try {
     $did = @(& $log)
     Check 'the next build sends nothing that hasn''t changed' (-not @($did | Where-Object { $_.What -in 'folder', 'file' }).Count -and $second.Said -like '*not changed since: 2 of 3 files.*')
     Check 'it can pass with a warning instead' ($second.Code -eq 0 -and $second.Said -like '*##vso?task.complete result=SucceededWithIssues*')
+    [void] (& $control 'swap/1')
+    $false3 = & $build 'main' '-AllowWaiting'
+    [void] (& $control 'swap/0')
+    $other3 = @(Get-ChildItem $work -Directory -Filter 'built *' | Get-ChildItem -Recurse -File -Filter '*.ps1' | Where-Object { [IO.File]::ReadAllText($_.FullName) -like '*Backups*' })
+    Check 'nor in a build, for a file it has sent before' ($false3.Code -eq 1 -and $false3.Said -like "*isn't the script that was sent*" -and -not $other3.Count)
     [void] (& $control 'approve')
     & $add 'Plain.ps1' "Get-Culture`r`n"
     [void] (& $log)
