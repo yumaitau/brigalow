@@ -79,19 +79,27 @@ fn http_status_error(step: Step, status: reqwest::StatusCode) -> Cow<'static, st
             Step::Submit => Cow::Borrowed(
                 "signing or timestamping failed (HTTP 502): the signing backend, certificate, or required timestamp service failed; check the server log and query request status before retrying; no signature written",
             ),
-            Step::LookupPolicy | Step::PollStatus => Cow::Borrowed(
+            Step::LookupPolicy => Cow::Borrowed(
                 "server gateway error (HTTP 502): upstream signing service failed; no signature written",
             ),
+            Step::PollStatus => Cow::Borrowed(
+                "server gateway error (HTTP 502) while checking request status: run this again later with --request and the ID above (do not resubmit); no signature written",
+            ),
         },
-        reqwest::StatusCode::SERVICE_UNAVAILABLE => Cow::Borrowed(
-            "server unavailable (HTTP 503): signing backend or database is unavailable; retry later; no signature written",
-        ),
+        reqwest::StatusCode::SERVICE_UNAVAILABLE => match step {
+            Step::LookupPolicy => Cow::Borrowed(
+                "server unavailable (HTTP 503): signing backend or database is unavailable; retry later; no signature written",
+            ),
+            Step::Submit | Step::PollStatus => Cow::Borrowed(
+                "server unavailable (HTTP 503): signing backend or database is unavailable; run this again later with --request and the ID above (do not resubmit); no signature written",
+            ),
+        },
         _ if status.is_server_error() => match step {
             Step::LookupPolicy => Cow::Owned(format!(
                 "server error (HTTP {code}) while looking up policy; no signature written"
             )),
             Step::Submit | Step::PollStatus => Cow::Owned(format!(
-                "server error (HTTP {code}): check request status before retrying; no signature written"
+                "server error (HTTP {code}): run this again later with --request and the ID above (do not resubmit); no signature written"
             )),
         },
         _ => Cow::Owned(format!(
@@ -394,19 +402,60 @@ fn parse_args(args: &[OsString]) -> Result<(BTreeMap<&str, &str>, PathBuf), &'st
     Ok((options, path))
 }
 
-async fn lookup(
-    client: &reqwest::Client,
-    status: &reqwest::Url,
-    token: &str,
-) -> Result<SignRequest, Cow<'static, str>> {
-    let response = client
-        .get(status.clone())
-        .bearer_auth(token)
+/// Why a call didn't work.
+#[derive(Debug)]
+enum Trouble {
+    /// The server or its database is away, or too busy. The request itself may be fine.
+    Passing(Cow<'static, str>),
+    /// Asking again would get the same answer.
+    Final(Cow<'static, str>),
+}
+impl Trouble {
+    fn why(self) -> Cow<'static, str> {
+        match self {
+            Self::Passing(why) | Self::Final(why) => why,
+        }
+    }
+}
+async fn ask(request: reqwest::RequestBuilder, step: Step) -> Result<SignRequest, Trouble> {
+    let response = request
         .send()
         .await
-        .map_err(|e| transport_error(Step::PollStatus, e.is_timeout()))?;
-    serde_json::from_slice(&bounded(response, Step::PollStatus).await?)
-        .map_err(|_| Cow::Borrowed("invalid request status"))
+        .map_err(|e| Trouble::Passing(transport_error(step, e.is_timeout()).into()))?;
+    let status = response.status();
+    let passing = status.is_server_error()
+        || status == reqwest::StatusCode::TOO_MANY_REQUESTS
+        || status.is_success();
+    let bytes = bounded(response, step).await.map_err(|why| match passing {
+        true => Trouble::Passing(why),
+        false => Trouble::Final(why),
+    })?;
+    serde_json::from_slice(&bytes)
+        .map_err(|_| Trouble::Final("invalid response about the request".into()))
+}
+/// Asks again while the trouble may pass, until `deadline`. Giving up early costs a second approval and a second
+/// signature, because whoever runs this again makes a new request.
+async fn patient<F>(
+    mut ask: impl FnMut() -> F,
+    deadline: std::time::Instant,
+    wait: std::time::Duration,
+) -> Result<SignRequest, Trouble>
+where
+    F: std::future::Future<Output = Result<SignRequest, Trouble>>,
+{
+    let mut told = false;
+    loop {
+        match ask().await {
+            Err(Trouble::Passing(why)) if std::time::Instant::now() + wait < deadline => {
+                if !told {
+                    eprintln!("{why}. Still trying.");
+                    told = true;
+                }
+                tokio::time::sleep(wait).await;
+            }
+            done => return done,
+        }
+    }
 }
 
 /// Whether this is the server's record of exactly what was sent. The name isn't compared, because only the digest is signed.
@@ -579,9 +628,17 @@ pub async fn run(args: &[OsString]) -> Result<(), Cow<'static, str>> {
     let status = base
         .join(&format!("v1/orgs/{org}/requests/{}", submission.request_id))
         .map_err(|_| "invalid status URL")?;
+    const AGAIN: std::time::Duration = std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
+    let look = || {
+        ask(
+            client.get(status.clone()).bearer_auth(&token),
+            Step::PollStatus,
+        )
+    };
     let mut result = if earlier.is_some() {
         eprintln!("Collecting request {}", submission.request_id);
-        let found = lookup(&client, &status, &token).await?;
+        let found = patient(look, deadline, AGAIN).await.map_err(Trouble::why)?;
         // Said now, rather than after waiting for a signature that belongs to something else.
         if !answers(&found, &submission, project) {
             return Err(Cow::Borrowed("that request is for a different file, project, policy or format; use the same ones as when you sent it; no signature written"));
@@ -592,17 +649,34 @@ pub async fn run(args: &[OsString]) -> Result<(), Cow<'static, str>> {
             .join(&format!("v1/orgs/{org}/projects/{project}/sign-requests"))
             .map_err(|_| "invalid signing URL")?;
         eprintln!("Submitting request {}", submission.request_id);
-        let response = client
-            .post(url)
-            .bearer_auth(&token)
-            .json(&submission)
-            .send()
-            .await
-            .map_err(|e| transport_error(Step::Submit, e.is_timeout()))?;
-        serde_json::from_slice(&bounded(response, Step::Submit).await?)
-            .map_err(|_| "invalid signing response")?
+        let send = client.post(url).bearer_auth(&token).json(&submission);
+        match ask(send, Step::Submit).await {
+            Ok(sent) => sent,
+            // It may have been saved before that happened. It's never sent twice.
+            Err(Trouble::Passing(why)) => {
+                eprintln!("{why}");
+                eprintln!(
+                    "Checking whether request {} arrived.",
+                    submission.request_id
+                );
+                // The server may still be working on it, even though the connection was lost.
+                let settled = std::time::Instant::now() + std::time::Duration::from_secs(30);
+                loop {
+                    match patient(look, deadline, AGAIN).await {
+                        Ok(found) => break found,
+                        Err(Trouble::Final(other)) if other.contains("HTTP 404") => {
+                            if std::time::Instant::now() >= settled {
+                                return Err("the server had a problem and never got the request, so it's safe to run this again; no signature written".into());
+                            }
+                            tokio::time::sleep(AGAIN).await;
+                        }
+                        Err(_) => return Err(why),
+                    }
+                }
+            }
+            Err(Trouble::Final(why)) => return Err(why),
+        }
     };
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
     while matches!(
         result.state,
         RequestState::AwaitingApproval | RequestState::Gating | RequestState::Signing
@@ -611,7 +685,7 @@ pub async fn run(args: &[OsString]) -> Result<(), Cow<'static, str>> {
             return Err(Cow::Borrowed(wait_timeout_error(result.state)));
         }
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-        result = lookup(&client, &status, &token).await?;
+        result = patient(look, deadline, AGAIN).await.map_err(Trouble::why)?;
     }
     check_terminal_state(
         result.state,
@@ -663,6 +737,41 @@ pub async fn run(args: &[OsString]) -> Result<(), Cow<'static, str>> {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn waiting_survives_trouble_that_passes() {
+        use std::{cell::RefCell, time::Duration};
+        let signed = || -> SignRequest {
+            serde_json::from_value(serde_json::json!({
+                "submission": {"request_id": Uuid::nil(), "policy": Uuid::nil(), "digest_alg": "sha256", "digest": vec![0; 32],
+                               "artifact_name": "a", "format": "raw", "metadata": {}},
+                "project": Uuid::nil(), "requester": "x", "verified_claims": {}, "state": "signed", "policy": null,
+                "key": null, "output": null, "timestamp": null, "failure": null, "approval": null
+            }))
+            .unwrap()
+        };
+        let away = || Err(Trouble::Passing("away".into()));
+        let run = |answers: Vec<Result<SignRequest, Trouble>>, patience: Duration| async move {
+            let count = answers.len();
+            let left = RefCell::new(answers.into_iter());
+            let ask = || {
+                let answer = left.borrow_mut().next().expect("it asked too often");
+                async { answer }
+            };
+            let deadline = std::time::Instant::now() + patience;
+            let end = patient(ask, deadline, Duration::from_millis(1)).await;
+            let asked = count - left.borrow().len();
+            (end, asked)
+        };
+        let long = Duration::from_secs(60);
+        let back = run(vec![away(), away(), Ok(signed())], long).await;
+        assert!(matches!(back, (Ok(_), 3)));
+        // Another go wouldn't change these.
+        let gone = vec![Err(Trouble::Final("not found".into())), Ok(signed())];
+        assert!(matches!(run(gone, long).await, (Err(Trouble::Final(_)), 1)));
+        // It gives up when the time is up, and says why.
+        let end = run(vec![away(), away()], Duration::ZERO).await;
+        assert!(matches!(end, (Err(Trouble::Passing(_)), 1)));
+    }
     #[test]
     fn lookup_must_match_original_selector_and_project() {
         let id = Uuid::new_v4();
