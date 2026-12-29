@@ -34,10 +34,10 @@ class DeployHelpersTest(unittest.TestCase):
         limit = int((pathlib.Path(deploy.__file__).parent / "job.bicep").read_text().split("replicaTimeout: ")[1].split()[0])
         self.assertGreater(deploy.JOB_CHECKS * deploy.JOB_PAUSE, limit)
 
-    def run_stage(self, *statuses, stage="migrate", log="", start=True, runs=(None, []), delete=True, state=True):
+    def run_stage(self, *statuses, stage="migrate", log="", start=True, runs=(None, []), delete=True, state=True, more=(), keep=None):
         """A whole stage, with a pretend Azure. Returns what was printed, how it ended and what was asked."""
         asked, waiting, known = [], iter(statuses), iter(runs)
-        outputs = {name: {"value": name} for name in ("identityPrincipalId", "setupPrincipalId", "registryServer", "registryName", "vaultName", "databaseHost", "workspaceName")}
+        outputs = {name: {"value": name} for name in ("identityPrincipalId", "setupPrincipalId", "registryServer", "registryName", "vaultName", "workspaceName")} | {"databaseHost": {"value": "first-server.postgres.database.azure.com"}}
         def az(command, **_):
             said = " ".join(command)
             asked.append(said)
@@ -46,6 +46,8 @@ class DeployHelpersTest(unittest.TestCase):
                 answer = {"location": "australiaeast"}
             elif "deployment group show" in said:
                 answer = outputs
+            elif "flexible-server show" in said:
+                answer, code = {"state": "Ready"}, 1 if "mistyped" in said else 0
             elif "resource show" in said:
                 answer = {"keyUriWithVersion": "https://vault.example/keys/a/1"}
             elif "/start?" in said:
@@ -68,7 +70,7 @@ class DeployHelpersTest(unittest.TestCase):
                 answer = "sha256:0"
             return types.SimpleNamespace(returncode=code, stdout=json.dumps(answer) if "job delete" not in said else "", stderr="no answer")
         with tempfile.TemporaryDirectory() as work, mock.patch.object(deploy.subprocess, "run", az), mock.patch.object(deploy.time, "sleep"), mock.patch.object(deploy.os, "umask"), \
-                mock.patch.object(sys, "argv", ["deploy.py", "--subscription", "s", "--group", "g", "--work", work, "--entra", "e", "--stage", stage]), \
+                mock.patch.object(sys, "argv", ["deploy.py", "--subscription", "s", "--group", "g", "--work", work, "--entra", "e", "--stage", stage, *more]), \
                 contextlib.redirect_stdout(io.StringIO()) as printed:
             os.chmod(work, 0o700)
             if state:
@@ -77,7 +79,43 @@ class DeployHelpersTest(unittest.TestCase):
                 ended = deploy.main()
             except SystemExit as error:
                 ended = str(error.code)
+            if keep is not None:
+                keep.update(json.loads((pathlib.Path(work) / "state.json").read_text()))
         return printed.getvalue(), ended, [i for i, said in enumerate(asked) if "job delete" in said], asked
+
+    def test_a_site_keeps_the_network_it_was_made_with(self):
+        choose = lambda internal=False, network=None, made=None: deploy.network_choice(types.SimpleNamespace(internal=internal, network=network), *(made or ([], [])))
+        site = lambda internal, range_="10.60.0.0/16": (
+            [{"name": "another", "properties": {"vnetConfiguration": {"internal": not internal}}}, {"name": "brigalow-env", "properties": {"vnetConfiguration": {"internal": internal}}}],
+            [{"name": "a-hub", "addressSpace": {"addressPrefixes": ["10.99.0.0/16"]}}, {"name": "brigalow-net", "addressSpace": {"addressPrefixes": [range_]}}])
+        self.assertEqual(choose(), {"internalOnly": False, "networkRange": "10.60.0.0/16"})
+        self.assertEqual(choose(True, "10.61.0.0/16"), {"internalOnly": True, "networkRange": "10.61.0.0/16"})
+        # Running it again, years later, by someone who doesn't know what was chosen.
+        self.assertEqual(choose(made=site(True, "172.20.0.0/16")), {"internalOnly": True, "networkRange": "172.20.0.0/16"})
+        for wrong in ({"internal": True, "made": site(False)}, {"network": "10.61.0.0/16", "made": site(False)}, {"network": "8.8.0.0/16"}, {"network": "10.0.0.0/8"}, {"network": "10.60.1.0/16"}, {"network": "x"}):
+            with self.assertRaises(SystemExit, msg=str(wrong)):
+                choose(**wrong)
+
+    def test_it_waits_for_the_new_version_and_says_if_it_never_starts(self):
+        source = pathlib.Path(deploy.__file__).read_text()
+        self.assertLess(source.index("        wait_until_serving()"), source.index('state_file.write_text(json.dumps({**state, "features": features}))'))
+
+    def test_a_restored_database_gets_new_passwords_and_is_remembered(self):
+        printed, ended, removed, asked = self.run_stage("Succeeded", "Succeeded", stage="use-restored", runs=(None, None), more=("--server", "restored"), keep=(kept := {}))
+        self.assertIsNone(ended, printed)
+        self.assertEqual(kept["database_server"], "restored")
+        order = [next(i for i, said in enumerate(asked) if wanted in said) for wanted in ("flexibleServers/restored", "-n brigalow-db-owner-password", "create -g g -n db-runtime", "create -g g -n db-migrate")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("run the app stage", printed)
+        # The one that's in use can be named again, to finish a move that stopped, and it's not remembered if it's the first.
+        first = "first-server"
+        printed, ended, _, _ = self.run_stage("Succeeded", "Succeeded", stage="use-restored", runs=(None, None), more=("--server", first), keep=(kept := {}))
+        self.assertIsNone(ended, printed)
+        self.assertNotIn("database_server", kept)
+        # A name that isn't there changes nothing.
+        _, ended, _, asked = self.run_stage(stage="use-restored", more=("--server", "mistyped"))
+        self.assertIn("no database server called mistyped", ended)
+        self.assertFalse([said for said in asked if " show " not in said])
 
     def test_a_lost_private_folder_stops_it_before_anything_changes(self):
         for stage in ("app", "database", "migrate"):

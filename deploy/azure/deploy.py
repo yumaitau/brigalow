@@ -7,6 +7,7 @@ none is printed, put on a command line or saved on this computer, and none can b
 import argparse
 import base64
 import getpass
+import ipaddress
 import json
 import os
 import pathlib
@@ -42,13 +43,39 @@ def parse_policies(spec: str) -> tuple[str, str]:
     return parts[0], parts[1]
 
 
-def validate_server_name(server: str | None, live_host: str) -> str:
-    live = live_host.split(".")[0]
-    if not server or server == live:
+def validate_server_name(server: str | None, live_host: str | None) -> str:
+    if not server:
+        raise SystemExit("--server is required: the name of the restored copy")
+    if live_host and server == live_host.split(".")[0]:
         raise SystemExit("--server must name the restored copy, not the live database")
     if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", server):
         raise SystemExit("--server must be a valid Azure PostgreSQL server name")
     return server
+
+
+def network_choice(options, environments, networks):
+    """Whether the site is on the internet and which addresses its network uses, as the template wants them."""
+    # By name, because the group can have others in it, such as one it's connected to.
+    environments = [e for e in environments if e["name"] == "brigalow-env"]
+    networks = [n for n in networks if n["name"] == "brigalow-net"]
+    if networks:
+        range_ = networks[0]["addressSpace"]["addressPrefixes"][0]
+        if options.network and options.network != range_:
+            raise SystemExit(f"This site's network is {range_}, and Azure can't change that. Nothing was changed. Leave out --network")
+        if not environments:
+            return {"internalOnly": options.internal, "networkRange": range_}
+        internal = bool((environments[0]["properties"].get("vnetConfiguration") or {}).get("internal"))
+        if options.internal and not internal:
+            raise SystemExit("This site was made on the internet, and Azure can't change that. Nothing was changed. Make a new site in another resource group with --internal")
+        return {"internalOnly": internal, "networkRange": range_}
+    range_ = options.network or "10.60.0.0/16"
+    try:
+        asked = ipaddress.ip_network(range_)
+    except ValueError:
+        raise SystemExit("--network must be a range such as 10.60.0.0/16")
+    if asked.version != 4 or not asked.is_private or asked.prefixlen != 16:
+        raise SystemExit("--network must be a private /16, such as 10.61.0.0/16")
+    return {"internalOnly": options.internal, "networkRange": range_}
 
 
 def render_threat_feed(org: str, feed: dict, secret_url: str | None = None, client_id: str | None = None) -> str:
@@ -255,9 +282,11 @@ def main():
     p.add_argument("--threat-feeds", help="JSON list of TAXII 2.1 collections; see docs/guides/threat-lists.md")
     p.add_argument("--pipelines", help="JSON list of build systems that can upload with a short-lived identity; see docs/guides/pipelines.md")
     p.add_argument("--key-name", help="name for the new script key, for the new-key stage, such as script-signing-2027-02")
-    p.add_argument("--server", help="name of a restored database server, for the check-restore stage")
+    p.add_argument("--server", help="name of a restored database server, for the check-restore and use-restored stages")
     p.add_argument("--feed", help="name of the threat feed, for the feed-password stage")
-    p.add_argument("--stage", choices=["azure", "prepare", "database", "migrate", "passwords", "feed-password", "webhook-key", "check-restore", "new-key", "finish-key", "app"], required=True)
+    p.add_argument("--internal", action="store_true", help="for a new site, in the azure stage: keep it off the internet, so only your own network can reach it. It can't be changed later")
+    p.add_argument("--network", metavar="RANGE", help="for a new site, in the azure stage: a private /16 for Brigalow's own network, if 10.60.0.0/16 is already used on a network it will be connected to")
+    p.add_argument("--stage", choices=["azure", "prepare", "database", "migrate", "passwords", "feed-password", "webhook-key", "check-restore", "use-restored", "new-key", "finish-key", "app"], required=True)
     a = p.parse_args()
     here, work = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.work)
     validate_work_dir(work)
@@ -288,6 +317,27 @@ def main():
                 time.sleep(wait)
 
 
+    def set_owner_password(server, password):
+        # Through a pipe, because anyone on this computer can read a command's options while it runs.
+        az("rest", "--method", "patch", "--body", "@/dev/stdin", "--url",
+           f"https://management.azure.com/subscriptions/{a.subscription}/resourceGroups/{a.group}/providers/Microsoft.DBforPostgreSQL/flexibleServers/{server}?api-version=2024-08-01",
+           stdin=json.dumps({"properties": {"administratorLoginPassword": password}}))
+        wait_until_ready(server)
+
+
+    def wait_until_ready(server):
+        missing = 0
+        for _ in range(60):
+            found = az("postgres", "flexible-server", "show", "-g", a.group, "-n", server, quiet=True)
+            if found and found.get("state") == "Ready":
+                return
+            missing = 0 if found else missing + 1
+            if missing == 3:
+                raise SystemExit(f"There's no database server called {server} in {a.group}, or Azure isn't answering. Nothing was moved.")
+            time.sleep(10)
+        raise SystemExit(f"{server} isn't ready. Check its name, and that its restore has finished. Nothing was moved.")
+
+
     location = az("group", "show", "-n", a.group)["location"]
     assert location in ("australiaeast", "australiasoutheast"), "Australian regions only"
     if a.stage == "azure":
@@ -299,8 +349,17 @@ def main():
             print(f"Couldn't check that this subscription can run containers. If it's new, someone who owns it has to run: az provider register --subscription {a.subscription} -n Microsoft.ContainerInstance --wait", flush=True)
         # A vault's recovery period can't be changed once it's made, so keep whatever it has.
         vaults = az("keyvault", "list", "-g", a.group, "--query", "[].properties.softDeleteRetentionInDays")
+        # Neither of these can be changed once they're made, so a site keeps what it has.
+        where = network_choice(a, az("containerapp", "env", "list", "-g", a.group) or [], az("network", "vnet", "list", "-g", a.group) or [])
         # The database owner gets a new password every time, set on the server and in the vault together.
-        deploy("main.bicep", {"location": location, "databaseOwnerPassword": secrets.token_hex(24), **({"vaultRecoveryDays": vaults[0]} if vaults else {})}, "brigalow")
+        owner = secrets.token_hex(24)
+        # The template only knows the first server. If Brigalow has moved to a restored one, that needs the password too.
+        moved = json.loads((work / "state.json").read_text()).get("database_server") if (work / "state.json").exists() else None
+        if moved:
+            print(f"This site uses the database {moved}. If this stops before it says created, run it again, or run --stage use-restored --server {moved}. Set-up jobs can't sign in to the database until one of them works.", flush=True)
+        deploy("main.bicep", {"location": location, "databaseOwnerPassword": owner, **where, **({"vaultRecoveryDays": vaults[0]} if vaults else {})}, "brigalow")
+        if moved:
+            set_owner_password(moved, owner)
         print("created")
         sys.exit()
     out = {k: v["value"] for k, v in az("deployment", "group", "show", "-g", a.group, "-n", "brigalow", "--query", "properties.outputs").items()}
@@ -310,6 +369,9 @@ def main():
         raise SystemExit(f"{state_file} is missing. It says which organisation and keys this site has, so nothing was changed. Copy the private folder back from wherever your team keeps it. If this is a new installation, run --stage prepare first.")
     state = json.loads(state_file.read_text()) if state_file.exists() else {k: str(uuid.uuid4()) for k in ("org", "project", "script_key", "file_key")} | {"vault_label": "azure-key-vault"}
     website, setup = out["identityPrincipalId"], out["setupPrincipalId"]
+    first_host = out["databaseHost"]
+    if state.get("database_server"):
+        out["databaseHost"] = state["database_server"] + ".postgres.database.azure.com"
 
 
     def in_vault(kind, name):
@@ -322,6 +384,19 @@ def main():
         if in_vault("keys", "script-signing"):
             raise SystemExit(f"This site already has signing keys, but {state_file} is missing, so nothing was changed. Copy the private folder back from wherever your team keeps it.")
         state_file.write_text(json.dumps(state))
+
+
+    def wait_until_serving():
+        """Azure keeps the last version running until the new one answers. If the new one can't start, nobody would notice."""
+        newest = None
+        for _ in range(60):
+            now = az("containerapp", "show", "-g", a.group, "-n", "brigalow", "--query", "properties.{newest:latestRevisionName,ready:latestReadyRevisionName}", quiet=True) or {}
+            newest = now.get("newest") or newest
+            if newest and now.get("ready") == newest:
+                return
+            time.sleep(5)
+        raise SystemExit(f"The new version, {newest or 'brigalow'}, hasn't started after five minutes. If there was an earlier version, it's still running for now, with its old settings. If this upgrade changed the database, that version can't start again once it stops, so don't leave it like this. To see why, run:\n"
+                         f"az containerapp logs show --subscription {a.subscription} -g {a.group} -n brigalow --revision {newest or '<revision>'} --tail 50\nThen fix the option it names, and run this again.")
 
 
     def store(name, value, about, *readers):
@@ -477,6 +552,24 @@ def main():
         job("db-check", out["registryServer"] + "/postgres:16-alpine", ["sh", "-c", f'PGPASSWORD="$APP_PASSWORD" psql "host=$DB user=brigalow_runtime dbname=brigalow sslmode=require" -v ON_ERROR_STOP=1 -At -c "{sql}"'],
             [{"name": "DB", "value": server + ".postgres.database.azure.com"}])
         print("The counts are in Log Analytics. See SOP 15 in docs/documents.")
+    elif a.stage == "use-restored":
+        # For a real disaster. The first server is left as it was, so this can be undone by naming that one. Naming the one
+        # that's in use is fine too: it puts the passwords right, or finishes a move that stopped half way.
+        server = validate_server_name(a.server, None)
+        wait_until_ready(server)
+        # The copy has the passwords from the time it was restored to. The owner gets a new one, and the website's login gets
+        # the one it has now.
+        owner = secrets.token_hex(24)
+        set_owner_password(server, owner)
+        store("db-owner-password", owner, "Brigalow database owner. Set-up jobs only", setup)
+        host = server + ".postgres.database.azure.com"
+        database[0]["value"] = host
+        set_app_password()
+        # A copy from before an upgrade has an older layout.
+        job("db-migrate", digest("brigalow"), ["brigalow-admin", "migrate"], database)
+        state = {name: value for name, value in state.items() if name != "database_server"} if host == first_host else {**state, "database_server": server}
+        state_file.write_text(json.dumps(state))
+        print(f"{server} is ready. The site uses it once you run the app stage, so do that now. Then store the private folder again: it says which database this site has.")
     elif a.stage == "database":
         assert a.organisation, "--organisation is required"
         if not in_vault("secrets", "db-app-password"):
@@ -640,6 +733,7 @@ without_review = {q(state["without_review"])}
                       "group_roles": {entra["admins"]: "org_admin", entra["custodians"]: "key_custodian", entra["submitters"]: "submitter", entra["approvers"]: "approver"}}}, *trusted]}
         deploy("app.bicep", {"location": location, "image": digest("brigalow"), "registryServer": out["registryServer"], "allowedAddresses": a.allow, "config": config,
                              "identityConfig": json.dumps(identity), "certificates": certificates, "vaultName": out["vaultName"]}, "brigalow-app")
+        wait_until_serving()
         # Only once it's worked, so a run that failed is compared with the last one that didn't.
         state_file.write_text(json.dumps({**state, "features": features}))
         print(url, "sign in at", f"{url}/auth/{state['org']}/entra/login")

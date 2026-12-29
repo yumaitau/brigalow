@@ -16,6 +16,10 @@ param databaseOwnerPassword string
 @minValue(7)
 @maxValue(90)
 param vaultRecoveryDays int = 90
+@description('Only reachable from your own network, never from the internet. Azure fixes this when the environment is made.')
+param internalOnly bool = false
+@description('Brigalow\'s own network. It needs a /16 that nothing it will be connected to uses.')
+param networkRange string = '10.60.0.0/16'
 
 var suffix = substring(uniqueString(subscription().id, resourceGroup().id), 0, 6)
 var tags = { app: 'brigalow', purpose: 'signing-test' }
@@ -47,8 +51,8 @@ resource sandboxRules 'Microsoft.Network/networkSecurityGroups@2024-05-01' = {
         name: 'scan-from-app'
         properties: {
           priority: 100, direction: 'Inbound', access: 'Allow', protocol: 'Tcp'
-          sourceAddressPrefix: '10.60.0.0/23', sourcePortRange: '*'
-          destinationAddressPrefix: '10.60.2.0/24', destinationPortRange: '8088'
+          sourceAddressPrefix: cidrSubnet(networkRange, 23, 0), sourcePortRange: '*'
+          destinationAddressPrefix: cidrSubnet(networkRange, 24, 2), destinationPortRange: '8088'
         }
       }
       {
@@ -95,19 +99,19 @@ resource network 'Microsoft.Network/virtualNetworks@2024-05-01' = {
   location: location
   tags: tags
   properties: {
-    addressSpace: { addressPrefixes: ['10.60.0.0/16'] }
+    addressSpace: { addressPrefixes: [networkRange] }
     subnets: [
       {
         name: 'app'
         properties: {
-          addressPrefix: '10.60.0.0/23'
+          addressPrefix: cidrSubnet(networkRange, 23, 0)
           delegations: [{ name: 'apps', properties: { serviceName: 'Microsoft.App/environments' } }]
         }
       }
       {
         name: 'sandbox'
         properties: {
-          addressPrefix: '10.60.2.0/24'
+          addressPrefix: cidrSubnet(networkRange, 24, 2)
           defaultOutboundAccess: false
           networkSecurityGroup: { id: sandboxRules.id }
           delegations: [{ name: 'aci', properties: { serviceName: 'Microsoft.ContainerInstance/containerGroups' } }]
@@ -116,7 +120,7 @@ resource network 'Microsoft.Network/virtualNetworks@2024-05-01' = {
       {
         name: 'database'
         properties: {
-          addressPrefix: '10.60.3.0/28'
+          addressPrefix: cidrSubnet(networkRange, 28, 48)
           delegations: [{ name: 'pg', properties: { serviceName: 'Microsoft.DBforPostgreSQL/flexibleServers' } }]
           // Azure adds this for the server's own backups. Naming it here stops a later run removing it.
           serviceEndpoints: [{ service: 'Microsoft.Storage', locations: ['australiaeast', 'australiasoutheast'] }]
@@ -124,7 +128,7 @@ resource network 'Microsoft.Network/virtualNetworks@2024-05-01' = {
       }
       {
         name: 'private'
-        properties: { addressPrefix: '10.60.4.0/27', defaultOutboundAccess: false }
+        properties: { addressPrefix: cidrSubnet(networkRange, 27, 32), defaultOutboundAccess: false }
       }
     ]
   }
@@ -288,11 +292,15 @@ resource environment 'Microsoft.App/managedEnvironments@2024-03-01' = {
   location: location
   tags: tags
   properties: {
-    vnetConfiguration: { infrastructureSubnetId: network::app.id, internal: false }
+    vnetConfiguration: { infrastructureSubnetId: network::app.id, internal: internalOnly }
     workloadProfiles: [{ name: 'Consumption', workloadProfileType: 'Consumption' }]
     // Azure Monitor passes the logs on (below). The 'log-analytics' choice would need the workspace's shared key.
     appLogsConfiguration: { destination: 'azure-monitor' }
   }
+}
+module privateName 'private-name.bicep' = if (internalOnly) {
+  name: 'brigalow-private-name'
+  params: { domain: environment.properties.defaultDomain, address: environment.properties.staticIp, networkId: network.id, tags: tags }
 }
 resource environmentLog 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
   name: 'logs'
@@ -314,6 +322,8 @@ output identityPrincipalId string = identity.properties.principalId
 output setupPrincipalId string = setup.properties.principalId
 output environmentName string = environment.name
 output domain string = environment.properties.defaultDomain
+output siteAddress string = environment.properties.staticIp
+output networkId string = network.id
 output databaseHost string = postgres.properties.fullyQualifiedDomainName
 output sandboxSubnetId string = network::sandbox.id
 output workspaceName string = logs.name
