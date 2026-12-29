@@ -1398,6 +1398,7 @@ async fn a_restart_loses_nothing(f: &Fixture, service: &Service, author: &(Strin
         let fresh = Service {
             slots: std::sync::Arc::new(tokio::sync::Semaphore::new(3)),
             folder_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(2)),
+            program_turn: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
             working: Default::default(),
             ..service.clone()
         };

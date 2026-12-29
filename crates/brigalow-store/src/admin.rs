@@ -112,6 +112,7 @@ impl From<MigrateError> for Error {
     }
 }
 
+const MOVED: &str = "database.moved";
 pub struct Admin {
     pool: PgPool,
     actor: String,
@@ -186,6 +187,47 @@ impl Admin {
         }
         tx.commit().await?;
         Ok(created)
+    }
+    /// Records that Brigalow has moved to this copy of the database, such as one restored from a backup. Its log goes on
+    /// from where the copy was made, so the SIEM can have other entries with the same numbers. Without this, that would
+    /// look as if someone had changed them. False if the last entry says so already.
+    pub async fn note_moved(&self, org_id: Uuid) -> Result<bool, Error> {
+        let known: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM brigalow.organisations WHERE org_id=$1)",
+        )
+        .bind(org_id)
+        .fetch_one(&self.pool)
+        .await?;
+        if !known {
+            return Err(Error::NoOrganisation);
+        }
+        let mut tx = self.pool.begin().await?;
+        let tenant = Tenant {
+            pool: self.pool.clone(),
+            org_id,
+        };
+        tenant.lock_audit(&mut tx).await?;
+        let last: Option<(i64, String)> = sqlx::query_as(
+            "SELECT seq, entry->>'action' FROM brigalow.audit_entries WHERE org_id=$1 ORDER BY seq DESC LIMIT 1",
+        )
+        .bind(org_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let (last, action) = last.unwrap_or_default();
+        if action == MOVED {
+            return Ok(false);
+        }
+        tenant
+            .append(
+                &mut tx,
+                &self.actor,
+                MOVED,
+                &org_id.to_string(),
+                serde_json::json!({"last_entry": last}),
+            )
+            .await?;
+        tx.commit().await?;
+        Ok(true)
     }
     /// Corrects an organisation's name. False if it already had this one.
     pub async fn rename_org(&self, org_id: Uuid, name: &str) -> Result<bool, Error> {

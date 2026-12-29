@@ -8,6 +8,8 @@ pub struct Credential {
     pub principal: Principal,
     pub csrf: Option<String>,
     pub expires_at: i64,
+    /// For a session, when the sign-in service last said what this person may do.
+    pub confirmed_at: i64,
 }
 /// An API token that still works.
 #[derive(Debug, Clone)]
@@ -57,7 +59,8 @@ impl Tenant {
 
     pub async fn credential(&self, hash: &str, kind: &str) -> Result<Option<Credential>, Error> {
         let mut tx = self.begin().await?;
-        let row:Option<(Uuid,Json<Principal>,Option<String>,i64)>=sqlx::query_as("SELECT id,principal,csrf,extract(epoch FROM expires_at)::bigint FROM brigalow.credentials WHERE org_id=$1 AND secret_hash=$2 AND kind=$3 AND NOT revoked AND expires_at>clock_timestamp()
+        type Row = (Uuid, Json<Principal>, Option<String>, i64, i64);
+        let row: Option<Row> = sqlx::query_as("SELECT id,principal,csrf,extract(epoch FROM expires_at)::bigint,coalesce(floor(extract(epoch FROM made_at))::bigint,0) FROM brigalow.credentials WHERE org_id=$1 AND secret_hash=$2 AND kind=$3 AND NOT revoked AND expires_at>clock_timestamp()
              AND NOT EXISTS (SELECT 1 FROM brigalow.access a WHERE a.org_id=$1 AND a.blocked AND a.actor IN (principal->>'actor', principal->>'credential_owner'))")
             .bind(self.org_id).bind(hash).bind(kind).fetch_optional(&mut *tx).await?;
         // A busy token would otherwise write something for every request.
@@ -67,12 +70,15 @@ impl Tenant {
                 .bind(self.org_id).bind(id).execute(&mut *tx).await?;
         }
         tx.commit().await?;
-        Ok(row.map(|(id, p, csrf, expires_at)| Credential {
-            id,
-            principal: p.0,
-            csrf,
-            expires_at,
-        }))
+        Ok(
+            row.map(|(id, p, csrf, expires_at, confirmed_at)| Credential {
+                id,
+                principal: p.0,
+                csrf,
+                expires_at,
+                confirmed_at,
+            }),
+        )
     }
     /// Which API token was turned away, who uses it, and why. None if it was never one of ours.
     pub async fn refused_token(
@@ -153,6 +159,19 @@ impl Tenant {
         expires_at: i64,
         actor: &str,
     ) -> Result<Uuid, Error> {
+        self.issue_credential_from(hash, principal, csrf, expires_at, actor, None)
+            .await
+    }
+    /// `made` is when the sign-in service vouched for them, if that wasn't just now.
+    pub async fn issue_credential_from(
+        &self,
+        hash: &str,
+        principal: &Principal,
+        csrf: Option<&str>,
+        expires_at: i64,
+        actor: &str,
+        made: Option<i64>,
+    ) -> Result<Uuid, Error> {
         if principal.org_id != self.org_id
             || hash.is_empty()
             || actor.is_empty()
@@ -169,9 +188,9 @@ impl Tenant {
         let mut tx = self.begin().await?;
         self.lock_audit(&mut tx).await?;
         let id = Uuid::new_v4();
-        sqlx::query("INSERT INTO brigalow.credentials (org_id,id,secret_hash,kind,principal,csrf,project_id,policy_id,expires_at) SELECT $1,$2,$3,$4,$5,$6,$7,$8,to_timestamp($9::double precision) WHERE to_timestamp($9::double precision)>clock_timestamp()")
+        sqlx::query("INSERT INTO brigalow.credentials (org_id,id,secret_hash,kind,principal,csrf,project_id,policy_id,expires_at,made_at) SELECT $1,$2,$3,$4,$5,$6,$7,$8,to_timestamp($9::double precision),least(clock_timestamp(),coalesce(to_timestamp($10::double precision),clock_timestamp())) WHERE to_timestamp($9::double precision)>clock_timestamp()")
             .bind(self.org_id).bind(id).bind(hash).bind(if csrf.is_some(){"session"}else{"api"}).bind(Json(&principal)).bind(csrf)
-            .bind(principal.scope.as_ref().map(|s|s.project)).bind(principal.scope.as_ref().map(|s|s.policy)).bind(expires_at as f64)
+            .bind(principal.scope.as_ref().map(|s|s.project)).bind(principal.scope.as_ref().map(|s|s.policy)).bind(expires_at as f64).bind(made.map(|m| m as f64))
             .execute(&mut *tx).await?.rows_affected().eq(&1).then_some(()).ok_or(Error::NotFound)?;
         self.append(
             &mut tx,

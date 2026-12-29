@@ -1,0 +1,233 @@
+//! Asks the organisation's sign-in service who someone is again, just before they use a role that matters.
+//!
+//! A session lasts up to an hour, and Brigalow has no permission to look anyone up. So without this, someone taken out of
+//! the reviewers' group could go on approving until their session ended. It needs no permission that signing in doesn't.
+//! What they sent waits here while their browser signs in again, which usually needs nothing from them. If the answer is
+//! no, or there's no answer, nothing they sent is used.
+use crate::{
+    auth::{self, Resume},
+    web::{self, ErrorTemplate, WebError},
+    AppState,
+};
+use askama::Template;
+use axum::{
+    body::{to_bytes, Body},
+    extract::{Request, State},
+    http::{header, Method, StatusCode},
+    middleware::Next,
+    response::{Html, IntoResponse, Response},
+    Json,
+};
+use brigalow_core::rbac::Role;
+use uuid::Uuid;
+
+/// How long an answer from the sign-in service counts for, in seconds.
+pub(crate) const COUNTS_FOR: i64 = 300;
+const MOST: usize = 65_536;
+
+/// The browser goes to the sign-in service from this page. A form can't be sent on to another site.
+#[derive(Template)]
+#[template(path = "confirm.html")]
+pub(crate) struct ConfirmTemplate {
+    pub url: String,
+}
+/// And this one sends what they'd sent before, now that they've been let in again.
+#[derive(Template)]
+#[template(path = "resume.html")]
+pub(crate) struct ResumeTemplate {
+    pub path: String,
+    pub fields: Vec<(String, String)>,
+}
+
+enum Kind {
+    Page,
+    Api,
+}
+/// What needs a fresh answer: deciding, and anything that gives someone or something more than it had.
+fn matters(path: &str) -> Option<(Uuid, Kind)> {
+    let parts: Vec<_> = path.trim_start_matches('/').split('/').collect();
+    let (org, kind) = match parts.as_slice() {
+        ["v1", "orgs", org, "requests", _, "decisions"] => (org, Kind::Api),
+        ["orgs", org, "requests" | "scripts", _, "decisions"]
+        | ["orgs", org, "scripts", _, "read"]
+        | ["orgs", org, "users" | "keys", _]
+        | ["orgs", org, "keys" | "policies" | "retention"] => (org, Kind::Page),
+        _ => return None,
+    };
+    Some((org.parse().ok()?, kind))
+}
+/// Taking something away never waits. In an emergency, the sign-in service may be what's broken.
+fn urgent(fields: &[(String, String)]) -> bool {
+    fields
+        .iter()
+        .any(|(name, v)| name == "do" && ["block", "sign_out", "stop", "disable"].contains(&&**v))
+}
+pub async fn first(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let path = request.uri().path().to_owned();
+    let asked = (request.method() == Method::POST)
+        .then(|| matters(&path))
+        .flatten();
+    let Some((org, kind)) = asked else {
+        return next.run(request).await;
+    };
+    // Whoever has no session is refused by the page itself. So are builds and API tokens, which can't do any of this.
+    let session = match web::quiet_session(&state, request.headers(), org).await {
+        Ok(Some(session)) => session,
+        Ok(None) => return next.run(request).await,
+        Err(error) => return error.into_response(),
+    };
+    if auth::now() - session.confirmed_at <= COUNTS_FOR {
+        return next.run(request).await;
+    }
+    if matches!(kind, Kind::Api) {
+        let status = StatusCode::PRECONDITION_REQUIRED;
+        return (status, Json(web::refusal(status))).into_response();
+    }
+    let (parts, body) = request.into_parts();
+    let Ok(body) = to_bytes(body, MOST).await else {
+        return WebError(StatusCode::PAYLOAD_TOO_LARGE).into_response();
+    };
+    let fields: Vec<(String, String)> = url::form_urlencoded::parse(&body).into_owned().collect();
+    let token = fields.iter().find(|(name, _)| name == "csrf");
+    let ours = web::check_origin(&state, &parts.headers).is_ok()
+        && web::csrf(&session, token.map(|(_, v)| v.as_str())).is_ok();
+    // The page refuses a request that another site made. It must never be kept and sent again with a good token.
+    if urgent(&fields) || !ours {
+        return next.run(Request::from_parts(parts, Body::from(body))).await;
+    }
+    let kept = Resume {
+        actor: session.principal.actor.clone(),
+        roles: session.principal.roles.clone(),
+        path,
+        fields: fields.into_iter().filter(|(n, _)| n != "csrf").collect(),
+    };
+    match ask(&state, org, kept).await {
+        Ok(page) => page,
+        Err(error) => error.into_response(),
+    }
+}
+async fn ask(state: &AppState, org: Uuid, kept: Resume) -> Result<Response, WebError> {
+    let known = state
+        .store
+        .tenant(org)
+        .people(std::slice::from_ref(&kept.actor))
+        .await?;
+    // So that someone with several accounts in their browser isn't asked which.
+    let login = known.get(&kept.actor).and_then(|p| p.login.clone());
+    let identity = state
+        .identity
+        .as_deref()
+        .ok_or(WebError(StatusCode::SERVICE_UNAVAILABLE))?;
+    let login = identity.again(org, login.as_deref(), kept).await?;
+    let page = ConfirmTemplate { url: login.url }
+        .render()
+        .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
+    let cookie = web::login_cookie(&login.browser)?;
+    Ok(([(header::SET_COOKIE, cookie)], Html(page)).into_response())
+}
+fn page(
+    status: StatusCode,
+    heading: &'static str,
+    advice: String,
+    actions: Vec<(String, &'static str)>,
+) -> Response {
+    let page = ErrorTemplate {
+        heading,
+        advice: advice.into(),
+        support: None,
+        actions,
+    };
+    match page.render() {
+        Ok(page) => (status, Html(page)).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+/// The page they were on, which is where the form was.
+fn back(kept: &str) -> String {
+    let page = ["/decisions", "/read"]
+        .iter()
+        .find_map(|end| kept.strip_suffix(end));
+    page.unwrap_or(kept).to_owned()
+}
+pub(crate) fn no_answer(path: &str) -> Response {
+    page(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "Brigalow couldn\u{2019}t check your access",
+        "Nothing was saved. Your organisation\u{2019}s sign-in didn\u{2019}t confirm that you still have your role, and Brigalow asks before anything like this. Try again in a few minutes. Tell your administrator if it keeps happening.".into(),
+        vec![(back(path), "Go back and try again")],
+    )
+}
+pub(crate) fn lost(org: Uuid) -> Response {
+    page(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "Check whether that was saved",
+        "Brigalow was interrupted while it was checking your access. What you chose probably wasn\u{2019}t saved, so look before you try again.".into(),
+        vec![(format!("/orgs/{org}"), "Back to Brigalow")],
+    )
+}
+pub(crate) fn somebody_else(path: &str) -> Response {
+    page(
+        StatusCode::FORBIDDEN,
+        "You signed in as someone else",
+        "Nothing was saved. Go back, and sign in with the account you were using.".into(),
+        vec![(back(path), "Go back")],
+    )
+}
+pub(crate) fn changed(org: Uuid, lost: &[Role]) -> Response {
+    let lost: Vec<_> = lost.iter().map(|r| crate::users::role_name(*r)).collect();
+    page(
+        StatusCode::FORBIDDEN,
+        "Your access has changed",
+        format!(
+            "Nothing was saved. You no longer have: {}. Ask a Brigalow administrator if you still need it.",
+            lost.join(", ")
+        ),
+        vec![(format!("/orgs/{org}"), "Back to Brigalow")],
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_gives_someone_more_needs_a_fresh_answer_and_taking_it_away_never_waits() {
+        let org = Uuid::from_u128(1);
+        let needs = |rest: &str| matters(&format!("/orgs/{org}/{rest}")).is_some();
+        for path in [
+            "scripts/2/decisions",
+            "requests/2/decisions",
+            "scripts/2/read",
+            "users/k",
+            "keys",
+            "keys/2",
+            "policies",
+            "retention",
+        ] {
+            assert!(needs(path), "{path}");
+        }
+        assert!(matters(&format!("/v1/orgs/{org}/requests/2/decisions")).is_some());
+        for path in [
+            "scripts",
+            "scripts/2/stop",
+            "scripts/2/hold",
+            "logout",
+            "folders",
+        ] {
+            assert!(!needs(path), "{path}");
+        }
+        let doing = |what: &str| urgent(&[("do".into(), what.into())]);
+        assert!(["block", "sign_out", "stop", "disable"]
+            .into_iter()
+            .all(doing));
+        assert!(!["save", "unblock", "fine", "activate"]
+            .into_iter()
+            .any(doing));
+        assert!(!urgent(&[("reason".into(), "block".into())]));
+    }
+    #[test]
+    fn going_back_leads_to_the_page_with_the_form() {
+        assert_eq!(back("/orgs/1/scripts/2/decisions"), "/orgs/1/scripts/2");
+        assert_eq!(back("/orgs/1/users/k"), "/orgs/1/users/k");
+    }
+}

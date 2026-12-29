@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block head %}<meta http-equiv="refresh" content="0;url={{ url }}">{% endblock %}
+{% block title %}Checking your access · Brigalow{% endblock %}
+{% block content %}
+<section class="panel">
+<div class="panel-header"><h1>Checking that you still have access</h1><p>Your organisation’s sign-in is asked before anything like this is saved. It usually takes a moment.</p></div>
+<div class="panel-body"><p>If nothing happens, choose Continue. Nothing has been saved yet.</p><p class="actions"><a data-slot="button" data-variant="solid" href="{{ url }}">Continue</a></p></div>
+</section>
+{% endblock %}

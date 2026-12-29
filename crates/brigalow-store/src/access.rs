@@ -225,14 +225,17 @@ impl Tenant {
             return Err(Error::NotFound);
         }
         let ended = self.end_sessions(&mut tx, actor, false).await?;
-        self.append(
-            &mut tx,
-            by,
-            "access.signed_out",
-            actor,
-            serde_json::json!({"sessions_ended":ended}),
-        )
-        .await?;
+        // Brigalow does this by itself when somebody has lost a role, and usually there's nothing to end.
+        if ended > 0 || by != "system" {
+            self.append(
+                &mut tx,
+                by,
+                "access.signed_out",
+                actor,
+                serde_json::json!({"sessions_ended":ended}),
+            )
+            .await?;
+        }
         tx.commit().await?;
         Ok(())
     }

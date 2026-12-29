@@ -850,6 +850,75 @@ async fn at_mail_02_email_can_come_from_another_tenant() {
     assert_eq!(sent, ["priya@example.test", "sam@example.test"]);
     let sign_ins = std::fs::read_to_string(outside.dir.path().join("sign-ins")).unwrap();
     assert_eq!(sign_ins, "x");
+
+    // AT-MAIL-04: every administrator hears when someone is given a role that could get files signed, and who by. The
+    // one who did it hears too, in case it wasn't really them.
+    let router = application(state.clone());
+    let casey = Some("casey@example.test");
+    tenant
+        .remember_person("casey", "Casey Other", casey, &[])
+        .await
+        .unwrap();
+    let priya = brigalow_core::rbac::Principal {
+        org_id: org,
+        credential_owner: None,
+        actor: "priya".into(),
+        roles: vec![Role::OrgAdmin],
+        scope: None,
+        human: true,
+        claims: Default::default(),
+    };
+    let ends = auth::now() + 600;
+    tenant
+        .issue_credential(&auth::hash("p"), &priya, Some("c"), ends, "priya")
+        .await
+        .unwrap();
+    let cookie = format!("__Host-brigalow={org}.p");
+    let list = format!("/orgs/{org}/users");
+    let look = Request::builder()
+        .uri(&list)
+        .header("cookie", &cookie)
+        .body(Body::empty())
+        .unwrap();
+    let page = router.clone().oneshot(look).await.unwrap();
+    let page = page.into_body().collect().await.unwrap().to_bytes();
+    let page = String::from_utf8(page.to_vec()).unwrap();
+    let before = page.split("Casey Other").next().unwrap();
+    let link = before.rsplit("href=\"").next().unwrap();
+    let link = link.split('"').next().unwrap().to_string();
+    let save = |roles: &'static str| {
+        let (router, link, cookie) = (router.clone(), link.clone(), cookie.clone());
+        async move {
+            let form = Request::builder()
+                .method("POST")
+                .uri(link)
+                .header("cookie", cookie)
+                .header("origin", "https://brigalow.test")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from(format!("csrf=c&do=save&type=ps1{roles}")))
+                .unwrap();
+            assert_eq!(router.oneshot(form).await.unwrap().status(), 303);
+        }
+    };
+    // Uploading alone gets nothing past a reviewer.
+    save("&role=submitter").await;
+    assert!(again().await.problem.is_none());
+    assert_eq!(outside.sent().len(), 2);
+    save("&role=submitter&role=approver").await;
+    assert!(again().await.problem.is_none());
+    let sent = outside.sent();
+    let mut told: Vec<_> = sent[2..].iter().map(|m| m.0.as_str()).collect();
+    told.sort_unstable();
+    assert_eq!(told, ["priya@example.test", "sam@example.test"]);
+    for message in &sent[2..] {
+        for word in ["Casey Other", "casey@example.test", "Approver", "priya"] {
+            assert!(message.2.contains(word), "{word}: {}", message.2);
+        }
+    }
+    // Saving the page again isn't news.
+    save("&role=submitter&role=approver").await;
+    assert!(again().await.problem.is_none());
+    assert_eq!(outside.sent().len(), 4);
     f.store.close().await;
     f.admin.close().await;
 }

@@ -196,11 +196,11 @@ impl Tenant {
         Ok(())
     }
     /// The parts of a request that the website's database login can't rewrite: the policy it was made under, and who has
-    /// decided, as (actor, whether they approved).
+    /// decided, as (actor, whether they approved, whether they've been blocked since).
     pub async fn fixed_facts(
         &self,
         id: Uuid,
-    ) -> Result<Option<(Policy, Vec<(String, bool)>)>, Error> {
+    ) -> Result<Option<(Policy, Vec<(String, bool, bool)>)>, Error> {
         let mut tx = self.begin().await?;
         let policy: Option<Json<Policy>> = sqlx::query_scalar(
             "SELECT p.record FROM brigalow.sign_requests r
@@ -212,7 +212,9 @@ impl Tenant {
         .fetch_optional(&mut *tx)
         .await?;
         let decisions = sqlx::query_as(
-            "SELECT actor, decision='approve' FROM brigalow.approval_decisions WHERE org_id=$1 AND request_id=$2",
+            "SELECT d.actor, d.decision='approve',
+                    EXISTS (SELECT 1 FROM brigalow.access a WHERE a.org_id=d.org_id AND a.actor=d.actor AND a.blocked)
+             FROM brigalow.approval_decisions d WHERE d.org_id=$1 AND d.request_id=$2",
         )
         .bind(self.org_id)
         .bind(id)

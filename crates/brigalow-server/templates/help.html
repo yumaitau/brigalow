@@ -6,4 +6,5 @@
 <ul class="guides">{% for t in yours %}<li><a href="/orgs/{{ shell.org }}/help/{{ t.slug }}">{{ t.title }}</a></li>{% endfor %}</ul></section>
 {% if !others.is_empty() %}<section class="panel" aria-labelledby="others-heading"><div class="panel-header"><h2 id="others-heading">Guides for other roles</h2></div>
 <ul class="guides">{% for t in others %}<li><a href="/orgs/{{ shell.org }}/help/{{ t.slug }}">{{ t.title }}</a></li>{% endfor %}</ul></section>{% endif %}
+<p>This is Brigalow version {{ crate::VERSION }}.</p>
 {% endblock %}

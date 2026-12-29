@@ -696,6 +696,11 @@ async fn at_id_01_pkce_nonce_groups_and_one_use_browser_bound_login() {
         201
     );
 }
+#[tokio::test]
+async fn at_id_08_a_role_is_checked_again_before_it_is_used() {
+    let f = fixture().await;
+    confirm::a_role_is_checked_before_it_is_used(&f).await;
+}
 async fn mint(f: &Fixture, claims: Value, bad: bool, alg: &str) -> String {
     let result: Value = f
         .http
@@ -3314,6 +3319,39 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
         assert_eq!(done.failure.as_deref(), Some("record_changed"));
         assert!(done.output.is_none());
     }
+    // An approval stops counting if whoever gave it is blocked before the file is signed.
+    let submission = serde_json::from_value(input(guarded.id, vec![8; 32])).unwrap();
+    let prepared = tenant
+        .prepare_sign(&principal, project, submission, true)
+        .await
+        .unwrap();
+    let id = prepared.submission.request_id;
+    let leaver = brigalow_core::rbac::Principal {
+        actor: "[\"https://idp.example\",\"leaver\"]".into(),
+        roles: vec![Role::Approver],
+        human: true,
+        scope: None,
+        ..principal.clone()
+    };
+    let approve = brigalow_core::approvals::Decision::Approve;
+    tenant
+        .decide(&leaver, id, approve, None, true)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO brigalow.access (org_id,actor,blocked,changed_by) VALUES ($1,$2,true,'test')",
+    )
+    .bind(org)
+    .bind(&leaver.actor)
+    .execute(&f.admin)
+    .await
+    .unwrap();
+    brigalow_server::signing::recover_jobs(&worker_state, org)
+        .await
+        .unwrap();
+    let done = finished(&f, org, id).await;
+    assert_eq!(done.failure.as_deref(), Some("approver_blocked"));
+    assert!(done.output.is_none());
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), before + 2);
     let generated = json_as(
         &f,
@@ -4929,6 +4967,8 @@ async fn at_apr_05_lifecycle_webhooks_hmac_filter_and_audit() {
 
 #[path = "support/alerts.rs"]
 mod alerts;
+#[path = "support/confirm.rs"]
+mod confirm;
 #[cfg(feature = "tool-tests")]
 #[path = "support/csc.rs"]
 mod csc;

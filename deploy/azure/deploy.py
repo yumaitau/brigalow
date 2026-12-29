@@ -602,8 +602,11 @@ def main():
         host = server + ".postgres.database.azure.com"
         database[0]["value"] = host
         set_app_password()
-        # A copy from before an upgrade has an older layout.
-        job("db-migrate", digest("brigalow"), ["brigalow-admin", "migrate"], database)
+        # A copy from before an upgrade has an older layout. Its audit log goes on from an earlier entry than the SIEM's, so it
+        # says so. Not if it's the one that's in use, which has nothing missing.
+        moving = host != out["databaseHost"]
+        job("db-migrate", digest("brigalow"), ["sh", "-ec", "brigalow-admin migrate; brigalow-admin database-moved --org $ORG"] if moving else ["brigalow-admin", "migrate"],
+            [*database, {"name": "ORG", "value": state["org"]}])
         state = {name: value for name, value in state.items() if name != "database_server"} if host == first_host else {**state, "database_server": server}
         state_file.write_text(json.dumps(state))
         print(f"{server} is ready. The site uses it once you run the app stage, so do that now. Then store the private folder again: it says which database this site has.")

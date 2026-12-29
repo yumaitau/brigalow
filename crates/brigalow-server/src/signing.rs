@@ -311,8 +311,9 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
     };
     let (still, _) = persist(|| unchanged(&tenant, id, &request), &SAVE_AGAIN[..5]).await;
     let result = match still {
-        Ok(true) => produce(state, &request).await,
-        Ok(false) => Err(Unsigned::Changed),
+        Ok(Still::Good) => produce(state, &request).await,
+        Ok(Still::Changed) => Err(Unsigned::Changed),
+        Ok(Still::ApproverBlocked) => Err(Unsigned::ApproverBlocked),
         // Nothing has been signed, so it goes back in the queue instead of failing after ten minutes.
         Err(e) => {
             put_back(&tenant, id, mark).await;
@@ -341,6 +342,7 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
             let ended = || key.is_some_and(|k| crate::manage::has_ended(k, crate::auth::now()));
             let code = match e {
                 Unsigned::Changed => "record_changed",
+                Unsigned::ApproverBlocked => "approver_blocked",
                 Unsigned::Timestamp(Crypto::Backend | Crypto::Unavailable) => {
                     "timestamp_unavailable"
                 }
@@ -590,6 +592,15 @@ enum Unsigned {
     Timestamp(brigalow_crypto::Error),
     #[error("the request doesn't match what was uploaded and approved")]
     Changed,
+    #[error("someone who approved it has been blocked since")]
+    ApproverBlocked,
+}
+/// Whether a request is still what was asked for and approved.
+enum Still {
+    Good,
+    Changed,
+    /// Enough people approved it, but not without somebody who's been blocked since.
+    ApproverBlocked,
 }
 /// Whether a request that's about to be signed is still the one that was checked and approved. Whoever can write to the
 /// database can rewrite its record, but not the policy it was made under, a decision, or an uploaded file. This can't
@@ -598,34 +609,38 @@ async fn unchanged(
     tenant: &brigalow_store::Tenant,
     id: Uuid,
     request: &SignRequest,
-) -> std::result::Result<bool, brigalow_store::Error> {
+) -> std::result::Result<Still, brigalow_store::Error> {
     if request.submission.request_id != id {
-        return Ok(false);
+        return Ok(Still::Changed);
     }
     let Some((policy, decisions)) = tenant.fixed_facts(id).await? else {
-        return Ok(false);
+        return Ok(Still::Changed);
     };
     let same =
         serde_json::to_value(&request.policy).ok() == serde_json::to_value(Some(&policy)).ok();
     if !same || request.key.as_ref().map(|k| k.key.id) != Some(policy.key) {
-        return Ok(false);
+        return Ok(Still::Changed);
     }
     if let Some(rule) = &policy.approval {
         let Some(asked) = &request.approval else {
-            return Ok(false);
+            return Ok(Still::Changed);
         };
         let counting: Vec<_> = decisions
             .iter()
-            .filter(|(actor, _)| rule.names(actor) && asked.independent_of(actor))
+            .filter(|(actor, ..)| rule.names(actor) && asked.independent_of(actor))
             .collect();
-        if counting.iter().any(|(_, yes)| !yes) || counting.len() < usize::from(rule.required) {
-            return Ok(false);
+        let required = usize::from(rule.required);
+        if counting.iter().any(|(_, yes, _)| !yes) || counting.len() < required {
+            return Ok(Still::Changed);
+        }
+        if counting.iter().filter(|(.., blocked)| !blocked).count() < required {
+            return Ok(Still::ApproverBlocked);
         }
     }
     // An upload's fingerprint was worked out from the file, which can't be changed.
     if policy.purpose == Purpose::Intake {
         let Some((listed, Some(content))) = tenant.intake(id).await? else {
-            return Ok(false);
+            return Ok(Still::Changed);
         };
         let name = listed.intake.name;
         let digest =
@@ -634,10 +649,10 @@ async fn unchanged(
         let same =
             matches!(digest, Ok(Ok(d)) if d.as_slice() == request.submission.digest.as_slice());
         if !same {
-            return Ok(false);
+            return Ok(Still::Changed);
         }
     }
-    Ok(true)
+    Ok(Still::Good)
 }
 
 /// The key that signs this request's attestation, if it may be used right now.

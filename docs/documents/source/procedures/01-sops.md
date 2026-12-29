@@ -49,7 +49,7 @@
 
 1. Open **Users** and choose their name.
 2. For a role with a **tick box**, tick or untick it and choose **Save access**. The types of file they can upload are on the same page.
-3. For a role with a **padlock**, choose the link to its group, change the members there, then come back and choose **Only sign them out**.
+3. For a role with a **padlock**, choose the link to its group, change the members there, then come back and choose **Only sign them out**. Even if you forget that, they can't approve anything once Microsoft has noticed the change, but they could go on reading for up to an hour.
 
    ![A role from a group has a padlock. A role given in Brigalow has a tick box](images/user.png){.part}
 
@@ -456,7 +456,7 @@ If you can still open Brigalow and you trust the server, start with **Keys**, ch
 | If you see | Do this |
 |---|---|
 | Requests that close soon | Remind the reviewers. **Approvals** says who can decide |
-| Files still checking after 15 minutes | Programs and installers are checked one at a time, so a few big ones can hold up the rest. Scripts being tried on Windows aren't listed until 45 minutes have gone. If nothing moves, see the *Administrator Guide*, "When something goes wrong" |
+| Files still checking after 15 minutes | Programs and installers are checked one at a time, so scripts can wait for one or two of them. Scripts being tried on Windows aren't listed until 45 minutes have gone. If nothing moves, see the *Administrator Guide*, "When something goes wrong" |
 | Files that couldn't be finished | Ask for them to be uploaded again. If it keeps happening, see the *Administrator Guide*, "When something goes wrong" |
 | A file that "no longer matched what was uploaded and approved" | SOP 24, straight away |
 | Certificates that end soon | SOP 8 |
@@ -598,15 +598,22 @@ The sandbox has no network, so it can't update itself. Its malware list is built
 
 **Before you start**
 
-- Read what's changed, and look for new settings.
+- Read `docs/changes.md` in the new version. For each version, it says what's new, whether it changes the database, and what you have to do.
 - Check that the test site has run the new version for at least a few days.
 - Tell people when it will happen. Anyone partway through signing in will have to start again.
 
 **Steps**
 
-1. Note the time, and the version you have now, which `git rev-parse HEAD` shows. If you had to go back, you'd restore the database to this moment and build that version.
+1. Note the time, and the version you have now. It's at the bottom of Brigalow's **Help** page, from version 1.83 on. In the folder you installed from, `git describe --tags --always` shows it too. If you had to go back, you'd build that version, and restore the database to this moment if the upgrade had changed it.
 2. Download the audit log as evidence (SOP 13).
-3. Get the new version: `git fetch --tags`, then check out the version you tested.
+3. Get the version you tested. This lists them, then moves to one:
+
+   ```bash
+   git fetch --tags
+   git tag --sort=version:refname
+   git checkout v1.83
+   ```
+
 4. Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**.
 5. Build both images. The malware scanner and the rules that read scripts are in the second one:
 
@@ -634,7 +641,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
 1. Keep the new version's folder for every `deploy` command, because the older tool may not know which database this site has. Get the version you had before in a second folder, and build both images from there (step 5):
 
    ```bash
-   git worktree add ../brigalow-earlier <the version you had> && cd ../brigalow-earlier
+   git worktree add ../brigalow-earlier v1.82 && cd ../brigalow-earlier   # the version you had
    ```
 
 2. Go back to the first folder and run `source "$W/app-command"`. If the upgrade didn't change the database, that's all.
@@ -724,6 +731,8 @@ This is for a real disaster, such as a damaged database. If someone deleted the 
 6. Do the security changes from step 4 again.
 7. Store the private folder again. It now says which database this site has, and later upgrades need that.
 8. Sign a test file. Look on the **Scripts** page for anything people sent since the time you restored to, and ask them to send it again.
+
+**Tell your auditors.** The log goes on from the last entry in the copy, so your SIEM now has two entries for some numbers: one from before the restore, and one from after. An entry called `database.moved` marks where the second lot starts, and says which was the last entry in the copy. In the SIEM, `TimeGenerated` tells them apart. The first ones are now the only record of what was lost, so keep them.
 
 The old server isn't touched, so keep it until you're sure. To go back to it, run step 5 with its name. If you delete it, running `deploy --stage azure` one day makes it again, empty. The site doesn't use that one, so you can delete it again.
 

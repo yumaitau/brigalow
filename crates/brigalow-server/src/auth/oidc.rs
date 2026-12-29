@@ -47,6 +47,8 @@ fn authorize_url(
         .append_pair("nonce", nonce);
     Ok(url)
 }
+/// What a browser's half of a sign-in starts with, if something they sent is waiting for it.
+pub const AGAIN: &str = "again-";
 pub(super) struct Pending {
     org: Uuid,
     provider: String,
@@ -56,6 +58,22 @@ pub(super) struct Pending {
     expires: Instant,
     /// The page to return to. It stays here, so the identity provider never sees or sets it.
     next: Option<String>,
+    resume: Option<Resume>,
+}
+/// Something a person sent that waits until they've signed in again. It never leaves this server until then.
+#[derive(Clone)]
+pub struct Resume {
+    pub actor: String,
+    /// What they could do when they sent it.
+    pub roles: Vec<Role>,
+    pub path: String,
+    pub fields: Vec<(String, String)>,
+}
+/// Someone who has just signed in, and where they were going.
+pub struct Completed {
+    pub person: SignedIn,
+    pub next: Option<String>,
+    pub resume: Option<Resume>,
 }
 pub struct Login {
     pub url: String,
@@ -79,6 +97,43 @@ impl Identity {
         next: Option<String>,
         choose: bool,
     ) -> Result<Login, AuthError> {
+        self.start(org, provider, next, choose, None, None).await
+    }
+    /// Signs in someone who already is, with the service that vouched for them, before `resume` is used.
+    pub async fn again(
+        &self,
+        org: Uuid,
+        login: Option<&str>,
+        resume: Resume,
+    ) -> Result<Login, AuthError> {
+        let (issuer, _): (String, String) =
+            serde_json::from_str(&resume.actor).map_err(|_| AuthError)?;
+        let provider = self
+            .config
+            .authorities
+            .iter()
+            .find(|a| a.org_id == org && a.human.is_some() && a.issuer == issuer)
+            .ok_or(AuthError)?;
+        self.start(org, &provider.name, None, false, login, Some(resume))
+            .await
+    }
+    /// What the sign-in that this browser is in the middle of will carry on with.
+    pub async fn waiting(&self, state: &str, browser: &str) -> Option<String> {
+        let pending = self.pending.lock().await;
+        let p = pending.get(&hash(state))?;
+        (p.browser_hash == hash(browser))
+            .then(|| p.resume.as_ref().map(|r| r.path.clone()))
+            .flatten()
+    }
+    async fn start(
+        &self,
+        org: Uuid,
+        provider: &str,
+        next: Option<String>,
+        choose: bool,
+        login: Option<&str>,
+        resume: Option<Resume>,
+    ) -> Result<Login, AuthError> {
         let a = self.authority(org, provider)?;
         let h = a.human.as_ref().ok_or(AuthError)?;
         let pkce = random_secret();
@@ -97,7 +152,12 @@ impl Identity {
             url.query_pairs_mut()
                 .append_pair("prompt", "select_account");
         }
-        let browser = random_secret();
+        if let Some(login) = login.filter(|_| !url.query_pairs().any(|(k, _)| k == "login_hint")) {
+            url.query_pairs_mut().append_pair("login_hint", login);
+        }
+        // The browser remembers which kind this is, even if a restart means that this server doesn't.
+        let mark = resume.as_ref().map_or("", |_| AGAIN);
+        let browser = format!("{mark}{}", random_secret());
         let mut pending = self.pending.lock().await;
         pending.retain(|_, p| p.expires > Instant::now());
         if pending.len() >= 1024 {
@@ -113,6 +173,7 @@ impl Identity {
                 pkce,
                 expires: Instant::now() + Duration::from_secs(300),
                 next,
+                resume,
             },
         );
         Ok(Login {
@@ -127,7 +188,7 @@ impl Identity {
         state: &str,
         code: &str,
         browser: &str,
-    ) -> Result<(SignedIn, Option<String>), AuthError> {
+    ) -> Result<Completed, AuthError> {
         use subtle::ConstantTimeEq;
         if state.len() > 256 || code.len() > 4096 || browser.len() > 256 {
             return Err(AuthError);
@@ -166,7 +227,14 @@ impl Identity {
         let token = response["id_token"].as_str().ok_or(AuthError)?;
         let claims = self.verified(a, token, &h.client_id).await?;
         validate_id_claims(&claims, &h.client_id, &p.nonce, now())?;
-        Ok((Self::person(a, h, &claims)?, p.next))
+        let mut person = Self::person(a, h, &claims)?;
+        // It has this sign-in's own nonce in it, so it was made just now, whatever the other computer's clock says.
+        person.confirmed = now();
+        Ok(Completed {
+            person,
+            next: p.next,
+            resume: p.resume,
+        })
     }
     /// Signs a person in with an access token that an approved tool, such as the Azure CLI,
     /// obtained for Brigalow. It grants exactly what browser sign-in would.
@@ -204,6 +272,8 @@ impl Identity {
         Ok(SignedIn {
             principal: Self::principal(a, claims, roles, None, Some(h))?,
             expires: claims["exp"].as_i64().ok_or(AuthError)?.min(now() + 3600),
+            // The Azure CLI can keep one for over an hour, and it says who they were when it was made.
+            confirmed: claims["iat"].as_i64().ok_or(AuthError)?.min(now()),
             name: text("name", 200),
             login: text("preferred_username", 320).or_else(|| text("email", 320)),
             groups_left_out,

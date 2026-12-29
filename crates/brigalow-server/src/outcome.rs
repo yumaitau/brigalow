@@ -235,6 +235,10 @@ fn fault(code: &str) -> (&'static str, bool) {
             "What was waiting to be signed no longer matched what was uploaded and approved.",
             false,
         ),
+        "approver_blocked" => (
+            "Someone who approved this has been blocked since, so it needs a new decision.",
+            true,
+        ),
         "certificate_expired" => ("The signing certificate has expired.", false),
         "timestamp_unavailable" => ("The timestamp service isn\u{2019}t available.", true),
         "timestamp_untrusted" => (
@@ -890,6 +894,7 @@ mod tests {
             "key_off",
             "certificate_expired",
             "record_changed",
+            "approver_blocked",
             "timestamp_unavailable",
             "timestamp_untrusted",
             "role",

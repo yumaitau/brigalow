@@ -15,6 +15,35 @@ You can use both. A person has every role they get from either place, so taking 
 
 **Auditor and Project administrator are given on the Users page.** The Azure installation sets up four groups, and these two roles don't have one.
 
+## Brigalow checks again before it matters
+
+Someone stays signed in for up to an hour. If your organisation's sign-in hasn't confirmed them in the last five minutes, Brigalow asks it again before it saves any of these:
+
+- approving or rejecting a file, or saying that a signed file is fine
+- giving someone a role, or unblocking them
+- adding a key, giving it a certificate or turning it on
+- creating a policy, or changing how long files are kept
+
+Their browser goes to your sign-in page and comes straight back, usually without them doing anything. Then Brigalow saves what they chose. It needs no permission beyond the ones it was installed with, and there's nothing to set.
+
+| What happens | What they see |
+|---|---|
+| They still have the role | *Checking that you still have access*, for a moment |
+| They've lost it, such as by being taken out of a group | **Your access has changed.** Nothing is saved, and they're signed out everywhere else |
+| Your sign-in can't be reached, or doesn't answer Brigalow | An error from your sign-in, or **Brigalow couldn't check your access**. Nothing is saved |
+| They sign in with another account | **You signed in as someone else.** Nothing is saved |
+
+**Some things never wait for this,** because in an emergency your sign-in may be what's broken: blocking someone, signing them out, stopping a file and disabling a key.
+
+**It has limits:**
+
+- Microsoft can take a few minutes to notice that someone has left a group. To stop someone at once, block them in Brigalow.
+- Until their session ends, someone who's lost a group role can still read what they could before. **Only sign them out** ends that.
+- If your sign-in asks for a second factor every time, reviewers will be asked more often.
+- Decisions through the API need a sign-in from the last five minutes too. The answer is 428 without one. The Azure CLI often reuses an older one, so decide on the website.
+
+**If a file needs two approvals** and one of the approvers is blocked before it's signed, it isn't signed. The page says so, and the author uploads it again.
+
 ## What each role can do
 
 | | Submitter | Approver | Auditor | Project administrator | Administrator | Key custodian |
@@ -249,6 +278,37 @@ New malware signatures arrive only when you rebuild the sandbox image (SOP 12). 
 
 To see what one key signed, open **Keys**, choose the key, then **See the files it signed**. The list covers files people upload. Signatures your build system asked for are in **Approvals** and the audit log.
 
+## Prove who approved one file
+
+For an auditor who has a file from a server and has to show who let it be signed. You need the **Auditor** role. This works after Brigalow has deleted its own copy, too.
+
+1. On the server, work out the file's fingerprint in PowerShell, and check its signature:
+
+   ```powershell
+   Get-FileHash .\Restart-Spooler.ps1
+   Get-AuthenticodeSignature .\Restart-Spooler.ps1 | Format-List Status, SignerCertificate, TimeStamperCertificate
+   ```
+
+   `Valid` means nobody has changed it since it was signed.
+2. In Brigalow, open **Scripts**, then **Signed files**. Paste the fingerprint into the search box and choose **Search**. One result means that this exact file came from Brigalow.
+3. Choose its name. The page says who uploaded it, who approved it and when, and what the checks found. **Passed every check** means that no person approved it.
+4. Choose **See who downloaded it**. The fingerprint there is the signed copy's, so it's the one from step 1. The one on the file's own page is the original's, before the signature was added, so it's different.
+5. Open **Audit log** and search for the file's name. Choose **Entry** beside the approval to see it exactly as it was stored.
+6. To show that the log hasn't been changed, get the evidence file and check it, as in the next section.
+
+**If the search finds nothing,** the file was changed after it was signed, or something else signed it. It could also have been signed before Brigalow's database was restored from a backup. Your SIEM still has that:
+
+```kusto
+let id = toscalar(Brigalow_CL
+  | where Action == "script.downloaded" and tostring(Details.signed_sha256) == tolower("<fingerprint>")
+  | project Subject | take 1);
+Brigalow_CL | where Subject == id | project TimeGenerated, ActorName, Action, Details | order by TimeGenerated asc
+```
+
+If that finds nothing either, look at who the certificate belongs to. If it's yours, tell your security team straight away (SOP 9).
+
+Keep a picture of the file's page, the evidence file and the last entry's `EntryHash` from your SIEM together.
+
 ## Give an assessor evidence
 
 ![Giving an assessor evidence](diagrams/guide-audit.png)
@@ -264,7 +324,7 @@ The assessor checks the evidence file with the `brig` tool:
 brig audit verify brigalow-audit.jsonl
 ```
 
-It says how many entries it checked, then prints the last entry's number and hash. The entry with that number in the SIEM should have the same hash. If the SIEM has later entries from before the file was downloaded, some are missing from the end of the file.
+It says how many entries it checked and when the file was made, then prints the last entry's number and hash. **Check that the time is when you downloaded it.** Every download ends with an entry about itself, so the tool warns you if that's missing. The entry with that number in the SIEM should have the same hash. If the SIEM has later entries from before the file was downloaded, some are missing from the end of the file.
 
 ## What that check proves, and what it doesn't
 
@@ -273,7 +333,7 @@ It says how many entries it checked, then prints the last entry's number and has
 | Was any entry changed? | Yes |
 | Was any entry taken out of the middle, or moved? | Yes |
 | Did someone who controls the database rewrite the whole log? | **No.** You need a second copy to compare with |
-| Are entries missing from the end? | **No.** You need a second copy to compare with |
+| Are entries missing from the end? | **Not for certain.** It shows when the file was made, and warns if the file doesn't end with its own download. Only a second copy proves it |
 
 There are two ways to get that second copy:
 
@@ -332,6 +392,7 @@ For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment to
 | Someone changed how long files are kept | `retention.changed` | You have 24 hours before anything is deleted |
 | A signed file turned up on a threat list | `threat.found_later` | It may already be on computers |
 | A signed file is now blocked | `script.found_later`, with `Details.concern` equal to `harmful`, or `script.stopped` | It may already be on computers |
+| Brigalow moved to another copy of its database | `database.moved` | Only after a restore you know about. Everything after the entry in `Details.last_entry` is missing from Brigalow, and only the SIEM has it |
 | Brigalow refused a request that had been changed | `request.failed`, with `Details.reason` equal to `record_changed` | Someone may have changed the database. Follow SOP 24 |
 | A file used a particular technique | `script.scanned`, with the ATT&CK number in `Details.techniques` | For example, `T1685` is turning off security tools |
 | No entries for a day | none | Brigalow or the feed may have stopped |
@@ -359,6 +420,7 @@ Brigalow can email people from a Microsoft 365 mailbox when something needs them
 | Reviewers | A file needs their decision. Again after 24 hours, and 24 hours before it closes |
 | Whoever uploaded it | A reviewer approves or rejects it, or nobody decides in time |
 | Administrators | Someone is waiting for access |
+| Every administrator, including the one who did it | Someone is made an approver or administrator on the **Users** page. It says who by. Roles from groups are in Entra ID's log, not here |
 | Administrators | Nobody can approve a file |
 | Administrators | A signed file turns up on a threat list |
 | Administrators | Someone chooses when old files will be deleted |
@@ -759,7 +821,7 @@ Brigalow can sign Windows programs (`.exe`), libraries (`.dll`) and installers (
 | **What makes computers insist on it** | `AllSigned` and App Control | App Control |
 | **Largest file** | 20 MB | 50 MB |
 
-Programs are checked one at a time, with nothing else running, so a few big ones can hold up other people's uploads.
+Programs are checked one at a time, with nothing else running. A script waits for the one being checked now and at most one more, however many programs are in the queue.
 
 ## What changes for reviewers
 

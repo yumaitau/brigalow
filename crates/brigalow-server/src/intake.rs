@@ -120,6 +120,9 @@ pub struct Service {
     pub checks_at_once: u32,
     /// Files from folders need one of these before they can wait for a slot.
     pub folder_slots: Arc<Semaphore>,
+    /// A program needs this before it can wait for a slot. It takes every slot, so several in the queue would keep an
+    /// urgent script behind all of them.
+    pub program_turn: Arc<Semaphore>,
     /// Scripts being tried on Windows, which takes minutes, and how many more can wait for a turn.
     pub windows: Arc<Semaphore>,
     pub windows_line: Arc<Semaphore>,
@@ -136,6 +139,11 @@ const WINDOWS_AT_ONCE: usize = 3;
 const WINDOWS_LINE: usize = 6;
 /// The biggest script to try there. Each one is in memory the whole time, and few that people write are near this.
 const WINDOWS_BYTES: usize = 5 * 1_048_576;
+/// A place to be checked in, and in whichever line had to be joined first.
+struct Turn {
+    _slot: tokio::sync::OwnedSemaphorePermit,
+    _line: Option<tokio::sync::OwnedSemaphorePermit>,
+}
 /// Takes a file off the list when its checks end, however they end.
 struct Working(Service, Uuid);
 impl Drop for Working {
@@ -173,6 +181,7 @@ impl Service {
             windows: Arc::new(Semaphore::new(WINDOWS_AT_ONCE)),
             windows_line: Arc::new(Semaphore::new(WINDOWS_LINE)),
             folder_slots: Arc::new(Semaphore::new(for_folders(checks_at_once) as usize)),
+            program_turn: Arc::new(Semaphore::new(1)),
             zips: Arc::new(Semaphore::new(2)),
             uploads: Arc::new(Semaphore::new(2)),
             working: Default::default(),
@@ -188,6 +197,23 @@ impl Service {
     /// What this server still has in hand. Anything else that never finished was lost in a restart.
     pub fn working(&self) -> Vec<Uuid> {
         self.list().iter().copied().collect()
+    }
+    /// Waits for a file's turn to be checked. It lasts until this is dropped.
+    async fn turn(&self, kind: Kind, places: u32, folder: bool) -> Option<Turn> {
+        let line = match (kind, folder) {
+            (Kind::Program, _) => Some(self.program_turn.clone().acquire_owned().await.ok()?),
+            (_, true) => {
+                let most = for_folders(self.checks_at_once);
+                let turn = self.folder_slots.clone();
+                Some(turn.acquire_many_owned(places.min(most)).await.ok()?)
+            }
+            _ => None,
+        };
+        let slot = self.slots.clone().acquire_many_owned(places).await.ok()?;
+        Some(Turn {
+            _slot: slot,
+            _line: line,
+        })
     }
     /// Room for work nobody is waiting for, if there's any right now. It never joins the queue, where it would hold up
     /// people's uploads.
@@ -658,6 +684,7 @@ pub async fn let_go(state: &AppState) {
     // Nothing new starts here from now on.
     service.slots.close();
     service.folder_slots.close();
+    service.program_turn.close();
     service.windows.close();
     let orgs: std::collections::BTreeSet<_> = service.bindings.iter().map(|b| b.org).collect();
     for org in orgs {
@@ -692,20 +719,10 @@ async fn process(
         record.size,
         service.checks_at_once,
     );
-    let folder_slot = match folder {
-        true => {
-            let most = for_folders(service.checks_at_once);
-            let turn = service.folder_slots.clone();
-            Some(turn.acquire_many_owned(places.min(most)).await)
-        }
-        false => None,
-    };
-    let slot = service
-        .slots
-        .clone()
-        .acquire_many_owned(places)
+    let turn = service
+        .turn(intake::kind(&record.name), places, folder)
         .await
-        .map_err(|_| Error::Invalid)?;
+        .ok_or(Error::Invalid)?;
     // Another server may have got to it first.
     if !within(PATIENCE, tenant.begin_scan(record.id)).await? {
         return Ok(());
@@ -739,7 +756,7 @@ async fn process(
             {
                 // It takes minutes, so others can have this turn meanwhile. Nothing else gives its turn up early, because
                 // turns also limit how much is in memory.
-                drop((slot, folder_slot));
+                drop(turn);
                 report.windows = on_windows(&service, &tenant, &record, &content).await?;
             }
             report
@@ -2609,6 +2626,51 @@ mod tests {
         assert!(matches!(settled(Ok(7)), Ok(Ok(7))));
         let broken: std::result::Result<(), Stop> = Err("script_encoding".into());
         assert!(matches!(settled(broken), Ok(Err("script_encoding"))));
+    }
+    #[tokio::test]
+    async fn a_script_waits_behind_one_program_at_most() {
+        let target = crate::scanner::Target::Http {
+            url: "http://127.0.0.1:1/".parse().unwrap(),
+            windows: None,
+            token: "x".repeat(32).into(),
+        };
+        let scanner = tokio::task::spawn_blocking(|| Scanner::new(target).unwrap());
+        let binding = Binding {
+            org: Uuid::from_u128(1),
+            project: Uuid::from_u128(2),
+            auto_policy: "a".into(),
+            review_policy: "b".into(),
+            macros: false,
+            programs: true,
+            without_review: WithoutReview::Nothing,
+        };
+        let service = Service::new(vec![binding], scanner.await.unwrap(), 3).unwrap();
+        let first = service.turn(Kind::Program, 3, false).await.unwrap();
+        let order = Arc::new(Mutex::new(vec![]));
+        let mut waiting = vec![];
+        // Three more programs are sent, and then somebody's urgent script.
+        for (kind, name) in [
+            (Kind::Program, "program"),
+            (Kind::Program, "program"),
+            (Kind::Program, "program"),
+            (Kind::Script, "script"),
+        ] {
+            let (service, order) = (service.clone(), order.clone());
+            let places = places(kind, 1, 3);
+            waiting.push(tokio::spawn(async move {
+                let _turn = service.turn(kind, places, false).await.unwrap();
+                order.lock().unwrap().push(name);
+            }));
+            tokio::task::yield_now().await;
+        }
+        drop(first);
+        for one in waiting {
+            one.await.unwrap();
+        }
+        assert_eq!(
+            *order.lock().unwrap(),
+            ["script", "program", "program", "program"]
+        );
     }
     #[test]
     fn more_checks_at_once_never_means_more_in_memory() {

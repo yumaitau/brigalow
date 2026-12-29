@@ -3,6 +3,7 @@ pub mod workload;
 use crate::config::Mode;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use brigalow_core::rbac::{Principal, Role, Scope};
+pub use oidc::{Completed, Resume};
 use rand::RngCore;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -68,6 +69,8 @@ pub struct Authority {
 pub struct SignedIn {
     pub principal: Principal,
     pub expires: i64,
+    /// When the sign-in service said who they are and what groups they're in.
+    pub confirmed: i64,
     pub name: Option<String>,
     pub login: Option<String>,
     /// The provider wouldn't list this person's groups, because there are too many. They have no roles from them.

@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block head %}<script src="/static/complete.js" defer></script>{% endblock %}
+{% block title %}Carrying on · Brigalow{% endblock %}
+{% block content %}
+<section class="panel">
+<div class="panel-header"><h1>Carrying on</h1><p>You still have access. This only takes a moment.</p></div>
+<form class="panel-body form" method="post" action="{{ path }}">{% for (name, value) in fields %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}<p>If nothing happens, choose Continue. Nothing has been saved yet.</p><p class="actions"><button data-slot="button" data-variant="solid" type="submit">Continue</button></p></form>
+</section>
+{% endblock %}

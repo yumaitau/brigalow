@@ -797,7 +797,7 @@ impl Mailer {
                         .and_then(|r| r.approval)
                         .is_some_and(|a| a.expires_at > now && !someone(&a))
             }
-            "retention" | "hold" | "token" => admin,
+            "retention" | "hold" | "token" | "power" => admin,
             "certificate" => admin || person.allows(Action::ManageKey),
             "blocked" if !admin => {
                 let id = mail.subject.parse().unwrap_or_default();
@@ -1133,6 +1133,14 @@ impl Mailer {
                 )
             }
             "access" => item(text("name"), "users", vec![("Sign-in name", text("login"))]),
+            "power" => item(
+                format!("{} was given more access", text("name")),
+                "users",
+                vec![("Sign-in name", text("login")),
+                     ("New role", text("roles")),
+                     ("Given by", name(&mail.subject)),
+                     ("What to do", "Nothing, if you expected this. If you didn\u{2019}t, open Users, block them, and tell your security team.".into())],
+            ),
             "test" => item(
                 "It works".into(),
                 "email",
@@ -1315,7 +1323,7 @@ impl Mailer {
     }
 }
 /// Every kind of message, in the order they appear, with its heading and button.
-const KINDS: [(&str, &str, &str); 18] = [
+const KINDS: [(&str, &str, &str); 19] = [
     (
         "blocked",
         "Signed files that are now blocked",
@@ -1326,6 +1334,7 @@ const KINDS: [(&str, &str, &str); 18] = [
         "Signed files now on a threat list",
         "See the details",
     ),
+    ("power", "Someone\u{2019}s access", "Open Users"),
     ("retention", "How long files are kept", "Open the page"),
     ("hold", "Files no longer on hold", "Open the file"),
     ("closing", "Closing soon", "Read and decide"),
@@ -1486,6 +1495,39 @@ pub async fn run(state: AppState, mailer: Arc<Mailer>) {
         }
         tokio::time::sleep(Duration::from_secs(20)).await;
     }
+}
+/// The roles that every administrator hears about, if they're new. Together, two of these can get anything signed.
+pub(crate) fn powers(before: &[Role], now: &[Role]) -> Vec<Role> {
+    [Role::Approver, Role::OrgAdmin]
+        .into_iter()
+        .filter(|r| now.contains(r) && !before.contains(r))
+        .collect()
+}
+/// One administrator with a second account could give it a role, and approve with it. The log has that, but only if
+/// someone looks. So this tells them all, whoever did it.
+pub(crate) async fn tell_of_powers(
+    state: &AppState,
+    org: Uuid,
+    by: &str,
+    to: &User,
+    given: &[Role],
+) -> Result<(), brigalow_store::Error> {
+    if given.is_empty() || of(state, org).is_none() {
+        return Ok(());
+    }
+    let tenant = state.store.tenant(org);
+    let roles: Vec<_> = given.iter().map(|r| crate::users::role_name(*r)).collect();
+    let details = json!({ "name": to.name, "login": to.login, "roles": roles.join(", ") });
+    let at = Uuid::new_v4();
+    for user in tenant.users().await? {
+        if !user.access.blocked && principal(org, &user).allows(Action::ManageIdentity) {
+            let reason = format!("power:{at}:{}", user.actor);
+            tenant
+                .queue_mail(&reason, &user.actor, "power", by, &details)
+                .await?;
+        }
+    }
+    Ok(())
 }
 pub(crate) fn of(state: &AppState, org: Uuid) -> Option<Arc<Mailer>> {
     state.portal.mail.iter().find(|m| m.org == org).cloned()

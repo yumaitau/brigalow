@@ -3,13 +3,24 @@ use brigalow_core::audit::{Entry, Verifier};
 use brigalow_crypto::authenticode::Comments;
 use std::io::{BufRead, BufReader, Read};
 
+/// An audit log whose chain is whole.
+struct Verified {
+    count: u64,
+    last: String,
+    /// When the last entry was made, in seconds.
+    at: u64,
+    /// Whether it ends the way every download from the website does, with the entry for that download. On a busy site, a
+    /// few others can come after it.
+    ends_with_download: bool,
+}
 fn verify(
     path: &std::ffi::OsStr,
     checkpoint: Option<(&std::ffi::OsStr, &std::ffi::OsStr)>,
-) -> Result<(u64, String), String> {
+) -> Result<Verified, String> {
     let file = std::fs::File::open(path).map_err(|_| "cannot open audit export")?;
     let mut reader = BufReader::new(file);
     let mut verifier = Verifier::default();
+    let (mut at, mut since_download) = (0, u64::MAX);
     loop {
         let mut line = Vec::new();
         let size = reader
@@ -29,6 +40,11 @@ fn verify(
         let entry: Entry = serde_json::from_slice(&line)
             .map_err(|_| format!("audit verification failed at seq {seq}: invalid entry"))?;
         verifier.push(&entry).map_err(|e| e.to_string())?;
+        at = u64::try_from(entry.at).unwrap_or_default() / 1000;
+        since_download = match entry.action.as_str() {
+            "audit.exported" => 0,
+            _ => since_download.saturating_add(1),
+        };
     }
     if let Some((checkpoint, public)) = checkpoint {
         let read = |path: &std::ffi::OsStr| -> Result<Vec<u8>, String> {
@@ -53,7 +69,22 @@ fn verify(
     }
     let last = verifier.last_hash().unwrap_or_default().to_owned();
     let count = verifier.finish().map_err(|e| e.to_string())?;
-    Ok((count, last))
+    Ok(Verified {
+        count,
+        last,
+        at,
+        ends_with_download: since_download <= 20,
+    })
+}
+/// What to say about a log with no signed checkpoint, which could have been cut short.
+fn about_the_end(log: &Verified) -> String {
+    let made = utc(log.at);
+    let count = log.count;
+    let first = match log.ends_with_download {
+        true => format!("It was made at {made} UTC. If that isn\u{2019}t when it was downloaded, entries are missing from the end."),
+        false => format!("Warning: this stops at {made} UTC, and doesn\u{2019}t end with its own download as it should. Entries are probably missing from the end. Get a new copy, and compare."),
+    };
+    format!("{first}\nEntry {count} in your SIEM should have the same hash.")
 }
 
 const USAGE: &str = "\
@@ -354,7 +385,8 @@ async fn main() -> std::process::ExitCode {
         return std::process::ExitCode::FAILURE;
     };
     match verify(export, checkpoint) {
-        Ok((count, last)) => {
+        Ok(log) => {
+            let (count, last) = (log.count, &log.last);
             if checkpoint.is_some() {
                 println!("Verified {count} audit entries and exact signed checkpoint.");
             } else {
@@ -364,7 +396,7 @@ async fn main() -> std::process::ExitCode {
             }
             println!("Last entry: {count}\nIts hash:   {last}");
             if checkpoint.is_none() {
-                println!("Entry {count} in your SIEM should have the same hash.");
+                println!("{}", about_the_end(&log));
             }
             std::process::ExitCode::SUCCESS
         }
@@ -384,6 +416,22 @@ mod tests {
         items.iter().map(OsString::from).collect()
     }
 
+    #[test]
+    fn a_log_that_was_cut_short_doesnt_look_whole() {
+        let log = |ends_with_download| Verified {
+            count: 85,
+            last: "aa".into(),
+            at: 1_798_161_000,
+            ends_with_download,
+        };
+        let whole = about_the_end(&log(true));
+        assert!(whole.contains("made at 2026-12-25 01:10:00 UTC") && !whole.contains("Warning"));
+        let cut = about_the_end(&log(false));
+        assert!(cut.starts_with("Warning") && cut.contains("stops at 2026-12-25 01:10:00 UTC"));
+        for said in [whole, cut] {
+            assert!(said.ends_with("Entry 85 in your SIEM should have the same hash."));
+        }
+    }
     #[test]
     fn times_are_shown_as_dates() {
         assert_eq!(super::utc(0), "1970-01-01 00:00:00");

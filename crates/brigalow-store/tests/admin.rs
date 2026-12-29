@@ -88,6 +88,17 @@ async fn at_ops_04_owner_bootstrap_and_schema_readiness() {
     assert_eq!(events.len(), 2);
     assert_eq!(events[1].action, "organisation.renamed");
     assert_eq!(events[1].details["before"], "bootstrap test");
+    // After a restore, the log says where it starts again, once.
+    assert_eq!(admin.note_moved(org).await, Ok(true));
+    assert_eq!(admin.note_moved(org).await, Ok(false));
+    assert_eq!(
+        admin.note_moved(Uuid::new_v4()).await,
+        Err(Error::NoOrganisation)
+    );
+    let events = runtime.tenant(org).audit_page(0, 10).await.unwrap();
+    assert_eq!(events.len(), 3);
+    assert_eq!(events[2].action, "database.moved");
+    assert_eq!(events[2].details["last_entry"], 2);
     let mut tx = owner.begin().await.unwrap();
     assert!(schema_current(&mut tx).await.unwrap());
     sqlx::query("DELETE FROM public._sqlx_migrations WHERE version=9")

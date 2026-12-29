@@ -1,8 +1,11 @@
+/// The version, as people know it. The documents and the tag have the same number.
+pub const VERSION: &str = "1.83";
 pub mod again;
 pub mod approvals;
 pub mod auth;
 mod changes;
 pub mod config;
+mod confirm;
 mod downloads;
 pub mod feeds;
 mod folders;
@@ -193,6 +196,10 @@ pub fn application(state: AppState) -> Router {
         .layer(DefaultBodyLimit::max(65536))
         .merge(intake::routes())
         .merge(folders::routes())
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            confirm::first,
+        ))
         .layer(middleware::from_fn(web::security))
         .with_state(state)
 }

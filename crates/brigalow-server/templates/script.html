@@ -35,7 +35,7 @@
 {% if kind == Kind::Program %}
 <section class="panel" aria-labelledby="about-heading">
 <div class="panel-header"><h2 id="about-heading">About this {{ noun }}</h2><p>This comes from whoever uploaded it, and from the file itself. None of it is proof.{% if can_decide && can_fetch %} Check it with the people who made the {{ noun }}, then <a href="/orgs/{{ shell.org }}/scripts/{{ id }}/original">download it to test</a> on a spare computer.{% else if can_fetch %} <a href="/orgs/{{ shell.org }}/scripts/{{ id }}/original">Download the original</a>{% endif %}</p></div>
-<dl class="details">{% if let Some(origin) = &origin %}<dt>The uploader says</dt><dd><blockquote class="quote">{{ origin }}</blockquote></dd>{% endif %}{% if let Some(reference) = &reference %}<dt>Ticket</dt><dd>{{ reference }}</dd>{% endif %}{% for (name, value) in facts %}<dt>{{ name }}</dt><dd>{{ value }}</dd>{% endfor %}<dt>Size of the file</dt><dd>{{ crate::intake::readable(*size) }}</dd><dt>SHA-256 of the file</dt><dd><code>{{ sha256 }}</code></dd></dl>
+<dl class="details">{% if let Some(origin) = &origin %}<dt>The uploader says</dt><dd><blockquote class="quote">{{ origin }}</blockquote></dd>{% endif %}{% if let Some(reference) = &reference %}<dt>Ticket</dt><dd>{{ reference }}</dd>{% endif %}{% for (name, value) in facts %}<dt>{{ name }}</dt><dd>{{ value }}</dd>{% endfor %}<dt>Size of the file</dt><dd>{{ crate::intake::readable(*size) }}</dd><dt>SHA-256 of the original</dt><dd><code>{{ sha256 }}</code>{% if downloads %} The signed copy has a different one. It’s in <a href="/orgs/{{ shell.org }}/scripts/{{ id }}/downloads">who downloaded it</a>.{% endif %}</dd></dl>
 </section>
 {% endif %}
 {% if let Some(i) = &indicators %}
@@ -66,11 +66,11 @@
 {% endif %}
 {% if let Some(at) = deleted %}
 <section class="panel" aria-labelledby="deleted-heading"><div class="panel-header"><h2 id="deleted-heading">Record of the deleted file</h2><p>Brigalow deleted it {{ at }}, because it was older than your organisation keeps files.</p></div>
-{% if kind != Kind::Program %}<dl class="details">{% if let Some(reference) = &reference %}<dt>Ticket</dt><dd>{{ reference }}</dd>{% endif %}<dt>Size of the file</dt><dd>{{ crate::intake::readable(*size) }}</dd><dt>SHA-256 of the file</dt><dd><code>{{ sha256 }}</code></dd></dl>{% endif %}</section>
+{% if kind != Kind::Program %}<dl class="details">{% if let Some(reference) = &reference %}<dt>Ticket</dt><dd>{{ reference }}</dd>{% endif %}<dt>Size of the file</dt><dd>{{ crate::intake::readable(*size) }}</dd><dt>SHA-256 of the original</dt><dd><code>{{ sha256 }}</code>{% if downloads %} The signed copy has a different one. It’s in <a href="/orgs/{{ shell.org }}/scripts/{{ id }}/downloads">who downloaded it</a>.{% endif %}</dd></dl>{% endif %}</section>
 {% else if kind == Kind::Macros %}
 <section class="panel" aria-labelledby="macros-heading">
 <div class="panel-header"><h2 id="macros-heading">Macros in this file</h2><p>Brigalow shows and signs only the code and forms. Cells, text and pictures aren’t shown or signed, and can change later. If the code takes a command, file name or web address from them, ask the uploader why.</p></div>
-<dl class="details">{% if let Some(reference) = &reference %}<dt>Ticket</dt><dd>{{ reference }}</dd>{% endif %}{% if !libraries.is_empty() %}<dt>Libraries it uses</dt><dd>{{ libraries }}</dd>{% endif %}<dt>Size of the file</dt><dd>{{ size }} bytes</dd><dt>SHA-256 of the file</dt><dd><code>{{ sha256 }}</code></dd></dl>
+<dl class="details">{% if let Some(reference) = &reference %}<dt>Ticket</dt><dd>{{ reference }}</dd>{% endif %}{% if !libraries.is_empty() %}<dt>Libraries it uses</dt><dd>{{ libraries }}</dd>{% endif %}<dt>Size of the file</dt><dd>{{ size }} bytes</dd><dt>SHA-256 of the original</dt><dd><code>{{ sha256 }}</code>{% if downloads %} The signed copy has a different one. It’s in <a href="/orgs/{{ shell.org }}/scripts/{{ id }}/downloads">who downloaded it</a>.{% endif %}</dd></dl>
 {% include "_parts.html" %}
 {% if let Some(empty) = &empty %}<p class="panel-body">No code in {{ empty }}.</p>{% endif %}
 </section>
@@ -97,7 +97,7 @@
 <div class="panel-header panel-header-row"><h2 id="source-heading">{% match kind %}{% when Kind::Script %}Source{% when Kind::Macros %}Code{% when Kind::Program %}What Brigalow can read in it{% endmatch %}</h2>{% if can_fetch && kind != Kind::Program %}<a href="/orgs/{{ shell.org }}/scripts/{{ id }}/original">{% if kind == Kind::Script %}Download the original{% else %}Download the code{% endif %}</a>{% endif %}</div>
 {% if noun == "installer" %}<p class="panel-body">Signing the installer doesn’t sign the files inside it. Brigalow hasn’t checked whether those are signed, or what they do. Ask the people who made it.</p>{% endif %}
 {% if kind == Kind::Program && !pages.is_empty() %}{% include "_parts.html" %}{% endif %}
-{% if kind == Kind::Script %}<dl class="details">{% if let Some(reference) = &reference %}<dt>Ticket</dt><dd>{{ reference }}</dd>{% endif %}<dt>SHA-256</dt><dd><code>{{ sha256 }}</code></dd></dl>{% endif %}
+{% if kind == Kind::Script %}<dl class="details">{% if let Some(reference) = &reference %}<dt>Ticket</dt><dd>{{ reference }}</dd>{% endif %}<dt>SHA-256 of the original</dt><dd><code>{{ sha256 }}</code>{% if downloads %} The signed copy has a different one. It’s in <a href="/orgs/{{ shell.org }}/scripts/{{ id }}/downloads">who downloaded it</a>.{% endif %}</dd></dl>{% endif %}
 {% let pages_label = "Lines, above the source" %}{% include "_pages.html" %}
 {% for s in sections %}{% if let Some(name) = &s.name %}<h3 class="source-name"{% if let Some(anchor) = s.anchor %} id="L{{ anchor }}"{% endif %}>{{ name }}{% if !s.about.is_empty() %} <span>{{ s.about }}</span>{% endif %}</h3>{% endif %}<ol class="source" aria-label="{% if let Some(name) = &s.name %}{{ name }}{% else %}Script source{% endif %}" start="{{ s.start }}">{% for l in s.lines %}<li id="L{{ l.id }}"{% if let Some(n) = l.unnumbered %} value="{{ n }}" data-plain{% endif %}><code>{{ l.text }}</code></li>{% endfor %}</ol>{% endfor %}
 {% let pages_label = "Lines, below the source" %}{% include "_pages.html" %}

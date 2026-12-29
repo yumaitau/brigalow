@@ -679,6 +679,8 @@ pub async fn change(
                 ..access
             };
             tenant.set_access(by, &user.actor, &access).await?;
+            let given = crate::mail::powers(&user.access.roles, &access.roles);
+            crate::mail::tell_of_powers(&state, org, by, &user, &given).await?;
         }
         change @ ("block" | "unblock") => {
             let access = Access {

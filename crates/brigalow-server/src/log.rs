@@ -317,6 +317,13 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
         "key.disabled" => said("disabled a signing key"),
         "key.retired" => said("retired a signing key"),
         "organisation.created" => said("set up the organisation"),
+        "database.moved" => (
+            "moved Brigalow to another copy of the database".into(),
+            format!(
+                "Entries after {} in the SIEM from before this aren\u{2019}t in this copy",
+                d["last_entry"]
+            ),
+        ),
         "organisation.renamed" => (
             "changed the organisation\u{2019}s name".into(),
             format!(

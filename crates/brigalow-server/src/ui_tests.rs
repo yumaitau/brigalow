@@ -152,6 +152,19 @@ fn token(id: u128, owner: &str, days: i64) -> brigalow_store::identity::Token {
     }
 }
 #[test]
+fn the_version_people_see_is_the_one_in_the_documents() {
+    let documents = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/documents/documents.json"
+    );
+    let documents = std::fs::read_to_string(documents).unwrap();
+    let documents: serde_json::Value = serde_json::from_str(&documents).unwrap();
+    assert_eq!(documents["common"]["version"], crate::VERSION);
+    let changes = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/changes.md");
+    let changes = std::fs::read_to_string(changes).unwrap();
+    assert!(changes.contains(&format!("\n| {} |", crate::VERSION)));
+}
+#[test]
 fn a_token_is_warned_about_before_it_ends_but_not_if_it_was_only_for_a_few_days() {
     let with = |lasts: i64, left: i64| brigalow_store::identity::Token {
         ends: NOW + left,

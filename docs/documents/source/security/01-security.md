@@ -71,7 +71,9 @@ The last column names the automated test for each threat, where there is one. Gi
 | Someone steals a key from a computer | Keys never leave the HSM, and there's no export | Nothing to steal | AT-KEY-03, with a software HSM. Azure's keys are checked when Brigalow starts |
 | Someone approves their own upload | The author is excluded in the core rules, not only on the page | Two people working together | AT-APR-02 |
 | Someone deletes files to hide what they did | Only administrators can choose a period. It starts 24 hours later, every administrator is emailed, and it's logged. The database refuses to erase a file early, and the audit log and the file's record stay | The contents are gone once the period ends. Backups have them for a few more days | AT-RET-01 to 03 |
-| An administrator gives themselves more power | Nobody can change their own access. Custodian comes only from Entra ID. Changes made in Brigalow are logged and sign the person out | Someone who controls two accounts, or who manages the groups in Entra ID. Group changes are in Entra ID's log, not Brigalow's | AT-USR-01 |
+| An administrator gives themselves more power | Nobody can change their own access. Custodian comes only from Entra ID. Changes made in Brigalow are logged and sign the person out. Every administrator is emailed when someone is made an approver or administrator | Someone who controls two accounts can still do it, but not quietly. So can someone who manages the groups in Entra ID. Group changes are in Entra ID's log, not Brigalow's | AT-USR-01 |
+| Someone who's been taken out of the reviewers' group goes on approving | Brigalow asks the sign-in service again before a decision, unless it answered in the last five minutes. Without an answer, nothing is saved | Microsoft can take a few minutes to notice. They can read until their session ends. Block them to stop everything at once | AT-ID-08 |
+| Someone approves a file, and turns out to be an attacker | Blocking them stops the approval counting, if the file isn't signed yet | A file that's already signed. Stop it with SOP 4 | AT-GATE-01 |
 | Someone who's been blocked keeps working | Every request checks for a block. Blocking ends sessions and API tokens | None known | AT-USR-01 |
 | Reviewers wave things through | They see the findings, the author, and the code or whatever else Brigalow can read. There's no approve-all. Rejecting needs a reason | A careless reviewer | AT-SCR-03, AT-SCR-07 |
 | Someone poses as a colleague with a similar name | Sign-in names are shown beside shared names. Hidden characters are removed. Names never decide anything | A reviewer who only reads the name | AT-ID-05 |
@@ -184,6 +186,7 @@ A program or library is blocked only by known malware or a threat list. Anything
 - **People are identified by their permanent ID,** not their name or email address, which can change or be reused.
 - **Sessions** last an hour at most. The token is stored only as a hash, and that record is deleted 30 days after the session ends. The audit log still says who signed in.
 - **Changing or blocking someone** ends their sessions at the same moment.
+- **Before a decision, or anything that gives someone more,** the identity provider is asked again if it hasn't answered in the last five minutes.
 - **Multi-factor authentication** is up to Entra ID. Require it there.
 
 The full table of roles is in the *Administrator Guide*, guide 1.
@@ -192,7 +195,7 @@ The full table of roles is in the *Administrator Guide*, guide 1.
 
 This is off unless you turn it on. It lets someone already signed in to the Azure CLI use Brigalow with the same roles. Anyone who controls that person's unlocked computer could do the same.
 
-Key custodians need it, because keys have no page of their own. If you turn it off after set-up, plan how you'd turn it back on in an emergency.
+The installation needs it, to make the first policies before anyone has a role. After that, keys, policies and people all have pages of their own. A decision made this way needs a sign-in from the last five minutes.
 
 # Keys, secrets and cryptography
 

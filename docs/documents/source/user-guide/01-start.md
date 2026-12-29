@@ -502,6 +502,8 @@ The author sees your reason, your name and the time. Everyone else who can open 
 
 One rejection stops the request, even if someone else has approved it.
 
+**You may see *Checking that you still have access* for a moment** after you choose a button. Brigalow asks your organisation's sign-in again if it hasn't in the last five minutes, then saves your decision. If it says nothing was saved, go back and try again in a few minutes.
+
 **If you're signed out while you're reading,** your decision isn't saved. Sign in again, and Brigalow takes you back to the file. A reason you'd started typing is still there when you choose **Reject** again, as long as you use the same browser tab.
 
 **If someone decides before you do,** your page can be out of date. When you choose a button, it says **This was already decided**, who decided and what they said. Your choice isn't used. If they approved something you'd have rejected, open the file and choose **Stop this file**.

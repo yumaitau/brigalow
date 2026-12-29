@@ -20,6 +20,12 @@ enum Command {
         #[arg(long)]
         name: String,
     },
+    /// Record in the audit log that Brigalow has moved to this copy of the database. Do it after restoring a backup, and
+    /// before starting Brigalow on it.
+    DatabaseMoved {
+        #[arg(long)]
+        org: Uuid,
+    },
     /// Correct an organisation's name. Everything else about it stays the same.
     OrgRename {
         #[arg(long)]
@@ -54,6 +60,13 @@ async fn run(args: Args) -> Result<&'static str, String> {
             .create_org(org, &name)
             .await
             .map(|created| done(created, "Added the organisation.")),
+        Command::DatabaseMoved { org } => admin.note_moved(org).await.map(|added| {
+            if added {
+                "The audit log now says that this copy is in use."
+            } else {
+                "The audit log already says that this copy is in use, so nothing changed."
+            }
+        }),
         Command::OrgRename { org, name } => admin.rename_org(org, &name).await.map(|changed| {
             if changed {
                 "Changed the organisation\u{2019}s name."

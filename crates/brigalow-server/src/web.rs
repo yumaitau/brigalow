@@ -35,6 +35,7 @@ pub fn refusal(status: StatusCode) -> serde_json::Value {
         StatusCode::NOT_FOUND => "There\u{2019}s nothing here that this sign-in can see. Check the IDs in the address, and which project the token is for.",
         StatusCode::CONFLICT => "This can\u{2019}t be done as things are now. It may not be ready, may have been done already, or may have been stopped. Look at how it is now before you try again.",
         StatusCode::PAYLOAD_TOO_LARGE => "This is too big. A file can be up to 20 MB, or 50 MB for a program or installer.",
+        StatusCode::PRECONDITION_REQUIRED => "Your organisation\u{2019}s sign-in hasn\u{2019}t confirmed who you are in the last five minutes, and Brigalow needs that before a decision. Nothing was saved. Decide on the website, or sign in again first.",
         StatusCode::GONE => "This file has been deleted, because it was older than your organisation keeps files.",
         StatusCode::UNPROCESSABLE_ENTITY => "Something in this request isn\u{2019}t allowed, or isn\u{2019}t in the right form.",
         StatusCode::TOO_MANY_REQUESTS => "There have been too many requests. Wait a minute, then try again.",
@@ -507,11 +508,31 @@ pub(crate) fn check_origin(state: &AppState, headers: &HeaderMap) -> Result<()> 
     }
     Ok(())
 }
+/// The session a browser has, if it has one that works. It doesn't count towards the person's limit, because the page
+/// itself does that.
+pub(crate) async fn quiet_session(
+    state: &AppState,
+    headers: &HeaderMap,
+    org: Uuid,
+) -> Result<Option<Credential>> {
+    if headers.contains_key(header::AUTHORIZATION) {
+        return Ok(None);
+    }
+    match find_session(state, headers, org).await {
+        Err(e) if e.0.is_client_error() => Ok(None),
+        found => found.map(Some),
+    }
+}
 pub(crate) async fn session(
     state: &AppState,
     headers: &HeaderMap,
     org: Uuid,
 ) -> Result<Credential> {
+    let credential = find_session(state, headers, org).await?;
+    crate::rate_limit::check(state, &credential.principal, &credential.id.to_string()).await?;
+    Ok(credential)
+}
+async fn find_session(state: &AppState, headers: &HeaderMap, org: Uuid) -> Result<Credential> {
     let value = cookie(headers, "__Host-brigalow").ok_or(WebError(StatusCode::UNAUTHORIZED))?;
     let (given, token) = value
         .split_once('.')
@@ -522,14 +543,12 @@ pub(crate) async fn session(
     if token.len() > 128 {
         return Err(WebError(StatusCode::UNAUTHORIZED));
     }
-    let credential = state
+    state
         .store
         .tenant(org)
         .credential(&auth::hash(token), "session")
         .await?
-        .ok_or(WebError(StatusCode::UNAUTHORIZED))?;
-    crate::rate_limit::check(state, &credential.principal, &credential.id.to_string()).await?;
-    Ok(credential)
+        .ok_or(WebError(StatusCode::UNAUTHORIZED))
 }
 pub async fn authenticate(
     state: &AppState,
@@ -912,16 +931,17 @@ pub async fn login(
         .login(org, &provider, next, query.choose)
         .await?;
     let mut response = Redirect::to(&login.url).into_response();
-    response.headers_mut().insert(
-        header::SET_COOKIE,
-        format!(
-            "__Host-brigalow-login={}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=300",
-            login.browser
-        )
-        .parse()
-        .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?,
-    );
+    response
+        .headers_mut()
+        .insert(header::SET_COOKIE, login_cookie(&login.browser)?);
     Ok(response)
+}
+pub(crate) fn login_cookie(browser: &str) -> Result<header::HeaderValue> {
+    format!(
+        "__Host-brigalow-login={browser}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=300"
+    )
+    .parse()
+    .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))
 }
 #[derive(Deserialize)]
 pub struct Callback {
@@ -1019,12 +1039,13 @@ async fn start_session(
     let csrf = auth::random_secret();
     let (tenant, actor) = (state.store.tenant(org), &person.principal.actor);
     tenant
-        .issue_credential(
+        .issue_credential_from(
             &auth::hash(&token),
             &person.principal,
             Some(&csrf),
             person.expires,
             actor,
+            Some(person.confirmed),
         )
         .await?;
     let cookie = format!(
@@ -1065,30 +1086,75 @@ pub async fn complete(
 ) -> Result<Response> {
     check_origin(&state, &headers)?;
     let home = format!("/orgs/{org}");
+    let identity = identity(&state)?;
+    let (mut waiting, mut again) = (None, false);
     let attempt = match cookie(&headers, "__Host-brigalow-login") {
         Some(browser) => {
-            identity(&state)?
+            again = browser.starts_with(auth::oidc::AGAIN);
+            waiting = identity.waiting(&query.state, &browser).await;
+            identity
                 .complete(org, &provider, &query.state, &query.code, &browser)
                 .await
         }
         None => Err(auth::AuthError),
     };
-    let (mut person, next) = match attempt {
+    let auth::Completed {
+        mut person,
+        next,
+        resume,
+    } = match attempt {
         Ok(done) => done,
+        // They'd sent something, and it's gone now. Going on as if they'd only signed in would look as if it was saved.
+        Err(_) if waiting.is_some() => {
+            return Ok(crate::confirm::no_answer(&waiting.unwrap_or_default()))
+        }
+        // It was already used, or Brigalow restarted and forgot what was waiting.
+        Err(_) if again => return Ok(crate::confirm::lost(org)),
         // The form was sent twice, and the first one already signed them in.
         Err(_) if session(&state, &headers, org).await.is_ok() => {
             return Ok(Redirect::to(&home).into_response())
         }
         Err(refused) => return Err(refused.into()),
     };
+    if let Some(kept) = resume
+        .as_ref()
+        .filter(|r| r.actor != person.principal.actor)
+    {
+        return Ok(crate::confirm::somebody_else(&kept.path));
+    }
+    let (tenant, actor) = (state.store.tenant(org), person.principal.actor.clone());
+    let had = resume.as_ref().map(|r| r.roles.clone()).unwrap_or_default();
     match admit(&state, org, &mut person).await {
         Err(WebError(StatusCode::FORBIDDEN)) => {
-            return Ok(no_access(&state, org, &provider, &person))
+            // Their other sessions say what they could do before, so those end too.
+            tenant.sign_out_everywhere("system", &actor).await?;
+            return Ok(match had.is_empty() {
+                true => no_access(&state, org, &provider, &person),
+                false => crate::confirm::changed(org, &had),
+            });
         }
         other => other?,
     }
-    let (cookie, _) = start_session(&state, org, &person).await?;
-    let mut response = Redirect::to(&next.unwrap_or(home)).into_response();
+    let roles = &person.principal.roles;
+    let lost: Vec<_> = had.into_iter().filter(|r| !roles.contains(r)).collect();
+    if !lost.is_empty() {
+        tenant.sign_out_everywhere("system", &actor).await?;
+    }
+    let (cookie, csrf) = start_session(&state, org, &person).await?;
+    let mut response = match resume {
+        Some(_) if !lost.is_empty() => crate::confirm::changed(org, &lost),
+        Some(kept) => {
+            let mut fields = kept.fields;
+            fields.push(("csrf".into(), csrf));
+            let page = crate::confirm::ResumeTemplate {
+                path: kept.path,
+                fields,
+            };
+            let page = page.render();
+            Html(page.map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?).into_response()
+        }
+        None => Redirect::to(&next.unwrap_or(home)).into_response(),
+    };
     response.headers_mut().append(header::SET_COOKIE, cookie);
     response.headers_mut().append(
         header::SET_COOKIE,
