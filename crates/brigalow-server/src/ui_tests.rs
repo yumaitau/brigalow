@@ -896,7 +896,64 @@ fn an_approval_that_stopped_counting_is_never_shown_as_one_that_does() {
     assert!(reviewer.contains("popovertarget=\"reject\""));
     assert!(author.contains("No longer counts"));
     assert!(author.contains("The approval from Alex"));
-    assert!(author.contains("ask a reviewer to reject it, then upload the corrected one"));
+    assert!(author.contains("withdraw it below, then upload the corrected one"));
+}
+/// Sam took it back while it was waiting.
+fn withdrawn(viewer: &str) -> PageTemplate {
+    let (mut listed, content) = sample(Sample::Waiting);
+    let progress = listed.request.as_mut().unwrap();
+    progress.state = "rejected".into();
+    progress.failure = Some("withdrawn".into());
+    progress.closed_at = Some(NOW - 600);
+    progress.decisions = vec![Decided {
+        actor: "sam".into(),
+        decision: Decision::Deny,
+        reason: Some("It restarts the spooler on every server, not just PRINT01.".into()),
+        at: NOW - 600,
+        counts: true,
+    }];
+    shown(&listed, &content, viewer)
+}
+#[test]
+fn only_the_author_can_withdraw_and_it_never_looks_like_a_fault() {
+    let html = |page: PageTemplate| page.render().unwrap();
+    let button = "popovertarget=\"withdraw\"";
+    let (theirs, reviewer) = (
+        script(Sample::Waiting, "sam"),
+        script(Sample::Waiting, "alex"),
+    );
+    assert!(html(theirs).contains(button) && !html(reviewer).contains(button));
+    let (author, reviewer) = (html(withdrawn("sam")), html(withdrawn("alex")));
+    assert!(author.contains("You withdrew this script") && author.contains("Upload again"));
+    assert!(reviewer.contains("Sam Riley withdrew this script"));
+    // It isn't a decision, so the way back is the author's own list.
+    let crumb = author.split("class=\"crumb\"").nth(1).unwrap();
+    let crumb = crumb.split("</p>").next().unwrap();
+    assert!(crumb.contains("/scripts") && !crumb.contains("/requests"));
+    for page in [&author, &reviewer] {
+        assert!(page.contains("not just PRINT01") && !page.contains(button));
+        assert!(!page.contains("Couldn\u{2019}t finish") && !page.contains("ejected"));
+    }
+}
+#[test]
+fn someone_who_decided_too_late_reads_one_full_stop() {
+    let (mut listed, _) = sample(Sample::Waiting);
+    let progress = listed.request.as_mut().unwrap();
+    (progress.state, progress.failure) = ("rejected".into(), Some("withdrawn".into()));
+    for (reason, end) in [
+        ("Wrong server.", "Wrong server.\u{201d}"),
+        ("typo", "typo\u{201d}."),
+    ] {
+        progress.decisions = vec![Decided {
+            actor: "sam".into(),
+            decision: Decision::Deny,
+            reason: Some(reason.into()),
+            at: NOW - 600,
+            counts: true,
+        }];
+        let said = outcome::late(progress, &people("alex"));
+        assert!(said.ends_with(end), "{said}");
+    }
 }
 /// Alex has approved it, and it needs somebody else too.
 fn approved_once(viewer: &str) -> PageTemplate {
@@ -1494,6 +1551,7 @@ fn request(is_script: bool, rejected: bool) -> RequestTemplate<'static> {
         key_off: false,
         asked_again: false,
         changed_mind: false,
+        can_withdraw: false,
         why_not: None,
     }
 }
@@ -1603,6 +1661,16 @@ fn pages() -> Vec<(&'static str, String)> {
             page.search = "4C7F".repeat(16);
             page.carry = format!("q={}", page.search);
             render(page.render())
+        }),
+        ("signed-files-moved", {
+            let mut page = crate::register::sample(administrator("scripts"), vec![], "all");
+            (page.total, page.older) = (0, None);
+            page.search = "4c7f".repeat(16);
+            page.carry = format!("q={}", page.search);
+            page.moved = page.looked;
+            let html = render(page.render());
+            assert!(html.contains("Or it\u{2019}s missing from this copy of the database."));
+            html
         }),
         ("signed-files", {
             let entry = |n: u128, name: &str, by: Option<&str>, who: &str| crate::register::Entry {
@@ -1902,6 +1970,7 @@ fn pages() -> Vec<(&'static str, String)> {
             render(page.render())
         }),
         ("script-own", render(script(Sample::Waiting, "sam").render())),
+        ("script-withdrawn", render(withdrawn("alex").render())),
         ("script-approved-once", render(approved_once("alex").render())),
         ("script-asked-again", render(asked_again("alex").render())),
         ("script-approval-lapsed", render(asked_again("sam").render())),
@@ -4218,6 +4287,59 @@ fn every_page_uses_one_frame_and_no_inline_styles() {
         let solid = html.matches("data-variant=\"solid\"").count();
         let in_rows = html.matches(" data-row-action").count();
         assert!(solid - in_rows <= 1, "{name}");
+    }
+}
+/// An assessor reads these beside the product. A row with a cell missing, a folder nobody lists or a test that doesn't
+/// exist makes them doubt the rest.
+#[test]
+fn the_documents_have_no_gaps_an_assessor_would_find() {
+    let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
+    let read = |path: &std::path::Path| std::fs::read_to_string(path).unwrap();
+    let tests = read(&docs.join("acceptance-tests.md"));
+    let mut files = vec![];
+    for folder in std::fs::read_dir(docs.join("documents/source")).unwrap() {
+        for file in std::fs::read_dir(folder.unwrap().path()).unwrap() {
+            files.push(file.unwrap().path());
+        }
+    }
+    assert!(files.len() >= 9);
+    for file in files
+        .iter()
+        .filter(|f| f.extension().is_some_and(|e| e == "md"))
+    {
+        let (text, name) = (read(file), file.display());
+        let (mut cells, mut code) = (None, false);
+        for (number, line) in text.lines().enumerate() {
+            code ^= line.trim_start().starts_with("```");
+            if code || !line.trim_start().starts_with('|') {
+                cells = None;
+                continue;
+            }
+            // Between backticks, a bar is only a bar.
+            let plain: String = line.split('`').step_by(2).collect();
+            let here = plain.replace("\\|", "").matches('|').count();
+            let first = *cells.get_or_insert(here);
+            assert_eq!(here, first, "{name}:{}: {line}", number + 1);
+        }
+        for word in text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')) {
+            if word.starts_with("AT-") && word.ends_with(|c: char| c.is_ascii_digit()) {
+                assert!(
+                    tests.contains(word),
+                    "{name} names {word}, and no test has that name"
+                );
+            }
+        }
+    }
+    let evidence = read(&docs.join("documents/source/evidence/01-evidence.md"));
+    for proof in std::fs::read_dir(docs.join("proof")).unwrap() {
+        let proof = proof.unwrap();
+        if proof.path().is_dir() {
+            let name = proof.file_name().into_string().unwrap();
+            assert!(
+                evidence.contains(&format!("| `{name}` |")),
+                "docs/proof/{name}"
+            );
+        }
     }
 }
 /// A file's name covers its row, so without this, choosing the build it came from would open the file.

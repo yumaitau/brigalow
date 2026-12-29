@@ -457,6 +457,17 @@ pub async fn security(request: Request, next: Next) -> Response {
     let h = response.headers_mut();
     h.insert("content-security-policy","default-src 'none'; connect-src 'self'; font-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'".parse().unwrap());
     h.insert("x-content-type-options", "nosniff".parse().unwrap());
+    // Browsers ignore this one over plain HTTP. It covers this name only, not the names under it, which may not be ours.
+    h.insert(
+        "strict-transport-security",
+        "max-age=31536000".parse().unwrap(),
+    );
+    // Another site can't keep hold of a window it opened here, or load anything of ours into its own page.
+    h.insert("cross-origin-opener-policy", "same-origin".parse().unwrap());
+    h.insert(
+        "cross-origin-resource-policy",
+        "same-origin".parse().unwrap(),
+    );
     // Not "no-referrer": browsers then send "Origin: null" with our own forms, and check_origin
     // refuses them. Other sites still learn nothing.
     h.insert("referrer-policy", "same-origin".parse().unwrap());

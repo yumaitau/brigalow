@@ -88,7 +88,8 @@ async fn at_ops_04_owner_bootstrap_and_schema_readiness() {
     assert_eq!(events.len(), 2);
     assert_eq!(events[1].action, "organisation.renamed");
     assert_eq!(events[1].details["before"], "bootstrap test");
-    // After a restore, the log says where it starts again, once.
+    // After a restore, the log says where it starts again, once. The list of signed files can then say what it may not know.
+    assert_eq!(runtime.tenant(org).moved_to_a_copy().await.unwrap(), None);
     assert_eq!(admin.note_moved(org).await, Ok(true));
     assert_eq!(admin.note_moved(org).await, Ok(false));
     assert_eq!(
@@ -99,6 +100,10 @@ async fn at_ops_04_owner_bootstrap_and_schema_readiness() {
     assert_eq!(events.len(), 3);
     assert_eq!(events[2].action, "database.moved");
     assert_eq!(events[2].details["last_entry"], 2);
+    assert_eq!(
+        runtime.tenant(org).moved_to_a_copy().await.unwrap(),
+        Some(events[2].at / 1000)
+    );
     let mut tx = owner.begin().await.unwrap();
     assert!(schema_current(&mut tx).await.unwrap());
     sqlx::query("DELETE FROM public._sqlx_migrations WHERE version=9")

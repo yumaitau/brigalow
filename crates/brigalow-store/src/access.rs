@@ -270,6 +270,20 @@ impl Tenant {
         tx.commit().await?;
         Ok(any)
     }
+    /// When Brigalow was last moved to another copy of its database, such as one restored from a backup. It doesn't know
+    /// about anything that was signed after that copy was made and before then.
+    pub async fn moved_to_a_copy(&self) -> Result<Option<i64>, Error> {
+        let mut tx = self.begin().await?;
+        let at: Option<i64> = sqlx::query_scalar(
+            "SELECT (entry->>'at')::bigint/1000 FROM brigalow.audit_entries
+             WHERE org_id=$1 AND entry->>'action'='database.moved' ORDER BY seq DESC LIMIT 1",
+        )
+        .bind(self.org_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(at)
+    }
     /// Records the rules the server is running with, if they aren't the ones it last recorded. They're set outside
     /// Brigalow, so without this somebody could loosen one for a minute and nothing here would say so. True if it did.
     pub async fn note_rules(&self, now: &serde_json::Value) -> Result<bool, Error> {

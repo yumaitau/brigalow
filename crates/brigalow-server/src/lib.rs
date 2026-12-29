@@ -1,5 +1,5 @@
 /// The version, as people know it. The documents and the tag have the same number.
-pub const VERSION: &str = "1.85";
+pub const VERSION: &str = "1.86";
 pub mod again;
 pub mod approvals;
 pub mod auth;
@@ -181,8 +181,16 @@ pub fn application(state: AppState) -> Router {
         .route("/orgs/{org}/requests", get(approvals::queue))
         .route("/orgs/{org}/requests/{id}", get(approvals::page))
         .route("/orgs/{org}/requests/{id}/decisions", post(approvals::form))
+        .route(
+            "/orgs/{org}/requests/{id}/withdraw",
+            post(approvals::withdraw),
+        )
         // The same, from a script's own page, so that anyone who has to sign in first comes back to it.
         .route("/orgs/{org}/scripts/{id}/decisions", post(approvals::form))
+        .route(
+            "/orgs/{org}/scripts/{id}/withdraw",
+            post(approvals::withdraw),
+        )
         .route(web::TENANT_MUTATIONS[0].1, post(web::create_project))
         .route(web::TENANT_MUTATIONS[1].1, post(web::issue_token))
         .route(web::TENANT_MUTATIONS[2].1, delete(web::revoke_token))

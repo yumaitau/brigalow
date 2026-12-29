@@ -209,11 +209,17 @@ pub(crate) struct RegisterTemplate {
     pub overdue: bool,
     /// How many of the files that are now blocked a block list can't name.
     pub left_out: usize,
+    /// They looked for a fingerprint that isn't here, and this is when Brigalow moved to an older copy of its database.
+    pub moved: Option<When>,
+}
+/// Whether this is a SHA-256 fingerprint.
+fn is_fingerprint(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 impl RegisterTemplate {
     /// Whether they searched for a fingerprint. Not finding one is easy to read too much into.
     fn fingerprint(&self) -> bool {
-        self.search.len() == 64 && self.search.bytes().all(|b| b.is_ascii_hexdigit())
+        is_fingerprint(&self.search)
     }
     /// Whether anything besides the search does.
     fn narrowed_more(&self) -> bool {
@@ -297,6 +303,12 @@ pub async fn page(
             .map(|_| query.period.from.clone())
             .unwrap_or_default(),
         to: find.to.map(|_| query.period.to.clone()).unwrap_or_default(),
+        moved: match find.text.as_deref() {
+            Some(text) if total == 0 && is_fingerprint(text) => {
+                tenant.moved_to_a_copy().await?.map(When)
+            }
+            _ => None,
+        },
         search: find.text.unwrap_or_default(),
     };
     page.render()
@@ -454,5 +466,6 @@ pub(crate) fn sample(shell: Shell, entries: Vec<Entry>, read: &'static str) -> R
         looked: Some(When(1_797_990_000)),
         overdue: false,
         left_out: 0,
+        moved: None,
     }
 }

@@ -1066,6 +1066,9 @@ async fn at_ten_01_routes_at_web_01_csrf_xss_and_at_id_03_replay() {
         .unwrap()
         .contains("unsafe-inline"));
     assert_eq!(h["x-content-type-options"], "nosniff");
+    assert_eq!(h["strict-transport-security"], "max-age=31536000");
+    assert_eq!(h["cross-origin-opener-policy"], "same-origin");
+    assert_eq!(h["cross-origin-resource-policy"], "same-origin");
     // With "no-referrer", real browsers send "Origin: null" and every form below is refused.
     assert_eq!(h["referrer-policy"], "same-origin");
     // Every current ordinary form rejects a missing or incorrect CSRF token.
@@ -3511,6 +3514,100 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
         assert_eq!(done.failure.as_deref(), Some("record_changed"));
         assert!(done.output.is_none());
     }
+    // AT-APR-08. Whoever sent it can take it back until the last approval comes, and nobody else can.
+    let author = brigalow_core::rbac::Principal {
+        actor: "[\"https://idp.example\",\"author\"]".into(),
+        roles: vec![Role::Submitter],
+        ..leaver.clone()
+    };
+    let send = |digest: u8| {
+        let submission = serde_json::from_value(input(pair.id, vec![digest; 32])).unwrap();
+        let (tenant, author) = (f.store.tenant(org), author.clone());
+        async move {
+            let sent = tenant
+                .prepare_sign(&author, project, submission, true)
+                .await;
+            sent.unwrap().submission.request_id
+        }
+    };
+    for who in [&first, &second, &third] {
+        arrive(who.actor.clone(), approver.to_vec()).await;
+    }
+    let id = send(5).await;
+    let approved = tenant.decide(&first, id, approve, None, true).await;
+    let approved = approved.unwrap();
+    for other in [&first, &second, &principal] {
+        let no = tenant.withdraw(other, id, None).await;
+        assert!(matches!(no, Err(brigalow_store::Error::Forbidden)));
+    }
+    let mut token = author.clone();
+    token.human = false;
+    assert!(tenant.withdraw(&token, id, None).await.is_err());
+    let gone = tenant.withdraw(&author, id, Some("Wrong server")).await;
+    let gone = gone.unwrap();
+    assert_eq!(gone.state, RequestState::Rejected);
+    assert_eq!(gone.failure.as_deref(), Some("withdrawn"));
+    // Nothing is removed: the approval that came first is still there, and so is what the author said.
+    let progress = tenant.progress(id).await.unwrap().unwrap();
+    let kept: Vec<_> = progress
+        .decisions
+        .iter()
+        .map(|d| (d.actor.as_str(), d.decision, d.reason.as_deref()))
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            (first.actor.as_str(), approve, None),
+            (author.actor.as_str(), deny, Some("Wrong server"))
+        ]
+    );
+    let logged: Vec<String> = sqlx::query_scalar("SELECT entry->>'action' FROM brigalow.audit_entries WHERE org_id=$1 AND entry->>'subject'=$2 AND entry->>'actor'=$3 ORDER BY seq DESC LIMIT 2")
+        .bind(org).bind(id.to_string()).bind(&author.actor).fetch_all(&f.admin).await.unwrap();
+    assert_eq!(logged, ["request.rejected", "request.withdrawn"]);
+    // It's over for everyone, and only once.
+    assert!(tenant
+        .decide(&second, id, approve, None, true)
+        .await
+        .is_err());
+    assert!(matches!(
+        tenant.withdraw(&author, id, None).await,
+        Err(brigalow_store::Error::Conflict)
+    ));
+    // Putting it back in the queue, with both approvals, doesn't get it signed.
+    let mut record = serde_json::to_value(&approved).unwrap();
+    record["state"] = json!("signing");
+    record["approval"]["decisions"] = json!({&first.actor:"approve",&second.actor:"approve"});
+    sqlx::query("INSERT INTO brigalow.approval_decisions (org_id,request_id,actor,decision) VALUES ($1,$2,$3,'approve')")
+        .bind(org).bind(id).bind(&second.actor).execute(&f.admin).await.unwrap();
+    sqlx::query("UPDATE brigalow.sign_requests SET state='signing', record=$3, dispatch_at=clock_timestamp() WHERE org_id=$1 AND id=$2")
+        .bind(org).bind(id).bind(record).execute(&f.admin).await.unwrap();
+    brigalow_server::signing::recover_jobs(&worker_state, org)
+        .await
+        .unwrap();
+    let done = finished(&f, org, id).await;
+    assert_eq!(done.failure.as_deref(), Some("record_changed"));
+    assert!(done.output.is_none());
+    // The last approval and a withdrawal at the same moment: one of them wins, and the other hears that it didn't.
+    let mut signed = 0;
+    for round in 0..6 {
+        let id = send(40 + round).await;
+        tenant
+            .decide(&first, id, approve, None, true)
+            .await
+            .unwrap();
+        let (yes, back) = tokio::join!(
+            tenant.decide(&second, id, approve, None, true),
+            tenant.withdraw(&author, id, None),
+        );
+        assert_ne!(yes.is_ok(), back.is_ok(), "round {round}");
+        brigalow_server::signing::recover_jobs(&worker_state, org)
+            .await
+            .unwrap();
+        let done = finished(&f, org, id).await;
+        assert_eq!(done.output.is_some(), yes.is_ok(), "round {round}");
+        signed += usize::from(yes.is_ok());
+    }
+    let before = before + signed;
     // Three of the first four were signed.
     let before = before + 3;
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), before + 2);
