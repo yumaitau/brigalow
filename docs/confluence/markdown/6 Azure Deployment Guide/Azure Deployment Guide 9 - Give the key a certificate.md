@@ -22,6 +22,8 @@ api "$B/v1/orgs/$ORG/keys/$KEY/csr" --data '{"subject":"CN=Example Department Sc
   | python3 -c 'import json,sys; print(json.load(sys.stdin)["csr"])' > script-signing.csr
 ```
 
+**Keep a copy of `$W` where your Azure operators keep such things now**, before you wait for the certificate. Leave out `session.txt` and `session.json`, and `root.key` if it’s there.
+
 Send `script-signing.csr` to your certificate authority. Ask for a **code signing** certificate. The name you put in the subject is what people see as the publisher.
 
 **Using the throwaway authority from section 6.1?** Sign the request yourself, and leave `issuing-ca.der` out of the command that follows:

@@ -5,6 +5,7 @@
 | The page doesn’t load, or says access is denied | Your address isn’t in `--allow`. Run the `app` stage again with every range you need |
 | Microsoft says the reply address doesn’t match | Compare the app registration’s redirect address with `$B/auth/$ORG/entra/callback` |
 | “You’re in so many groups that your organisation’s sign-in didn’t list them” | Give them a role on the **Users** page. To fix it for everyone, see *If people are in many groups* in the *Azure Deployment Guide*, section 6 |
+| “Need admin approval” | Run the `az ad app permission grant` command in section 6.2 |
 | “You don’t have access yet” | Give them a role on the **Users** page, or add them to a group |
 | “Sign-in didn’t finish” | They took more than five minutes, or their browser used the wrong account. They can choose **Use a different account** |
 | A file says “The checks couldn’t finish” | Look for errors in the sandbox resource group, whose name ends in `-sandbox` |
@@ -20,7 +21,8 @@ More problems that come up during an install:
 | `Waiting for Azure to let` a job read its passwords | Nothing. A new permission can take a few minutes, and the tool tries again by itself |
 | `VaultAlreadyExists`, or a message about a deleted vault | You’ve installed in this resource group before. Use a different resource group name, or recover the old vault |
 | `--work must be private (0700)` | Run `chmod 700 "$W"` |
-| Loading the certificate returns 422 | The certificate isn’t for this key, isn’t for code signing, or doesn’t lead to `root.pem`. Load the signing certificate first in the list |
-| Every script says **Couldn’t finish** | Look in the sandbox resource group. The usual causes are a quota for Container Instances or a policy that blocks them |
+| Loading the certificate returns 422 | The certificate isn’t for this key, isn’t for code signing, or has expired. Load the signing certificate first in the list |
+| Activating the key returns 409 | The certificates don’t lead to `root.pem`. Load them again with every issuing certificate. If `root.pem` was wrong, replace it and run `app-command` first |
+| Every script says **Couldn’t finish** | Look in the sandbox resource group. The usual causes are a quota for Container Instances or a policy that blocks them. If it’s empty, run `az provider register --subscription "$S" -n Microsoft.ContainerInstance --wait` |
 | Every script waits for review | The checks are being careful. Try one that only prints text |
 | Every Office file, program and installer waits for review | Nothing. A person always decides on those |

@@ -56,6 +56,12 @@ for f in scope allow; do
 done
 ```
 
+Let people sign in without each of them having to agree first. Many organisations don’t let them, and then they see **Need admin approval**. This needs a Cloud Application Administrator or higher. It lets Brigalow see who someone is when they sign in, and nothing else:
+
+``` bash
+az ad app permission grant --id "$APP" --api 00000003-0000-0000-c000-000000000000 --scope "openid profile"
+```
+
 Create one group for each role:
 
 | Group | People in it can |

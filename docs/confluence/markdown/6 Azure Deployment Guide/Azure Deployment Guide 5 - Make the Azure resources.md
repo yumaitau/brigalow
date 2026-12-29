@@ -7,11 +7,11 @@ az login
 S=<subscription ID>
 G=rg-brigalow
 umask 077
-W=$(mktemp -d)
-echo "$W"
+W="$HOME/$G-setup"
+mkdir "$W"
 ```
 
-`$W` holds the IDs and settings Brigalow was set up with, and no passwords. Every upgrade needs it, and section 12 says how to keep it.
+`$W` is a private folder in your home folder. It holds the IDs and settings Brigalow was set up with. **Don’t lose it:** the site can’t be changed or upgraded without it. If `mkdir` says it exists, you’ve started an installation with this name before. Carry on with that one, or choose another `G` for a second site.
 
 | Name | What it is | Example |
 |----|----|----|

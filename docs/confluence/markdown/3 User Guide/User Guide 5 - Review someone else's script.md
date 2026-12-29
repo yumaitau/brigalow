@@ -134,7 +134,7 @@ Copies already on computers still run, so tell your IT security team as well.
 ## 5.10 If you can’t see the buttons
 
 - It’s your own script. The page says who can decide.
-- The page says it **can’t be signed**, because your organisation has turned off the key. Reject it to take it off your list.
+- The page says it **can’t be signed**, because your organisation has turned off the key or its certificate has expired. Reject it to take it off your list.
 - Your organisation has named particular reviewers, and you aren’t one of them.
 - It was blocked. Nobody can approve a blocked script.
 - You’re a key custodian. Custodians can’t approve anything.
