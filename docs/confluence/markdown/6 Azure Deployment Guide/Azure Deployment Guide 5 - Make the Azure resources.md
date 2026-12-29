@@ -21,6 +21,8 @@ mkdir "$W"
 
 ## 5.2 Create the resources
 
+**If the site mustn’t be on the internet at all,** or `10.60.0.0/16` is already used on a network you’ll connect it to, don’t run the last line below yet, because neither can be changed later. See *If the site mustn’t be on the internet* in the *Azure Deployment Guide*, section 5.
+
 ``` bash
 deploy() { python3 deploy/azure/deploy.py --subscription "$S" --group "$G" --work "$W" --entra "$W/entra.json" "$@"; }
 
@@ -29,8 +31,6 @@ deploy --stage azure
 ```
 
 This takes 5 to 15 minutes, and should end with `created`.
-
-**If the site mustn’t be on the internet at all,** or `10.60.0.0/16` is already used on a network you’ll connect it to, choose that now, because neither can be changed later. See *If the site mustn’t be on the internet* in the *Azure Deployment Guide*, section 5.
 
 You won’t be asked for a password or shown one. The tool makes each password itself and puts it straight into Key Vault, which only Brigalow’s own network can reach.
 

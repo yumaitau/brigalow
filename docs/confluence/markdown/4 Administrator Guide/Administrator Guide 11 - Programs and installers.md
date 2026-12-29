@@ -41,7 +41,7 @@ Choose reviewers who can check with the maker, and give them a spare computer th
 
 Your Azure operator updates the sandbox image, adds `--programs` to the deployment command and restarts Brigalow. SOP 20 has the steps, including a test and a way back.
 
-**Keep `--programs` in the command from then on.** A later run without it turns this off, which stops new uploads. People can still download files that are already signed.
+**Keep `--programs` in the command from then on.** A later run without it stops and changes nothing. To turn it off, take it out and add `--turn-off programs` once. That stops new uploads, but people can still download files that are already signed.
 
 ## 11.4 Choose who can upload them
 

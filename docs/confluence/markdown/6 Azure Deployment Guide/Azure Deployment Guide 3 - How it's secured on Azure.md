@@ -18,7 +18,8 @@
 | Brigalow | Key Vault, through its private endpoint | 443 | Yes |
 | Internet | Key Vault | any | **No** |
 | Brigalow | Entra ID, Azure, data collection endpoint | 443 | Yes |
-| Brigalow | Microsoft Graph and your threat feeds, if you use them | 443 | Yes |
+| Brigalow | Microsoft Graph, your threat feeds, build systems and webhook, if you use them | 443 | Yes |
+| Brigalow | The timestamp service | 80 or 443 | Yes |
 | Brigalow | Anywhere else | any | Yes. The template doesn’t limit it. A firewall can (section 11) |
 
 ## 3.2 Azure permissions

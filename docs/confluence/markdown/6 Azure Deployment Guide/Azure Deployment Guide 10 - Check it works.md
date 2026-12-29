@@ -7,7 +7,7 @@ You need two accounts: one that can submit and one that can approve. Add them to
 | Check | How | You should see |
 |----|----|----|
 | It’s healthy | Open `/healthz` | `"status":"ok"` |
-| Strangers are kept out | Open the site from a phone on mobile data | Access denied |
+| Strangers are kept out | Open the site from a phone on mobile data | Access denied. With `--internal`, the page doesn’t load |
 | A person reads every script | Upload one that only prints text | **Needs review**, and “Your organisation has a person read every script” |
 | A risky script waits | Upload `Restart-Service Spooler` | **Needs review** |
 | You can’t approve your own | Open it as the person who uploaded it | No approve button, and a reason why |
@@ -16,7 +16,7 @@ You need two accounts: one that can submit and one that can approve. Add them to
 | A dangerous script is blocked | Upload the test script below | **Blocked**, naming the line |
 | Windows accepts it | Run a signed script on a computer that trusts your certificate | `Valid`, and it runs |
 | Windows notices changes | Add a space to a signed script and check it | `HashMismatch` |
-| The vault’s log is recording | Wait 20 minutes after the install. In the workspace, choose **Logs** and run `AZKVAuditLogs` | Entries with addresses that start with `10.60.` |
+| The vault’s log is recording | Wait 20 minutes after the install. In the workspace, choose **Logs** and run `AZKVAuditLogs` | Entries with addresses in Brigalow’s own network. They start with `10.60.` unless you chose another with `--network` |
 
 This is what a signed script looks like:
 
@@ -218,9 +218,8 @@ To stop Brigalow sending, the mailbox’s tenant can delete the app from its **E
 
 People can then upload Word, Excel and PowerPoint files, and a reviewer reads every macro before it’s signed.
 
-1.  If you installed or last upgraded Brigalow before 24 December 2026, upgrade it first (section 13). That builds a new sandbox image, which has to come before this option. An old one can’t scan Office files, so they’d all end as **Couldn’t finish**. An old version of Brigalow won’t start with this option at all.
-2.  Add `--macros` to `$W/app-command` and run it. Leave it there.
-3.  On the **Users** page, check who can upload Office files. Anyone who could already upload every type of file can upload these too.
+1.  Add `--macros` to `$W/app-command` and run it. Leave it there.
+2.  On the **Users** page, check who can upload Office files. Anyone who could already upload every type of file can upload these too.
 
 ![The Scripts page when Office files are turned on](images/macro-scripts.png)
 
@@ -230,12 +229,11 @@ People can then upload Word, Excel and PowerPoint files, and a reviewer reads ev
 
 ## 10.8 Accept programs and installers
 
-People can then upload `.exe`, `.dll` and `.msi` files of up to 50 MB each. They have to say where each one came from, and a reviewer decides on every one.
+People can then upload `.exe`, `.dll`, `.ocx` and `.msi` files of up to 50 MB each. They have to say where each one came from, and a reviewer decides on every one.
 
-1.  If you installed or last upgraded Brigalow on or before 24 December 2026, upgrade it first (section 13). That builds a new sandbox image and makes a database change, number 19. Both have to come before this option, for the same reasons as in section 10.7.
-2.  Add `--programs` to `$W/app-command` and run it. If you use `--macros`, keep that too.
-3.  On the **Users** page, check who can upload programs and installers. Anyone who could already upload every type of file can upload these too.
-4.  Do the test in SOP 20 before anyone relies on it.
+1.  Add `--programs` to `$W/app-command` and run it. If you use `--macros`, keep that too.
+2.  On the **Users** page, check who can upload programs and installers. Anyone who could already upload every type of file can upload these too.
+3.  Do the test in SOP 20 before anyone relies on it.
 
 ![The Scripts page when Office files and programs are both turned on](images/program-upload.png)
 

@@ -68,7 +68,7 @@
 
     If people use add-ins, also install an unsigned one and restart the program. The add-in shouldn’t load.
 
-**If any result is different,** stop, turn macros off as described below, and report it to the Brigalow project without including anything sensitive.
+**If any result is different,** stop, turn macros off as described below, and tell whoever supports Brigalow for you, without including anything sensitive.
 
 **Move to production**
 

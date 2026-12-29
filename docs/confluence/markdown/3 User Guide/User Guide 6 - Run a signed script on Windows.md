@@ -60,6 +60,10 @@ If Windows asks whether to trust the publisher, check that the name is your orga
 
 *Figure 5. Windows asks about a publisher that this computer hasn’t been told to trust*
 
+Our pictures of Windows show the test certificate we used, *Yuma IT Script Signing (test)*. You’ll see your own organisation’s name there.
+
+If PowerShell 7.7 says “AuthorizationManager check failed”, the script isn’t the problem. Use Windows PowerShell or PowerShell 7.6.
+
 > **Danger:** If Windows says “running scripts is disabled on this system” or “is not digitally signed”, don’t change the setting yourself. Download the signed copy again and try that. If it still won’t run, ask your IT team.
 
 ![Windows refuses a script that changed after it was signed, and one that was never signed](images/group-policy-check-broken.png)

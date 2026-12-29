@@ -84,7 +84,7 @@ Open **Audit log** as the administrator.
 
 *Figure 6. Everything that just happened*
 
-> **Say:** “Everything we just did is here: who uploaded, what the checks said, who approved and when. It can’t be edited, and your security team gets a copy in Sentinel as it happens.”
+> **Say:** “Everything we just did is here: who uploaded, what the checks said, who approved and when. If anyone changes it, that shows, and your security team gets a copy in Sentinel as it happens.”
 
 ## 2.8 Three more minutes: Office macros
 

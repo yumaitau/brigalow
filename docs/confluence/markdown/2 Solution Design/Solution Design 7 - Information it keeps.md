@@ -27,7 +27,7 @@
 | `rechecks` | When each signed file was last checked again, what was found, and who read it | Yes, by the scheduler and by reviewers |
 | `rate_limits` | Recent request counts | Yes, and old ones are cleared |
 
-Some names say *script* because scripts came first. Those tables hold every kind of upload. A few tables aren’t listed: used request IDs, release windows, signed checkpoints, and records for the optional certificate authority.
+Some names say *script* because scripts came first. Those tables hold every kind of upload. A few tables aren’t listed: folders, files kept past their period, used request IDs, release windows, signed checkpoints, and records for the optional certificate authority.
 
 **Keeping organisations apart.** Every table that holds an organisation’s data records which one it belongs to. The database itself enforces that, so a mistake in the code can’t show one organisation another’s data.
 

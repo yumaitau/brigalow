@@ -13,7 +13,7 @@
 | Everything needs review | That’s normal for scripts that change things, and for all Office files, programs and installers | Read guide 3 in the *User Guide* |
 | Uploads stay on **Checking** longer than usual | A program or installer is being checked, and each one is checked alone | Wait. The others start when it’s finished |
 | Every Office file or program **couldn’t finish**, but scripts are fine | The sandbox image is too old to know about them | Rebuild it with SOP 12 |
-| Brigalow says signing Office macros or programs **isn’t turned on**, but it was | Someone ran the deployment command without `--macros` or `--programs` | Put the option back in `app-command` and run it (SOP 19 or 20) |
+| Brigalow says signing Office macros or programs **isn’t turned on**, but it was | Someone turned it off with `--turn-off` | Put `--macros` or `--programs` back in `app-command` and run it (SOP 19 or 20) |
 | Office says a signed file’s macros are blocked | It’s the original and not the signed copy, the certificate isn’t in *Trusted Publishers*, or Office is too old | See guide 10, then repeat the test in SOP 19 |
 | An unsigned or altered program still runs | App Control isn’t enforced on that computer | See guide 9 |
 | Unsigned scripts still run in PowerShell 7 | It ignores the Windows PowerShell setting | See *PowerShell 7 needs its own setting* in guide 9 |

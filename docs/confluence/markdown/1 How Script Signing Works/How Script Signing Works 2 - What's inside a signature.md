@@ -36,7 +36,7 @@ A script is one piece of text, so its signature covers all of it. An Office file
 
 ## 2.3 Programs and installers
 
-A program ends in `.exe`, or `.dll` if it’s a library that other programs use. An installer ends in `.msi`. Brigalow can sign all three, if you turn it on.
+A program ends in `.exe`, or in `.dll` or `.ocx` if it’s a part that other programs use. An installer ends in `.msi`. Brigalow can sign all of them, if you turn it on.
 
 The signature covers the whole file, as it does for a script. Two things are different:
 

@@ -43,7 +43,7 @@ Update the sandbox image before you turn this on. An older one refuses Office fi
 
 ## Programs and installers
 
-Set `programs = true` for a project (`--programs` on Azure) to accept `.exe`, `.dll` and `.msi` files too, up to 50 MB each. They go through the same page, malware scan, threat lists, approvals and audit log, with these differences:
+Set `programs = true` for a project (`--programs` on Azure) to accept `.exe`, `.dll`, `.ocx` and `.msi` files too, up to 50 MB each. They go through the same page, malware scan, threat lists, approvals and audit log, with these differences:
 
 - **Every one needs a reviewer,** because nobody can read a finished program and Brigalow can't run one. Reviewers can download a copy to try on a spare computer. Its name ends in `.unsigned`, so it can't start by accident.
 - **The uploader has to say where it came from.** Reviewers check that first.

@@ -10,7 +10,7 @@ $total = 1..10 | Measure-Object -Sum
 Write-Output "Hello $Name, the total is $($total.Sum)"
 ```
 
-**What Brigalow decided:** nothing risky found, so it was signed automatically. That took about a minute from upload.
+**What Brigalow decided:** nothing risky found, so it was signed automatically. That took about a minute from upload. A new site sends every script to a reviewer until you choose otherwise.
 
 **What was added:** a block that starts like this and runs for about 60 lines.
 
@@ -38,6 +38,8 @@ Issuer : CN=Yuma IT Brigalow Test Root,O=Yuma IT
 
 Signature verification: ok
 ```
+
+That’s the test certificate we used. On your site, it has your organisation’s name.
 
 | Line | What it tells you |
 |----|----|

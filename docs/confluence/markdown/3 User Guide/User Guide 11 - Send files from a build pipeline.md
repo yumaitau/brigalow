@@ -9,7 +9,7 @@ Ask your administrator for:
 - your organisation’s ID and your project’s ID
 - a way for the pipeline to sign in: a **short-lived identity** or an **API token**
 
-A short-lived identity is better, because there’s no password to keep. We’ve tested it with GitHub, GitLab and Azure DevOps, and there are whole pipelines to copy below. A token works with any build system. Keep it in your build system’s secret store, because it works like a password. It lasts up to 30 days.
+A short-lived identity is better, because there’s no password to keep. We’ve tested it with GitHub, GitLab and Azure DevOps, and there are whole pipelines to copy below. A token works with any build system. Keep it in your build system’s secret store, because it works like a password. It lasts up to 30 days, and stops sooner if an administrator turns it off or blocks the person who made it.
 
 The commands use these names:
 
@@ -219,7 +219,7 @@ Check the status every 15 seconds or so, until it’s one of the results below. 
 | `awaiting_approval` | Tell someone it needs a reviewer, then wait or stop |
 | `signed` | Download it |
 | `blocked`, `rejected`, `expired` | Stop, and show a link to the file’s page. `rejected` means a person said no |
-| `failed` | Stop, and show `failure`, a short code for what went wrong, such as `key_off` when a signing key has been turned off. Send the file again once that’s fixed |
+| `failed` | Stop, and show `failure`, a short code for what went wrong, such as `key_off` when a signing key has been turned off, `certificate_expired`, or `timestamp_unavailable`. Send the file again once that’s fixed. If it’s `record_changed`, tell your administrator straight away |
 
 ## 11.7 If the answer has a warning
 

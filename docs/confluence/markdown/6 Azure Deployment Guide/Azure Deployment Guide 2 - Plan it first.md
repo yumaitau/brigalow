@@ -18,7 +18,7 @@ Install a test site first, and keep it. You’ll use it to try upgrades and rehe
 | Who can reach the site | List your office and VPN ranges. Nobody else can connect | Network team |
 | Whether it’s on the internet at all | On, but closed to everyone except the ranges you list. If your rules need it off the internet, choose that now, because it can’t be changed later (section 5.3) | Network and security teams |
 | Network range | Brigalow’s own network uses `10.60.0.0/16`. If you’ll connect it to a network that already uses that, choose another now with `--network` (section 5.3) | Network team |
-| Certificate authority | Your organisation’s own. A throwaway one is fine for a test site | Security team |
+| Certificate authority | Your organisation’s own. Brigalow can’t use every kind, so do the checks in section 9 before you install. A throwaway one is fine for a test site | Security team |
 | Name on the certificate | What people will recognise, such as *Example Department Script Signing*. Windows also shows it when someone installs a signed program, so choose one that suits both | Security team |
 | Timestamps | On. They keep signatures valid after the certificate expires. The service sees fingerprints only, but may be overseas | Security team |
 | How many approvals | 1 to start | System owner |

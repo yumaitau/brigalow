@@ -297,7 +297,7 @@ These need Entra ID P1. Temporary access and access reviews need P2 or Entra ID 
 | `--threat-feeds <file>` | Compares uploads with threat lists |
 | `--pipelines <file>` | Lets build pipelines you name sign in without a password (*Administrator Guide*, section 12) |
 | `--macros` | Accepts Word, Excel and PowerPoint files with macros (section 10.7) |
-| `--programs` | Accepts programs and installers: `.exe`, `.dll` and `.msi` files (section 10.8) |
+| `--programs` | Accepts programs and installers: `.exe`, `.dll`, `.ocx` and `.msi` files (section 10.8) |
 | `--without-review <choice>` | What can be signed with no person reading it: `nothing`, `plain` or `reports`. The command in section 8 has `nothing`, so a person reads every script to begin with. If it's never been set, it's `plain`. SOP 22 changes it |
 | `--windows-sandbox` | Also tries scripts on Windows, when the Linux sandbox can't fully try them or a person has to read them. SOP 23 has the steps |
 | `--turn-off <options>` | Says that you mean to leave out options you had last time. Use it once, then take it out |

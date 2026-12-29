@@ -54,7 +54,7 @@ GitHub signs identities for everyone who uses it, so Brigalow has to know exactl
 
     All four lines under `trust` are needed, and each has to match exactly. For another pipeline, add another block to `trust`.
 
-5.  Add `--pipelines "$W/pipelines.json"` to `$W/app-command`, then run it. Leave it there. If a later run doesn’t have it, those pipelines can’t sign in.
+5.  Add `--pipelines "$W/pipelines.json"` to `$W/app-command`, then run it. Leave it there. A later run without it stops and changes nothing.
 
 6.  On GitHub, protect the branch, so changes to it need a review.
 
@@ -96,9 +96,9 @@ All six lines under `trust` are needed, and each has to match exactly. Every one
 
 In GitLab, protect the branch under **Settings**, **Repository**. We tested this with a real GitLab server:
 
-![A push to the trusted branch was signed. A push to another branch, a merge request and a tag were refused](images/gitlab-pipelines.png)
+![A push to the trusted branch was signed. A push to another branch, a merge request and a tag were refused. Those show as Passed because our test expected the refusal](images/gitlab-pipelines.png)
 
-*Figure 1. A push to the trusted branch was signed. A push to another branch, a merge request and a tag were refused*
+*Figure 1. A push to the trusted branch was signed. A push to another branch, a merge request and a tag were refused. Those show as Passed because our test expected the refusal*
 
 ## 12.3 Trust an Azure DevOps pipeline
 
@@ -137,7 +137,7 @@ All five lines under `trust` are needed. Brigalow won’t start with fewer.
 
 ## 12.4 Stop trusting a pipeline
 
-Take its block out of `pipelines.json` and run `$W/app-command`. It can’t sign in once the new version of the site has started, which takes a minute or two. The **Users** page doesn’t list these pipelines.
+Take its block out of `pipelines.json` and run `source "$W/app-command"`. If it was the only one, put `--turn-off pipelines` in `app-command` in place of `--pipelines` and its file, run it, then take that out again. The pipeline can’t sign in once the new version of the site has started, which takes a minute or two. The **Users** page doesn’t list these pipelines.
 
 ## 12.5 See which pipelines were refused
 

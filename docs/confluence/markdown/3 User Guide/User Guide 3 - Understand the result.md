@@ -12,6 +12,8 @@
 | **Blocked** | The checks found something Brigalow never signs | Fix it, or ask whoever made it to, and upload it again. Nobody can override a block |
 | **Not reviewed** | Nobody decided in time | Upload it again and let a reviewer know |
 | **Couldn’t finish** | Something went wrong with Brigalow, not your file | Follow the advice on the file’s page |
+| **Needs a reviewer** | It’s signed, but nobody read it first. The rules have changed since, so someone should | If you uploaded it, nothing |
+| **Now blocked** | It was signed, but something harmful was found later, or someone stopped it | Don’t use it. Tell your IT security team if anyone has a copy |
 
 ## 3.2 What the checks look at
 
@@ -72,6 +74,8 @@ Scripts that only read files, calculate or print, in ways Brigalow recognises. T
 - anything that isn’t plain to read, such as a path the script works out as it runs, a class, or a command it finds with `Get-Command`
 - handling passwords. `Get-Credential` is safer than writing one in the script, but it still needs a reviewer
 - a password, key or token written in the script, even in a comment
+- a name in the code with a letter that only looks like an ordinary one, or a character nobody can see. Text in quotes and comments can be in any language
+- calling a function of your own that has no dash in its name
 
 So does every Office file, program and installer, whatever the checks find.
 
@@ -80,6 +84,7 @@ Needing a review isn’t a mark against your script. The usual sandbox runs Linu
 A few habits help a harmless script get through on its own:
 
 - **Write options in full.** Use `-Recurse`, not `-rec`.
+- **Put a dash in the names of your own functions,** such as `Get-Total`.
 - **Start each path with something plain:** a folder such as `C:\Logs`, a parameter, or `$PSScriptRoot`.
 - **Save the file as “UTF-8 with BOM”** if it has a long dash, a curly quote or an accented letter in it. Without the BOM, Windows PowerShell 5.1 can read those as something else, and the script may break.
 

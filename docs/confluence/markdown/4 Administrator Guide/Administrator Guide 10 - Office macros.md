@@ -20,7 +20,7 @@ Expect more work for reviewers. Choose some who can read VBA, the language macro
 
 Your Azure operator adds `--macros` to the deployment command and restarts Brigalow. SOP 19 has the steps, including a test and a way back.
 
-**Keep `--macros` in the command from then on.** A later run without it turns this off, which stops new uploads. People can still download files that are already signed.
+**Keep `--macros` in the command from then on.** A later run without it stops and changes nothing. To turn it off, take it out and add `--turn-off macros` once. That stops new uploads, but people can still download files that are already signed.
 
 ## 10.3 Choose who can upload Office files
 

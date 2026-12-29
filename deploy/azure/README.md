@@ -64,7 +64,7 @@ Add `--macros` to the `app` stage to accept [Office files with macros](../../doc
 
 ### Accept programs and installers
 
-Add `--programs` to the `app` stage to accept [`.exe`, `.dll` and `.msi` files](../../docs/script-portal.md#programs-and-installers) of up to 50 MB each. First, in this order:
+Add `--programs` to the `app` stage to accept [`.exe`, `.dll`, `.ocx` and `.msi` files](../../docs/script-portal.md#programs-and-installers) of up to 50 MB each. First, in this order:
 
 1. Rebuild both images.
 2. Run `--stage migrate`. Programs need database migration 19.

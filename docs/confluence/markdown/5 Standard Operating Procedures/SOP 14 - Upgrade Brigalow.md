@@ -15,7 +15,7 @@
 
 **Steps**
 
-1.  Note the time. You’d restore the database to this moment if you had to go back.
+1.  Note the time, and the version you have now, which `git rev-parse HEAD` shows. If you had to go back, you’d restore the database to this moment and build that version.
 
 2.  Download the audit log as evidence (SOP 13).
 

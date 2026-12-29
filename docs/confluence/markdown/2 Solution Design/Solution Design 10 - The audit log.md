@@ -16,4 +16,4 @@
 
 **What the chain proves.** Changing, moving or removing an entry breaks every link after it. Anyone can check that with `brig audit verify`, without trusting the server.
 
-**What it doesn’t prove.** Someone with full control of the database could remove the newest entries, or rebuild the whole chain. A second copy shows that: your SIEM’s, or a signed checkpoint. Checkpoints need an HSM connected through PKCS#11, so on Azure Key Vault, use the SIEM.
+**What it doesn’t prove.** Someone with full control of the database could remove the newest entries, or rebuild the whole chain. A second copy shows that: your SIEM’s, or a signed checkpoint. Checkpoints can use a key in your own HSM or in Key Vault, but we’ve tested Key Vault only with a stand-in and our Azure templates don’t set it up. On Azure, use the SIEM.

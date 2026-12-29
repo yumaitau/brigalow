@@ -23,7 +23,7 @@ Nothing is lost while it’s down. Brigalow remembers the last entry that arrive
     | The address didn’t answer | Check the SIEM is running, and that the network allows the connection |
     | The certificate isn’t trusted | Check whether the SIEM’s certificate was replaced. Update `tls_ca_file` if you use your own authority |
     | Microsoft Sentinel refused it | Check that Brigalow’s managed identity still has the **Monitoring Metrics Publisher** role on the `brigalow-audit-log` data collection rule, and that the `brigalow-dce` data collection endpoint still exists |
-    | The page has no connection at all | Someone ran the app command without `--sentinel`. Add it and run it again |
+    | The page has no connection at all | Someone used `--turn-off sentinel`. Put `--sentinel` back in `app-command` and run it |
 
 3.  Wait up to five minutes, then refresh the page.
 

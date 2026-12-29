@@ -35,7 +35,7 @@ Brigalow sends entries in order, starting with the first one ever made. It only 
 | HTTPS (anything that accepts JSON) | Yes | A local stand-in |
 | Syslog over TLS (QRadar, ArcSight and others) | No | A local stand-in |
 
-For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment tool can’t set up the others yet, so they need changes to Brigalow’s settings file. Those are in `docs/guides/siem.md` in the repository.
+For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment tool can’t set up the others. If you run Brigalow on your own server, you can connect them in its settings file. `docs/guides/siem.md` in the repository says how.
 
 ## 6.3 Alerts worth setting up
 

@@ -16,6 +16,6 @@
 
 Signed macros ran in Excel, Word and PowerPoint 2024 with Office’s strictest settings. Unsigned and altered ones didn’t. Excel in Microsoft 365 Apps gave the same results. We haven’t finished testing Word and PowerPoint there, or tested older versions, so test yours first. Office needs updates from about March 2021 or later.
 
-**Does this cover programs and installers?** Yes, if you turn it on. It takes `.exe`, `.dll` and `.msi` files up to 50 MB, and a person decides on every one. It doesn’t sign Windows drivers, or files someone else has already signed. Without App Control, Windows still runs unsigned programs.
+**Does this cover programs and installers?** Yes, if you turn it on. It takes `.exe`, `.dll`, `.ocx` and `.msi` files up to 50 MB, and a person decides on every one. It doesn’t sign Windows drivers, or files someone else has already signed. Without App Control, Windows still runs unsigned programs.
 
 **Can we use a certificate from a public authority instead?** Brigalow signs with the certificate you give its key. For files that you only use on your own computers, your own authority is simpler, and you control it.

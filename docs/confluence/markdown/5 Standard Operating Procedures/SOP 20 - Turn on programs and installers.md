@@ -76,7 +76,7 @@
 
     If the signed installer works but the program it installed is blocked, that program wasn’t signed. Get it signed, build the installer again with the signed copy, then get the new installer signed.
 
-**If any result is different,** stop and check the App Control policy and the certificates. If they’re right, turn programs off as described below, and report it to the Brigalow project without including anything sensitive.
+**If any result is different,** stop and check the App Control policy and the certificates. If they’re right, turn programs off as described below, and tell whoever supports Brigalow for you, without including anything sensitive.
 
 **Move to production**
 

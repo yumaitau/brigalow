@@ -18,7 +18,7 @@ Anyone with the **Submitter** role.
 
 ## 2.3 Upload your script
 
-1.  Choose **Scripts** in the menu.
+1.  Choose **Scripts** in the menu. If the page says **Nothing can be signed right now** or **Some files can’t be signed right now**, ask your administrator before you upload.
 
     ![The Scripts page](images/scripts.png)
 
@@ -58,7 +58,7 @@ The checks usually take a few minutes. The page updates by itself, so you can cl
 
 *Figure 4. A script while it’s being checked*
 
-The four steps across the page show where it’s up to: **Uploaded**, **Checked**, **Reviewed** and **Signed**. A harmless script skips the review.
+The four steps across the page show where it’s up to: **Uploaded**, **Checked**, **Reviewed** and **Signed**. A harmless script skips the review, unless your organisation has a person read every script.
 
 ## 2.5 If it says saving the signed copy could stop it running
 
@@ -112,6 +112,8 @@ If you miss a `.ps1xml` file, PowerShell says it “is not digitally signed”, 
 > Never edit the signed copy, or save it from an editor. Even one extra space breaks the signature. Change your original and upload it again.
 
 If you’ve lost your original, open the script’s page and choose **Download the original**. It’s saved with `.txt` on the end so it can’t run by accident. Take that off the name before you use it.
+
+If you find out that a signed file shouldn’t be used, open its page and choose **Stop this file**. Nobody can download it after that, and you can’t undo it. Tell your IT security team if anyone already has a copy.
 
 ## 2.8 From Visual Studio Code
 

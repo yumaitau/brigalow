@@ -21,8 +21,9 @@ Section 1 has the answers most people want. The rest shows how we got them. We r
 | [Test Evidence 9 - What the audit log showed](Test%20Evidence%209%20-%20What%20the%20audit%20log%20showed.md) |
 | [Test Evidence 10 - What we tested in Azure](Test%20Evidence%2010%20-%20What%20we%20tested%20in%20Azure.md) |
 | [Test Evidence 11 - What the automated tests cover](Test%20Evidence%2011%20-%20What%20the%20automated%20tests%20cover.md) |
-| [Test Evidence 12 - What we found and fixed](Test%20Evidence%2012%20-%20What%20we%20found%20and%20fixed.md) |
-| [Test Evidence 13 - What we haven’t tested](Test%20Evidence%2013%20-%20What%20we%20haven%27t%20tested.md) |
-| [Test Evidence 14 - Check it yourself](Test%20Evidence%2014%20-%20Check%20it%20yourself.md) |
+| [Test Evidence 12 - Using it badly on purpose](Test%20Evidence%2012%20-%20Using%20it%20badly%20on%20purpose.md) |
+| [Test Evidence 13 - What we found and fixed](Test%20Evidence%2013%20-%20What%20we%20found%20and%20fixed.md) |
+| [Test Evidence 14 - What we haven’t tested](Test%20Evidence%2014%20-%20What%20we%20haven%27t%20tested.md) |
+| [Test Evidence 15 - Check it yourself](Test%20Evidence%2015%20-%20Check%20it%20yourself.md) |
 
-Version 1.79, 29 December 2026. Describes Brigalow 0.0.1, as at 29 December 2026.
+Version 1.80, 29 December 2026. Describes Brigalow 0.0.1, as at 29 December 2026.

@@ -30,7 +30,7 @@ Anyone with the **Approver** role. Guide 5 covers approving, rejecting and what 
 
 5.  Choose **download it to test**. The name ends in `.unsigned`, so it can’t start by accident. Take that off on a spare computer that isn’t connected to anything important, and try it there.
 
-6.  Choose **Approve this installer** or **Reject this installer**. For other files, the buttons say **program** or **library**.
+6.  Choose **Approve this installer** or **Reject this installer**. For other files, the buttons say **program**, **library** or **ActiveX control**.
 
 > **Danger:** Don’t try it on your own computer. Nobody has approved it yet.
 

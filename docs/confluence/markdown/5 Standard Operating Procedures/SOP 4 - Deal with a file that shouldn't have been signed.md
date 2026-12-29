@@ -79,7 +79,7 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
 
 6.  If a malicious program or installer has already run on a computer, treat that computer as compromised. Stopping the file doesn’t undo what it did.
 
-7.  Work out how it got through. If a reviewer missed it, talk about what to look for. If the checks missed it, report it to the Brigalow project without including anything sensitive.
+7.  Work out how it got through. If a reviewer missed it, talk about what to look for. If the checks missed it, tell whoever supports Brigalow for you, without including anything sensitive.
 
 **Check it worked.** The file no longer runs on a test computer that has the change.
 

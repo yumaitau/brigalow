@@ -16,7 +16,7 @@ Signed files also worked on Windows 11 and in PowerShell 7.6. Macros ran in Offi
 
 **Can it sign Office macros?** Yes, if you turn it on. It takes current Word, Excel and PowerPoint files, and a person reads every macro before it’s signed. Signed macros ran in Excel, Word and PowerPoint 2024 with the strictest settings, and unsigned ones didn’t. Excel in Microsoft 365 Apps did the same. If you use another version, test it first.
 
-**Can it sign programs and installers?** Yes, if you turn it on. It takes `.exe`, `.dll` and `.msi` files up to 50 MB, and a person decides on every one. It won’t sign drivers, or files someone else has already signed.
+**Can it sign programs and installers?** Yes, if you turn it on. It takes `.exe`, `.dll`, `.ocx` and `.msi` files up to 50 MB, and a person decides on every one. It won’t sign drivers, or files someone else has already signed.
 
 **Does it run macros and programs to see what they do?** No. It runs only scripts. It scans the others for malware and points out risks. A reviewer can read every line of a macro, and every command an installer runs. For a program, they check where it came from and try it on a spare computer.
 

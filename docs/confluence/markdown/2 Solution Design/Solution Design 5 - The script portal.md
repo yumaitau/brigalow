@@ -23,7 +23,7 @@ The picture shows scripts. An Office file, program or installer never goes strai
 
 | Limit | Value |
 |----|----|
-| File types | `.ps1`, `.psm1`, `.psd1` and `.ps1xml`. Office files with macros, and `.exe`, `.dll` and `.msi` files, if they’re turned on. Administrators can limit these for each person |
+| File types | `.ps1`, `.psm1`, `.psd1` and `.ps1xml`. Office files with macros, and `.exe`, `.dll`, `.ocx` and `.msi` files, if they’re turned on. Administrators can limit these for each person |
 | File size | 20 MB, or 50 MB for a program or installer |
 | Upload size and count | 100 MB and 20 files. A folder can have 1,000 files, sent one at a time |
 | Uploads being received at the same time | 2\. Others wait their turn |
@@ -72,7 +72,7 @@ A reviewer who downloads the code gets a text file, never the Office file, so no
 
 ## 5.5 Programs and installers
 
-This is off unless you set `programs = true` for a project. Then the portal also accepts `.exe`, `.dll` and `.msi` files. They use the same page, malware scan, threat lists, approvals and audit log as scripts. This is what differs:
+This is off unless you set `programs = true` for a project. Then the portal also accepts `.exe`, `.dll`, `.ocx` and `.msi` files. They use the same page, malware scan, threat lists, approvals and audit log as scripts. This is what differs:
 
 | Step | What happens |
 |----|----|

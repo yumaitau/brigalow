@@ -20,6 +20,9 @@
 1.  **Fastest: cut Brigalow off from the vault.** This works even if someone controls Brigalow’s server or has stolen its identity. The vault accepts connections only from Brigalow’s network, and Brigalow isn’t allowed to reconnect itself.
 
     ``` bash
+    az login
+    S=<subscription ID>
+    G=<resource group>
     V=<vault name>
     C=$(az keyvault show --subscription "$S" -n "$V" \
       --query "properties.privateEndpointConnections[0].id" -o tsv)
@@ -35,7 +38,7 @@
 
     *Figure 1. Brigalow asks before it disables a key*
 
-    Nothing more can be signed with it, and nobody can download files it signed. **This can’t be undone.** If you’ve just joined the custodians group, run `az logout` and `az login` first, or Azure may not notice for 90 minutes.
+    Nothing more can be signed with it, and nobody can download files it signed. **This can’t be undone.** If you’ve just joined the custodians group, sign out of Brigalow and sign in again first.
 
     Each file’s page says why, and tells people to ask your security team about copies they already have:
 
