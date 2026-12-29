@@ -179,7 +179,7 @@ pub(crate) fn denial(p: &Progress) -> Option<&Decided> {
 fn approvals(p: &Progress) -> impl Iterator<Item = &Decided> {
     p.decisions
         .iter()
-        .filter(|d| d.decision == Decision::Approve)
+        .filter(|d| d.decision == Decision::Approve && d.counts)
 }
 fn all_of(names: Vec<String>) -> String {
     match names.split_last() {
@@ -236,7 +236,7 @@ fn fault(code: &str) -> (&'static str, bool) {
             false,
         ),
         "approver_blocked" => (
-            "Someone who approved this has been blocked since, so it needs a new decision.",
+            "Someone who approved this isn\u{2019}t an approver any more, so it needs a new decision.",
             true,
         ),
         "certificate_expired" => ("The signing certificate has expired.", false),
@@ -245,8 +245,11 @@ fn fault(code: &str) -> (&'static str, bool) {
             "The timestamp service sent an answer that couldn\u{2019}t be trusted.",
             true,
         ),
+        "intake_policy_invalid" => (
+            "Brigalow can\u{2019}t find the signing policy that uploads need. An administrator can see its name on the Policies page.",
+            false,
+        ),
         "intake_not_configured"
-        | "intake_policy_invalid"
         | "key_binding"
         | "algorithm"
         | "unknown_policy_or_project" => (
@@ -419,12 +422,14 @@ pub(crate) fn script(
         ),
         (
             "awaiting_approval",
-            Some(Progress {
-                approval: Some(approval),
-                ..
-            }),
+            Some(
+                progress @ Progress {
+                    approval: Some(approval),
+                    ..
+                },
+            ),
         ) => {
-            let mut outcome = waiting(approval, p, now, people, (kind, words.0));
+            let mut outcome = waiting(progress, approval, p, now, people, (kind, words.0));
             let verdict = listed.intake.verdict.as_ref();
             if intake::is_formatting(&listed.intake.name) {
                 let why = "A person approves every formatting file, because PowerShell runs the code in it whenever someone uses the module.";
@@ -477,7 +482,15 @@ pub(crate) fn script(
         }
     }
 }
+/// Whether they approved it once, and that no longer counts. They can approve it again, but their first decision stays.
+pub(crate) fn asked_again(progress: &Progress, p: &Principal) -> bool {
+    progress
+        .decisions
+        .iter()
+        .any(|d| !d.counts && d.actor == p.actor)
+}
 fn waiting(
+    progress: &Progress,
     approval: &Approval,
     p: &Principal,
     now: i64,
@@ -509,13 +522,34 @@ fn waiting(
         (
             "Waiting for a reviewer".into(),
             match approval.why_not(p) {
-                Some(WhyNot::OwnRequest) => "This is your own request, so you can\u{2019}t approve it. You don\u{2019}t need to do anything. The decision will show here.",
+                Some(WhyNot::OwnRequest) => "This is your own request, so you can\u{2019}t approve it. The decision will show here. If you\u{2019}ve found a mistake, ask a reviewer to reject it, then upload the corrected one.",
                 Some(WhyNot::AlreadyDecided) => "You\u{2019}ve approved it. It needs another reviewer too.",
                 _ => "You aren\u{2019}t one of its reviewers, so you don\u{2019}t need to do anything.",
             }
             .into(),
         )
     };
+    if approval.rule.required > 1 {
+        let so_far: Vec<_> = approvals(progress)
+            .map(|d| people.mention(&d.actor))
+            .collect();
+        let so_far = match so_far.len() {
+            0 => format!("None of the {} it needs", approval.rule.required),
+            n => format!("{n} of {}: {}", approval.rule.required, all_of(so_far)),
+        };
+        rows.push(("Approvals so far", text(so_far)));
+    }
+    let gone = progress
+        .decisions
+        .iter()
+        .filter(|d| !d.counts && d.actor != p.actor);
+    let gone: Vec<_> = gone.map(|d| people.mention(&d.actor)).collect();
+    if !gone.is_empty() {
+        rows.push(("No longer counts", text(format!("The approval from {}. When the last approval came, Brigalow couldn\u{2019}t tell that they were still an approver. They can approve it again if they are, or someone else can.", all_of(gone)))));
+    }
+    if asked_again(progress, p) && approval.may_decide(p, now) {
+        rows.push(("Why you again", text("You approved this before, but by the time the last approval came, your organisation\u{2019}s sign-in hadn\u{2019}t confirmed you for 12 hours, or you weren\u{2019}t an approver.")));
+    }
     rows.push(("Decide by", Value::Time(When(approval.expires_at))));
     Outcome {
         headline,

@@ -18,6 +18,9 @@ pub fn reason(decision: Decision, text: Option<&str>) -> Result<Option<String>, 
     }
     Ok((!kept.is_empty()).then(|| kept.into()))
 }
+/// How long an approval counts for after the sign-in service last confirmed whoever gave it, in hours, when a file needs
+/// someone else's approval too. Signing in again starts it afresh.
+pub const COUNTS_FOR_HOURS: i32 = 12;
 fn default_expiry() -> u32 {
     86400
 }

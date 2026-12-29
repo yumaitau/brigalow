@@ -953,7 +953,10 @@ async fn submit(
         .await
         .map_err(stop("store_unavailable"))?
         .filter(|p| usable(p, record.project, route))
-        .ok_or("intake_policy_invalid")?;
+        .ok_or_else(|| {
+            tracing::warn!(id = %record.id, policy = %name, "uploads need a signing policy with this name, and there isn't one they can use; check --policies");
+            "intake_policy_invalid"
+        })?;
     let keys = state.keys.as_ref().ok_or("signing_unavailable")?;
     // A pipeline's credential names one of the portal's two policies. The checks choose which one
     // applies, never the caller. A credential for any other policy stays refused.
@@ -1608,6 +1611,8 @@ pub(crate) struct PageTemplate {
     pub can_decide: bool,
     /// The key it needs can't sign, so approving it is no use.
     pub key_off: bool,
+    /// They approved it before, and that no longer counts.
+    pub asked_again: bool,
     /// The uploader can fix this by uploading again.
     pub can_retry: bool,
     /// It has Mac or Linux line endings, and this person may save the signed copy or fix the original.
@@ -2179,7 +2184,7 @@ pub(crate) fn view(
         decided: listed
             .request
             .as_ref()
-            .is_some_and(|r| r.decisions.iter().any(|d| d.actor == p.actor)),
+            .is_some_and(|r| r.decisions.iter().any(|d| d.counts && d.actor == p.actor)),
         shell,
         id: listed.intake.id,
         name: listed.intake.name.clone(),
@@ -2234,6 +2239,10 @@ pub(crate) fn view(
         has_techniques: false,
         can_download: shown == "signed" && listed.deleted_at.is_none(),
         key_off: false,
+        asked_again: listed
+            .request
+            .as_ref()
+            .is_some_and(|r| outcome::asked_again(r, p)),
         can_decide: shown == "awaiting_approval"
             && listed
                 .request

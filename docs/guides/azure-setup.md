@@ -159,13 +159,17 @@ Sign in as a custodian. This makes two files, `session.txt` and `session.json`, 
 ```bash
 az account get-access-token --subscription "$S" --scope "api://$APP/cli" --query accessToken -o tsv \
   | sed 's/^/header = "Authorization: Bearer /; s/$/"/' \
-  | curl --fail --silent --config - --request POST --cookie-jar "$W/session.txt" "$B/auth/$ORG/entra/cli" > "$W/session.json"
+  | curl --fail --silent --show-error --config - --request POST --cookie-jar "$W/session.txt" "$B/auth/$ORG/entra/cli" > "$W/session.json"
+
+python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["roles"])' "$W/session.json"
 
 api() {
   curl --fail-with-body --silent --cookie "$W/session.txt" --header "Origin: $B" --header 'Content-Type: application/json' \
     --header "x-csrf-token: $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["csrf"])' "$W/session.json")" "$@"
 }
 ```
+
+**It should print `key_custodian` and `org_admin`.** If `curl` says `403`, or a role is missing, stop here. You aren't in that group, its ID in `entra.json` is wrong, or your Azure CLI token is older than the change. The first row of [If something goes wrong](#if-something-goes-wrong) has the steps.
 
 Register the key and ask for a certificate request:
 
@@ -252,16 +256,36 @@ Group changes reach a browser at the next sign-in. The Azure CLI can take about 
 
 | What you see | What to do |
 | --- | --- |
+| "Nobody is an administrator here yet", or `403` in step 7 | Run the commands under this table. They compare the groups in Entra ID with the ones Brigalow was given, and say whether you're in them |
+| "Brigalow can't find the signing policy that uploads need" | Open **Policies**. It names the policy that's missing. Either it was never created (step 8), or its name is different from the one in `--policies`. Names have to match exactly, including capitals |
+| "The timestamp service isn't available" on every file | The address in the `url` file you gave `--tsa` is wrong, or Brigalow can't reach it. The log in the *Azure Deployment Guide*, section 13, names the server it tried |
 | The page doesn't load, or says access is denied | Your address isn't in `--allow`. Run the `app` stage again with every range you need |
 | Microsoft says the reply address doesn't match | Compare the app registration's redirect address with `$B/auth/$ORG/entra/callback` |
 | "You're in so many groups that your organisation's sign-in didn't list them" | Give them a role on the **Users** page. To fix it for everyone, see *If people are in many groups* in the *Azure Deployment Guide*, section 6 |
 | "Need admin approval" | Run the `az ad app permission grant` command in step 5 |
-| "You don't have access yet" | Give them a role on the **Users** page, or add them to a group |
+| "You don't have access yet" | An administrator gives them a role on the **Users** page, or adds them to a group. Then they sign in again |
 | "Sign-in didn't finish" | They took more than five minutes, or their browser used the wrong account. They can choose **Use a different account** |
 | A file says "The checks couldn't finish" | Look for errors in the sandbox resource group, whose name ends in `-sandbox` |
 | Every Office file or program says that, but scripts are fine | The sandbox image is old. Build it again as in step 3, then run the `app` stage |
 | Brigalow says signing Office macros, or programs and installers, isn't turned on | `--macros` or `--programs` was missing the last time the `app` stage ran. Add it to `$W/app-command` and run that again |
 | A command returns `Forbidden` | You're missing the role for that step, or your Azure CLI token is older than the group change |
+
+**To check the groups,** run this in the same terminal window, or in a working session:
+
+```bash
+ME=$(az ad signed-in-user show --query id -o tsv)
+for role in admins custodians submitters approvers; do
+  given=$(field entra "$role")
+  real=$(az ad group show -g "brigalow-$role" --query id -o tsv)
+  [ "$given" = "$real" ] && same="same ID" || same="DIFFERENT: entra.json has $given, Entra ID has $real"
+  echo "$role: $same, you're a member: $(az ad group member check -g "$real" --member-id "$ME" --query value -o tsv)"
+done
+```
+
+- **If an ID is different,** put the one from Entra ID in `$W/entra.json` and run `source "$W/app-command"`.
+- **If you aren't a member,** add yourself with `az ad group member add -g brigalow-admins --member-id "$ME"`.
+
+Either way, run `az logout` and `az login`, then sign in to Brigalow again. Your old sign-in still has the old groups.
 
 ## Open a working session
 
@@ -292,7 +316,7 @@ When you finish, delete `session.txt` and `session.json`. If anything else in th
 
 ## Upgrading
 
-Note the time and the version you have now (`git describe --tags --always`), in case you need to go back. Read [what each version changes](../changes.md). Get the new one with `git fetch --tags` and `git checkout v1.83`, open a working session, and check that nothing is **Checking**. Build both images as in step 3, then apply database changes before starting the new version:
+Note the time and the version you have now (`git describe --tags --always`), in case you need to go back. Read [what each version changes](../changes.md). Get the new one with `git fetch --tags` and `git checkout v1.84`, open a working session, and check that nothing is **Checking**. Build both images as in step 3, then apply database changes before starting the new version:
 
 ```bash
 deploy --stage migrate && source "$W/app-command"

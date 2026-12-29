@@ -1010,7 +1010,13 @@ async fn admit(state: &AppState, org: Uuid, person: &mut auth::SignedIn) -> Resu
     }
     Ok(())
 }
-fn no_access(state: &AppState, org: Uuid, provider: &str, person: &auth::SignedIn) -> Response {
+fn no_access(
+    state: &AppState,
+    org: Uuid,
+    provider: &str,
+    person: &auth::SignedIn,
+    managed: bool,
+) -> Response {
     let who = person
         .login
         .as_deref()
@@ -1019,6 +1025,8 @@ fn no_access(state: &AppState, org: Uuid, provider: &str, person: &auth::SignedI
     let page = ErrorTemplate {
         heading: "You don\u{2019}t have access yet",
         advice: match person.groups_left_out {
+            // Telling the first administrator to ask an administrator would leave them nowhere to go.
+            false if !managed => format!("{who}Nobody is an administrator here yet. If you\u{2019}re setting Brigalow up, check that you\u{2019}re in the administrators\u{2019} group, and that its ID is the one in entra.json. Section 15 of the Azure Deployment Guide has the steps. If you aren\u{2019}t, ask whoever is."),
             true => format!("{who}You\u{2019}re in so many groups that your organisation\u{2019}s sign-in didn\u{2019}t list them, so Brigalow can\u{2019}t tell if one of them gives you access. Ask a Brigalow administrator to give it to you directly. They can see your name in their list of users, and the reason."),
             false => format!("{who}Ask a Brigalow administrator to give you access. They can already see your name in their list of users."),
         }
@@ -1140,7 +1148,13 @@ pub async fn complete(
             // Their other sessions say what they could do before, so those end too.
             tenant.sign_out_everywhere("system", &actor).await?;
             return Ok(match had.is_empty() {
-                true => no_access(&state, org, &provider, &person),
+                true => {
+                    let managed = tenant.has_administrator().await?;
+                    if !managed {
+                        tracing::warn!(%org, "someone signed in and got no role, and nobody is an administrator yet; check the group IDs in entra.json");
+                    }
+                    no_access(&state, org, &provider, &person, managed)
+                }
                 false => crate::confirm::changed(org, &had),
             });
         }

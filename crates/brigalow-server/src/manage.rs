@@ -365,6 +365,8 @@ pub(crate) struct PoliciesTemplate {
     pub attestation_keys: Vec<KeyOption>,
     pub offline_keys: Vec<KeyOption>,
     pub reviewers: Vec<Reviewer>,
+    /// Names that uploads are set to use, with no policy that they can use behind them.
+    pub missing: Vec<String>,
     pub entered: Entered,
     pub entered_window: Entered,
     pub can_manage_projects: bool,
@@ -777,6 +779,16 @@ pub(crate) fn policies_view(
         .collect();
     let key_map: BTreeMap<Uuid, &KeyRecord> = keys.iter().map(|k| (k.key.id, k)).collect();
 
+    let usable = |(project, name, reviewed): &&(Uuid, String, bool)| {
+        policies.iter().any(|p| {
+            p.project == *project
+                && p.name == *name
+                && p.purpose == Purpose::Intake
+                && (!reviewed || p.approval.is_some())
+        })
+    };
+    let missing = in_use.iter().filter(|u| !usable(u));
+    let missing = missing.map(|(_, name, _)| name.clone()).collect();
     let policy_rows = policies
         .iter()
         .map(|p| {
@@ -964,6 +976,7 @@ pub(crate) fn policies_view(
         active_keys,
         attestation_keys,
         offline_keys,
+        missing,
         reviewers,
         entered,
         entered_window,

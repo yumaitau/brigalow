@@ -44,7 +44,33 @@ Their browser goes to your sign-in page and comes straight back, usually without
 - The API's own routes for keys, policies and API tokens don't ask again, because the installation uses them before anyone can sign in to the website. They still need the right role, and none of them gets a file past a reviewer.
 - What someone sent waits for up to 15 minutes while they sign in. If they start again in another tab, only the latest one is kept.
 
-**If a file needs two approvals** and one of the approvers is blocked before it's signed, it isn't signed. The page says so, and the author uploads it again.
+## When a file needs two approvals
+
+A second approver is only worth having if both people are still approvers when the file is signed. The first may have approved it days ago, and Brigalow can't ask your sign-in about someone who isn't there. So when the last approval comes, it checks what it knows about everyone who approved earlier.
+
+**An earlier approval stops counting if that person:**
+
+- has been blocked
+- wasn't an approver the last time they signed in, or tried to, and isn't one on the **Users** page
+- hasn't been confirmed by your sign-in in the last 12 hours.
+
+The new approval is still saved. The file goes on waiting, and any approver who hasn't approved it yet can give the approval that's missing. So can the first person, if they're still an approver: the file is back on their **Approvals** page, and they get an email if email is on. Signing in to Brigalow for any reason starts their 12 hours again, so people who use it every day rarely notice.
+
+The first two are checked once more just before the file is signed. If someone has been blocked or has lost the role by then, it isn't signed, and the author uploads it again.
+
+![Someone asked to approve a file again. The page says how many approvals it has, and why they're needed again](images/asked-again.png){.part}
+
+| | |
+|---|---|
+| Who it's for | Organisations whose review policy needs two or more approvals. Nothing changes if yours needs one |
+| Settings | None. It's always on, and the 12 hours can't be changed |
+| Where you see it | On the file's page, beside **No longer counts**. In the audit log, as **Stopped counting an approval**, with the reason |
+
+::: warning
+**What it doesn't guarantee.** If someone is only taken out of the group in Entra ID, and hasn't tried to sign in since, an approval they've already given can count for up to 12 hours after they last signed in. **Block them in Brigalow and it stops counting straight away.** SOP 3 has the steps.
+:::
+
+**An approval can't be turned into a rejection,** because decisions are never rewritten. Someone who's asked again and has changed their mind leaves it, and asks another approver to reject it.
 
 ## What each role can do
 
@@ -136,6 +162,10 @@ A policy is a rule for one kind of signing: which key to use, who may ask, who h
 | **Review** | Scripts the checks send to a person, and every Office file, program and installer that isn't blocked | One or more approvers |
 
 ![The Policies page](images/policies.png)
+
+**If uploads need a policy that isn't there,** this page says so at the top, and names it. Until it's fixed, files that would use it end as **Couldn't finish**. Either create it with exactly that name, including capitals, or have whoever runs Brigalow correct `--policies` and run the app command again.
+
+![Only the capital letter is wrong here](images/policies-missing.png){.part}
 
 ## Choose what gets signed without a person
 
@@ -394,6 +424,7 @@ For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment to
 | Someone changed how long files are kept | `retention.changed` | You have 24 hours before anything is deleted |
 | A signed file turned up on a threat list | `threat.found_later` | It may already be on computers |
 | A signed file is now blocked | `script.found_later`, with `Details.concern` equal to `harmful`, or `script.stopped` | It may already be on computers |
+| An approval stopped counting | `approval.lapsed` | `Details.reason` says why: `blocked`, `no_role` or `not_confirmed`. The first two mean that someone who's lost their role had approved a file |
 | Brigalow moved to another copy of its database | `database.moved` | Only after a restore you know about. Everything after the entry in `Details.last_entry` is missing from Brigalow, and only the SIEM has it |
 | Brigalow refused a request that had been changed | `request.failed`, with `Details.reason` equal to `record_changed` | Someone may have changed the database. Follow SOP 24 |
 | A file used a particular technique | `script.scanned`, with the ATT&CK number in `Details.techniques` | For example, `T1685` is turning off security tools |

@@ -79,7 +79,7 @@ You can't change your own access. Ask another administrator.
 1. Open **Users** and choose their name. If it says that API tokens they made still work, blocking stops those too, and anything that uses them. Unless the account may be compromised, replace the ones that are needed first, as in step 6 of SOP 2.
 2. Under **Remove or pause access**, choose the red **Block** button with their name on it.
 3. Remove them from the Brigalow groups in Entra ID.
-4. Open **Approvals**. If anything was waiting only for them, ask another approver to look, or ask the author to upload it again.
+4. Open **Approvals**. If anything was waiting only for them, ask another approver to look, or ask the author to upload it again. If your files need two approvals, one they've already given stops counting, and someone else has to give it.
 
 **Check it worked.** Their page says they're blocked. They're signed out at once, and API tokens they made have stopped working.
 
@@ -611,7 +611,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    ```bash
    git fetch --tags
    git tag --sort=version:refname
-   git checkout v1.83
+   git checkout v1.84
    ```
 
 4. Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**.

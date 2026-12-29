@@ -240,7 +240,7 @@ function Get-FailureText {
         'release_window_required_or_exhausted' { return 'No release window was open.' }
         'key_off' { return 'Your organisation has turned off the signing key.' }
         'record_changed' { return 'What was waiting to be signed no longer matched what was uploaded and approved. Tell your administrator straight away.' }
-        'approver_blocked' { return 'Someone who approved this has been blocked since, so it needs a new decision.' }
+        'approver_blocked' { return 'Someone who approved this is not an approver any more, so it needs a new decision.' }
         'certificate_expired' { return 'The signing certificate has expired.' }
         'timestamp_unavailable' { return 'The timestamp service isn''t available.' }
         'timestamp_untrusted' { return 'The timestamp service sent an answer that couldn''t be trusted.' }

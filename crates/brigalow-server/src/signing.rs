@@ -565,7 +565,7 @@ async fn stamped(
                     tokio::time::sleep(*wait).await;
                 }
                 None => {
-                    tracing::warn!(%id, "the timestamp service didn't answer");
+                    tracing::warn!(%id, host = tsa.host(), "the timestamp service didn't answer; check its address, and that this server can reach it");
                     return Err(Error::Backend);
                 }
             },
@@ -592,14 +592,14 @@ enum Unsigned {
     Timestamp(brigalow_crypto::Error),
     #[error("the request doesn't match what was uploaded and approved")]
     Changed,
-    #[error("someone who approved it has been blocked since")]
+    #[error("someone who approved it has been blocked, or has lost the role, since")]
     ApproverBlocked,
 }
 /// Whether a request is still what was asked for and approved.
 enum Still {
     Good,
     Changed,
-    /// Enough people approved it, but not without somebody who's been blocked since.
+    /// Enough people approved it, but not without somebody who's been blocked since, or isn't an approver any more.
     ApproverBlocked,
 }
 /// Whether a request that's about to be signed is still the one that was checked and approved. Whoever can write to the
@@ -633,7 +633,7 @@ async fn unchanged(
         if counting.iter().any(|(_, yes, _)| !yes) || counting.len() < required {
             return Ok(Still::Changed);
         }
-        if counting.iter().filter(|(.., blocked)| !blocked).count() < required {
+        if counting.iter().filter(|(.., gone)| !gone).count() < required {
             return Ok(Still::ApproverBlocked);
         }
     }

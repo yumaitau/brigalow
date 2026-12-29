@@ -224,6 +224,10 @@ pub struct Client {
     pub waits: Vec<std::time::Duration>,
 }
 impl Client {
+    /// For messages to an operator, so without anything else that's in the address.
+    pub fn host(&self) -> &str {
+        self.url.host_str().unwrap_or_default()
+    }
     pub fn new(
         url: &str,
         tls_ca_pem: Option<&[u8]>,

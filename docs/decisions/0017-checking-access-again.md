@@ -26,6 +26,6 @@ Blocking, signing out, stopping a file, disabling a key and turning off deletion
 
 - The API's routes for keys, policies and API tokens don't ask again. The installation uses them before anyone has a role on the website, with a token from the Azure CLI that may be older than five minutes. They still check the role, and none of them approves a file.
 - Microsoft can take a few minutes to notice a change to a group.
-- Brigalow can't ask about an approver who isn't there. So when a file needs two approvals, the first approver is checked when they approve, and not again when the second one does. If they've been blocked in Brigalow since, their approval doesn't count.
+- Brigalow can't ask about an approver who isn't there. When a file needs two approvals, that matters for the first one. [Decision 0018](0018-two-approvals.md) says what's checked instead.
 - Reading isn't checked again until the session ends.
 - What's waiting is lost if Brigalow restarts in that moment. The person is told to look before they try again.

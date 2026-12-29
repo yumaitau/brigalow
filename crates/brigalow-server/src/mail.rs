@@ -494,6 +494,7 @@ impl Mailer {
             }
         }
         let mut told = BTreeSet::new();
+        let lapsed: BTreeSet<_> = tenant.lapsed_approvals().await?.into_iter().collect();
         for request in &pending {
             let Some(approval) = &request.approval else {
                 continue;
@@ -533,6 +534,10 @@ impl Mailer {
                     continue;
                 }
                 let mut queue = vec![(format!("review:{id}:{to}"), "review")];
+                // They've had that one, and approved it. Now they're needed again.
+                if lapsed.contains(&(id, to.clone())) {
+                    queue.push((format!("again:{id}:{to}"), "review"));
+                }
                 if let Some(h) = due_after(&self.after, waited) {
                     queue.push((format!("remind:{id}:{h}:{to}"), "remind"));
                 }
@@ -1779,12 +1784,14 @@ mod tests {
                     decision: Decision::Approve,
                     reason: Some("Looks fine to me".into()),
                     at: 1_700_000_000,
+                    counts: true,
                 },
                 Decided {
                     actor: "sam".into(),
                     decision: Decision::Deny,
                     reason: Some("Contains hardcoded credential".into()),
                     at: 1_700_000_010,
+                    counts: true,
                 },
             ],
         };

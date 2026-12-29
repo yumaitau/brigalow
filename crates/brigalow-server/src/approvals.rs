@@ -216,6 +216,8 @@ pub(crate) struct RequestTemplate<'a> {
     pub can_decide: bool,
     /// The key it needs can't sign, so approving it is no use.
     pub key_off: bool,
+    /// They approved it before, and that no longer counts.
+    pub asked_again: bool,
     pub why_not: Option<String>,
 }
 /// Where a request came from, with what a reviewer has to check first.
@@ -337,8 +339,11 @@ pub async fn page(
         ),
         None => ("Unavailable".into(), "Unavailable", "Untrusted"),
     };
-    let people = People::load(&tenant, &session.principal.actor, involved(&request)).await?;
     let progress = tenant.progress(id).await?;
+    // Someone whose approval stopped counting is only in the list of decisions.
+    let decided = progress.iter().flat_map(|p| &p.decisions);
+    let names = involved(&request).chain(decided.map(|d| d.actor.as_str()));
+    let people = People::load(&tenant, &session.principal.actor, names).await?;
     let (mut status, mut tone) = status(request.state, request.failure.as_deref());
     if crate::again::blocked(&state, org, &[id])
         .await?
@@ -386,8 +391,16 @@ pub async fn page(
                 let approved = d.decision == Decision::Approve;
                 Entry {
                     who: people.full(&d.actor),
-                    label: if approved { "Approved" } else { "Rejected" },
-                    tone: if approved { "ok" } else { "bad" },
+                    label: match approved {
+                        true if !d.counts => "Approved, but no longer counts",
+                        true => "Approved",
+                        false => "Rejected",
+                    },
+                    tone: match approved {
+                        true if !d.counts => "warn",
+                        true => "ok",
+                        false => "bad",
+                    },
                     at: When(d.at),
                     reason: d.reason.clone(),
                 }
@@ -425,6 +438,9 @@ pub async fn page(
         approval_summary,
         can_decide,
         key_off: never.is_some(),
+        asked_again: progress
+            .as_ref()
+            .is_some_and(|r| outcome::asked_again(r, &session.principal)),
         why_not: request
             .approval
             .as_ref()
@@ -525,6 +541,29 @@ async fn visible_pending(
     let mut requests = state.store.tenant(p.org_id).pending_requests().await?;
     requests.retain(|r| may_list(p, r));
     Ok(requests)
+}
+/// Requests whose requester has since sent another with the same name. A reviewer probably wants the newest one. Folders
+/// have files with the same name in different places, so they're left out. Each file's own page looks harder than this.
+fn outdated(requests: &[SignRequest], in_folders: &HashMap<Uuid, Source>) -> HashSet<Uuid> {
+    let alone = |r: &&SignRequest| !in_folders.contains_key(&r.submission.request_id);
+    let name = |r: &SignRequest| {
+        (
+            r.requester.clone(),
+            r.submission.artifact_name.to_lowercase(),
+        )
+    };
+    let sent = |r: &SignRequest| {
+        let approval = r.approval.as_ref();
+        approval.map(|a| a.expires_at - i64::from(a.rule.ttl_seconds))
+    };
+    let mut newest = HashMap::new();
+    for r in requests.iter().filter(alone) {
+        let last = newest.entry(name(r)).or_insert(None);
+        *last = sent(r).max(*last);
+    }
+    let older = |r: &&SignRequest| newest.get(&name(r)).is_some_and(|last| sent(r) < *last);
+    let older = requests.iter().filter(alone).filter(older);
+    older.map(|r| r.submission.request_id).collect()
 }
 fn is_script(request: &SignRequest) -> bool {
     request
@@ -648,8 +687,10 @@ pub async fn queue(
             .map(|k| k.key.id)
             .collect(),
     };
+    let outdated = outdated(&requests, &sources);
     let (mut mine, mut others) = (vec![], vec![]);
     for r in requests {
+        let replaced = outdated.contains(&r.submission.request_id);
         let source = sources.get(&r.submission.request_id);
         let can_decide = r.approval.as_ref().is_some_and(|a| a.may_decide(p, now));
         let key_off = request_key_off(&r, &active);
@@ -673,7 +714,9 @@ pub async fn queue(
                 .map(|signed| match signed {
                     true => "Changed since it was last signed",
                     false => "Changed since it was rejected",
-                }),
+                })
+                .filter(|_| !replaced)
+                .or(replaced.then_some("They\u{2019}ve sent a newer one since")),
         };
         if can_decide {
             mine.push((row, source));
@@ -755,7 +798,7 @@ async fn too_late(state: &AppState, p: &Principal, id: Uuid) -> Result<Response>
     let people = People::load(&tenant, &p.actor, involved(&request)).await?;
     let how = match request.state {
         RequestState::AwaitingApproval => {
-            "You\u{2019}ve already decided on this one. It still needs someone else.".into()
+            "You\u{2019}ve already decided on this one. If you approved it and want to stop it, ask another reviewer to reject it.".into()
         }
         RequestState::Signing | RequestState::Gating => {
             "It\u{2019}s been approved, and is being signed now.".into()
@@ -836,6 +879,7 @@ pub async fn app_css() -> impl IntoResponse {
 mod tests {
     use super::*;
     use brigalow_core::{
+        approvals::Rule as ApprovalRule,
         keys::{Algorithm, DigestAlgorithm, Key, KeyRecord, KeyState},
         policy::{Format, Policy, Submission, Timestamp},
         Purpose, TrustTier,
@@ -968,6 +1012,37 @@ mod tests {
             attestation: None,
         };
         assert!(!request_key_off(&req, &active));
+
+        let sent = |id, name: &str, who: &str, at| {
+            let rule = ApprovalRule {
+                approvers: vec!["role:approver".into()],
+                required: 1,
+                ttl_seconds: 600,
+            };
+            let mut r = req.clone();
+            r.submission.request_id = Uuid::from_u128(id);
+            r.submission.artifact_name = name.into();
+            r.requester = who.into();
+            r.approval = Approval::new(rule, who.into(), at).ok();
+            r
+        };
+        let waiting = [
+            sent(1, "Fix.ps1", "sam", 100),
+            sent(2, "fix.PS1", "sam", 200),
+            sent(3, "Fix.ps1", "jo", 50),
+            sent(4, "Fix.ps1", "sam", 10),
+        ];
+        let folder = Source {
+            folder: Uuid::from_u128(9),
+            name: "Tools".into(),
+            path: "Old/Fix.ps1".into(),
+            created_at: 1,
+        };
+        let in_folders = HashMap::from([(Uuid::from_u128(4), folder)]);
+        assert_eq!(
+            outdated(&waiting, &in_folders),
+            HashSet::from([Uuid::from_u128(1)])
+        );
 
         req.key = Some(make_key(other_id));
         assert!(request_key_off(&req, &active));

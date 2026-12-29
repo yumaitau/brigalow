@@ -2332,6 +2332,14 @@ async fn role_session(f: &Fixture, actor: &str, roles: Vec<Role>) -> (String, St
         )
         .await
         .unwrap();
+    // An approval only counts from someone whose last sign-in shows that they're an approver.
+    if p.roles.contains(&Role::Approver) {
+        f.store
+            .tenant(org)
+            .remember_sign_in(actor, actor, None, &p.roles, false)
+            .await
+            .unwrap();
+    }
     (format!("__Host-brigalow={org}.{secret}"), csrf)
 }
 async fn json_as(
@@ -3334,6 +3342,17 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
         ..principal.clone()
     };
     let approve = brigalow_core::approvals::Decision::Approve;
+    let approver = [Role::Approver];
+    let arrive = |who: String, roles: Vec<Role>| {
+        let tenant = f.store.tenant(org);
+        async move {
+            tenant
+                .remember_sign_in(&who, &who, None, &roles, false)
+                .await
+                .unwrap()
+        }
+    };
+    arrive(leaver.actor.clone(), approver.to_vec()).await;
     tenant
         .decide(&leaver, id, approve, None, true)
         .await
@@ -3353,6 +3372,85 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
     assert_eq!(done.failure.as_deref(), Some("approver_blocked"));
     assert!(done.output.is_none());
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), before + 2);
+    // AT-APR-05. With two approvals needed, whoever gave the first has to be an approver still when the last one comes.
+    let mut pair = policy_input("pass");
+    pair["name"] = json!("pair");
+    pair["gates"] = json!([]);
+    pair["approval"] = json!({"approvers":["role:approver"],"required":2,"ttl_seconds":600000});
+    let pair: Policy = serde_json::from_str(&json_as(&f, &policies, &admin, pair).await.2).unwrap();
+    let person = |name: &str| brigalow_core::rbac::Principal {
+        actor: format!("[\"https://idp.example\",\"{name}\"]"),
+        ..leaver.clone()
+    };
+    let [first, second, third] = ["first", "second", "third"].map(person);
+    let deny = brigalow_core::approvals::Decision::Deny;
+    for case in ["still", "lost", "away", "later"] {
+        for who in [&first, &second, &third] {
+            arrive(who.actor.clone(), approver.to_vec()).await;
+        }
+        let submission = serde_json::from_value(input(pair.id, vec![7; 32])).unwrap();
+        let prepared = tenant
+            .prepare_sign(&principal, project, submission, true)
+            .await
+            .unwrap();
+        let id = prepared.submission.request_id;
+        let one = tenant.decide(&first, id, approve, None, true).await;
+        assert_eq!(one.unwrap().state, RequestState::AwaitingApproval);
+        // Eleven hours is fine. Thirteen isn't, because they may have left since.
+        let hours = if case == "away" { 13 } else { 11 };
+        sqlx::query("UPDATE brigalow.people SET seen_at=clock_timestamp()-make_interval(hours=>$3) WHERE org_id=$1 AND actor=$2")
+            .bind(org).bind(&first.actor).bind(hours).execute(&f.admin).await.unwrap();
+        if case == "lost" {
+            // They tried to sign in after they were taken out of the group.
+            arrive(first.actor.clone(), vec![Role::Submitter]).await;
+        }
+        let two = tenant.decide(&second, id, approve, None, true).await;
+        let two = two.unwrap();
+        if ["lost", "away"].contains(&case) {
+            assert_eq!(two.state, RequestState::AwaitingApproval, "{case}");
+            let counted = two.approval.unwrap().decisions;
+            assert_eq!(counted.len(), 1);
+            assert!(counted.contains_key(&second.actor));
+            let waiting = tenant.lapsed_approvals().await.unwrap();
+            assert!(waiting.contains(&(id, first.actor.clone())), "{case}");
+            let why: String = sqlx::query_scalar("SELECT entry->'details'->>'reason' FROM brigalow.audit_entries WHERE org_id=$1 AND entry->>'action'='approval.lapsed' AND entry->>'subject'=$2")
+                .bind(org).bind(id.to_string()).fetch_one(&f.admin).await.unwrap();
+            assert_eq!(
+                why,
+                if case == "lost" {
+                    "no_role"
+                } else {
+                    "not_confirmed"
+                }
+            );
+            let progress = tenant.progress(id).await.unwrap().unwrap();
+            let counts: Vec<_> = progress.decisions.iter().map(|d| d.counts).collect();
+            assert_eq!(counts, [false, true]);
+            // Their first decision stays as it was, so it can't turn into a rejection. They can approve it again.
+            let no = tenant.decide(&first, id, deny, Some("No"), true).await;
+            assert!(matches!(no, Err(brigalow_store::Error::Conflict)));
+            let last = if case == "lost" { &third } else { &first };
+            arrive(last.actor.clone(), approver.to_vec()).await;
+            let done = tenant.decide(last, id, approve, None, true).await;
+            assert_eq!(done.unwrap().state, RequestState::Signing, "{case}");
+        } else {
+            assert_eq!(two.state, RequestState::Signing, "{case}");
+        }
+        if case == "later" {
+            // Between the last approval and the signature.
+            arrive(first.actor.clone(), vec![]).await;
+        }
+        brigalow_server::signing::recover_jobs(&worker_state, org)
+            .await
+            .unwrap();
+        let done = finished(&f, org, id).await;
+        let expected = (case == "later").then_some("approver_blocked");
+        assert_eq!(done.failure.as_deref(), expected, "{case}");
+        assert_eq!(done.output.is_some(), case != "later", "{case}");
+    }
+    // Three of the four were signed.
+    let before = before + 3;
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), before);
     let generated = json_as(
         &f,
         &format!("/v1/orgs/{org}/projects/{project}/keys"),

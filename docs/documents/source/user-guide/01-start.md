@@ -487,6 +487,12 @@ Characters nobody can see are marked in **Source** itself. Text in quotes and co
 1. Choose **Approve this script** at the bottom of the screen.
 2. It's signed in a few seconds, unless your organisation needs a second approval.
 
+**If it needs two approvals,** the page says how many it has and who gave them. When the last one comes, Brigalow checks that everyone who approved it earlier is still an approver. If it can't tell, that approval no longer counts, and the page says whose it was. The file waits for one more.
+
+**If you're asked to approve the same file again,** your sign-in hadn't confirmed you for 12 hours when the last approval came. Read it again, and approve it if you still agree. If you don't, leave it and ask another reviewer to reject it, because Brigalow never rewrites a decision.
+
+**If the list says *They've sent a newer one since*,** the same person has sent another file with that name. Open both before you decide. The newer one may replace it.
+
 ## Reject a script
 
 1. Choose **Reject this script**.

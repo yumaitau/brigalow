@@ -773,6 +773,7 @@ fn sample(kind: Sample) -> (Listed, String) {
         decision,
         reason: reason.map(Into::into),
         at: at + 1500,
+        counts: true,
     };
     let request = checked.then(|| Progress {
         state: match kind {
@@ -860,6 +861,50 @@ fn sample(kind: Sample) -> (Listed, String) {
         blocked_since: false,
     };
     (listed, content)
+}
+/// It needs two approvals. Alex gave the first, and it stopped counting before Jo gave the second.
+fn asked_again(viewer: &str) -> PageTemplate {
+    let (mut listed, content) = sample(Sample::Waiting);
+    let progress = listed.request.as_mut().unwrap();
+    let approval = progress.approval.as_mut().unwrap();
+    approval.rule.required = 2;
+    approval.decisions = [("jo".to_string(), Decision::Approve)].into();
+    let decided = |actor: &str, at, counts| Decided {
+        actor: actor.into(),
+        decision: Decision::Approve,
+        reason: None,
+        at,
+        counts,
+    };
+    progress.decisions = vec![
+        decided("alex", NOW - 86400, false),
+        decided("jo", NOW - 600, true),
+    ];
+    shown(&listed, &content, viewer)
+}
+#[test]
+fn an_approval_that_stopped_counting_is_never_shown_as_one_that_does() {
+    let html = |viewer| asked_again(viewer).render().unwrap();
+    let (reviewer, author) = (html("alex"), html("sam"));
+    for page in [&reviewer, &author] {
+        assert!(page.contains("1 of 2: "), "only Jo's counts");
+        assert!(!page.contains("2 of 2"));
+    }
+    assert!(reviewer.contains("You approved this before, and that no longer counts."));
+    assert!(reviewer.contains(">Approve this script</button>"));
+    // Their first decision stays as it was, so there's nothing to reject it with.
+    assert!(!reviewer.contains("popovertarget=\"reject\""));
+    assert!(author.contains("No longer counts"));
+    assert!(author.contains("The approval from Alex"));
+    assert!(author.contains("ask a reviewer to reject it, then upload the corrected one"));
+}
+#[test]
+fn a_policy_that_uploads_need_and_nobody_made_is_named() {
+    let heading = "Uploads can\u{2019}t be signed until this is fixed";
+    assert!(!policies_page(false).contains(heading));
+    // Only the capital letter is wrong, which is hard to see.
+    let page = policies_named(false, "Uploads");
+    assert!(page.contains(heading) && page.contains("<code>Uploads</code>"));
 }
 fn script(kind: Sample, viewer: &str) -> PageTemplate {
     let (listed, content) = sample(kind);
@@ -1421,6 +1466,7 @@ fn request(is_script: bool, rejected: bool) -> RequestTemplate<'static> {
         ],
         can_decide: !rejected,
         key_off: false,
+        asked_again: false,
         why_not: None,
     }
 }
@@ -1826,6 +1872,8 @@ fn pages() -> Vec<(&'static str, String)> {
             render(page.render())
         }),
         ("script-own", render(script(Sample::Waiting, "sam").render())),
+        ("script-asked-again", render(asked_again("alex").render())),
+        ("script-approval-lapsed", render(asked_again("sam").render())),
         ("script-signed", {
             let mut page = script(Sample::Signed, "sam");
             page.outcome.works_until(None, NOW);
@@ -2343,6 +2391,7 @@ fn pages() -> Vec<(&'static str, String)> {
         }),
         ("policies", policies_page(false)),
         ("policies-key-off", policies_page(true)),
+        ("policies-missing", policies_named(false, "Uploads")),
         ("key-in-use", {
             let key = signing_key(103, KeyState::Active, Purpose::Intake);
             let used = [("uploads", false), ("uploads-reviewed", true)];
@@ -2494,6 +2543,10 @@ fn upload_policy(id: u128, name: &str, key: &KeyRecord) -> brigalow_core::policy
 }
 /// The Policies page. If `off`, the key that uploads need has been turned off.
 fn policies_page(off: bool) -> String {
+    policies_named(off, "uploads")
+}
+/// `automatic` is what Brigalow is set to use for uploads, whether or not there's a policy with that name.
+fn policies_named(off: bool, automatic: &str) -> String {
     let key = signing_key(100, KeyState::Active, Purpose::Release);
     let mut offline = signing_key(104, KeyState::Active, Purpose::Release);
     offline.offline = true;
@@ -2582,7 +2635,7 @@ fn policies_page(off: bool) -> String {
         &policies,
         &[window],
         &[
-            (key.project, "uploads".into(), false),
+            (key.project, automatic.into(), false),
             (key.project, "uploads-reviewed".into(), true),
         ],
         vec![

@@ -257,6 +257,19 @@ impl Tenant {
         .await?;
         Ok(ended.rows_affected() as i64)
     }
+    /// Whether anyone who has signed in could manage this organisation. Until somebody can, nobody can give out roles.
+    pub async fn has_administrator(&self) -> Result<bool, Error> {
+        let mut tx = self.begin().await?;
+        let any = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM brigalow.people p LEFT JOIN brigalow.access a ON a.org_id=p.org_id AND a.actor=p.actor
+             WHERE p.org_id=$1 AND 'org_admin'=ANY(p.group_roles||coalesce(a.roles,'{}')) AND NOT coalesce(a.blocked,false))",
+        )
+        .bind(self.org_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(any)
+    }
     pub async fn waiting_for_access(&self) -> Result<i64, Error> {
         let mut tx = self.begin().await?;
         let count = sqlx::query_scalar(

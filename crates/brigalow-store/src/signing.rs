@@ -196,7 +196,7 @@ impl Tenant {
         Ok(())
     }
     /// The parts of a request that the website's database login can't rewrite: the policy it was made under, and who has
-    /// decided, as (actor, whether they approved, whether they've been blocked since).
+    /// decided, as (actor, whether they approved, whether that no longer counts, because they've been blocked or have lost the role).
     pub async fn fixed_facts(
         &self,
         id: Uuid,
@@ -211,13 +211,18 @@ impl Tenant {
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?;
-        let decisions = sqlx::query_as(
-            "SELECT d.actor, d.decision='approve',
-                    EXISTS (SELECT 1 FROM brigalow.access a WHERE a.org_id=d.org_id AND a.actor=d.actor AND a.blocked)
-             FROM brigalow.approval_decisions d WHERE d.org_id=$1 AND d.request_id=$2",
-        )
+        let decisions = sqlx::query_as(concat!(
+            "SELECT d.actor, d.decision='approve', (",
+            crate::approvals::standing!("max(d.decided_at) OVER ()", "$3"),
+            ") IS NOT NULL
+             FROM brigalow.approval_decisions d
+             LEFT JOIN brigalow.people p ON p.org_id=d.org_id AND p.actor=d.actor
+             LEFT JOIN brigalow.access x ON x.org_id=d.org_id AND x.actor=d.actor
+             WHERE d.org_id=$1 AND d.request_id=$2"
+        ))
         .bind(self.org_id)
         .bind(id)
+        .bind(brigalow_core::approvals::COUNTS_FOR_HOURS)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;

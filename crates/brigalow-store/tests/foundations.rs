@@ -993,6 +993,13 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
         .unwrap();
     let rev1 = principal("rev1", vec![Role::Approver]);
     let rev2 = principal("rev2", vec![Role::Approver]);
+    // Nobody can decide without signing in first, and that's what shows they're still an approver.
+    for who in [&rev1, &rev2] {
+        tenant
+            .remember_sign_in(&who.actor, &who.actor, None, &who.roles, false)
+            .await
+            .unwrap();
+    }
     let (r1, r2) = tokio::join!(
         tenant.decide(&rev1, req_dup, Decision::Approve, None, true),
         tenant.decide(&rev1, req_dup, Decision::Approve, None, true),

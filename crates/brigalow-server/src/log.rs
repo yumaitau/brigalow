@@ -268,6 +268,18 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
         "request.rejected" => said("was refused a signature"),
         "request.expired" => said("closed a request nobody decided in time"),
         "request.failed" => said("couldn\u{2019}t finish signing a file"),
+        "approval.lapsed" => (
+            "stopped counting an approval".into(),
+            format!(
+                "{} {}",
+                crate::people::starting(&people.mention(&text("approver"))),
+                match text("reason").as_str() {
+                    "blocked" => "had been blocked",
+                    "no_role" => "was no longer an approver",
+                    _ => "hadn\u{2019}t been confirmed by the sign-in service for 12 hours",
+                }
+            ),
+        ),
         "approval.decided" => {
             let reason = match text("reason") {
                 reason if reason.is_empty() => reason,
@@ -415,10 +427,12 @@ async fn names(
     entries: &[Entry],
 ) -> Result<(People, HashMap<Uuid, (String, bool)>)> {
     let tenant = state.store.tenant(org);
-    let actors = entries
-        .iter()
-        .flat_map(|e| [e.actor.as_str(), e.subject.as_str()]);
-    let people = People::load(&tenant, viewer, actors).await?;
+    let mut actors: Vec<&str> = vec![];
+    for e in entries {
+        actors.extend([e.actor.as_str(), e.subject.as_str()]);
+        actors.extend(e.details["approver"].as_str());
+    }
+    let people = People::load(&tenant, viewer, actors.into_iter()).await?;
     let ids: Vec<Uuid> = entries
         .iter()
         .filter_map(|e| e.subject.parse().ok())

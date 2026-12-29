@@ -15,7 +15,30 @@ pub struct Decided {
     /// Missing on approvals, and on denials made before Brigalow asked for one.
     pub reason: Option<String>,
     pub at: i64,
+    /// False for an approval that stopped counting, because Brigalow couldn't tell that they still had the role.
+    #[serde(default = "yes")]
+    pub counts: bool,
 }
+fn yes() -> bool {
+    true
+}
+/// What's wrong with the approval of `p`, someone in `people` with their row `x` of `access`, or NULL. A sign-in that's
+/// refused is recorded in `people` too. So this knows about a lost role as soon as they, or an administrator, do anything.
+/// `$as_of` is when it has to be true.
+macro_rules! standing {
+    ($as_of:literal, $hours:literal) => {
+        concat!(
+            "CASE WHEN coalesce(x.blocked,false) THEN 'blocked'
+                  WHEN NOT 'approver'=ANY(coalesce(p.group_roles,'{}')||coalesce(x.roles,'{}')) THEN 'no_role'
+                  WHEN coalesce(p.seen_at,'-infinity') < ",
+            $as_of,
+            " - make_interval(hours=>",
+            $hours,
+            ") THEN 'not_confirmed' END"
+        )
+    };
+}
+pub(crate) use standing;
 /// How far a request got, who decided, when and why. For showing people, never for authorising.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Progress {
@@ -33,7 +56,8 @@ macro_rules! progress {
              'closed_at', floor(extract(epoch FROM r.closed_at))::bigint,
              'decisions', coalesce((
                  SELECT jsonb_agg(jsonb_build_object('actor', d.actor, 'decision', d.decision,
-                     'reason', d.reason, 'at', floor(extract(epoch FROM d.decided_at))::bigint)
+                     'reason', d.reason, 'at', floor(extract(epoch FROM d.decided_at))::bigint,
+                     'counts', d.decision='deny' OR coalesce(r.record->'approval'->'decisions' ? d.actor, true))
                      ORDER BY d.decided_at, d.actor)
                  FROM brigalow.approval_decisions d
                  WHERE d.org_id=r.org_id AND d.request_id=r.id), '[]'::jsonb)) END"
@@ -294,6 +318,33 @@ impl Tenant {
             tx.commit().await?;
             return Err(Error::Conflict);
         }
+        // What they said before stays as it was. It can't become a rejection, because decisions are never rewritten.
+        let before: Option<String> = sqlx::query_scalar(
+            "SELECT decision FROM brigalow.approval_decisions WHERE org_id=$1 AND request_id=$2 AND actor=$3",
+        )
+        .bind(self.org_id)
+        .bind(id)
+        .bind(&p.actor)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if before.is_some() && decision == Decision::Deny {
+            return Err(Error::Conflict);
+        }
+        // This one would be the last that's needed, so everyone who approved it earlier has to be an approver still.
+        if approval.clone().decide(p, decision, now) == Ok(Status::Approved) {
+            let earlier: Vec<String> = approval.decisions.keys().cloned().collect();
+            for (actor, why) in self.lapsed(&mut tx, &earlier).await? {
+                approval.decisions.remove(&actor);
+                self.append(
+                    &mut tx,
+                    "system",
+                    "approval.lapsed",
+                    &id.to_string(),
+                    serde_json::json!({"approver":actor,"reason":why}),
+                )
+                .await?;
+            }
+        }
         let status = approval.decide(p, decision, now).map_err(|e| {
             if e == brigalow_core::approvals::Error::Forbidden {
                 Error::Forbidden
@@ -304,7 +355,8 @@ impl Tenant {
         let reason =
             brigalow_core::approvals::reason(decision, reason).map_err(|_| Error::Invalid)?;
         sqlx::query(
-            "INSERT INTO brigalow.approval_decisions (org_id,request_id,actor,decision,reason) VALUES ($1,$2,$3,$4,$5)",
+            "INSERT INTO brigalow.approval_decisions (org_id,request_id,actor,decision,reason) VALUES ($1,$2,$3,$4,$5)
+             ON CONFLICT (org_id,request_id,actor) DO NOTHING",
         )
         .bind(self.org_id)
         .bind(id)
@@ -375,6 +427,44 @@ impl Tenant {
         .await?;
         tx.commit().await?;
         Ok(request)
+    }
+    /// Which of these approvers can't be counted now, and why.
+    async fn lapsed(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        actors: &[String],
+    ) -> Result<Vec<(String, String)>, Error> {
+        if actors.is_empty() {
+            return Ok(vec![]);
+        }
+        Ok(sqlx::query_as(concat!(
+            "SELECT actor, why FROM (SELECT a.actor, ",
+            standing!("clock_timestamp()", "$3"),
+            " AS why FROM unnest($2::text[]) a(actor)
+               LEFT JOIN brigalow.people p ON p.org_id=$1 AND p.actor=a.actor
+               LEFT JOIN brigalow.access x ON x.org_id=$1 AND x.actor=a.actor) s
+             WHERE why IS NOT NULL ORDER BY actor"
+        ))
+        .bind(self.org_id)
+        .bind(actors)
+        .bind(brigalow_core::approvals::COUNTS_FOR_HOURS)
+        .fetch_all(&mut **tx)
+        .await?)
+    }
+    /// Requests that are still waiting, with everyone whose approval stopped counting.
+    pub async fn lapsed_approvals(&self) -> Result<Vec<(Uuid, String)>, Error> {
+        let mut tx = self.begin().await?;
+        let rows = sqlx::query_as(
+            "SELECT d.request_id, d.actor FROM brigalow.sign_requests r
+             JOIN brigalow.approval_decisions d ON d.org_id=r.org_id AND d.request_id=r.id
+             WHERE r.org_id=$1 AND r.state='awaiting_approval' AND d.decision='approve'
+               AND NOT coalesce(r.record->'approval'->'decisions' ? d.actor, true)",
+        )
+        .bind(self.org_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows)
     }
     /// Closes requests nobody decided in time, and returns them.
     pub async fn expire_requests(&self) -> Result<Vec<SignRequest>, Error> {

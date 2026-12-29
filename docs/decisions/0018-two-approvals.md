@@ -1,0 +1,36 @@
+# 0018: Check earlier approvers again when the last approval comes
+
+Date: 30 December 2026. Status: accepted.
+
+## The problem
+
+A policy can need two approvals, so that nobody can get a file signed with the help of one other person. Someone could approve a file, be taken out of the approvers' group, and still count as one of the two days later. That's a two-person rule with one valid person.
+
+## What we chose
+
+Brigalow can't ask the sign-in service about someone who isn't there. That needs permission to read the directory, which [decision 0017](0017-checking-access-again.md) turned down. But every sign-in already records the person's roles and the time, including a sign-in that's refused.
+
+So when an approval would complete the number that's needed, Brigalow looks at everyone who approved earlier. Their approval stops counting if:
+
+| Reason | In the log |
+| --- | --- |
+| They're blocked | `blocked` |
+| They had no Approver role at their last sign-in, and an administrator hasn't given it to them | `no_role` |
+| The sign-in service last confirmed them over 12 hours ago | `not_confirmed` |
+
+The new approval is saved and the request keeps waiting. Another approver can complete it, or the first can sign in and approve again. The first two reasons are checked again just before signing, from tables that the request's own record can't change.
+
+Twelve hours covers two people on the same working day. A longer time would leave a leaver's approval counting overnight. A shorter one would ask people again who approved before lunch.
+
+## What we didn't choose
+
+- **Refusing the last approval.** The file would then depend on the first approver coming back, and they may have left.
+- **Failing the request.** The author would have to start again because somebody had a day off.
+- **A setting for the time.** One more thing to get wrong, and a long value would quietly switch the check off.
+- **Letting people turn an earlier approval into a rejection.** Decisions are insert-only. Any other approver can reject it.
+
+## What's left
+
+If someone is only removed in Entra ID and hasn't tried to sign in since, an approval they've already given can count for up to 12 hours after their last sign-in. Blocking them in Brigalow ends that at once.
+
+It changes nothing in the database, so an earlier version can still run on it. That version counts approvals the old way.
