@@ -1581,11 +1581,18 @@ $asked = @(foreach ($c in $seen.Commands) {
 })
 $loadsAnything = @($asked | Where-Object { -not $windowsReads.ContainsKey($_) }).Count
 $loadsFunctions = @(@($asked) + @($reads) | Where-Object { $_ -and $_ -notmatch $noFunctions }).Count
+# One finding for all of these. A long script can have dozens, and they'd hide the ones that matter more.
+$replaced = @()
 foreach ($c in $ownCalls) {
     $own = $c.GetCommandName()
     if ($own -notmatch '-') { Add-Finding 'not-plain' 'medium' "Calls its own function $own. Windows can have a command with the same short name, and would run that. A name like Get-Total, with a dash, is safer" $c.Extent.StartLineNumber }
     elseif (($own -match $otherNames -and $own -notmatch $onlyRead) -or $own -match $otherReads) { Add-Finding 'not-plain' 'medium' "Calls its own function $own, which could also be the name of a Windows command" $c.Extent.StartLineNumber }
-    elseif ($loadsAnything -or ($loadsFunctions -and ($own -notmatch $onlyRead -or $own -match $families))) { Add-Finding 'not-plain' 'medium' "Calls its own function $own, and can load a Windows module that has a command of the same name" $c.Extent.StartLineNumber }
+    elseif ($loadsAnything -or ($loadsFunctions -and ($own -notmatch $onlyRead -or $own -match $families))) { $replaced += $c }
+}
+if ($replaced) {
+    $names = @($replaced | ForEach-Object { $_.GetCommandName() } | Select-Object -Unique)
+    $shown = if ($names.Count -gt 3) { "$($names[0..1] -join ', ') and $($names.Count - 2) more" } else { $names -join ', ' }
+    Add-Finding 'not-plain' 'medium' "Can load a Windows module, which could replace the script's own functions: $shown" $replaced[0].Extent.StartLineNumber
 }
 # A module manifest has no commands, but it can name files that run as soon as someone imports the module. PowerShell
 # checks the signature on a script, but never on a program. A signature doesn't cover a file's name, so a script that's

@@ -470,6 +470,11 @@ $path = Join-Path ([IO.Path]::GetTempPath()) 'rule.ps1xml'
 [IO.File]::WriteAllText($path, "<Types>`n<!-- one`ntwo --><ScriptBlock># n</ScriptBlock><ScriptBlock># n</ScriptBlock><ScriptBlock>`$x = 1 <!-- a`nb`nc -->`nRemove-Item a</ScriptBlock>`n<Script>Stop-Computer</Script>`n<CodeMethod><TypeName>Bad.Thing</TypeName></CodeMethod></Types>")
 $places = @((& "$PSScriptRoot/analyse.ps1" $path | ConvertFrom-Json).findings | Sort-Object line | ForEach-Object { "$($_.line) $(($_.detail -split '[ ,]')[1])" }) -join '; '
 if ($places -ne '6 Remove-Item; 7 Stop-Computer; 8 compiled') { $failed++; Write-Output "WRONG (lines): $places" }
+# A long script gets one finding for all its functions, not one each.
+$path = Join-Path ([IO.Path]::GetTempPath()) 'many.ps1'
+[IO.File]::WriteAllText($path, ((1..5 | ForEach-Object { "function Set-Thing$_ { $_ }" }) -join "`n") + "`nGet-Volume`n" + ((1..5 | ForEach-Object { "Set-Thing$_" }) -join "`n"))
+$many = @((& "$PSScriptRoot/analyse.ps1" $path | ConvertFrom-Json).findings | Where-Object rule -eq 'not-plain')
+if ($many.Count -ne 1 -or $many[0].line -ne 7 -or $many[0].detail -notlike '*Set-Thing1, Set-Thing2 and 3 more') { $failed++; Write-Output "WRONG (many): $($many.detail -join ',')" }
 # The sandbox starts the rules by themselves for each upload, which isn't quite the same as calling them from here.
 $path = Join-Path ([IO.Path]::GetTempPath()) 'alone.ps1xml'
 [IO.File]::WriteAllText($path, '<Types><Type><Name>x; Remove-Item C:\a #</Name></Type></Types>')
@@ -482,6 +487,6 @@ foreach ($code in $secrets) {
     # Findings are shown to everyone who can open the file, and go in emails and logs.
     if ("$($found.detail)" -match 'Winter|Ab3Ab3|EXAMPLE') { $failed++; 'A finding repeated the password' }
 }
-$total = 2 + $secrets.Count + $reads.Count + $notJustReads.Count + $clean.Count + $review.Count + $tricks.Count + $block.Count + $loads.Count + $plain.Count + $layouts.Count + $riskyLayouts.Count + $blockedLayouts.Count
+$total = 3 + $secrets.Count + $reads.Count + $notJustReads.Count + $clean.Count + $review.Count + $tricks.Count + $block.Count + $loads.Count + $plain.Count + $layouts.Count + $riskyLayouts.Count + $blockedLayouts.Count
 Write-Output "$($total - $failed) of $total script rules correct"
 exit [int]($failed -gt 0)
