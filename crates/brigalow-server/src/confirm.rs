@@ -16,14 +16,16 @@ use axum::{
     http::{header, Method, StatusCode},
     middleware::Next,
     response::{Html, IntoResponse, Response},
-    Json,
 };
 use brigalow_core::rbac::Role;
+use brigalow_store::identity::Credential;
 use uuid::Uuid;
 
 /// How long an answer from the sign-in service counts for, in seconds.
 pub(crate) const COUNTS_FOR: i64 = 300;
 const MOST: usize = 65_536;
+/// More than any of these pages has.
+const MOST_FIELDS: usize = 200;
 
 /// The browser goes to the sign-in service from this page. A form can't be sent on to another site.
 #[derive(Template)]
@@ -39,35 +41,44 @@ pub(crate) struct ResumeTemplate {
     pub fields: Vec<(String, String)>,
 }
 
-enum Kind {
-    Page,
-    Api,
-}
-/// What needs a fresh answer: deciding, and anything that gives someone or something more than it had.
-fn matters(path: &str) -> Option<(Uuid, Kind)> {
+/// The pages that need a fresh answer: deciding, and anything that gives someone or something more than it had. One
+/// that's missing here, or written in some other way, isn't let through. It's refused by the page itself.
+fn matters(path: &str) -> Option<Uuid> {
     let parts: Vec<_> = path.trim_start_matches('/').split('/').collect();
-    let (org, kind) = match parts.as_slice() {
-        ["v1", "orgs", org, "requests", _, "decisions"] => (org, Kind::Api),
+    match parts.as_slice() {
         ["orgs", org, "requests" | "scripts", _, "decisions"]
         | ["orgs", org, "scripts", _, "read"]
         | ["orgs", org, "users" | "keys", _]
-        | ["orgs", org, "keys" | "policies" | "retention"] => (org, Kind::Page),
-        _ => return None,
-    };
-    Some((org.parse().ok()?, kind))
+        | ["orgs", org, "keys" | "policies" | "retention" | "windows"] => org.parse().ok(),
+        _ => None,
+    }
+}
+/// What each action asks for itself, whatever way the request came. `first` only saves people from seeing this.
+pub(crate) fn needed(session: &Credential) -> Result<(), WebError> {
+    match auth::now() - session.confirmed_at <= COUNTS_FOR {
+        true => Ok(()),
+        false => Err(WebError(StatusCode::PRECONDITION_REQUIRED)),
+    }
 }
 /// Taking something away never waits. In an emergency, the sign-in service may be what's broken.
 fn urgent(fields: &[(String, String)]) -> bool {
+    let blank = |wanted: &str| {
+        fields
+            .iter()
+            .any(|(name, v)| name == wanted && v.trim().is_empty())
+    };
     fields
         .iter()
         .any(|(name, v)| name == "do" && ["block", "sign_out", "stop", "disable"].contains(&&**v))
+        // This keeps every file.
+        || (blank("signed") && blank("other"))
 }
 pub async fn first(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let path = request.uri().path().to_owned();
     let asked = (request.method() == Method::POST)
         .then(|| matters(&path))
         .flatten();
-    let Some((org, kind)) = asked else {
+    let Some(org) = asked else {
         return next.run(request).await;
     };
     // Whoever has no session is refused by the page itself. So are builds and API tokens, which can't do any of this.
@@ -76,26 +87,30 @@ pub async fn first(State(state): State<AppState>, request: Request, next: Next) 
         Ok(None) => return next.run(request).await,
         Err(error) => return error.into_response(),
     };
-    if auth::now() - session.confirmed_at <= COUNTS_FOR {
+    if needed(&session).is_ok() {
         return next.run(request).await;
-    }
-    if matches!(kind, Kind::Api) {
-        let status = StatusCode::PRECONDITION_REQUIRED;
-        return (status, Json(web::refusal(status))).into_response();
     }
     let (parts, body) = request.into_parts();
     let Ok(body) = to_bytes(body, MOST).await else {
         return WebError(StatusCode::PAYLOAD_TOO_LARGE).into_response();
     };
-    let fields: Vec<(String, String)> = url::form_urlencoded::parse(&body).into_owned().collect();
+    let fields: Vec<(String, String)> = url::form_urlencoded::parse(&body)
+        .into_owned()
+        .take(MOST_FIELDS + 1)
+        .collect();
     let token = fields.iter().find(|(name, _)| name == "csrf");
     let ours = web::check_origin(&state, &parts.headers).is_ok()
         && web::csrf(&session, token.map(|(_, v)| v.as_str())).is_ok();
     // The page refuses a request that another site made. It must never be kept and sent again with a good token.
-    if urgent(&fields) || !ours {
+    if urgent(&fields) || !ours || fields.len() > MOST_FIELDS {
         return next.run(Request::from_parts(parts, Body::from(body))).await;
     }
+    let turn = web::count(&state, &session).await;
+    if let Err(error) = turn {
+        return error.into_response();
+    }
     let kept = Resume {
+        csrf: session.csrf.clone().unwrap_or_default(),
         actor: session.principal.actor.clone(),
         roles: session.principal.roles.clone(),
         path,
@@ -161,7 +176,7 @@ pub(crate) fn lost(org: Uuid) -> Response {
     page(
         StatusCode::SERVICE_UNAVAILABLE,
         "Check whether that was saved",
-        "Brigalow was interrupted while it was checking your access. What you chose probably wasn\u{2019}t saved, so look before you try again.".into(),
+        "Brigalow couldn\u{2019}t finish checking your access. That can happen if you chose something in another tab at the same time. This one probably wasn\u{2019}t saved, so look before you try again.".into(),
         vec![(format!("/orgs/{org}"), "Back to Brigalow")],
     )
 }
@@ -203,10 +218,10 @@ mod tests {
             "keys/2",
             "policies",
             "retention",
+            "windows",
         ] {
             assert!(needs(path), "{path}");
         }
-        assert!(matters(&format!("/v1/orgs/{org}/requests/2/decisions")).is_some());
         for path in [
             "scripts",
             "scripts/2/stop",
@@ -224,6 +239,13 @@ mod tests {
             .into_iter()
             .any(doing));
         assert!(!urgent(&[("reason".into(), "block".into())]));
+        let keep = |signed: &str| {
+            urgent(&[
+                ("signed".into(), signed.into()),
+                ("other".into(), String::new()),
+            ])
+        };
+        assert!(keep("") && !keep("30"));
     }
     #[test]
     fn going_back_leads_to_the_page_with_the_form() {

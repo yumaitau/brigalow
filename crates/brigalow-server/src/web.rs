@@ -337,6 +337,10 @@ fn error_page(status: StatusCode, path: &str, changing: bool) -> Option<Response
             "This file has been deleted",
             "It was older than your organisation keeps files. Its page still says what happened to it. Copies already on computers keep working.",
         ),
+        StatusCode::PRECONDITION_REQUIRED => (
+            "Brigalow couldn\u{2019}t check your access",
+            "Nothing was saved. Go back, refresh the page and try again. Tell your administrator if it keeps happening.",
+        ),
         StatusCode::PAYLOAD_TOO_LARGE => (
             "That upload is too big",
             "Each file can be up to 20 MB (50 MB for a program or installer), and one upload up to 100 MB. Upload fewer or smaller files.",
@@ -507,6 +511,10 @@ pub(crate) fn check_origin(state: &AppState, headers: &HeaderMap) -> Result<()> 
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     Ok(())
+}
+/// Counts a request towards someone's limit, for one that its own page won't see.
+pub(crate) async fn count(state: &AppState, session: &Credential) -> Result<()> {
+    crate::rate_limit::check(state, &session.principal, &session.id.to_string()).await
 }
 /// The session a browser has, if it has one that works. It doesn't count towards the person's limit, because the page
 /// itself does that.
@@ -938,7 +946,7 @@ pub async fn login(
 }
 pub(crate) fn login_cookie(browser: &str) -> Result<header::HeaderValue> {
     format!(
-        "__Host-brigalow-login={browser}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=300"
+        "__Host-brigalow-login={browser}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=900"
     )
     .parse()
     .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))
@@ -1034,9 +1042,12 @@ async fn start_session(
     state: &AppState,
     org: Uuid,
     person: &auth::SignedIn,
+    csrf: Option<String>,
 ) -> Result<(header::HeaderValue, String)> {
     let token = auth::random_secret();
-    let csrf = auth::random_secret();
+    let csrf = csrf
+        .filter(|c| !c.is_empty())
+        .unwrap_or_else(auth::random_secret);
     let (tenant, actor) = (state.store.tenant(org), &person.principal.actor);
     tenant
         .issue_credential_from(
@@ -1070,7 +1081,7 @@ pub async fn cli(
         .ok_or(WebError(StatusCode::UNAUTHORIZED))?;
     let mut person = identity(&state)?.cli(org, &provider, token).await?;
     admit(&state, org, &mut person).await?;
-    let (cookie, csrf) = start_session(&state, org, &person).await?;
+    let (cookie, csrf) = start_session(&state, org, &person, None).await?;
     let mut response = Json(serde_json::json!({
         "csrf": csrf, "expires_at": person.expires, "actor": person.principal.actor, "roles": person.principal.roles
     }))
@@ -1087,10 +1098,10 @@ pub async fn complete(
     check_origin(&state, &headers)?;
     let home = format!("/orgs/{org}");
     let identity = identity(&state)?;
-    let (mut waiting, mut again) = (None, false);
+    let mut waiting = None;
+    let again = query.state.starts_with(auth::oidc::AGAIN);
     let attempt = match cookie(&headers, "__Host-brigalow-login") {
         Some(browser) => {
-            again = browser.starts_with(auth::oidc::AGAIN);
             waiting = identity.waiting(&query.state, &browser).await;
             identity
                 .complete(org, &provider, &query.state, &query.code, &browser)
@@ -1108,7 +1119,7 @@ pub async fn complete(
         Err(_) if waiting.is_some() => {
             return Ok(crate::confirm::no_answer(&waiting.unwrap_or_default()))
         }
-        // It was already used, or Brigalow restarted and forgot what was waiting.
+        // It was already used, it took too long, another tab started one since, or Brigalow restarted.
         Err(_) if again => return Ok(crate::confirm::lost(org)),
         // The form was sent twice, and the first one already signed them in.
         Err(_) if session(&state, &headers, org).await.is_ok() => {
@@ -1140,7 +1151,9 @@ pub async fn complete(
     if !lost.is_empty() {
         tenant.sign_out_everywhere("system", &actor).await?;
     }
-    let (cookie, csrf) = start_session(&state, org, &person).await?;
+    // The same person in the same browser, so the pages in their other tabs go on working.
+    let kept = resume.as_ref().map(|r| r.csrf.clone());
+    let (cookie, csrf) = start_session(&state, org, &person, kept).await?;
     let mut response = match resume {
         Some(_) if !lost.is_empty() => crate::confirm::changed(org, &lost),
         Some(kept) => {

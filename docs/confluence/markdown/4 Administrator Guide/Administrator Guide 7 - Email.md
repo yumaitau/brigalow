@@ -17,6 +17,7 @@ Brigalow can email people from a Microsoft 365 mailbox when something needs them
 | Reviewers | A file needs their decision. Again after 24 hours, and 24 hours before it closes |
 | Whoever uploaded it | A reviewer approves or rejects it, or nobody decides in time |
 | Administrators | Someone is waiting for access |
+| Every administrator, including the one who did it | Someone is made an approver or administrator on the **Users** page. It says who by. Roles from groups are in Entra ID’s log, not here |
 | Administrators | Nobody can approve a file |
 | Administrators | A signed file turns up on a threat list |
 | Administrators | Someone chooses when old files will be deleted |

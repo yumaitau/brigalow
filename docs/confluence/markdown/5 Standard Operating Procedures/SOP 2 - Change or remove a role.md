@@ -11,7 +11,7 @@
 
 2.  For a role with a **tick box**, tick or untick it and choose **Save access**. The types of file they can upload are on the same page.
 
-3.  For a role with a **padlock**, choose the link to its group, change the members there, then come back and choose **Only sign them out**.
+3.  For a role with a **padlock**, choose the link to its group, change the members there, then come back and choose **Only sign them out**. Even if you forget that, they can’t approve anything once Microsoft has noticed the change, but they could go on reading for up to an hour.
 
     ![A role from a group has a padlock. A role given in Brigalow has a tick box](images/user.png)
 

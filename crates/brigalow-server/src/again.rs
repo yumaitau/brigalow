@@ -519,7 +519,10 @@ pub async fn read(
     }
     let page = format!("/orgs/{org}/scripts/{id}");
     let reason = match form.action.as_str() {
-        "fine" => None,
+        "fine" => {
+            crate::confirm::needed(&session)?;
+            None
+        }
         // Kept for good in the audit log, so nothing that could disguise what it says.
         "stop" => match crate::people::clean(&form.reason, 1000) {
             Some(reason) => Some(reason),

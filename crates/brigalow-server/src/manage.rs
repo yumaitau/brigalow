@@ -1033,6 +1033,7 @@ pub async fn create_key_form(
     if !credential.principal.allows(Action::ManageKey) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
+    crate::confirm::needed(&credential)?;
     let tenant = state.store.tenant(org);
     let render_err = |msg: String| async {
         let shell = Shell::load(&state, org, &credential, "keys").await?;
@@ -1294,6 +1295,9 @@ pub async fn mutate_key_form(
     web::csrf(&credential, Some(&input.csrf))?;
     if !credential.principal.allows(Action::ManageKey) {
         return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    if input.action != "disable" {
+        crate::confirm::needed(&credential)?;
     }
     let tenant = state.store.tenant(org);
     let mut record = tenant
@@ -1760,6 +1764,7 @@ pub async fn create_policy_form(
     if !credential.principal.allows(Action::ManageProject) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
+    crate::confirm::needed(&credential)?;
     let tenant = state.store.tenant(org);
     let can_manage_keys = credential.principal.allows(Action::ManageKey);
     let render_err = |msg: String| async {
@@ -1960,6 +1965,7 @@ pub async fn create_window_form(
     if !credential.principal.allows(Action::ManageKey) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
+    crate::confirm::needed(&credential)?;
     let tenant = state.store.tenant(org);
     let can_manage_projects = credential.principal.allows(Action::ManageProject);
     let render_err = |msg: String| async {

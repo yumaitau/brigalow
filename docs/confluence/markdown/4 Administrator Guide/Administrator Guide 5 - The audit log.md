@@ -50,7 +50,43 @@ New malware signatures arrive only when you rebuild the sandbox image (SOP 12). 
 
 To see what one key signed, open **Keys**, choose the key, then **See the files it signed**. The list covers files people upload. Signatures your build system asked for are in **Approvals** and the audit log.
 
-## 5.3 Give an assessor evidence
+## 5.3 Prove who approved one file
+
+For an auditor who has a file from a server and has to show who let it be signed. You need the **Auditor** role. This works after Brigalow has deleted its own copy, too.
+
+1.  On the server, work out the file’s fingerprint in PowerShell, and check its signature:
+
+    ``` powershell
+    Get-FileHash .\Restart-Spooler.ps1
+    Get-AuthenticodeSignature .\Restart-Spooler.ps1 | Format-List Status, SignerCertificate, TimeStamperCertificate
+    ```
+
+    `Valid` means nobody has changed it since it was signed.
+
+2.  In Brigalow, open **Scripts**, then **Signed files**. Paste the fingerprint into the search box and choose **Search**. One result means that this exact file came from Brigalow.
+
+3.  Choose its name. The page says who uploaded it, who approved it and when, and what the checks found. **Passed every check** means that no person approved it.
+
+4.  Choose **See who downloaded it**. The fingerprint there is the signed copy’s, so it’s the one from step 1. The one on the file’s own page is the original’s, before the signature was added, so it’s different.
+
+5.  Open **Audit log** and search for the file’s name. Choose **Entry** beside the approval to see it exactly as it was stored.
+
+6.  To show that the log hasn’t been changed, get the evidence file and check it, as in the next section.
+
+**If the search finds nothing,** the file was changed after it was signed, or something else signed it. It could also have been signed before Brigalow’s database was restored from a backup. Your SIEM still has that:
+
+```kusto
+let id = toscalar(Brigalow_CL
+  | where Action == "script.downloaded" and tostring(Details.signed_sha256) == tolower("<fingerprint>")
+  | project Subject | take 1);
+Brigalow_CL | where Subject == id | project TimeGenerated, ActorName, Action, Details | order by TimeGenerated asc
+```
+
+If that finds nothing either, look at who the certificate belongs to. If it’s yours, tell your security team straight away (SOP 9).
+
+Keep a picture of the file’s page, the evidence file and the last entry’s `EntryHash` from your SIEM together.
+
+## 5.4 Give an assessor evidence
 
 ![Giving an assessor evidence](images/guide-audit.png)
 
@@ -67,16 +103,16 @@ The assessor checks the evidence file with the `brig` tool:
 brig audit verify brigalow-audit.jsonl
 ```
 
-It says how many entries it checked, then prints the last entry’s number and hash. The entry with that number in the SIEM should have the same hash. If the SIEM has later entries from before the file was downloaded, some are missing from the end of the file.
+It says how many entries it checked and when the file was made, then prints the last entry’s number and hash. **Check that the time is when you downloaded it.** Every download ends with an entry about itself, so the tool warns you if that’s missing. The entry with that number in the SIEM should have the same hash. If the SIEM has later entries from before the file was downloaded, some are missing from the end of the file.
 
-## 5.4 What that check proves, and what it doesn’t
+## 5.5 What that check proves, and what it doesn’t
 
 | Question | Does it answer it? |
 |----|----|
 | Was any entry changed? | Yes |
 | Was any entry taken out of the middle, or moved? | Yes |
 | Did someone who controls the database rewrite the whole log? | **No.** You need a second copy to compare with |
-| Are entries missing from the end? | **No.** You need a second copy to compare with |
+| Are entries missing from the end? | **Not for certain.** It shows when the file was made, and warns if the file doesn’t end with its own download. Only a second copy proves it |
 
 There are two ways to get that second copy:
 

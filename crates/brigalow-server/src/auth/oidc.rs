@@ -47,7 +47,7 @@ fn authorize_url(
         .append_pair("nonce", nonce);
     Ok(url)
 }
-/// What a browser's half of a sign-in starts with, if something they sent is waiting for it.
+/// What a sign-in's `state` starts with, if something they sent is waiting for it.
 pub const AGAIN: &str = "again-";
 pub(super) struct Pending {
     org: Uuid,
@@ -68,6 +68,8 @@ pub struct Resume {
     pub roles: Vec<Role>,
     pub path: String,
     pub fields: Vec<(String, String)>,
+    /// Their other tabs have this in them, so the new session keeps it.
+    pub csrf: String,
 }
 /// Someone who has just signed in, and where they were going.
 pub struct Completed {
@@ -138,7 +140,9 @@ impl Identity {
         let h = a.human.as_ref().ok_or(AuthError)?;
         let pkce = random_secret();
         let nonce = random_secret();
-        let state = random_secret();
+        // It says which kind of sign-in this is, even if a restart or another tab means that nothing else here can.
+        let mark = resume.as_ref().map_or("", |_| AGAIN);
+        let state = format!("{mark}{}", random_secret());
         let mut url = authorize_url(
             &h.authorization_url,
             &h.client_id,
@@ -155,11 +159,13 @@ impl Identity {
         if let Some(login) = login.filter(|_| !url.query_pairs().any(|(k, _)| k == "login_hint")) {
             url.query_pairs_mut().append_pair("login_hint", login);
         }
-        // The browser remembers which kind this is, even if a restart means that this server doesn't.
-        let mark = resume.as_ref().map_or("", |_| AGAIN);
-        let browser = format!("{mark}{}", random_secret());
+        let browser = random_secret();
         let mut pending = self.pending.lock().await;
         pending.retain(|_, p| p.expires > Instant::now());
+        // One for each person, so nobody can fill this up. A browser can only finish its latest one anyway.
+        if let Some(new) = &resume {
+            pending.retain(|_, p| p.resume.as_ref().is_none_or(|r| r.actor != new.actor));
+        }
         if pending.len() >= 1024 {
             return Err(AuthError);
         }
@@ -171,7 +177,9 @@ impl Identity {
                 browser_hash: hash(&browser),
                 nonce,
                 pkce,
-                expires: Instant::now() + Duration::from_secs(300),
+                // Long enough for a second factor, for someone who's in the middle of something.
+                expires: Instant::now()
+                    + Duration::from_secs(if resume.is_some() { 900 } else { 300 }),
                 next,
                 resume,
             },

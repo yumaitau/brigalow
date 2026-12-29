@@ -299,6 +299,10 @@ pub async fn change(
         page.other = form.other.chars().take(20).collect();
         return Ok((StatusCode::UNPROCESSABLE_ENTITY, html(&page)?).into_response());
     };
+    // Emptying both boxes stops anything being deleted, and that never waits.
+    if signed.or(other).is_some() {
+        crate::confirm::needed(&session)?;
+    }
     state
         .store
         .tenant(org)

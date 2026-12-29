@@ -633,6 +633,9 @@ pub async fn change(
     let (tenant, by) = (state.store.tenant(org), &session.principal.actor);
     let access = user.access.clone();
     let action = all("do").first().cloned().unwrap_or_default();
+    if !["block", "sign_out"].contains(&action.as_str()) {
+        crate::confirm::needed(&session)?;
+    }
     match action.as_str() {
         "save" => {
             let roles = all("role")

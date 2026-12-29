@@ -9,17 +9,23 @@
 
 **Before you start**
 
-- Read what’s changed, and look for new settings.
+- Read `docs/changes.md` in the new version. For each version, it says what’s new, whether it changes the database, and what you have to do.
 - Check that the test site has run the new version for at least a few days.
 - Tell people when it will happen. Anyone partway through signing in will have to start again.
 
 **Steps**
 
-1.  Note the time, and the version you have now, which `git rev-parse HEAD` shows. If you had to go back, you’d restore the database to this moment and build that version.
+1.  Note the time, and the version you have now. It’s at the bottom of Brigalow’s **Help** page, from version 1.83 on. In the folder you installed from, `git describe --tags --always` shows it too. If you had to go back, you’d build that version, and restore the database to this moment if the upgrade had changed it.
 
 2.  Download the audit log as evidence (SOP 13).
 
-3.  Get the new version: `git fetch --tags`, then check out the version you tested.
+3.  Get the version you tested. This lists them, then moves to one:
+
+    ``` bash
+    git fetch --tags
+    git tag --sort=version:refname
+    git checkout v1.83
+    ```
 
 4.  Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**.
 
@@ -49,7 +55,7 @@
 1.  Keep the new version’s folder for every `deploy` command, because the older tool may not know which database this site has. Get the version you had before in a second folder, and build both images from there (step 5):
 
     ``` bash
-    git worktree add ../brigalow-earlier <the version you had> && cd ../brigalow-earlier
+    git worktree add ../brigalow-earlier v1.82 && cd ../brigalow-earlier   # the version you had
     ```
 
 2.  Go back to the first folder and run `source "$W/app-command"`. If the upgrade didn’t change the database, that’s all.

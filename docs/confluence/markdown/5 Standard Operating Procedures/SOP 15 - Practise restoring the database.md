@@ -82,6 +82,8 @@ Everything since the time you restore to is lost from Brigalow: uploads, decisio
 
 8.  Sign a test file. Look on the **Scripts** page for anything people sent since the time you restored to, and ask them to send it again.
 
+**Tell your auditors.** The log goes on from the last entry in the copy, so your SIEM now has two entries for some numbers: one from before the restore, and one from after. An entry called `database.moved` marks where the second lot starts, and says which was the last entry in the copy. In the SIEM, `TimeGenerated` tells them apart. The first ones are now the only record of what was lost, so keep them.
+
 The old server isn’t touched, so keep it until you’re sure. To go back to it, run step 5 with its name. If you delete it, running `deploy --stage azure` one day makes it again, empty. The site doesn’t use that one, so you can delete it again.
 
 > **Good:** We did this on Azure on 29 December 2026. The copy was ready in 7 minutes, and moving to it took another 5 and a half. A file that was stopped before the backup was still stopped, and a new one was signed.

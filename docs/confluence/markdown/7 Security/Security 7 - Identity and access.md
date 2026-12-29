@@ -9,6 +9,7 @@
 - **People are identified by their permanent ID,** not their name or email address, which can change or be reused.
 - **Sessions** last an hour at most. The token is stored only as a hash, and that record is deleted 30 days after the session ends. The audit log still says who signed in.
 - **Changing or blocking someone** ends their sessions at the same moment.
+- **Before a decision, or anything that gives someone more,** the identity provider is asked again if it hasn’t answered in the last five minutes. The action itself refuses without that answer, however the request is written. The API’s routes for keys, policies and API tokens are the exception, because the installation needs them.
 - **Multi-factor authentication** is up to Entra ID. Require it there.
 
 The full table of roles is in the *Administrator Guide*, guide 1.
@@ -17,4 +18,4 @@ The full table of roles is in the *Administrator Guide*, guide 1.
 
 This is off unless you turn it on. It lets someone already signed in to the Azure CLI use Brigalow with the same roles. Anyone who controls that person’s unlocked computer could do the same.
 
-Key custodians need it, because keys have no page of their own. If you turn it off after set-up, plan how you’d turn it back on in an emergency.
+The installation needs it, to make the first policies before anyone has a role. After that, keys, policies and people all have pages of their own. A decision made this way needs a sign-in from the last five minutes.

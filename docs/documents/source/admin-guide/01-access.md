@@ -22,7 +22,7 @@ Someone stays signed in for up to an hour. If your organisation's sign-in hasn't
 - approving or rejecting a file, or saying that a signed file is fine
 - giving someone a role, or unblocking them
 - adding a key, giving it a certificate or turning it on
-- creating a policy, or changing how long files are kept
+- creating a policy or a signing window, or changing how long files are kept
 
 Their browser goes to your sign-in page and comes straight back, usually without them doing anything. Then Brigalow saves what they chose. It needs no permission beyond the ones it was installed with, and there's nothing to set.
 
@@ -33,7 +33,7 @@ Their browser goes to your sign-in page and comes straight back, usually without
 | Your sign-in can't be reached, or doesn't answer Brigalow | An error from your sign-in, or **Brigalow couldn't check your access**. Nothing is saved |
 | They sign in with another account | **You signed in as someone else.** Nothing is saved |
 
-**Some things never wait for this,** because in an emergency your sign-in may be what's broken: blocking someone, signing them out, stopping a file and disabling a key.
+**Some things never wait for this,** because in an emergency your sign-in may be what's broken: blocking someone, signing them out, stopping a file, disabling a key, and keeping every file for good.
 
 **It has limits:**
 
@@ -41,6 +41,8 @@ Their browser goes to your sign-in page and comes straight back, usually without
 - Until their session ends, someone who's lost a group role can still read what they could before. **Only sign them out** ends that.
 - If your sign-in asks for a second factor every time, reviewers will be asked more often.
 - Decisions through the API need a sign-in from the last five minutes too. The answer is 428 without one. The Azure CLI often reuses an older one, so decide on the website.
+- The API's own routes for keys, policies and API tokens don't ask again, because the installation uses them before anyone can sign in to the website. They still need the right role, and none of them gets a file past a reviewer.
+- What someone sent waits for up to 15 minutes while they sign in. If they start again in another tab, only the latest one is kept.
 
 **If a file needs two approvals** and one of the approvers is blocked before it's signed, it isn't signed. The page says so, and the author uploads it again.
 

@@ -399,6 +399,8 @@ On 30 December we did it a third time, with jobs that come up months after an in
 | Losing the database, and restoring a copy from before files were signed, rejected and stopped | Brigalow carried on. The procedure lists what to do again. **The log used some numbers a second time, and nothing said why.** Fixed: an entry marks the move |
 | An approver taken out of the Entra ID group, still signed in | **They could have gone on approving for up to an hour.** Fixed: they're asked for again first, and nothing is saved if the answer is no |
 | The same, with the sign-in service down, or not answering Brigalow | Nothing was saved, and the page said so |
+| Dodging that check: an extra field, an address written differently, a different sign-in header | All refused, and nothing was saved. **An earlier draft let all three through,** which our reviewer found before release. Each action now checks for itself |
+| Approving in two tabs at once while access was being checked | One was signed. The other said it probably wasn't saved, and it wasn't. Tabs that were already open went on working |
 | An approver blocked before the second approval | The file wasn't signed |
 | An administrator with a second account, who gave each one a role and approved their own script | **It was signed.** Nothing here can tell that two accounts are one person. The log shows each step and can't be changed, and now every administrator gets an email |
 | The same administrator trying to weaken the rules: a policy with the same name, one that needs nobody, their own roles, signing with the scripts key directly | Refused. With the server's settings changed too, risky scripts still weren't signed |

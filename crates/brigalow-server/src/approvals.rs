@@ -104,6 +104,10 @@ pub async fn decide(
     Json(input): Json<DecisionInput>,
 ) -> Result<(StatusCode, Json<SignRequest>)> {
     let p = web::authenticate(&state, &headers, org, None, true).await?;
+    if p.human {
+        let session = web::quiet_session(&state, &headers, org).await?;
+        crate::confirm::needed(&session.ok_or(WebError(StatusCode::UNAUTHORIZED))?)?;
+    }
     let request = decide_as(&state, &p, id, input.decision, input.reason.as_deref()).await?;
     match to_sign(&request) {
         true => crate::signing::complete(&state, request).await,
@@ -721,6 +725,7 @@ pub async fn form(
         .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
         return Ok((StatusCode::UNPROCESSABLE_ENTITY, Html(page)).into_response());
     }
+    crate::confirm::needed(&session)?;
     let request = match decide_as(&state, &session.principal, id, input.decision, reason).await {
         Err(WebError(StatusCode::CONFLICT)) => {
             return too_late(&state, &session.principal, id).await

@@ -169,7 +169,9 @@ pub(crate) async fn a_role_is_checked_before_it_is_used(f: &Fixture) {
     let saved = send(f, &again, &session, &fields).await;
     assert_eq!(saved.status, 303, "{}", saved.body);
     assert_eq!(roles().await, [Role::Auditor]);
-    let csrf = fields.iter().find(|(n, _)| n == "csrf").unwrap().1.clone();
+    // Pages that were open in other tabs still work.
+    let kept = fields.iter().find(|(n, _)| n == "csrf").unwrap();
+    assert_eq!(kept.1, csrf);
 
     // No answer means no.
     old(6).await;
@@ -177,6 +179,32 @@ pub(crate) async fn a_role_is_checked_before_it_is_used(f: &Fixture) {
     let back = come_back(f, org, &asked, true).await;
     assert_eq!(back.status, 503);
     assert!(back.body.contains("Nothing was saved"), "{}", back.body);
+    assert_eq!(roles().await, [Role::Auditor]);
+
+    // There's no way round it. However the request is written, it's kept or refused, and never saved.
+    let mut sly = give(&csrf, "submitter");
+    sly.push(("do".into(), "block".into()));
+    assert_eq!(send(f, &path, &session, &sly).await.status, 428);
+    let odd = path.replacen(
+        &org.to_string(),
+        &org.to_string().replacen('-', "%2D", 1),
+        1,
+    );
+    let answer = send(f, &odd, &session, &give(&csrf, "submitter")).await;
+    assert_eq!(answer.status, 428, "{}", answer.body);
+    let other_way = Request::builder()
+        .method("POST")
+        .uri(&path)
+        .header("cookie", &session)
+        .header("authorization", "Bearer x")
+        .header("origin", "https://brigalow.test")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(Body::from(format!(
+            "csrf={csrf}&do=save&role=submitter&type=ps1"
+        )))
+        .unwrap();
+    let answer = f.router.clone().oneshot(other_way).await.unwrap();
+    assert_eq!(answer.status(), 428);
     assert_eq!(roles().await, [Role::Auditor]);
 
     // Another site can't get its request kept and sent again with a good token.

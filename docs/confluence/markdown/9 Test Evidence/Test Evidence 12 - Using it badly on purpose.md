@@ -35,4 +35,24 @@ Later the same day we did it again, with other people and other tricks.
 | Mistyping the organisation’s name while installing | **It couldn’t be corrected.** Fixed: one command corrects it |
 | A group that wasn’t created, one group used for two roles, or a wrong number in a network range, while installing | **Nothing noticed the first two, and a slip could have let in a large part of the internet.** Fixed: the tool stops before it changes anything |
 
-We ran these ourselves, with AI tools, against a copy on our own computer. For the installation we used a stand-in for Azure. They don’t replace an independent security test.
+On 30 December we did it a third time, with jobs that come up months after an installation.
+
+| What we tried | What happened |
+|----|----|
+| Upgrading from 1.81 to 1.82 and to 1.83 while files were waiting and one was being checked, then going back to each | Nothing was lost. Pages left open before the upgrade still worked after it, and so did a half-typed reason. **The guide said to get a version by its tag, and there were none.** Fixed: each version has a tag, a list says what changed, and Brigalow shows which one it is |
+| Letting the signing certificate run out | Administrators and custodians were warned beforehand. Afterwards, developers were told before they uploaded, reviewers could only reject, and nothing was signed with it. A script signed earlier still passed an independent check, because of its timestamp |
+| An auditor with only a file from a server, six months on, after Brigalow had deleted its copy | Its fingerprint found the record, with who approved it and when. **The page showed only the original’s fingerprint, which is different.** Fixed: it says so, and there’s a guide for this job |
+| Losing the database, and restoring a copy from before files were signed, rejected and stopped | Brigalow carried on. The procedure lists what to do again. **The log used some numbers a second time, and nothing said why.** Fixed: an entry marks the move |
+| An approver taken out of the Entra ID group, still signed in | **They could have gone on approving for up to an hour.** Fixed: they’re asked for again first, and nothing is saved if the answer is no |
+| The same, with the sign-in service down, or not answering Brigalow | Nothing was saved, and the page said so |
+| Dodging that check: an extra field, an address written differently, a different sign-in header | All refused, and nothing was saved. **An earlier draft let all three through,** which our reviewer found before release. Each action now checks for itself |
+| Approving in two tabs at once while access was being checked | One was signed. The other said it probably wasn’t saved, and it wasn’t. Tabs that were already open went on working |
+| An approver blocked before the second approval | The file wasn’t signed |
+| An administrator with a second account, who gave each one a role and approved their own script | **It was signed.** Nothing here can tell that two accounts are one person. The log shows each step and can’t be changed, and now every administrator gets an email |
+| The same administrator trying to weaken the rules: a policy with the same name, one that needs nobody, their own roles, signing with the scripts key directly | Refused. With the server’s settings changed too, risky scripts still weren’t signed |
+| Two approvals and a rejection at the same moment, six times | Each ended one way: signed with two approvals, or rejected |
+| Swapping one file’s stored signature for another’s, with the website’s database password | Brigalow wouldn’t hand out the file. The database refused changes to files, decisions and the log |
+| Sending many programs at once, to hold up an urgent script | **It would have waited behind all of them.** Fixed: it waits for one or two |
+| Changing the downloaded audit log in 14 ways | 11 were refused, and one made no difference. **The two that cut off the end looked fine.** Fixed: the tool says when the log was made, and warns if the end is missing. Compare it with your SIEM to be certain |
+
+We ran these ourselves, with AI tools, against a copy on our own computer. For the installation we used a stand-in for Azure, and for sign-in a stand-in for Entra ID. They don’t replace an independent security test.

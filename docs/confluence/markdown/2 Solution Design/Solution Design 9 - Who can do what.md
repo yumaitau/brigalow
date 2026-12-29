@@ -15,4 +15,6 @@ Entra ID says who someone is and which groups they’re in. Brigalow turns group
 | Administrator | Manage people and projects, and read the audit log | Change their own access, or manage keys |
 | Key custodian | Manage keys | Upload or approve, ever |
 
+Before a decision, and before anything that gives someone or something more power, Brigalow sends the browser through sign-in again unless the last answer is under five minutes old. What the person sent waits in the server’s memory, tied to that browser and that account, and is used only if the new answer still has every role they had. This needs no directory permission, so there’s no standing right to read your groups. The choice is explained in `docs/decisions/0017-checking-access-again.md`.
+
 Pipelines use a short-lived identity from the build system, or an API token limited to one project and one policy. They can upload, but risky scripts, and all Office files, programs and installers, still wait for a person. They can never approve.

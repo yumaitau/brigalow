@@ -15,7 +15,7 @@ Brigalow can sign Windows programs (`.exe`), libraries (`.dll`) and installers (
 | **What makes computers insist on it** | `AllSigned` and App Control | App Control |
 | **Largest file** | 20 MB | 50 MB |
 
-Programs are checked one at a time, with nothing else running, so a few big ones can hold up other people’s uploads.
+Programs are checked one at a time, with nothing else running. A script waits for the one being checked now and at most one more, however many programs are in the queue.
 
 ## 11.2 What changes for reviewers
 
