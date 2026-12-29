@@ -44,7 +44,7 @@ If it’s a real one, don’t wait for the reviewer:
 
 1.  **Change that password or key now,** wherever it’s used. Taking it out of the script isn’t enough, because Brigalow keeps the file you uploaded.
 2.  Have the script ask for it with `Get-Credential`, or get it from a vault your organisation uses.
-3.  Upload the new version, with the same name. Then ask a reviewer to reject the old one. If the names match, its page tells them there’s a newer one.
+3.  Open the old one and choose **Withdraw this script**, so nobody else has to open it. Then upload the new version.
 
 Brigalow looks for names such as `Password` and `ApiKey`, logins in database connections, and keys with a well-known format. It can miss others.
 

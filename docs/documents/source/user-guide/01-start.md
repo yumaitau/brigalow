@@ -320,6 +320,7 @@ You can take your own request back, so nobody spends time reading the wrong vers
 - **You can do it until the last approval comes,** even if someone has approved it already. After that, the page says it's too late. If the signed copy shouldn't be used, choose **Stop this file** on its page.
 - **You can't undo it.** To have the file signed after all, upload it again.
 - **Nothing is hidden.** The file, any approval it had, your reason and the time all stay on its page and in the audit log. The file is deleted when other unsigned files are.
+- **In a folder, it isn't sent again** unless you change it. The folder shows it as **Withdrawn**. For `Send-ForSigning.ps1` it counts as rejected, with a note that says you withdrew it.
 - **There's no button while it's being checked.** Wait for the checks to finish. If it's harmless, it may be signed before you can do anything. Then just don't use the copy.
 - **A file sent by a build pipeline, or with an API token, can't be withdrawn.** Ask an approver to reject it.
 

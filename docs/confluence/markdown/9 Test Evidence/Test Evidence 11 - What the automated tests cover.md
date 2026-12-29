@@ -8,7 +8,7 @@ There are more than 300. GitHub’s computers run them before every release, and
 | Deciding | Nobody approves their own file. A block can’t be overridden. A rejection needs a reason |
 | Signing | Signed scripts, programs and installers pass an independent checker, `osslsigncode`. Altered ones fail |
 | Macros | Brigalow works out the same hash as Microsoft’s own tool for four files made in Office 2024 |
-| Keys and policies | Only a custodian can change a key. Only an administrator can create a policy. A form with a mistake saves nothing |
+| Keys and policies | Only a custodian can change a key. Only an administrator or a project administrator can create a policy. A form with a mistake saves nothing |
 | Checking signatures | `brig verify` refuses a file with code added after its signature, or hidden beside it |
 | Build pipelines | Another project, branch, merge request or organisation is refused, for GitHub, GitLab and Azure DevOps |
 | Reviewing | What changed since the last signed version is shown, down to one letter that looks the same. An earlier rejection is shown first |

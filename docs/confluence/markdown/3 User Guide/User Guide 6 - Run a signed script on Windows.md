@@ -64,7 +64,12 @@ Our pictures of Windows show the test certificate we used, *Yuma IT Script Signi
 
 If PowerShell 7.7 says “AuthorizationManager check failed”, the script isn’t the problem. Use Windows PowerShell or PowerShell 7.6.
 
-> **Danger:** If Windows says “running scripts is disabled on this system” or “is not digitally signed”, don’t change the setting yourself. Download the signed copy again and try that. If it still won’t run, ask your IT team.
+> **Danger:** Don’t change the setting yourself.
+>
+> - **“Is not digitally signed”:** this isn’t the signed copy, or something saved it again. Download the signed copy and try that.
+> - **“Running scripts is disabled on this system”:** the script isn’t the problem. This computer doesn’t run any scripts, so ask your IT team.
+>
+> If it still won’t run, send your IT team the whole message, the computer’s name and what **Status** said. The *Administrator Guide*, guide 14, has the steps for them.
 
 ![Windows refuses a script that changed after it was signed, and one that was never signed](images/group-policy-check-broken.png)
 
@@ -75,7 +80,7 @@ If PowerShell 7.7 says “AuthorizationManager check failed”, the script isn�
 - Editing the script, even one space
 - Adding anything below the signature, even a blank line
 - Saving it in Notepad or Visual Studio Code, if the script has Mac or Linux line endings. This happens even if you change nothing
-- Copying the text into a new file, in some cases
+- Copying the text into a new file, or sending it as text in an email or a chat. Send the file itself, in a `.zip`, or better, a link to its page in Brigalow
 - Tools that change line endings or tidy up code
 - Git, unless you set it up as shown below
 

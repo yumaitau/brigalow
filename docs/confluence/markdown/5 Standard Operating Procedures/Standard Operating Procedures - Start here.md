@@ -37,4 +37,4 @@ Where we haven’t rehearsed a procedure on Azure, it says so. Rehearse those on
 | [SOP 23 - Turn on the Windows sandbox](SOP%2023%20-%20Turn%20on%20the%20Windows%20sandbox.md) |
 | [SOP 24 - Look into a request that was changed](SOP%2024%20-%20Look%20into%20a%20request%20that%20was%20changed.md) |
 
-Version 1.85, 30 December 2026. Describes Brigalow 0.0.1, as at 30 December 2026.
+Version 1.86, 30 December 2026. Describes Brigalow 0.0.1, as at 30 December 2026.

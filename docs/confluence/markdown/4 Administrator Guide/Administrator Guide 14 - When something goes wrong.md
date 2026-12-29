@@ -1,5 +1,42 @@
 # Administrator Guide 14 - When something goes wrong
 
+## 14.1 A signed script won’t run on a computer
+
+For the help desk. You need the computer, or someone at it, and the script’s path. You don’t need an account in Brigalow for steps 1 to 3.
+
+1.  **Get the whole message,** as text or a picture. “It won’t run” isn’t enough to go on.
+
+2.  On that computer, in the same version of PowerShell they used, run these three lines with the script’s path:
+
+    ``` powershell
+    $s = Get-AuthenticodeSignature "C:\Scripts\Restart-Spooler.ps1"
+    $s | Format-List Status, StatusMessage; $s.SignerCertificate | Format-List Subject, Issuer, SerialNumber, NotAfter
+    Get-ExecutionPolicy -List
+    ```
+
+3.  Find the cause:
+
+    | Status | What Windows says when it runs | Cause | Who fixes it, and how |
+    |----|----|----|----|
+    | Valid | “running scripts is disabled on this system” | No script runs on this computer. **`Get-ExecutionPolicy -List` shows `Restricted`,** or `Undefined` on every line | Windows team: set `AllSigned` with Group Policy (guide 9). Downloading the script again won’t help |
+    | Valid | It asks whether to trust the publisher. In a scheduled task or a remote session nobody can answer, so it stops | The certificate isn’t in *Trusted Publishers* on this computer | Windows team: add it with Group Policy (guide 9). Check that the policy reaches this computer: `gpresult /r` |
+    | Valid, but **Subject** isn’t your organisation’s | It asks about a publisher nobody knows | **Somebody else signed it.** Compare **SerialNumber** with the key’s page in Brigalow, which puts colons in it | Don’t run it. Security team |
+    | UnknownError | “terminated in a root certificate which is not trusted by the trust provider” | This computer doesn’t trust the authority that issued the certificate | Windows team: add the root certificate with Group Policy (guide 9) |
+    | HashMismatch | “might have been changed by an unauthorized user or process” | It changed after it was signed. Usually an editor, Git or a chat did it. It could also be tampering | Get a new copy from Brigalow. If nobody can say what changed it, tell the security team |
+    | NotSigned | “is not digitally signed” | It’s the original, or something took the signature off | Get the signed copy from Brigalow |
+    | NotTrusted | “explicitly not trusted on your system” | Your organisation has stopped trusting that certificate, on purpose | Don’t run it. Ask the author for a newly signed copy, and tell the security team where this one was |
+    | Valid | “Access is denied”, or an error from inside the script | The signature isn’t the problem | The script’s author, or whoever manages the server |
+
+4.  **If it came by email or chat,** start again with a copy from Brigalow. Email systems often block `.ps1` files, people rename them to get round that, and a chat can change quotes, dashes and line endings. Renaming a file doesn’t break its signature, but pasting its text into a new file does.
+
+5.  **To find out whether Brigalow really signed this exact file,** work out its fingerprint with `Get-FileHash`, and have an auditor or administrator search for it in **Signed files**. *Prove who approved one file*, in guide 5, has the steps.
+
+**It works in one PowerShell and not the other?** Windows PowerShell 5.1 and PowerShell 7 each have a setting of their own (guide 9). PowerShell 7.7 also has a fault that says “AuthorizationManager check failed”.
+
+> **Danger:** **Never fix this with `Set-ExecutionPolicy` or `-ExecutionPolicy Bypass`.** That lets every unsigned script run, not just this one. If Group Policy sets it, neither does anything, and you’ll have lost time.
+
+## 14.2 Problems with Brigalow itself
+
 | What you see | Likely cause | What to do |
 |----|----|----|
 | The page won’t load, or says access is denied | The person’s network isn’t on the allow list | Add the range (SOP 6) |
@@ -32,7 +69,7 @@
 | Several warnings in the log within seconds, each with **the database didn’t answer** | The database restarted, often because Azure was updating it. People see **Brigalow isn’t available just now** meanwhile | Nothing, if it stops within a few minutes. Brigalow carries on by itself. If it doesn’t, look at the database in the Azure portal |
 | The whole site is unavailable | Look at `/healthz`. It checks the database and the vault | See below |
 
-## 14.1 Check the site’s health
+## 14.3 Check the site’s health
 
 ``` bash
 curl https://<your Brigalow address>/healthz

@@ -88,9 +88,9 @@ Whoever uploaded a file can withdraw it until the last approval comes, with **Wi
 | What happens to it | It's never signed. It moves from every approver's list to **Recently decided**, marked **Withdrawn**. Approvals already given stay on its page, and no longer lead to anything |
 | What's kept | The file, for as long as your other unsigned files. The decisions, the time and the reason, for good, in the audit log |
 | Email | None. The author did it themselves, and the approvers' list is already right. A daily reminder no longer counts it |
-| Folders and webhooks | A folder shows the file as **Withdrawn**. A webhook gets `request.rejected`, the same as for a rejection |
+| Folders and webhooks | A folder shows the file as **Withdrawn**, and doesn't send it again unless it changes. `Send-ForSigning.ps1` lists it as **Rejected**, with a note that its author withdrew it, and the run ends with an error. A webhook gets `request.rejected`, the same as for a rejection |
 | Settings | None. It's always on, and a policy can't turn it off |
-| In the audit log | **Withdrew a request** (`request.withdrawn`), with the reason |
+| In the audit log | **Withdrew a request they'd sent** (`request.withdrawn`), with the reason |
 
 **It isn't a way to hide something.** A file that worried a reviewer is still there to open under **Scripts**, **All**, and the log says who withdrew it and when. If somebody keeps sending risky files and withdrawing them, look at the entries for `request.withdrawn` together.
 
@@ -1252,16 +1252,16 @@ For the help desk. You need the computer, or someone at it, and the script's pat
 
 3. Find the cause:
 
-   | `Status` | What Windows says when it runs | Cause | Who fixes it, and how |
+   | Status | What Windows says when it runs | Cause | Who fixes it, and how |
    |---|---|---|---|
-   | `Valid` | "running scripts is disabled on this system" | No script runs on this computer. **`Get-ExecutionPolicy -List` shows `Restricted`,** or `Undefined` on every line | Windows team: set `AllSigned` with Group Policy (guide 9). Downloading the script again won't help |
-   | `Valid` | It asks whether to trust the publisher. In a scheduled task or a remote session nobody can answer, so it stops | The certificate isn't in *Trusted Publishers* on this computer | Windows team: add it with Group Policy (guide 9). Check that the policy reaches this computer: `gpresult /r` |
-   | `Valid`, but **Subject** isn't your organisation's | It asks about a publisher nobody knows | **Somebody else signed it.** Compare **SerialNumber** with the key's page in Brigalow, which puts colons in it | Don't run it. Security team |
-   | `UnknownError` | "terminated in a root certificate which is not trusted by the trust provider" | This computer doesn't trust the authority that issued the certificate | Windows team: add the root certificate with Group Policy (guide 9) |
-   | `HashMismatch` | "might have been changed by an unauthorized user or process" | It changed after it was signed. Usually an editor, Git or a chat did it. It could also be tampering | Get a new copy from Brigalow. If nobody can say what changed it, tell the security team |
-   | `NotSigned` | "is not digitally signed" | It's the original, or something took the signature off | Get the signed copy from Brigalow |
-   | `NotTrusted` | "explicitly not trusted on your system" | Your organisation has stopped trusting that certificate, on purpose | Don't run it. Ask the author for a newly signed copy, and tell the security team where this one was |
-   | `Valid` | "Access is denied", or an error from inside the script | The signature isn't the problem | The script's author, or whoever manages the server |
+   | Valid | "running scripts is disabled on this system" | No script runs on this computer. **`Get-ExecutionPolicy -List` shows `Restricted`,** or `Undefined` on every line | Windows team: set `AllSigned` with Group Policy (guide 9). Downloading the script again won't help |
+   | Valid | It asks whether to trust the publisher. In a scheduled task or a remote session nobody can answer, so it stops | The certificate isn't in *Trusted Publishers* on this computer | Windows team: add it with Group Policy (guide 9). Check that the policy reaches this computer: `gpresult /r` |
+   | Valid, but **Subject** isn't your organisation's | It asks about a publisher nobody knows | **Somebody else signed it.** Compare **SerialNumber** with the key's page in Brigalow, which puts colons in it | Don't run it. Security team |
+   | UnknownError | "terminated in a root certificate which is not trusted by the trust provider" | This computer doesn't trust the authority that issued the certificate | Windows team: add the root certificate with Group Policy (guide 9) |
+   | HashMismatch | "might have been changed by an unauthorized user or process" | It changed after it was signed. Usually an editor, Git or a chat did it. It could also be tampering | Get a new copy from Brigalow. If nobody can say what changed it, tell the security team |
+   | NotSigned | "is not digitally signed" | It's the original, or something took the signature off | Get the signed copy from Brigalow |
+   | NotTrusted | "explicitly not trusted on your system" | Your organisation has stopped trusting that certificate, on purpose | Don't run it. Ask the author for a newly signed copy, and tell the security team where this one was |
+   | Valid | "Access is denied", or an error from inside the script | The signature isn't the problem | The script's author, or whoever manages the server |
 
 4. **If it came by email or chat,** start again with a copy from Brigalow. Email systems often block `.ps1` files, people rename them to get round that, and a chat can change quotes, dashes and line endings. Renaming a file doesn't break its signature, but pasting its text into a new file does.
 5. **To find out whether Brigalow really signed this exact file,** work out its fingerprint with `Get-FileHash`, and have an auditor or administrator search for it in **Signed files**. *Prove who approved one file*, in guide 5, has the steps.

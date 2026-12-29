@@ -6,7 +6,7 @@
 
 | Table | Holds | Can it change? |
 |----|----|----|
-| `organisations`, `projects` | Names and IDs | Add only |
+| `organisations`, `projects` | Names and IDs | Add only. An operator can correct an organisation’s name, which is logged |
 | `signing_keys` | Public key, certificates, state and purpose | State moves forward |
 | `policies` | Signing rules | Never edited |
 | `script_intakes` | The uploaded file, its fingerprint, scan report, verdict and ticket number, and where a program came from | State moves forward. The file can be erased once its period ends, but never changed |

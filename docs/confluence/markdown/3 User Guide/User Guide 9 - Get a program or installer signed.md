@@ -59,6 +59,7 @@ One upload can have 20 files or 100 MB. If your file is bigger than 50 MB, ask y
 | Brigalow can’t sign `.msix` files yet | Ask the maker for an `.exe` or `.msi`. It’s the same for `.appx` and `.msp` |
 | Windows drivers need Microsoft’s own signature | Ask the maker for a driver that Microsoft has signed |
 | This is a patch or a transform, not a complete installer | Upload the complete installer |
+| There’s more in this installer than Brigalow can check | It has over 10,000 separate parts, or very long text used over and over. Almost no installer does. Have your build tool put its files in one cabinet, then build it again |
 | This file isn’t the type its name says | Rename it to match what it is, or build it again |
 | Brigalow can’t read this file | It may be damaged. Download it or build it again |
 | Signing programs and installers isn’t turned on for this project, or you aren’t allowed to upload them | Ask your administrator |

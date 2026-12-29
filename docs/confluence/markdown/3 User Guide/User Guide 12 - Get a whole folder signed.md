@@ -108,7 +108,7 @@ If two files have the same name and are exactly the same inside, Brigalow checks
 
 Files that haven’t changed aren’t sent again, unless they were left out, couldn’t be finished or nobody reviewed them in time. Signed copies you’ve put back are skipped.
 
-You can’t replace a file while someone is still reviewing it. Wait for their decision, or ask them to reject it.
+You can’t replace a file while someone is still reviewing it. Open the old one and choose **Withdraw this script** first, or wait for their decision.
 
 ## 12.7 Without a browser
 

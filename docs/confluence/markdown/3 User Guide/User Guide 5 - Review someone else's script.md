@@ -178,7 +178,8 @@ Copies already on computers still run, so tell your IT security team as well.
 
 ## 5.12 If you make a mistake
 
-You can’t change a decision after it’s made.
+- **You approved it, and it’s still waiting for someone else.** Open it again and reject it.
+- **You rejected the wrong script.** You can’t undo that. Ask for it to be uploaded again.
+- **You approved the wrong script, and it’s signed.** Open it and choose **Stop this file**, then tell your IT security team straight away. The signed copy keeps working wherever it’s been saved.
 
-- **You rejected the wrong script.** Ask for it to be uploaded again.
-- **You approved the wrong script.** Tell your IT security team straight away. The signed copy keeps working wherever it’s been saved.
+If a file moves from your list to **Recently decided**, its author may have withdrawn it. It says so there and on its page, with their reason if they gave one. If you had it open and chose something, your choice isn’t used, and the page tells you. You don’t have to do anything.

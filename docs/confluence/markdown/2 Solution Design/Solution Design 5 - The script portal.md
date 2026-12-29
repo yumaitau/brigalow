@@ -12,10 +12,10 @@ The picture shows scripts. An Office file, program or installer never goes strai
 |----|----|----|
 | `scanning` | Checking | The sandbox reports, or fails |
 | `blocked` | Blocked | Never |
-| `awaiting_approval` | Needs review | Enough people approve, one rejects, or time runs out |
+| `awaiting_approval` | Needs review | Enough people approve, one rejects, its author withdraws it, or time runs out |
 | `signing` | Signing | The HSM and timestamp service answer |
 | `signed` | Signed | Never |
-| `rejected` | Rejected | Never |
+| `rejected` | Rejected, or Withdrawn if the author took it back | Never |
 | `expired` | Not reviewed | Never |
 | `failed` | Couldn’t finish | Never. The person uploads it again |
 
@@ -35,8 +35,8 @@ The picture shows scripts. An Office file, program or installer never goes strai
 | Time a script may run | 45 seconds |
 | Findings kept | 200, most serious first |
 | Source shown on one page | 5,000 lines |
-| Inside an Office file | 5,000 parts and 200 MB once unpacked, 20 MB of macro project and 10 MB of code |
-| Inside an installer | 100,000 rows in each table. Its page shows up to 5,000 files and 5,000 Windows settings, and counts the rest. If it holds more than 400 MB once unpacked, the malware scan can’t finish and it isn’t signed |
+| Inside an Office file | 5,000 parts and 200 MB once unpacked, 20 MB of macro project with 10,000 parts, and 10 MB of code |
+| Inside an installer | 10,000 parts, 100,000 rows in each table, and 50 MB of text in the tables Brigalow reads, counting a text each time a row uses it. A new upload over a limit isn’t accepted. Its page shows up to 5,000 files and 5,000 Windows settings, and counts the rest. If it holds more than 400 MB once unpacked, the malware scan can’t finish and it isn’t signed |
 
 ## 5.3 The checks
 

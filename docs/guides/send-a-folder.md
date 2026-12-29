@@ -65,7 +65,7 @@ Signed copies are in the same places under `-SignedFolder`. `Signing results.csv
 | --- | --- | --- |
 | **Signed** | The signed copy is saved. **What Windows says here** should be `Valid`. If it's `UnknownError`, this computer doesn't trust your signing certificate | Nothing |
 | **Needs review** | A person has to decide | Run it again later |
-| **Blocked** or **Rejected** | It's dangerous, or a reviewer said no | Follow the link to see why. Fix the original, then run it again |
+| **Blocked** or **Rejected** | It's dangerous, a reviewer said no, or whoever sent it withdrew it. The details say which | Follow the link to see why. Fix the original, then run it again |
 | **Couldn't finish** | Something went wrong during the checks | Run it again |
 | **Not reviewed in time** | Nobody decided before the time limit | Run it again to ask again |
 | **Can't be signed** | It's already signed, too big, or a kind that can't have a signature, such as `.bat` | Read the details. If it's your own script and already signed, use `-RemoveSignatures` |

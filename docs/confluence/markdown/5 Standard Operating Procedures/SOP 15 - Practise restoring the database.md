@@ -63,7 +63,7 @@ Everything since the time you restore to is lost from Brigalow: uploads, decisio
 
     - people who were blocked, and roles that were taken away
     - signing keys and API tokens that were turned off
-    - signed files that were stopped, and requests that were rejected
+    - signed files that were stopped, and requests that were rejected or withdrawn
     - new signing policies
 
     If someone was blocked because of an attack, take away their access in Entra ID before you go on.

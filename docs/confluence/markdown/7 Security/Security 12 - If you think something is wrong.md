@@ -9,4 +9,4 @@
 | The audit log fails verification | Keep everything as it is, and compare with the SIEM | SOP 13 |
 | An upload matched malware or a threat list | Look at the author’s computer, and stop any copies | SOP 17 |
 
-To report a security problem in Brigalow itself, open the **Security** tab of the repository on GitHub and choose **Report a vulnerability**. Please don’t open a public issue. We’ll reply within five business days.
+To report a security problem in Brigalow itself, tell whoever supplied it to you, privately. `SECURITY.md` in the repository has the other ways. Please don’t open a public issue. We’ll reply within five business days.

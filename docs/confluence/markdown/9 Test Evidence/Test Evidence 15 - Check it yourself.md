@@ -5,7 +5,7 @@ Everything here is in the repository, in `docs/proof`. Each folder has a `README
 | Folder | What’s in it |
 |----|----|
 | `trial-installation` | A whole installation by the guide, with recovery, on one page |
-| `windows-lab` | The five computers, with 26 pictures |
+| `windows-lab` | The five computers, with pictures of each result |
 | `folders` | Sending a whole folder |
 | `key-change` | Replacing the signing key without stopping |
 | `windows-11` | Windows 11 and PowerShell 7 |
@@ -16,6 +16,14 @@ Everything here is in the repository, in `docs/proof`. Each folder has a `README
 | `azure-australia-east` | Signed files you can check on your own computer |
 | `azure-artifact-signing` | The same, signed by Microsoft’s service |
 | `signing-report` | The report on a file share, with pictures |
-| `gitlab` | The same on a real GitLab server, with no password |
+| `gitlab` | Pipelines on a real GitLab server, with no password |
+| `azure-devops` | Signing a whole repository from Azure DevOps |
+| `github-workflow` | Signing every script in a repository from GitHub |
+| `vs-code` | Signing from Visual Studio Code |
+| `formatting-files` | Signing a module’s `.ps1xml` files, and loading it with `AllSigned` on |
+| `group-policy` | Setting up certificates and `AllSigned` with Group Policy, with pictures |
+| `checking-again` | The daily check of files that are already signed |
+| `block-list` | Stopping one signed file with App Control |
+| `windows-sandbox` | Trying scripts on Windows before they’re signed |
 | `pipeline` | Real GitHub pipelines, with and without a password, and the signed copies they downloaded |
 | `operations` | The audit log, Sentinel, backups, passwords and email |

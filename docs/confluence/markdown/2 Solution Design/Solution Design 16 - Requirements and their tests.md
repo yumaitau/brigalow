@@ -21,6 +21,6 @@
 | N3 Fail closed | AT-SCR-05, AT-GATE-01 |
 | N4 Tamper evidence | AT-AUD-01, AT-AUD-02 |
 | N5 Size | AT-SCR-08. The sandbox test, AT-SCR-06, includes a program of nearly 50 MB |
-| N6, N7 Easy to use | AT-HELP-01 for the guides. The rest is checked by hand |
+| N6, N7 Easy to use | AT-HELP-01 for the guides, and AT-A11Y-01 for every page. Whether it’s easy to use is checked by hand |
 
 Each test is described in `docs/acceptance-tests.md` in the repository.

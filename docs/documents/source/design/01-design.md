@@ -141,7 +141,7 @@ The picture shows scripts. An Office file, program or installer never goes strai
 | Findings kept | 200, most serious first |
 | Source shown on one page | 5,000 lines |
 | Inside an Office file | 5,000 parts and 200 MB once unpacked, 20 MB of macro project with 10,000 parts, and 10 MB of code |
-| Inside an installer | 10,000 parts, 100,000 rows in each table, and 50 MB of text in the tables Brigalow reads, counting a text each time a row uses it. One over a limit isn't accepted. Its page shows up to 5,000 files and 5,000 Windows settings, and counts the rest. If it holds more than 400 MB once unpacked, the malware scan can't finish and it isn't signed |
+| Inside an installer | 10,000 parts, 100,000 rows in each table, and 50 MB of text in the tables Brigalow reads, counting a text each time a row uses it. A new upload over a limit isn't accepted. Its page shows up to 5,000 files and 5,000 Windows settings, and counts the rest. If it holds more than 400 MB once unpacked, the malware scan can't finish and it isn't signed |
 
 ## The checks
 

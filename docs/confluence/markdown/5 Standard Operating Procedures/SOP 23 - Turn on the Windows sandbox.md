@@ -22,6 +22,8 @@
     az acr build --subscription "$S" -r "$R" -t brigalow-sandbox:windows --platform windows deploy/sandbox-windows
     ```
 
+    Building it isn’t enough. The site goes on using the image it has until you do step 3, even when you’ve turned this on before.
+
 3.  In `$W/app-command`, add `--windows-sandbox` to the end and leave everything else as it is. Then run it:
 
     ``` bash

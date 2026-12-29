@@ -79,7 +79,24 @@ The first two are checked once more just before the file is signed. If someone h
 - **The author gets the usual email,** with the reason. Other approvers see it under **Recently decided** on **Approvals**.
 - **Once it’s signed, it’s too late to reject.** Use **Stop this file** instead (SOP 4).
 
-## 1.4 What each role can do
+## 1.4 When an author takes a request back
+
+Whoever uploaded a file can withdraw it until the last approval comes, with **Withdraw this script** on its page. It means a reviewer doesn’t have to reject something only because its author found a typing mistake.
+
+|  |  |
+|----|----|
+| Who can | Only the person who uploaded it, signed in as themselves. Not administrators, not approvers, and not an API token or a build pipeline. To close somebody else’s request, an approver rejects it |
+| When | While it’s waiting for a decision. If the last approval and a withdrawal come at the same moment, whichever is saved first counts, and the other person is told |
+| What happens to it | It’s never signed. It moves from every approver’s list to **Recently decided**, marked **Withdrawn**. Approvals already given stay on its page, and no longer lead to anything |
+| What’s kept | The file, for as long as your other unsigned files. The decisions, the time and the reason, for good, in the audit log |
+| Email | None. The author did it themselves, and the approvers’ list is already right. A daily reminder no longer counts it |
+| Folders and webhooks | A folder shows the file as **Withdrawn**, and doesn’t send it again unless it changes. `Send-ForSigning.ps1` lists it as **Rejected**, with a note that its author withdrew it, and the run ends with an error. A webhook gets `request.rejected`, the same as for a rejection |
+| Settings | None. It’s always on, and a policy can’t turn it off |
+| In the audit log | **Withdrew a request they’d sent** (`request.withdrawn`), with the reason |
+
+**It isn’t a way to hide something.** A file that worried a reviewer is still there to open under **Scripts**, **All**, and the log says who withdrew it and when. If somebody keeps sending risky files and withdrawing them, look at the entries for `request.withdrawn` together.
+
+## 1.5 What each role can do
 
 |  | Submitter | Approver | Auditor | Project administrator | Administrator | Key custodian |
 |----|----|----|----|----|----|----|
@@ -93,7 +110,7 @@ The first two are checked once more just before the file is signed. If someone h
 
 “Never” means the restriction wins even if the person has another role that would allow it.
 
-## 1.5 Rules nobody can get around
+## 1.6 Rules nobody can get around
 
 - Nobody can approve their own upload.
 - Nobody can get Office macros, a program or an installer signed without a reviewer.
@@ -101,7 +118,7 @@ The first two are checked once more just before the file is signed. If someone h
 - Nobody can override a block.
 - Key custodians can’t upload or approve, whatever other roles they have.
 
-## 1.6 Keep duties apart
+## 1.7 Keep duties apart
 
 | Don’t give one person | Because |
 |----|----|

@@ -24,7 +24,7 @@
     ``` bash
     git fetch --tags
     git tag --sort=version:refname
-    git checkout v1.85
+    git checkout v1.86
     ```
 
 4.  Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**.
@@ -34,6 +34,12 @@
     ``` bash
     az acr build --subscription "$S" -r "$R" -t brigalow:1 --platform linux/amd64 --target production .
     az acr build --subscription "$S" -r "$R" -t brigalow-sandbox:1 --platform linux/amd64 deploy/sandbox
+    ```
+
+    **If you use the Windows sandbox,** build that too, before the next step. The site only starts using a new image when `app-command` runs:
+
+    ``` bash
+    az acr build --subscription "$S" -r "$R" -t brigalow-sandbox:windows --platform windows deploy/sandbox-windows
     ```
 
 6.  Update the database, then start the new version:
