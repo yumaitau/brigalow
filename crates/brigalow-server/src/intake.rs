@@ -273,23 +273,34 @@ pub(crate) fn policies_in_use(state: &AppState, org: Uuid) -> Vec<(Uuid, String,
         })
         .collect()
 }
-/// What to tell people before they upload, from the configured bindings and the policies whose key is off.
-fn no_key_heading(
+/// A warning for people before they upload.
+#[derive(Debug, Clone, Copy)]
+pub struct NoKey {
+    pub heading: &'static str,
+    pub why: &'static str,
+}
+/// What to tell people before they upload, from the configured bindings and the policies whose key can't sign. Each of
+/// those says whether its key was turned off. If it wasn't, its certificate has expired.
+fn no_key_notice(
     bindings: &[Binding],
     org: Uuid,
     project: Option<Uuid>,
-    off: &[(Uuid, String)],
-) -> Option<&'static str> {
-    let mut used = 0usize;
-    let mut without = 0usize;
+    without: &[(Uuid, String, bool)],
+) -> Option<NoKey> {
+    let (mut used, mut off, mut ended) = (0usize, 0usize, 0usize);
     for b in bindings
         .iter()
         .filter(|b| b.org == org && project.is_none_or(|p| b.project == p))
     {
         let mut check = |name: &str| {
             used += 1;
-            if off.iter().any(|(p, n)| *p == b.project && n == name) {
-                without += 1;
+            match without
+                .iter()
+                .find(|(p, n, _)| *p == b.project && n == name)
+            {
+                Some((_, _, true)) => off += 1,
+                Some(_) => ended += 1,
+                None => {}
             }
         };
         if b.without_review != WithoutReview::Nothing {
@@ -297,18 +308,26 @@ fn no_key_heading(
         }
         check(&b.review_policy);
     }
-    match without {
-        0 => None,
-        n if n == used => Some("Nothing can be signed right now"),
-        _ => Some("Some files can\u{2019}t be signed right now"),
-    }
+    let heading = match off + ended {
+        0 => return None,
+        n if n == used => "Nothing can be signed right now",
+        _ => "Some files can\u{2019}t be signed right now",
+    };
+    let why = match (off, ended) {
+        (_, 0) => "Your organisation has turned off a signing key.",
+        (0, _) => "A signing certificate has expired.",
+        _ => {
+            "Your organisation has turned off a signing key, and a signing certificate has expired."
+        }
+    };
+    Some(NoKey { heading, why })
 }
-/// What to tell people before they upload, if a key that uploads need has been turned off.
+/// What to tell people before they upload, if a key that uploads need can't sign.
 pub(crate) async fn no_key(
     state: &AppState,
     org: Uuid,
     project: Option<Uuid>,
-) -> Result<Option<&'static str>> {
+) -> Result<Option<NoKey>> {
     let Some(service) = state.intake.as_ref() else {
         return Ok(None);
     };
@@ -319,8 +338,10 @@ pub(crate) async fn no_key(
     {
         return Ok(None);
     }
-    let off = state.store.tenant(org).policies_without_a_key().await?;
-    Ok(no_key_heading(&service.bindings, org, project, &off))
+    let tenant = state.store.tenant(org);
+    let ended = crate::manage::ended_keys(&tenant).await?;
+    let without = tenant.policies_without_a_key(&ended).await?;
+    Ok(no_key_notice(&service.bindings, org, project, &without))
 }
 /// Uploads hold a lot of memory while they're read, so they take turns.
 pub(crate) async fn turn(state: &AppState) -> Result<tokio::sync::SemaphorePermit<'_>> {
@@ -971,6 +992,23 @@ pub(crate) async fn key_of(
         None => Ok(false),
     }
 }
+/// Why a request that's waiting for a reviewer can never be signed, if that's so.
+pub(crate) async fn never_signed(
+    tenant: &brigalow_store::Tenant,
+    request: Option<&brigalow_core::policy::SignRequest>,
+) -> Result<Option<&'static str>> {
+    let key = match request.and_then(|r| r.key.as_ref()) {
+        Some(key) => tenant.key(key.key.id).await?,
+        None => None,
+    };
+    Ok(match key.filter(|k| k.state == KeyState::Active) {
+        None => Some("Your organisation has turned off the key it needs."),
+        Some(key) if crate::manage::has_ended(&key, crate::auth::now()) => {
+            Some("The signing certificate it needs has expired.")
+        }
+        Some(_) => None,
+    })
+}
 pub(crate) async fn signed(state: &AppState, p: &Principal, id: Uuid) -> Result<(String, Vec<u8>)> {
     if !p.allows(Action::Read) {
         return Err(WebError(StatusCode::FORBIDDEN));
@@ -1231,8 +1269,8 @@ pub(crate) fn filter(mut rows: Vec<Row>, show: Show) -> (Vec<Row>, Vec<Filter>) 
 pub(crate) struct ListTemplate {
     pub shell: web::Shell,
     pub can_upload: bool,
-    /// A heading, if a key that uploads need has been turned off.
-    pub no_key: Option<&'static str>,
+    /// A warning, if a key that uploads need can't sign.
+    pub no_key: Option<NoKey>,
     pub all: bool,
     /// There are more than it shows.
     pub latest_only: bool,
@@ -1544,7 +1582,7 @@ pub(crate) struct PageTemplate {
     pub has_techniques: bool,
     pub can_download: bool,
     pub can_decide: bool,
-    /// The key it needs has been turned off, so approving it can't get it signed.
+    /// The key it needs can't sign, so approving it is no use.
     pub key_off: bool,
     /// The uploader can fix this by uploading again.
     pub can_retry: bool,
@@ -1913,11 +1951,12 @@ async fn page(
     let waiting = outcome::state(&listed) == "awaiting_approval";
     if page.can_download || waiting {
         let request = tenant.sign_request(id).await?;
-        if !key_of(&tenant, request.as_ref()).await? {
-            match waiting {
-                true => page.cannot_sign(),
-                false => page.key_off(),
+        if waiting {
+            if let Some(why) = never_signed(&tenant, request.as_ref()).await? {
+                page.cannot_sign(why);
             }
+        } else if !key_of(&tenant, request.as_ref()).await? {
+            page.key_off();
         } else if let Some((stamped, chain)) = request
             .filter(|_| page.can_download)
             .and_then(|r| Some((r.timestamp.is_some(), r.key?.chain)))
@@ -1974,10 +2013,10 @@ impl PageTemplate {
             i.heading = "What the first checks said, before it was signed";
         }
     }
-    /// The key it needs has been turned off, so there's no point in anyone reading it.
-    pub(crate) fn cannot_sign(&mut self) {
+    /// The key it needs can't sign, so there's no point in anyone reading it.
+    pub(crate) fn cannot_sign(&mut self, why: &'static str) {
         self.key_off = true;
-        self.outcome = Outcome::cannot_sign(self.noun, self.can_decide);
+        self.outcome = Outcome::cannot_sign(self.noun, self.can_decide, why);
     }
     /// The key that signed it has been turned off, so nobody can download it.
     pub(crate) fn key_off(&mut self) {
@@ -2660,6 +2699,19 @@ mod tests {
             programs: false,
             without_review,
         };
+        // Whether a key is off or its certificate has expired makes no difference to the heading.
+        let no_key_heading = |bindings: &[Binding], org, project, names: &[(Uuid, String)]| {
+            let without = |off| {
+                let policies = names.iter().map(|(p, n)| (*p, n.clone(), off));
+                policies.collect::<Vec<_>>()
+            };
+            let of = |off| no_key_notice(bindings, org, project, &without(off));
+            let (off, ended) = (of(true), of(false));
+            assert_eq!(off.map(|n| n.heading), ended.map(|n| n.heading));
+            assert!(off.is_none_or(|n| n.why.contains("turned off")));
+            assert!(ended.is_none_or(|n| n.why == "A signing certificate has expired."));
+            off.map(|n| n.heading)
+        };
         let nothing = Some("Nothing can be signed right now");
         let some = Some("Some files can\u{2019}t be signed right now");
 
@@ -2731,5 +2783,11 @@ mod tests {
             (p2, "review-2".into()),
         ];
         assert_eq!(no_key_heading(&two, org, None, &all_off), nothing);
+        let both = [
+            (p1, "auto-1".to_string(), true),
+            (p2, "auto-2".to_string(), false),
+        ];
+        let both = no_key_notice(&two, org, None, &both).unwrap();
+        assert!(both.why.contains("turned off") && both.why.contains("expired"));
     }
 }

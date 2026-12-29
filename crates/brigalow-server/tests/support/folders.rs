@@ -345,7 +345,11 @@ pub(crate) async fn a_folder_is_only_a_list(
     let elsewhere = f.store.tenant(f.orgs[1]);
     assert!(elsewhere.folder(folder, &[]).await.unwrap().is_none());
     assert!(elsewhere.folder_files(folder).await.unwrap().is_empty());
-    assert!(elsewhere.folder_key_off(folder).await.unwrap().is_empty());
+    assert!(elsewhere
+        .folder_key_off(folder, &[])
+        .await
+        .unwrap()
+        .is_empty());
     assert!(elsewhere.sources(&[total]).await.unwrap().is_empty());
     let log = tenant.audit_page(0, 5000).await.unwrap();
     let uploaded = log.iter().find(|e| e.subject == spooler.to_string());
@@ -694,7 +698,7 @@ async fn at_fld_key_off_hides_zip_and_explains_stopped_downloads() {
     );
 
     // Before disabling the key: ZIP download and Review the next file are offered.
-    assert!(tenant.folder_key_off(folder).await.unwrap().is_empty());
+    assert!(tenant.folder_key_off(folder, &[]).await.unwrap().is_empty());
     let (status, before_author) = text(&f, &author, &base).await;
     assert_eq!(status, 200);
     assert!(before_author.contains("Download the signed copy (.zip)"));
@@ -713,12 +717,12 @@ async fn at_fld_key_off_hides_zip_and_explains_stopped_downloads() {
     );
 
     // Store helper flags both uploads and keeps tenants isolated.
-    let off = tenant.folder_key_off(folder).await.unwrap();
+    let off = tenant.folder_key_off(folder, &[]).await.unwrap();
     assert!(off.contains(&clean_id) && off.contains(&risky_id) && off.len() == 2);
     assert!(f
         .store
         .tenant(f.orgs[1])
-        .folder_key_off(folder)
+        .folder_key_off(folder, &[])
         .await
         .unwrap()
         .is_empty());
@@ -733,9 +737,9 @@ async fn at_fld_key_off_hides_zip_and_explains_stopped_downloads() {
     assert!(after_author.contains(
         "1 signed file can\u{2019}t be downloaded because the signing key was turned off"
     ));
-    assert!(after_author.contains("1 file waiting for a reviewer can\u{2019}t be signed because the signing key was turned off"));
+    assert!(after_author.contains("1 file waiting for a reviewer can\u{2019}t be signed because the signing key is off or its certificate has expired"));
     assert!(after_author.contains("Downloads stopped: signing key turned off"));
-    assert!(after_author.contains("Can\u{2019}t be signed: signing key turned off"));
+    assert!(after_author.contains("Can\u{2019}t be signed: signing key off or expired"));
 
     let (status, after_reviewer) = text(&f, &reviewer, &base).await;
     assert_eq!(status, 200);
@@ -752,7 +756,7 @@ async fn at_fld_key_off_hides_zip_and_explains_stopped_downloads() {
         "{report}"
     );
     assert!(
-        report.contains("\"Needs-Review.ps1\",\"Needs review\",\"Can\u{2019}t be signed: signing key turned off\""),
+        report.contains("\"Needs-Review.ps1\",\"Needs review\",\"Can\u{2019}t be signed: signing key off or expired\""),
         "{report}"
     );
     f.store.close().await;

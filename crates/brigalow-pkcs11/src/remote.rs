@@ -85,6 +85,7 @@ fn unsigned(state: RequestState, failure: Option<&str>, id: Uuid) -> Why {
         (RequestState::Expired, _) => "nobody approved it in time",
         (_, Some("approval_denied")) => "a reviewer said no",
         (_, Some("key_off")) => "the signing key has been turned off",
+        (_, Some("certificate_expired")) => "the signing certificate has expired",
         (_, Some("gate_failed")) => "a required check failed",
         (_, Some("release_window_required_or_exhausted")) => "no release window was open",
         (_, Some("policy_changed")) => "the policy changed while it was waiting",
@@ -308,6 +309,7 @@ mod tests {
         for failure in [
             "approval_denied",
             "key_off",
+            "certificate_expired",
             "gate_failed",
             "claim:ref",
             "policy_changed",

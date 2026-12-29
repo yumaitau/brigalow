@@ -445,10 +445,9 @@ async fn request_key_is_active(
     let Some(key_id) = request_key_id(request) else {
         return Ok(false);
     };
-    Ok(tenant
-        .key(key_id)
-        .await?
-        .is_some_and(|k| k.state == KeyState::Active))
+    Ok(tenant.key(key_id).await?.is_some_and(|k| {
+        k.state == KeyState::Active && !crate::manage::has_ended(&k, crate::auth::now())
+    }))
 }
 impl Mailer {
     /// Works out who needs telling about what. Safe to repeat: each reason is only ever queued once.
@@ -471,7 +470,12 @@ impl Mailer {
             .collect();
         let none = json!({});
         let active_keys = tenant.active_keys().await?;
-        let active_ids: BTreeSet<Uuid> = active_keys.iter().map(|k| k.key.id).collect();
+        // Only those that can sign what's waiting. An expired one still gets its own email below.
+        let active_ids: BTreeSet<Uuid> = active_keys
+            .iter()
+            .filter(|k| !crate::manage::has_ended(k, now))
+            .map(|k| k.key.id)
+            .collect();
         let pending = tenant.pending_requests().await?;
         let ids: Vec<_> = pending.iter().map(|r| r.submission.request_id).collect();
         let sources = tenant.sources(&ids).await?;
@@ -494,7 +498,7 @@ impl Mailer {
             let Some(approval) = &request.approval else {
                 continue;
             };
-            // Don't ask reviewers to decide on requests whose signing key has been turned off.
+            // Don't ask reviewers to decide on requests whose signing key is off or expired.
             if !request_key_active(request, &active_ids) {
                 continue;
             }
@@ -913,6 +917,7 @@ impl Mailer {
                     .active_keys()
                     .await?
                     .into_iter()
+                    .filter(|k| !crate::manage::has_ended(k, now))
                     .map(|k| k.key.id)
                     .collect();
                 let ids: Vec<_> = pending.iter().map(|r| r.submission.request_id).collect();

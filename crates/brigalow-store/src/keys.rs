@@ -24,15 +24,21 @@ impl Tenant {
         tx.commit().await?;
         Ok(rows.into_iter().flatten().map(|v| v.0).collect())
     }
-    /// The project and name of every policy whose key has been turned off for good.
-    pub async fn policies_without_a_key(&self) -> Result<Vec<(Uuid, String)>, Error> {
+    /// The project and name of every policy whose key can't sign, and whether that's because it was turned off. `ended`
+    /// has the active keys whose certificates have expired.
+    pub async fn policies_without_a_key(
+        &self,
+        ended: &[Uuid],
+    ) -> Result<Vec<(Uuid, String, bool)>, Error> {
         let mut tx = self.begin().await?;
         let rows = sqlx::query_as(
-            "SELECT p.project_id, p.name FROM brigalow.policies p
+            "SELECT p.project_id, p.name, k.record->>'state' IN ('disabled','retired') FROM brigalow.policies p
              JOIN brigalow.signing_keys k ON k.org_id=p.org_id AND k.id=p.key_id
-             WHERE p.org_id=$1 AND p.name IS NOT NULL AND k.record->>'state' IN ('disabled','retired')",
+             WHERE p.org_id=$1 AND p.name IS NOT NULL
+               AND (k.record->>'state' IN ('disabled','retired') OR k.id=ANY($2))",
         )
         .bind(self.org_id)
+        .bind(ended)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;

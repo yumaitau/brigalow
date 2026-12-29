@@ -17,7 +17,7 @@ An email never approves anything. It links to the file's page, where the reviewe
 | Administrators | An API token stops working in 5 days, and again a day before. Ones made to last less than a week are left out |
 | Administrators and key custodians | A signing certificate expires in 60, 30, 14, 7 or 1 days, or has expired. Certificates that renew themselves are left out |
 
-Once a signing key is turned off, reviewers don't get emails about files that need it, because nobody can sign them.
+Once a signing key is turned off, or its certificate expires, reviewers don't get emails about files that need it, because nobody can sign them.
 
 **A [folder](../decisions/0009-folders.md) counts as one thing.** Reviewers get one message a day about it while files are waiting for them, and another before the first one closes. Whoever sent it gets one at the end.
 

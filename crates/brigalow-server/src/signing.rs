@@ -326,7 +326,14 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
             // The person only sees that signing failed. An operator needs to know which part of it.
             tracing::warn!(%org, %id, error = %e, "signing failed");
             request.state = RequestState::Failed;
-            request.failure = Some("signing_or_timestamp_failed".into());
+            let key = request.key.as_ref();
+            let ended = matches!(e, brigalow_crypto::Error::Certificate)
+                && key.is_some_and(|k| crate::manage::has_ended(k, crate::auth::now()));
+            let code = match ended {
+                true => "certificate_expired",
+                false => "signing_or_timestamp_failed",
+            };
+            request.failure = Some(code.into());
         }
     }
     let saved = || async {

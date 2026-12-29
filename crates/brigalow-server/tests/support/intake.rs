@@ -1214,6 +1214,50 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     };
     assert_eq!(warned(&author).await, 0);
 
+    // Once the certificate has expired, nothing more can be signed. People hear that before they upload or review.
+    let key_id: Uuid = key_path.rsplit('/').next().unwrap().parse().unwrap();
+    let chain = |chain: Value| {
+        sqlx::query("UPDATE brigalow.signing_keys SET record=jsonb_set(record,'{chain}',$3) WHERE org_id=$1 AND id=$2")
+            .bind(org)
+            .bind(key_id)
+            .bind(chain)
+            .execute(&f.admin)
+    };
+    let tenant = f.store.tenant(org);
+    let current = json!(tenant.key(key_id).await.unwrap().unwrap().chain);
+    let ended = alerts::cert_der(auth::now() - 86_400, auth::now() - 60);
+    chain(json!([ended])).await.unwrap();
+    assert_eq!(warned(&author).await, 3);
+    let list = read(&author, format!("/orgs/{org}/scripts")).await;
+    assert!(list.contains("A signing certificate has expired."));
+    let decide = read(&reviewer, format!("/orgs/{org}/scripts/{}", stuck[0])).await;
+    assert!(decide.contains("The signing certificate it needs has expired."));
+    assert!(decide.contains("value=\"deny\"") && !decide.contains("value=\"approve\""));
+    let approvals = read(&reviewer, format!("/orgs/{org}/requests")).await;
+    assert!(approvals.contains("Key off or expired"));
+    // What it signed before can still be downloaded.
+    assert_eq!(fetch(&f, &author, &download).await.0, 200);
+    // If one is approved or uploaded all the same, the page and the tools get the real reason.
+    let late = id_from(&upload(&f, &author, &[("Stuck-C.ps1", risky)]).await.1);
+    settle(&f, &author, late).await;
+    let approve = format!("/v1/orgs/{org}/requests/{late}/decisions");
+    json_as(&f, &approve, &reviewer, json!({"decision":"approve"})).await;
+    let new = id_from(&upload(&f, &author, &[("Expired.ps1", clean)]).await.1);
+    for id in [late, new] {
+        let status = settle(&f, &author, id).await;
+        assert_eq!(
+            (&status["status"], &status["failure"]),
+            (&json!("failed"), &json!("certificate_expired"))
+        );
+        let page = read(&author, format!("/orgs/{org}/scripts/{id}")).await;
+        assert!(
+            page.contains("The signing certificate has expired."),
+            "{page}"
+        );
+    }
+    chain(current).await.unwrap();
+    assert_eq!(warned(&author).await, 0);
+
     // Disabling the key stops further downloads.
     assert_eq!(
         json_as(&f, &format!("{key_path}/disable"), &custodian, json!({}))
@@ -1259,7 +1303,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     let overview = fetch(&f, &reviewer, &format!("/orgs/{org}")).await;
     assert_eq!(overview.0, 200);
     let overview = String::from_utf8(overview.2).unwrap();
-    assert!(overview.contains("Recent uploads") && overview.contains("Known.ps1"));
+    assert!(overview.contains("Recent uploads") && overview.contains("Too-Late.ps1"));
     let request_page = fetch(&f, &reviewer, &format!("/orgs/{org}/requests/{signed_id}")).await;
     let request_page = String::from_utf8(request_page.2).unwrap();
     assert!(request_page.contains("Open the file and findings"));

@@ -112,6 +112,25 @@ pub(crate) fn dates(from: i64, to: i64, now: i64) -> (&'static str, String, bool
 fn renews_itself(key: &KeyRecord) -> bool {
     !key.profile_ekus.is_empty()
 }
+/// Whether a key can't sign any more because its certificate has expired. That's for good: an active key can't be given
+/// another certificate.
+pub(crate) fn has_ended(key: &KeyRecord, now: i64) -> bool {
+    !renews_itself(key)
+        && certificates::inspect_chain(&key.chain)
+            .first()
+            .is_some_and(|leaf| now > leaf.not_after)
+}
+/// The active keys that applies to.
+pub(crate) async fn ended_keys(
+    tenant: &brigalow_store::Tenant,
+) -> std::result::Result<Vec<Uuid>, brigalow_store::Error> {
+    let now = crate::auth::now();
+    let keys = tenant.active_keys().await?.into_iter();
+    Ok(keys
+        .filter(|k| has_ended(k, now))
+        .map(|k| k.key.id)
+        .collect())
+}
 pub(crate) fn expiry_status(key: &KeyRecord, now: i64) -> (&'static str, String, bool) {
     if renews_itself(key) {
         return ("ok", "Renews itself".into(), false);
@@ -2266,6 +2285,10 @@ pub(crate) mod tests {
             expired_cert.clone(),
         );
         renews.profile_ekus = vec!["1.3.6.1.4.1.311.97.1".into()];
+        // Only an expired one can never sign again. One that isn't valid yet still can.
+        let can_sign = [&healthy, &expiring, &not_yet, &renews];
+        assert!(has_ended(&expired, TEST_NOW));
+        assert!(!can_sign.into_iter().any(|k| has_ended(k, TEST_NOW)));
         let disabled = test_key(
             6,
             KeyState::Disabled,

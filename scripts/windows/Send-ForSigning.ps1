@@ -239,6 +239,7 @@ function Get-FailureText {
         'gate_failed' { return 'A required automatic check failed.' }
         'release_window_required_or_exhausted' { return 'No release window was open.' }
         'key_off' { return 'Your organisation has turned off the signing key.' }
+        'certificate_expired' { return 'The signing certificate has expired.' }
         { $_ -in 'intake_not_configured', 'intake_policy_invalid', 'key_binding', 'algorithm', 'unknown_policy_or_project' } { return 'The signing key or policy isn''t set up correctly.' }
         { $_ -in 'role', 'scope' } { return 'This account isn''t allowed to use the signing policy.' }
         { $_ -like 'claim:*' -or $_ -like '*_required' } { return 'This account isn''t allowed to use the signing policy.' }

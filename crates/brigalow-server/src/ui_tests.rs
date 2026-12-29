@@ -44,6 +44,10 @@ use uuid::Uuid;
 
 const CSS: &str = include_str!("../static/app.css");
 const ENTRA: &str = "Microsoft Entra ID";
+const NO_KEY: crate::intake::NoKey = crate::intake::NoKey {
+    heading: "Nothing can be signed right now",
+    why: "Your organisation has turned off a signing key.",
+};
 const MACROS: Takes = Takes {
     macros: true,
     programs: false,
@@ -1587,12 +1591,12 @@ fn pages() -> Vec<(&'static str, String)> {
         ("folders", render(folder_list("sam", Takes::default()).render())),
         ("folders-no-key", {
             let mut page = folder_list("sam", Takes::default());
-            page.no_key = Some("Nothing can be signed right now");
+            page.no_key = Some(NO_KEY);
             render(page.render())
         }),
         ("scripts-no-key", {
             let mut page = list("sam", Show::All, rows("sam"));
-            page.no_key = Some("Nothing can be signed right now");
+            page.no_key = Some(NO_KEY);
             render(page.render())
         }),
         ("folders-with-macros", render(folder_list("sam", MACROS).render())),
@@ -1621,7 +1625,7 @@ fn pages() -> Vec<(&'static str, String)> {
             "folder-no-key",
             render({
                 let mut page = folder("sam", &EVERY[..6], "all");
-                page.no_key = Some("Nothing can be signed right now");
+                page.no_key = Some(NO_KEY);
                 page.render()
             }),
         ),
@@ -1815,12 +1819,12 @@ fn pages() -> Vec<(&'static str, String)> {
         }),
         ("script-review-key-off", {
             let mut page = script(Sample::Waiting, "alex");
-            page.cannot_sign();
+            page.cannot_sign("Your organisation has turned off the key it needs.");
             render(page.render())
         }),
         ("script-own-key-off", {
             let mut page = script(Sample::Waiting, "sam");
-            page.cannot_sign();
+            page.cannot_sign("Your organisation has turned off the key it needs.");
             render(page.render())
         }),
         ("script-key-off", {
@@ -2871,9 +2875,15 @@ fn safety_messages_stay() {
         ("folder", "Take out passwords and private information first"),
         ("folder", "don\u{2019}t assume they\u{2019}re safe"),
         ("scripts", "100 MB at once"),
-        ("scripts-no-key", "Wait for the new one before you upload"),
-        ("folders-no-key", "Wait for the new one before you upload"),
-        ("folder-no-key", "Wait for the new one before you upload"),
+        (
+            "scripts-no-key",
+            "Wait until that’s fixed before you upload",
+        ),
+        (
+            "folders-no-key",
+            "Wait until that’s fixed before you upload",
+        ),
+        ("folder-no-key", "Wait until that’s fixed before you upload"),
         (
             "folder-key-off",
             "Ask your IT security team before you use copies people already have",
@@ -2913,7 +2923,7 @@ fn safety_messages_stay() {
             "script-key-off",
             "Ask your IT security team before you use it",
         ),
-        ("script-review-key-off", "because the key it needs is off"),
+        ("script-review-key-off", "because it can’t be signed"),
         (
             "downloads",
             "The one on the file\u{2019}s own page is for the original",
@@ -4150,13 +4160,13 @@ fn approvals_queue_marks_key_off_items_and_puts_signable_first() {
         live_at < dead_at,
         "signable items must precede key-off items"
     );
-    assert_eq!(mixed.matches(">Key off</span>").count(), 2);
+    assert_eq!(mixed.matches(">Key off or expired</span>").count(), 2);
     assert_eq!(mixed.matches("Can\u{2019}t be signed").count(), 2);
 
     let all_off = page("approvals-all-key-off");
     assert!(!all_off.contains("Review the next file"));
     assert!(!all_off.contains("Open the next folder"));
-    assert!(all_off.contains(">Key off</span>"));
+    assert!(all_off.contains(">Key off or expired</span>"));
     assert!(all_off.contains("Can\u{2019}t be signed"));
 }
 
@@ -4281,7 +4291,7 @@ fn folder_page_explains_key_off_without_zip_or_false_deletion() {
     assert!(page.contains(
         "2 signed files can\u{2019}t be downloaded because the signing key was turned off"
     ));
-    assert!(page.contains("1 file waiting for a reviewer can\u{2019}t be signed because the signing key was turned off"));
+    assert!(page.contains("1 file waiting for a reviewer can\u{2019}t be signed because the signing key is off or its certificate has expired"));
     assert!(page.contains("Downloads stopped: signing key turned off"));
-    assert!(page.contains("Can\u{2019}t be signed: signing key turned off"));
+    assert!(page.contains("Can\u{2019}t be signed: signing key off or expired"));
 }

@@ -1114,7 +1114,7 @@ Your organisation's logo can appear beside its name. It has to be a PNG or SVG f
 | Windows asks before running a signed program, or doesn't say who signed it | The file still has its download mark, or Windows doesn't treat the file server as part of your network | See *Share signed files* in guide 9 |
 | One signed file can't be downloaded, and it says **Now blocked** | A threat list has named it, a daily check found something harmful, or someone stopped it. Its page says which | SOP 17 |
 | No signed files can be downloaded, and their pages say downloads **have stopped** | The key that signed them has been disabled | SOP 9 |
-| **Scripts** or **Folders** says **Nothing can be signed right now** (or **Some files can't be signed right now**) | A signing key uploads use has been turned off | Replace the key (SOP 8 from step 3) |
+| **Scripts** or **Folders** says **Nothing can be signed right now** (or **Some files can't be signed right now**) | A signing key uploads use has been turned off, or its certificate has expired. The page says which. An active key can't be given a new certificate | Replace the key (SOP 8 from step 3) |
 | **Not getting through** on the SIEM page | An expired token, a changed address or an untrusted certificate | SOP 11 |
 | **Not getting through** on the Email page, or **Can't update** on Threat lists | A changed permission, password or address | SOP 16 |
 | Several warnings in the log within seconds, each with **the database didn't answer** | The database restarted, often because Azure was updating it. People see **Brigalow isn't available just now** meanwhile | Nothing, if it stops within a few minutes. Brigalow carries on by itself. If it doesn't, look at the database in the Azure portal |

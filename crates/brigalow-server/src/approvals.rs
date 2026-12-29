@@ -210,7 +210,7 @@ pub(crate) struct RequestTemplate<'a> {
     pub closes: Option<When>,
     pub gates: Vec<(String, String)>,
     pub can_decide: bool,
-    /// The key it needs has been turned off, so approving it can't get it signed.
+    /// The key it needs can't sign, so approving it is no use.
     pub key_off: bool,
     pub why_not: Option<String>,
 }
@@ -297,8 +297,12 @@ pub async fn page(
             .approval
             .as_ref()
             .is_some_and(|a| a.may_decide(&session.principal, crate::auth::now()));
-    let key_off = request.state == RequestState::AwaitingApproval
-        && !crate::intake::key_of(&tenant, Some(&request)).await?;
+    let never = match request.state {
+        RequestState::AwaitingApproval => {
+            crate::intake::never_signed(&tenant, Some(&request)).await?
+        }
+        _ => None,
+    };
     let approval_summary = match &request.approval {
         Some(a) if a.rule.any_reviewer() => format!(
             "Needs {} approval{} from anyone with the Approver role. One rejection stops it.",
@@ -370,7 +374,7 @@ pub async fn page(
         outcome: progress
             .as_ref()
             .and_then(|p| outcome::request(p, &request.requester, &people))
-            .or(key_off.then(|| Outcome::cannot_sign("file", can_decide))),
+            .or(never.map(|why| Outcome::cannot_sign("file", can_decide, why))),
         decisions: progress
             .iter()
             .flat_map(|p| &p.decisions)
@@ -416,7 +420,7 @@ pub async fn page(
             .unwrap_or_default(),
         approval_summary,
         can_decide,
-        key_off,
+        key_off: never.is_some(),
         why_not: request
             .approval
             .as_ref()
@@ -620,6 +624,7 @@ pub async fn queue(
         .collect();
     let ids: Vec<_> = requests.iter().map(|r| r.submission.request_id).collect();
     let sources = state.store.tenant(org).sources(&ids).await?;
+    let now = crate::auth::now();
     let active: HashSet<Uuid> = match requests.is_empty() {
         true => HashSet::new(),
         false => state
@@ -628,10 +633,10 @@ pub async fn queue(
             .active_keys()
             .await?
             .into_iter()
+            .filter(|k| !crate::manage::has_ended(k, now))
             .map(|k| k.key.id)
             .collect(),
     };
-    let now = crate::auth::now();
     let (mut mine, mut others) = (vec![], vec![]);
     for r in requests {
         let source = sources.get(&r.submission.request_id);

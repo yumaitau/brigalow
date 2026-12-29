@@ -336,6 +336,9 @@ fn check_terminal_state(
             Some("signing_or_timestamp_failed") => Cow::Borrowed(
                 "signing request failed: signing backend, certificate validation, or required timestamp service failed; check the server log",
             ),
+            Some("certificate_expired") => Cow::Borrowed(
+                "signing request failed: the signing certificate has expired; ask a key custodian or switch to a policy whose certificate is current",
+            ),
             Some("signing_outcome_unknown") => Cow::Borrowed(
                 "signing request failed: signing outcome is unknown after dispatch timeout; reconcile with server and HSM audit logs before retrying (do not blindly resubmit)",
             ),
@@ -953,6 +956,7 @@ mod tests {
                 "signing_or_timestamp_failed",
                 "signing backend, certificate validation, or required timestamp service failed",
             ),
+            ("certificate_expired", "certificate has expired"),
             ("signing_outcome_unknown", "do not blindly resubmit"),
             ("gate_interrupted", "pre-sign check was interrupted"),
             ("key_off", "signing key is disabled or retired"),

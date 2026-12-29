@@ -395,7 +395,13 @@ impl Tenant {
         Ok(placed)
     }
     /// Uploads in a folder whose signing request is signed or awaiting approval, but whose signing key is no longer active.
-    pub async fn folder_key_off(&self, folder: Uuid) -> Result<HashSet<Uuid>, Error> {
+    /// `ended` has the active keys whose certificates have expired. They can't sign what's waiting, but what they signed
+    /// can still be downloaded.
+    pub async fn folder_key_off(
+        &self,
+        folder: Uuid,
+        ended: &[Uuid],
+    ) -> Result<HashSet<Uuid>, Error> {
         let mut tx = self.begin().await?;
         let rows: Vec<Uuid> = sqlx::query_scalar(
             "SELECT i.id FROM brigalow.folder_files p
@@ -408,10 +414,12 @@ impl Tenant {
                    WHERE k.org_id=r.org_id
                      AND k.id=coalesce((r.record->'key'->'key'->>'id')::uuid, (r.record->'policy'->>'key')::uuid)
                      AND k.record->>'state'='active'
+                     AND NOT (r.state='awaiting_approval' AND k.id=ANY($3))
                )",
         )
         .bind(self.org_id)
         .bind(folder)
+        .bind(ended)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;

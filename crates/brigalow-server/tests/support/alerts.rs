@@ -853,6 +853,57 @@ async fn at_mail_02_email_can_come_from_another_tenant() {
     f.store.close().await;
     f.admin.close().await;
 }
+/// A certificate with these dates. Nothing trusts it.
+pub fn cert_der(not_before: i64, not_after: i64) -> Vec<u8> {
+    use der::{
+        asn1::{BitString, ObjectIdentifier},
+        Encode,
+    };
+    use std::{str::FromStr, time::Duration};
+    use x509_cert::{
+        name::Name,
+        serial_number::SerialNumber,
+        spki::{AlgorithmIdentifierOwned, SubjectPublicKeyInfoOwned},
+        time::{Time, Validity},
+        Certificate, TbsCertificate, Version,
+    };
+    let to_time = |secs: i64| {
+        let dt = der::DateTime::from_unix_duration(Duration::from_secs(secs as u64)).unwrap();
+        if dt.year() <= der::asn1::UtcTime::MAX_YEAR {
+            Time::UtcTime(der::asn1::UtcTime::from_date_time(dt).unwrap())
+        } else {
+            Time::GeneralTime(der::asn1::GeneralizedTime::from_date_time(dt))
+        }
+    };
+    let alg = AlgorithmIdentifierOwned {
+        oid: ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.11"),
+        parameters: None,
+    };
+    Certificate {
+        tbs_certificate: TbsCertificate {
+            version: Version::V3,
+            serial_number: SerialNumber::new(&[1]).unwrap(),
+            signature: alg.clone(),
+            issuer: Name::from_str("CN=Test").unwrap(),
+            validity: Validity {
+                not_before: to_time(not_before),
+                not_after: to_time(not_after),
+            },
+            subject: Name::from_str("CN=Test").unwrap(),
+            subject_public_key_info: SubjectPublicKeyInfoOwned {
+                algorithm: alg.clone(),
+                subject_public_key: BitString::from_bytes(&[0]).unwrap(),
+            },
+            issuer_unique_id: None,
+            subject_unique_id: None,
+            extensions: None,
+        },
+        signature_algorithm: alg,
+        signature: BitString::from_bytes(&[0]).unwrap(),
+    }
+    .to_der()
+    .unwrap()
+}
 /// Makes the next few changes like this to one organisation's rows fail, as if the database had gone away. Other tests
 /// share the database, so nothing else is touched.
 pub async fn no_answer(
@@ -1217,56 +1268,6 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
     // Certificate expiry alerts go to both administrators and key custodians (deduped, skipping
     // blocked/no-address users, self-renewing keys, and inactive keys), link directly to the key,
     // and distinguish expired from expiring soon.
-    let cert_der = |not_before: i64, not_after: i64| -> Vec<u8> {
-        use der::{
-            asn1::{BitString, ObjectIdentifier},
-            Encode,
-        };
-        use std::{str::FromStr, time::Duration};
-        use x509_cert::{
-            name::Name,
-            serial_number::SerialNumber,
-            spki::{AlgorithmIdentifierOwned, SubjectPublicKeyInfoOwned},
-            time::{Time, Validity},
-            Certificate, TbsCertificate, Version,
-        };
-        let to_time = |secs: i64| {
-            let dt = der::DateTime::from_unix_duration(Duration::from_secs(secs as u64)).unwrap();
-            if dt.year() <= der::asn1::UtcTime::MAX_YEAR {
-                Time::UtcTime(der::asn1::UtcTime::from_date_time(dt).unwrap())
-            } else {
-                Time::GeneralTime(der::asn1::GeneralizedTime::from_date_time(dt))
-            }
-        };
-        let alg = AlgorithmIdentifierOwned {
-            oid: ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.11"),
-            parameters: None,
-        };
-        Certificate {
-            tbs_certificate: TbsCertificate {
-                version: Version::V3,
-                serial_number: SerialNumber::new(&[1]).unwrap(),
-                signature: alg.clone(),
-                issuer: Name::from_str("CN=Test").unwrap(),
-                validity: Validity {
-                    not_before: to_time(not_before),
-                    not_after: to_time(not_after),
-                },
-                subject: Name::from_str("CN=Test").unwrap(),
-                subject_public_key_info: SubjectPublicKeyInfoOwned {
-                    algorithm: alg.clone(),
-                    subject_public_key: BitString::from_bytes(&[0]).unwrap(),
-                },
-                issuer_unique_id: None,
-                subject_unique_id: None,
-                extensions: None,
-            },
-            signature_algorithm: alg,
-            signature: BitString::from_bytes(&[0]).unwrap(),
-        }
-        .to_der()
-        .unwrap()
-    };
     for (who, name, login, roles) in [
         (
             "cara",
