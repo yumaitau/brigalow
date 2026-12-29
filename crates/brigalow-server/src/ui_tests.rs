@@ -4220,6 +4220,15 @@ fn every_page_uses_one_frame_and_no_inline_styles() {
         assert!(solid - in_rows <= 1, "{name}");
     }
 }
+/// A file's name covers its row, so without this, choosing the build it came from would open the file.
+#[test]
+fn other_links_in_a_row_stay_above_the_one_that_covers_it() {
+    let rule = ".table tr:has(.cell-link) :is(code, a:not(.cell-link)) {\n  z-index: 1;";
+    assert!(CSS.contains(rule));
+    let page = pages().into_iter().find(|(n, _)| *n == "signed-files");
+    let page = page.unwrap().1;
+    assert!(page.contains("/folders/") && page.contains("tools, build 20261223.4</a>"));
+}
 /// Consistent type is a rule in design.md, so it is checked instead of remembered.
 #[test]
 fn type_comes_only_from_the_shared_scale() {

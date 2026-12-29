@@ -1001,14 +1001,21 @@ summary {
   border-color: var(--bad-line);
 }
 
-/* The file name's link covers its whole row. IDs stay above it so they can be selected. */
+/* The file name's link covers its whole row. IDs stay above it so they can be selected, and so do other links. */
 .table tr:has(.cell-link),
-.table tr:has(.cell-link) code {
+.table tr:has(.cell-link) :is(code, a:not(.cell-link)) {
   position: relative;
 }
 
-.table tr:has(.cell-link) code {
+.table tr:has(.cell-link) :is(code, a:not(.cell-link)) {
   z-index: 1;
+}
+
+/* Two links close together, so each has to be big enough to choose with a finger. */
+.table .note:has(small a) .cell-link,
+.table small a {
+  display: inline-block;
+  line-height: 1.5rem;
 }
 
 .cell-link::after {
