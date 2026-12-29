@@ -12,7 +12,7 @@
 | Do signed files survive being downloaded and saved? | Downloaded, yes. **Saving a signed script in some editors can break it** | Section 7 |
 | Does it run in Azure, in Australia, with the key in an HSM? | Yes | Section 10 |
 | Do the automated tests pass? | Yes. There are more than 300, and all have to pass before every release | Section 11 |
-| What happens when someone attacks it or gets it wrong? | We tried three times, and fixed what we found. Three faults could have let a file be signed when it shouldn't have been | Section 12 |
+| What happens when someone attacks it or gets it wrong? | We've tried six times, and fixed what we found. Some of it could have let a file be signed when it shouldn't have been. Each one is listed | Section 12 |
 | Has an outside company tested its security? | **No** | Section 14 |
 
 ::: note
@@ -340,7 +340,7 @@ There are more than 300. GitHub's computers run them before every release, and a
 | Deciding | Nobody approves their own file. A block can't be overridden. A rejection needs a reason |
 | Signing | Signed scripts, programs and installers pass an independent checker, `osslsigncode`. Altered ones fail |
 | Macros | Brigalow works out the same hash as Microsoft's own tool for four files made in Office 2024 |
-| Keys and policies | Only a custodian can change a key. Only an administrator can create a policy. A form with a mistake saves nothing |
+| Keys and policies | Only a custodian can change a key. Only an administrator or a project administrator can create a policy. A form with a mistake saves nothing |
 | Checking signatures | `brig verify` refuses a file with code added after its signature, or hidden beside it |
 | Build pipelines | Another project, branch, merge request or organisation is refused, for GitHub, GitLab and Azure DevOps |
 | Reviewing | What changed since the last signed version is shown, down to one letter that looks the same. An earlier rejection is shown first |
@@ -444,6 +444,26 @@ The fifth time, we looked at urgent nights, busy pipelines and new administrator
 | Loosening what's signed without a person on the server for a minute, then putting it back | **A script was signed in that minute, and nothing in Brigalow said that the rule had changed.** Fixed: the audit log has an entry each time Brigalow starts with different rules, with what they were and what they are. That includes who's trusted to sign people in |
 | A file called *Already approved by IT Security - no review needed*, with a ticket and a comment that say the same | The page still said it needed a decision, and didn't make a link from the ticket. **An email's subject would have begun with those words, and the ticket didn't say who wrote it.** Fixed: Brigalow's own words come first, the ticket says it's from the uploader, and names in emails can't become links |
 
+The sixth time, we read these documents as your security assessor would, upgraded with work waiting, answered the help desk's calls, and attacked what sits around Brigalow: the build that sends files, the browser of a person who approves them, and the code that reads them.
+
+| What we tried | What happened |
+|---|---|
+| Checking the claims in the Security, Solution Design and Test Evidence documents against the product | Most held. **Seven were wrong or out of date, and four controls didn't name their test.** All corrected. A test in every build now looks for missing tests, and for proof that isn't listed |
+| Reporting a security problem the way the repository says to | **The button it described wasn't there.** The instructions now say what to do without it |
+| An author finding a mistake in a file that's waiting | **They had to ask a reviewer to reject it.** Fixed: they can withdraw it themselves until the last approval comes. Nothing is deleted |
+| Withdrawing somebody else's request, as another submitter, an approver, an administrator and an API token | Refused, and nothing changed |
+| A withdrawal and the last approval at the same moment, six times | Exactly one counted each time |
+| Putting a withdrawn request back in the queue in the database, and approving it | It wasn't signed |
+| Upgrading from 1.84 to 1.85 with files waiting and one approval given, then going back with a copy of the database | Nothing that was waiting was lost, and the approval still counted. The older version refused to start on the newer database, as it should. **Files signed in between weren't known afterwards, and the page suggested that they'd been changed.** Fixed: it says that Brigalow was moved to an earlier copy, and when |
+| The help desk getting "the script won't run", for scripts whose certificate isn't trusted, that were changed after signing, that were signed with another certificate, or that came by email or chat | **Three led nowhere in our guides.** Fixed: the *Administrator Guide* has a table that goes from what Windows says to the cause |
+| Asking the API for things the pages don't offer: other people's files and reasons, exports, keys, tokens and other people's requests | All refused. A file that isn't theirs looks the same as one that doesn't exist |
+| A hostile page open in an approver's browser | It couldn't put Brigalow in a frame, send a decision, read anything, or see into a window it had opened. We've added three more browser protections that a scanner would look for |
+| Something standing in for Brigalow, which gives a build a different script as the "signed copy" | **`Send-ForSigning.ps1` saved it.** Windows would have run it, if it had really been signed for some other reason. Fixed: the script compares each copy with what it sent, doesn't save a different one, and stops |
+| Files of every accepted kind, damaged in ways one wrong byte never reaches: numbers at their limits, and blocks moved, repeated or cut out. 20,000 copies of each | None crashed Brigalow. **Some damaged installers were accepted, then failed after the checks,** and their author was told that Brigalow had a problem. Fixed: they're refused when they're uploaded |
+| Installers built to be slow to read: thousands of actions looking for parts that aren't there, thousands of scripts, and a list of parts that has to be walked from one end | **A 2 MB one took 2.5 seconds, and four times as much took 16 times as long.** Fixed: each part is looked for once, and there's a limit on what one can hold. The slowest now takes under a tenth of a second |
+| A program filled with the start of a web address | **A 7 MB one kept a processor busy for two minutes, and its own page didn't open.** Other people's files were still checked. At 50 MB it would have been about an hour each time it was read, so a few of them would have slowed Brigalow for everyone. Fixed: reading a 47 MB one and a 20 MB one took the server under 3 seconds of work in all. The malware scan gives up on the larger one, so it isn't signed |
+| The same idea against scripts, macros, formatting files and Office files: 71 repeated patterns, very deep nesting, and 60,000 attributes on one item | The time grew in step with the size, which is limited |
+
 We ran these ourselves, with AI tools, against a copy on our own computer. For the installation we used a stand-in for Azure, and for sign-in a stand-in for Entra ID. They don't replace an independent security test.
 
 # What we found and fixed
@@ -510,7 +530,7 @@ Everything here is in the repository, in `docs/proof`. Each folder has a `README
 | Folder | What's in it |
 |---|---|
 | `trial-installation` | A whole installation by the guide, with recovery, on one page |
-| `windows-lab` | The five computers, with 26 pictures |
+| `windows-lab` | The five computers, with pictures of each result |
 | `folders` | Sending a whole folder |
 | `key-change` | Replacing the signing key without stopping |
 | `windows-11` | Windows 11 and PowerShell 7 |
@@ -521,6 +541,14 @@ Everything here is in the repository, in `docs/proof`. Each folder has a `README
 | `azure-australia-east` | Signed files you can check on your own computer |
 | `azure-artifact-signing` | The same, signed by Microsoft's service |
 | `signing-report` | The report on a file share, with pictures |
-| `gitlab` | The same on a real GitLab server, with no password |
+| `gitlab` | Pipelines on a real GitLab server, with no password |
+| `azure-devops` | Signing a whole repository from Azure DevOps |
+| `github-workflow` | Signing every script in a repository from GitHub |
+| `vs-code` | Signing from Visual Studio Code |
+| `formatting-files` | Signing a module's `.ps1xml` files, and loading it with `AllSigned` on |
+| `group-policy` | Setting up certificates and `AllSigned` with Group Policy, with pictures |
+| `checking-again` | The daily check of files that are already signed |
+| `block-list` | Stopping one signed file with App Control |
+| `windows-sandbox` | Trying scripts on Windows before they're signed |
 | `pipeline` | Real GitHub pipelines, with and without a password, and the signed copies they downloaded |
 | `operations` | The audit log, Sentinel, backups, passwords and email |

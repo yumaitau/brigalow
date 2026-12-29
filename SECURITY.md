@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-The code is on Entire, but we still take reports on GitHub, where they stay private. [Report a vulnerability](https://github.com/yumaitau/brigalow/security/advisories/new). Please don't open a public issue for security problems.
+The code is on Entire, but we still take reports on GitHub, where they stay private. [Report a vulnerability](https://github.com/yumaitau/brigalow/security/advisories/new). If GitHub doesn't show you that page, tell whoever supplied Brigalow to you, privately. Please don't open a public issue for security problems.
 
 We'll acknowledge reports within five business days.
 

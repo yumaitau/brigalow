@@ -316,7 +316,7 @@ When you finish, delete `session.txt` and `session.json`. If anything else in th
 
 ## Upgrading
 
-Note the time and the version you have now (`git describe --tags --always`), in case you need to go back. Read [what each version changes](../changes.md). Get the new one with `git fetch --tags` and `git checkout v1.85`, open a working session, and check that nothing is **Checking**. Build both images as in step 3, then apply database changes before starting the new version:
+Note the time and the version you have now (`git describe --tags --always`), in case you need to go back. Read [what each version changes](../changes.md). Get the new one with `git fetch --tags` and `git checkout v1.86`, open a working session, and check that nothing is **Checking**. Build both images as in step 3, then apply database changes before starting the new version:
 
 ```bash
 deploy --stage migrate && source "$W/app-command"

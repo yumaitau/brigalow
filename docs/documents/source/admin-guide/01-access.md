@@ -77,6 +77,23 @@ The first two are checked once more just before the file is signed. If someone h
 - **The author gets the usual email,** with the reason. Other approvers see it under **Recently decided** on **Approvals**.
 - **Once it's signed, it's too late to reject.** Use **Stop this file** instead (SOP 4).
 
+## When an author takes a request back
+
+Whoever uploaded a file can withdraw it until the last approval comes, with **Withdraw this script** on its page. It means a reviewer doesn't have to reject something only because its author found a typing mistake.
+
+| | |
+|---|---|
+| Who can | Only the person who uploaded it, signed in as themselves. Not administrators, not approvers, and not an API token or a build pipeline. To close somebody else's request, an approver rejects it |
+| When | While it's waiting for a decision. If the last approval and a withdrawal come at the same moment, whichever is saved first counts, and the other person is told |
+| What happens to it | It's never signed. It moves from every approver's list to **Recently decided**, marked **Withdrawn**. Approvals already given stay on its page, and no longer lead to anything |
+| What's kept | The file, for as long as your other unsigned files. The decisions, the time and the reason, for good, in the audit log |
+| Email | None. The author did it themselves, and the approvers' list is already right. A daily reminder no longer counts it |
+| Folders and webhooks | A folder shows the file as **Withdrawn**. A webhook gets `request.rejected`, the same as for a rejection |
+| Settings | None. It's always on, and a policy can't turn it off |
+| In the audit log | **Withdrew a request** (`request.withdrawn`), with the reason |
+
+**It isn't a way to hide something.** A file that worried a reviewer is still there to open under **Scripts**, **All**, and the log says who withdrew it and when. If somebody keeps sending risky files and withdrawing them, look at the entries for `request.withdrawn` together.
+
 ## What each role can do
 
 | | Submitter | Approver | Auditor | Project administrator | Administrator | Key custodian |
@@ -430,6 +447,7 @@ For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment to
 | A signed file turned up on a threat list | `threat.found_later` | It may already be on computers |
 | A signed file is now blocked | `script.found_later`, with `Details.concern` equal to `harmful`, or `script.stopped` | It may already be on computers |
 | An approval stopped counting | `approval.lapsed` | `Details.reason` says why: `blocked`, `no_role` or `not_confirmed`. The first two mean that someone who's lost their role had approved a file |
+| An author withdrew a request | `request.withdrawn` | Usually a typing mistake. Several from one person in a day are worth a look, because they may be testing what gets through |
 | The rules set on the server changed | `settings.changed`, with `Details.was` that isn't empty | Someone loosened what's signed without a person, changed which groups give roles or who's trusted to sign people in, or trusted another pipeline. Match it with a change you know about, even if it was put back a minute later |
 | Brigalow moved to another copy of its database | `database.moved` | Only after a restore you know about. Everything after the entry in `Details.last_entry` is missing from Brigalow, and only the SIEM has it |
 | Brigalow refused a request that had been changed | `request.failed`, with `Details.reason` equal to `record_changed` | Someone may have changed the database. Follow SOP 24 |
@@ -1218,6 +1236,43 @@ Your help desk's name, phone, email and web address can appear on every page. On
 Your organisation's logo can appear beside its name. It has to be a PNG or SVG file of 256 KB or less. On Azure, add `--logo <file>`. Anywhere else, use the `logo_file` setting.
 
 # When something goes wrong
+
+## A signed script won't run on a computer
+
+For the help desk. You need the computer, or someone at it, and the script's path. You don't need an account in Brigalow for steps 1 to 3.
+
+1. **Get the whole message,** as text or a picture. "It won't run" isn't enough to go on.
+2. On that computer, in the same version of PowerShell they used, run these three lines with the script's path:
+
+   ```powershell
+   $s = Get-AuthenticodeSignature "C:\Scripts\Restart-Spooler.ps1"
+   $s | Format-List Status, StatusMessage; $s.SignerCertificate | Format-List Subject, Issuer, SerialNumber, NotAfter
+   Get-ExecutionPolicy -List
+   ```
+
+3. Find the cause:
+
+   | `Status` | What Windows says when it runs | Cause | Who fixes it, and how |
+   |---|---|---|---|
+   | `Valid` | "running scripts is disabled on this system" | No script runs on this computer. **`Get-ExecutionPolicy -List` shows `Restricted`,** or `Undefined` on every line | Windows team: set `AllSigned` with Group Policy (guide 9). Downloading the script again won't help |
+   | `Valid` | It asks whether to trust the publisher. In a scheduled task or a remote session nobody can answer, so it stops | The certificate isn't in *Trusted Publishers* on this computer | Windows team: add it with Group Policy (guide 9). Check that the policy reaches this computer: `gpresult /r` |
+   | `Valid`, but **Subject** isn't your organisation's | It asks about a publisher nobody knows | **Somebody else signed it.** Compare **SerialNumber** with the key's page in Brigalow, which puts colons in it | Don't run it. Security team |
+   | `UnknownError` | "terminated in a root certificate which is not trusted by the trust provider" | This computer doesn't trust the authority that issued the certificate | Windows team: add the root certificate with Group Policy (guide 9) |
+   | `HashMismatch` | "might have been changed by an unauthorized user or process" | It changed after it was signed. Usually an editor, Git or a chat did it. It could also be tampering | Get a new copy from Brigalow. If nobody can say what changed it, tell the security team |
+   | `NotSigned` | "is not digitally signed" | It's the original, or something took the signature off | Get the signed copy from Brigalow |
+   | `NotTrusted` | "explicitly not trusted on your system" | Your organisation has stopped trusting that certificate, on purpose | Don't run it. Ask the author for a newly signed copy, and tell the security team where this one was |
+   | `Valid` | "Access is denied", or an error from inside the script | The signature isn't the problem | The script's author, or whoever manages the server |
+
+4. **If it came by email or chat,** start again with a copy from Brigalow. Email systems often block `.ps1` files, people rename them to get round that, and a chat can change quotes, dashes and line endings. Renaming a file doesn't break its signature, but pasting its text into a new file does.
+5. **To find out whether Brigalow really signed this exact file,** work out its fingerprint with `Get-FileHash`, and have an auditor or administrator search for it in **Signed files**. *Prove who approved one file*, in guide 5, has the steps.
+
+**It works in one PowerShell and not the other?** Windows PowerShell 5.1 and PowerShell 7 each have a setting of their own (guide 9). PowerShell 7.7 also has a fault that says "AuthorizationManager check failed".
+
+::: danger
+**Never fix this with `Set-ExecutionPolicy` or `-ExecutionPolicy Bypass`.** That lets every unsigned script run, not just this one. If Group Policy sets it, neither does anything, and you'll have lost time.
+:::
+
+## Problems with Brigalow itself
 
 | What you see | Likely cause | What to do |
 |---|---|---|

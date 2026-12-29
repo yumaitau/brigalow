@@ -611,7 +611,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    ```bash
    git fetch --tags
    git tag --sort=version:refname
-   git checkout v1.85
+   git checkout v1.86
    ```
 
 4. Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**.
@@ -620,6 +620,12 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    ```bash
    az acr build --subscription "$S" -r "$R" -t brigalow:1 --platform linux/amd64 --target production .
    az acr build --subscription "$S" -r "$R" -t brigalow-sandbox:1 --platform linux/amd64 deploy/sandbox
+   ```
+
+   **If you use the Windows sandbox,** build that too, before the next step. The site only starts using a new image when `app-command` runs:
+
+   ```bash
+   az acr build --subscription "$S" -r "$R" -t brigalow-sandbox:windows --platform windows deploy/sandbox-windows
    ```
 
 6. Update the database, then start the new version:
@@ -717,7 +723,7 @@ This is for a real disaster, such as a damaged database. If someone deleted the 
 4. **List what security changes would be undone.** The copy is from an earlier time, so it doesn't know about anything done in Brigalow since then. In your SIEM, look for these, and have someone ready to do them again as soon as the site is back:
    - people who were blocked, and roles that were taken away
    - signing keys and API tokens that were turned off
-   - signed files that were stopped, and requests that were rejected
+   - signed files that were stopped, and requests that were rejected or withdrawn
    - new signing policies
 
    If someone was blocked because of an attack, take away their access in Entra ID before you go on.
@@ -1159,6 +1165,8 @@ For `reports`, also upload one with the line `Get-Service`. It should be signed,
    ```bash
    az acr build --subscription "$S" -r "$R" -t brigalow-sandbox:windows --platform windows deploy/sandbox-windows
    ```
+
+   Building it isn't enough. The site goes on using the image it has until you do step 3, even when you've turned this on before.
 
 3. In `$W/app-command`, add `--windows-sandbox` to the end and leave everything else as it is. Then run it:
 

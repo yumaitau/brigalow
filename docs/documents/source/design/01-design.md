@@ -52,7 +52,7 @@ PowerShell scripts run much of a Windows organisation, and attackers use them to
 | N4 | Changes to the audit log can be detected | Chained entries, an offline checker and a SIEM copy |
 | N5 | Scripts and Office files up to 20 MB, programs and installers up to 50 MB | The sandbox is tested with scripts of nearly 20 MB and a program of nearly 50 MB. A 3 MB script has been signed on Azure |
 | N6 | Usable without training | Plain wording, built-in guides, and every result says what to do next |
-| N7 | Works on phones and with keyboards | We measure every page at four widths and check text contrast by hand before a release |
+| N7 | Works on phones and with keyboards | Every change is checked against the WCAG 2.2 A and AA rules that a program can test, with contrast, at three widths |
 
 # The solution at a glance
 
@@ -117,10 +117,10 @@ The picture shows scripts. An Office file, program or installer never goes strai
 |---|---|---|
 | `scanning` | Checking | The sandbox reports, or fails |
 | `blocked` | Blocked | Never |
-| `awaiting_approval` | Needs review | Enough people approve, one rejects, or time runs out |
+| `awaiting_approval` | Needs review | Enough people approve, one rejects, its author withdraws it, or time runs out |
 | `signing` | Signing | The HSM and timestamp service answer |
 | `signed` | Signed | Never |
-| `rejected` | Rejected | Never |
+| `rejected` | Rejected, or Withdrawn if the author took it back | Never |
 | `expired` | Not reviewed | Never |
 | `failed` | Couldn't finish | Never. The person uploads it again |
 
@@ -140,8 +140,8 @@ The picture shows scripts. An Office file, program or installer never goes strai
 | Time a script may run | 45 seconds |
 | Findings kept | 200, most serious first |
 | Source shown on one page | 5,000 lines |
-| Inside an Office file | 5,000 parts and 200 MB once unpacked, 20 MB of macro project and 10 MB of code |
-| Inside an installer | 100,000 rows in each table. Its page shows up to 5,000 files and 5,000 Windows settings, and counts the rest. If it holds more than 400 MB once unpacked, the malware scan can't finish and it isn't signed |
+| Inside an Office file | 5,000 parts and 200 MB once unpacked, 20 MB of macro project with 10,000 parts, and 10 MB of code |
+| Inside an installer | 10,000 parts, 100,000 rows in each table, and 50 MB of text in the tables Brigalow reads, counting a text each time a row uses it. One over a limit isn't accepted. Its page shows up to 5,000 files and 5,000 Windows settings, and counts the rest. If it holds more than 400 MB once unpacked, the malware scan can't finish and it isn't signed |
 
 ## The checks
 
@@ -302,7 +302,7 @@ This is also how to sign a program bigger than 50 MB, using `signtool`, `osslsig
 
 | Table | Holds | Can it change? |
 |---|---|---|
-| `organisations`, `projects` | Names and IDs | Add only |
+| `organisations`, `projects` | Names and IDs | Add only. An operator can correct an organisation's name, which is logged |
 | `signing_keys` | Public key, certificates, state and purpose | State moves forward |
 | `policies` | Signing rules | Never edited |
 | `script_intakes` | The uploaded file, its fingerprint, scan report, verdict and ticket number, and where a program came from | State moves forward. The file can be erased once its period ends, but never changed |
@@ -538,7 +538,7 @@ The likelihoods are our judgement. Replace them with your own.
 | N3 Fail closed | AT-SCR-05, AT-GATE-01 |
 | N4 Tamper evidence | AT-AUD-01, AT-AUD-02 |
 | N5 Size | AT-SCR-08. The sandbox test, AT-SCR-06, includes a program of nearly 50 MB |
-| N6, N7 Easy to use | AT-HELP-01 for the guides. The rest is checked by hand |
+| N6, N7 Easy to use | AT-HELP-01 for the guides, and AT-A11Y-01 for every page. Whether it's easy to use is checked by hand |
 
 Each test is described in `docs/acceptance-tests.md` in the repository.
 

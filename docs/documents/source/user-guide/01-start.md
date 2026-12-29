@@ -302,6 +302,27 @@ A few habits help a harmless script get through on its own:
 
 **Waiting for** names the people who can approve it. If anyone with the Approver role can, whoever signed in last is first. **Decide by** says when the request closes. You can't approve your own upload, even if you're an approver.
 
+## If you find a mistake while it waits
+
+You can take your own request back, so nobody spends time reading the wrong version.
+
+1. Open the file and choose **Withdraw this script** under **Found a mistake?** For another kind of file, the button names that kind.
+
+   ![The button on your own waiting script](images/withdraw.png)
+
+2. Say what's wrong, if it helps the reviewers. They can see it, and it's kept in the audit log.
+3. Choose **Withdraw this script** again. It's off everyone's list straight away.
+4. Fix your original file, then choose **Upload again**.
+
+![A script its author withdrew](images/withdrawn.png)
+
+- **Only you can withdraw your files.** Approvers reject instead, and have to say why.
+- **You can do it until the last approval comes,** even if someone has approved it already. After that, the page says it's too late. If the signed copy shouldn't be used, choose **Stop this file** on its page.
+- **You can't undo it.** To have the file signed after all, upload it again.
+- **Nothing is hidden.** The file, any approval it had, your reason and the time all stay on its page and in the audit log. The file is deleted when other unsigned files are.
+- **There's no button while it's being checked.** Wait for the checks to finish. If it's harmless, it may be signed before you can do anything. Then just don't use the copy.
+- **A file sent by a build pipeline, or with an API token, can't be withdrawn.** Ask an approver to reject it.
+
 ## If it's urgent, or the middle of the night
 
 1. Upload it now, with the incident number under **Ticket or change number**. The checks take a few minutes, and nobody can start reading until they've finished.
@@ -358,7 +379,7 @@ If it's a real one, don't wait for the reviewer:
 
 1. **Change that password or key now,** wherever it's used. Taking it out of the script isn't enough, because Brigalow keeps the file you uploaded.
 2. Have the script ask for it with `Get-Credential`, or get it from a vault your organisation uses.
-3. Upload the new version, with the same name. Then ask a reviewer to reject the old one. If the names match, its page tells them there's a newer one.
+3. Open the old one and choose **Withdraw this script**, so nobody else has to open it. Then upload the new version.
 
 Brigalow looks for names such as `Password` and `ApiKey`, logins in database connections, and keys with a well-known format. It can miss others.
 
@@ -562,10 +583,11 @@ Copies already on computers still run, so tell your IT security team as well.
 
 ## If you make a mistake
 
-You can't change a decision after it's made.
+- **You approved it, and it's still waiting for someone else.** Open it again and reject it.
+- **You rejected the wrong script.** You can't undo that. Ask for it to be uploaded again.
+- **You approved the wrong script, and it's signed.** Open it and choose **Stop this file**, then tell your IT security team straight away. The signed copy keeps working wherever it's been saved.
 
-- **You rejected the wrong script.** Ask for it to be uploaded again.
-- **You approved the wrong script.** Tell your IT security team straight away. The signed copy keeps working wherever it's been saved.
+If a file moves from your list to **Recently decided**, its author may have withdrawn it. It says so there and on its page, with their reason if they gave one. If you had it open and chose something, your choice isn't used, and the page tells you. You don't have to do anything.
 
 # Run a signed script on Windows
 
@@ -623,7 +645,12 @@ Our pictures of Windows show the test certificate we used, *Yuma IT Script Signi
 If PowerShell 7.7 says "AuthorizationManager check failed", the script isn't the problem. Use Windows PowerShell or PowerShell 7.6.
 
 ::: danger
-If Windows says "running scripts is disabled on this system" or "is not digitally signed", don't change the setting yourself. Download the signed copy again and try that. If it still won't run, ask your IT team.
+Don't change the setting yourself.
+
+- **"Is not digitally signed":** this isn't the signed copy, or something saved it again. Download the signed copy and try that.
+- **"Running scripts is disabled on this system":** the script isn't the problem. This computer doesn't run any scripts, so ask your IT team.
+
+If it still won't run, send your IT team the whole message, the computer's name and what **Status** said. The *Administrator Guide*, guide 14, has the steps for them.
 :::
 
 ![Windows refuses a script that changed after it was signed, and one that was never signed](../proof/group-policy/check-broken.png)
@@ -633,7 +660,7 @@ If Windows says "running scripts is disabled on this system" or "is not digitall
 - Editing the script, even one space
 - Adding anything below the signature, even a blank line
 - Saving it in Notepad or Visual Studio Code, if the script has Mac or Linux line endings. This happens even if you change nothing
-- Copying the text into a new file, in some cases
+- Copying the text into a new file, or sending it as text in an email or a chat. Send the file itself, in a `.zip`, or better, a link to its page in Brigalow
 - Tools that change line endings or tidy up code
 - Git, unless you set it up as shown below
 
@@ -873,6 +900,7 @@ One upload can have 20 files or 100 MB. If your file is bigger than 50 MB, ask y
 | Brigalow can't sign `.msix` files yet | Ask the maker for an `.exe` or `.msi`. It's the same for `.appx` and `.msp` |
 | Windows drivers need Microsoft's own signature | Ask the maker for a driver that Microsoft has signed |
 | This is a patch or a transform, not a complete installer | Upload the complete installer |
+| There's more in this installer than Brigalow can check | It has over 10,000 separate parts, or very long text used over and over. Almost no installer does. Have your build tool put its files in one cabinet, then build it again |
 | This file isn't the type its name says | Rename it to match what it is, or build it again |
 | Brigalow can't read this file | It may be damaged. Download it or build it again |
 | Signing programs and installers isn't turned on for this project, or you aren't allowed to upload them | Ask your administrator |
@@ -1384,7 +1412,7 @@ Don't delete the old folder. The `.zip` has only the signed files, so everything
 
 Files that haven't changed aren't sent again, unless they were left out, couldn't be finished or nobody reviewed them in time. Signed copies you've put back are skipped.
 
-You can't replace a file while someone is still reviewing it. Wait for their decision, or ask them to reject it.
+You can't replace a file while someone is still reviewing it. Open the old one and choose **Withdraw this script** first, or wait for their decision.
 
 ## Without a browser
 

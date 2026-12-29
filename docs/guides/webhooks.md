@@ -29,7 +29,7 @@ That's everything. There are no names, file names, reasons or signatures in it, 
 | `approval.requested` | A request needs someone to approve it |
 | `approval.decided` | Someone approved or rejected it |
 | `request.signed` | It was signed |
-| `request.rejected` | A reviewer, a policy or an outside check stopped it |
+| `request.rejected` | A reviewer, a policy or an outside check stopped it, or its author withdrew it |
 | `request.failed` | Something went wrong while signing |
 | `request.expired` | Nobody decided in time |
 

@@ -272,6 +272,23 @@ Brigalow answers only the networks you list with `--allow`, so the computers Git
 
 In Brigalow, the pipeline shows up as **example-org/scripts on GitHub**, **platform/scripts on GitLab**, or **Sign scripts in example/tools on Azure DevOps**. The audit log also has its full identity, with the branch.
 
+### Keep the pipeline itself safe
+
+Brigalow checks what a pipeline sends. It can't see what the pipeline does with the signed copies afterwards, or whether someone has changed the pipeline.
+
+- **Protect the pipeline's file and `Send-ForSigning.ps1` like your code.** Anyone who can change either one can leave files out, or send them somewhere else. Keep both on the protected branch, and have a second person approve changes to them.
+- **Keep `-Server` in that file,** not in a variable that people can type in when they start a run. The script only uses HTTPS and checks the site's certificate, but whoever chooses the address chooses who gets your scripts.
+- **Check signatures where the scripts are used.** That's what stops a changed or unsigned one, whatever happened in the build. *Run a signed script on Windows* in the *User Guide* has the settings.
+
+The script also compares each signed copy with what it sent. If a copy isn't the same script with a signature at the end, it isn't saved, the run stops with an error, and it says *What came back for … isn't the script that was sent*. That shouldn't ever happen with a real Brigalow. If it does:
+
+1. Don't use any copies from that run.
+2. Check the address after `-Server`, and who changed it last.
+3. If you use an API token, turn it off, because something else may have it now.
+4. Tell your security team.
+
+Office files can't be compared this way, because Brigalow rebuilds their macros. Office checks their signatures when they're opened.
+
 ## If a file can't be signed
 
 The run's list of errors names each file, says why, and links to its page. One file that's refused doesn't stop the others being checked and signed, but the run fails so that nothing goes out half signed. If you cancel a run, start it again: nothing is sent twice.

@@ -41,3 +41,14 @@ At first, someone whose approval had stopped counting could only approve again o
 Now anyone who approved a request can reject it until the last approval comes. Decisions are still insert-only: the rejection is a row of its own in `changed_minds`, beside the approval it follows, with the time and the reason. The check just before signing reads both tables. So even someone who can rewrite the request's own record can't get it signed after that.
 
 We didn't let people take an approval back without rejecting. It would leave a file waiting with no reason given, and nobody would know that somebody had a doubt about it.
+
+## Taking a request back (added in 1.86)
+
+An author who found a mistake had to ask a reviewer to reject their file, and explain why. That cost two people time, and the wrong version stayed in the queue until someone did it.
+
+Now the person who sent a request can withdraw it until the last approval comes. It's stored as a refusal by its author in the same insert-only table as every other decision, so the check just before signing stops it too. It needed no change to the database.
+
+- **Only a person, signed in as themselves.** An API token or a pipeline's identity is shared by many runs. One run could then quietly end what another is waiting for.
+- **No fresh sign-in first,** unlike an approval. Somebody with a stolen session could stop that person's own requests, and nothing more. The author can send them again.
+- **Not for administrators.** Closing someone else's request is a decision about their file, so an approver has to make it and say why.
+- **The reason is optional.** Making people explain a typing mistake would only teach them to write "x".
