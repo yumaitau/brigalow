@@ -1331,6 +1331,38 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
         "it's finished"
     );
 
+    // A check's result can be saved and only the answer lost. Saving it again changes nothing, and what's stored says how
+    // it ended.
+    let checked = Policy {
+        id: Uuid::new_v4(),
+        name: "checked".into(),
+        gates: vec!["av".into()],
+        ..online_policy.clone()
+    };
+    tenant.create_policy("admin", &checked, true).await.unwrap();
+    let id = Uuid::new_v4();
+    let made = tenant.prepare_sign(&submitter, project, submission(checked.id, id), true);
+    assert_eq!(made.await.unwrap().state, RequestState::Gating);
+    tenant
+        .claim_signing_job(id, Uuid::new_v4())
+        .await
+        .unwrap()
+        .unwrap();
+    let no = brigalow_core::gates::Result {
+        gate: "av".into(),
+        passed: false,
+        reason: "found something".into(),
+    };
+    let ended = tenant.finish_gates(id, no.clone(), true).await.unwrap();
+    assert_eq!(ended.state, RequestState::Rejected);
+    let again = tenant.finish_gates(id, no.clone(), true).await;
+    assert!(matches!(again, Err(brigalow_store::Error::NotFound)));
+    let stored = tenant.sign_request(id).await.unwrap().unwrap();
+    assert_eq!(
+        (stored.state, stored.gate_results),
+        (RequestState::Rejected, vec![no])
+    );
+
     // A key can be turned off while requests wait their turn. None of those is signed, whatever the HSM thinks.
     let waiting = [Uuid::new_v4(), Uuid::new_v4()];
     for id in waiting {

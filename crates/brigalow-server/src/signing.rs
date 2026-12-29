@@ -248,20 +248,30 @@ pub async fn complete(
     if let Some(task) = dispatch(state, org, request.submission.request_id) {
         // A dropped JoinHandle detaches the worker. Preserve synchronous results on fast paths.
         if let Ok(joined) = tokio::time::timeout(std::time::Duration::from_secs(2), task).await {
-            if let Some(done) =
-                joined.map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))??
-            {
-                return match done.state {
-                    RequestState::Failed => Err(WebError(StatusCode::BAD_GATEWAY)),
-                    RequestState::Rejected => Err(WebError(StatusCode::FORBIDDEN)),
-                    _ => Ok((StatusCode::CREATED, Json(done))),
-                };
-            }
+            let done = joined.map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
+            return told(done, request);
         }
     }
     Ok((StatusCode::ACCEPTED, Json(request)))
 }
+/// What to tell whoever sent or approved a request, once the worker has stopped. If it stopped because something went
+/// wrong here, the request is saved all the same. `recover_jobs` carries on with it, or fails it after ten minutes if it
+/// may have been signed. Anyone who asks about it finds out. An error would make them send it again.
+fn told(
+    done: Result<Option<SignRequest>>,
+    request: SignRequest,
+) -> Result<(StatusCode, Json<SignRequest>)> {
+    match done {
+        Ok(Some(done)) => match done.state {
+            RequestState::Failed => Err(WebError(StatusCode::BAD_GATEWAY)),
+            RequestState::Rejected => Err(WebError(StatusCode::FORBIDDEN)),
+            _ => Ok((StatusCode::CREATED, Json(done))),
+        },
+        Ok(None) | Err(_) => Ok((StatusCode::ACCEPTED, Json(request))),
+    }
+}
 async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignRequest>> {
+    use brigalow_store::Error;
     let tenant = state.store.tenant(org);
     let mut request = loop {
         let Some(request) = take(&tenant, id).await? else {
@@ -285,7 +295,22 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
             .as_ref()
             .ok_or(WebError(StatusCode::SERVICE_UNAVAILABLE))?;
         let lab = state.mode == crate::config::Mode::Lab || service.backend.is_lab();
-        let next = within(PATIENCE, tenant.finish_gates(id, outcome, lab)).await?;
+        let save = || tenant.finish_gates(id, outcome.clone(), lab);
+        let next = match persist(save, &SAVE_AGAIN).await {
+            // An earlier try was saved and only its answer was lost. Either the request is back in the queue, or that was
+            // the end of it, and nobody has been told yet.
+            (Err(Error::NotFound | Error::Conflict), true) => {
+                let (now, _) = persist(|| tenant.sign_request(id), &SAVE_AGAIN[..5]).await;
+                let ended = now?.filter(|r| {
+                    r.state == RequestState::Rejected && r.gate_results.last() == Some(&outcome)
+                });
+                if let Some(request) = &ended {
+                    state.notifications.finished(&tenant, request);
+                }
+                return Ok(ended);
+            }
+            (next, _) => next?,
+        };
         if next.state == RequestState::Rejected {
             state.notifications.finished(&tenant, &next);
             return Ok(Some(next));
@@ -381,6 +406,25 @@ const SAVE_AGAIN: [std::time::Duration; 8] = {
 };
 /// How long one try can take. A database that vanishes doesn't always refuse: the connection can just go quiet.
 const SAVE_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+/// Does this again while the database doesn't answer. Also says whether an answer was lost, because then an earlier try
+/// may have been saved.
+async fn persist<T, F>(
+    work: impl Fn() -> F,
+    waits: &[std::time::Duration],
+) -> (std::result::Result<T, brigalow_store::Error>, bool)
+where
+    F: std::future::Future<Output = std::result::Result<T, brigalow_store::Error>>,
+{
+    let mut unsure = false;
+    for wait in waits {
+        match within(SAVE_LIMIT, work()).await {
+            Err(brigalow_store::Error::Unreachable) => unsure = true,
+            done => return (done, unsure),
+        }
+        tokio::time::sleep(*wait).await;
+    }
+    (within(SAVE_LIMIT, work()).await, unsure)
+}
 /// Saves how a request ended. The HSM has signed by then and won't be asked again, so if the database doesn't answer,
 /// this keeps trying. `saved` says whether it's there already: the database can save it and then lose the connection.
 async fn keep<S, C>(
@@ -467,8 +511,10 @@ async fn attestor(
     let org = request.principal.as_ref().ok_or(Error::Unavailable)?.org_id;
     let id = policy.attestation_key.ok_or(Error::Unavailable)?;
     let tenant = state.store.tenant(org);
-    let record = within(PATIENCE, tenant.key(id))
+    // Not for as long as the rest: this can come between signing something and saving it.
+    let record = persist(|| tenant.key(id), &SAVE_AGAIN[..5])
         .await
+        .0
         .map_err(|_| Error::Unavailable)?
         .ok_or(Error::Unavailable)?;
     if !record.can_attest(request.project)
@@ -644,6 +690,52 @@ mod tests {
         let tries = u32::try_from(super::SAVE_AGAIN.len() + 1).unwrap();
         let longest = waits + super::SAVE_LIMIT * 2 * tries;
         assert!((60..=300).contains(&longest.as_secs()), "{longest:?}");
+    }
+    #[tokio::test]
+    async fn a_step_is_tried_again_and_knows_if_an_answer_was_lost() {
+        let run = |answers: Vec<Result<u8, Error>>| async move {
+            let left = RefCell::new(answers.into_iter());
+            let work = || {
+                let answer = left.borrow_mut().next().expect("it tried too often");
+                async { answer }
+            };
+            super::persist(work, &[Duration::ZERO; 2]).await
+        };
+        let gone = || Err(Error::Unreachable);
+        assert!(matches!(run(vec![Ok(1)]).await, (Ok(1), false)));
+        assert!(matches!(run(vec![gone(), Ok(1)]).await, (Ok(1), true)));
+        let saved = run(vec![gone(), Err(Error::NotFound)]).await;
+        assert!(matches!(saved, (Err(Error::NotFound), true)));
+        let never = run(vec![Err(Error::NotFound)]).await;
+        assert!(matches!(never, (Err(Error::NotFound), false)));
+        let down = run(vec![gone(), gone(), gone()]).await;
+        assert!(matches!(down, (Err(Error::Unreachable), true)));
+    }
+    #[test]
+    fn a_saved_request_is_never_reported_as_failed() {
+        use crate::web::WebError;
+        use axum::http::StatusCode;
+        use brigalow_core::policy::SignRequest;
+        let request = |state: &str| -> SignRequest {
+            serde_json::from_value(serde_json::json!({
+                "submission": {"request_id": uuid::Uuid::nil(), "policy": uuid::Uuid::nil(), "digest_alg": "sha256",
+                               "digest": vec![0; 32], "artifact_name": "a", "format": "raw", "metadata": {}},
+                "project": uuid::Uuid::nil(), "requester": "x", "verified_claims": {}, "state": state, "policy": null,
+                "key": null, "output": null, "timestamp": null, "failure": null
+            }))
+            .unwrap()
+        };
+        let code = |done| match super::told(done, request("signing")) {
+            Ok((status, _)) => status,
+            Err(WebError(status)) => status,
+        };
+        let away = WebError(StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(code(Err(away)), StatusCode::ACCEPTED);
+        assert_eq!(code(Ok(None)), StatusCode::ACCEPTED);
+        assert_eq!(code(Ok(Some(request("signed")))), StatusCode::CREATED);
+        // These really are the end of it.
+        assert_eq!(code(Ok(Some(request("failed")))), StatusCode::BAD_GATEWAY);
+        assert_eq!(code(Ok(Some(request("rejected")))), StatusCode::FORBIDDEN);
     }
     #[tokio::test]
     async fn a_database_that_goes_quiet_is_tried_again_too() {
