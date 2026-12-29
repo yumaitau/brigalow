@@ -76,6 +76,18 @@ async fn at_ops_04_owner_bootstrap_and_schema_readiness() {
     let events = runtime.tenant(org).audit_page(0, 10).await.unwrap();
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].action, "organisation.created");
+    // A slip in the name can be put right, and the log says what it was.
+    assert_eq!(admin.rename_org(org, "Bootstrap Test").await, Ok(true));
+    assert_eq!(admin.rename_org(org, "Bootstrap Test").await, Ok(false));
+    assert_eq!(admin.rename_org(org, " ").await, Err(Error::Invalid));
+    assert_eq!(
+        admin.rename_org(Uuid::new_v4(), "x").await,
+        Err(Error::NoOrganisation)
+    );
+    let events = runtime.tenant(org).audit_page(0, 10).await.unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[1].action, "organisation.renamed");
+    assert_eq!(events[1].details["before"], "bootstrap test");
     let mut tx = owner.begin().await.unwrap();
     assert!(schema_current(&mut tx).await.unwrap());
     sqlx::query("DELETE FROM public._sqlx_migrations WHERE version=9")

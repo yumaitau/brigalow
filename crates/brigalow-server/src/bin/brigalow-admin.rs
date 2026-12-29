@@ -20,6 +20,13 @@ enum Command {
         #[arg(long)]
         name: String,
     },
+    /// Correct an organisation's name. Everything else about it stays the same.
+    OrgRename {
+        #[arg(long)]
+        org: Uuid,
+        #[arg(long)]
+        name: String,
+    },
     /// Add a project to an organisation. Doing it again with the same ID and name changes nothing.
     ProjectCreate {
         #[arg(long)]
@@ -47,6 +54,13 @@ async fn run(args: Args) -> Result<&'static str, String> {
             .create_org(org, &name)
             .await
             .map(|created| done(created, "Added the organisation.")),
+        Command::OrgRename { org, name } => admin.rename_org(org, &name).await.map(|changed| {
+            if changed {
+                "Changed the organisation\u{2019}s name."
+            } else {
+                "It already had that name, so nothing changed."
+            }
+        }),
         Command::ProjectCreate { org, project, name } => admin
             .create_project(org, project, &name)
             .await

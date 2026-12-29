@@ -9,6 +9,7 @@ use brigalow_core::{
     intel::Compared,
     policy::RequestState,
 };
+use std::collections::HashMap;
 pub struct Listed {
     pub intake: Intake,
     pub created_at: i64,
@@ -167,8 +168,10 @@ impl Tenant {
             let placed = self
                 .place(&mut tx, &intake.principal.actor, place, Ok(intake.id))
                 .await?;
-            if placed == folders::Placed::Kept {
-                return Err(Error::Kept);
+            match placed {
+                folders::Placed::Done => {}
+                folders::Placed::Kept => return Err(Error::Kept),
+                folders::Placed::Twin => return Err(Error::Twin),
             }
             details["folder"] = place.folder.to_string().into();
             details["path"] = place.path.into();
@@ -301,6 +304,29 @@ impl Tenant {
         .await?;
         tx.commit().await?;
         Ok(row.map(listed))
+    }
+    /// Which of these have an earlier version, and whether the last one anybody decided was signed. A version is what
+    /// `earlier` says it is.
+    pub async fn new_versions(&self, of: &[Uuid]) -> Result<HashMap<Uuid, bool>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<(Uuid, bool)> = sqlx::query_as(
+            "SELECT DISTINCT ON (n.id) n.id, r.state='signed'
+             FROM brigalow.script_intakes n
+             JOIN brigalow.script_intakes i ON i.org_id=n.org_id AND i.project_id=n.project_id
+                  AND lower(i.record->>'name')=lower(n.record->>'name') AND i.created_at < n.created_at
+             JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
+             WHERE n.org_id=$1 AND n.id=ANY($2)
+               AND (r.state='signed' OR (r.state='rejected' AND r.record->>'failure'='approval_denied'))
+               AND i.record->>'sha256' IS DISTINCT FROM n.record->>'sha256'
+               AND lower(coalesce(i.folder_path,n.folder_path,''))=lower(coalesce(n.folder_path,i.folder_path,''))
+             ORDER BY n.id, r.closed_at DESC, i.id",
+        )
+        .bind(self.org_id)
+        .bind(of)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().collect())
     }
     /// The last file the same person or build has sent since with the same name, for the same project, and when. It may well
     /// replace this one. If both came in folders, they were in the same place there. One whose checks couldn't finish doesn't

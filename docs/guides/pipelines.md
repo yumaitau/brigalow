@@ -272,6 +272,16 @@ Brigalow answers only the networks you list with `--allow`, so the computers Git
 
 In Brigalow, the pipeline shows up as **example-org/scripts on GitHub**, **platform/scripts on GitLab**, or **Sign scripts in example/tools on Azure DevOps**. The audit log also has its full identity, with the branch.
 
+## If a file can't be signed
+
+The run's list of errors names each file, says why, and links to its page. One file that's refused doesn't stop the others being checked and signed, but the run fails so that nothing goes out half signed.
+
+| It says | What to do |
+| --- | --- |
+| Two files have names that Windows can't tell apart | Rename one of them in the repository. Nothing was sent |
+| What was waiting to be signed no longer matched what was uploaded and approved | Tell your administrator straight away. Someone may have changed Brigalow's records. They follow SOP 24 |
+| Not signed, with a reason | Fix the file, or leave it out on purpose with `-Exclude` |
+
 ## If it's refused
 
 Open **Audit log** in Brigalow and choose **Sign-ins and access**. The entry says which pipeline it was, why it was refused, and its run number on GitHub:

@@ -33,7 +33,7 @@ pub enum Error {
         "Use a name of 1 to 200 characters, on one line, and an ID that isn\u{2019}t all zeros."
     )]
     Invalid,
-    #[error("That ID is already in use with a different name. Nothing was changed.")]
+    #[error("That ID is already in use with a different name. Nothing was changed. To correct an organisation\u{2019}s name, use org-rename.")]
     Conflict,
     #[error("There\u{2019}s no organisation with that ID. Run brigalow-admin org-create first.")]
     NoOrganisation,
@@ -186,6 +186,47 @@ impl Admin {
         }
         tx.commit().await?;
         Ok(created)
+    }
+    /// Corrects an organisation's name. False if it already had this one.
+    pub async fn rename_org(&self, org_id: Uuid, name: &str) -> Result<bool, Error> {
+        if name.trim().is_empty()
+            || name.chars().count() > 200
+            || name.chars().any(char::is_control)
+        {
+            return Err(Error::Invalid);
+        }
+        let mut tx = self.pool.begin().await?;
+        let before: Option<String> = sqlx::query_scalar(
+            "SELECT name FROM brigalow.organisations WHERE org_id=$1 FOR UPDATE",
+        )
+        .bind(org_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let before = before.ok_or(Error::NoOrganisation)?;
+        if before == name {
+            return Ok(false);
+        }
+        sqlx::query("UPDATE brigalow.organisations SET name=$2 WHERE org_id=$1")
+            .bind(org_id)
+            .bind(name)
+            .execute(&mut *tx)
+            .await?;
+        let tenant = Tenant {
+            pool: self.pool.clone(),
+            org_id,
+        };
+        tenant.lock_audit(&mut tx).await?;
+        tenant
+            .append(
+                &mut tx,
+                &self.actor,
+                "organisation.renamed",
+                &org_id.to_string(),
+                serde_json::json!({"name": name, "before": before}),
+            )
+            .await?;
+        tx.commit().await?;
+        Ok(true)
     }
     /// Fixed-ID project so key and portal configuration can be written before first sign-in.
     pub async fn create_project(&self, org_id: Uuid, id: Uuid, name: &str) -> Result<bool, Error> {

@@ -29,6 +29,35 @@ def validate_work_dir(work: pathlib.Path) -> None:
         raise SystemExit("--work must be a private directory (0700)")
 
 
+def sign_in_settings(text: str) -> dict:
+    """Which app people sign in with, and which group has which role. A command that failed leaves an empty ID, and then nobody has that role."""
+    settings, seen = json.loads(text), {}
+    for name in ("client_id", "admins", "custodians", "submitters", "approvers"):
+        value = str(settings.get(name) or "").strip()
+        about = "the app registration's ID" if name == "client_id" else f"the ID of the brigalow-{name} group"
+        try:
+            value = str(uuid.UUID(value))
+        except ValueError:
+            raise SystemExit(f"Nothing was changed. In entra.json, {name} should be {about}, but it's {value!r}. Fix what went wrong in section 6 of the guide, then make entra.json again")
+        if value in seen:
+            raise SystemExit(f"Nothing was changed. In entra.json, {name} and {seen[value]} have the same ID. Each role needs a group of its own")
+        seen[value] = name
+        settings[name] = value
+    return settings
+
+
+def networks_allowed(ranges: list[str]) -> list[str]:
+    """The networks that can reach the site. One wrong digit after the slash can let in a large part of the internet."""
+    for one in ranges:
+        try:
+            whole = ipaddress.ip_network(one, strict=False)
+        except ValueError:
+            raise SystemExit(f"Nothing was changed. --allow {one} isn't a network range. Write one like 203.0.113.10/32 for one address, or 203.0.113.0/24 for 256")
+        if "/" in one and one != str(whole):
+            raise SystemExit(f"Nothing was changed. --allow {one} is part of {whole}, which has {whole.num_addresses:,} addresses. For all of them, write {whole}. For one address, write {one.split('/')[0]}/32")
+    return ranges
+
+
 def feed_secret(feed: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", feed.lower()).strip("-")
     if not slug or len("threat-feed-" + slug) > 127:
@@ -259,7 +288,7 @@ def main():
     for name in ("subscription", "group", "work", "entra"):
         p.add_argument("--" + name, required=True)
     p.add_argument("--allow", action="append", default=[], help="CIDR allowed to reach the portal; repeatable")
-    p.add_argument("--organisation", help="name shown on every page; needed once, for the database stage")
+    p.add_argument("--organisation", help="name shown on every page; needed once, for the database stage. The rename stage changes it")
     p.add_argument("--policies", help="automatic and review policy names; scripts-auto,scripts-review if you never set them")
     p.add_argument("--turn-off", metavar="OPTIONS", help="options you had last time and mean to leave out now, with commas between them. Without this, the app stage stops instead of turning something off")
     p.add_argument("--macros", action="store_true", help="let people upload Office files with macros; a person approves every one")
@@ -286,7 +315,7 @@ def main():
     p.add_argument("--feed", help="name of the threat feed, for the feed-password stage")
     p.add_argument("--internal", action="store_true", help="for a new site, in the azure stage: keep it off the internet, so only your own network can reach it. It can't be changed later")
     p.add_argument("--network", metavar="RANGE", help="for a new site, in the azure stage: a private /16 for Brigalow's own network, if 10.60.0.0/16 is already used on a network it will be connected to")
-    p.add_argument("--stage", choices=["azure", "prepare", "database", "migrate", "passwords", "feed-password", "webhook-key", "check-restore", "use-restored", "new-key", "finish-key", "app"], required=True)
+    p.add_argument("--stage", choices=["azure", "prepare", "database", "migrate", "passwords", "feed-password", "webhook-key", "check-restore", "use-restored", "rename", "new-key", "finish-key", "app"], required=True)
     a = p.parse_args()
     here, work = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.work)
     validate_work_dir(work)
@@ -529,6 +558,11 @@ def main():
     elif a.stage == "migrate":
         # Upgrades: apply new migrations before deploying the image that needs them.
         job("db-migrate", digest("brigalow"), ["brigalow-admin", "migrate"], database)
+    elif a.stage == "rename":
+        assert a.organisation, "--organisation is required"
+        job("db-rename", digest("brigalow"), ["sh", "-ec", "brigalow-admin org-rename --org $ORG --name \"$ORG_NAME\""],
+            database + [{"name": "ORG", "value": state["org"]}, {"name": "ORG_NAME", "value": a.organisation}])
+        print("Refresh Brigalow to see the new name. The certificate's own name is separate, and hasn't changed.")
     elif a.stage == "passwords":
         # New ones for the website's database login and the sandbox's registry login.
         # The website uses the old ones until the next app stage, so run that straight afterwards.
@@ -581,7 +615,8 @@ def main():
             database + [{"name": "ORG", "value": state["org"]}, {"name": "ORG_NAME", "value": a.organisation}, {"name": "PROJECT", "value": state["project"]}])
         set_app_password()
     else:
-        entra = json.loads(pathlib.Path(a.entra).read_text())
+        entra = sign_in_settings(pathlib.Path(a.entra).read_text())
+        networks_allowed(a.allow)
         features = check_nothing_is_lost(state, a)
         # Before anything changes, so a mistake in the file leaves the site as it was.
         trusted = pipelines.authorities(json.loads(pathlib.Path(a.pipelines).read_text()), state["org"], state["project"]) if a.pipelines else []

@@ -506,6 +506,8 @@ pub(crate) struct Accepted {
     /// See [`unix_line_ends`].
     unix: bool,
 }
+/// Why a file in a folder wasn't taken, when Windows couldn't tell its name from another one's.
+pub(crate) const TWIN: &str = "Another file in this folder has the same name, apart from capital letters. Windows can keep only one of them. Rename one, then send them as a new folder.";
 /// Why a file wasn't taken.
 pub(crate) enum Refused {
     /// Something about the file, in words for whoever sent it.
@@ -611,6 +613,7 @@ pub(crate) async fn accept(
         .map_err(|e| match e {
             brigalow_store::Error::Conflict => Refused::Full,
             brigalow_store::Error::Kept => Refused::Undecided,
+            brigalow_store::Error::Twin => Refused::Because(TWIN.into()),
             _ => Refused::Broken,
         })?;
     let (id, folder) = (record.id, place.is_some());
@@ -772,6 +775,10 @@ async fn process(
                 .map(|found| (report, verdict.with(found), compared))
         }
     };
+    if let Err(why) = &outcome {
+        // The page only says that the checks couldn't finish. Whoever runs the server needs to know which part of them.
+        tracing::warn!(id = %record.id, %why, "a file's checks couldn't finish");
+    }
     let done = within(PATIENCE, tenant.finish_scan(record.id, outcome)).await?;
     let Some(verdict) = done.verdict.filter(|v| v.route != Route::Block) else {
         return Ok(());

@@ -338,6 +338,30 @@ class DeployHelpersTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 run(state, **wrong)
 
+    def test_a_group_that_was_never_made_stops_it(self):
+        ids = {name: f"0000000{i}-0000-4000-8000-000000000000" for i, name in enumerate(("client_id", "admins", "custodians", "submitters", "approvers"))}
+        good = deploy.sign_in_settings(json.dumps({**ids, "cli_scope": "cli", "admins": ids["admins"] + "\n"}))
+        self.assertEqual(good, {**ids, "cli_scope": "cli"})
+        # An empty file, a name in place of an ID, a missing one, and one group for two roles, which would lose a role.
+        for wrong, said in (({"admins": ""}, "admins"), ({"approvers": "brigalow-approvers"}, "approvers"), ({"client_id": None}, "client_id"), ({"approvers": ids["submitters"]}, "a group of its own")):
+            with self.assertRaises(SystemExit) as stopped:
+                deploy.sign_in_settings(json.dumps({**ids, **wrong}))
+            self.assertIn("Nothing was changed", str(stopped.exception))
+            self.assertIn(said, str(stopped.exception))
+
+    def test_a_slip_in_a_network_range_stops_it(self):
+        good = ["203.0.113.10/32", "203.0.113.0/24", "198.51.100.7"]
+        self.assertEqual(deploy.networks_allowed(good), good)
+        for wrong, said in (("203.0.113.10/2", "1,073,741,824"), ("203.0.113.10/24", "203.0.113.0/24"), ("203.0.113.300/32", "isn't a network range"), ("office", "isn't a network range")):
+            with self.assertRaises(SystemExit) as stopped:
+                deploy.networks_allowed([wrong])
+            self.assertIn(said, str(stopped.exception))
+
+    def test_an_organisations_name_can_be_corrected(self):
+        printed, ended, removed, asked = self.run_stage("Succeeded", stage="rename", more=("--organisation", "Example Department"))
+        self.assertIsNone(ended, printed)
+        self.assertTrue(any("create -g g -n db-rename" in said for said in asked))
+
     def test_every_option_that_turns_something_on_is_remembered(self):
         source = pathlib.Path(deploy.__file__).read_text()
         for name in deploy.FEATURES:

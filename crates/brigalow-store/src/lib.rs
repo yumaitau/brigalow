@@ -52,6 +52,8 @@ pub enum Error {
     NotFound,
     #[error("an earlier version is still being decided")]
     Kept,
+    #[error("another file has the same path, apart from capital letters")]
+    Twin,
 }
 /// Postgres's code for closing a connection that sat idle in the middle of a transaction.
 const IDLE: &str = "25P03";

@@ -239,6 +239,7 @@ function Get-FailureText {
         'gate_failed' { return 'A required automatic check failed.' }
         'release_window_required_or_exhausted' { return 'No release window was open.' }
         'key_off' { return 'Your organisation has turned off the signing key.' }
+        'record_changed' { return 'What was waiting to be signed no longer matched what was uploaded and approved. Tell your administrator straight away.' }
         'certificate_expired' { return 'The signing certificate has expired.' }
         'timestamp_unavailable' { return 'The timestamp service isn''t available.' }
         'timestamp_untrusted' { return 'The timestamp service sent an answer that couldn''t be trusted.' }
@@ -845,7 +846,7 @@ try {
             if ($Pipeline -and $item.FullName -eq $PSCommandPath) { continue }
             $path = $item.FullName.Substring($source.Length + 1).Replace('\', '/')
             if (@($Exclude | ForEach-Object { $_ -split ',' } | Where-Object { $_.Trim() -and $path -like $_.Trim() }).Count) { continue }
-            if ($Pipeline -and $files.ContainsKey($path)) { throw [StopSending] "Two files have names that Windows can't tell apart: $path. Rename one of them." }
+            if ($files.ContainsKey($path)) { throw [StopSending] "Two files have names that Windows can't tell apart: $path. Rename one of them." }
             # A link could lead to anything on the build agent.
             $link = $Pipeline -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
             $files[$path] = [pscustomobject] @{

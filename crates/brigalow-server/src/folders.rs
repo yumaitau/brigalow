@@ -420,7 +420,7 @@ async fn put(
                 Ok(Placed::Done) => answer("left_out", why),
                 // Someone who put the signed copies back in their folder has nothing to fix.
                 Ok(Placed::Kept) if signed => answer("same", ""),
-                Ok(Placed::Kept) => answer("kept", why),
+                Ok(Placed::Kept | Placed::Twin) => answer("kept", why),
                 // Every place in the folder is taken.
                 Err(brigalow_store::Error::Invalid) => answer("full", ""),
                 Err(e) => Err(e.into()),
@@ -576,6 +576,7 @@ async fn one(
     match same.map_err(|_| Refused::Broken)? {
         Some(Placed::Done) => return Ok(false),
         Some(Placed::Kept) => return Err(Refused::Undecided),
+        Some(Placed::Twin) => return Err(Refused::Because(intake::TWIN.into())),
         None => {}
     }
     let said = Said::new(folder.reference.as_deref(), None);

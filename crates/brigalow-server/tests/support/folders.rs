@@ -412,6 +412,9 @@ pub(crate) async fn a_token_can_send_one(f: &Fixture, tokens: [&str; 2], reviewe
         ("path=Big.ps1&skipped=big", b"", "left_out"),
         ("path=..%2FEscape.ps1", clean, "left_out"),
         ("path=Tools%2Fagent.exe", b"MZ", "left_out"),
+        // Windows would put one of these on top of the other, whatever is in them.
+        ("path=print%2FGET-batch.ps1", b"Get-Date\r\n", "left_out"),
+        ("path=PRINT%2FGet-Batch.ps1", clean, "left_out"),
     ] {
         let (status, answer, _) = ask(ours.clone(), "POST", files(query), content.into()).await;
         assert_eq!(status, 200, "{query}");
@@ -434,7 +437,7 @@ pub(crate) async fn a_token_can_send_one(f: &Fixture, tokens: [&str; 2], reviewe
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         all = look().await;
     }
-    let counts = json!({"files":5,"busy":0,"review":1,"signed":1,"blocked_since_signed":0,"stopped":0,"left_out":3});
+    let counts = json!({"files":7,"busy":0,"review":1,"signed":1,"blocked_since_signed":0,"stopped":0,"left_out":5});
     assert_eq!(all["counts"], counts, "{all}");
     let file = |all: &Value, path: &str| {
         let files = all["files"].as_array().unwrap();
@@ -449,6 +452,10 @@ pub(crate) async fn a_token_can_send_one(f: &Fixture, tokens: [&str; 2], reviewe
         (&json!("signed"), &json!("awaiting_approval"))
     );
     assert_eq!(file(&all, "Tools/agent.exe")["status"], "left_out");
+    for twin in ["print/GET-batch.ps1", "PRINT/Get-Batch.ps1"] {
+        let why = file(&all, twin)["message"].to_string();
+        assert!(why.contains("apart from capital letters"), "{why}");
+    }
     let copy = |file: &Value| {
         format!(
             "/v1/orgs/{org}/scripts/{}/signed",
@@ -472,9 +479,48 @@ pub(crate) async fn a_token_can_send_one(f: &Fixture, tokens: [&str; 2], reviewe
     assert_eq!(tried.0, 403);
     let (status, page) = text(f, reviewer, &format!("/orgs/{org}/folders/{folder}")).await;
     assert!(status == 200 && page.contains("Batch 001") && page.contains("Restart-Batch.ps1"));
+    // The reviewer sees who's behind the token, and not only its number.
+    let script = format!("/orgs/{org}/scripts/{id}");
+    let page = text(f, reviewer, &script).await.1;
+    assert!(page.contains("API token made by "), "{page}");
     assert!(json_as(f, &decide, reviewer, approve).await.0.is_success());
     settle(f, reviewer, id).await;
-    assert_eq!(ask(ours, "GET", copy(&risky), vec![]).await.0, 200);
+    assert_eq!(ask(ours.clone(), "GET", copy(&risky), vec![]).await.0, 200);
+    // A page left open since before that says what happened, and that the late choice wasn't used.
+    let late = format!("csrf={}&decision=deny&reason=Too+late", reviewer.1);
+    let late = Request::builder()
+        .method("POST")
+        .uri(format!("/orgs/{org}/requests/{id}/decisions"))
+        .header("origin", "https://brigalow.test")
+        .header("cookie", &reviewer.0)
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(Body::from(late))
+        .unwrap();
+    let late = f.router.clone().oneshot(late).await.unwrap();
+    assert_eq!(late.status(), StatusCode::CONFLICT);
+    let late = late.into_body().collect().await.unwrap().to_bytes();
+    let late = String::from_utf8_lossy(&late);
+    assert!(
+        late.contains("This was already decided") && late.contains("You approved it"),
+        "{late}"
+    );
+    assert_eq!(settle(f, reviewer, id).await["status"], "signed");
+    // The list says which files are new versions.
+    let list = format!("/orgs/{org}/requests");
+    let changed = "Changed since it was last signed";
+    assert!(!text(f, reviewer, &list).await.1.contains(changed));
+    let again = b"RISKY batch, changed\r\n".to_vec();
+    let sent = ask(ours, "POST", files("path=Restart-Batch.ps1"), again).await;
+    assert_eq!(sent.1["result"], "sent");
+    let mut seen = false;
+    for _ in 0..300 {
+        seen = text(f, reviewer, &list).await.1.contains(changed);
+        if seen {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(seen);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -463,6 +463,8 @@ pub(crate) struct Pending {
     pub files: Option<usize>,
     /// The signing key this request needs has been turned off, so it can only be rejected.
     pub key_off: bool,
+    /// What became of the version before it, if there was one.
+    pub before: Option<&'static str>,
 }
 /// Whether a pending request's signing key is no longer active.
 fn request_key_off(r: &SignRequest, active: &HashSet<Uuid>) -> bool {
@@ -492,6 +494,7 @@ pub(crate) fn group(rows: Vec<(Pending, Option<&Source>)>, org: Uuid) -> Vec<Pen
                 continue;
             };
             row.files = Some(files);
+            row.before = None;
             row.name = source.name.clone();
             row.href = format!("/orgs/{org}/folders/{}?show=review#files", source.folder);
             row.key_off = all_off;
@@ -624,6 +627,10 @@ pub async fn queue(
         .collect();
     let ids: Vec<_> = requests.iter().map(|r| r.submission.request_id).collect();
     let sources = state.store.tenant(org).sources(&ids).await?;
+    let versions = match p.allows(Action::Approve) {
+        true => state.store.tenant(org).new_versions(&ids).await?,
+        false => HashMap::new(),
+    };
     let now = crate::auth::now();
     let active: HashSet<Uuid> = match requests.is_empty() {
         true => HashSet::new(),
@@ -656,6 +663,13 @@ pub async fn queue(
             name: r.submission.artifact_name,
             files: None,
             key_off,
+            before: versions
+                .get(&r.submission.request_id)
+                .filter(|_| can_decide)
+                .map(|signed| match signed {
+                    true => "Changed since it was last signed",
+                    false => "Changed since it was rejected",
+                }),
         };
         if can_decide {
             mine.push((row, source));
@@ -707,7 +721,12 @@ pub async fn form(
         .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
         return Ok((StatusCode::UNPROCESSABLE_ENTITY, Html(page)).into_response());
     }
-    let request = decide_as(&state, &session.principal, id, input.decision, reason).await?;
+    let request = match decide_as(&state, &session.principal, id, input.decision, reason).await {
+        Err(WebError(StatusCode::CONFLICT)) => {
+            return too_late(&state, &session.principal, id).await
+        }
+        done => done?,
+    };
     if to_sign(&request) {
         // The decision is saved, however signing goes. The file's page says how it went, and an error here would look as
         // if the decision was lost.
@@ -715,6 +734,44 @@ pub async fn form(
     }
     let page = crate::intake::page_for(&state, &session.principal, id).await;
     Ok(Redirect::to(&page).into_response())
+}
+/// For someone who decided on a page that was out of date. Says how it ended, and that their choice wasn't used.
+async fn too_late(state: &AppState, p: &Principal, id: Uuid) -> Result<Response> {
+    let tenant = state.store.tenant(p.org_id);
+    let request = tenant
+        .sign_request(id)
+        .await?
+        .filter(|r| may_list(p, r))
+        .ok_or(WebError(StatusCode::NOT_FOUND))?;
+    let progress = tenant
+        .progress(id)
+        .await?
+        .ok_or(WebError(StatusCode::NOT_FOUND))?;
+    let people = People::load(&tenant, &p.actor, involved(&request)).await?;
+    let how = match request.state {
+        RequestState::AwaitingApproval => {
+            "You\u{2019}ve already decided on this one. It still needs someone else.".into()
+        }
+        RequestState::Signing | RequestState::Gating => {
+            "It\u{2019}s been approved, and is being signed now.".into()
+        }
+        _ => outcome::late(&progress, &people),
+    };
+    let page = web::ErrorTemplate {
+        heading: "This was already decided",
+        support: None,
+        advice: format!("{how} What you just chose wasn\u{2019}t used.").into(),
+        actions: vec![
+            (
+                crate::intake::page_for(state, p, id).await,
+                "See what happened",
+            ),
+            (format!("/orgs/{}/requests", p.org_id), "Back to Approvals"),
+        ],
+    }
+    .render()
+    .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
+    Ok((StatusCode::CONFLICT, Html(page)).into_response())
 }
 pub async fn htmx() -> impl IntoResponse {
     (
@@ -726,6 +783,12 @@ pub async fn complete_js() -> impl IntoResponse {
     (
         [("content-type", "text/javascript; charset=utf-8")],
         include_str!("../static/complete.js"),
+    )
+}
+pub async fn drafts_js() -> impl IntoResponse {
+    (
+        [("content-type", "text/javascript; charset=utf-8")],
+        include_str!("../static/drafts.js"),
     )
 }
 pub async fn times_js() -> impl IntoResponse {
@@ -782,6 +845,7 @@ mod tests {
             who_can: None,
             files: None,
             key_off,
+            before: None,
         }
     }
 

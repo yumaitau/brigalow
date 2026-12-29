@@ -58,7 +58,9 @@ impl From<brigalow_store::Error> for WebError {
         Self(match e {
             brigalow_store::Error::Forbidden => StatusCode::FORBIDDEN,
             brigalow_store::Error::Invalid => StatusCode::UNPROCESSABLE_ENTITY,
-            brigalow_store::Error::Conflict | brigalow_store::Error::Kept => StatusCode::CONFLICT,
+            brigalow_store::Error::Conflict
+            | brigalow_store::Error::Kept
+            | brigalow_store::Error::Twin => StatusCode::CONFLICT,
             brigalow_store::Error::NotFound => StatusCode::NOT_FOUND,
             brigalow_store::Error::Unreachable => StatusCode::SERVICE_UNAVAILABLE,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
@@ -369,13 +371,25 @@ fn error_page(status: StatusCode, path: &str, changing: bool) -> Option<Response
             .parse::<Uuid>()
             .ok()
             .map(|org| match status {
-                StatusCode::UNAUTHORIZED => (format!("/orgs/{org}/sign-in"), "Sign in"),
+                StatusCode::UNAUTHORIZED => (sign_in_again(org, path), "Sign in"),
                 _ => (format!("/orgs/{org}"), "Back to Brigalow"),
             })
             .into_iter()
             .collect(),
     };
     Some((status, Html(view.render().ok()?)).into_response())
+}
+/// Where someone signs in after their session ended. If they were deciding on a file, that's where they come back to.
+fn sign_in_again(org: Uuid, path: &str) -> String {
+    let page = path
+        .strip_prefix(&format!("/orgs/{org}/"))
+        .map(|rest| rest.split('/').collect::<Vec<_>>());
+    match page.as_deref() {
+        Some([kind @ ("scripts" | "requests"), id, _]) if id.parse::<Uuid>().is_ok() => {
+            format!("/orgs/{org}/sign-in?next=/orgs/{org}/{kind}/{id}")
+        }
+        _ => format!("/orgs/{org}/sign-in"),
+    }
 }
 /// Where sign-in may return someone: a page of this organisation, never another site.
 fn return_path(org: Uuid, path: &str) -> Option<String> {
@@ -1293,6 +1307,23 @@ mod tests {
             false,
         );
         assert!(refused.await.contains("different account"));
+    }
+    #[test]
+    fn someone_signed_out_while_deciding_comes_back_to_the_file() {
+        let (org, id) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let from = |path: &str| sign_in_again(org, &format!("/orgs/{org}/{path}"));
+        let plain = format!("/orgs/{org}/sign-in");
+        for kind in ["requests", "scripts"] {
+            let back = format!("/orgs/{org}/{kind}/{id}");
+            assert_eq!(
+                from(&format!("{kind}/{id}/decisions")),
+                format!("{plain}?next={back}")
+            );
+            assert_eq!(return_path(org, &back), Some(back.clone()));
+        }
+        for path in ["keys", "requests/x/decisions", "users/y/block", ""] {
+            assert_eq!(from(path), plain, "{path}");
+        }
     }
     #[test]
     fn sign_in_only_returns_to_this_organisations_pages() {

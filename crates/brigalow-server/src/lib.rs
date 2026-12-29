@@ -127,6 +127,7 @@ pub fn application(state: AppState) -> Router {
         .route("/static/htmx.js", get(approvals::htmx))
         .route("/static/complete.js", get(approvals::complete_js))
         .route("/static/copy.js", get(help::copy_js))
+        .route("/static/drafts.js", get(approvals::drafts_js))
         .route("/static/times.js", get(approvals::times_js))
         .route("/static/favicon.svg", get(approvals::favicon))
         .route("/static/ui-sdk.css", get(approvals::ui_css))

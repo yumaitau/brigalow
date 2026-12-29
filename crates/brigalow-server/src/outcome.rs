@@ -671,6 +671,19 @@ pub(crate) fn settled(state: &str, progress: &Progress, people: &People) -> Stri
             .into(),
     }
 }
+/// The same, in whole sentences, for someone who decided too late.
+pub(crate) fn late(progress: &Progress, people: &People) -> String {
+    match denial(progress).filter(|_| progress.state == "rejected" && by_a_person(progress)) {
+        Some(d) => {
+            let said = format!("{} rejected it.", people.short(&d.actor));
+            match &d.reason {
+                Some(reason) => format!("{said} They said: \u{201c}{}\u{201d}", brief(reason)),
+                None => said,
+            }
+        }
+        None => format!("{}.", settled(&progress.state, progress, people)),
+    }
+}
 /// When a script reached the state it's in now, once that's final.
 pub(crate) fn settled_at(listed: &Listed) -> Option<When> {
     match &listed.request {
@@ -885,6 +898,13 @@ mod tests {
             "credential_reissuance_required",
         ] {
             assert_ne!(fault(code).0, vague, "{code}");
+            // A build or an editor only ever sees what the sending script says about it.
+            let sender = include_str!("../../../scripts/windows/Send-ForSigning.ps1");
+            let known = sender.contains(&format!("'{code}'"))
+                || code.starts_with("sandbox")
+                || code.starts_with("claim:")
+                || code.ends_with("_required");
+            assert!(known, "Send-ForSigning.ps1 has no words for {code}");
         }
     }
     #[test]

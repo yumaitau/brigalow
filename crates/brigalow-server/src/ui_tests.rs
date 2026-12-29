@@ -1328,6 +1328,7 @@ fn waiting(name: &str, who: &str, who_can: Option<&str>) -> Pending {
         who_can: who_can.map(Into::into),
         files: None,
         key_off: false,
+        before: None,
     }
 }
 fn settled(name: &str, kind: Sample) -> Settled {

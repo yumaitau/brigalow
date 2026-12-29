@@ -89,9 +89,29 @@ impl Tenant {
         .bind(actors)
         .fetch_all(&mut *tx)
         .await?;
+        // A token isn't a person, so it goes by whoever made it.
+        let tokens: Vec<(String, String, Option<String>, bool)> = match actors
+            .iter()
+            .any(|a| a.starts_with("api:"))
+        {
+            false => vec![],
+            true => {
+                sqlx::query_as(
+                    "SELECT c.principal->>'actor', 'API token made by ' || p.name, NULL::text, true
+                     FROM brigalow.credentials c
+                     JOIN brigalow.people p ON p.org_id=c.org_id AND p.actor=c.principal->>'credential_owner'
+                     WHERE c.org_id=$1 AND c.kind='api' AND c.principal->>'actor'=ANY($2)",
+                )
+                .bind(self.org_id)
+                .bind(actors)
+                .fetch_all(&mut *tx)
+                .await?
+            }
+        };
         tx.commit().await?;
         Ok(rows
             .into_iter()
+            .chain(tokens)
             .map(|(actor, name, login, shared)| {
                 (
                     actor,

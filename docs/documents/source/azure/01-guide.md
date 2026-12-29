@@ -584,6 +584,9 @@ More problems that come up during an install:
 |---|---|
 | `AuthorizationFailed` in section 5 | You need **Owner**, because the template assigns roles |
 | `Waiting for Azure to let` a job read its passwords | Nothing. A new permission can take a few minutes, and the tool tries again by itself |
+| Your organisation's name is wrong on every page | In a working session (section 12), run `deploy --stage rename --organisation "The right name"`. It takes about a minute, nothing stops, and the audit log keeps both names. The name on the certificate is separate |
+| `entra.json` has the wrong ID, or two roles with the same one | Nothing was changed. Making a group in section 6 failed, or one group was used twice. Look for the group in Entra ID, make it if it isn't there, then run the rest of that step again. Each role needs its own group |
+| `--allow` isn't a range, or is part of a bigger one | Nothing was changed. A wrong number after the slash can let in far more than you meant. Write what the message suggests |
 | `VaultAlreadyExists`, or a message about a deleted vault | You've installed in this resource group before. Use a different resource group name, or recover the old vault |
 | `--work must be private (0700)` | Run `chmod 700 "$W"` |
 | Loading the certificate returns 422 | The certificate isn't for this key, isn't for code signing, or has expired. Load the signing certificate first in the list. If the reply says what Brigalow can't check in the certificate, it can't use that authority (section 9) |

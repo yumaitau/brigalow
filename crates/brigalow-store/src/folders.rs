@@ -64,6 +64,8 @@ pub enum Placed {
     Done,
     /// There's already an upload at that path, and this can't take its place.
     Kept,
+    /// Another file in the folder has the same path, apart from capital letters. Windows can only keep one of them.
+    Twin,
 }
 type FolderRow = (
     Uuid,
@@ -324,6 +326,21 @@ impl Tenant {
         .await?;
         if kept {
             return Ok(Placed::Kept);
+        }
+        if file.is_ok() {
+            // Compared here, because what `lower` does in Postgres depends on how the database was made.
+            let others: Vec<String> = sqlx::query_scalar(
+                "SELECT path FROM brigalow.folder_files WHERE org_id=$1 AND folder_id=$2 AND path<>$3 AND intake_id IS NOT NULL",
+            )
+            .bind(self.org_id)
+            .bind(place.folder)
+            .bind(place.path)
+            .fetch_all(&mut **tx)
+            .await?;
+            let small = place.path.to_lowercase();
+            if others.iter().any(|other| other.to_lowercase() == small) {
+                return Ok(Placed::Twin);
+            }
         }
         let done = sqlx::query(
             "INSERT INTO brigalow.folder_files (org_id,folder_id,path,intake_id,problem)

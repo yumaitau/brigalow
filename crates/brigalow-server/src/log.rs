@@ -317,6 +317,14 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
         "key.disabled" => said("disabled a signing key"),
         "key.retired" => said("retired a signing key"),
         "organisation.created" => said("set up the organisation"),
+        "organisation.renamed" => (
+            "changed the organisation\u{2019}s name".into(),
+            format!(
+                "From \u{201c}{}\u{201d} to \u{201c}{}\u{201d}",
+                text("before"),
+                text("name")
+            ),
+        ),
         "window.opened" => ("opened a release window".into(), text("name")),
         "window.closed" => said("closed a release window"),
         "window.used" => said("used a release window"),

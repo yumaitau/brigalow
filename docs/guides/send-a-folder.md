@@ -103,6 +103,7 @@ After that, run the same command again. It keeps a short list of what it has sen
 | Brigalow didn't let you in | Check that you can sign in to the website, and that both IDs are right |
 | Brigalow doesn't know that organisation or project | Check both IDs. The token may be for another project |
 | Couldn't reach the address | Check the address, your VPN and your proxy |
+| Two files have names that Windows can't tell apart | They're in the same place, and their names differ only in capital letters. Nothing was sent. Rename one, or leave one out with `-Exclude` |
 | The folder isn't empty | Choose a new `-SignedFolder`, or the one you used for this folder last time |
 
 ## What it doesn't do
