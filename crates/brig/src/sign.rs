@@ -1069,7 +1069,7 @@ mod tests {
                 Step::Submit,
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "HTTP 500",
-                "check request status",
+                "run this again later with --request",
             ),
             (
                 Step::LookupPolicy,
