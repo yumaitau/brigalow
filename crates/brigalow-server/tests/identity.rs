@@ -310,6 +310,21 @@ async fn finished(f: &Fixture, org: Uuid, id: Uuid) -> brigalow_core::policy::Si
     }
     panic!("signing never finished");
 }
+/// Approves a request the way a reviewer does. Returns the status, and the page it opens.
+async fn approve_in_browser(f: &Fixture, who: &(String, String), id: Uuid) -> (StatusCode, String) {
+    let form = Request::builder()
+        .method("POST")
+        .uri(format!("/orgs/{}/requests/{id}/decisions", f.orgs[0]))
+        .header("cookie", &who.0)
+        .header("origin", "https://brigalow.test")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(Body::from(format!("csrf={}&decision=approve", who.1)))
+        .unwrap();
+    let answer = f.router.clone().oneshot(form).await.unwrap();
+    let page = answer.headers().get("location");
+    let page = page.map_or("", |l| l.to_str().unwrap()).to_string();
+    (answer.status(), page)
+}
 async fn begin(f: &Fixture, org: Uuid, provider: &str) -> (String, String, String) {
     let (status, h, _) = request(
         f,
@@ -2146,6 +2161,35 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
     assert_eq!(stored.state, RequestState::Failed);
     assert!(stored.output.is_none());
     assert!(stored.timestamp.is_none());
+    // A reviewer's approval is saved even so. They see the file's page, which says what happened, and not an error.
+    let author = role_session(&f, "late-author", vec![Role::Submitter]).await;
+    let reviewer = role_session(&f, "late-reviewer", vec![Role::Approver]).await;
+    let reviewed = json!({"name":"reviewed","key":key_id,"purpose":"test","claims":{},"algorithms":["p256"],"timestamp":"required",
+        "approval":{"approvers":["late-reviewer"],"required":1,"ttl_seconds":120}});
+    let made = request(
+        &f,
+        "POST",
+        &create,
+        Some(&admin),
+        None,
+        Some(&admin_csrf),
+        reviewed,
+    )
+    .await;
+    assert_eq!(made.0, 201, "{}", made.2);
+    let reviewed: Policy = serde_json::from_str(&made.2).unwrap();
+    let sent = json_as(&f, &submit, &author, input(reviewed.id)).await;
+    assert_eq!(sent.0, 202, "{}", sent.2);
+    let sent: SignRequest = serde_json::from_str(&sent.2).unwrap();
+    let id = sent.submission.request_id;
+    let (status, page) = approve_in_browser(&f, &reviewer, id).await;
+    assert_eq!(
+        (status.as_u16(), page),
+        (303, format!("/orgs/{org}/requests/{id}"))
+    );
+    let after = finished(&f, org, id).await;
+    assert_eq!(after.state, RequestState::Failed);
+    assert_eq!(after.approval.unwrap().decisions.len(), 1);
     // A verified workload with a mismatched ref is rejected and names that claim in audit.
     let mut workload_policy = policy.clone();
     workload_policy.id = f.objects[0][2];
@@ -3092,6 +3136,34 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
                 .iter()
                 .any(|e| e.subject == id.to_string() && e.action == "request.signing"));
         }
+    }
+    // If a check refuses a file someone has approved, they see the file's page. The API still answers 403.
+    let reviewer = role_session(&f, "gate-reviewer", vec![Role::Approver]).await;
+    let mut reviewed = policy_input("fail");
+    reviewed["name"] = json!("fail-reviewed");
+    reviewed["approval"] = json!({"approvers":["gate-reviewer"],"required":1,"ttl_seconds":120});
+    let made = json_as(&f, &policies, &admin, reviewed).await;
+    assert_eq!(made.0, 201, "{}", made.2);
+    let reviewed: Policy = serde_json::from_str(&made.2).unwrap();
+    for browser in [true, false] {
+        let sent = json_as(&f, &submit, &submitter, input(reviewed.id, vec![7; 32])).await;
+        assert_eq!(sent.0, 202, "{}", sent.2);
+        let sent: SignRequest = serde_json::from_str(&sent.2).unwrap();
+        let id = sent.submission.request_id;
+        if browser {
+            let (status, page) = approve_in_browser(&f, &reviewer, id).await;
+            assert_eq!(
+                (status.as_u16(), page),
+                (303, format!("/orgs/{org}/requests/{id}"))
+            );
+        } else {
+            let path = format!("/v1/orgs/{org}/requests/{id}/decisions");
+            let answer = json_as(&f, &path, &reviewer, json!({"decision":"approve"})).await;
+            assert_eq!(answer.0, 403);
+        }
+        let after = finished(&f, org, id).await;
+        assert_eq!(after.state, RequestState::Rejected);
+        assert_eq!(after.approval.unwrap().decisions.len(), 1);
     }
     let fixture = std::process::Command::new("python3")
         .arg(concat!(

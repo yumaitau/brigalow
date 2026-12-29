@@ -55,13 +55,15 @@ pub struct DecisionInput {
     #[serde(default)]
     pub reason: Option<String>,
 }
+/// Saves a decision. After an error nothing was decided, unless the database saved it and its answer was lost. Any signing
+/// still has to be started.
 async fn decide_as(
     state: &AppState,
     p: &Principal,
     id: Uuid,
     decision: Decision,
     reason: Option<&str>,
-) -> Result<(StatusCode, Json<SignRequest>)> {
+) -> Result<SignRequest> {
     let tenant = state.store.tenant(p.org_id);
     let request = tenant
         .sign_request(id)
@@ -87,14 +89,13 @@ async fn decide_as(
         )
         .await?;
     state.notifications.decided(&tenant, &request);
-    if matches!(request.state, RequestState::Signing | RequestState::Gating) {
-        crate::signing::complete(state, request).await
-    } else {
-        if request.state == RequestState::Rejected {
-            state.notifications.finished(&tenant, &request);
-        }
-        Ok((StatusCode::OK, Json(request)))
+    if request.state == RequestState::Rejected {
+        state.notifications.finished(&tenant, &request);
     }
+    Ok(request)
+}
+fn to_sign(request: &SignRequest) -> bool {
+    matches!(request.state, RequestState::Signing | RequestState::Gating)
 }
 pub async fn decide(
     State(state): State<AppState>,
@@ -103,7 +104,11 @@ pub async fn decide(
     Json(input): Json<DecisionInput>,
 ) -> Result<(StatusCode, Json<SignRequest>)> {
     let p = web::authenticate(&state, &headers, org, None, true).await?;
-    decide_as(&state, &p, id, input.decision, input.reason.as_deref()).await
+    let request = decide_as(&state, &p, id, input.decision, input.reason.as_deref()).await?;
+    match to_sign(&request) {
+        true => crate::signing::complete(&state, request).await,
+        false => Ok((StatusCode::OK, Json(request))),
+    }
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -697,7 +702,12 @@ pub async fn form(
         .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
         return Ok((StatusCode::UNPROCESSABLE_ENTITY, Html(page)).into_response());
     }
-    let _ = decide_as(&state, &session.principal, id, input.decision, reason).await?;
+    let request = decide_as(&state, &session.principal, id, input.decision, reason).await?;
+    if to_sign(&request) {
+        // The decision is saved, however signing goes. The file's page says how it went, and an error here would look as
+        // if the decision was lost.
+        let _ = crate::signing::complete(&state, request).await;
+    }
     let page = crate::intake::page_for(&state, &session.principal, id).await;
     Ok(Redirect::to(&page).into_response())
 }
