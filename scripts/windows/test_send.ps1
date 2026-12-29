@@ -142,7 +142,8 @@ try {
     $plain = & $one 'Code [1]/Plain.ps1' '-Ticket', 'CHG0031338'
     $did = @(& $log)
     Check 'one file comes back signed, next to the original' ($plain.Code -eq 0 -and [IO.File]::ReadAllText((Join-Path $code 'Signed/Plain.ps1')) -like 'Get-Date*# SIG*' -and [IO.File]::ReadAllText((Join-Path $code 'Plain.ps1')) -eq "Get-Date`r`n")
-    Check 'it''s sent by itself, with its ticket' ($did[0].What -eq 'one' -and $did[0].Name -eq 'Plain.ps1' -and $did[0].More -eq 'CHG0031338' -and -not @($did | Where-Object { $_.What -eq 'folder' }).Count)
+    $ones = @($did | Where-Object { $_.What -eq 'one' })
+    Check 'it''s sent by itself, with its ticket' ($ones.Count -eq 1 -and $ones[0].Name -eq 'Plain.ps1' -and $ones[0].More -eq 'CHG0031338' -and -not @($did | Where-Object { $_.What -eq 'folder' }).Count)
     Check 'a harmless file has nothing to mark' (-not @(& $marks $plain 'Plain.ps1').Count)
     & $put 'Two.ps1' "Get-Date`r`nRISKY`r`nGet-Date`r`nRISKY`r`n"
     $two = & $one 'Code [1]/Two.ps1'
