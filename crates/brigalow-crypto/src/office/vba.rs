@@ -17,6 +17,8 @@ use std::{
 const MAX_SOURCE: usize = 10 * 1_048_576;
 const MAX_MODULES: usize = 2000;
 const MAX_REFERENCES: usize = 4096;
+/// Streams and folders in the project.
+const MAX_ENTRIES: usize = 10_000;
 /// Tells Office there's no compiled copy, so it has to start from the source.
 const NOT_COMPILED: [u8; 7] = [0xcc, 0x61, 0xff, 0xff, 0, 0, 0];
 /// Office leaves these out of the signature.
@@ -625,6 +627,9 @@ fn words(items: &[Item]) -> Vec<String> {
 impl Project {
     pub fn read(data: &[u8]) -> Result<Self> {
         let mut file = CompoundFile::open(Cursor::new(data)).map_err(|_| DAMAGED)?;
+        if crate::artifact::crowded(&file, MAX_ENTRIES) {
+            return Err(OfficeError::TooBig);
+        }
         let mut left = data.len();
         let packed = stream(&mut file, Path::new("/VBA/dir"), &mut left)?;
         let dir = Dir::read(&decompress(&packed, MAX_SOURCE).ok_or(DAMAGED)?)?;

@@ -74,7 +74,8 @@ fn extract_addresses(text: &str, out: &mut BTreeSet<String>) {
             }
             let rest = &text[at + start.len()..];
             let bracketed = rest.strip_prefix('[').and_then(|s| {
-                let close = s.find(']')?;
+                // The longest address is 45 characters. Looking further, for each of a million of these, would take hours.
+                let close = s.bytes().take(64).position(|b| b == b']')?;
                 s[..close].parse::<Ipv6Addr>().ok()?;
                 Some(close + 1)
             });
@@ -395,6 +396,17 @@ mod tests {
     use super::*;
     fn rules(found: Vec<Finding>) -> Vec<(String, Severity)> {
         found.into_iter().map(|f| (f.rule, f.severity)).collect()
+    }
+    #[test]
+    fn an_address_that_never_ends_doesnt_take_for_ever() {
+        let start = std::time::Instant::now();
+        let texts = [
+            "http://[".repeat(500_000),
+            "see http://[2001:db8::1]:8080/a now".into(),
+        ];
+        assert!(addresses(&texts).contains(&"http://[2001:db8::1]:8080/a".to_string()));
+        // It took over a minute before the search for the closing bracket had an end.
+        assert!(start.elapsed() < std::time::Duration::from_secs(20));
     }
     #[test]
     fn dangerous_commands_block_and_ordinary_ones_explain() {

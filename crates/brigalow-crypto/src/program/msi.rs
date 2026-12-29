@@ -22,7 +22,24 @@ const MAX_STREAM: u64 = 64 * 1_048_576;
 const MAX_ROWS: usize = 100_000;
 const MAX_STRINGS: usize = 1_000_000;
 const MAX_DEPTH: usize = 32;
-const MAX_ENTRIES: usize = 100_000;
+/// Streams and folders. Finding one can mean walking past all the others, so this also limits how long reading takes.
+const MAX_ENTRIES: usize = 10_000;
+/// Text in the rows Brigalow reads. An installer keeps each piece of text once, however many rows use it, so a small file
+/// could otherwise ask for the same long one to be read 100,000 times.
+const MAX_TEXT: usize = 50 * 1_048_576;
+const READ: [(&str, &[&str]); 8] = [
+    ("Property", &["Property", "Value"]),
+    ("InstallUISequence", &["Action"]),
+    ("InstallExecuteSequence", &["Action"]),
+    ("CustomAction", &["Action", "Source", "Target"]),
+    (
+        "ServiceInstall",
+        &["Name", "DisplayName", "StartName", "Arguments"],
+    ),
+    ("Registry", &["Key", "Name", "Value"]),
+    ("File", &["FileName", "Version"]),
+    ("Media", &["Cabinet"]),
+];
 const MAX_SCRIPT_TOTAL: usize = 20 * 1_048_576;
 /// What one part of the listing shows. The rest is counted.
 const MAX_LINES: usize = 5000;
@@ -36,6 +53,8 @@ pub(super) struct Installer {
     wide: bool,
     /// Each table's columns in order: a name, and what kind of value it holds.
     tables: HashMap<String, Vec<(String, u16)>>,
+    /// Where each stream is, by its plain name.
+    places: HashMap<String, PathBuf>,
 }
 #[derive(Debug, Clone, PartialEq)]
 enum Cell {
@@ -171,7 +190,7 @@ impl Installer {
             return Err(DAMAGED);
         }
         let file_len = file.len() as u64;
-        let mut cfb = CompoundFile::open(Cursor::new(file.to_vec())).map_err(|_| DAMAGED)?;
+        let mut cfb = compound(file)?;
         let class = cfb.root_entry().clsid().to_string();
         match class.as_str() {
             "000c1084-0000-0000-c000-000000000046" => {}
@@ -195,6 +214,7 @@ impl Installer {
             strings: vec![],
             wide: false,
             tables: HashMap::new(),
+            places: HashMap::new(),
         };
         let mut hash = Sha256::new();
         let expected = inst.details_hash()?;
@@ -216,7 +236,7 @@ impl Installer {
 
     pub fn open(file: &[u8]) -> Read<Self> {
         let file_len = file.len() as u64;
-        let mut file = CompoundFile::open(Cursor::new(file.to_vec())).map_err(|_| DAMAGED)?;
+        let mut file = compound(file)?;
         let class = file.root_entry().clsid().to_string();
         match class.as_str() {
             "000c1084-0000-0000-c000-000000000046" => {}
@@ -232,13 +252,21 @@ impl Installer {
                 return Err(ProgramError::AlreadySigned(signer(&der)));
             }
         }
+        let mut places = HashMap::new();
+        for e in file.read_root_storage().filter(cfb::Entry::is_stream) {
+            places
+                .entry(plain(e.name()))
+                .or_insert_with(|| e.path().to_path_buf());
+        }
         let mut out = Self {
             file,
             file_len,
-            read_left: file_len.saturating_mul(2).max(1_048_576),
+            // The tables are read once here and once to describe them.
+            read_left: file_len.saturating_mul(4).max(1_048_576),
             strings: vec![],
             wide: false,
             tables: HashMap::new(),
+            places,
         };
         let (pool, data) = (out.named("!_StringPool")?, out.named("!_StringData")?);
         let (pool, data) = (pool.ok_or(DAMAGED)?, data.ok_or(DAMAGED)?);
@@ -257,17 +285,24 @@ impl Installer {
             let columns = out.tables.entry(row[0].text().into()).or_default();
             columns.push((row[2].text().into(), kind));
         }
+        let mut text = 0usize;
+        for (table, columns) in READ {
+            for row in out.table(table, columns)? {
+                text = row
+                    .iter()
+                    .fold(text, |n, c| n.saturating_add(c.text().len()));
+            }
+        }
+        if text > MAX_TEXT {
+            return Err(ProgramError::TooMuch);
+        }
         Ok(out)
     }
     /// A stream by its plain name. Tables start with "!".
     fn named(&mut self, name: &str) -> Read<Option<Vec<u8>>> {
-        let found = self
-            .file
-            .read_root_storage()
-            .find(|e| e.is_stream() && plain(e.name()) == name)
-            .map(|e| e.path().to_path_buf());
-        found
-            .map(|path| stream(&mut self.file, &path, &mut self.read_left))
+        self.places
+            .get(name)
+            .map(|path| stream(&mut self.file, path, &mut self.read_left))
             .transpose()
     }
     /// The wanted columns of every row. A table that isn't there has none.
@@ -436,6 +471,13 @@ impl Installer {
         Ok(self.file.into_inner().into_inner())
     }
 }
+fn compound(file: &[u8]) -> Read<CompoundFile<Cursor<Vec<u8>>>> {
+    let file = CompoundFile::open(Cursor::new(file.to_vec())).map_err(|_| DAMAGED)?;
+    if crate::artifact::crowded(&file, MAX_ENTRIES) {
+        return Err(ProgramError::TooMuch);
+    }
+    Ok(file)
+}
 fn root(name: &str) -> PathBuf {
     Path::new("/").join(name)
 }
@@ -527,12 +569,11 @@ impl Installer {
             });
         };
         let properties = self.table("Property", &["Property", "Value"])?;
-        let raw_property = |name: &str| -> Option<&str> {
-            properties
-                .iter()
-                .find(|r| r[0].text() == name)
-                .map(|r| r[1].text())
-        };
+        let mut values: HashMap<&str, &str> = HashMap::new();
+        for row in &properties {
+            values.entry(row[0].text()).or_insert(row[1].text());
+        }
+        let raw_property = |name: &str| values.get(name).copied();
         let property = |name: &str| raw_property(name).map(|v| tidy(v, 200)).unwrap_or_default();
         out.fact("What it is", "Windows installer");
         out.fact("The file says it\u{2019}s from", property("Manufacturer"));
@@ -715,8 +756,14 @@ impl Installer {
                 line.trim_end().to_owned()
             })
             .collect();
-        let start = out.part("Services it installs", "", &lines);
+        let count = lines.len();
+        let start = out.part("Services it installs", "", &shown(lines));
         for (i, r) in services.iter().enumerate() {
+            let line = if i < MAX_LINES.min(count) {
+                start + i
+            } else {
+                0
+            };
             add(
                 "installer-service",
                 Medium,
@@ -724,7 +771,7 @@ impl Installer {
                     "Installs a Windows service, which runs in the background: {}",
                     tidy(r[0].text(), 100)
                 ),
-                start + i,
+                line,
             );
         }
 

@@ -38,6 +38,8 @@ pub enum ProgramError {
     Driver,
     #[error("This is a patch or a transform, not a complete installer. Brigalow can only sign complete ones.")]
     NotAnInstaller,
+    #[error("There\u{2019}s more in this installer than Brigalow can check: over 10,000 separate parts, or too much text in its tables. Put its files in one cabinet and build it again.")]
+    TooMuch,
 }
 type Read<T> = Result<T, ProgramError>;
 
@@ -59,6 +61,9 @@ pub struct Listing {
     pub parts: Vec<Part>,
     #[serde(skip)]
     pub findings: Vec<Finding>,
+    /// How many lines the text has so far.
+    #[serde(skip)]
+    count: usize,
 }
 impl Listing {
     fn fact(&mut self, name: &str, value: impl Into<String>) {
@@ -74,12 +79,14 @@ impl Listing {
         }
         let name = tidy(&name.into(), 100);
         self.text += &format!("===== {name} =====\n");
-        let line = self.text.lines().count();
+        let line = self.count + 1;
         for l in lines {
             self.text += l;
             self.text.push('\n');
         }
         self.text.push('\n');
+        // The heading, the lines and the gap. None of them has a line break of its own.
+        self.count += lines.len() + 2;
         self.parts.push(Part {
             name,
             kind: kind.into(),
@@ -188,7 +195,15 @@ pub(crate) fn extract_signed(name: &str, file: &[u8]) -> crate::Result<(bool, [u
 
 /// Whether Brigalow could sign this file, and if not, why.
 pub fn check(name: &str, file: &[u8]) -> Read<()> {
-    open(name, file).map(|_| ())
+    match open(name, file)? {
+        File::Pe(_) => Ok(()),
+        // Hashing reads every part of an installer, and describing it reads every table. If either can't be done, say
+        // so now, not after the other checks.
+        File::Msi(mut installer) => {
+            installer.hash()?;
+            installer.inspect().map(|_| ())
+        }
+    }
 }
 pub fn inspect(name: &str, file: &[u8]) -> Read<Listing> {
     match open(name, file)? {

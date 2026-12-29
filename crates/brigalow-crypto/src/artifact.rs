@@ -14,6 +14,12 @@ pub fn check(name: &str, content: &[u8]) -> std::result::Result<(), String> {
         Kind::Program => program::check(name, content).map_err(|e| e.to_string()),
     }
 }
+/// Whether a compound file has more streams and folders in it than this. A file can arrange them so that finding one
+/// means walking past all the others, so without a limit a small file could take minutes to read.
+pub(crate) fn crowded<F>(file: &cfb::CompoundFile<F>, most: usize) -> bool {
+    // The file itself counts as the first.
+    file.walk().nth(most + 1).is_some()
+}
 /// What a reviewer reads. An Office file has a heading for each module, and an installer one for each part.
 pub fn source(name: &str, content: &[u8]) -> Option<String> {
     match kind(name) {
