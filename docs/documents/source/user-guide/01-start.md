@@ -348,6 +348,8 @@ Brigalow looks for names such as `Password` and `ApiKey`, logins in database con
 
 ## If the upload wasn't accepted
 
+**Brigalow isn't available.** This is usually over in a minute. If you'd just sent something, it may not have been saved, so look under **Scripts** before you send it again. If you were signing out, you may still be signed in, so try again.
+
 **It's already signed.** Upload your original instead. If you only have the signed copy, delete everything from `# SIG # Begin signature block` to the end, then upload that. For a whole folder, `Send-ForSigning.ps1 -RemoveSignatures` does it for you, without changing your files. Don't do either to a supplier's scripts: ask your IT team to trust the supplier instead.
 
 **Save it as UTF-8 with BOM.** In Visual Studio Code:
@@ -1329,7 +1331,7 @@ For thousands of files, or a folder that needs checking every week, use `Send-Fo
 
  You can also watch in Brigalow, under **Scripts**, then **Folders**.
 
-If it stops part way, or you close it, run the same command again. Nothing is sent twice.
+If Brigalow isn't available, it keeps trying for five minutes. If it stops part way, or you close it, run the same command again. Nothing is sent twice.
 
 **If you can't use the Azure CLI,** your administrator can give you an API token instead. Leave out `-Application`, and paste the token when it asks. Treat it like a password. A folder sent that way belongs to the token, so you can't open it on the website.
 

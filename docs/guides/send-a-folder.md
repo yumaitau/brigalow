@@ -92,7 +92,9 @@ A token lasts up to 30 days. When it ends, the script stops and says so. Put in 
 
 ## If it stops
 
-Run the same command again. It keeps a short list of what it has sent in `brigalow.json` in the signed folder, and Brigalow knows the rest. Nothing is sent twice.
+If Brigalow doesn't answer, the script keeps trying for five minutes. Use `-Patience` with a number of seconds to change that.
+
+After that, run the same command again. It keeps a short list of what it has sent in `brigalow.json` in the signed folder, and Brigalow knows the rest. Nothing is sent twice.
 
 | Message | What to do |
 | --- | --- |
