@@ -60,7 +60,7 @@ class SupervisorTests(unittest.TestCase):
     def test_events_caps_at_500_unique_items(self):
         lines = ['100 execve("/usr/bin/pwsh", ["pwsh", "-File", "/work/sample.ps1"], 0x0) = 0']
         lines.extend(
-            f'101 openat(AT_FDCWD, "/tmp/f{i}.txt", O_WRONLY|O_CREAT) = 3'
+            f'101 openat(AT_FDCWD, "/tmp/{i % 6}/f{i}.txt", O_WRONLY|O_CREAT) = 3'
             for i in range(600)
         )
         with tempfile.NamedTemporaryFile("w", delete=False) as tf:
@@ -72,11 +72,12 @@ class SupervisorTests(unittest.TestCase):
             pathlib.Path(trace_path).unlink(missing_ok=True)
         self.assertTrue(started)
         self.assertEqual(len(found), 500)
-        self.assertEqual(found[-1], {"kind": "file_write", "detail": "and 101 more things that don't fit in this list"})
+        self.assertEqual(found[-1], {"kind": "file_write", "detail": "101 more things, which didn't fit in the report"})
 
     def test_hundreds_of_files_cannot_hide_a_connection_or_a_program(self):
         lines = ['100 execve("/usr/bin/pwsh", ["pwsh", "-File", "/work/sample.ps1"], 0x0) = 0']
         lines.extend(f'101 openat(AT_FDCWD, "/tmp/f{i}.txt", O_WRONLY|O_CREAT) = 3' for i in range(600))
+        lines.append('101 openat(AT_FDCWD, "/home/sample/startup.sh", O_WRONLY|O_CREAT) = 3')
         lines.append('101 connect(4, {sa_family=AF_INET, sin_port=htons(443), sin_addr=inet_addr("203.0.113.9")}, 16) = 0')
         lines.append('102 execve("/bin/sh", ["sh", "-c", "id"], 0x0) = 0')
         with tempfile.NamedTemporaryFile("w", delete=False) as tf:
@@ -85,10 +86,29 @@ class SupervisorTests(unittest.TestCase):
             found, _ = supervisor.events(tf.name)
         finally:
             pathlib.Path(tf.name).unlink(missing_ok=True)
-        self.assertEqual(found[0], {"kind": "network", "detail": "203.0.113.9 port 443"})
-        self.assertEqual(found[1], {"kind": "process", "detail": "sh -c id"})
-        self.assertEqual(len(found), 500)
-        self.assertEqual(found[-1]["detail"], "and 103 more things that don't fit in this list")
+        self.assertEqual(found[0], {"kind": "process", "detail": "sh -c id"})
+        self.assertEqual(found[1], {"kind": "network", "detail": "203.0.113.9 port 443"})
+        # A hundred of them, the one that was somewhere else, and how many more there were.
+        self.assertEqual(len(found), 2 + 100 + 1 + 1)
+        self.assertIn({"kind": "file_write", "detail": "/home/sample/startup.sh"}, found)
+        self.assertEqual(found[-1]["detail"], "500 more things, which didn't fit in the report")
+
+    def test_hundreds_of_programs_cannot_hide_a_connection_either(self):
+        lines = ['100 execve("/usr/bin/pwsh", ["pwsh", "-File", "/work/sample.ps1"], 0x0) = 0']
+        lines.extend(f'101 execve("/bin/sh", ["sh", "-c", "echo {i}"], 0x0) = 0' for i in range(900))
+        lines.extend(f'101 openat(AT_FDCWD, "/tmp/{i % 9}/f{i}.txt", O_WRONLY|O_CREAT) = 3' for i in range(900))
+        # The same one again and again is still one thing.
+        lines.extend(['101 connect(4, {sa_family=AF_INET, sin_port=htons(443), sin_addr=inet_addr("203.0.113.9")}, 16) = 0'] * 50)
+        with tempfile.NamedTemporaryFile("w", delete=False) as tf:
+            tf.write("\n".join(lines))
+        try:
+            found, _ = supervisor.events(tf.name)
+        finally:
+            pathlib.Path(tf.name).unlink(missing_ok=True)
+        kinds = [f["kind"] for f in found]
+        self.assertEqual((len(found), kinds.count("network")), (500, 1))
+        self.assertTrue(min(kinds.count("process"), kinds.count("file_write")) >= 166)
+        self.assertEqual(found[-1]["detail"], "1302 more things, which didn't fit in the report")
 
     def test_antivirus_fails_closed_on_unparsed_exit_1_and_limit_exceeded(self):
         fake_ver = mock.Mock(stdout="ClamAV 1.4.0\n", returncode=0)

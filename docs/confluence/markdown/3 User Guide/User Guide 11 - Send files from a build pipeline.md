@@ -249,7 +249,21 @@ This is common when a pipeline runs on Linux, because Git often gives it scripts
 
 **Keep `text=auto`.** Plain `text` damages scripts saved as UTF-16. These lines are for originals only. Signed copies need different ones, which are in guide 6.
 
-## 11.8 Office files, programs and installers
+## 11.8 Find what one build signed
+
+Each run of `Send-ForSigning.ps1` in a pipeline sends one folder, named after its repository and build, such as *tools, build 20261230.1*.
+
+- **From the build:** its log has a link to its folder.
+- **From Brigalow:** open **Folders** and choose it. The page lists every file, with what happened to each.
+- **From a file:** open **Signed files** and search for the file’s name or fingerprint, or for the build. Each file says which build it came from, and so does **Folder or build**, the last column of the spreadsheet.
+
+**Two pipelines in one repository can have the same build number,** because Azure DevOps counts for each pipeline by itself. **Sent by** on the folder’s page says which pipeline it was.
+
+**If the same script is in two builds,** it’s signed once for each. The original has the same fingerprint both times, and the signed copies don’t.
+
+**If a run is started again,** it goes on with the folder it already has. Files that are signed aren’t sent again.
+
+## 11.9 Office files, programs and installers
 
 Office files, programs and installers go to the same address. They always wait for a reviewer, so a pipeline can’t get one signed by itself.
 

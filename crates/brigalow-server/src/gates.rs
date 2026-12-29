@@ -34,6 +34,11 @@ struct Reply {
     pass: bool,
 }
 impl Gates {
+    /// The name and address of each one this organisation has.
+    pub(crate) fn of(&self, org: Uuid) -> impl Iterator<Item = (&str, &str)> {
+        let theirs = self.0.iter().filter(move |((o, _), _)| *o == org);
+        theirs.map(|((_, name), end)| (name.as_str(), end.url.as_str()))
+    }
     pub fn new(configs: &[Config]) -> Result<Self, &'static str> {
         let mut endpoints = BTreeMap::new();
         for config in configs {

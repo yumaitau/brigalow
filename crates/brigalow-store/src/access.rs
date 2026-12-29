@@ -273,15 +273,29 @@ impl Tenant {
     /// Records the rules the server is running with, if they aren't the ones it last recorded. They're set outside
     /// Brigalow, so without this somebody could loosen one for a minute and nothing here would say so. True if it did.
     pub async fn note_rules(&self, now: &serde_json::Value) -> Result<bool, Error> {
+        // The first time, this reads the whole log. Everything that writes to it waits for the lock, so read it before that,
+        // and then only what's been added since.
+        const LAST: &str = "SELECT seq, (entry->'details'->'now')::jsonb FROM brigalow.audit_entries
+             WHERE org_id=$1 AND seq>$2 AND entry->>'action'='settings.changed' ORDER BY seq DESC LIMIT 1";
         let mut tx = self.begin().await?;
-        self.lock_audit(&mut tx).await?;
-        let was: Option<serde_json::Value> = sqlx::query_scalar(
-            "SELECT (entry->'details'->'now')::jsonb FROM brigalow.audit_entries
-             WHERE org_id=$1 AND entry->>'action'='settings.changed' ORDER BY seq DESC LIMIT 1",
+        let end: i64 = sqlx::query_scalar(
+            "SELECT coalesce(max(seq),0) FROM brigalow.audit_entries WHERE org_id=$1",
         )
         .bind(self.org_id)
-        .fetch_optional(&mut *tx)
+        .fetch_one(&mut *tx)
         .await?;
+        let before: Option<(i64, serde_json::Value)> = sqlx::query_as(LAST)
+            .bind(self.org_id)
+            .bind(-1i64)
+            .fetch_optional(&mut *tx)
+            .await?;
+        self.lock_audit(&mut tx).await?;
+        let since: Option<(i64, serde_json::Value)> = sqlx::query_as(LAST)
+            .bind(self.org_id)
+            .bind(end)
+            .fetch_optional(&mut *tx)
+            .await?;
+        let was = since.or(before).map(|(_, rules)| rules);
         if was.as_ref() == Some(now) {
             return Ok(false);
         }

@@ -1188,7 +1188,7 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
     assert_eq!(reminder.1, "Needs your review: One.ps1");
     assert!(!reminder.2.contains("Two.ps1"));
     let outcome = later.iter().find(|m| m.0 == "sam@example.test").unwrap();
-    assert_eq!(outcome.1, "Two.ps1: not reviewed in time");
+    assert_eq!(outcome.1, "Not reviewed in time: Two.ps1");
 
     // AT-FLD-06: a folder is one message for each person, however many files it has, and not before it settles.
     let already = outside.sent().len();
@@ -1239,7 +1239,7 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
         (&*sent[0].0, &*sent[0].1),
         (
             "alex@example.test",
-            "Files in Finance <scripts> need your review"
+            "Files that need your review: Finance <scripts>"
         )
     );
     assert!(
@@ -1258,7 +1258,7 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
     assert_eq!(sent.len(), 3, "{sent:?}");
     assert_eq!(
         (&*sent[2].0, &*sent[2].1),
-        ("sam@example.test", "Finance <scripts> is finished")
+        ("sam@example.test", "Finished: Finance <scripts>")
     );
     assert!(sent[2].2.contains("0 of 30"));
 

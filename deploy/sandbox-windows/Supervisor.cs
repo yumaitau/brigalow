@@ -123,13 +123,26 @@ static class Supervisor
     {
         readonly HashSet<string> known = new HashSet<string>();
         readonly List<object> events = new List<object>();
+        readonly Dictionary<string, int> folders = new Dictionary<string, int>();
         public void Add(string kind, string detail)
         {
             detail = Short(detail, 300);
             lock (events)
-                // The last hundred places are only for programs and connections, so hundreds of files can't push one off the end.
-                if (events.Count < (kind == "process" || kind == "network" ? MostEvents : MostEvents - 100) && known.Add(kind + "\n" + detail))
+            {
+                // A hundred files in one folder say enough. One somewhere else still needs a place.
+                if (kind != "network" && kind != "process")
+                {
+                    string folder = detail.Substring(0, detail.LastIndexOf('\\') + 1);
+                    int so_far;
+                    folders.TryGetValue(folder, out so_far);
+                    if (so_far >= 100) return;
+                    if (events.Count < MostEvents - 200 && !known.Contains(kind + "\n" + detail)) folders[folder] = so_far + 1;
+                }
+                // The last hundred places are only for connections, and the hundred before them for those and programs. So hundreds
+                // of one kind can't push the others off the end.
+                if (events.Count < (kind == "network" ? MostEvents : kind == "process" ? MostEvents - 100 : MostEvents - 200) && known.Add(kind + "\n" + detail))
                     events.Add(new Dictionary<string, object> { { "kind", kind }, { "detail", detail } });
+            }
         }
         public object[] All() { lock (events) return events.ToArray(); }
     }

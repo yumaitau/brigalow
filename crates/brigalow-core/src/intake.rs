@@ -383,30 +383,50 @@ impl Report {
                 EventKind::FileWrite => ("wrote-file", "Wrote a file"),
                 EventKind::FileDelete => ("deleted-file", "Deleted a file"),
             };
-            let same = alike.entry((rule, text, place)).or_insert(0usize);
-            *same += 1;
-            if *same <= MOST_ALIKE {
-                add(
-                    rule,
-                    Severity::Medium,
-                    format!("{text}{place}: {}", event.detail),
-                );
+            // The sandbox's own count of what it left out.
+            if event.detail.ends_with(LEFT_OUT) {
+                let text = format!("It did more{place}: {}", event.detail);
+                add("more-events", Severity::Medium, text);
+                continue;
             }
+            // Every program and connection is worth reading. Hundreds of files in one folder aren't, but a file somewhere
+            // else always is.
+            let folder = match event.kind {
+                EventKind::FileWrite | EventKind::FileDelete => event
+                    .detail
+                    .rfind(['/', '\\'])
+                    .map(|end| &event.detail[..=end]),
+                EventKind::Process | EventKind::Network => None,
+            };
+            if let Some(folder) = folder {
+                let same = alike.entry((rule, text, place, folder)).or_insert(0usize);
+                *same += 1;
+                if *same > MOST_ALIKE {
+                    continue;
+                }
+            }
+            add(
+                rule,
+                Severity::Medium,
+                format!("{text}{place}: {}", event.detail),
+            );
         }
-        for ((rule, text, place), times) in alike {
+        for ((rule, text, place, folder), times) in alike {
             if let Some(more) = times.checked_sub(MOST_ALIKE).filter(|&n| n > 0) {
                 add(
                     rule,
                     Severity::Medium,
-                    format!("{text}{place} at least {more} more times"),
+                    format!("{text}{place} in {folder} at least {more} more times"),
                 );
             }
         }
         Ok(Verdict::from_reasons(reasons))
     }
 }
-/// How many times to say that a script did the same kind of thing. Hundreds of rows would hide everything after them.
+/// How many files to name in one folder. Hundreds of rows would hide everything after them.
 const MOST_ALIKE: usize = 20;
+/// How the sandbox ends its count of what didn't fit in its report.
+const LEFT_OUT: &str = "didn't fit in the report";
 fn reminds(finding: &Finding) -> bool {
     REMINDERS.contains(&finding.rule.as_str())
 }
@@ -823,21 +843,32 @@ mod tests {
     fn doing_one_thing_hundreds_of_times_does_not_bury_the_rest() {
         let event = |kind, detail: String| Event { kind, detail };
         let mut r = report();
-        r.detonation.events = (0..400)
+        r.detonation.events = (0..300)
             .map(|n| event(EventKind::FileWrite, format!("/tmp/a{n}")))
-            .chain([event(EventKind::Network, "203.0.113.9 port 443".into())])
+            .chain((0..60).map(|n| event(EventKind::Network, format!("198.51.100.{n} port 80"))))
+            .chain([
+                event(EventKind::FileWrite, "/home/sample/startup.sh".into()),
+                event(EventKind::Network, "203.0.113.9 port 443".into()),
+                event(
+                    EventKind::FileWrite,
+                    "12 more things, which didn't fit in the report".into(),
+                ),
+            ])
             .collect();
         let v = r
             .verdict(Uuid::from_u128(1), "a.ps1", "aa", WithoutReview::Plain)
             .unwrap();
         let said: Vec<_> = v.found().map(|f| f.detail.as_str()).collect();
-        assert_eq!(
-            said.len(),
-            22,
-            "20 files, how many more, and the connection"
-        );
-        assert!(said.contains(&"Tried to reach the network: 203.0.113.9 port 443"));
-        assert!(said.contains(&"Wrote a file at least 380 more times"));
+        for one in [
+            "Wrote a file in /tmp/ at least 280 more times",
+            // One file somewhere else, and one connection after sixty others, are what matter.
+            "Wrote a file: /home/sample/startup.sh",
+            "Tried to reach the network: 203.0.113.9 port 443",
+            "It did more: 12 more things, which didn't fit in the report",
+        ] {
+            assert!(said.contains(&one), "{one}");
+        }
+        assert_eq!(said.len(), 20 + 60 + 4);
     }
     #[test]
     fn malware_and_high_findings_block() {

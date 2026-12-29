@@ -300,14 +300,14 @@ A few habits help a harmless script get through on its own:
 
 ![Your own script, waiting for a reviewer](images/own.png)
 
-**Waiting for** names the people who can approve it, with whoever signed in last first, and **Decide by** says when the request closes. You can't approve your own upload, even if you're an approver.
+**Waiting for** names the people who can approve it. If anyone with the Approver role can, whoever signed in last is first. **Decide by** says when the request closes. You can't approve your own upload, even if you're an approver.
 
 ## If it's urgent, or the middle of the night
 
 1. Upload it now, with the incident number under **Ticket or change number**. The checks take a few minutes, and nobody can start reading until they've finished.
 2. Open its page and call the people under **Waiting for**, from the top. An email may not wake anyone.
 3. They have to sign in and read it themselves, on any computer that can reach Brigalow. Stay on the phone to answer questions.
-4. **If it needs two approvals and you can only reach one person,** they can approve it now, and it waits for the second. An administrator can also give someone suitable the **Approver** role on their **Users** page. That's allowed, it works as soon as they next sign in, and it's never quiet: every administrator gets an email, and it's in the audit log.
+4. **If it needs two approvals and you can only reach one person,** they can approve it now, and it waits for the second. An administrator can also give someone suitable the **Approver** role on their **Users** page. That's allowed, it works as soon as they next sign in, and it's never quiet: every administrator gets an email, and it's in the audit log. **It doesn't help if your policy names its reviewers.** Then only those people can approve the file.
 5. **If nobody can approve it,** it can't be signed tonight, and nothing in Brigalow changes that. Follow your organisation's emergency change process, and write down exactly what was done.
 
 ::: danger
@@ -1259,8 +1259,6 @@ This is common when a pipeline runs on Linux, because Git often gives it scripts
 
 **Keep `text=auto`.** Plain `text` damages scripts saved as UTF-16. These lines are for originals only. Signed copies need different ones, which are in guide 6.
 
-## Office files, programs and installers
-
 ## Find what one build signed
 
 Each run of `Send-ForSigning.ps1` in a pipeline sends one folder, named after its repository and build, such as *tools, build 20261230.1*.
@@ -1274,6 +1272,8 @@ Each run of `Send-ForSigning.ps1` in a pipeline sends one folder, named after it
 **If the same script is in two builds,** it's signed once for each. The original has the same fingerprint both times, and the signed copies don't.
 
 **If a run is started again,** it goes on with the folder it already has. Files that are signed aren't sent again.
+
+## Office files, programs and installers
 
 Office files, programs and installers go to the same address. They always wait for a reviewer, so a pipeline can't get one signed by itself.
 

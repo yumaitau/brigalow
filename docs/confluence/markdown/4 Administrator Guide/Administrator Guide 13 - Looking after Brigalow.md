@@ -14,7 +14,33 @@
 | Two months before it expires | Replace the signing certificate | SOP 8 |
 | When your records policy changes | Choose how long to keep files | SOP 21 |
 
-## 13.2 What’s kept, and for how long
+## 13.2 Take over without a handover
+
+You’re the new administrator, and nobody’s left to ask. In about an hour, this tells you where things stand. You need the **Administrator** role. Someone with Azure access has to help with the last two rows.
+
+| Find out | Where to look | Write down |
+|----|----|----|
+| Which version this is | The bottom of **Help** | The version, and whether `docs/changes.md` has a newer one |
+| Who may approve, and who else is an administrator | **Users**. Choose **Download for Excel** | Every approver, administrator and custodian. Block anyone who’s left (SOP 3) |
+| What needs a person, and how many | **Policies**. The two that say **In use for uploads** | **Who approves**, and how many approvals |
+| Which certificate signs, and when it ends | **Keys**, then the key those policies use | The name it’s issued to, the authority that issued it, and the day it ends. Put that day in your calendar, two months early |
+| Whether anything’s wrong now | **Overview**. Then **SIEM**, **Email** and **Threat lists** | Anything that isn’t **Up to date** |
+| Which pipelines and tokens use it | **Users**, under **API tokens**. Then **Folders**, for what’s been sent lately | Who made each token, and when it stops |
+| What’s backed up | The Azure portal: the database, then **Backup and restore**. It holds everything except the signing key, which stays in Key Vault, and the private folder | How many days are kept, and the last time anyone practised a restore (SOP 15) |
+| Where the private folder is | Your Azure team. It has `app-command`, `state.json` and `entra.json`, and you can’t upgrade or change settings without it | Where it’s kept, and who can open it |
+
+**If you can’t find the private folder,** Brigalow goes on working, and nothing needs doing in a hurry. Don’t run the deployment tool until you have it, because it’s how the tool knows this site.
+
+**Do these first:** make sure there are two administrators, sign one harmless script from start to finish, and read SOP 9 before you need it.
+
+**If signing has stopped,** look in this order. Each step takes a minute:
+
+1.  **Scripts.** If it says **Nothing can be signed right now**, it says why: a key that’s off, or a certificate that’s ended (SOP 8, or SOP 9 if someone turned it off on purpose).
+2.  **Policies.** If it says **Uploads can’t be signed until this is fixed**, it names the policy that’s missing.
+3.  The page of a file that failed. **Why** says which part didn’t answer: the timestamp service, the sandbox or the signing service.
+4.  `/healthz`. If it says `unavailable`, the database or the vault isn’t answering. *When something goes wrong*, in the next guide, has the causes.
+
+## 13.3 What’s kept, and for how long
 
 | Record | Where | How long |
 |----|----|----|
@@ -24,7 +50,7 @@
 | Names and sign-ins | Database | Kept, so old records still make sense |
 | Database backups | Azure | 7 days with our template. You can set up to 35 |
 
-## 13.3 Delete old files
+## 13.4 Delete old files
 
 The **Retention** page shows how many files Brigalow is storing. You can choose how many days to keep signed files, and files that weren’t signed. SOP 21 has the steps.
 
@@ -42,7 +68,7 @@ Agree on how long to keep uploads with your records team before you start. Uploa
 
 **Watch how full the database gets, especially if you sign programs.** Our template gives it 32 GB, and each program can take up 50 MB. Deleting old files keeps it steady. In the Azure portal, look at the database’s **Storage percent**.
 
-## 13.4 Keep one file for an investigation
+## 13.5 Keep one file for an investigation
 
 A file on hold is never deleted, however old it is. Only administrators and auditors can see the hold. The person who uploaded the file isn’t told, because they may be the one you’re looking into.
 
@@ -62,7 +88,7 @@ Ending a hold takes 24 hours, and every administrator gets an email. If you didn
 
 The **Retention** page lists every file on hold. **Do this early.** A hold can’t bring back a file that’s already been deleted.
 
-## 13.5 Show people where to get help
+## 13.6 Show people where to get help
 
 Your help desk’s name, phone, email and web address can appear on every page. On Azure, add `--support-name` and the others when you deploy.
 

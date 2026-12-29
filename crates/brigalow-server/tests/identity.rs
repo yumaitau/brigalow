@@ -559,6 +559,8 @@ async fn at_id_04_command_line_sign_in_is_the_same_person_with_the_same_limits()
     assert_eq!(response.status(), 403);
     assert!(response.headers().get("set-cookie").is_none());
     assert_eq!(left_out().await, (true, 0));
+    // The first one is older than what Brigalow has heard since, so it wouldn't count any more.
+    let valid = mint(json!({}), false).await;
     let response = call(&f, &valid).await;
     assert_eq!(response.status(), 200);
     assert_eq!(left_out().await, (false, 1));

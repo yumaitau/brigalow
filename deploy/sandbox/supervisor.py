@@ -77,21 +77,28 @@ def static(path):
 def events(trace):
     """Reduce a syscall trace to behaviour a reviewer can act on.
 
-    Brigalow takes 500 things. Programs and connections go first, so a script can't push one off the end by writing
-    hundreds of files. Whatever doesn't fit is counted."""
-    first, files, seen, started, more = [], [], set(), False, 0
+    Brigalow takes 500 things. Connections, programs and files each have places of their own, so a script can't push one
+    off the end by doing hundreds of another. Whatever doesn't fit is counted."""
+    kinds, seen, started, more = {"process": [], "network": [], "file": []}, set(), False, 0
+    folders = {}
 
     def add(kind, detail):
         nonlocal more
         detail = detail[:300]
         if (kind, detail) in seen:
             return
-        into = first if kind in ("process", "network") else files
-        if len(into) >= 499:
+        if len(seen) < 100_000:
+            seen.add((kind, detail))
+        into, room = kinds["file" if kind.startswith("file") else kind], True
+        if kind.startswith("file"):
+            # A hundred in one folder say enough. One somewhere else still needs a place.
+            folder = detail.rpartition("/")[0]
+            folders[folder] = folders.get(folder, 0) + 1
+            room = folders[folder] <= 100
+        if room and len(into) < 499:
+            into.append({"kind": kind, "detail": detail})
+        else:
             more += 1
-            return
-        seen.add((kind, detail))
-        into.append({"kind": kind, "detail": detail})
 
     with open(trace, errors="replace") as lines:
         for line in lines:
@@ -121,10 +128,14 @@ def events(trace):
             elif match := re.search(r'rename(?:at2?)?\([^"]*"([^"]+)"[^"]*"([^"]+)"', line):
                 if not NOISE.match(match.group(2)):
                     add("file_write", match.group(2))
-    found = (first + files)[:499]
-    more += len(first) + len(files) - len(found)
+    places = {kind: min(len(all_), 166) for kind, all_ in kinds.items()}
+    for kind, all_ in kinds.items():
+        # What one kind doesn't need, the others can have.
+        places[kind] += min(len(all_) - places[kind], 499 - sum(places.values()))
+    found = [event for kind, all_ in kinds.items() for event in all_[: places[kind]]]
+    more += sum(map(len, kinds.values())) - len(found)
     if more:
-        found.append({"kind": files[0]["kind"] if files else first[0]["kind"], "detail": f"and {more} more things that don't fit in this list"})
+        found.append({"kind": "file_write", "detail": f"{more} more things, which didn't fit in the report"})
     return found, started
 
 

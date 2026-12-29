@@ -115,7 +115,13 @@ Characters nobody can see are marked in **Source** itself. Text in quotes and co
 
 **If it needs two approvals,** the page says how many it has and who gave them. When the last one comes, Brigalow checks that everyone who approved it earlier is still an approver. If it can’t tell, that approval no longer counts, and the page says whose it was. The file waits for one more.
 
-**If you’re asked to approve the same file again,** your sign-in hadn’t confirmed you for 12 hours when the last approval came. Read it again, and approve it if you still agree. If you don’t, leave it and ask another reviewer to reject it, because Brigalow never rewrites a decision. If nobody else can, it isn’t signed without you, and it closes by itself on the date it shows.
+**If you’re asked to approve the same file again,** your sign-in hadn’t confirmed you for 12 hours when the last approval came. Read it again, and approve it if you still agree. If you’ve seen a problem since, reject it and say why.
+
+**If you approved a file and then notice something wrong,** open it again. While it’s waiting for someone else, it says **Changed your mind?** and you can still reject it. That stops it at once, whoever else has approved it. Once it’s signed, choose **Stop this file** instead.
+
+![You can reject a file you’ve already approved, until it’s signed](images/changed-mind.png)
+
+*Figure 8. You can reject a file you’ve already approved, until it’s signed*
 
 **If the list says *They’ve sent a newer one since*,** the same person has sent another file with that name. Open both before you decide. The newer one may replace it.
 
@@ -146,7 +152,7 @@ Brigalow checks signed files again each day. When its rules change, a script it 
 
 ![A signed script that needs a reviewer](images/needs-a-reviewer.png)
 
-*Figure 8. A signed script that needs a reviewer*
+*Figure 9. A signed script that needs a reviewer*
 
 1.  Open **Scripts**, choose **Signed files**, then **Needs a reviewer**.
 2.  Open one and read all of it. **What we found** links to the line. You can’t do this for your own.

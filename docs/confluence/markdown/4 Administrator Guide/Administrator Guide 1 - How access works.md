@@ -72,7 +72,12 @@ The first two are checked once more just before the file is signed. If someone h
 
 > **Warning:** **What it doesn’t guarantee.** If someone is only taken out of the group in Entra ID, and hasn’t tried to sign in since, an approval they’ve already given can count for up to 12 hours after they last signed in. **Block them in Brigalow and it stops counting straight away.** SOP 3 has the steps.
 
-**An approval can’t be turned into a rejection,** because decisions are never rewritten. Someone who’s asked again and has changed their mind leaves it, and asks another approver to reject it. If nobody else can, it stays unsigned until it closes by itself. The file’s page shows when they first approved it, and the audit log has both times.
+**Anyone who approved it can still reject it,** until the last approval comes. That’s true whether they’ve just noticed something or they’ve been asked to approve it again. They open the file, choose **Reject this script** and say why.
+
+- **The file is rejected at once,** even if someone else has approved it. Nobody can approve it after that, and the author uploads a corrected one.
+- **Their first decision is never rewritten.** The request’s page shows both: *Approved, but no longer counts*, and then *Rejected*, with the reason. The audit log says they rejected a request they’d approved earlier.
+- **The author gets the usual email,** with the reason. Other approvers see it under **Recently decided** on **Approvals**.
+- **Once it’s signed, it’s too late to reject.** Use **Stop this file** instead (SOP 4).
 
 ## 1.4 What each role can do
 
@@ -104,4 +109,4 @@ The first two are checked once more just before the file is signed. If someone h
 | Azure **Owner** and key custodian, day to day | They could change the site and its keys. Use temporary access instead |
 | Only one approver in total | Their own uploads could never be approved, and holidays would stop work |
 
-Have at least two administrators and at least two approvers. An administrator can’t change their own access, so a second one is the way back in.
+Have at least two administrators and at least two approvers. If a file needs two approvals, have at least four approvers, so that two can be reached at night or when someone’s away. Decide now who may be given the role in an emergency, and write it down with their phone numbers. An administrator can’t change their own access, so a second one is the way back in.

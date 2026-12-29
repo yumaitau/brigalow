@@ -94,4 +94,16 @@ A few habits help a harmless script get through on its own:
 
 *Figure 2. Your own script, waiting for a reviewer*
 
-The page names the people who can approve it, and when the request closes. If it’s urgent, contact one of them. You can’t approve your own upload, even if you’re an approver.
+**Waiting for** names the people who can approve it. If anyone with the Approver role can, whoever signed in last is first. **Decide by** says when the request closes. You can’t approve your own upload, even if you’re an approver.
+
+## 3.7 If it’s urgent, or the middle of the night
+
+1.  Upload it now, with the incident number under **Ticket or change number**. The checks take a few minutes, and nobody can start reading until they’ve finished.
+2.  Open its page and call the people under **Waiting for**, from the top. An email may not wake anyone.
+3.  They have to sign in and read it themselves, on any computer that can reach Brigalow. Stay on the phone to answer questions.
+4.  **If it needs two approvals and you can only reach one person,** they can approve it now, and it waits for the second. An administrator can also give someone suitable the **Approver** role on their **Users** page. That’s allowed, it works as soon as they next sign in, and it’s never quiet: every administrator gets an email, and it’s in the audit log. **It doesn’t help if your policy names its reviewers.** Then only those people can approve the file.
+5.  **If nobody can approve it,** it can’t be signed tonight, and nothing in Brigalow changes that. Follow your organisation’s emergency change process, and write down exactly what was done.
+
+> **Danger:** **Don’t go round it.** Turning off `AllSigned` lets every unsigned script run on that computer, not just yours. Don’t ask someone to approve what they haven’t read, and don’t use a second account to approve your own. The audit log keeps who uploaded and who approved, for good.
+
+The next working day, upload the script if you didn’t, so there’s a signed copy for next time. If someone was given a role for the night, take it away again.
