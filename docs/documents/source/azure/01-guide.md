@@ -148,7 +148,7 @@ You need:
 - **Owner** on an Azure subscription. The templates assign roles, which Contributor can't do
 - permission in Microsoft Entra ID to create an app registration and groups
 - a certificate authority that can issue a code-signing certificate, or you can use a throwaway one for a test site
-- a computer with the Azure CLI, Python 3, OpenSSL, Git and `curl`
+- a computer with the Azure CLI, Python 3.10 or later, OpenSSL, Git and `curl`
 - a copy of the repository. [Install the Entire command](https://docs.entire.com/installation), sign in with `entire login`, then run `entire repo clone et/jusso-dev/brigalow`
 
 ![Deployment, start to finish](diagrams/deploy-stages.png)
@@ -157,7 +157,7 @@ You need:
 
 Replace anything in angle brackets, such as `<subscription ID>`, along with the example names, *Example Department*, and the example network, `203.0.113.10/32`.
 
-Run every command from the top folder of the repository, in one terminal window. They're written for macOS or Linux. On Windows, use Azure Cloud Shell or Windows Subsystem for Linux.
+Run every command from the top folder of the repository, in one terminal window. They're written for macOS or Linux. On Windows, use Windows Subsystem for Linux. Azure Cloud Shell can't finish the job, because its address keeps changing and Brigalow only answers the networks you list. The Python that comes with macOS is too old, so install a newer one.
 
 ::: note
 If your organisation separates these duties, sections 5, 6.1 and 8 need the platform team, sections 6.2 and 7 need the identity team, and section 9 needs a key custodian and your certificate authority.
@@ -559,7 +559,8 @@ More problems that come up during an install:
 | `Waiting for Azure to let` a job read its passwords | Nothing. A new permission can take a few minutes, and the tool tries again by itself |
 | `VaultAlreadyExists`, or a message about a deleted vault | You've installed in this resource group before. Use a different resource group name, or recover the old vault |
 | `--work must be private (0700)` | Run `chmod 700 "$W"` |
-| Loading the certificate returns 422 | The certificate isn't for this key, isn't for code signing, or doesn't lead to `root.pem`. Load the signing certificate first in the list |
-| Every script says **Couldn't finish** | Look in the sandbox resource group. The usual causes are a quota for Container Instances or a policy that blocks them |
+| Loading the certificate returns 422 | The certificate isn't for this key, isn't for code signing, or has expired. Load the signing certificate first in the list |
+| Activating the key returns 409 | The certificates don't lead to `root.pem`. Load them again with every issuing certificate. If `root.pem` was wrong, replace it and run `app-command` first |
+| Every script says **Couldn't finish** | Look in the sandbox resource group. The usual causes are a quota for Container Instances or a policy that blocks them. If it's empty, run `az provider register --subscription "$S" -n Microsoft.ContainerInstance --wait` |
 | Every script waits for review | The checks are being careful. Try one that only prints text |
 | Every Office file, program and installer waits for review | Nothing. A person always decides on those |

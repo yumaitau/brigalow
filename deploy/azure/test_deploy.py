@@ -34,7 +34,7 @@ class DeployHelpersTest(unittest.TestCase):
         limit = int((pathlib.Path(deploy.__file__).parent / "job.bicep").read_text().split("replicaTimeout: ")[1].split()[0])
         self.assertGreater(deploy.JOB_CHECKS * deploy.JOB_PAUSE, limit)
 
-    def run_stage(self, *statuses, stage="migrate", log="", start=True, runs=(None, []), delete=True):
+    def run_stage(self, *statuses, stage="migrate", log="", start=True, runs=(None, []), delete=True, state=True):
         """A whole stage, with a pretend Azure. Returns what was printed, how it ended and what was asked."""
         asked, waiting, known = [], iter(statuses), iter(runs)
         outputs = {name: {"value": name} for name in ("identityPrincipalId", "setupPrincipalId", "registryServer", "registryName", "vaultName", "databaseHost", "workspaceName")}
@@ -46,6 +46,8 @@ class DeployHelpersTest(unittest.TestCase):
                 answer = {"location": "australiaeast"}
             elif "deployment group show" in said:
                 answer = outputs
+            elif "resource show" in said:
+                answer = {"keyUriWithVersion": "https://vault.example/keys/a/1"}
             elif "/start?" in said:
                 answer, code = {"name": "db-migrate-abc123"}, 0 if start else 1
             elif "/executions?" in said:
@@ -69,11 +71,29 @@ class DeployHelpersTest(unittest.TestCase):
                 mock.patch.object(sys, "argv", ["deploy.py", "--subscription", "s", "--group", "g", "--work", work, "--entra", "e", "--stage", stage]), \
                 contextlib.redirect_stdout(io.StringIO()) as printed:
             os.chmod(work, 0o700)
+            if state:
+                (pathlib.Path(work) / "state.json").write_text(json.dumps({name: name for name in ("org", "project", "script_key", "file_key", "vault_label")}))
             try:
                 ended = deploy.main()
             except SystemExit as error:
                 ended = str(error.code)
         return printed.getvalue(), ended, [i for i, said in enumerate(asked) if "job delete" in said], asked
+
+    def test_a_lost_private_folder_stops_it_before_anything_changes(self):
+        for stage in ("app", "database", "migrate"):
+            _, ended, _, asked = self.run_stage(stage=stage, state=False)
+            self.assertIn("state.json is missing", ended)
+            self.assertFalse([said for said in asked if " show " not in said], stage)
+
+        # Starting again would make a second, empty organisation beside the real one.
+        _, ended, _, asked = self.run_stage(stage="prepare", state=False)
+        self.assertIn("already has signing keys", ended)
+        self.assertFalse([said for said in asked if " show " not in said])
+
+    def test_a_new_subscription_can_run_the_sandbox(self):
+        asked = self.run_stage(stage="azure", state=False)[3]
+        first = next(i for i, said in enumerate(asked) if "deployment group create" in said)
+        self.assertTrue(any("provider register -n Microsoft.ContainerInstance --wait" in said for said in asked[:first]))
 
     def test_a_job_is_removed_once_it_has_finished_and_never_before(self):
         printed, ended, removed, asked = self.run_stage("Running", None, "Succeeded")

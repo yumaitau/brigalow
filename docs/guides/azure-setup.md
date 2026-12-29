@@ -11,7 +11,7 @@ You need:
 - **Owner** on an Azure subscription
 - permission in Microsoft Entra ID to create an app registration and groups
 - a certificate authority that can issue a code-signing certificate. For a trial, Brigalow can make a throwaway one
-- the Azure CLI, Python 3, OpenSSL and a copy of this repository
+- the Azure CLI, Python 3.10 or later, OpenSSL and a copy of this repository
 
 Run every command from the top folder of the repository, in one terminal window.
 
@@ -22,11 +22,11 @@ az login
 S=<subscription ID>
 G=rg-brigalow
 umask 077
-W=$(mktemp -d)
-echo "$W"
+W="$HOME/$G-setup"
+mkdir "$W"
 ```
 
-`$W` holds the IDs and settings Brigalow was set up with, and no passwords. Every upgrade needs it, and step 9 says how to keep it.
+`$W` is a private folder in your home folder. It holds the IDs and settings Brigalow was set up with. **Don't lose it:** the site can't be changed or upgraded without it. If `mkdir` says it exists, you've started an installation with this name before. Carry on with that one, or choose another `G` for a second site.
 
 ## 2. Create the Azure resources
 
@@ -95,6 +95,12 @@ PY
 for f in scope allow; do
   az rest --method patch --url "https://graph.microsoft.com/v1.0/applications(appId='$APP')" --body "@$W/$f.json"
 done
+```
+
+Let people sign in without each of them having to agree first. Many organisations don't let them, and then they see **Need admin approval**. This needs a Cloud Application Administrator or higher. It lets Brigalow see who someone is when they sign in, and nothing else:
+
+```bash
+az ad app permission grant --id "$APP" --api 00000003-0000-0000-c000-000000000000 --scope "openid profile"
 ```
 
 Create one group for each role:
@@ -168,6 +174,8 @@ api "$B/v1/orgs/$ORG/keys/$KEY/csr" --data '{"subject":"CN=Example Department Sc
   | python3 -c 'import json,sys; print(json.load(sys.stdin)["csr"])' > script-signing.csr
 ```
 
+**Keep a copy of `$W` where your Azure operators keep such things now**, before you wait for the certificate. Leave out `session.txt` and `session.json`, and `root.key` if it's there.
+
 Send `script-signing.csr` to your certificate authority. Ask for a **code signing** certificate. The name you put in the subject is what people see as the publisher.
 
 **Using the throwaway authority from step 4?** Sign the request yourself, and leave `issuing-ca.der` out of the command that follows:
@@ -226,6 +234,7 @@ Group changes reach a browser at the next sign-in. The Azure CLI can take about 
 | The page doesn't load, or says access is denied | Your address isn't in `--allow`. Run the `app` stage again with every range you need |
 | Microsoft says the reply address doesn't match | Compare the app registration's redirect address with `$B/auth/$ORG/entra/callback` |
 | "You're in so many groups that your organisation's sign-in didn't list them" | Give them a role on the **Users** page. To fix it for everyone, see *If people are in many groups* in the *Azure Deployment Guide*, section 6 |
+| "Need admin approval" | Run the `az ad app permission grant` command in step 5 |
 | "You don't have access yet" | Give them a role on the **Users** page, or add them to a group |
 | "Sign-in didn't finish" | They took more than five minutes, or their browser used the wrong account. They can choose **Use a different account** |
 | A file says "The checks couldn't finish" | Look for errors in the sandbox resource group, whose name ends in `-sandbox` |

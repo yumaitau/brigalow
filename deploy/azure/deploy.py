@@ -291,6 +291,12 @@ def main():
     location = az("group", "show", "-n", a.group)["location"]
     assert location in ("australiaeast", "australiasoutheast"), "Australian regions only"
     if a.stage == "azure":
+        # Brigalow starts containers itself, so no template mentions them, and Azure doesn't turn them on for a new
+        # subscription. Without this, everything installs and then every check fails.
+        try:
+            az("provider", "register", "-n", "Microsoft.ContainerInstance", "--wait")
+        except SystemExit:
+            print(f"Couldn't check that this subscription can run containers. If it's new, someone who owns it has to run: az provider register --subscription {a.subscription} -n Microsoft.ContainerInstance --wait", flush=True)
         # A vault's recovery period can't be changed once it's made, so keep whatever it has.
         vaults = az("keyvault", "list", "-g", a.group, "--query", "[].properties.softDeleteRetentionInDays")
         # The database owner gets a new password every time, set on the server and in the vault together.
@@ -300,8 +306,9 @@ def main():
     out = {k: v["value"] for k, v in az("deployment", "group", "show", "-g", a.group, "-n", "brigalow", "--query", "properties.outputs").items()}
     sandbox_group = a.group + "-sandbox"
     state_file = work / "state.json"
+    if a.stage != "prepare" and not state_file.exists():
+        raise SystemExit(f"{state_file} is missing. It says which organisation and keys this site has, so nothing was changed. Copy the private folder back from wherever your team keeps it. If this is a new installation, run --stage prepare first.")
     state = json.loads(state_file.read_text()) if state_file.exists() else {k: str(uuid.uuid4()) for k in ("org", "project", "script_key", "file_key")} | {"vault_label": "azure-key-vault"}
-    state_file.write_text(json.dumps(state))
     website, setup = out["identityPrincipalId"], out["setupPrincipalId"]
 
 
@@ -309,6 +316,12 @@ def main():
         """What Azure says about a key or secret. It never includes a secret's value."""
         return az("resource", "show", "-g", a.group, "--namespace", "Microsoft.KeyVault", "--parent", "vaults/" + out["vaultName"], "--resource-type", kind, "-n", name,
                   "--query", "properties", quiet=True)
+
+
+    if not state_file.exists():
+        if in_vault("keys", "script-signing"):
+            raise SystemExit(f"This site already has signing keys, but {state_file} is missing, so nothing was changed. Copy the private folder back from wherever your team keeps it.")
+        state_file.write_text(json.dumps(state))
 
 
     def store(name, value, about, *readers):
