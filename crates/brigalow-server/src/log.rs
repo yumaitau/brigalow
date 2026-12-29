@@ -286,7 +286,9 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
                 reason => format!("Reason: \u{201c}{reason}\u{201d}"),
             };
             let denied = d["decision"] == "deny";
-            let what = if denied {
+            let what = if denied && d["was"] == "approve" {
+                "rejected a request they\u{2019}d approved earlier"
+            } else if denied {
                 "rejected a request"
             } else {
                 "approved a request"
@@ -329,6 +331,13 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
         "key.disabled" => said("disabled a signing key"),
         "key.retired" => said("retired a signing key"),
         "organisation.created" => said("set up the organisation"),
+        "settings.changed" if d["was"].is_null() => {
+            said("recorded the rules it runs with, which are set on the server")
+        }
+        "settings.changed" => (
+            "started with different rules, which are set on the server".into(),
+            crate::settings::differences(&d["was"], &d["now"]).join(". "),
+        ),
         "database.moved" => (
             "moved Brigalow to another copy of the database".into(),
             format!(

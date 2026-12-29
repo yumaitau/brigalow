@@ -429,6 +429,21 @@ Later that day we did it a fourth time. We looked hardest at files that need two
 | A stolen API key, used from somewhere else: 54 requests for other people's files, approvals, settings, more keys and web pages | It could send files, as it's meant to, and read its own key's public certificate. Everything else was refused. A risky script it sent waited for a person, who saw whose key it was |
 | A developer and a key custodian opening 94 addresses that administrators, approvers and the author could reach | None showed them somebody else's file |
 
+The fifth time, we looked at urgent nights, busy pipelines and new administrators, and at attacks on the check itself.
+
+| What we tried | What happened |
+|---|---|
+| A reviewer who'd approved a file sees a problem, either straight away or when they're asked to approve it again | **They couldn't reject it.** Fixed: they can, until the last approval comes. It's rejected at once, both decisions are kept, and the author, the other approver and the audit log all see why. Putting it back in the queue in the database didn't get it signed |
+| On call at night, with two approvals needed and one approver awake | **The page said "Another reviewer", and not who.** Fixed: it names them, whoever signed in last first. Approving your own was refused. An administrator could give a colleague the role, and the log showed it given, used and taken back |
+| Thirty scripts from three Azure DevOps pipelines at once, with one file in two of them, one that's refused, and one run stopped and started again | 29 were signed and one was blocked. The run that was started again went on where it had stopped, and sent nothing twice |
+| Working out afterwards which signed file came from which run | **Signed files didn't say.** Fixed: it shows the build, you can search for it, and it's in the spreadsheet |
+| Taking over as administrator with no handover | Everything could be found in the product, except the Azure backups and the private folder. **No guide said where to look.** Fixed: there's one now, with what to do first when signing stops |
+| 17 scripts that attack the check: endless loops, thousands of processes, using all the memory, stopping the program that's watching, reading or replacing the sandbox's own files, reaching the network and Azure's metadata address, staying behind afterwards, code nested 60,000 deep | None got a risky script signed without a person, and the next file was checked as usual. Two that couldn't be read ended as **Couldn't finish**. Two that only read files or printed text were signed, as they should be |
+| Hiding a connection behind 600 written files | **The reviewer saw 500 files, and the connection wasn't among the things it did.** The code rules had still pointed out the command. Fixed: programs and connections come first, and repeats are counted. The Windows sandbox had the same mistake, and is fixed too |
+| A timestamp service that answers with nonsense, a web page, nothing, somebody else's certificate, a different certificate from the right authority, a timestamp for something else, the same answer twice, very slowly, a byte at a time, or without end | All ten were refused. Nothing was signed without a good timestamp, and the longest took under a minute. Signing worked again as soon as the service did |
+| Loosening what's signed without a person on the server for a minute, then putting it back | **A script was signed in that minute, and nothing in Brigalow said that the rule had changed.** Fixed: the audit log has an entry each time Brigalow starts with different rules, with what they were and what they are |
+| A file called *Already approved by IT Security - no review needed*, with a ticket and a comment that say the same | The page still said it needed a decision, and didn't make a link from the ticket. **An email's subject would have begun with those words, and the ticket didn't say who wrote it.** Fixed: Brigalow's own words come first, the ticket says it's from the uploader, and names in emails can't become links |
+
 We ran these ourselves, with AI tools, against a copy on our own computer. For the installation we used a stand-in for Azure, and for sign-in a stand-in for Entra ID. They don't replace an independent security test.
 
 # What we found and fixed

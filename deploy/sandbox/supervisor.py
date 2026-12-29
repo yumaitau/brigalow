@@ -75,19 +75,26 @@ def static(path):
 
 
 def events(trace):
-    """Reduce a syscall trace to behaviour a reviewer can act on."""
-    found, seen, started = [], set(), False
+    """Reduce a syscall trace to behaviour a reviewer can act on.
+
+    Brigalow takes 500 things. Programs and connections go first, so a script can't push one off the end by writing
+    hundreds of files. Whatever doesn't fit is counted."""
+    first, files, seen, started, more = [], [], set(), False, 0
 
     def add(kind, detail):
+        nonlocal more
         detail = detail[:300]
-        if (kind, detail) not in seen and len(found) < 500:
-            seen.add((kind, detail))
-            found.append({"kind": kind, "detail": detail})
+        if (kind, detail) in seen:
+            return
+        into = first if kind in ("process", "network") else files
+        if len(into) >= 499:
+            more += 1
+            return
+        seen.add((kind, detail))
+        into.append({"kind": kind, "detail": detail})
 
     with open(trace, errors="replace") as lines:
         for line in lines:
-            if started and len(found) >= 500:
-                break
             if "= -1 ENOENT" in line and "connect(" not in line and "sendto(" not in line:
                 continue
             if match := re.search(
@@ -114,6 +121,10 @@ def events(trace):
             elif match := re.search(r'rename(?:at2?)?\([^"]*"([^"]+)"[^"]*"([^"]+)"', line):
                 if not NOISE.match(match.group(2)):
                     add("file_write", match.group(2))
+    found = (first + files)[:499]
+    more += len(first) + len(files) - len(found)
+    if more:
+        found.append({"kind": files[0]["kind"] if files else first[0]["kind"], "detail": f"and {more} more things that don't fit in this list"})
     return found, started
 
 

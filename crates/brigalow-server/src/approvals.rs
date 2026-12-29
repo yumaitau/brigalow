@@ -218,6 +218,8 @@ pub(crate) struct RequestTemplate<'a> {
     pub key_off: bool,
     /// They approved it before, and that no longer counts.
     pub asked_again: bool,
+    /// They've approved it, it still counts, and they can still reject it.
+    pub changed_mind: bool,
     pub why_not: Option<String>,
 }
 /// Where a request came from, with what a reviewer has to check first.
@@ -438,6 +440,11 @@ pub async fn page(
         approval_summary,
         can_decide,
         key_off: never.is_some(),
+        changed_mind: request.state == RequestState::AwaitingApproval
+            && request
+                .approval
+                .as_ref()
+                .is_some_and(|a| a.may_change_mind(&session.principal, crate::auth::now())),
         asked_again: progress
             .as_ref()
             .is_some_and(|r| outcome::asked_again(r, &session.principal)),
@@ -583,9 +590,8 @@ pub(crate) fn why_not(approval: &Approval, p: &Principal, people: &People) -> Op
         WhyNot::AlreadyDecided => "You\u{2019}ve already decided.",
         WhyNot::NotNamed => "You aren\u{2019}t one of its named reviewers.",
     };
-    let others = approval.remaining().filter(|a| **a != p.actor);
-    Some(match people.any_of(others) {
-        Some(names) => format!("{reason} {} can.", crate::people::starting(&names)),
+    Some(match people.whom_to_ask(approval) {
+        Some(names) => format!("{reason} You can ask: {names}."),
         None => format!(
             "{reason} Nobody else is set up to approve it, so ask your administrator to add a reviewer."
         ),
@@ -594,8 +600,7 @@ pub(crate) fn why_not(approval: &Approval, p: &Principal, people: &People) -> Op
 /// The same in a list, where "requested by you" is already on the row.
 fn who_can(approval: &Approval, p: &Principal, people: &People) -> Option<String> {
     let reason = approval.why_not(p)?;
-    let others = approval.remaining().filter(|a| **a != p.actor);
-    Some(match (people.any_of(others), reason) {
+    Some(match (people.who_can(approval), reason) {
         (None, _) => "Nobody yet. Ask your administrator to add a reviewer.".into(),
         (Some(names), WhyNot::AlreadyDecided) => format!(
             "{}. You\u{2019}ve already decided.",
@@ -798,7 +803,7 @@ async fn too_late(state: &AppState, p: &Principal, id: Uuid) -> Result<Response>
     let people = People::load(&tenant, &p.actor, involved(&request)).await?;
     let how = match request.state {
         RequestState::AwaitingApproval => {
-            "You\u{2019}ve already decided on this one. If you approved it and want to stop it, ask another reviewer to reject it.".into()
+            "You\u{2019}ve already approved this one. It still needs someone else.".into()
         }
         RequestState::Signing | RequestState::Gating => {
             "It\u{2019}s been approved, and is being signed now.".into()

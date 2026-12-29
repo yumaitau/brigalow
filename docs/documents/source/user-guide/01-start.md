@@ -300,7 +300,21 @@ A few habits help a harmless script get through on its own:
 
 ![Your own script, waiting for a reviewer](images/own.png)
 
-The page names the people who can approve it, and when the request closes. If it's urgent, contact one of them. You can't approve your own upload, even if you're an approver.
+**Waiting for** names the people who can approve it, with whoever signed in last first, and **Decide by** says when the request closes. You can't approve your own upload, even if you're an approver.
+
+## If it's urgent, or the middle of the night
+
+1. Upload it now, with the incident number under **Ticket or change number**. The checks take a few minutes, and nobody can start reading until they've finished.
+2. Open its page and call the people under **Waiting for**, from the top. An email may not wake anyone.
+3. They have to sign in and read it themselves, on any computer that can reach Brigalow. Stay on the phone to answer questions.
+4. **If it needs two approvals and you can only reach one person,** they can approve it now, and it waits for the second. An administrator can also give someone suitable the **Approver** role on their **Users** page. That's allowed, it works as soon as they next sign in, and it's never quiet: every administrator gets an email, and it's in the audit log.
+5. **If nobody can approve it,** it can't be signed tonight, and nothing in Brigalow changes that. Follow your organisation's emergency change process, and write down exactly what was done.
+
+::: danger
+**Don't go round it.** Turning off `AllSigned` lets every unsigned script run on that computer, not just yours. Don't ask someone to approve what they haven't read, and don't use a second account to approve your own. The audit log keeps who uploaded and who approved, for good.
+:::
+
+The next working day, upload the script if you didn't, so there's a signed copy for next time. If someone was given a role for the night, take it away again.
 
 # Fix a script that wasn't signed
 
@@ -489,7 +503,11 @@ Characters nobody can see are marked in **Source** itself. Text in quotes and co
 
 **If it needs two approvals,** the page says how many it has and who gave them. When the last one comes, Brigalow checks that everyone who approved it earlier is still an approver. If it can't tell, that approval no longer counts, and the page says whose it was. The file waits for one more.
 
-**If you're asked to approve the same file again,** your sign-in hadn't confirmed you for 12 hours when the last approval came. Read it again, and approve it if you still agree. If you don't, leave it and ask another reviewer to reject it, because Brigalow never rewrites a decision. If nobody else can, it isn't signed without you, and it closes by itself on the date it shows.
+**If you're asked to approve the same file again,** your sign-in hadn't confirmed you for 12 hours when the last approval came. Read it again, and approve it if you still agree. If you've seen a problem since, reject it and say why.
+
+**If you approved a file and then notice something wrong,** open it again. While it's waiting for someone else, it says **Changed your mind?** and you can still reject it. That stops it at once, whoever else has approved it. Once it's signed, choose **Stop this file** instead.
+
+![You can reject a file you've already approved, until it's signed](images/changed-mind.png){.part}
 
 **If the list says *They've sent a newer one since*,** the same person has sent another file with that name. Open both before you decide. The newer one may replace it.
 
@@ -1242,6 +1260,20 @@ This is common when a pipeline runs on Linux, because Git often gives it scripts
 **Keep `text=auto`.** Plain `text` damages scripts saved as UTF-16. These lines are for originals only. Signed copies need different ones, which are in guide 6.
 
 ## Office files, programs and installers
+
+## Find what one build signed
+
+Each run of `Send-ForSigning.ps1` in a pipeline sends one folder, named after its repository and build, such as *tools, build 20261230.1*.
+
+- **From the build:** its log has a link to its folder.
+- **From Brigalow:** open **Folders** and choose it. The page lists every file, with what happened to each.
+- **From a file:** open **Signed files** and search for the file's name or fingerprint, or for the build. Each file says which build it came from, and so does **Folder or build**, the last column of the spreadsheet.
+
+**Two pipelines in one repository can have the same build number,** because Azure DevOps counts for each pipeline by itself. **Sent by** on the folder's page says which pipeline it was.
+
+**If the same script is in two builds,** it's signed once for each. The original has the same fingerprint both times, and the signed copies don't.
+
+**If a run is started again,** it goes on with the folder it already has. Files that are signed aren't sent again.
 
 Office files, programs and installers go to the same address. They always wait for a reviewer, so a pipeline can't get one signed by itself.
 

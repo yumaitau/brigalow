@@ -49,10 +49,16 @@ macro_rules! progress {
              'decisions', coalesce((
                  SELECT jsonb_agg(jsonb_build_object('actor', d.actor, 'decision', d.decision,
                      'reason', d.reason, 'at', floor(extract(epoch FROM d.decided_at))::bigint,
-                     'counts', d.decision='deny' OR coalesce(r.record->'approval'->'decisions' ? d.actor, true))
+                     'counts', d.decision='deny' OR (NOT d.changed
+                         AND coalesce(r.record->'approval'->'decisions' ? d.actor, true)))
                      ORDER BY d.decided_at, d.actor)
-                 FROM brigalow.approval_decisions d
-                 WHERE d.org_id=r.org_id AND d.request_id=r.id), '[]'::jsonb)) END"
+                 FROM (SELECT a.actor, a.decision, a.reason, a.decided_at, c.actor IS NOT NULL AS changed
+                       FROM brigalow.approval_decisions a LEFT JOIN brigalow.changed_minds c
+                         ON c.org_id=a.org_id AND c.request_id=a.request_id AND c.actor=a.actor
+                       WHERE a.org_id=r.org_id AND a.request_id=r.id
+                       UNION ALL
+                       SELECT c.actor, 'deny', c.reason, c.decided_at, false FROM brigalow.changed_minds c
+                       WHERE c.org_id=r.org_id AND c.request_id=r.id) d), '[]'::jsonb)) END"
     };
 }
 pub(crate) use progress;
@@ -310,7 +316,7 @@ impl Tenant {
             tx.commit().await?;
             return Err(Error::Conflict);
         }
-        // What they said before stays as it was. It can't become a rejection, because decisions are never rewritten.
+        // What they said before stays as it was. If they've changed their mind, that's kept beside it.
         let before: Option<String> = sqlx::query_scalar(
             "SELECT decision FROM brigalow.approval_decisions WHERE org_id=$1 AND request_id=$2 AND actor=$3",
         )
@@ -319,9 +325,7 @@ impl Tenant {
         .bind(&p.actor)
         .fetch_optional(&mut *tx)
         .await?;
-        if before.is_some() && decision == Decision::Deny {
-            return Err(Error::Conflict);
-        }
+        let changed = before.is_some() && decision == Decision::Deny;
         // This one would be the last that's needed, so everyone who approved it earlier has to be an approver still.
         if approval.clone().decide(p, decision, now) == Ok(Status::Approved) {
             let earlier: Vec<String> = approval.decisions.keys().cloned().collect();
@@ -346,26 +350,42 @@ impl Tenant {
         })?;
         let reason =
             brigalow_core::approvals::reason(decision, reason).map_err(|_| Error::Invalid)?;
-        sqlx::query(
-            "INSERT INTO brigalow.approval_decisions (org_id,request_id,actor,decision,reason) VALUES ($1,$2,$3,$4,$5)
-             ON CONFLICT (org_id,request_id,actor) DO NOTHING",
-        )
-        .bind(self.org_id)
-        .bind(id)
-        .bind(&p.actor)
-        .bind(match decision {
-            Decision::Approve => "approve",
-            Decision::Deny => "deny",
-        })
-        .bind(&reason)
-        .execute(&mut *tx)
-        .await?;
+        if changed {
+            sqlx::query(
+                "INSERT INTO brigalow.changed_minds (org_id,request_id,actor,reason) VALUES ($1,$2,$3,$4)",
+            )
+            .bind(self.org_id)
+            .bind(id)
+            .bind(&p.actor)
+            .bind(&reason)
+            .execute(&mut *tx)
+            .await?;
+        } else {
+            sqlx::query(
+                "INSERT INTO brigalow.approval_decisions (org_id,request_id,actor,decision,reason) VALUES ($1,$2,$3,$4,$5)
+                 ON CONFLICT (org_id,request_id,actor) DO NOTHING",
+            )
+            .bind(self.org_id)
+            .bind(id)
+            .bind(&p.actor)
+            .bind(match decision {
+                Decision::Approve => "approve",
+                Decision::Deny => "deny",
+            })
+            .bind(&reason)
+            .execute(&mut *tx)
+            .await?;
+        }
+        let mut details = serde_json::json!({"decision":decision,"reason":reason});
+        if changed {
+            details["was"] = "approve".into();
+        }
         self.append(
             &mut tx,
             &p.actor,
             "approval.decided",
             &id.to_string(),
-            serde_json::json!({"decision":decision,"reason":reason}),
+            details,
         )
         .await?;
         match status {

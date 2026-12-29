@@ -373,6 +373,7 @@ impl Report {
                 );
             }
         }
+        let mut alike = std::collections::BTreeMap::new();
         let on_linux = run.events.iter().map(|e| (e, ""));
         let on_windows = self.windows.iter().flat_map(|w| &w.events);
         for (event, place) in on_linux.chain(on_windows.map(|e| (e, " on Windows"))) {
@@ -382,15 +383,30 @@ impl Report {
                 EventKind::FileWrite => ("wrote-file", "Wrote a file"),
                 EventKind::FileDelete => ("deleted-file", "Deleted a file"),
             };
-            add(
-                rule,
-                Severity::Medium,
-                format!("{text}{place}: {}", event.detail),
-            );
+            let same = alike.entry((rule, text, place)).or_insert(0usize);
+            *same += 1;
+            if *same <= MOST_ALIKE {
+                add(
+                    rule,
+                    Severity::Medium,
+                    format!("{text}{place}: {}", event.detail),
+                );
+            }
+        }
+        for ((rule, text, place), times) in alike {
+            if let Some(more) = times.checked_sub(MOST_ALIKE).filter(|&n| n > 0) {
+                add(
+                    rule,
+                    Severity::Medium,
+                    format!("{text}{place} at least {more} more times"),
+                );
+            }
         }
         Ok(Verdict::from_reasons(reasons))
     }
 }
+/// How many times to say that a script did the same kind of thing. Hundreds of rows would hide everything after them.
+const MOST_ALIKE: usize = 20;
 fn reminds(finding: &Finding) -> bool {
     REMINDERS.contains(&finding.rule.as_str())
 }
@@ -802,6 +818,26 @@ mod tests {
             }];
             assert_eq!(route(&r), Route::Review);
         }
+    }
+    #[test]
+    fn doing_one_thing_hundreds_of_times_does_not_bury_the_rest() {
+        let event = |kind, detail: String| Event { kind, detail };
+        let mut r = report();
+        r.detonation.events = (0..400)
+            .map(|n| event(EventKind::FileWrite, format!("/tmp/a{n}")))
+            .chain([event(EventKind::Network, "203.0.113.9 port 443".into())])
+            .collect();
+        let v = r
+            .verdict(Uuid::from_u128(1), "a.ps1", "aa", WithoutReview::Plain)
+            .unwrap();
+        let said: Vec<_> = v.found().map(|f| f.detail.as_str()).collect();
+        assert_eq!(
+            said.len(),
+            22,
+            "20 files, how many more, and the connection"
+        );
+        assert!(said.contains(&"Tried to reach the network: 203.0.113.9 port 443"));
+        assert!(said.contains(&"Wrote a file at least 380 more times"));
     }
     #[test]
     fn malware_and_high_findings_block() {

@@ -200,6 +200,21 @@ pub(crate) async fn a_folder_is_only_a_list(
     assert_eq!(approve(reviewer.clone()).await, 303);
     assert_eq!(settle(f, author, spooler).await["status"], "signed");
 
+    // Anyone sorting out what a build signed can go from the file to the folder, or search for the folder.
+    let (_, page) = text(f, author, &format!("/orgs/{org}/signed?q=finance+SCRIPTS")).await;
+    assert!(page.contains("Restart-Spooler.ps1") && page.contains("Get-Total.ps1"));
+    let link = format!("/folders/{folder}\">Finance scripts</a>");
+    assert!(page.contains(&link));
+    let (_, page) = text(f, author, &format!("/orgs/{org}/signed?q=another+build")).await;
+    assert!(!page.contains("Restart-Spooler.ps1"));
+    let (_, sheet) = text(
+        f,
+        author,
+        &format!("/orgs/{org}/signed/export?q=Restart-Spooler"),
+    )
+    .await;
+    assert!(sheet.contains("\"Folder or build\"") && sheet.contains(",\"Finance scripts\""));
+
     // AT-FLD-04: the signed copies come back in their folders, and only signed ones.
     let range = "from=Month%20end%2FGet-Total.ps1&to=Print%2FRestart-Spooler.ps1";
     let (status, headers, zip) = fetch(f, author, &format!("{base}/signed?{range}")).await;

@@ -892,11 +892,37 @@ fn an_approval_that_stopped_counting_is_never_shown_as_one_that_does() {
     }
     assert!(reviewer.contains("You approved this before, and that no longer counts."));
     assert!(reviewer.contains(">Approve this script</button>"));
-    // Their first decision stays as it was, so there's nothing to reject it with.
-    assert!(!reviewer.contains("popovertarget=\"reject\""));
+    // Whoever sees a problem the second time can stop it themselves.
+    assert!(reviewer.contains("popovertarget=\"reject\""));
     assert!(author.contains("No longer counts"));
     assert!(author.contains("The approval from Alex"));
     assert!(author.contains("ask a reviewer to reject it, then upload the corrected one"));
+}
+/// Alex has approved it, and it needs somebody else too.
+fn approved_once(viewer: &str) -> PageTemplate {
+    let (mut listed, content) = sample(Sample::Waiting);
+    let progress = listed.request.as_mut().unwrap();
+    let approval = progress.approval.as_mut().unwrap();
+    approval.rule.required = 2;
+    approval.decisions = [("alex".to_string(), Decision::Approve)].into();
+    progress.decisions = vec![Decided {
+        actor: "alex".into(),
+        decision: Decision::Approve,
+        reason: None,
+        at: NOW - 600,
+        counts: true,
+    }];
+    shown(&listed, &content, viewer)
+}
+#[test]
+fn someone_who_approved_can_change_their_mind_until_its_signed() {
+    let html = |viewer| approved_once(viewer).render().unwrap();
+    let theirs = html("alex");
+    assert!(theirs.contains("Changed your mind?") && theirs.contains("popovertarget=\"reject\""));
+    assert!(!theirs.contains(">Approve this script</button>"));
+    // Nobody else is offered that.
+    assert!(!html("sam").contains("Changed your mind?"));
+    assert!(!html("sam").contains("popovertarget=\"reject\""));
 }
 #[test]
 fn a_policy_that_uploads_need_and_nobody_made_is_named() {
@@ -1467,6 +1493,7 @@ fn request(is_script: bool, rejected: bool) -> RequestTemplate<'static> {
         can_decide: !rejected,
         key_off: false,
         asked_again: false,
+        changed_mind: false,
         why_not: None,
     }
 }
@@ -1582,6 +1609,7 @@ fn pages() -> Vec<(&'static str, String)> {
                 id: Uuid::from_u128(n),
                 name: name.into(),
                 path: None,
+                source: None,
                 signed: Some(When(NOW - 5_000 * n as i64)),
                 approved_by: by.map(Into::into),
                 who: who.into(),
@@ -1598,6 +1626,7 @@ fn pages() -> Vec<(&'static str, String)> {
                 },
                 crate::register::Entry {
                     path: Some("Month end/Archive/Get-Status.ps1".into()),
+                    source: Some((Uuid::from_u128(70), "tools, build 20261223.4".into())),
                     ..entry(3, "Get-Status.ps1", None, "Jo Nguyen")
                 },
                 crate::register::Entry {
@@ -1631,6 +1660,7 @@ fn pages() -> Vec<(&'static str, String)> {
                 id: Uuid::from_u128(n),
                 name: name.into(),
                 path: None,
+                source: None,
                 signed: Some(When(NOW - 90_000 * n as i64)),
                 approved_by: by.map(Into::into),
                 who: "Sam Riley".into(),
@@ -1872,6 +1902,7 @@ fn pages() -> Vec<(&'static str, String)> {
             render(page.render())
         }),
         ("script-own", render(script(Sample::Waiting, "sam").render())),
+        ("script-approved-once", render(approved_once("alex").render())),
         ("script-asked-again", render(asked_again("alex").render())),
         ("script-approval-lapsed", render(asked_again("sam").render())),
         ("script-signed", {
@@ -2747,9 +2778,10 @@ fn emails_say_what_to_do_and_nothing_can_decide_from_one() {
     if let Ok(dir) = std::env::var("BRIGALOW_UI_DIR") {
         std::fs::write(format!("{dir}/mail-review.html"), &html).unwrap();
     }
+    // Each dot in a name is on its own, so a mail program can't turn a name into a link.
+    assert!(html.contains("Restart-PrintSpooler<span>.</span>ps1"));
     for text in [
         "Hello Alex Chen",
-        "Restart-PrintSpooler.ps1",
         "Asked for by",
         "Read and decide",
         "never asks for your password",

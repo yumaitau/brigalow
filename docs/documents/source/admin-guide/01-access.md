@@ -70,7 +70,12 @@ The first two are checked once more just before the file is signed. If someone h
 **What it doesn't guarantee.** If someone is only taken out of the group in Entra ID, and hasn't tried to sign in since, an approval they've already given can count for up to 12 hours after they last signed in. **Block them in Brigalow and it stops counting straight away.** SOP 3 has the steps.
 :::
 
-**An approval can't be turned into a rejection,** because decisions are never rewritten. Someone who's asked again and has changed their mind leaves it, and asks another approver to reject it. If nobody else can, it stays unsigned until it closes by itself. The file's page shows when they first approved it, and the audit log has both times.
+**Anyone who approved it can still reject it,** until the last approval comes. That's true whether they've just noticed something or they've been asked to approve it again. They open the file, choose **Reject this script** and say why.
+
+- **The file is rejected at once,** even if someone else has approved it. Nobody can approve it after that, and the author uploads a corrected one.
+- **Their first decision is never rewritten.** The request's page shows both: *Approved, but no longer counts*, and then *Rejected*, with the reason. The audit log says they rejected a request they'd approved earlier.
+- **The author gets the usual email,** with the reason. Other approvers see it under **Recently decided** on **Approvals**.
+- **Once it's signed, it's too late to reject.** Use **Stop this file** instead (SOP 4).
 
 ## What each role can do
 
@@ -102,7 +107,7 @@ The first two are checked once more just before the file is signed. If someone h
 | Azure **Owner** and key custodian, day to day | They could change the site and its keys. Use temporary access instead |
 | Only one approver in total | Their own uploads could never be approved, and holidays would stop work |
 
-Have at least two administrators and at least two approvers. An administrator can't change their own access, so a second one is the way back in.
+Have at least two administrators and at least two approvers. If a file needs two approvals, have at least four approvers, so that two can be reached at night or when someone's away. Decide now who may be given the role in an emergency, and write it down with their phone numbers. An administrator can't change their own access, so a second one is the way back in.
 
 # Manage people
 
@@ -425,6 +430,7 @@ For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment to
 | A signed file turned up on a threat list | `threat.found_later` | It may already be on computers |
 | A signed file is now blocked | `script.found_later`, with `Details.concern` equal to `harmful`, or `script.stopped` | It may already be on computers |
 | An approval stopped counting | `approval.lapsed` | `Details.reason` says why: `blocked`, `no_role` or `not_confirmed`. The first two mean that someone who's lost their role had approved a file |
+| The rules set on the server changed | `settings.changed`, with `Details.was` that isn't empty | Someone loosened what's signed without a person, changed which groups give roles, or trusted another pipeline. Match it with a change you know about, even if it was put back a minute later |
 | Brigalow moved to another copy of its database | `database.moved` | Only after a restore you know about. Everything after the entry in `Details.last_entry` is missing from Brigalow, and only the SIEM has it |
 | Brigalow refused a request that had been changed | `request.failed`, with `Details.reason` equal to `record_changed` | Someone may have changed the database. Follow SOP 24 |
 | A file used a particular technique | `script.scanned`, with the ATT&CK number in `Details.techniques` | For example, `T1685` is turning off security tools |
@@ -1136,6 +1142,32 @@ Blocking the person who made a token also turns it off. Taking away their role d
 | When there's a release | Upgrade the test site, then production | SOP 14 |
 | Two months before it expires | Replace the signing certificate | SOP 8 |
 | When your records policy changes | Choose how long to keep files | SOP 21 |
+
+## Take over without a handover
+
+You're the new administrator, and nobody's left to ask. In about an hour, this tells you where things stand. You need the **Administrator** role. Someone with Azure access has to help with the last two rows.
+
+| Find out | Where to look | Write down |
+|---|---|---|
+| Which version this is | The bottom of **Help** | The version, and whether `docs/changes.md` has a newer one |
+| Who may approve, and who else is an administrator | **Users**. Choose **Download for Excel** | Every approver, administrator and custodian. Block anyone who's left (SOP 3) |
+| What needs a person, and how many | **Policies**. The two that say **In use for uploads** | **Who approves**, and how many approvals |
+| Which certificate signs, and when it ends | **Keys**, then the key those policies use | The name it's issued to, the authority that issued it, and the day it ends. Put that day in your calendar, two months early |
+| Whether anything's wrong now | **Overview**. Then **SIEM**, **Email** and **Threat lists** | Anything that isn't **Up to date** |
+| Which pipelines and tokens use it | **Users**, under **API tokens**. Then **Folders**, for what's been sent lately | Who made each token, and when it stops |
+| What's backed up | The Azure portal: the database, then **Backup and restore**. It holds everything except the signing key, which stays in Key Vault, and the private folder | How many days are kept, and the last time anyone practised a restore (SOP 15) |
+| Where the private folder is | Your Azure team. It has `app-command`, `state.json` and `entra.json`, and you can't upgrade or change settings without it | Where it's kept, and who can open it |
+
+**If you can't find the private folder,** Brigalow goes on working, and nothing needs doing in a hurry. Don't run the deployment tool until you have it, because it's how the tool knows this site.
+
+**Do these first:** make sure there are two administrators, sign one harmless script from start to finish, and read SOP 9 before you need it.
+
+**If signing has stopped,** look in this order. Each step takes a minute:
+
+1. **Scripts.** If it says **Nothing can be signed right now**, it says why: a key that's off, or a certificate that's ended (SOP 8, or SOP 9 if someone turned it off on purpose).
+2. **Policies.** If it says **Uploads can't be signed until this is fixed**, it names the policy that's missing.
+3. The page of a file that failed. **Why** says which part didn't answer: the timestamp service, the sandbox or the signing service.
+4. `/healthz`. If it says `unavailable`, the database or the vault isn't answering. *When something goes wrong*, in the next guide, has the causes.
 
 ## What's kept, and for how long
 

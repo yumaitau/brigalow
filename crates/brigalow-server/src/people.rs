@@ -1,6 +1,6 @@
 //! Turns stored actors into names people recognise. Display only: permissions and approval
 //! exclusions compare actors, because names can change and two people can share one.
-use brigalow_core::approvals::ANY_REVIEWER;
+use brigalow_core::approvals::{Approval, ANY_REVIEWER};
 use brigalow_store::{people::Person, Error, Tenant};
 use std::collections::HashMap;
 
@@ -72,6 +72,8 @@ pub(crate) fn short_id(actor: &str) -> String {
 pub(crate) struct People {
     viewer: String,
     known: HashMap<String, Person>,
+    /// Everyone with the Approver role, if anything here can be decided by whoever has it.
+    approvers: Vec<String>,
 }
 impl People {
     pub(crate) async fn load<'a>(
@@ -80,11 +82,17 @@ impl People {
         actors: impl Iterator<Item = &'a str>,
     ) -> Result<Self, Error> {
         let mut wanted: Vec<String> = actors.map(String::from).collect();
+        let approvers = match wanted.iter().any(|a| a == ANY_REVIEWER) {
+            true => tenant.approvers().await?,
+            false => vec![],
+        };
+        wanted.extend(approvers.iter().cloned());
         wanted.sort_unstable();
         wanted.dedup();
         Ok(Self {
             viewer: viewer.into(),
             known: tenant.people(&wanted).await?,
+            approvers,
         })
     }
     pub(crate) fn viewer(&self) -> &str {
@@ -102,6 +110,7 @@ impl People {
     pub(crate) fn sample(viewer: &str, known: &[(&str, &str, &str)]) -> Self {
         Self {
             viewer: viewer.into(),
+            approvers: vec![],
             known: known
                 .iter()
                 .map(|(actor, name, login)| {
@@ -122,6 +131,46 @@ impl People {
             _ if actor == ANY_REVIEWER => "another reviewer".into(),
             Some(p) if !p.shared && !p.name.eq_ignore_ascii_case("you") => p.name.clone(),
             _ => self.full(actor),
+        }
+    }
+    /// Who else could still decide this, by name. Someone in a hurry has to know whom to call.
+    fn others<'a>(&'a self, approval: &'a Approval) -> Vec<&'a String> {
+        let mut who = vec![];
+        for one in approval.remaining() {
+            match one == ANY_REVIEWER {
+                true => who.extend(self.approvers.iter().filter(|a| {
+                    approval.independent_of(a) && !approval.decisions.contains_key(*a)
+                })),
+                false => who.push(one),
+            }
+        }
+        who.retain(|a| **a != self.viewer);
+        who
+    }
+    /// In a few words, for a list or the middle of a sentence.
+    pub(crate) fn who_can(&self, approval: &Approval) -> Option<String> {
+        self.any_of(self.others(approval).into_iter()).or_else(|| {
+            // It may be somebody who hasn't signed in yet.
+            approval
+                .rule
+                .any_reviewer()
+                .then(|| "another reviewer".into())
+        })
+    }
+    /// For the page of the file itself, with how to reach them.
+    pub(crate) fn whom_to_ask(&self, approval: &Approval) -> Option<String> {
+        const MOST: usize = 6;
+        let who = self.others(approval);
+        let mut names: Vec<_> = who.iter().take(MOST).map(|a| self.full(a)).collect();
+        if let Some(more) = who.len().checked_sub(MOST).filter(|&n| n > 0) {
+            names.push(format!("{more} more"));
+        }
+        match names.pop() {
+            Some(only) if names.is_empty() => Some(only),
+            Some(last) => Some(format!("{} or {last}", names.join(", "))),
+            None => approval.rule.any_reviewer().then(|| {
+                "Someone else with the Approver role. Nobody else who has it has signed in yet, so ask your administrator who can".into()
+            }),
         }
     }
     /// "Alex Chen", "Alex Chen or Sam Riley", "Alex Chen, Sam Riley or 3 others".
@@ -190,6 +239,7 @@ mod tests {
     fn names_never_hide_who_someone_is() {
         let people = People {
             viewer: "me".into(),
+            approvers: vec![],
             known: HashMap::from([
                 ("me".into(), person("Alex Chen", Some("alex@x"), false)),
                 ("a".into(), person("Sam Lee", Some("sam@x"), false)),
@@ -216,6 +266,41 @@ mod tests {
         );
         let unknown = r#"["https://idp.test","289ca2c4-aec1-4898-8069-c449d6797e03"]"#;
         assert_eq!(people.short(unknown), "289ca2c4-aec\u{2026}");
+    }
+    #[test]
+    fn whoever_is_waiting_is_told_whom_to_ask() {
+        use brigalow_core::approvals::{Decision, Rule};
+        let known = [
+            ("sam", "Sam Riley", "sam@example.test"),
+            ("alex", "Alex Chen", "alex@example.test"),
+            ("jo", "Jo Nguyen", "jo@example.test"),
+        ];
+        let mut people = People::sample("sam", &known);
+        let rule = Rule {
+            approvers: vec![ANY_REVIEWER.into()],
+            required: 2,
+            ttl_seconds: 600,
+        };
+        let mut approval = Approval::new(rule, "sam".into(), 1).unwrap();
+        // Nobody is known yet, which isn't the same as nobody being able to.
+        assert_eq!(people.who_can(&approval).unwrap(), "another reviewer");
+        let asked = people.whom_to_ask(&approval).unwrap();
+        assert!(asked.starts_with("Someone else with the Approver role"));
+        // Never the author, even if they have the role, or anyone who has already decided.
+        people.approvers = ["sam", "jo", "alex"].map(String::from).to_vec();
+        assert_eq!(people.who_can(&approval).unwrap(), "Jo Nguyen or Alex Chen");
+        assert_eq!(
+            people.whom_to_ask(&approval).unwrap(),
+            "Jo Nguyen (jo@example.test) or Alex Chen (alex@example.test)"
+        );
+        approval.decisions.insert("jo".into(), Decision::Approve);
+        assert_eq!(people.who_can(&approval).unwrap(), "Alex Chen");
+        // A long list ends with how many more there are.
+        people.approvers = (0..9).map(|n| format!("p{n}")).collect();
+        assert!(people
+            .whom_to_ask(&approval)
+            .unwrap()
+            .ends_with(" or 3 more"));
     }
     #[test]
     fn a_pipeline_is_named_after_its_repository() {

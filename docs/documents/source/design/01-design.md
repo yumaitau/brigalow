@@ -309,6 +309,7 @@ This is also how to sign a program bigger than 50 MB, using `signtool`, `osslsig
 | `script_readings` | What Brigalow read in each program or installer, for its page to show | Deleted with the file |
 | `sign_requests` | Who asked, under which policy, and the signature | State moves forward |
 | `approval_decisions` | Who, when, yes or no, and why | Add only |
+| `changed_minds` | Who rejected a file they'd approved earlier, when and why | Add only |
 | `retention_changes` | How long files are kept, who chose that and when it starts | Add only |
 | `access` | Roles and file types given in Brigalow, and blocks | Yes, by administrators |
 | `people` | Names and sign-ins, to show on pages | Updated at sign-in |

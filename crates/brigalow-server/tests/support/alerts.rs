@@ -148,7 +148,8 @@ impl Outside {
                 (
                     text(&m["toRecipients"][0]["emailAddress"]["address"]),
                     text(&m["subject"]),
-                    text(&m["body"]["content"]),
+                    // Every dot in a file's name is on its own, so that nothing makes a link of it.
+                    text(&m["body"]["content"]).replace("<span>.</span>", "."),
                 )
             })
             .collect()
@@ -1184,7 +1185,7 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
     let later = outside.sent()[3..].to_vec();
     assert_eq!(later.len(), 2, "{later:?}");
     let reminder = later.iter().find(|m| m.0 == "alex@example.test").unwrap();
-    assert_eq!(reminder.1, "One.ps1 needs your review");
+    assert_eq!(reminder.1, "Needs your review: One.ps1");
     assert!(!reminder.2.contains("Two.ps1"));
     let outcome = later.iter().find(|m| m.0 == "sam@example.test").unwrap();
     assert_eq!(outcome.1, "Two.ps1: not reviewed in time");
@@ -1310,7 +1311,7 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
         all.sort();
         all
     };
-    let blocked = "Don\u{2019}t run Many.ps1: it\u{2019}s now blocked".to_string();
+    let blocked = "Now blocked, so don\u{2019}t run it: Many.ps1".to_string();
     let to = |who: &str, subject: &str| (format!("{who}@example.test"), subject.to_string());
     let expected = [
         to("alex", "1 signed file needs a reviewer"),

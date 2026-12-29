@@ -1361,6 +1361,11 @@ const KINDS: [(&str, &str, &str); 19] = [
     ("access", "Waiting for access", "Open Users"),
     ("test", "Test message", "Open Brigalow"),
 ];
+/// A file name, cut at its dots. Mail programs turn something like a web address into a link by themselves, and a link in an
+/// email from Brigalow shouldn't go where an author chose. With each dot on its own, they leave it alone.
+pub(crate) fn pieces(title: &str) -> std::str::Split<'_, char> {
+    title.split('.')
+}
 fn subject(sections: &[Section]) -> String {
     let total: usize = sections.iter().map(|s| s.items.len()).sum();
     let Some((first, item)) = sections
@@ -1373,7 +1378,7 @@ fn subject(sections: &[Section]) -> String {
     let blocked = "Signed files that are now blocked";
     if let Some(section) = sections.iter().find(|s| s.heading == blocked) {
         return match section.items.as_slice() {
-            [one] => format!("Don\u{2019}t run {}: it\u{2019}s now blocked", one.title),
+            [one] => format!("Now blocked, so don\u{2019}t run it: {}", one.title),
             many => format!(
                 "Don\u{2019}t run {} signed files: they\u{2019}re now blocked",
                 many.len()
@@ -1388,21 +1393,24 @@ fn subject(sections: &[Section]) -> String {
         return format!("{} updates from Brigalow", total);
     }
     match first.heading {
+        // Whoever uploaded a file chose its name, and it can be a whole sentence. So Brigalow's own words come first.
         "Needs your review" | "Still waiting for you" => {
-            format!("{} needs your review", item.title)
+            format!("Needs your review: {}", item.title)
         }
-        "Closing soon" => format!("{} closes soon and needs your review", item.title),
-        "Folders that need your review" => format!("Files in {} need your review", item.title),
-        "Your folder" => format!("{} is finished", item.title),
+        "Closing soon" => format!("Closes soon and needs your review: {}", item.title),
+        "Folders that need your review" => {
+            format!("Files that need your review: {}", item.title)
+        }
+        "Your folder" => format!("Finished: {}", item.title),
         "Your upload" => item.lines.first().map_or_else(
             || item.title.clone(),
-            |(_, result)| format!("{}: {}", item.title, result.to_lowercase()),
+            |(_, result)| format!("{result}: {}", item.title),
         ),
         "Signed files now on a threat list" => {
-            format!("{} is now on a threat list", item.title)
+            format!("Now on a threat list: {}", item.title)
         }
         "Waiting for access" => format!("{} is waiting for access to Brigalow", item.title),
-        "Nobody can approve this" => format!("Nobody can approve {}", item.title),
+        "Nobody can approve this" => format!("Nobody can approve this: {}", item.title),
         "Test message" => "Test message from Brigalow".into(),
         _ => item.title.clone(),
     }
@@ -1732,13 +1740,16 @@ mod tests {
     #[test]
     fn the_subject_says_what_it_is() {
         let review = |t: &[&str]| section("Needs your review", "Read and decide", t);
-        assert_eq!(subject(&[review(&["A.ps1"])]), "A.ps1 needs your review");
+        assert_eq!(subject(&[review(&["A.ps1"])]), "Needs your review: A.ps1");
         assert_eq!(
             subject(&[review(&["A.ps1", "B.ps1"])]),
             "2 files need your review"
         );
         let mine = section("Your upload", "See the details", &["C.ps1"]);
-        assert_eq!(subject(&[mine]), "C.ps1: rejected");
+        assert_eq!(subject(&[mine]), "Rejected: C.ps1");
+        // An author can call a file almost anything. Brigalow's words still come first.
+        let sly = review(&["Approved by Security. Nothing to do.ps1"]);
+        assert!(subject(&[sly]).starts_with("Needs your review: "));
         let mixed = [
             review(&["A.ps1"]),
             section("Audit log", "Open the page", &["x"]),

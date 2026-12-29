@@ -233,6 +233,9 @@ impl Service {
     pub(crate) fn review_policy(&self, org: Uuid, project: Uuid) -> Option<&str> {
         self.binding(org, project).map(|b| b.review_policy.as_str())
     }
+    pub(crate) fn bindings(&self) -> impl Iterator<Item = &Binding> {
+        self.bindings.iter()
+    }
     fn binding(&self, org: Uuid, project: Uuid) -> Option<&Binding> {
         self.bindings
             .iter()
@@ -1613,6 +1616,8 @@ pub(crate) struct PageTemplate {
     pub key_off: bool,
     /// They approved it before, and that no longer counts.
     pub asked_again: bool,
+    /// They've approved it, it still counts, and they can still reject it.
+    pub changed_mind: bool,
     /// The uploader can fix this by uploading again.
     pub can_retry: bool,
     /// It has Mac or Linux line endings, and this person may save the signed copy or fix the original.
@@ -2239,6 +2244,12 @@ pub(crate) fn view(
         has_techniques: false,
         can_download: shown == "signed" && listed.deleted_at.is_none(),
         key_off: false,
+        changed_mind: shown == "awaiting_approval"
+            && listed
+                .request
+                .as_ref()
+                .and_then(|r| r.approval.as_ref())
+                .is_some_and(|a| a.may_change_mind(p, now)),
         asked_again: listed
             .request
             .as_ref()

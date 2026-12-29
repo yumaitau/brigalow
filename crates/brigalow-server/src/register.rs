@@ -116,6 +116,8 @@ pub(crate) struct Entry {
     pub id: Uuid,
     pub name: String,
     pub path: Option<String>,
+    /// The folder or build it came in: its ID and its name.
+    pub source: Option<(Uuid, String)>,
     pub signed: Option<When>,
     /// Nobody, if it passed every check and didn't need anyone.
     pub approved_by: Option<String>,
@@ -128,7 +130,7 @@ pub(crate) struct Entry {
     pub later: Option<String>,
 }
 impl Entry {
-    /// The folder it was in. Its name is already beside this.
+    /// Where it was in its folder. Its name is already beside this.
     pub fn folder(&self) -> Option<&str> {
         Some(self.path.as_deref()?.rsplit_once('/')?.0)
     }
@@ -150,6 +152,7 @@ impl Entry {
             id: listed.intake.id,
             name: listed.intake.name.clone(),
             path: file.path.clone(),
+            source: file.folder.clone(),
             signed: request.and_then(|r| r.closed_at).map(When),
             approved_by: request
                 .and_then(|r| r.approval.as_ref())
@@ -314,7 +317,7 @@ async fn reader(
     }
     Ok(session)
 }
-const HEADINGS: &str = "\u{feff}\"File\",\"Where it was in its folder\",\"Signed (UTC)\",\"Approved by\",\"Uploaded by\",\"Uploaded (UTC)\",\"Ticket or change number\",\"Where it came from\",\"What the checks found\",\"Now\",\"Found since\",\"Last checked again (UTC)\",\"Read since by\",\"Stopped by\",\"SHA-256 of the original\",\"Key\",\"Link\"\r\n";
+const HEADINGS: &str = "\u{feff}\"File\",\"Where it was in its folder\",\"Signed (UTC)\",\"Approved by\",\"Uploaded by\",\"Uploaded (UTC)\",\"Ticket or change number\",\"Where it came from\",\"What the checks found\",\"Now\",\"Found since\",\"Last checked again (UTC)\",\"Read since by\",\"Stopped by\",\"SHA-256 of the original\",\"Key\",\"Link\",\"Folder or build\"\r\n";
 /// One file for a spreadsheet. It names people in full, because whoever reads it may not know them.
 fn row(file: &SignedFile, people: &People, org: Uuid, site: &str) -> String {
     let intake = &file.listed.intake;
@@ -364,6 +367,10 @@ fn row(file: &SignedFile, people: &People, org: Uuid, site: &str) -> String {
         intake.sha256.clone(),
         file.key.map(|k| k.to_string()).unwrap_or_default(),
         format!("{site}/orgs/{org}/scripts/{}", intake.id),
+        file.folder
+            .as_ref()
+            .map(|f| f.1.clone())
+            .unwrap_or_default(),
     ];
     let mut line = cells.map(|c| cell(&c)).join(",");
     line += "\r\n";

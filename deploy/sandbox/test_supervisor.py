@@ -72,6 +72,23 @@ class SupervisorTests(unittest.TestCase):
             pathlib.Path(trace_path).unlink(missing_ok=True)
         self.assertTrue(started)
         self.assertEqual(len(found), 500)
+        self.assertEqual(found[-1], {"kind": "file_write", "detail": "and 101 more things that don't fit in this list"})
+
+    def test_hundreds_of_files_cannot_hide_a_connection_or_a_program(self):
+        lines = ['100 execve("/usr/bin/pwsh", ["pwsh", "-File", "/work/sample.ps1"], 0x0) = 0']
+        lines.extend(f'101 openat(AT_FDCWD, "/tmp/f{i}.txt", O_WRONLY|O_CREAT) = 3' for i in range(600))
+        lines.append('101 connect(4, {sa_family=AF_INET, sin_port=htons(443), sin_addr=inet_addr("203.0.113.9")}, 16) = 0')
+        lines.append('102 execve("/bin/sh", ["sh", "-c", "id"], 0x0) = 0')
+        with tempfile.NamedTemporaryFile("w", delete=False) as tf:
+            tf.write("\n".join(lines))
+        try:
+            found, _ = supervisor.events(tf.name)
+        finally:
+            pathlib.Path(tf.name).unlink(missing_ok=True)
+        self.assertEqual(found[0], {"kind": "network", "detail": "203.0.113.9 port 443"})
+        self.assertEqual(found[1], {"kind": "process", "detail": "sh -c id"})
+        self.assertEqual(len(found), 500)
+        self.assertEqual(found[-1]["detail"], "and 103 more things that don't fit in this list")
 
     def test_antivirus_fails_closed_on_unparsed_exit_1_and_limit_exceeded(self):
         fake_ver = mock.Mock(stdout="ClamAV 1.4.0\n", returncode=0)

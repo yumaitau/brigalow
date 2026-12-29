@@ -3426,9 +3426,6 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
             let progress = tenant.progress(id).await.unwrap().unwrap();
             let counts: Vec<_> = progress.decisions.iter().map(|d| d.counts).collect();
             assert_eq!(counts, [false, true]);
-            // Their first decision stays as it was, so it can't turn into a rejection. They can approve it again.
-            let no = tenant.decide(&first, id, deny, Some("No"), true).await;
-            assert!(matches!(no, Err(brigalow_store::Error::Conflict)));
             let last = if case == "lost" { &third } else { &first };
             arrive(last.actor.clone(), approver.to_vec()).await;
             let done = tenant.decide(last, id, approve, None, true).await;
@@ -3448,7 +3445,71 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
         assert_eq!(done.failure.as_deref(), expected, "{case}");
         assert_eq!(done.output.is_some(), case != "later", "{case}");
     }
-    // Three of the four were signed.
+    // AT-APR-07. Whoever approved it can still stop it, whether or not their approval has stopped counting. Their first
+    // decision stays as it was. Even someone who can write to the database can't get it signed after that.
+    for lapsed in [false, true] {
+        for who in [&first, &second, &third] {
+            arrive(who.actor.clone(), approver.to_vec()).await;
+        }
+        let submission = serde_json::from_value(input(pair.id, vec![6; 32])).unwrap();
+        let prepared = tenant
+            .prepare_sign(&principal, project, submission, true)
+            .await
+            .unwrap();
+        let id = prepared.submission.request_id;
+        let one = tenant.decide(&first, id, approve, None, true).await;
+        let mut approved = one.unwrap();
+        if lapsed {
+            sqlx::query("UPDATE brigalow.people SET seen_at=clock_timestamp()-interval '13 hours' WHERE org_id=$1 AND actor=$2")
+                .bind(org).bind(&first.actor).execute(&f.admin).await.unwrap();
+            let two = tenant.decide(&second, id, approve, None, true).await;
+            approved = two.unwrap();
+            assert_eq!(approved.state, RequestState::AwaitingApproval);
+        }
+        // A rejection always needs a reason.
+        assert!(tenant.decide(&first, id, deny, None, true).await.is_err());
+        let no = tenant
+            .decide(
+                &first,
+                id,
+                deny,
+                Some("It restarts the wrong service"),
+                true,
+            )
+            .await
+            .unwrap();
+        assert_eq!(no.state, RequestState::Rejected);
+        assert_eq!(no.failure.as_deref(), Some("approval_denied"));
+        let progress = tenant.progress(id).await.unwrap().unwrap();
+        let theirs = progress.decisions.iter().filter(|d| d.actor == first.actor);
+        let theirs: Vec<_> = theirs
+            .map(|d| (d.decision, d.counts, d.reason.as_deref()))
+            .collect();
+        let why = Some("It restarts the wrong service");
+        assert_eq!(theirs, [(approve, false, None), (deny, true, why)]);
+        let logged: Value = sqlx::query_scalar("SELECT entry->'details' FROM brigalow.audit_entries WHERE org_id=$1 AND entry->>'action'='approval.decided' AND entry->>'subject'=$2 ORDER BY seq DESC LIMIT 1")
+            .bind(org).bind(id.to_string()).fetch_one(&f.admin).await.unwrap();
+        assert_eq!(
+            logged,
+            json!({"decision":"deny","reason":why,"was":"approve"})
+        );
+        assert!(tenant
+            .decide(&third, id, approve, None, true)
+            .await
+            .is_err());
+        let mut record = serde_json::to_value(&approved).unwrap();
+        record["state"] = json!("signing");
+        record["approval"]["decisions"] = json!({&first.actor:"approve",&second.actor:"approve"});
+        sqlx::query("UPDATE brigalow.sign_requests SET state='signing', record=$3, dispatch_at=clock_timestamp() WHERE org_id=$1 AND id=$2")
+            .bind(org).bind(id).bind(record).execute(&f.admin).await.unwrap();
+        brigalow_server::signing::recover_jobs(&worker_state, org)
+            .await
+            .unwrap();
+        let done = finished(&f, org, id).await;
+        assert_eq!(done.failure.as_deref(), Some("record_changed"));
+        assert!(done.output.is_none());
+    }
+    // Three of the first four were signed.
     let before = before + 3;
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), before + 2);
     let generated = json_as(

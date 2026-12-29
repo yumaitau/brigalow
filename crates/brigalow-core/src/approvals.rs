@@ -168,6 +168,14 @@ impl Approval {
             && self.rule.names(&p.actor)
             && !self.decisions.contains_key(&p.actor)
     }
+    /// Whether this person approved it, and can still reject it because it's waiting for somebody else.
+    pub fn may_change_mind(&self, p: &Principal, now: i64) -> bool {
+        self.status(now) == Status::Pending
+            && p.allows(Action::Approve)
+            && self.independent_of(&p.actor)
+            && self.rule.names(&p.actor)
+            && self.decisions.get(&p.actor) == Some(&Decision::Approve)
+    }
     pub fn decide(&mut self, p: &Principal, decision: Decision, now: i64) -> Result<Status, Error> {
         if !p.allows(Action::Approve)
             || !self.independent_of(&p.actor)
@@ -178,8 +186,11 @@ impl Approval {
         if self.status(now) != Status::Pending {
             return Err(Error::Closed);
         }
-        if self.decisions.contains_key(&p.actor) {
-            return Err(Error::Duplicate);
+        // Someone who sees a problem later can stop it, even if they approved it first.
+        match self.decisions.get(&p.actor) {
+            None => {}
+            Some(Decision::Approve) if decision == Decision::Deny => {}
+            Some(_) => return Err(Error::Duplicate),
         }
         self.decisions.insert(p.actor.clone(), decision);
         Ok(self.status(now))
@@ -255,6 +266,31 @@ mod tests {
             .unwrap()
             .insert("unexpected".into(), serde_json::Value::Bool(true));
         assert!(serde_json::from_value::<Approval>(value).is_err());
+    }
+    #[test]
+    fn someone_who_approved_can_still_stop_it_and_only_that() {
+        let mut a = approval();
+        let (alice, bob) = (p("a", vec![Role::Approver]), p("b", vec![Role::Approver]));
+        assert!(!a.may_change_mind(&alice, 101), "nothing to change yet");
+        a.decide(&alice, Decision::Approve, 101).unwrap();
+        assert!(a.may_change_mind(&alice, 102) && !a.may_change_mind(&bob, 102));
+        // Approving twice still isn't two approvals, and the time still runs out.
+        assert_eq!(
+            a.decide(&alice, Decision::Approve, 102),
+            Err(Error::Duplicate)
+        );
+        assert!(!a.may_change_mind(&alice, 220));
+        assert_eq!(a.decide(&alice, Decision::Deny, 220), Err(Error::Closed));
+        assert!(!a.may_change_mind(&p("a", vec![Role::Submitter]), 102));
+        assert_eq!(a.decide(&alice, Decision::Deny, 103), Ok(Status::Denied));
+        assert!(!a.may_change_mind(&alice, 104));
+        assert_eq!(a.decide(&bob, Decision::Approve, 104), Err(Error::Closed));
+        // Once enough people have approved it, it's too late.
+        let mut a = approval();
+        a.decide(&alice, Decision::Approve, 101).unwrap();
+        a.decide(&bob, Decision::Approve, 101).unwrap();
+        assert!(!a.may_change_mind(&alice, 102));
+        assert_eq!(a.decide(&alice, Decision::Deny, 102), Err(Error::Closed));
     }
     #[test]
     fn at_apr_01_02_03_quorum_deny_exclusions_expiry() {

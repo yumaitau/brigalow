@@ -270,6 +270,46 @@ impl Tenant {
         tx.commit().await?;
         Ok(any)
     }
+    /// Records the rules the server is running with, if they aren't the ones it last recorded. They're set outside
+    /// Brigalow, so without this somebody could loosen one for a minute and nothing here would say so. True if it did.
+    pub async fn note_rules(&self, now: &serde_json::Value) -> Result<bool, Error> {
+        let mut tx = self.begin().await?;
+        self.lock_audit(&mut tx).await?;
+        let was: Option<serde_json::Value> = sqlx::query_scalar(
+            "SELECT (entry->'details'->'now')::jsonb FROM brigalow.audit_entries
+             WHERE org_id=$1 AND entry->>'action'='settings.changed' ORDER BY seq DESC LIMIT 1",
+        )
+        .bind(self.org_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if was.as_ref() == Some(now) {
+            return Ok(false);
+        }
+        self.append(
+            &mut tx,
+            "system",
+            "settings.changed",
+            &self.org_id.to_string(),
+            serde_json::json!({"now":now,"was":was}),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(true)
+    }
+    /// People who could approve something now, as far as Brigalow knows, whoever signed in last first.
+    pub async fn approvers(&self) -> Result<Vec<String>, Error> {
+        let mut tx = self.begin().await?;
+        let actors = sqlx::query_scalar(
+            "SELECT p.actor FROM brigalow.people p LEFT JOIN brigalow.access a ON a.org_id=p.org_id AND a.actor=p.actor
+             WHERE p.org_id=$1 AND 'approver'=ANY(p.group_roles||coalesce(a.roles,'{}')) AND NOT coalesce(a.blocked,false)
+             ORDER BY p.seen_at DESC, p.actor LIMIT 100",
+        )
+        .bind(self.org_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(actors)
+    }
     pub async fn waiting_for_access(&self) -> Result<i64, Error> {
         let mut tx = self.begin().await?;
         let count = sqlx::query_scalar(

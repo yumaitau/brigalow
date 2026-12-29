@@ -29,10 +29,15 @@ A command-line sign-in counts from when its token was made, not from when it's u
 - **Refusing the last approval.** The file would then depend on the first approver coming back, and they may have left.
 - **Failing the request.** The author would have to start again because somebody had a day off.
 - **A setting for the time.** One more thing to get wrong, and a long value would quietly switch the check off.
-- **Letting people turn an earlier approval into a rejection.** Decisions are insert-only. Any other approver can reject it.
 
 ## What's left
 
 If someone is only removed in Entra ID and hasn't tried to sign in since, an approval they've already given can count for up to 12 hours after their last sign-in. Blocking them in Brigalow ends that at once.
 
-It changes nothing in the database, so an earlier version can still run on it. That version counts approvals the old way.
+## Changing your mind (added in 1.85)
+
+At first, someone whose approval had stopped counting could only approve again or leave it. If they'd seen a problem, they had to find another approver to reject it, and sometimes there wasn't one. The same went for someone who approved a file and noticed something a minute later.
+
+Now anyone who approved a request can reject it until the last approval comes. Decisions are still insert-only: the rejection is a row of its own in `changed_minds`, beside the approval it follows, with the time and the reason. The check just before signing reads both tables. So even someone who can rewrite the request's own record can't get it signed after that.
+
+We didn't let people take an approval back without rejecting. It would leave a file waiting with no reason given, and nobody would know that somebody had a doubt about it.

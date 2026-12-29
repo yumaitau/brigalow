@@ -13,7 +13,7 @@ use brigalow_core::{again::Later, intake::Intake};
 pub struct Find {
     /// One person's own uploads.
     pub submitter: Option<String>,
-    /// Part of a file's name, a ticket number, a SHA-256 hash, or whoever uploaded it, approved it, or read it later.
+    /// Part of a file's name, a folder or build, a ticket number, a SHA-256 hash, or whoever uploaded it, approved it, or read it later.
     pub text: Option<String>,
     /// Whether a person approved it.
     pub read: Option<bool>,
@@ -55,6 +55,8 @@ pub struct SignedFile {
     pub key: Option<Uuid>,
     /// Where it was in its folder, if it came in one.
     pub path: Option<String>,
+    /// The folder or build it came in: its ID and its name.
+    pub folder: Option<(Uuid, String)>,
     /// What's been found since it was signed.
     pub later: Option<Later>,
     /// Who has read it since, if nobody had before, and why they said not to use it if they did.
@@ -69,12 +71,13 @@ macro_rules! found {
         concat!(
         " FROM brigalow.sign_requests r JOIN brigalow.script_intakes i ON i.org_id=r.org_id AND i.id=r.id
          LEFT JOIN brigalow.rechecks c ON c.org_id=r.org_id AND c.intake_id=r.id
+         LEFT JOIN brigalow.folders f ON f.org_id=i.org_id AND f.id=i.folder_id
          CROSS JOIN LATERAL (SELECT CASE
              WHEN c.found->>'concern'='harmful' OR c.stopped_reason IS NOT NULL OR r.id=ANY($9) THEN 'blocked'
              WHEN c.found->>'concern'='unread' AND c.read_at IS NULL AND i.deleted_at IS NULL THEN 'review' END AS since) s
          WHERE r.org_id=$1 AND r.state='signed' AND r.closed_at IS NOT NULL
            AND ($2::text IS NULL OR i.submitter=$2)
-           AND ($3::text IS NULL OR strpos(lower(concat_ws(' ', i.record->>'name', i.record->>'reference', i.record->>'sha256')), lower($3)) > 0
+           AND ($3::text IS NULL OR strpos(lower(concat_ws(' ', i.record->>'name', i.record->>'reference', i.record->>'sha256', f.name)), lower($3)) > 0
                 OR ",
         uploaded_by!(),
         " OR ",
@@ -116,6 +119,8 @@ impl Tenant {
             Option<String>,
             Option<i64>,
             Option<bool>,
+            Option<Uuid>,
+            Option<String>,
         );
         let mut tx = self.begin().await?;
         let rows: Vec<Row> = sqlx::query_as(concat!(
@@ -124,6 +129,7 @@ impl Tenant {
             progress!(),
             ", (r.record->'policy'->>'key')::uuid, i.folder_path, c.found, c.read_by, c.stopped_reason, s.since, ",
             last_look!(),
+            ", f.id, f.name",
             found!(),
             " AND ($11::uuid IS NULL OR (r.closed_at, r.id) < (SELECT b.closed_at, b.id FROM brigalow.sign_requests b WHERE b.org_id=$1 AND b.id=$11))
              ORDER BY r.closed_at DESC, r.id DESC LIMIT $12"
@@ -157,6 +163,8 @@ impl Tenant {
             since,
             looked_at,
             finished,
+            folder,
+            folder_name,
         ): Row| {
             let request = request.map(|r: Json<Progress>| r.0);
             SignedFile {
@@ -170,6 +178,7 @@ impl Tenant {
                 },
                 key,
                 path,
+                folder: folder.zip(folder_name),
                 later: later.map(|l| l.0),
                 read_since,
                 stopped,

@@ -127,7 +127,8 @@ static class Supervisor
         {
             detail = Short(detail, 300);
             lock (events)
-                if (events.Count < MostEvents && known.Add(kind + "\n" + detail))
+                // The last hundred places are only for programs and connections, so hundreds of files can't push one off the end.
+                if (events.Count < (kind == "process" || kind == "network" ? MostEvents : MostEvents - 100) && known.Add(kind + "\n" + detail))
                     events.Add(new Dictionary<string, object> { { "kind", kind }, { "detail", detail } });
         }
         public object[] All() { lock (events) return events.ToArray(); }

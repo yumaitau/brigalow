@@ -186,6 +186,7 @@ async fn run() -> Result<(), &'static str> {
             .iter()
             .map(|mailer| tokio::spawn(brigalow_server::mail::run(app.clone(), mailer.clone()))),
     );
+    background.push(tokio::spawn(brigalow_server::settings::note(app.clone())));
     let maintenance_task = identity.as_ref().map(|identity| {
         let mut orgs: Vec<_> = identity
             .config

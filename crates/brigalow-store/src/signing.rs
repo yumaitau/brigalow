@@ -218,7 +218,9 @@ impl Tenant {
              FROM brigalow.approval_decisions d
              LEFT JOIN brigalow.people p ON p.org_id=d.org_id AND p.actor=d.actor
              LEFT JOIN brigalow.access x ON x.org_id=d.org_id AND x.actor=d.actor
-             WHERE d.org_id=$1 AND d.request_id=$2"
+             WHERE d.org_id=$1 AND d.request_id=$2
+             UNION ALL
+             SELECT c.actor, false, false FROM brigalow.changed_minds c WHERE c.org_id=$1 AND c.request_id=$2"
         ))
         .bind(self.org_id)
         .bind(id)

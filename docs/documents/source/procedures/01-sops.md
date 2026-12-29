@@ -611,7 +611,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    ```bash
    git fetch --tags
    git tag --sort=version:refname
-   git checkout v1.84
+   git checkout v1.85
    ```
 
 4. Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**.

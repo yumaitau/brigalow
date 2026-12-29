@@ -133,6 +133,7 @@ async fn at_ten_01_store_isolation_and_atomic_audit() {
         "policies",
         "sign_requests",
         "approval_decisions",
+        "changed_minds",
         "audit_entries",
     ] {
         let count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
@@ -993,6 +994,15 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
         .unwrap();
     let rev1 = principal("rev1", vec![Role::Approver]);
     let rev2 = principal("rev2", vec![Role::Approver]);
+    // AT-AUD-03. The rules set on the server are written down when they change, and only then.
+    let loose = serde_json::json!({"uploads":{"p":{"without_review":"reports"}}});
+    let tight = serde_json::json!({"uploads":{"p":{"without_review":"nothing"}}});
+    let mut noted = vec![];
+    for rules in [&tight, &tight, &loose, &tight, &tight] {
+        noted.push(tenant.note_rules(rules).await.unwrap());
+    }
+    // Loosened and put back is two entries, however quickly it happened.
+    assert_eq!(noted, [true, false, true, true, false]);
     // Nobody can decide without signing in first, and that's what shows they're still an approver.
     for who in [&rev1, &rev2] {
         tenant

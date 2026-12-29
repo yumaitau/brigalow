@@ -507,23 +507,15 @@ fn waiting(
     } else {
         rows.push((
             "Waiting for",
-            text(
-                people
-                    .any_of(approval.remaining().filter(|a| **a != p.actor))
-                    .map_or_else(
-                        || {
-                            "Nobody can approve it yet. Ask your administrator to add a reviewer."
-                                .into()
-                        },
-                        |names| starting(&names),
-                    ),
-            ),
+            text(people.whom_to_ask(approval).unwrap_or_else(|| {
+                "Nobody can approve it yet. Ask your administrator to add a reviewer.".into()
+            })),
         ));
         (
             "Waiting for a reviewer".into(),
             match approval.why_not(p) {
                 Some(WhyNot::OwnRequest) => "This is your own request, so you can\u{2019}t approve it. The decision will show here. If you\u{2019}ve found a mistake, ask a reviewer to reject it, then upload the corrected one.",
-                Some(WhyNot::AlreadyDecided) => "You\u{2019}ve approved it. It needs another reviewer too.",
+                Some(WhyNot::AlreadyDecided) => "You\u{2019}ve approved it. It needs another reviewer too. If you see a problem before then, you can still reject it.",
                 _ => "You aren\u{2019}t one of its reviewers, so you don\u{2019}t need to do anything.",
             }
             .into(),
@@ -655,12 +647,10 @@ pub(crate) fn note(listed: &Listed, p: &Principal, now: i64, people: &People) ->
             if approval.may_decide(p, now) {
                 return "Waiting for you".into();
             }
-            people
-                .any_of(approval.remaining().filter(|a| **a != p.actor))
-                .map_or_else(
-                    || "Nobody can approve it yet".into(),
-                    |names| format!("Waiting for {names}"),
-                )
+            people.who_can(approval).map_or_else(
+                || "Nobody can approve it yet".into(),
+                |names| format!("Waiting for {names}"),
+            )
         }
         "blocked" => listed
             .intake
