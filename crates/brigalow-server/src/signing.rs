@@ -621,6 +621,10 @@ async fn unchanged(
     if !same || request.key.as_ref().map(|k| k.key.id) != Some(policy.key) {
         return Ok(Still::Changed);
     }
+    // Whoever sent it took it back, or a reviewer said no. Either is final.
+    if decisions.iter().any(|(_, yes, _)| !yes) {
+        return Ok(Still::Changed);
+    }
     if let Some(rule) = &policy.approval {
         let Some(asked) = &request.approval else {
             return Ok(Still::Changed);
@@ -630,7 +634,7 @@ async fn unchanged(
             .filter(|(actor, ..)| rule.names(actor) && asked.independent_of(actor))
             .collect();
         let required = usize::from(rule.required);
-        if counting.iter().any(|(_, yes, _)| !yes) || counting.len() < required {
+        if counting.len() < required {
             return Ok(Still::Changed);
         }
         if counting.iter().filter(|(.., gone)| !gone).count() < required {

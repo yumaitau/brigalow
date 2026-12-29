@@ -388,7 +388,7 @@ impl Tenant {
              LEFT JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
              WHERE i.org_id=$1 AND i.created_at > clock_timestamp()-interval '3 days'
                AND (i.state='failed' OR r.state='failed'
-                    OR (r.state='rejected' AND r.record->>'failure' IS DISTINCT FROM 'approval_denied'))
+                    OR (r.state='rejected' AND coalesce(r.record->>'failure','') NOT IN ('approval_denied','withdrawn')))
                AND NOT EXISTS (SELECT 1 FROM brigalow.script_intakes n
                                WHERE n.org_id=i.org_id AND n.project_id=i.project_id AND n.created_at>i.created_at
                                  AND lower(n.record->>'name')=lower(i.record->>'name'))

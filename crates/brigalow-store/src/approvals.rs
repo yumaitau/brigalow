@@ -440,6 +440,59 @@ impl Tenant {
         tx.commit().await?;
         Ok(request)
     }
+    /// Whoever sent a request takes it back, while it's still waiting for somebody. Nothing is removed: it's closed, and
+    /// what they said is kept with the decisions, where nobody can change it. That also stops it being signed if someone
+    /// puts it back in the queue. `Conflict` if it has ended, or the last approval came first.
+    pub async fn withdraw(
+        &self,
+        p: &Principal,
+        id: Uuid,
+        reason: Option<&str>,
+    ) -> Result<SignRequest, Error> {
+        let mut tx = self.begin().await?;
+        self.lock_audit(&mut tx).await?;
+        let row: Option<Option<Json<SignRequest>>> = sqlx::query_scalar(
+            "SELECT record FROM brigalow.sign_requests WHERE org_id=$1 AND id=$2 FOR UPDATE",
+        )
+        .bind(self.org_id)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let mut request = row.flatten().ok_or(Error::NotFound)?.0;
+        if !request.may_withdraw(p) {
+            return Err(Error::Forbidden);
+        }
+        let now = Self::now(&mut tx).await?;
+        let waiting = request.approval.as_ref().map(|a| a.status(now));
+        if request.state != RequestState::AwaitingApproval || waiting != Some(Status::Pending) {
+            return Err(Error::Conflict);
+        }
+        let reason = brigalow_core::approvals::reason(Decision::Approve, reason)
+            .map_err(|_| Error::Invalid)?;
+        sqlx::query(
+            "INSERT INTO brigalow.approval_decisions (org_id,request_id,actor,decision,reason) VALUES ($1,$2,$3,'deny',$4)",
+        )
+        .bind(self.org_id)
+        .bind(id)
+        .bind(&p.actor)
+        .bind(reason.as_deref().unwrap_or("No reason given"))
+        .execute(&mut *tx)
+        .await?;
+        self.append(
+            &mut tx,
+            &p.actor,
+            "request.withdrawn",
+            &id.to_string(),
+            serde_json::json!({"reason":reason}),
+        )
+        .await?;
+        request.state = RequestState::Rejected;
+        request.failure = Some(brigalow_core::policy::WITHDRAWN.into());
+        self.persist_request(&mut tx, &request, &p.actor, "request.rejected")
+            .await?;
+        tx.commit().await?;
+        Ok(request)
+    }
     /// Which of these approvers can't be counted now, and why.
     async fn lapsed(
         &self,

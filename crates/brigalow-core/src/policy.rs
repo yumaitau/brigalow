@@ -188,6 +188,18 @@ pub struct SignRequest {
     #[serde(default)]
     pub attestation: Option<serde_json::Value>,
 }
+/// Why a request ended, if whoever sent it took it back.
+pub const WITHDRAWN: &str = "withdrawn";
+impl SignRequest {
+    /// Whether this is the person who sent it. An API token or a build pipeline is used by more than one person or run, so
+    /// neither can take a request back. A reviewer can still reject it.
+    pub fn may_withdraw(&self, p: &Principal) -> bool {
+        p.human
+            && p.scope.is_none()
+            && self.requester == p.actor
+            && self.principal.as_ref().is_some_and(|sent| sent.human)
+    }
+}
 
 impl RequestState {
     pub fn as_str(self) -> &'static str {

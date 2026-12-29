@@ -14,7 +14,7 @@ use axum::{
 };
 use brigalow_core::{
     approvals::{Approval, Decision, WhyNot},
-    policy::{RequestState, SignRequest},
+    policy::{RequestState, SignRequest, WITHDRAWN},
     rbac::{Action, Principal},
     windows::ReleaseWindow,
 };
@@ -220,6 +220,8 @@ pub(crate) struct RequestTemplate<'a> {
     pub asked_again: bool,
     /// They've approved it, it still counts, and they can still reject it.
     pub changed_mind: bool,
+    /// They sent it, and it's still waiting.
+    pub can_withdraw: bool,
     pub why_not: Option<String>,
 }
 /// Where a request came from, with what a reviewer has to check first.
@@ -273,6 +275,7 @@ fn status(state: RequestState, failure: Option<&str>) -> (&'static str, &'static
         RequestState::Signing => ("Signing", ""),
         RequestState::Signed => ("Signed", "ok"),
         RequestState::Rejected if failure == Some("approval_denied") => ("Rejected", "bad"),
+        RequestState::Rejected if failure == Some(WITHDRAWN) => ("Withdrawn", ""),
         RequestState::Expired => ("Not reviewed", "bad"),
         RequestState::Rejected | RequestState::Failed => ("Couldn\u{2019}t finish", "bad"),
     }
@@ -440,6 +443,8 @@ pub async fn page(
         approval_summary,
         can_decide,
         key_off: never.is_some(),
+        can_withdraw: request.state == RequestState::AwaitingApproval
+            && request.may_withdraw(&session.principal),
         changed_mind: request.state == RequestState::AwaitingApproval
             && request
                 .approval
@@ -787,6 +792,55 @@ pub async fn form(
     }
     let page = crate::intake::page_for(&state, &session.principal, id).await;
     Ok(Redirect::to(&page).into_response())
+}
+#[derive(Deserialize)]
+pub struct WithdrawForm {
+    csrf: String,
+    #[serde(default)]
+    reason: Option<String>,
+}
+/// Whoever sent a request takes it back. It never waits for the sign-in service: it only stops something.
+pub async fn withdraw(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    Form(input): Form<WithdrawForm>,
+) -> Result<Response> {
+    web::check_origin(&state, &headers)?;
+    let session = web::session(&state, &headers, org).await?;
+    web::csrf(&session, Some(&input.csrf))?;
+    let p = &session.principal;
+    let tenant = state.store.tenant(org);
+    // Whether somebody else's request exists is nobody's business.
+    let request = tenant.sign_request(id).await?;
+    if !request.is_some_and(|r| r.may_withdraw(p)) {
+        return Err(WebError(StatusCode::NOT_FOUND));
+    }
+    match tenant.withdraw(p, id, input.reason.as_deref()).await {
+        Ok(request) => {
+            state.notifications.finished(&tenant, &request);
+            let page = crate::intake::page_for(&state, p, id).await;
+            Ok(Redirect::to(&page).into_response())
+        }
+        Err(brigalow_store::Error::Conflict) => {
+            let request = tenant.sign_request(id).await?;
+            let signed = request.is_some_and(|r| to_sign(&r) || r.state == RequestState::Signed);
+            let page = web::ErrorTemplate {
+                heading: "It\u{2019}s too late to withdraw this",
+                support: None,
+                advice: match signed {
+                    true => "The last approval came first, so it\u{2019}s signed or about to be. Open it and choose Stop this file, so nobody can download it.",
+                    false => "It had already ended. Open it to see how.",
+                }
+                .into(),
+                actions: vec![(crate::intake::page_for(&state, p, id).await, "Open it")],
+            }
+            .render()
+            .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
+            Ok((StatusCode::CONFLICT, Html(page)).into_response())
+        }
+        Err(other) => Err(other.into()),
+    }
 }
 /// For someone who decided on a page that was out of date. Says how it ended, and that their choice wasn't used.
 async fn too_late(state: &AppState, p: &Principal, id: Uuid) -> Result<Response> {

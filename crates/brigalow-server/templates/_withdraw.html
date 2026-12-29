@@ -1,0 +1,11 @@
+<section class="panel" aria-labelledby="withdraw-heading">
+<div class="panel-header panel-header-row"><div><h2 id="withdraw-heading">Found a mistake?</h2><p>You can withdraw this until the last approval comes. It won’t be signed, and nobody will have to read it.</p></div><button data-slot="button" type="button" popovertarget="withdraw">Withdraw {{ what }}</button></div>
+</section>
+<div class="dialog" id="withdraw" popover role="dialog" aria-labelledby="withdraw-dialog-heading">
+<form class="form" method="post" action="/orgs/{{ shell.org }}/{{ kind }}/{{ id }}/withdraw"><input type="hidden" name="csrf" value="{{ shell.csrf }}">
+<h2 id="withdraw-dialog-heading">Withdraw {{ what }}?</h2>
+<p>You can’t undo this. To have it signed after all, upload it again.</p>
+<div data-slot="field"><label data-slot="field-label" for="withdraw-reason">What’s wrong with it (optional)</label><textarea data-slot="textarea" id="withdraw-reason" name="reason" rows="3" maxlength="1000" autofocus aria-describedby="withdraw-hint"></textarea><p data-slot="field-description" id="withdraw-hint">Reviewers can see this, and it’s kept in the audit log.</p></div>
+<div class="actions"><button data-slot="button" data-variant="destructive" type="submit">Withdraw {{ what }}</button><button data-slot="button" type="button" popovertarget="withdraw" popovertargetaction="hide">Cancel</button></div>
+</form>
+</div>

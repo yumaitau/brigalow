@@ -1204,6 +1204,7 @@ fn status(listed: &Listed) -> Status {
         "signed" => ("Signed", "ok", false),
         "blocked" => ("Blocked", "bad", false),
         "rejected" => ("Rejected", "bad", false),
+        "withdrawn" => ("Withdrawn", "", false),
         "expired" => ("Not reviewed", "bad", false),
         _ => ("Couldn\u{2019}t finish", "bad", false),
     };
@@ -1618,6 +1619,8 @@ pub(crate) struct PageTemplate {
     pub asked_again: bool,
     /// They've approved it, it still counts, and they can still reject it.
     pub changed_mind: bool,
+    /// They sent it, and it's still waiting.
+    pub can_withdraw: bool,
     /// The uploader can fix this by uploading again.
     pub can_retry: bool,
     /// It has Mac or Linux line endings, and this person may save the signed copy or fix the original.
@@ -2186,10 +2189,12 @@ pub(crate) fn view(
         changes: None,
         refused: None,
         newer: None,
-        decided: listed
-            .request
-            .as_ref()
-            .is_some_and(|r| r.decisions.iter().any(|d| d.counts && d.actor == p.actor)),
+        // Withdrawing your own isn't deciding on somebody's.
+        decided: listed.intake.principal.actor != p.actor
+            && listed
+                .request
+                .as_ref()
+                .is_some_and(|r| r.decisions.iter().any(|d| d.counts && d.actor == p.actor)),
         shell,
         id: listed.intake.id,
         name: listed.intake.name.clone(),
@@ -2244,6 +2249,10 @@ pub(crate) fn view(
         has_techniques: false,
         can_download: shown == "signed" && listed.deleted_at.is_none(),
         key_off: false,
+        can_withdraw: shown == "awaiting_approval"
+            && listed.intake.principal.actor == p.actor
+            && p.human
+            && listed.intake.principal.human,
         changed_mind: shown == "awaiting_approval"
             && listed
                 .request
@@ -2611,7 +2620,12 @@ async fn status_api(
         "origin": listed.intake.origin,
         // A pipeline that sees "signed" goes on to download it, and that would be refused.
         // "rejected" means a person said no. Anything else that stopped it is "failed", which is worth sending again.
-        "status": if listed.blocked_since { "blocked" } else { outcome::state(&listed) },
+        // So is one that was taken back, with "withdrawn" as its failure.
+        "status": match outcome::state(&listed) {
+            _ if listed.blocked_since => "blocked",
+            "withdrawn" => "failed",
+            state => state,
+        },
         "blocked_since_signed": listed.blocked_since,
         "verdict": listed.intake.verdict,
         "fixes": fixes,

@@ -1459,6 +1459,8 @@ fn result_lines(
                 "Download the signed copy and use that one.".into(),
             ),
         ],
+        // They did it themselves.
+        RequestState::Rejected if crate::outcome::withdrawn(progress) => return None,
         RequestState::Rejected if crate::outcome::by_a_person(progress) => {
             let reason = progress
                 .decisions

@@ -277,6 +277,9 @@ fn check_terminal_state(
             Some("approval_denied") => {
                 Cow::Borrowed("signing request was rejected: denied by an approver")
             }
+            Some("withdrawn") => {
+                Cow::Borrowed("signing request was withdrawn by the person who sent it")
+            }
             Some("key_off") => Cow::Borrowed(
                 "signing request was rejected: signing key is disabled or retired; ask a key custodian or switch to a policy with an active key",
             ),

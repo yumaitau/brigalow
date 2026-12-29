@@ -262,6 +262,14 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
         "request.gating" => said("started the required checks"),
         "request.signing" => said("started signing"),
         "request.signed" => said("got a file signed"),
+        "request.withdrawn" => {
+            let why = match text("reason") {
+                why if why.is_empty() => why,
+                why => format!("Reason: \u{201c}{why}\u{201d}"),
+            };
+            ("withdrew a request they\u{2019}d sent".into(), why)
+        }
+        "request.rejected" if d["reason"] == "withdrawn" => said("closed the request as withdrawn"),
         "request.rejected" if d["reason"] == "approval_denied" => {
             said("closed the request as rejected")
         }

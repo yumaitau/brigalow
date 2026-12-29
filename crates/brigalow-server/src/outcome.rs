@@ -166,12 +166,17 @@ const STORED_PASSWORD_REVIEW: &str = "It looks like it has a password or key wri
 /// A script's state, telling a reviewer's "no" apart from a fault that also stopped signing.
 pub(crate) fn state(listed: &Listed) -> &str {
     match display_state(listed) {
+        "rejected" if listed.request.as_ref().is_some_and(withdrawn) => "withdrawn",
         "rejected" if !listed.request.as_ref().is_some_and(by_a_person) => "failed",
         state => state,
     }
 }
 pub(crate) fn by_a_person(progress: &Progress) -> bool {
     progress.failure.as_deref() == Some("approval_denied")
+}
+/// Whether whoever sent it took it back.
+pub(crate) fn withdrawn(progress: &Progress) -> bool {
+    progress.failure.as_deref() == Some(brigalow_core::policy::WITHDRAWN)
 }
 pub(crate) fn denial(p: &Progress) -> Option<&Decided> {
     p.decisions.iter().find(|d| d.decision == Decision::Deny)
@@ -328,6 +333,30 @@ fn ended(
                 _ if by_me => format!("You rejected this {noun}"),
                 Some(who) => format!("{who} rejected this {noun}"),
                 None => format!("A reviewer rejected this {noun}"),
+            }
+        }
+        "rejected" | "withdrawn" if withdrawn(progress) => {
+            let theirs = denial(progress);
+            let who = people.short(requester);
+            retry = mine;
+            if let Some(d) = theirs {
+                rows.push(("Why", Value::Quote(d.reason.clone().unwrap_or_default())));
+            }
+            rows.extend(time(theirs.map(|d| d.at).or(progress.closed_at)));
+            rows.push((
+                NEXT,
+                text(match mine {
+                    true => format!(
+                        "Nothing. It won\u{2019}t be signed. When it\u{2019}s right, {again}."
+                    ),
+                    false => {
+                        "Nothing. It won\u{2019}t be signed, and nobody has to decide on it.".into()
+                    }
+                }),
+            ));
+            match mine {
+                true => format!("You withdrew this {noun}"),
+                false => format!("{who} withdrew this {noun}"),
             }
         }
         "expired" => {
@@ -514,7 +543,7 @@ fn waiting(
         (
             "Waiting for a reviewer".into(),
             match approval.why_not(p) {
-                Some(WhyNot::OwnRequest) => "This is your own request, so you can\u{2019}t approve it. The decision will show here. If you\u{2019}ve found a mistake, ask a reviewer to reject it, then upload the corrected one.",
+                Some(WhyNot::OwnRequest) => "This is your own request, so you can\u{2019}t approve it. The decision will show here. If you\u{2019}ve found a mistake, withdraw it below, then upload the corrected one.",
                 Some(WhyNot::AlreadyDecided) => "You\u{2019}ve approved it. It needs another reviewer too. If you see a problem before then, you can still reject it.",
                 _ => "You aren\u{2019}t one of its reviewers, so you don\u{2019}t need to do anything.",
             }
@@ -693,6 +722,12 @@ pub(crate) fn settled(state: &str, progress: &Progress, people: &People) -> Stri
             },
             None => "Rejected by a reviewer".into(),
         },
+        _ if withdrawn(progress) => {
+            let theirs = denial(progress);
+            let who = theirs.map_or_else(|| "Whoever sent it".into(), |d| people.short(&d.actor));
+            let why = theirs.and_then(|d| d.reason.as_deref()).unwrap_or_default();
+            format!("{who} withdrew it: \u{201c}{}\u{201d}", brief(why))
+        }
         "expired" => "Nobody made a decision in time".into(),
         _ => fault(progress.failure.as_deref().unwrap_or_default())
             .0
@@ -709,7 +744,12 @@ pub(crate) fn late(progress: &Progress, people: &People) -> String {
                 None => said,
             }
         }
-        None => format!("{}.", settled(&progress.state, progress, people)),
+        None => {
+            let said = settled(&progress.state, progress, people);
+            // A reason in quotes may have a full stop of its own.
+            let ended = said.ends_with(['.', '!', '?']) || said.ends_with(".\u{201d}");
+            format!("{said}{}", if ended { "" } else { "." })
+        }
     }
 }
 /// When a script reached the state it's in now, once that's final.
@@ -816,6 +856,7 @@ pub(crate) fn steps(listed: &Listed, people: &People) -> [Step; 4] {
     let review = |mark, note: &str, at| step("Reviewed", mark, note, at);
     let review = match state {
         "awaiting_approval" => review(Mark::Now, "Waiting", None),
+        "withdrawn" => review(Mark::Skipped, "Withdrawn", closed),
         "rejected" => review(
             Mark::Stopped,
             "Rejected",

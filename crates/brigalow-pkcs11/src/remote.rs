@@ -84,6 +84,7 @@ fn unsigned(state: RequestState, failure: Option<&str>, id: Uuid) -> Why {
         (RequestState::Gating | RequestState::Signing, _) => return format!("Request {id} isn\u{2019}t finished after five minutes, and may still be signed. {LOOK_FIRST}"),
         (RequestState::Expired, _) => "nobody approved it in time",
         (_, Some("approval_denied")) => "a reviewer said no",
+        (_, Some("withdrawn")) => "whoever sent it withdrew it",
         (_, Some("key_off")) => "the signing key has been turned off",
         (_, Some("certificate_expired")) => "the signing certificate has expired",
         (_, Some("timestamp_unavailable")) => "the timestamp service isn\u{2019}t available",
