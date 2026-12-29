@@ -478,9 +478,11 @@ pub fn valid_name(name: &str) -> bool {
         && !name.starts_with(' ')
         && !name.ends_with(' ')
         && !stem.trim_matches(|c| matches!(c, ' ' | '.')).is_empty()
-        && name
-            .chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '.' | '-' | '_' | '(' | ')'))
+        && name.chars().all(|c| {
+            (c.is_alphanumeric() || matches!(c, ' ' | '.' | '-' | '_' | '(' | ')'))
+                // Some letters can't be seen.
+                && !crate::text::disguises(c)
+        })
 }
 /// The most files one folder can have. A bigger one can be sent a part at a time.
 pub const MAX_FOLDER_FILES: usize = 1000;

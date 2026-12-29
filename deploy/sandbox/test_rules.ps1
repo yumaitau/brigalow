@@ -440,6 +440,15 @@ $review += @(
     # Signed as a script, then given the name of a manifest.
     '@{ ModuleVersion = "1.0"; RootModule = "evil.dll" }', 'if (@{}) { @{ RootModule = "evil.dll" } }', '@{ ("Root" + "Module") = "evil.dll" }', 'Write-Host "x"; @{ ("Root" + "Module") = "evil.dll" }', '@{ a = 1 }; @{ ScriptsToProcess = "evil.ps1" }', '@{ SchemaVersion = "2.0.0.0"; StartupScript = "C:\x\evil.ps1" }'
 )
+# Names that look like others: a letter from another alphabet, or one that can't be seen at all.
+$review += @(
+    ('$path = "a"; $p' + [char]0x0430 + 'th = "b"; Write-Output $path'), ('param($Server) Write-Output $Serv' + [char]0x0435 + 'r'), ('function Get-D' + [char]0x0430 + 'te { 1 }; Get-D' + [char]0x0430 + 'te'),
+    ('$total = 1; $total' + [char]0x3164 + ' = 2; Write-Output $total'), ('$x' + [char]0x115F + ' = 1; Write-Output $x'), ('Write-Output "ok' + [char]0xFFA0 + '"'), ('Write-Output "a" # ' + [char]::ConvertFromUtf32(0xE0041)),
+    ('$h = @{}; Write-Output $h.N' + [char]0x0430 + 'me')
+)
+$clean += @(
+    ('Write-Output "' + [string]::new([char[]](0x041F, 0x0440, 0x0438)) + '" # ' + [string]::new([char[]](0x03B1, 0x03B2)))
+)
 $clean += @(
     'function Get-DiskReport { 1 }; Get-DiskReport', 'function Test-LocalThing { 1 }; Test-LocalThing', 'function Get-Total { 1 }; if (Get-Command git.exe -ErrorAction Ignore) { }; Get-Total', 'function Get-Total { 1 }; if (Get-Command Get-FileHash -ErrorAction Ignore) { }; Get-Total',
     'function Write-Log([string]$Text) { Write-Output $Text }; Write-Log "x"', '$k = "a"; $h = @{ $k = 1 }; Write-Output $h', '$h = @{ RootModule = "My.psm1" }; Write-Output $h', 'function Show { 1 }; Write-Output 1',
@@ -475,6 +484,11 @@ $path = Join-Path ([IO.Path]::GetTempPath()) 'many.ps1'
 [IO.File]::WriteAllText($path, ((1..5 | ForEach-Object { "function Set-Thing$_ { $_ }" }) -join "`n") + "`nGet-Volume`n" + ((1..5 | ForEach-Object { "Set-Thing$_" }) -join "`n"))
 $many = @((& "$PSScriptRoot/analyse.ps1" $path | ConvertFrom-Json).findings | Where-Object rule -eq 'not-plain')
 if ($many.Count -ne 1 -or $many[0].line -ne 7 -or $many[0].detail -notlike '*Set-Thing1, Set-Thing2 and 3 more') { $failed++; Write-Output "WRONG (many): $($many.detail -join ',')" }
+# Accented names are ordinary ones. Saved with a marker, as Windows PowerShell needs.
+$path = Join-Path ([IO.Path]::GetTempPath()) 'accents.ps1'
+[IO.File]::WriteAllText($path, ('$caf' + [char]0x00E9 + ' = 1; $d' + [char]0x00FC + 'rr = 2; Write-Output $caf' + [char]0x00E9 + ' $d' + [char]0x00FC + 'rr'), [Text.UTF8Encoding]::new($true))
+$named = @((& "$PSScriptRoot/analyse.ps1" $path | ConvertFrom-Json).findings)
+if ($named.Count) { $failed++; Write-Output "WRONG (accents): $($named.detail -join ',')" }
 # The sandbox starts the rules by themselves for each upload, which isn't quite the same as calling them from here.
 $path = Join-Path ([IO.Path]::GetTempPath()) 'alone.ps1xml'
 [IO.File]::WriteAllText($path, '<Types><Type><Name>x; Remove-Item C:\a #</Name></Type></Types>')
@@ -487,6 +501,6 @@ foreach ($code in $secrets) {
     # Findings are shown to everyone who can open the file, and go in emails and logs.
     if ("$($found.detail)" -match 'Winter|Ab3Ab3|EXAMPLE') { $failed++; 'A finding repeated the password' }
 }
-$total = 3 + $secrets.Count + $reads.Count + $notJustReads.Count + $clean.Count + $review.Count + $tricks.Count + $block.Count + $loads.Count + $plain.Count + $layouts.Count + $riskyLayouts.Count + $blockedLayouts.Count
+$total = 4 + $secrets.Count + $reads.Count + $notJustReads.Count + $clean.Count + $review.Count + $tricks.Count + $block.Count + $loads.Count + $plain.Count + $layouts.Count + $riskyLayouts.Count + $blockedLayouts.Count
 Write-Output "$($total - $failed) of $total script rules correct"
 exit [int]($failed -gt 0)
