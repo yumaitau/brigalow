@@ -21,7 +21,7 @@
 
 5.  Open their page once more. If a role you took out of a group now has a tick box, it was given in Brigalow as well. Untick it and save.
 
-6.  If they’re no longer an administrator and their page says that API tokens they made still work, ask them what uses each one, or look for the note made when it was created. If one is still needed, make a new one from your own account and put it in place. Then turn the old one off (*Administrator Guide*, “Turn a token off”).
+6.  If they’re no longer an administrator and their page says that API tokens they made still work, find out what uses each one: ask them, or choose **See what it did** beside it on **Users**. If one is still needed, make a new one from your own account and put it in place. Then turn the old one off (*Administrator Guide*, “Turn a token off”).
 
 **Check it worked.** Their page shows only the roles they should have.
 

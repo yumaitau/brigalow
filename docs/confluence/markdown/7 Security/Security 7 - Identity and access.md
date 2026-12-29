@@ -7,7 +7,7 @@
 - **Sign-in** uses OpenID Connect with PKCE through your identity provider. Brigalow never sees a password.
 - **Each answer is checked:** its signature, who issued it, who it’s for, when it expires, and that this browser asked for it.
 - **People are identified by their permanent ID,** not their name or email address, which can change or be reused.
-- **Sessions** last an hour at most. The token is stored only as a hash.
+- **Sessions** last an hour at most. The token is stored only as a hash, and that record is deleted 30 days after the session ends. The audit log still says who signed in.
 - **Changing or blocking someone** ends their sessions at the same moment.
 - **Multi-factor authentication** is up to Entra ID. Require it there.
 

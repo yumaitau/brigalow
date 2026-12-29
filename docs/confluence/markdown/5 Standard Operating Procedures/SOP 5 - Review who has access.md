@@ -24,7 +24,7 @@
 
 4.  Change or block people with SOPs 2 and 3.
 
-5.  Look for API tokens nobody needs. **Users** lists the ones that still work under **API tokens**, with who made each one and when it stops working. To turn one off, see the *Administrator Guide*, guide 12.
+5.  Look for API tokens nobody needs. **Users** lists the ones that still work under **API tokens**, with who made each one, when it was last used and when it stops working. **See what it did** shows the files it sent, which usually tells you what uses it. If **Last used** says **Not since the last update**, Brigalow doesn’t know about earlier use, so always look there first. To turn one off, see the *Administrator Guide*, guide 12.
 
 **Check it worked.** The list matches what the system owner agreed to.
 
