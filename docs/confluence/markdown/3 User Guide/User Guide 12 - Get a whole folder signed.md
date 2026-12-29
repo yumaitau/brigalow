@@ -62,6 +62,8 @@ Once everything is sent, you can close the page. If your organisation has turned
 
 If two files have the same name and are exactly the same inside, Brigalow checks and signs them once, and gives you both back.
 
+**If two paths differ only in capital letters,** such as `Print/Get-Report.ps1` and `print/get-report.ps1`, Brigalow takes the first and leaves out the other. Linux and Git keep both, but Windows can’t, so one would replace the other when you extract the signed copies. Rename one, then send them as a new folder.
+
 ## 12.5 Use the signed copies
 
 1.  On the folder’s page, download the signed copies. They come as a `.zip` file with the same folders inside. A big folder has several.

@@ -49,7 +49,9 @@ def status(upload):
             upload["status"] = "signed"
             upload["key"] = key_state["current"]
     elif upload["status"] == "awaiting_approval" and b"APPROVED_SOON" in upload["content"]:
-        # A reviewer who decides while the build is still running.
+        # A reviewer who decides while the build is still running. It takes a moment to sign.
+        upload["status"] = "signing"
+    elif upload["status"] == "signing":
         upload["status"] = "signed"
         upload["key"] = key_state["current"]
     return upload["status"]
@@ -220,7 +222,7 @@ class Handler(BaseHTTPRequestHandler):
             # A name nobody sent, which must never be written anywhere.
             each.append({"path": "../escaped.ps1", "id": str(uuid.uuid4()), "status": "signed", "message": "", "sha256": "", "settled": True})
             count = lambda *names: sum(e["status"] in names for e in each[:-1])
-            counts = {"files": len(files), "busy": count("scanning"), "review": count("awaiting_approval"), "signed": count("signed"), "stopped": count("blocked", "failed"), "left_out": count("left_out")}
+            counts = {"files": len(files), "busy": count("scanning", "signing"), "review": count("awaiting_approval"), "signed": count("signed"), "stopped": count("blocked", "failed"), "left_out": count("left_out")}
             return self.answer(200, {"id": what[1], "name": folder["name"], "reference": folder["reference"], "expected": folder["expected"], "all_sent": folder["all_sent"], "counts": counts, "files": each})
         if what[2:] == ["files"]:
             path = unquote(query["path"])

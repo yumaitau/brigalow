@@ -14,6 +14,9 @@ For a Word, Excel or PowerPoint file, read guide 8 as well. For a program or ins
 
 1.  Choose **Approvals**. The orange number is how many are waiting for you.
 2.  Under **Waiting for you**, choose a file. The most urgent is first, and **Review the next file** opens it.
+    - **Changed since it was last signed** means there’s an earlier signed version, and the file’s page shows what’s different.
+    - **Changed since it was rejected** means a reviewer said no to the last one. Its page says why.
+    - **API token made by** someone means a script or a build system sent it, using a token that person made. They can’t approve it.
 
 ![The Approvals page](images/approvals.png)
 
@@ -124,6 +127,10 @@ The author sees your reason, your name and the time. Everyone else who can open 
 | “No” | “It deletes profiles without listing them first. Add a preview, then ask for confirmation” |
 
 One rejection stops the request, even if someone else has approved it.
+
+**If you’re signed out while you’re reading,** your decision isn’t saved. Sign in again, and Brigalow takes you back to the file. A reason you’d started typing is still there when you choose **Reject** again, as long as you use the same browser tab.
+
+**If someone decides before you do,** your page can be out of date. When you choose a button, it says **This was already decided**, who decided and what they said. Your choice isn’t used. If they approved something you’d have rejected, open the file and choose **Stop this file**.
 
 ## 5.9 If a signed file needs a reviewer
 

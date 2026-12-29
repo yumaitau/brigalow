@@ -12,7 +12,7 @@
 | Do signed files survive being downloaded and saved? | Downloaded, yes. **Saving a signed script in some editors can break it** | Section 7 |
 | Does it run in Azure, in Australia, with the key in an HSM? | Yes | Section 10 |
 | Do the automated tests pass? | Yes. There are more than 300, and all have to pass before every release | Section 11 |
-| What happens when someone attacks it or gets it wrong? | We tried, and fixed two faults that let a file be signed when it shouldn’t have been | Section 12 |
+| What happens when someone attacks it or gets it wrong? | We tried twice, and fixed what we found. Two faults had let a file be signed when it shouldn’t have been | Section 12 |
 | Has an outside company tested its security? | **No** | Section 14 |
 
 > **Note:** **Two settings do most of the work.** Brigalow marks good files. Windows stops the others, and only after you turn on App Control and set `AllSigned` by Group Policy. Without App Control, an altered program still ran.

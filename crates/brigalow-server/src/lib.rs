@@ -177,6 +177,8 @@ pub fn application(state: AppState) -> Router {
         .route("/orgs/{org}/requests", get(approvals::queue))
         .route("/orgs/{org}/requests/{id}", get(approvals::page))
         .route("/orgs/{org}/requests/{id}/decisions", post(approvals::form))
+        // The same, from a script's own page, so that anyone who has to sign in first comes back to it.
+        .route("/orgs/{org}/scripts/{id}/decisions", post(approvals::form))
         .route(web::TENANT_MUTATIONS[0].1, post(web::create_project))
         .route(web::TENANT_MUTATIONS[1].1, post(web::issue_token))
         .route(web::TENANT_MUTATIONS[2].1, delete(web::revoke_token))

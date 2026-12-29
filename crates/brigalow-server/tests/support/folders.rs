@@ -490,7 +490,7 @@ pub(crate) async fn a_token_can_send_one(f: &Fixture, tokens: [&str; 2], reviewe
     let late = format!("csrf={}&decision=deny&reason=Too+late", reviewer.1);
     let late = Request::builder()
         .method("POST")
-        .uri(format!("/orgs/{org}/requests/{id}/decisions"))
+        .uri(format!("/orgs/{org}/scripts/{id}/decisions"))
         .header("origin", "https://brigalow.test")
         .header("cookie", &reviewer.0)
         .header("content-type", "application/x-www-form-urlencoded")

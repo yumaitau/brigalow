@@ -507,7 +507,7 @@ pub(crate) struct Accepted {
     unix: bool,
 }
 /// Why a file in a folder wasn't taken, when Windows couldn't tell its name from another one's.
-pub(crate) const TWIN: &str = "Another file in this folder has the same name, apart from capital letters. Windows can keep only one of them. Rename one, then send them as a new folder.";
+pub(crate) const TWIN: &str = "Another file in this folder has the same name, apart from capital letters. Windows can keep only one of them. If you have both, rename one. Then send them as a new folder.";
 /// Why a file wasn't taken.
 pub(crate) enum Refused {
     /// Something about the file, in words for whoever sent it.

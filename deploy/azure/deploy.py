@@ -38,7 +38,7 @@ def sign_in_settings(text: str) -> dict:
         try:
             value = str(uuid.UUID(value))
         except ValueError:
-            raise SystemExit(f"Nothing was changed. In entra.json, {name} should be {about}, but it's {value!r}. Fix what went wrong in section 6 of the guide, then make entra.json again")
+            raise SystemExit(f"Nothing was changed. In entra.json, {name} should be {about}, but it's {value!r}. Fix what went wrong in the step called Connect Microsoft Entra ID, then make entra.json again")
         if value in seen:
             raise SystemExit(f"Nothing was changed. In entra.json, {name} and {seen[value]} have the same ID. Each role needs a group of its own")
         seen[value] = name

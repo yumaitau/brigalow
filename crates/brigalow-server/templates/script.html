@@ -118,7 +118,7 @@
 <div class="actions">{% if self.on_hold() %}<button data-slot="button" data-variant="destructive" name="do" value="end" type="submit">End the hold</button>{% else %}<button data-slot="button" name="do" value="hold" type="submit">Put on hold</button>{% endif %}<button data-slot="button" type="button" popovertarget="hold" popovertargetaction="hide">Cancel</button></div>
 </form>
 </div>{% endif %}
-{% if can_decide %}{% let asker = &who %}{% include "_decide.html" %}{% endif %}
+{% if can_decide %}{% let asker = &who %}{% let kind = "scripts" %}{% include "_decide.html" %}{% endif %}
 {% if let Some(News { can_stop: true, can_read, found_at, .. }) = &news %}<section class="panel decide" aria-labelledby="read-heading">
 <div>{% if *can_read %}<h2 id="read-heading">Is it fine to use?</h2><p>It’s already signed. If it isn’t fine, stop it, and nobody can download it any more.</p>{% else %}<h2 id="read-heading">Found something wrong?</h2><p>A reviewer has said it’s fine. You can still stop it, and then nobody can download it any more.</p>{% endif %}{% if let Some(part) = &part %}<p data-part><strong>You’re looking at {{ part }}.</strong> Read the rest, or download it, before you decide.</p>{% endif %}</div>
 <div class="actions">{% if *can_read %}<form method="post" action="/orgs/{{ shell.org }}/scripts/{{ id }}/read"><input type="hidden" name="csrf" value="{{ shell.csrf }}"><input type="hidden" name="found" value="{{ found_at }}"><button data-slot="button" data-variant="solid" name="do" value="fine" type="submit">I’ve read it, and it’s fine</button></form>{% endif %}<button data-slot="button" data-variant="destructive" type="button" popovertarget="stop-it">Stop it</button></div>

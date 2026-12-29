@@ -1,16 +1,20 @@
-// Keeps a reason someone is typing, in this tab only. A session can end while they read a long script, and signing in
-// again would lose it. It's forgotten once the page no longer asks for one, and when the tab closes.
+// Keeps the reason someone is typing for a rejection, in this tab only. A session can end while they read a long script,
+// and signing in again would lose it. It's forgotten once the file has been decided, when they sign out, when someone
+// else signs in, and when the tab closes.
 (() => {
-  const start = `draft:${location.pathname}#`;
-  const boxes = [...document.querySelectorAll('textarea[name="reason"][id]')];
+  const who = document.querySelector('.topbar-person')?.textContent ?? '';
+  const key = `draft:${location.pathname}`;
+  const box = document.querySelector('textarea#reason');
   try {
-    for (const key of Object.keys(sessionStorage)) {
-      if (key.startsWith(start) && !boxes.some((box) => start + box.id === key)) sessionStorage.removeItem(key);
-    }
-    for (const box of boxes) {
-      box.value ||= sessionStorage.getItem(start + box.id) ?? '';
-      box.addEventListener('input', () => sessionStorage.setItem(start + box.id, box.value));
-    }
+    const forget = (which) => Object.keys(sessionStorage).filter(which).forEach((k) => sessionStorage.removeItem(k));
+    document.querySelector('form[action$="/logout"]')?.addEventListener('submit', () => forget((k) => k.startsWith('draft:')));
+    if (sessionStorage.getItem('draft:who') !== who) forget((k) => k.startsWith('draft:'));
+    if (!box) return forget((k) => k === key);
+    box.value ||= sessionStorage.getItem(key) ?? '';
+    box.addEventListener('input', () => {
+      sessionStorage.setItem('draft:who', who);
+      sessionStorage.setItem(key, box.value);
+    });
   } catch {
     // Some browsers don't let pages keep anything. Then it works as it did before.
   }

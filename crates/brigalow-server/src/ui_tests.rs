@@ -1895,13 +1895,10 @@ fn pages() -> Vec<(&'static str, String)> {
                 QueueTemplate {
                     shell: shell("requests"),
                     is_approver: true,
-                    mine: vec![
-                        waiting("Restart-PrintSpooler.ps1", "Sam Riley", None),
-                        Pending {
-                            before: Some("Changed since it was last signed"),
-                            ..waiting("Clear-TempFiles.ps1", "Alex Chen", None)
-                        },
-                    ],
+                    mine: vec![Pending {
+                        before: Some("Changed since it was last signed"),
+                        ..waiting("Restart-PrintSpooler.ps1", "Sam Riley", None)
+                    }],
                     others: vec![
                         waiting("Remove-StaleProfiles.ps1", "You", Some("Jo Nguyen")),
                         waiting("agent-2.4.1-x64-installer.msi", "Sam Riley", Some("Jo Nguyen or Priya Shah")),
