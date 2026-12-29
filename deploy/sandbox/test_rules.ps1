@@ -444,7 +444,9 @@ $review += @(
 $review += @(
     ('$path = "a"; $p' + [char]0x0430 + 'th = "b"; Write-Output $path'), ('param($Server) Write-Output $Serv' + [char]0x0435 + 'r'), ('function Get-D' + [char]0x0430 + 'te { 1 }; Get-D' + [char]0x0430 + 'te'),
     ('$total = 1; $total' + [char]0x3164 + ' = 2; Write-Output $total'), ('$x' + [char]0x115F + ' = 1; Write-Output $x'), ('Write-Output "ok' + [char]0xFFA0 + '"'), ('Write-Output "a" # ' + [char]::ConvertFromUtf32(0xE0041)),
-    ('$h = @{}; Write-Output $h.N' + [char]0x0430 + 'me')
+    ('$h = @{}; Write-Output $h.N' + [char]0x0430 + 'me'),
+    ('$f' + [char]0x0131 + 'le = 1; Write-Output $f' + [char]0x0131 + 'le'), ('$al' + [char]0x01C0 + ' = 1; Write-Output $al' + [char]0x01C0), ('$n' + [char]0x0661 + ' = 1; Write-Output $n' + [char]0x0661),
+    ('Write-Output "a' + [char]0x00AD + 'b"'), ('Write-Output "a" # b' + [char]0x034F), ('Write-Output "a' + [char]0x061C + 'b"'), ('Write-Output "a' + [char]0x180E + 'b"')
 )
 $clean += @(
     ('Write-Output "' + [string]::new([char[]](0x041F, 0x0440, 0x0438)) + '" # ' + [string]::new([char[]](0x03B1, 0x03B2)))

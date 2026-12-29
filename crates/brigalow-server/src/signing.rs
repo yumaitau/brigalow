@@ -265,12 +265,13 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
     use brigalow_crypto::Error as Crypto;
     use brigalow_store::Error;
     let tenant = state.store.tenant(org);
-    let mut request = loop {
-        let Some(request) = take(&tenant, id).await? else {
+    let (mut request, mark) = loop {
+        let mark = Uuid::new_v4();
+        let Some(request) = take(&tenant, id, mark).await? else {
             return Ok(None);
         };
         if request.state == RequestState::Signing {
-            break request;
+            break (request, mark);
         }
         if matches!(request.state, RequestState::Failed | RequestState::Rejected) {
             state.notifications.finished(&tenant, &request);
@@ -308,10 +309,15 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
             return Ok(Some(next));
         }
     };
-    let (still, _) = persist(|| unchanged(&tenant, &request), &SAVE_AGAIN[..5]).await;
-    let result = match still? {
-        true => produce(state, &request).await,
-        false => Err(Unsigned::Changed),
+    let (still, _) = persist(|| unchanged(&tenant, id, &request), &SAVE_AGAIN[..5]).await;
+    let result = match still {
+        Ok(true) => produce(state, &request).await,
+        Ok(false) => Err(Unsigned::Changed),
+        // Nothing has been signed, so it goes back in the queue instead of failing after ten minutes.
+        Err(e) => {
+            put_back(&tenant, id, mark).await;
+            return Err(e.into());
+        }
     };
     match result {
         Ok((output, timestamp, attestation, chain)) => {
@@ -378,24 +384,28 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
 async fn take(
     tenant: &brigalow_store::Tenant,
     id: Uuid,
+    mark: Uuid,
 ) -> std::result::Result<Option<SignRequest>, brigalow_store::Error> {
-    use brigalow_store::Error;
-    let mark = Uuid::new_v4();
     let taken = within(PATIENCE, tenant.claim_signing_job(id, mark)).await;
-    if matches!(taken, Err(Error::Unreachable)) {
-        for wait in &SAVE_AGAIN {
-            tokio::time::sleep(*wait).await;
-            match within(SAVE_LIMIT, tenant.hand_back(id, mark)).await {
-                Err(Error::Unreachable) => {}
-                Ok(true) => {
-                    tracing::info!(%id, "the database didn't answer while this request was being taken, so it's back in the queue");
-                    break;
-                }
-                _ => break,
-            }
-        }
+    if matches!(taken, Err(brigalow_store::Error::Unreachable)) {
+        put_back(tenant, id, mark).await;
     }
     taken
+}
+/// Puts a request that nothing has been signed for back in the queue, once the database answers.
+async fn put_back(tenant: &brigalow_store::Tenant, id: Uuid, mark: Uuid) {
+    use brigalow_store::Error;
+    for wait in &SAVE_AGAIN {
+        tokio::time::sleep(*wait).await;
+        match within(SAVE_LIMIT, tenant.hand_back(id, mark)).await {
+            Err(Error::Unreachable) => {}
+            Ok(true) => {
+                tracing::info!(%id, "the database didn't answer before this request was signed, so it's back in the queue");
+                break;
+            }
+            _ => break,
+        }
+    }
 }
 /// Two minutes of waiting, and up to ten seconds more for each try. Another server gives up on a request ten minutes after it was started.
 pub(crate) const SAVE_AGAIN: [std::time::Duration; 8] = {
@@ -586,9 +596,12 @@ enum Unsigned {
 /// stop someone who adds rows of their own, but it does stop a change to one that's there.
 async fn unchanged(
     tenant: &brigalow_store::Tenant,
+    id: Uuid,
     request: &SignRequest,
 ) -> std::result::Result<bool, brigalow_store::Error> {
-    let id = request.submission.request_id;
+    if request.submission.request_id != id {
+        return Ok(false);
+    }
     let Some((policy, decisions)) = tenant.fixed_facts(id).await? else {
         return Ok(false);
     };

@@ -430,11 +430,11 @@ We've tested signed files in Office 2024, and in Excel in Microsoft 365 Apps. Do
 
 ## Accept programs and installers
 
-People can then upload `.exe`, `.dll` and `.msi` files of up to 50 MB each. They have to say where each one came from, and a reviewer decides on every one.
+People can then upload `.exe`, `.dll`, `.ocx` and `.msi` files of up to 50 MB each. They have to say where each one came from, and a reviewer decides on every one.
 
 1. Add `--programs` to `$W/app-command` and run it. If you use `--macros`, keep that too.
 2. On the **Users** page, check who can upload programs and installers. Anyone who could already upload every type of file can upload these too.
-4. Do the test in SOP 20 before anyone relies on it.
+3. Do the test in SOP 20 before anyone relies on it.
 
 ![The Scripts page when Office files and programs are both turned on](images/program-upload.png)
 

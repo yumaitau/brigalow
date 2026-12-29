@@ -1642,15 +1642,17 @@ $patterns = @(
     @('dynamic-code', 'medium', '(?i)\b(get_)?(InvokeProvider|InvokeCommand|SessionState|SessionStateProxy|ExecutionContext|PSDefaultParameterValues)\b|\bExpandP\w*\s+["'']?ScriptBlock\b', "Mentions PowerShell's own controls, which can change files or run other code"),
     @('control-codes', 'medium', '(?i)\[char\]\s*["''(]*(27|0x0*1b|0x0*9[0-9a-f]|14[4-9]|15[0-9])\b', 'Sends control codes to the window, which can do more than change colours'),
     @('control-codes', 'medium', '(?i)(%|\\x|\\u\{?0*|&#x0*)(07|1b|9b)(?![0-9a-z])|&#0*(7|27|155);|\\(e\]|e\[|033)', 'Has a code for a character that gives the window an order'),
-    @('hidden-characters', 'medium', '[\x00-\x08\x0B\x0E-\x1F\x7F\u115F\u1160\u200B-\u200F\u202A-\u202E\u2060-\u2069\u3164\uFEFF\uFFA0]|\uDB40[\uDC00-\uDC7F]', 'Has characters nobody can see, which can make code look like something else'),
+    @('hidden-characters', 'medium', '[\x00-\x08\x0B\x0E-\x1F\x7F\u00AD\u034F\u061C\u115F\u1160\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2069\u3164\uFEFF\uFFA0]|\uDB40[\uDC00-\uDC7F]', 'Has characters nobody can see, which can make code look like something else'),
     @('dynamic-code', 'medium', '(?i)\.(EXTERNALHELP|FORWARDHELP|REMOTEHELPRUNSPACE)', 'Gets its help from another file or command'),
     @('dynamic-code', 'medium', '`(e|u\{)', 'Uses a backtick code that Windows PowerShell reads as something else'),
     @('drive-variable', 'medium', '(?i)\s-(ov|ev|wv|iv|pv|(Out|Error|Warning|Information|Pipeline)V\w*)[:\s]+["''(]*\+?(?!(script|local|private):\w+\b(?!:))[^\s;|)]*[:\\$(]', 'Saves output to something other than an ordinary variable'),
     @('log-tamper', 'high', '(?i)(wevtutil(\.exe)?\s+[''"]?(cl|clear-log)[''"]?\b|Clear-EventLog|Remove-EventLog)', 'Clears or removes event logs')
 )
 # A name in code with a letter from another alphabet can look exactly like an ordinary one, so "$pаth" with a Cyrillic "а"
-# is another variable than "$path". Text in quotes and comments can be in any language.
-$foreign = '[\p{L}-[\p{IsBasicLatin}\p{IsLatin-1Supplement}\p{IsLatinExtended-A}\p{IsLatinExtended-B}\p{IsLatinExtendedAdditional}\u115F\u1160\u3164\uFFA0]]'
+# is another variable than "$path". Only Latin letters can be in a name, with or without accents, and not the few of those
+# that pass for another letter or a line, such as a dotless i. The match has to be exact, because to one that ignores case,
+# the kelvin sign is a K. Text in quotes and comments can be in any language.
+$foreign = '[\u0080-\uFFFF-[\u00AA\u00B5\u00BA\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u0130\u0132-\u017E\u0180-\u01BF\u01C4-\u0236\u0238-\u024F\u1E00-\u1EFF]]'
 $named = $ast.FindAll({ param($n)
         $n -is [System.Management.Automation.Language.VariableExpressionAst] -or $n -is [System.Management.Automation.Language.CommandAst] -or $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -or
         $n -is [System.Management.Automation.Language.ParameterAst] -or $n -is [System.Management.Automation.Language.CommandParameterAst] -or $n -is [System.Management.Automation.Language.MemberExpressionAst] }, $true)
@@ -1661,9 +1663,9 @@ foreach ($n in $named) {
     elseif ($n -is [System.Management.Automation.Language.ParameterAst]) { $n.Name.VariablePath.UserPath }
     elseif ($n -is [System.Management.Automation.Language.CommandParameterAst]) { $n.ParameterName }
     elseif ($n.Member -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $n.Member.Value }
-    if ($name -and $name -match $foreign) {
-        $shown = -join ($name.ToCharArray() | ForEach-Object { if ([string]$_ -match $foreign) { '<U+{0:X4}>' -f [int]$_ } else { $_ } })
-        Add-Finding 'lookalike-characters' 'medium' "A name uses a letter from another alphabet, which can look like an ordinary one: $shown" $n.Extent.StartLineNumber
+    if ($name -and $name -cmatch $foreign) {
+        $shown = -join ($name.ToCharArray() | ForEach-Object { if ([string]$_ -cmatch $foreign) { '<U+{0:X4}>' -f [int]$_ } else { $_ } })
+        Add-Finding 'lookalike-characters' 'medium' "A name uses a character that can look like an ordinary letter, digit or dash: $shown" $n.Extent.StartLineNumber
     }
 }
 foreach ($t in $seen.Texts) {

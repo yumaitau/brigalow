@@ -87,8 +87,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(Some(request))
     }
-    /// Puts a request back in the queue if it was taken with this mark and still is. Only for a server that never heard
-    /// whether it got the request, so it can't have started on it. Returns whether there was anything to put back.
+    /// Puts a request back in the queue if it was taken with this mark and still is. Only for a server that hasn't
+    /// signed anything for it yet. Returns whether there was anything to put back.
     pub async fn hand_back(&self, id: Uuid, mark: Uuid) -> Result<bool, Error> {
         let mut tx = self.begin().await?;
         // Taking a request needs this lock too. So if the database is still busy with that, this waits for it to finish.
