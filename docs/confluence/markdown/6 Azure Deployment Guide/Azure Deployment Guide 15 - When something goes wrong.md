@@ -21,7 +21,7 @@ More problems that come up during an install:
 | `Waiting for Azure to let` a job read its passwords | Nothing. A new permission can take a few minutes, and the tool tries again by itself |
 | `VaultAlreadyExists`, or a message about a deleted vault | You’ve installed in this resource group before. Use a different resource group name, or recover the old vault |
 | `--work must be private (0700)` | Run `chmod 700 "$W"` |
-| Loading the certificate returns 422 | The certificate isn’t for this key, isn’t for code signing, or has expired. Load the signing certificate first in the list |
+| Loading the certificate returns 422 | The certificate isn’t for this key, isn’t for code signing, or has expired. Load the signing certificate first in the list. If the reply says what Brigalow can’t check in the certificate, it can’t use that authority (section 9) |
 | Activating the key returns 409 | The certificates don’t lead to `root.pem`. Load them again with every issuing certificate. If `root.pem` was wrong, replace it and run `app-command` first |
 | Every script says **Couldn’t finish** | Look in the sandbox resource group. The usual causes are a quota for Container Instances or a policy that blocks them. If it’s empty, run `az provider register --subscription "$S" -n Microsoft.ContainerInstance --wait` |
 | Every script waits for review | The checks are being careful. Try one that only prints text |
