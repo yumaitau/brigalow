@@ -232,6 +232,11 @@ fn fault(code: &str) -> (&'static str, bool) {
         "release_window_required_or_exhausted" => ("No release window was open.", false),
         "key_off" => ("Your organisation has turned off the signing key.", false),
         "certificate_expired" => ("The signing certificate has expired.", false),
+        "timestamp_unavailable" => ("The timestamp service isn\u{2019}t available.", true),
+        "timestamp_untrusted" => (
+            "The timestamp service sent an answer that couldn\u{2019}t be trusted.",
+            true,
+        ),
         "intake_not_configured"
         | "intake_policy_invalid"
         | "key_binding"
@@ -867,6 +872,8 @@ mod tests {
             "key_binding",
             "key_off",
             "certificate_expired",
+            "timestamp_unavailable",
+            "timestamp_untrusted",
             "role",
             "claim:repository",
             "attestation_claims_required",

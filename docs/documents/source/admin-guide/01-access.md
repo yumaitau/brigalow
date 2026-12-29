@@ -1099,6 +1099,8 @@ Your organisation's logo can appear beside its name. It has to be a PNG or SVG f
 | Someone in the right group has no roles | They joined after signing in. Or they're in more than about 200 groups, and Entra ID didn't list them. Their page on **Users** says if that's why | Ask them to sign in again. If that doesn't help, give the role on the **Users** page |
 | **Couldn't finish**, once | A sandbox didn't start | Ask them to upload it again |
 | **Couldn't finish**, every time | Sandboxes can't start. The registry, network or Azure quota may have changed | Look at the sandbox resource group, whose name ends in `-sandbox` |
+| **The timestamp service sent an answer that couldn't be trusted**, every time | The service now signs with another certificate, or the one Brigalow was given has expired | Check with the service that the change is real. Then replace `signer.pem`, and `root.pem` if that changed too, and run `app-command` again (*Azure Deployment Guide*, **Add timestamps**) |
+| **The timestamp service isn't available** | It's busy, or the site can't reach it. Brigalow has already asked up to four times. Or someone turned timestamps off with `--turn-off tsa` | Upload the file again later. If it keeps happening, check the service, the network and `app-command` |
 | Everything needs review | That's normal for scripts that change things, and for all Office files, programs and installers | Read guide 3 in the *User Guide* |
 | Uploads stay on **Checking** longer than usual | A program or installer is being checked, and each one is checked alone | Wait. The others start when it's finished |
 | Every Office file or program **couldn't finish**, but scripts are fine | The sandbox image is too old to know about them | Rebuild it with SOP 12 |

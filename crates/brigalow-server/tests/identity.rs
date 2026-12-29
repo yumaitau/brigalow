@@ -2133,9 +2133,10 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
             tsa: Some(tsa),
         })
     };
-    let (busy, down) = (
+    let (busy, down, wrong) = (
         with_timestamps(timestamps("busy", 3)),
         with_timestamps(timestamps("down", 3)),
+        with_timestamps(timestamps("bad-signature", 1)),
     );
     // A service that turns two tries away gives a timestamp on the third.
     f.router = busy;
@@ -2144,7 +2145,16 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
     assert_eq!(result.0, 201, "{}", result.2);
     let patient: SignRequest = serde_json::from_str(&result.2).unwrap();
     assert!(patient.output.is_some() && patient.timestamp.is_some());
-    // One that never answers gives nothing.
+    // One whose answer can't be trusted gives nothing, and neither does one that never answers. Each says which it was.
+    f.router = wrong;
+    let refused = input(policy.id);
+    let refused_id: Uuid = serde_json::from_value(refused["request_id"].clone()).unwrap();
+    let result = request(&f, "POST", &submit, None, Some(&token), None, refused).await;
+    assert_eq!(result.0, 502);
+    let refused = f.store.tenant(org).sign_request(refused_id).await;
+    let refused = refused.unwrap().unwrap();
+    assert_eq!(refused.failure.as_deref(), Some("timestamp_untrusted"));
+    assert!(refused.output.is_none() && refused.timestamp.is_none());
     f.router = down;
     let failed = input(policy.id);
     let failed_id: Uuid = serde_json::from_value(failed["request_id"].clone()).unwrap();
@@ -2159,6 +2169,7 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
         .unwrap()
         .unwrap();
     assert_eq!(stored.state, RequestState::Failed);
+    assert_eq!(stored.failure.as_deref(), Some("timestamp_unavailable"));
     assert!(stored.output.is_none());
     assert!(stored.timestamp.is_none());
     // A reviewer's approval is saved even so. They see the file's page, which says what happened, and not an error.

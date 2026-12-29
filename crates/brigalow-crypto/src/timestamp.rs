@@ -52,7 +52,8 @@ pub fn verify(
         PkiStatus::Accepted | PkiStatus::GrantedWithMods
     ) || response.status.fail_info.is_some()
     {
-        return Err(Error::Certificate);
+        // It said no. That's often because it's busy, so it's worth asking again.
+        return Err(Error::Backend);
     }
     let token = response.time_stamp_token.ok_or(Error::Certificate)?;
     if token.content_type != oid("1.2.840.113549.1.7.2") {
@@ -557,6 +558,15 @@ mod tests {
                 );
             }
         }
+    }
+    #[test]
+    fn a_refusal_is_worth_asking_again_but_nonsense_is_not() {
+        let asked = request(b"signature").unwrap();
+        // Just a status: 2, which means it was rejected.
+        let refusal = [0x30, 5, 0x30, 3, 2, 1, 2];
+        let answer = |bytes: &[u8]| verify(bytes, &asked, &[], &[], 0);
+        assert!(matches!(answer(&refusal), Err(Error::Backend)));
+        assert!(matches!(answer(b"nonsense"), Err(Error::Certificate)));
     }
     #[test]
     fn client_rejects_empty_or_invalid_signer_and_anchors() {

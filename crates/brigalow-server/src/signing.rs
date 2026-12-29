@@ -262,6 +262,7 @@ fn told(
     }
 }
 async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignRequest>> {
+    use brigalow_crypto::Error as Crypto;
     use brigalow_store::Error;
     let tenant = state.store.tenant(org);
     let mut request = loop {
@@ -327,11 +328,16 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
             tracing::warn!(%org, %id, error = %e, "signing failed");
             request.state = RequestState::Failed;
             let key = request.key.as_ref();
-            let ended = matches!(e, brigalow_crypto::Error::Certificate)
-                && key.is_some_and(|k| crate::manage::has_ended(k, crate::auth::now()));
-            let code = match ended {
-                true => "certificate_expired",
-                false => "signing_or_timestamp_failed",
+            let ended = || key.is_some_and(|k| crate::manage::has_ended(k, crate::auth::now()));
+            let code = match e {
+                Unsigned::Timestamp(Crypto::Backend | Crypto::Unavailable) => {
+                    "timestamp_unavailable"
+                }
+                Unsigned::Timestamp(Crypto::Certificate | Crypto::Algorithm) => {
+                    "timestamp_untrusted"
+                }
+                Unsigned::Key(Crypto::Certificate) if ended() => "certificate_expired",
+                _ => "signing_or_timestamp_failed",
             };
             request.failure = Some(code.into());
         }
@@ -560,6 +566,14 @@ type Produced = (
     Option<serde_json::Value>,
     Option<Vec<Vec<u8>>>,
 );
+/// Which part of signing failed.
+#[derive(Debug, thiserror::Error)]
+enum Unsigned {
+    #[error("{0}")]
+    Key(#[from] brigalow_crypto::Error),
+    #[error("timestamp: {0}")]
+    Timestamp(brigalow_crypto::Error),
+}
 /// The key that signs this request's attestation, if it may be used right now.
 async fn attestor(
     state: &AppState,
@@ -590,13 +604,13 @@ async fn attestor(
 async fn produce(
     state: &AppState,
     request: &SignRequest,
-) -> std::result::Result<Produced, brigalow_crypto::Error> {
+) -> std::result::Result<Produced, Unsigned> {
     use brigalow_crypto::{certificates, cms, Error};
     let service = state.keys.as_ref().ok_or(Error::Unavailable)?;
     let key = request.key.as_ref().ok_or(Error::Unavailable)?;
     let policy = request.policy.as_ref().ok_or(Error::Unavailable)?;
     if key.backend != service.id {
-        return Err(Error::Unavailable);
+        return Err(Error::Unavailable.into());
     }
     let managed = service.backend.managed(&key.key);
     let now = u64::try_from(crate::auth::now()).map_err(|_| Error::Backend)?;
@@ -608,17 +622,17 @@ async fn produce(
     // Managed certificates arrive with the signature and are checked then.
     if managed {
         if key.profile_ekus.is_empty() {
-            return Err(Error::Certificate);
+            return Err(Error::Certificate.into());
         }
     } else if key.chain.is_empty() {
         if need_trusted {
-            return Err(Error::Certificate);
+            return Err(Error::Certificate.into());
         }
     } else {
         let roots: Vec<_> = service.anchors.iter().map(|a| a.der.clone()).collect();
         let trust = certificates::validate_chain(&key.public_key, &key.chain, &roots, now)?;
         if need_trusted && !certificates::release_allowed(trust) {
-            return Err(Error::Certificate);
+            return Err(Error::Certificate.into());
         }
     }
     if policy.attestation {
@@ -670,7 +684,9 @@ async fn produce(
         };
         match result {
             Ok(t) => token = Some(t),
-            Err(e) if policy.timestamp == Timestamp::Required => return Err(e),
+            Err(e) if policy.timestamp == Timestamp::Required => {
+                return Err(Unsigned::Timestamp(e));
+            }
             Err(_) => {}
         }
     }

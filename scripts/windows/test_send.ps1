@@ -268,7 +268,7 @@ try {
 
     & $put 'TsaDown.ps1' "TSA_DOWN`r`n"
     $tsaOne = & $one 'Code [1]/TsaDown.ps1'
-    Check 'signing failure code is reported in plain English in -OneFile' ($tsaOne.Code -eq 3 -and (& $marks $tsaOne 'TsaDown.ps1') -contains "1 error The signing service didn't respond.")
+    Check 'timestamp failure code is reported in plain English in -OneFile' ($tsaOne.Code -eq 3 -and (& $marks $tsaOne 'TsaDown.ps1') -contains "1 error The timestamp service isn't available.")
 
     # An answer can be lost after the file arrived. It's never sent twice, in this run or the next.
     $sends = { @(& $log | Where-Object { $_.What -eq 'one' }).Count }
@@ -436,7 +436,7 @@ try {
     $github = & $run @('-Pipeline') (Join-Path $work 'github') $src
     Check 'it works the same way on GitHub' ($github.Code -eq 2 -and @(& $log | Where-Object { $_.What -eq 'folder' })[0].Name -eq 'example-org tools, run 7' -and $github.Said -like '*::warning file=src/Two;?1?.ps1,line=1::*' -and [IO.File]::ReadAllText((Join-Path $work 'step.md')) -like '*Needs review*')
 
-    # Pipeline annotations for failed (key_off, signing_or_timestamp_failed) and blocked_since_signed without re-uploading.
+    # Pipeline annotations for failed (key_off, timestamp_unavailable) and blocked_since_signed without re-uploading.
     foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $null) }
     $diagSrc = Join-Path $repo 'diag'
     [void] [IO.Directory]::CreateDirectory($diagSrc)
@@ -450,7 +450,7 @@ try {
     Check 'a build emits errors for failed uploads with plain-English failure text' (
         $diag1.Code -eq 3 -and
         @($diagIssues1 | Where-Object { $_ -like '##vso?task.logissue type=error;sourcepath=diag/KeyOff.ps1;linenumber=1;*Your organisation has turned off the signing key.' }).Count -eq 1 -and
-        @($diagIssues1 | Where-Object { $_ -like "##vso?task.logissue type=error;sourcepath=diag/TsaDown.ps1;linenumber=1;*The signing service didn't respond." }).Count -eq 1 -and
+        @($diagIssues1 | Where-Object { $_ -like "##vso?task.logissue type=error;sourcepath=diag/TsaDown.ps1;linenumber=1;*The timestamp service isn't available." }).Count -eq 1 -and
         -not @(& $orders $diag1).Count
     )
     [void] (& $control 'block-signed')

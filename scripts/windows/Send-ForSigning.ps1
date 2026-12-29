@@ -240,6 +240,8 @@ function Get-FailureText {
         'release_window_required_or_exhausted' { return 'No release window was open.' }
         'key_off' { return 'Your organisation has turned off the signing key.' }
         'certificate_expired' { return 'The signing certificate has expired.' }
+        'timestamp_unavailable' { return 'The timestamp service isn''t available.' }
+        'timestamp_untrusted' { return 'The timestamp service sent an answer that couldn''t be trusted.' }
         { $_ -in 'intake_not_configured', 'intake_policy_invalid', 'key_binding', 'algorithm', 'unknown_policy_or_project' } { return 'The signing key or policy isn''t set up correctly.' }
         { $_ -in 'role', 'scope' } { return 'This account isn''t allowed to use the signing policy.' }
         { $_ -like 'claim:*' -or $_ -like '*_required' } { return 'This account isn''t allowed to use the signing policy.' }

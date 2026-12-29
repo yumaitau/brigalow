@@ -40,7 +40,7 @@ def status(upload):
             upload["failure"] = "key_off"
         elif b"TSA_DOWN" in content:
             upload["status"] = "failed"
-            upload["failure"] = "signing_or_timestamp_failed"
+            upload["failure"] = "timestamp_unavailable"
         elif b"UNLUCKY" in content:
             upload["status"] = "failed"
         elif b"RISKY" in content:
