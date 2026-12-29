@@ -61,6 +61,32 @@ This also copies every unsigned script and Office file, and every one with an ol
 
 Files that changed after they were signed aren't copied, because someone should look at them first. Nor are programs, because each needs a note about where it came from.
 
+## Find out which files are current
+
+An older signed version still says **Signed**, because its signature is still good. Brigalow knows which one is newest, so give the script its list:
+
+1. In Brigalow, open **Scripts**, then **Signed files**. Clear the search and choose **Download for Excel**. An incomplete list makes good files look unknown.
+2. Copy the spreadsheet to the computer, and add `-SignedFiles`:
+
+   ```powershell
+   .\Get-SigningReport.ps1 -Path \\files\scripts -SignedFiles .\brigalow-signed-files.csv
+   ```
+
+The report gets two more columns, and a count of each at the end:
+
+| In Brigalow | What it means | What to do |
+| --- | --- | --- |
+| **Current** | It's the newest signed copy with that name | Nothing |
+| **Replaced by a newer one** | A real signed copy, but a newer file with that name has been signed since. **About that** says when | Copy the newer one over it |
+| **Blocked since it was signed** | Someone stopped it, or something harmful was found. **About that** says why | Delete it, and tell your security team |
+| **Not a signed copy from Brigalow** | It isn't signed, somebody else signed it, or it's changed since | See **Result** |
+
+Nothing is sent anywhere. The script compares fingerprints on your computer. It's `Get-SigningReport.ps1` from version 1.87 or later, and the spreadsheet has to be from 1.87 or later too.
+
+- **It goes by names.** Two different files with the same name in one project look like versions of each other, unless they were sent in folders and were in different places there.
+- **A copy counts only if someone has downloaded it from Brigalow,** because that's when Brigalow notes its fingerprint. All real copies were.
+- **An Office file changes when someone saves it,** so then it isn't recognised.
+
 ## What it can't tell you
 
 - **Whether a macro signature is good.** It can see which kind a file has. Only Office can check it.

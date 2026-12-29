@@ -117,11 +117,15 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
 
    ![A signed script's page](images/signed.png){.part}
 
+   **Then deal with its other versions.** Stopping a file doesn't stop an earlier or later version of it. If there are any, the page says **other files with this name are still signed**. Choose **See every version**, open each one, and stop those with the same problem. Search **Signed files** for the ticket number and the author too, in case it was signed under another name.
+
+   ![Other versions are still signed](images/other-versions.png){.part}
+
 2. On the file's page, choose **See who downloaded it**. It lists each person and when, and has the fingerprint of the signed copy, which is the one on people's computers. The one on the file's page belongs to the unsigned original.
 
    ![Who downloaded a file, and the fingerprint to look for](images/downloads.png)
 
-3. Tell your security team. Ask them to look for that fingerprint on computers. **For an Office file, look for its name as well,** because the fingerprint changes as soon as someone saves the file. **For an installer, look for what it installed too.** Its page lists the files, services and settings.
+3. Tell your security team. Ask them to look for that fingerprint on computers. For a shared folder, `Get-SigningReport.ps1` with `-SignedFiles` finds every copy that's been blocked (*Administrator Guide*, guide 5). **For an Office file, look for its name as well,** because the fingerprint changes as soon as someone saves the file. **For an installer, look for what it installed too.** Its page lists the files, services and settings.
 4. Look everywhere a signed copy might be:
    - shared folders and people's **Downloads** folders
    - software deployment tools, and the images you build computers from
@@ -162,6 +166,8 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
 
 6. If a malicious program or installer has already run on a computer, treat that computer as compromised. Stopping the file doesn't undo what it did.
 7. Work out how it got through. If a reviewer missed it, talk about what to look for. If the checks missed it, tell whoever supports Brigalow for you, without including anything sensitive.
+
+**What stops it being signed again.** Brigalow blocks the same file. A script or Office file with all of the stopped one's code in it, whatever it's called, always goes to a reviewer, who's told what was stopped and why. **Somebody who rewrites even one line of it gets past that reminder,** so tell your reviewers what to look for.
 
 **Check it worked.** The file no longer runs on a test computer that has the change.
 
@@ -611,7 +617,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    ```bash
    git fetch --tags
    git tag --sort=version:refname
-   git checkout v1.86
+   git checkout v1.87
    ```
 
 4. Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**.
@@ -1237,3 +1243,38 @@ Just before it signs, Brigalow compares the request with the policy, the key, th
 **If it goes wrong.** If it happens again, or to several files at once, stop signing first and look into it afterwards.
 
 **Record.** The file, its ID, what was different, who changed it and how, and what you did.
+
+# Hand over or hold one person's records
+
+::: card
+| Procedure | |
+|---|---|
+| Purpose | Give a records officer, an investigator or a court everything about one person's requests and approvals, and nothing about anyone else that isn't needed |
+| Who | Auditor. An administrator for steps 1 and 2, because only they can put a file on hold |
+| When | When a records request or a complaint arrives. **Do step 1 the same day** |
+| Time | 30 minutes |
+:::
+
+Do this before you change how long files are kept, and before the person's files get old enough to be deleted. The records stay for good, but the files don't.
+
+**Steps**
+
+1. **Put the files that matter on hold.** Open **Scripts**, choose **All**, and search for the ticket number, the file's name or the person. Open each upload, choose **Put on hold** and give the case number. Every version is an upload of its own.
+2. Open **Retention**. Check that **Files on hold** lists all of them.
+3. Open **Audit log** and search for the person's name. Choose **Download for Excel**. It has what they did, what other people did with the files they sent, and every reason that was given.
+
+   ::: warning
+   **Two people can have the same name,** and the search finds part of a name too. Check the **Login or ID** column. Searching for the person's sign-in name is safer.
+   :::
+4. Open **Signed files**, search for the same name and choose **Download for Excel**. It has everything signed that they uploaded or approved.
+5. For the files themselves, open each one and choose **Download the original**. Note its SHA-256.
+6. If someone may challenge the records, choose **Download as evidence** in the audit log as well (SOP 13). It's the whole log, with everyone in it, so give it only to whoever has to check it.
+7. Read what you're about to hand over. Entries can name other people, such as reviewers.
+
+**To show what was deleted, and why,** search the audit log for `script.deleted`. Each entry names the file, when it was deleted and how many days files were being kept. Search for `retention.changed` to see who chose that period. The deleted file's page still has its record.
+
+**Check it worked.** Every upload you expected is in the spreadsheet or on hold. After the next deletion, the files on hold can still be opened.
+
+**If it goes wrong.** If a file was deleted before you put it on hold, its record is still there. The file itself may be in a database backup for 7 days with our template (SOP 15), or with whoever uploaded it.
+
+**Record.** Who asked, what you gave them, when, and the holds. The log records each download and what you searched for.

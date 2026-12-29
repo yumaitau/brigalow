@@ -572,7 +572,6 @@ fn audit() -> LogTemplate {
         from: String::new(),
         to: String::new(),
         carry: "q=".into(),
-        period: String::new(),
         search: String::new(),
         show: "all",
         groups: vec![
@@ -944,6 +943,38 @@ fn only_the_author_can_withdraw_and_it_never_looks_like_a_fault() {
         assert!(page.contains("not just PRINT01") && !page.contains(button));
         assert!(!page.contains("Couldn\u{2019}t finish") && !page.contains("ejected"));
     }
+}
+/// Signed, and then a newer one with the same name was.
+fn replaced() -> PageTemplate {
+    let mut page = script(Sample::Signed, "alex");
+    page.replaced_by = Some((Uuid::from_u128(77), When(NOW - 600)));
+    page
+}
+/// It has all the code of one that somebody stopped.
+fn like_a_stopped_one() -> PageTemplate {
+    let (mut listed, content) = sample(Sample::Waiting);
+    let verdict = listed.intake.verdict.take().unwrap();
+    listed.intake.verdict = Some(verdict.with(vec![brigalow_core::intake::Finding {
+        rule: "like-a-stopped-one".into(),
+        severity: brigalow_core::intake::Severity::Medium,
+        detail: "Has all the code of Restart-Spooler.ps1, which someone stopped after it was signed. They said: It restarts the spooler on every server".into(),
+        line: None,
+    }]));
+    shown(&listed, &content, "alex")
+}
+#[test]
+fn a_page_points_out_other_versions_only_when_there_are_some() {
+    let html = |page: PageTemplate| page.render().unwrap();
+    let plain = html(script(Sample::Signed, "alex"));
+    assert!(!plain.contains("newer-heading") && !plain.contains("replaced-heading"));
+    assert!(!plain.contains("others-heading"));
+    assert!(html(replaced()).contains(&format!("/scripts/{}\"", Uuid::from_u128(77))));
+    let mut page = script(Sample::Signed, "alex");
+    page.others = 1;
+    assert!(html(page).contains("Another file with this name is still signed"));
+    let mut page = script(Sample::Signed, "alex");
+    page.others = 3;
+    assert!(html(page).contains("3 other files with this name are still signed"));
 }
 #[test]
 fn someone_who_decided_too_late_reads_one_full_stop() {
@@ -1981,6 +2012,13 @@ fn pages() -> Vec<(&'static str, String)> {
         }),
         ("script-own", render(script(Sample::Waiting, "sam").render())),
         ("script-withdrawn", render(withdrawn("alex").render())),
+        ("script-replaced", render(replaced().render())),
+        ("script-other-versions", {
+            let mut page = script(Sample::Signed, "alex");
+            page.others = 2;
+            render(page.render())
+        }),
+        ("script-like-a-stopped-one", render(like_a_stopped_one().render())),
         ("script-approved-once", render(approved_once("alex").render())),
         ("script-asked-again", render(asked_again("alex").render())),
         ("script-approval-lapsed", render(asked_again("sam").render())),

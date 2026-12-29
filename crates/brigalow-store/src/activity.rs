@@ -10,10 +10,13 @@ use uuid::Uuid;
 pub struct Search {
     /// Only actions that start with one of these.
     pub actions: Vec<String>,
-    /// Found in the person's name or login, the script's name, or the entry itself.
+    /// Found in the person's name or login, the script's name, or the entry itself. For a person, that includes what other
+    /// people did with the files they sent.
     pub text: Option<String>,
     /// Only entries before this one, for older pages.
     pub before: Option<i64>,
+    /// Only entries after this one, oldest first, for a download.
+    pub after: Option<i64>,
     /// Unix seconds: from this moment, and up to but not including that one.
     pub from: Option<i64>,
     pub to: Option<i64>,
@@ -27,20 +30,28 @@ pub struct Feed {
     pub problem: Option<String>,
 }
 impl Tenant {
-    /// Newest first.
+    /// Newest first, unless `after` is set.
     pub async fn activity(&self, search: &Search, limit: i64) -> Result<Vec<Entry>, Error> {
         let from_ms = search.from.map(|s| s.saturating_mul(1000));
         let to_ms = search.to.map(|s| s.saturating_mul(1000));
         let mut tx = self.begin().await?;
-        let rows: Vec<Json<Entry>> = sqlx::query_scalar(
-            "WITH people AS (SELECT actor FROM brigalow.people
+        // Two whole queries, so the database can walk its index either way.
+        macro_rules! found {
+            ($order:literal) => {
+                concat!(
+                    "WITH people AS (SELECT actor FROM brigalow.people
                  WHERE org_id=$1 AND $3::text IS NOT NULL AND strpos(lower(concat_ws(' ', name, login)), lower($3)) > 0),
              files AS (SELECT id::text AS id FROM brigalow.script_intakes
-                 WHERE org_id=$1 AND $3::text IS NOT NULL AND strpos(lower(concat_ws(' ', record->>'name', record->>'reference')), lower($3)) > 0
+                 WHERE org_id=$1 AND $3::text IS NOT NULL
+                   AND (strpos(lower(concat_ws(' ', record->>'name', record->>'reference')), lower($3)) > 0
+                        OR submitter IN (SELECT actor FROM people)
+                        OR record->'principal'->>'credential_owner' IN (SELECT actor FROM people))
                  UNION SELECT id::text FROM brigalow.sign_requests
-                 WHERE org_id=$1 AND $3::text IS NOT NULL AND strpos(lower(record->'submission'->>'artifact_name'), lower($3)) > 0)
+                 WHERE org_id=$1 AND $3::text IS NOT NULL
+                   AND (strpos(lower(record->'submission'->>'artifact_name'), lower($3)) > 0
+                        OR record->>'requester' IN (SELECT actor FROM people)))
              SELECT entry FROM brigalow.audit_entries
-             WHERE org_id=$1 AND ($2::bigint IS NULL OR seq < $2)
+             WHERE org_id=$1 AND ($2::bigint IS NULL OR seq < $2) AND ($8::bigint IS NULL OR seq > $8)
                AND ($6::bigint IS NULL OR (entry->>'at')::bigint >= $6)
                AND ($7::bigint IS NULL OR (entry->>'at')::bigint < $7)
                AND (cardinality($4::text[]) = 0
@@ -49,8 +60,16 @@ impl Tenant {
                     OR entry->>'actor' IN (SELECT actor FROM people)
                     OR entry->>'subject' IN (SELECT actor FROM people)
                     OR entry->>'subject' IN (SELECT id FROM files))
-             ORDER BY seq DESC LIMIT $5",
-        )
+             ORDER BY seq ",
+                    $order,
+                    " LIMIT $5"
+                )
+            };
+        }
+        let rows: Vec<Json<Entry>> = sqlx::query_scalar(match search.after {
+            None => found!("DESC"),
+            Some(_) => found!("ASC"),
+        })
         .bind(self.org_id)
         .bind(search.before)
         .bind(&search.text)
@@ -58,6 +77,7 @@ impl Tenant {
         .bind(limit.clamp(1, 1000))
         .bind(from_ms)
         .bind(to_ms)
+        .bind(search.after)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;

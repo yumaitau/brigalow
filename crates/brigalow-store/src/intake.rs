@@ -5,7 +5,7 @@ use crate::{
     *,
 };
 use brigalow_core::{
-    intake::{Intake, Report, Route, State, Verdict},
+    intake::{Intake, Report, Route, State, Verdict, MAX_BYTES_A_DAY},
     intel::Compared,
     policy::RequestState,
 };
@@ -147,6 +147,20 @@ impl Tenant {
         // A folder leaves some room, so its owner can still upload something urgent.
         if active >= if place.is_some() { 40 } else { 50 } {
             return Err(Error::Conflict);
+        }
+        // Whoever made an API token answers for what it sends, however many tokens they make.
+        let who = intake.principal.credential_owner.as_ref();
+        let sent: i64 = sqlx::query_scalar(
+            "SELECT coalesce(sum((record->>'size')::bigint),0)::bigint FROM brigalow.script_intakes
+             WHERE org_id=$1 AND created_at > clock_timestamp() - interval '24 hours'
+               AND (submitter=$2 OR record->'principal'->>'credential_owner'=$2)",
+        )
+        .bind(self.org_id)
+        .bind(who.unwrap_or(&intake.principal.actor))
+        .fetch_one(&mut *tx)
+        .await?;
+        if sent.saturating_add(intake.size as i64) > MAX_BYTES_A_DAY {
+            return Err(Error::Spent);
         }
         let inserted = sqlx::query("INSERT INTO brigalow.script_intakes (org_id,id,project_id,submitter,content,state,record,folder_id,folder_path) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (org_id,id) DO NOTHING")
             .bind(self.org_id)

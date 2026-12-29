@@ -110,6 +110,26 @@ try {
     [void] (& $tool -Path $share -Programs -Report "$work\programs.csv")
     Check 'programs are checked when asked for' ((Import-Csv "$work\programs.csv" | Where-Object File -eq 'tool.exe').Result -in 'Signed', 'Not signed')
 
+    # Which ones are the current version, by the spreadsheet from Brigalow.
+    $hash = { param($Name) (Get-FileHash -LiteralPath "$share\$Name").Hash.ToLowerInvariant() }
+    $rows = @(
+        @{ File = 'signed.ps1'; Now = ''; Copy = (& $hash 'signed.ps1'); Newer = '' }
+        @{ File = 'theirs.ps1'; Now = ''; Copy = 'aa; ' + (& $hash 'theirs.ps1'); Newer = '2026-12-30 01:02' }
+        @{ File = 'wide.ps1'; Now = ''; Copy = (& $hash 'wide.ps1'); Newer = '' }
+        @{ File = 'wide.ps1'; Now = 'Now blocked'; Copy = (& $hash 'wide.ps1'); Newer = '2026-12-30 01:02' }
+        @{ File = 'never-downloaded.ps1'; Now = ''; Copy = ''; Newer = '' }
+    ) | ForEach-Object { [pscustomobject] [ordered] @{ File = $_.File; 'Signed (UTC)' = '2026-03-01 09:00'; Now = $_.Now; 'Found since' = 'Deletes backups'; 'SHA-256 of the signed copy' = $_.Copy; 'A newer file with this name was signed (UTC)' = $_.Newer } }
+    $rows | Export-Csv -LiteralPath "$work\brigalow.csv" -NoTypeInformation -Encoding UTF8
+    $said = & $tool -Path $share -Report "$work\current.csv" -SignedFiles "$work\brigalow.csv" | Out-String
+    $rows = Import-Csv -LiteralPath "$work\current.csv"
+    $here = { param($Name) $rows | Where-Object { $_.File -eq $Name -and $_.Folder -eq $share } | ForEach-Object { $_.'In Brigalow' } }
+    Check 'the current version' ((& $here 'signed.ps1') -eq 'Current')
+    Check 'one that a newer one replaced, and when' ((& $here 'theirs.ps1') -eq 'Replaced by a newer one' -and ($rows | Where-Object File -eq 'theirs.ps1').'About that' -like '*2026-12-30 01:02*')
+    Check 'one that was blocked, whatever else is said about it' ((& $here 'wide.ps1') -eq 'Blocked since it was signed' -and ($rows | Where-Object File -eq 'wide.ps1').'About that' -eq 'Deletes backups')
+    Check 'one that Brigalow didn''t sign like this' ((& $here 'plain.ps1') -eq 'Not a signed copy from Brigalow' -and (& $here 'changed.ps1') -eq 'Not a signed copy from Brigalow')
+    Check 'the summary counts them' ($said -match '(?m)^\s+1\s+Current' -and $said -match '(?m)^\s+1\s+Blocked since')
+    Check 'any other spreadsheet is refused' (& $refused @{ Path = $share; Report = "$work\e.csv"; SignedFiles = $report })
+
     # A whole share, and two folders with one name.
     $name = 'report-' + (Get-Random)
     [void] (New-SmbShare -Name $name -Path "$share\Finance" -ReadAccess Everyone)

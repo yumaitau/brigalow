@@ -94,16 +94,23 @@ impl Tenant {
         Ok(rows.into_iter().map(|(r, p)| (r.0, p.0)).collect())
     }
     /// Soonest deadline first, without their keys, which are long and which nobody needs until it's signed. Folders
-    /// can have thousands of files between them, so if there's ever a limit to hit, they hit it first.
+    /// can have thousands of files between them, so if there's ever a limit to hit, they hit it first. After somebody's
+    /// first 20, the rest of theirs come after everyone else's. Otherwise one person could bury all the others.
     pub async fn pending_requests(&self) -> Result<Vec<SignRequest>, Error> {
         let mut tx = self.begin().await?;
-        let rows:Vec<Json<SignRequest>>=sqlx::query_scalar("SELECT r.record || '{\"key\":null,\"output\":null,\"timestamp\":null}' FROM brigalow.sign_requests r
-             LEFT JOIN brigalow.script_intakes i ON i.org_id=r.org_id AND i.id=r.id
-             WHERE r.org_id=$1 AND r.state='awaiting_approval' AND (r.record->'approval'->>'expires_at')::bigint>floor(extract(epoch FROM clock_timestamp()))::bigint
-             ORDER BY i.folder_id IS NOT NULL, (r.record->'approval'->>'expires_at')::bigint, r.id LIMIT 5000").bind(self.org_id).fetch_all(&mut *tx).await?;
+        let rows: Vec<(Json<SignRequest>, bool)> = sqlx::query_as("SELECT record, extra FROM (
+                 SELECT r.record || '{\"key\":null,\"output\":null,\"timestamp\":null}' AS record, r.id, i.folder_id IS NOT NULL AS folder,
+                     (r.record->'approval'->>'expires_at')::bigint AS ends,
+                     i.folder_id IS NULL AND row_number() OVER (PARTITION BY r.record->>'requester', i.folder_id IS NULL
+                         ORDER BY (r.record->'approval'->>'expires_at')::bigint, r.id) > 20 AS extra
+                 FROM brigalow.sign_requests r LEFT JOIN brigalow.script_intakes i ON i.org_id=r.org_id AND i.id=r.id
+                 WHERE r.org_id=$1 AND r.state='awaiting_approval'
+                   AND (r.record->'approval'->>'expires_at')::bigint>floor(extract(epoch FROM clock_timestamp()))::bigint) w
+             ORDER BY folder, extra, ends, id LIMIT 5000").bind(self.org_id).fetch_all(&mut *tx).await?;
         tx.commit().await?;
-        let mut rows: Vec<_> = rows.into_iter().map(|r| r.0).collect();
-        rows.sort_by_key(|r| r.approval.as_ref().map(|a| a.expires_at));
+        let mut rows: Vec<_> = rows.into_iter().map(|(r, extra)| (r.0, extra)).collect();
+        rows.sort_by_key(|(r, extra)| (*extra, r.approval.as_ref().map(|a| a.expires_at)));
+        let rows = rows.into_iter().map(|(r, _)| r).collect();
         Ok(rows)
     }
 

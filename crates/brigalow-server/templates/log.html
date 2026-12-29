@@ -2,8 +2,8 @@
 {% block title %}Audit log · Brigalow{% endblock %}
 {% block content %}
 <header class="page-header"><div class="page-heading"><h1>Audit log</h1><p><a href="/orgs/{{ shell.org }}/help/audit">How to use the audit log</a></p></div>
-<div class="actions"><a data-slot="button" href="/orgs/{{ shell.org }}/audit/export?format=csv{% if !period.is_empty() %}&{{ period }}{% endif %}">Download for Excel</a><a data-slot="button" href="/orgs/{{ shell.org }}/audit/export?format=jsonl">Download as evidence</a></div></header>
-{% if !period.is_empty() %}<p class="hint">The Excel file has only the dates you chose. The evidence is always the whole log.</p>{% endif %}
+<div class="actions"><a data-slot="button" href="/orgs/{{ shell.org }}/audit/export?format=csv&show={{ show }}&{{ carry }}">Download for Excel</a><a data-slot="button" href="/orgs/{{ shell.org }}/audit/export?format=jsonl">Download as evidence</a></div></header>
+{% if narrowed() %}<p class="hint">The Excel file has only what this search found. The evidence is always the whole log.</p>{% endif %}
 <section class="panel" aria-labelledby="entries-heading">
 <h2 class="unseen" id="entries-heading">Entries</h2>
 <form class="panel-body search" role="search" data-dates action="/orgs/{{ shell.org }}/audit"><input type="hidden" name="show" value="{{ show }}"><label class="unseen" for="q">Search the audit log</label><input data-slot="input" id="q" name="q" type="search" value="{{ search }}" placeholder="Person, script or ticket number" maxlength="200">

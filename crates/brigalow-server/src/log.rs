@@ -54,7 +54,12 @@ pub(crate) struct LogTemplate {
     pub to: String,
     /// The search and dates, to keep in links.
     pub carry: String,
-    pub period: String,
+}
+impl LogTemplate {
+    /// Whether the spreadsheet has less than the whole log.
+    fn narrowed(&self) -> bool {
+        self.show != "all" || !self.carry.is_empty() && self.carry != "q="
+    }
 }
 const GROUPS: [(&str, &str, &[&str]); 5] = [
     ("all", "Everything", &[]),
@@ -373,6 +378,13 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
             "couldn\u{2019}t tell your systems about a request".into(),
             notification_details(d, true),
         ),
+        "audit.exported" if d.is_object() => (
+            "downloaded part of the audit log".into(),
+            match text("search").as_str() {
+                "" => "Not limited to a search".into(),
+                search => format!("Entries that match \u{201c}{search}\u{201d}"),
+            },
+        ),
         "audit.exported" => said("downloaded the audit log"),
         "access.exported" => said("downloaded the list of users"),
         "script.found_later" => (
@@ -524,6 +536,25 @@ impl Period {
         query.finish()
     }
 }
+/// What the page and the spreadsheet both look for, and the name of the group it's in.
+fn wanted(show: &str, text: &str, period: &Period) -> Result<(&'static str, Search)> {
+    let (show, _, actions) = GROUPS
+        .into_iter()
+        .find(|(name, ..)| *name == show)
+        .unwrap_or(GROUPS[0]);
+    let text = text.trim();
+    if text.chars().count() > 200 {
+        return Err(WebError(StatusCode::BAD_REQUEST));
+    }
+    let search = Search {
+        actions: actions.iter().map(|a| a.to_string()).collect(),
+        text: (!text.is_empty()).then(|| text.into()),
+        from: period.from(),
+        to: period.to(),
+        ..Default::default()
+    };
+    Ok((show, search))
+}
 pub async fn page(
     State(state): State<AppState>,
     Path(org): Path<Uuid>,
@@ -534,24 +565,14 @@ pub async fn page(
     if !session.principal.allows(Action::Audit) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
-    let (show, _, actions) = GROUPS
-        .into_iter()
-        .find(|(name, ..)| *name == query.show)
-        .unwrap_or(GROUPS[0]);
-    let text = query.q.trim();
-    if text.chars().count() > 200 {
-        return Err(WebError(StatusCode::BAD_REQUEST));
-    }
-    let tenant = state.store.tenant(org);
+    let (show, search) = wanted(&query.show, &query.q, &query.period)?;
     let search = Search {
-        actions: actions.iter().map(|a| a.to_string()).collect(),
-        text: (!text.is_empty()).then(|| text.into()),
         before: query.before,
-        from: query.period.from(),
-        to: query.period.to(),
+        ..search
     };
-    let period = query.period.query();
-    let carry = url::form_urlencoded::Serializer::new(period.clone())
+    let text = query.q.trim();
+    let tenant = state.store.tenant(org);
+    let carry = url::form_urlencoded::Serializer::new(query.period.query())
         .append_pair("q", text)
         .finish();
     let mut entries = tenant.activity(&search, PAGE + 1).await?;
@@ -579,7 +600,6 @@ pub async fn page(
         from: search.from.map(|_| query.period.from).unwrap_or_default(),
         to: search.to.map(|_| query.period.to).unwrap_or_default(),
         carry,
-        period,
     }
     .render()
     .map(Html)
@@ -588,9 +608,11 @@ pub async fn page(
 /// Quotes a value for CSV. A leading =, +, - or @ would run as a formula in Excel.
 pub(crate) fn cell(value: &str) -> String {
     let trimmed = value.trim_start();
-    let guard = if value.starts_with(['=', '+', '-', '@', '\t', '\r', '\n'])
-        || trimmed.starts_with(['=', '+', '-', '@'])
-    {
+    // The wide ones are typed on Chinese and Japanese keyboards, and Excel can treat them the same.
+    const STARTS: [char; 8] = [
+        '=', '+', '-', '@', '\u{ff1d}', '\u{ff0b}', '\u{ff0d}', '\u{ff20}',
+    ];
+    let guard = if value.starts_with(['\t', '\r', '\n']) || trimmed.starts_with(STARTS) {
         "'"
     } else {
         ""
@@ -608,6 +630,11 @@ pub enum Format {
 #[derive(Deserialize)]
 pub struct ExportQuery {
     format: Format,
+    /// For a spreadsheet, the same search as on the page. The evidence is always everything.
+    #[serde(default)]
+    show: String,
+    #[serde(default)]
+    q: String,
     #[serde(flatten)]
     period: Period,
 }
@@ -623,12 +650,24 @@ pub async fn export(
     }
     let viewer = &session.principal.actor;
     let tenant = state.store.tenant(org);
+    let (show, search) = wanted(&query.show, &query.q, &query.period)?;
+    let narrowed = matches!(query.format, Format::Csv)
+        && (!search.actions.is_empty()
+            || search.text.is_some()
+            || search.from.is_some()
+            || search.to.is_some());
+    // What somebody was given matters as much as that they were given something.
+    let details = match narrowed {
+        true => {
+            serde_json::json!({"search": search.text, "show": show, "from": search.from, "to": search.to})
+        }
+        false => Value::Null,
+    };
     // Written first, so the download includes the fact that it was taken.
     tenant
-        .record(viewer, "audit.exported", &org.to_string(), Value::Null)
+        .record(viewer, "audit.exported", &org.to_string(), details)
         .await?;
     let last = tenant.last_entry().await?;
-    let (from, to) = (query.period.from(), query.period.to());
     let start = match query.format {
         Format::Csv => "Entry,Time (UTC),Who,Login or ID,What,File,Details\r\n",
         Format::Jsonl => "",
@@ -638,14 +677,18 @@ pub async fn export(
     });
     let rest = futures_util::stream::try_unfold(0_i64, move |after| {
         let state = state.clone();
+        let search = Search {
+            after: Some(after),
+            ..search.clone()
+        };
         async move {
             let failed = || std::io::Error::other("audit log unavailable");
-            let mut entries = state
-                .store
-                .tenant(org)
-                .audit_page(after, 1000)
-                .await
-                .map_err(|_| failed())?;
+            let tenant = state.store.tenant(org);
+            let mut entries = match narrowed {
+                true => tenant.activity(&search, 1000).await,
+                false => tenant.audit_page(after, 1000).await,
+            }
+            .map_err(|_| failed())?;
             entries.retain(|e| e.seq as i64 <= last);
             let Some(end) = entries.last().map(|e| e.seq as i64) else {
                 return Ok(None);
@@ -662,10 +705,7 @@ pub async fn export(
                     let (people, files) = names(&state, org, "", &entries)
                         .await
                         .map_err(|_| failed())?;
-                    for entry in entries.iter().filter(|e| {
-                        let at = e.at.div_euclid(1000);
-                        from.is_none_or(|from| at >= from) && to.is_none_or(|to| at < to)
-                    }) {
+                    for entry in &entries {
                         let line = line(entry, org, &people, &files);
                         let cells = [
                             entry.seq.to_string(),
@@ -757,6 +797,7 @@ mod tests {
     }
     #[test]
     fn spreadsheet_cells_cannot_run_formulas() {
+        assert_eq!(cell(" \u{ff1d}1+1"), "\"' \u{ff1d}1+1\"");
         assert_eq!(cell("=cmd|' /C calc'!A0"), "\"'=cmd|' /C calc'!A0\"");
         assert_eq!(cell("  =1+1"), "\"'  =1+1\"");
         assert_eq!(cell("\n+1+1"), "\"'\n+1+1\"");

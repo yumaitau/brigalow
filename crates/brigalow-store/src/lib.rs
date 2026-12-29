@@ -54,6 +54,8 @@ pub enum Error {
     Kept,
     #[error("another file has the same path, apart from capital letters")]
     Twin,
+    #[error("this person or build has sent too much in the last day")]
+    Spent,
 }
 /// Postgres's code for closing a connection that sat idle in the middle of a transaction.
 const IDLE: &str = "25P03";

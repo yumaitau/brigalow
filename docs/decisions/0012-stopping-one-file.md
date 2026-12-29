@@ -27,3 +27,14 @@ Each file is on the list by its own hash, which Windows works out without the si
 - It needs Windows 10 version 1903, Windows Server 2022, or later. Group Policy can't send it out. Intune can.
 
 [What we tested](../proof/block-list/README.md)
+
+## The same code again (added in 1.87)
+
+A block on one file's fingerprint ends when someone adds an empty line. The changed file then went through as if it were new. If the checks found nothing risky in it, no person saw it at all.
+
+- **All of a stopped file's code in a new one means a person decides.** Brigalow compares lines of code, without spaces, capitals or comments. One or two ordinary lines aren't enough, unless there's little else in the new file. It compares with the last 100 stopped scripts and Office files that it still has, up to 256 KB each.
+- **A file with a stopped one's name, but different code, gets a reminder.** It may well be the fix, so this alone doesn't send it to a person.
+- **An exact copy of an older version, sent after a newer one was signed, goes to a person too.** Otherwise anyone could quietly make the old version the newest again.
+- **A signed file's page points out its other versions,** because stopping one doesn't stop them.
+
+**We didn't block near copies.** A fixed version shares most of its code with the bad one, so a block would stop the fix. And rewriting one line gets past any comparison like this. It's there to remind a reviewer of what somebody already found out. It isn't a security boundary.

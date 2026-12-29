@@ -61,6 +61,7 @@ impl From<brigalow_store::Error> for WebError {
             brigalow_store::Error::Invalid => StatusCode::UNPROCESSABLE_ENTITY,
             brigalow_store::Error::Conflict
             | brigalow_store::Error::Kept
+            | brigalow_store::Error::Spent
             | brigalow_store::Error::Twin => StatusCode::CONFLICT,
             brigalow_store::Error::NotFound => StatusCode::NOT_FOUND,
             brigalow_store::Error::Unreachable => StatusCode::SERVICE_UNAVAILABLE,

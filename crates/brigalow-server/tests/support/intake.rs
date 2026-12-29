@@ -1168,6 +1168,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     retention::old_files_are_deleted_and_nothing_else(&f, &author, &admin).await;
     alerts::a_feed_changes_what_can_be_signed(&mut f, service, &author, &reviewer, &admin).await;
 
+    versions::old_and_stopped_versions_need_a_person(&f, &author, &other, &reviewer, &admin).await;
     each_part_of_the_list_goes_all_the_way_back(&f, &reviewer).await;
 
     // Two that need a person, for when there's no key to sign them with.

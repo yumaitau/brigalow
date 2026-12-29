@@ -23,6 +23,7 @@ use brigalow_core::{
     keys::{DigestAlgorithm, KeyState},
     policy::{Format, Policy, RequestState, Submission},
     rbac::{Action, Principal, Role, Scope},
+    similar::Code,
     Purpose,
 };
 use brigalow_crypto::{artifact, office, program};
@@ -537,6 +538,7 @@ pub(crate) struct Accepted {
 }
 /// Why a file in a folder wasn't taken, when Windows couldn't tell its name from another one's.
 pub(crate) const TWIN: &str = "Another file in this folder has the same name, apart from capital letters. Windows can keep only one of them. If you have both, rename one. Then send them as a new folder.";
+const SPENT: &str = "You\u{2019}ve sent 5 GB in the last 24 hours, which is the most one person or build can. Send this one tomorrow. If a build did it, check that it isn\u{2019}t sending the same big file again and again.";
 /// Why a file wasn't taken.
 pub(crate) enum Refused {
     /// Something about the file, in words for whoever sent it.
@@ -643,6 +645,7 @@ pub(crate) async fn accept(
             brigalow_store::Error::Conflict => Refused::Full,
             brigalow_store::Error::Kept => Refused::Undecided,
             brigalow_store::Error::Twin => Refused::Because(TWIN.into()),
+            brigalow_store::Error::Spent => Refused::Because(SPENT.into()),
             _ => Refused::Broken,
         })?;
     let (id, folder) = (record.id, place.is_some());
@@ -893,7 +896,7 @@ async fn stopped_before(
     crate::again::fingerprint(tenant, record.id, record.name.clone(), content.to_vec())
         .await
         .map_err(&failed)?;
-    let reason = tenant.stopped_before(record.id).await.map_err(failed)?;
+    let reason = tenant.stopped_before(record.id).await.map_err(&failed)?;
     let found = reason.map(|reason| intake::Finding {
         rule: "stopped-before".into(),
         severity: intake::Severity::High,
@@ -902,7 +905,73 @@ async fn stopped_before(
         ),
         line: None,
     });
-    Ok(found.into_iter().collect())
+    if let Some(found) = found {
+        return Ok(vec![found]);
+    }
+    // Neither of these proves anything, so a person decides. They have to be told, because nothing else about the file does.
+    let mut found = vec![];
+    if intake::kind(&record.name) != Kind::Program {
+        let stopped = tenant.stopped_files(record.id).await.map_err(&failed)?;
+        found.extend(nearly_stopped(record, content, stopped).await);
+    }
+    if let Some((old, new)) = tenant.replaced(record.id).await.map_err(failed)? {
+        found.push(intake::Finding {
+            rule: "older-version".into(),
+            severity: intake::Severity::Medium,
+            detail: format!(
+                "This is exactly the version signed {}. A newer one replaced it {} (UTC). Signing this one again would bring the old one back",
+                When(old).plain(),
+                When(new).plain()
+            ),
+            line: None,
+        });
+    }
+    Ok(found)
+}
+/// Whether a file has all the code of one that somebody stopped, or an earlier one with its name was stopped.
+async fn nearly_stopped(
+    record: &Intake,
+    content: &[u8],
+    stopped: Vec<brigalow_store::again::StoppedFile>,
+) -> Option<intake::Finding> {
+    if stopped.is_empty() {
+        return None;
+    }
+    let (name, content, project) = (record.name.clone(), content.to_vec(), record.project);
+    let compare = move || {
+        let new = Code::of(&artifact::source(&name, &content)?);
+        let same = stopped.iter().find(|s| {
+            artifact::source(&s.name, &s.content).is_some_and(|old| new.has_all_of(&Code::of(&old)))
+        });
+        let named = |s: &&brigalow_store::again::StoppedFile| {
+            s.project == project && s.name.eq_ignore_ascii_case(&name)
+        };
+        let (severity, what, s) = match (same, stopped.iter().find(named)) {
+            (Some(s), _) => (
+                intake::Severity::Medium,
+                match s.project == project {
+                    true => format!("Has all the code of {}, which someone stopped after it was signed", s.name),
+                    // Whoever sent this may not know about files in other projects.
+                    false => "Has all the code of a file in another project, which someone stopped after it was signed".into(),
+                },
+                s,
+            ),
+            // The new one may well be the fix.
+            (None, Some(s)) => (
+                intake::Severity::Low,
+                "Someone stopped an earlier version of this file after it was signed. Check that what was wrong has been fixed".into(),
+                s,
+            ),
+            _ => return None,
+        };
+        Some(intake::Finding {
+            rule: "like-a-stopped-one".into(),
+            severity,
+            detail: format!("{what}. They said: {}", s.reason),
+            line: None,
+        })
+    };
+    tokio::task::spawn_blocking(compare).await.ok().flatten()
 }
 /// What stands out in an Office file or a program, and what to show of a program later. Nothing for a script:
 /// the sandbox reads those.
@@ -1645,6 +1714,10 @@ pub(crate) struct PageTemplate {
     pub refused: Option<TurnedDown>,
     /// What the same person has sent since, while this one waits.
     pub newer: Option<(Uuid, When)>,
+    /// A signed file with the same name that's newer than this one, which is signed too.
+    pub replaced_by: Option<(Uuid, When)>,
+    /// Once this one shouldn't be used: how many other files with its name are signed and still can be.
+    pub others: i64,
 }
 pub(crate) struct ModuleRow {
     pub name: String,
@@ -1932,6 +2005,7 @@ async fn page(
         // Whoever may see this one may see that one: it's from the same person, for the same project.
         page.newer = tenant.newer(id).await?.map(|(id, at)| (id, When(at)));
     }
+    let signed = outcome::state(&listed) == "signed";
     let feeds = crate::threats::of(&state.portal.threats, org);
     if let Some(verdict) = &listed.intake.verdict {
         let known = crate::threats::explain(&feeds, &tenant, &verdict.reasons).await?;
@@ -1962,6 +2036,17 @@ async fn page(
             reviews,
             &people,
         ));
+    }
+    if signed {
+        let mine = (!sees_all(p)).then_some(p.actor.as_str());
+        let on_lists = crate::again::listed(&state, org).await?;
+        if let Some(v) = tenant.versions(&[id], mine, &on_lists).await?.remove(&id) {
+            if page.now_blocked() {
+                page.others = v.others;
+            } else {
+                page.replaced_by = v.newest.map(|(id, at)| (id, When(at)));
+            }
+        }
     }
     // The question a reviewer is asked has its own button.
     let asked = page.news.as_ref().is_some_and(|n| n.can_stop);
@@ -2007,7 +2092,9 @@ async fn page(
             }
         }
     }
-    if page.can_download {
+    // Whoever can see a hold shouldn't also read that the file is about to go.
+    let held = page.hold.as_ref().is_some_and(|h| h.ends.is_none());
+    if page.can_download && !held {
         // Worth knowing before it's too late to download it.
         if let Some(until) = tenant
             .retention()
@@ -2189,6 +2276,8 @@ pub(crate) fn view(
         changes: None,
         refused: None,
         newer: None,
+        replaced_by: None,
+        others: 0,
         // Withdrawing your own isn't deciding on somebody's.
         decided: listed.intake.principal.actor != p.actor
             && listed

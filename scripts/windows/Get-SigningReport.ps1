@@ -19,6 +19,10 @@ Where to save the report. The usual place is a new file in the current folder.
 .PARAMETER Programs
 Also looks at programs and installers (.exe, .dll, .ocx and .msi). This takes much longer.
 
+.PARAMETER SignedFiles
+The spreadsheet from Download for Excel on Brigalow's Signed files page. The report then says which files are the
+current signed version, which have been replaced or blocked, and which didn't come from Brigalow as they are now.
+
 .PARAMETER BatchFolder
 An empty or new folder for copies of the unsigned files.
 
@@ -30,6 +34,9 @@ How many files go in each batch. Brigalow takes up to 1,000 at a time.
 
 .EXAMPLE
 .\Get-SigningReport.ps1 -Path \\files\scripts, D:\Tools -BatchFolder D:\ToSign
+
+.EXAMPLE
+.\Get-SigningReport.ps1 -Path \\files\scripts -SignedFiles .\brigalow-signed-files.csv
 #>
 [CmdletBinding()]
 param(
@@ -40,6 +47,8 @@ param(
     [string] $Report = ('Signing report {0:yyyy-MM-dd HHmm}.csv' -f (Get-Date)),
 
     [switch] $Programs,
+
+    [string] $SignedFiles,
 
     [string] $BatchFolder,
 
@@ -66,6 +75,11 @@ $macroSigned = 'Has the newest macro signature'
 $noMacros = 'No macros'
 $cannotSign = 'Can''t be signed'
 $unreadable = 'Couldn''t be read'
+# And what Brigalow says about it, with -SignedFiles.
+$current = 'Current'
+$replaced = 'Replaced by a newer one'
+$blocked = 'Blocked since it was signed'
+$unknown = 'Not a signed copy from Brigalow'
 
 function Get-SignatureState {
     # What Windows says about a script or program.
@@ -121,6 +135,34 @@ function Protect-Cell {
     if ($Text -match '\A(\s*[=+\-@]|[\t\r\n])') { "'" + $Text } else { $Text }
 }
 
+function Read-SignedFiles {
+    # What Brigalow says about each signed copy, by the copy's fingerprint. If the same file was signed more than once,
+    # the worst news counts.
+    param([string] $File)
+    $rows = @(Import-Csv -LiteralPath $File)
+    $print = 'SHA-256 of the signed copy'
+    $newer = 'A newer file with this name was signed (UTC)'
+    if (-not $rows.Count -or $rows[0].PSObject.Properties.Name -notcontains $print -or $rows[0].PSObject.Properties.Name -notcontains $newer) {
+        throw "$File isn't the spreadsheet from Brigalow's Signed files page, or it's from a version before 1.87. Download it again."
+    }
+    $known = @{}
+    foreach ($row in $rows) {
+        $said = if ($row.Now -eq 'Now blocked') { @(3, $blocked, $row.'Found since') }
+            elseif ($row.$newer) { @(2, $replaced, "Signed $($row.'Signed (UTC)'). A newer one was signed $($row.$newer) (UTC)") }
+            else { @(1, $current, "Signed $($row.'Signed (UTC)') (UTC)") }
+        foreach ($hash in $row.$print -split '; ') {
+            if ($hash -and (-not $known.ContainsKey($hash) -or $known[$hash][0] -lt $said[0])) { $known[$hash] = $said }
+        }
+    }
+    $known
+}
+function Get-Print {
+    param([string] $File)
+    $stream = [IO.File]::Open($File, 'Open', 'Read', 'ReadWrite, Delete')
+    $hasher = [Security.Cryptography.SHA256]::Create()
+    try { [BitConverter]::ToString($hasher.ComputeHash($stream)).Replace('-', '') } finally { $hasher.Dispose(); $stream.Dispose() }
+}
+
 Add-Type -AssemblyName System.IO.Compression
 
 $roots = @(foreach ($item in $Path) {
@@ -159,6 +201,9 @@ foreach ($type in $officeTypes) { $wanted[$type] = 'Office file' }
 foreach ($type in $otherTypes + $oldOfficeTypes) { $wanted[$type] = 'Other' }
 if ($Programs) { foreach ($type in $programTypes) { $wanted[$type] = 'Program' } }
 
+$known = if ($SignedFiles) { Read-SignedFiles $SignedFiles }
+$inBrigalow = [ordered] @{}
+foreach ($state in $blocked, $replaced, $current, $unknown) { $inBrigalow[$state] = 0 }
 $counts = [ordered] @{}
 foreach ($state in $unsigned, $changed, $untrusted, $outdated, $signed, $macroSigned, $noMacros, $cannotSign, $unreadable) { $counts[$state] = 0 }
 $perFolder = @{}
@@ -170,10 +215,12 @@ $shown = -1
 
 $writer = New-Object IO.StreamWriter($reportFile, $false, (New-Object Text.UTF8Encoding($true)))
 try {
-    $writer.WriteLine('"Result","Kind","File","Folder","Signed by","Certificate ends","Last changed","Bytes","Note"')
+    $writer.WriteLine('"Result","Kind","File","Folder","Signed by","Certificate ends","Last changed","Bytes","Note"' + $(if ($known) { ',"In Brigalow","About that"' }))
     $write = {
-        param($State, $Kind, $Name, $Folder, $Signer, $Ends, $LastChanged, $Bytes, $Note)
-        $cells = foreach ($cell in $State, $Kind, $Name, $Folder, $Signer, $Ends, $LastChanged, $Bytes, $Note) {
+        param($State, $Kind, $Name, $Folder, $Signer, $Ends, $LastChanged, $Bytes, $Note, $Here, $Why)
+        $all = @($State, $Kind, $Name, $Folder, $Signer, $Ends, $LastChanged, $Bytes, $Note)
+        if ($known) { $all += $Here, $Why }
+        $cells = foreach ($cell in $all) {
             '"' + (Protect-Cell ([string] $cell)).Replace('"', '""') + '"'
         }
         $writer.WriteLine($cells -join ',')
@@ -226,7 +273,17 @@ try {
                 }
                 $seen++
                 $counts[$result.State]++
-                & $write $result.State $kind $item.Name $folder $result.Signer $result.Ends $item.LastWriteTime.ToString('yyyy-MM-dd HH:mm') $item.Length $result.Note
+                $here = ''
+                $why = ''
+                if ($known -and $kind -ne 'Other' -and $result.State -ne $unreadable) {
+                    try {
+                        $said = $known[(Get-Print $item.FullName)]
+                        $here = if ($said) { $said[1] } else { $unknown }
+                        $why = if ($said) { $said[2] } else { '' }
+                        $inBrigalow[$here]++
+                    } catch { $why = $_.Exception.Message }
+                }
+                & $write $result.State $kind $item.Name $folder $result.Signer $result.Ends $item.LastWriteTime.ToString('yyyy-MM-dd HH:mm') $item.Length $result.Note $here $why
                 if ($result.State -in $unsigned, $changed, $outdated) {
                     $perFolder[$folder] = 1 + $perFolder[$folder]
                 }
@@ -255,6 +312,13 @@ try {
 ''
 foreach ($state in $counts.Keys) {
     if ($counts[$state]) { '{0,9:N0}  {1}' -f $counts[$state], $state }
+}
+if ($known) {
+    ''
+    'What Brigalow says about them:'
+    foreach ($state in $inBrigalow.Keys) {
+        if ($inBrigalow[$state]) { '{0,9:N0}  {1}' -f $inBrigalow[$state], $state }
+    }
 }
 $worst = @($perFolder.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 5)
 if ($worst) {

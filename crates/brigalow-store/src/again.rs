@@ -107,6 +107,14 @@ pub struct Looked {
     pub unread: i64,
 }
 
+/// One that someone has said nobody should use.
+pub struct StoppedFile {
+    pub project: Uuid,
+    pub name: String,
+    pub reason: String,
+    pub at: i64,
+    pub content: Vec<u8>,
+}
 impl Tenant {
     /// Files that haven't been looked at with the newest rules, the longest ago first. Once a day some are due whatever
     /// happens, because that's how anyone finds out the rules have changed. One that didn't finish is due again after
@@ -418,6 +426,62 @@ impl Tenant {
         .await?;
         tx.commit().await?;
         Ok(reason)
+    }
+    /// Scripts and Office files that someone has stopped, the last stopped first, to compare a new one's code with. Big ones
+    /// and ones that Brigalow has deleted are left out.
+    pub async fn stopped_files(&self, but: Uuid) -> Result<Vec<StoppedFile>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<(Uuid, String, String, i64, Vec<u8>)> = sqlx::query_as(
+            "SELECT i.project_id, i.record->>'name', c.stopped_reason, floor(extract(epoch FROM c.read_at))::bigint, i.content
+             FROM brigalow.rechecks c JOIN brigalow.script_intakes i ON i.org_id=c.org_id AND i.id=c.intake_id
+             WHERE c.org_id=$1 AND c.stopped_reason IS NOT NULL AND i.id<>$2 AND octet_length(i.content) <= 262144
+             -- Someone could stop many of their own, to push the ones a reviewer stopped off the end.
+             ORDER BY c.read_by IS NOT DISTINCT FROM i.submitter, c.read_at DESC, i.id LIMIT 100",
+        )
+        .bind(self.org_id)
+        .bind(but)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let file = |(project, name, reason, at, content)| StoppedFile {
+            project,
+            name,
+            reason,
+            at,
+            content,
+        };
+        Ok(rows.into_iter().map(file).collect())
+    }
+    /// If this is exactly a version that was signed before, and the same person or build has had a different one signed since
+    /// under that name: when each was signed. Approving this would bring the old one back.
+    pub async fn replaced(&self, id: Uuid) -> Result<Option<(i64, i64)>, Error> {
+        let mut tx = self.begin().await?;
+        let found = sqlx::query_as(
+            "SELECT floor(extract(epoch FROM old.at))::bigint, floor(extract(epoch FROM new.at))::bigint
+             FROM brigalow.script_intakes n
+             CROSS JOIN LATERAL (
+                 SELECT i.submitter, i.folder_path, r.closed_at AS at FROM brigalow.script_intakes i
+                 JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id AND r.state='signed'
+                 WHERE i.org_id=n.org_id AND i.project_id=n.project_id AND i.id<>n.id
+                   AND lower(i.record->>'name')=lower(n.record->>'name') AND i.record->>'sha256'=n.record->>'sha256'
+                   AND lower(coalesce(i.folder_path,n.folder_path,''))=lower(coalesce(n.folder_path,i.folder_path,''))
+                 ORDER BY r.closed_at DESC, i.id LIMIT 1) old
+             CROSS JOIN LATERAL (
+                 SELECT r.closed_at AS at FROM brigalow.script_intakes i
+                 JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id AND r.state='signed'
+                 WHERE i.org_id=n.org_id AND i.project_id=n.project_id AND i.submitter=old.submitter
+                   AND lower(i.record->>'name')=lower(n.record->>'name') AND i.record->>'sha256'<>n.record->>'sha256'
+                   AND lower(coalesce(i.folder_path,old.folder_path,''))=lower(coalesce(old.folder_path,i.folder_path,''))
+                   AND r.closed_at > old.at
+                 ORDER BY r.closed_at DESC, i.id LIMIT 1) new
+             WHERE n.org_id=$1 AND n.id=$2",
+        )
+        .bind(self.org_id)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(found)
     }
     /// The project, uploader and token's owner of this file, and of every other one that's the same and is signed, or
     /// still could be.

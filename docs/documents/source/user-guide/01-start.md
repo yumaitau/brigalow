@@ -154,6 +154,12 @@ A module is usually several files, and Windows checks each one. With `AllSigned`
 | `.psd1` | Its list of contents | The same. A reviewer reads it if it loads anything besides its own code |
 | `.ps1xml` | How its results look, and extra properties | Always a reviewer, because it can have code in it that runs when people use the module |
 
+**A catalogue file (`.cat`) isn't checked, listed or signed.** It holds the fingerprints of the module's files, and signing changes every one of them. So if your module has one, delete it, or make a new one from the signed copies with `New-FileCatalog`. Brigalow can't sign catalogues.
+
+**Leave out what you don't ship,** such as Pester tests. They nearly always need a reviewer, because Brigalow can't tell what `Describe` and `It` will run.
+
+**When you release a new version,** send the folder again. Only what changed is checked. Old copies on servers still say `Valid`, so use guide 5 of the *Administrator Guide*, *Find out which files are current*, to find them.
+
 If you miss a `.ps1xml` file, PowerShell says it "is not digitally signed", and none of the module's commands work. Send the whole folder (guide 12), and none get left behind.
 
 ## Use the signed copy
@@ -282,6 +288,8 @@ Scripts that only read files, calculate or print, in ways Brigalow recognises. T
 - anything that isn't plain to read, such as a path the script works out as it runs, a class, or a command it finds with `Get-Command`
 - handling passwords. `Get-Credential` is safer than writing one in the script, but it still needs a reviewer
 - a password, key or token written in the script, even in a comment
+- the same file as an older version, when a newer one has been signed since. Signing it would bring the old one back
+- all the code of a file that someone stopped after it was signed, even with changes around it
 - a name in the code with a letter that only looks like an ordinary one, or a character nobody can see. Text in quotes and comments can be in any language
 - calling a function of your own that has no dash in its name
 
@@ -502,6 +510,18 @@ For an Office file, only the code and forms are compared. Cells, text and pictur
 | Text you can't read | It may be hiding something | What does this part do, in plain words? |
 | A name with a look-alike letter, or a character nobody can see | Two names can look the same and be different things | Why isn't this an ordinary letter? |
 | Something the ticket doesn't mention | It may have been slipped in | Why is this here? |
+
+## If it's an older version, or like one that was stopped
+
+The checks tell you about these, because the code alone doesn't look wrong.
+
+- **This is exactly the version signed …, a newer one replaced it.** Someone may be putting back a version with a known problem, or going back to one that worked. Ask which, and what was wrong with the newer one. Approve it only if you'd want the old version back.
+- **Has all the code of …, which someone stopped.** The reason they gave is there. Compare the two. Approve it only if what was wrong has gone.
+- **Someone stopped an earlier version of this file.** This may be the fix. Check that it is.
+
+![A file with all the code of one that was stopped](images/like-stopped.png)
+
+These only look for the same code. **Someone who rewrites a harmful line won't set them off,** so read the script as usual.
 
 ## If a name has a look-alike letter
 
@@ -1412,6 +1432,8 @@ Don't delete the old folder. The `.zip` has only the signed files, so everything
 3. Choose the same folder, then **Send what's new**.
 
 Files that haven't changed aren't sent again, unless they were left out, couldn't be finished or nobody reviewed them in time. Signed copies you've put back are skipped.
+
+**If the page that was sending them closed,** open the folder and choose **Send this folder again**. It carries on with the rest, and nothing is sent twice.
 
 You can't replace a file while someone is still reviewing it. Open the old one and choose **Withdraw this script** first, or wait for their decision.
 

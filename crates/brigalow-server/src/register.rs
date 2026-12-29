@@ -18,7 +18,7 @@ use brigalow_core::{
     approvals::Decision,
     rbac::{Action, Principal},
 };
-use brigalow_store::register::{Find, SignedFile, Since};
+use brigalow_store::register::{Find, SignedFile, Since, Versions};
 use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
@@ -329,9 +329,15 @@ async fn reader(
     }
     Ok(session)
 }
-const HEADINGS: &str = "\u{feff}\"File\",\"Where it was in its folder\",\"Signed (UTC)\",\"Approved by\",\"Uploaded by\",\"Uploaded (UTC)\",\"Ticket or change number\",\"Where it came from\",\"What the checks found\",\"Now\",\"Found since\",\"Last checked again (UTC)\",\"Read since by\",\"Stopped by\",\"SHA-256 of the original\",\"Key\",\"Link\",\"Folder or build\"\r\n";
+const HEADINGS: &str = "\u{feff}\"File\",\"Where it was in its folder\",\"Signed (UTC)\",\"Approved by\",\"Uploaded by\",\"Uploaded (UTC)\",\"Ticket or change number\",\"Where it came from\",\"What the checks found\",\"Now\",\"Found since\",\"Last checked again (UTC)\",\"Read since by\",\"Stopped by\",\"SHA-256 of the original\",\"Key\",\"Link\",\"Folder or build\",\"SHA-256 of the signed copy\",\"A newer file with this name was signed (UTC)\"\r\n";
 /// One file for a spreadsheet. It names people in full, because whoever reads it may not know them.
-fn row(file: &SignedFile, people: &People, org: Uuid, site: &str) -> String {
+fn row(
+    file: &SignedFile,
+    versions: Option<&Versions>,
+    people: &People,
+    org: Uuid,
+    site: &str,
+) -> String {
     let intake = &file.listed.intake;
     let request = file.listed.request.as_ref();
     let at = |t: Option<i64>| t.map(|t| When(t).plain()).unwrap_or_default();
@@ -383,6 +389,9 @@ fn row(file: &SignedFile, people: &People, org: Uuid, site: &str) -> String {
             .as_ref()
             .map(|f| f.1.clone())
             .unwrap_or_default(),
+        // Nothing until somebody downloads it. Until then, there are no copies.
+        versions.map(|v| v.copies.join("; ")).unwrap_or_default(),
+        at(versions.and_then(|v| v.newest).map(|(_, at)| at)),
     ];
     let mut line = cells.map(|c| cell(&c)).join(",");
     line += "\r\n";
@@ -426,7 +435,16 @@ pub async fn export(
             };
             // Nobody is "You" in a file that gets passed on.
             let people = people(&state, &p, "", &files).await.map_err(|_| failed())?;
-            let text: String = files.iter().map(|f| row(f, &people, org, &site)).collect();
+            let ids: Vec<Uuid> = files.iter().map(|f| f.listed.intake.id).collect();
+            let versions = tenant
+                .versions(&ids, find.submitter.as_deref(), &find.listed)
+                .await
+                .map_err(|_| failed())?;
+            let row = |f: &SignedFile| {
+                let versions = versions.get(&f.listed.intake.id);
+                row(f, versions, &people, org, &site)
+            };
+            let text: String = files.iter().map(row).collect();
             Ok(Some((
                 Bytes::from(text),
                 (Some(last), state, p, find, site),

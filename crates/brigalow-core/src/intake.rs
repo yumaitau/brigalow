@@ -7,6 +7,9 @@ use uuid::Uuid;
 pub const MAX_SCRIPT_BYTES: usize = 20 * 1_048_576;
 /// Programs and installers are bigger than anything people write by hand.
 pub const MAX_PROGRAM_BYTES: usize = 50 * 1_048_576;
+/// What one person or build can send in 24 hours. Without it, a build that sends the same big installer every few minutes
+/// could fill the database, and then nobody could get anything signed.
+pub const MAX_BYTES_A_DAY: i64 = 5 * 1_073_741_824;
 /// What an administrator can let someone upload. Every Office file with macros is one type, and so is every
 /// program or installer.
 pub const FILE_TYPES: [&str; 6] = ["ps1", "psm1", "psd1", FORMATTING, MACROS, PROGRAMS];

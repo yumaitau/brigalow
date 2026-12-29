@@ -3600,9 +3600,11 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
             tenant.withdraw(&author, id, None),
         );
         assert_ne!(yes.is_ok(), back.is_ok(), "round {round}");
-        brigalow_server::signing::recover_jobs(&worker_state, org)
-            .await
-            .unwrap();
+        // Four servers on one database want it at the same moment. The key is used once: `calls` is counted below.
+        let servers = (0..4).map(|_| brigalow_server::signing::recover_jobs(&worker_state, org));
+        for done in futures_util::future::join_all(servers).await {
+            done.unwrap();
+        }
         let done = finished(&f, org, id).await;
         assert_eq!(done.output.is_some(), yes.is_ok(), "round {round}");
         signed += usize::from(yes.is_ok());
@@ -5246,3 +5248,5 @@ mod people;
 mod programs;
 #[path = "support/retention.rs"]
 mod retention;
+#[path = "support/versions.rs"]
+mod versions;
