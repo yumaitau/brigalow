@@ -220,7 +220,7 @@ function Get-FailureText {
     # Stored failure codes in plain words, matching Brigalow's web pages.
     param([string] $Code)
     switch ($Code) {
-        'scan_interrupted' { return 'Brigalow restarted during the checks.' }
+        'scan_interrupted' { return 'The checks were interrupted.' }
         'antivirus_incomplete' { return 'The malware scan didn''t finish.' }
         { $_ -in 'scan_report_binding', 'scan_report_size', 'sandbox_report_invalid' } { return 'The sandbox sent back a result that couldn''t be trusted.' }
         { $_ -in 'signing_unavailable', 'store_unavailable', 'signing_request_failed', 'signing_or_timestamp_failed' } { return 'The signing service didn''t respond.' }

@@ -735,26 +735,55 @@ async fn process(
             let feeds = crate::threats::of(&state.portal.threats, record.principal.org_id);
             // Not being able to check a list isn't the same as not being on it.
             let file = (record.name.clone(), content.clone());
-            crate::threats::check(&feeds, &tenant, record.id, file, &report)
+            let checked = crate::threats::check(&feeds, &tenant, record.id, file, &report)
                 .await
-                .map(|(found, compared)| (report, verdict.with(found), compared))
-                .map_err(|_| "threat_check_failed")
+                .map_err(stop("threat_check_failed"));
+            settled(checked)?.map(|(found, compared)| (report, verdict.with(found), compared))
         }
     };
     let outcome = match outcome {
         Err(reason) => Err(reason),
-        Ok((report, verdict, compared)) => stopped_before(&tenant, &record, &content)
-            .await
-            .map(|found| (report, verdict.with(found), compared)),
+        Ok((report, verdict, compared)) => {
+            settled(stopped_before(&tenant, &record, &content).await)?
+                .map(|found| (report, verdict.with(found), compared))
+        }
     };
     let done = tenant.finish_scan(record.id, outcome).await?;
     let Some(verdict) = done.verdict.filter(|v| v.route != Route::Block) else {
         return Ok(());
     };
-    if let Err(reason) = submit(state, &service, &record, &verdict, &content).await {
+    if let Err(reason) = settled(submit(state, &service, &record, &verdict, &content).await)? {
         tenant.fail_intake(record.id, reason).await?;
     }
     Ok(())
+}
+/// Why a file didn't get any further.
+#[derive(Debug, PartialEq, Eq)]
+enum Stop {
+    /// It failed, and the person has to send it again.
+    Failed(&'static str),
+    /// The database didn't answer. Nothing is wrong with the file, so `resume` starts on it again two minutes later.
+    NoAnswer,
+}
+impl From<&'static str> for Stop {
+    fn from(reason: &'static str) -> Self {
+        Self::Failed(reason)
+    }
+}
+fn stop(reason: &'static str) -> impl Fn(brigalow_store::Error) -> Stop {
+    move |error| match error {
+        brigalow_store::Error::Unreachable => Stop::NoAnswer,
+        _ => Stop::Failed(reason),
+    }
+}
+fn settled<T>(
+    result: std::result::Result<T, Stop>,
+) -> std::result::Result<std::result::Result<T, &'static str>, brigalow_store::Error> {
+    match result {
+        Ok(done) => Ok(Ok(done)),
+        Err(Stop::Failed(reason)) => Ok(Err(reason)),
+        Err(Stop::NoAnswer) => Err(brigalow_store::Error::Unreachable),
+    }
 }
 /// What a script did on Windows. Nothing, if the Windows sandbox has too much to do already, or it couldn't finish. Then
 /// the commands it would have tried still need a person, as they would without one. It's an error if this server is
@@ -796,11 +825,11 @@ async fn stopped_before(
     tenant: &brigalow_store::Tenant,
     record: &Intake,
     content: &[u8],
-) -> std::result::Result<Vec<intake::Finding>, &'static str> {
-    let failed = |_| "stopped_check_failed";
+) -> std::result::Result<Vec<intake::Finding>, Stop> {
+    let failed = stop("stopped_check_failed");
     crate::again::fingerprint(tenant, record.id, record.name.clone(), content.to_vec())
         .await
-        .map_err(failed)?;
+        .map_err(&failed)?;
     let reason = tenant.stopped_before(record.id).await.map_err(failed)?;
     let found = reason.map(|reason| intake::Finding {
         rule: "stopped-before".into(),
@@ -844,7 +873,7 @@ async fn submit(
     record: &Intake,
     verdict: &Verdict,
     content: &[u8],
-) -> std::result::Result<(), &'static str> {
+) -> std::result::Result<(), Stop> {
     let org = record.principal.org_id;
     let binding = service
         .binding(org, record.project)
@@ -862,7 +891,7 @@ async fn submit(
     let policy = tenant
         .policy_named(record.project, name)
         .await
-        .map_err(|_| "store_unavailable")?
+        .map_err(stop("store_unavailable"))?
         .filter(|p| usable(p, record.project, route))
         .ok_or("intake_policy_invalid")?;
     let keys = state.keys.as_ref().ok_or("signing_unavailable")?;
@@ -874,7 +903,7 @@ async fn submit(
             let allowed = tenant
                 .policy_named(record.project, portal)
                 .await
-                .map_err(|_| "store_unavailable")?;
+                .map_err(stop("store_unavailable"))?;
             if allowed.is_some_and(|p| p.id == scope.policy && p.project == scope.project) {
                 scope.policy = policy.id;
                 break;
@@ -908,7 +937,7 @@ async fn submit(
             state.mode == crate::config::Mode::Lab || keys.backend.is_lab(),
         )
         .await
-        .map_err(|_| "signing_request_failed")?;
+        .map_err(stop("signing_request_failed"))?;
     match request.state {
         RequestState::AwaitingApproval => {
             state.notifications.requested(&tenant, &request);
@@ -2515,6 +2544,20 @@ async fn download_api(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_database_that_doesnt_answer_never_fails_a_file() {
+        use brigalow_store::Error;
+        let said = |error| settled::<()>(Err(error).map_err(stop("threat_check_failed")));
+        // The error goes back up, so nothing is recorded and another go is started.
+        assert!(matches!(said(Error::Unreachable), Err(Error::Unreachable)));
+        // Anything else would only happen again.
+        for error in [Error::Database, Error::Invalid, Error::Conflict] {
+            assert!(matches!(said(error), Ok(Err("threat_check_failed"))));
+        }
+        assert!(matches!(settled(Ok(7)), Ok(Ok(7))));
+        let broken: std::result::Result<(), Stop> = Err("script_encoding".into());
+        assert!(matches!(settled(broken), Ok(Err("script_encoding"))));
+    }
     #[test]
     fn more_checks_at_once_never_means_more_in_memory() {
         const MB: usize = 1_048_576;

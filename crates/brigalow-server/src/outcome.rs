@@ -215,7 +215,7 @@ pub(crate) fn noun(name: &str) -> &'static str {
 /// Stored failure codes in plain words, and whether trying again could help.
 fn fault(code: &str) -> (&'static str, bool) {
     match code {
-        "scan_interrupted" => ("Brigalow restarted during the checks.", true),
+        "scan_interrupted" => ("The checks were interrupted.", true),
         "antivirus_incomplete" => ("The malware scan didn\u{2019}t finish.", true),
         "scan_report_binding" | "scan_report_size" | "sandbox_report_invalid" => (
             "The sandbox sent back a result that couldn\u{2019}t be trusted.",
