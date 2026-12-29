@@ -85,5 +85,5 @@ Brigalow looks for names such as `Password` and `ApiKey`, logins in database con
 Read what the page says went wrong, then:
 
 - **The signing certificate has expired, or a signing key is off:** tell your administrator. Uploading it again won’t help until that’s fixed.
-- **What was waiting no longer matched what was uploaded and approved:** tell your administrator straight away. Someone may have changed Brigalow’s records.
+- **What was waiting to be signed no longer matched what was uploaded and approved:** tell your administrator straight away. Someone may have changed Brigalow’s records.
 - **Anything else:** upload it again. If it happens twice, tell your administrator, with the script’s name and the time.

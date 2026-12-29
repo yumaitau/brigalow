@@ -381,7 +381,7 @@ Brigalow looks for names such as `Password` and `ApiKey`, logins in database con
 Read what the page says went wrong, then:
 
 - **The signing certificate has expired, or a signing key is off:** tell your administrator. Uploading it again won't help until that's fixed.
-- **What was waiting no longer matched what was uploaded and approved:** tell your administrator straight away. Someone may have changed Brigalow's records.
+- **What was waiting to be signed no longer matched what was uploaded and approved:** tell your administrator straight away. Someone may have changed Brigalow's records.
 - **Anything else:** upload it again. If it happens twice, tell your administrator, with the script's name and the time.
 
 # Review someone else's script
@@ -461,7 +461,23 @@ For an Office file, only the code and forms are compared. Cells, text and pictur
 | Passwords or keys. Brigalow points out ones it recognises | Everyone who can read the script can read them. If one is real, reject the script | Has it been changed? Can it use a managed identity or a vault instead? |
 | Services stopping or restarting | People may be using them | When will it run? |
 | Text you can't read | It may be hiding something | What does this part do, in plain words? |
+| A name with a look-alike letter, or a character nobody can see | Two names can look the same and be different things | Why isn't this an ordinary letter? |
 | Something the ticket doesn't mention | It may have been slipped in | Why is this here? |
+
+## If a name has a look-alike letter
+
+Some letters from other alphabets look exactly like ours. A script can use one to have two variables that both look like `$path`, and use the one you don't expect. **What the checks found** says:
+
+> A name uses a character that can look like an ordinary letter, digit or dash: p<U+0430>th
+
+The part in angle brackets is the odd character's code. Here, it's standing in for the `a` in `path`. The line number is the first place that name is used, and there can be more. **Source** shows the character as it is, so it looks ordinary there.
+
+1. Go to that line, and look for the same name further down. To be sure which is which, download the original and search it for the name, typed with ordinary letters. Turn on **Match case**, so the search skips the odd ones.
+2. Ask the author how it got there. Copying from a web page or a chat can do it by accident.
+3. Reject the script, and ask for the name to be typed again with ordinary letters. Accents, such as é, are fine.
+4. If they can't explain it, tell your security team.
+
+Characters nobody can see are marked in **Source** itself. Text in quotes and comments can be in any language, so only invisible characters are pointed out there.
 
 ## Approve a script
 

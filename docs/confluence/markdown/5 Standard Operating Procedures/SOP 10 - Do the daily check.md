@@ -32,6 +32,7 @@
 | Requests that close soon | Remind the reviewers. **Approvals** says who can decide |
 | Files still checking after 15 minutes | Programs and installers are checked one at a time, so a few big ones can hold up the rest. Scripts being tried on Windows aren’t listed until 45 minutes have gone. If nothing moves, see the *Administrator Guide*, “When something goes wrong” |
 | Files that couldn’t be finished | Ask for them to be uploaded again. If it keeps happening, see the *Administrator Guide*, “When something goes wrong” |
+| A file that “no longer matched what was uploaded and approved” | SOP 24, straight away |
 | Certificates that end soon | SOP 8 |
 | API tokens that stop working soon | *Administrator Guide*, “Create an API token”. Make a new one, put it where the old one was, then turn the old one off |
 | An old list of known malware | SOP 12 |

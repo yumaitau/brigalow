@@ -21,6 +21,12 @@ Read these before writing code, in this order:
 - Commit in small, reviewable steps with clear messages. No force pushes or history rewrites on `main`.
 - Pin GitHub Actions to full commit SHAs.
 
+## Documentation
+
+- A feature or change lands with its documentation, in the same batch: what it does and for whom, how to use it, each setting and its default, who may do it, its limits, what to do when it goes wrong, and what changes on an upgrade. Add it to the version history, rebuild the documents, and replace pictures that no longer match.
+- Follow the steps in the running product before calling them done. The review checks the documentation against the change.
+- If nobody using or running Brigalow would notice a change, a line in the version history or the architecture notes is enough.
+
 ## Before `main` moves
 
 - Every check has to pass on a clean checkout of the exact commit, not on your working folder. One batch at a time.

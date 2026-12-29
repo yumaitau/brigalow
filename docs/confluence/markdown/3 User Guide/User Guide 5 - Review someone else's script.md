@@ -87,14 +87,30 @@ For an Office file, only the code and forms are compared. Cells, text and pictur
 | Passwords or keys. Brigalow points out ones it recognises | Everyone who can read the script can read them. If one is real, reject the script | Has it been changed? Can it use a managed identity or a vault instead? |
 | Services stopping or restarting | People may be using them | When will it run? |
 | Text you can’t read | It may be hiding something | What does this part do, in plain words? |
+| A name with a look-alike letter, or a character nobody can see | Two names can look the same and be different things | Why isn’t this an ordinary letter? |
 | Something the ticket doesn’t mention | It may have been slipped in | Why is this here? |
 
-## 5.6 Approve a script
+## 5.6 If a name has a look-alike letter
+
+Some letters from other alphabets look exactly like ours. A script can use one to have two variables that both look like `$path`, and use the one you don’t expect. **What the checks found** says:
+
+> A name uses a character that can look like an ordinary letter, digit or dash: p\<U+0430\>th
+
+The part in angle brackets is the odd character’s code. Here, it’s standing in for the `a` in `path`. The line number is the first place that name is used, and there can be more. **Source** shows the character as it is, so it looks ordinary there.
+
+1.  Go to that line, and look for the same name further down. To be sure which is which, download the original and search it for the name, typed with ordinary letters. Turn on **Match case**, so the search skips the odd ones.
+2.  Ask the author how it got there. Copying from a web page or a chat can do it by accident.
+3.  Reject the script, and ask for the name to be typed again with ordinary letters. Accents, such as é, are fine.
+4.  If they can’t explain it, tell your security team.
+
+Characters nobody can see are marked in **Source** itself. Text in quotes and comments can be in any language, so only invisible characters are pointed out there.
+
+## 5.7 Approve a script
 
 1.  Choose **Approve this script** at the bottom of the screen.
 2.  It’s signed in a few seconds, unless your organisation needs a second approval.
 
-## 5.7 Reject a script
+## 5.8 Reject a script
 
 1.  Choose **Reject this script**.
 2.  Type your **Reason**. Say what’s wrong and what would fix it.
@@ -109,7 +125,7 @@ The author sees your reason, your name and the time. Everyone else who can open 
 
 One rejection stops the request, even if someone else has approved it.
 
-## 5.8 If a signed file needs a reviewer
+## 5.9 If a signed file needs a reviewer
 
 Brigalow checks signed files again each day. When its rules change, a script it signed by itself may be one that would now go to a person. It asks you to read those.
 
@@ -125,13 +141,13 @@ Brigalow checks signed files again each day. When its rules change, a script it 
 
 Nobody can download a file you’ve stopped, and you can’t undo it. Brigalow won’t sign the same file again either, so check that you have the right one.
 
-## 5.9 If you find something wrong later
+## 5.10 If you find something wrong later
 
 You can stop a signed file even if you or someone else approved it. Open its page and choose **Stop this file** at the bottom. You need to be a reviewer, an administrator, or the person who uploaded it. Say why. Nobody can download it after that, and you can’t undo it. It stops every signed copy of the same file, and Brigalow won’t sign that file again. If someone else has uploaded the same file, ask an administrator to stop it.
 
 Copies already on computers still run, so tell your IT security team as well.
 
-## 5.10 If you can’t see the buttons
+## 5.11 If you can’t see the buttons
 
 - It’s your own script. The page says who can decide.
 - The page says it **can’t be signed**, because your organisation has turned off the key or its certificate has expired. Reject it to take it off your list.
@@ -139,7 +155,7 @@ Copies already on computers still run, so tell your IT security team as well.
 - It was blocked. Nobody can approve a blocked script.
 - You’re a key custodian. Custodians can’t approve anything.
 
-## 5.11 If you make a mistake
+## 5.12 If you make a mistake
 
 You can’t change a decision after it’s made.
 

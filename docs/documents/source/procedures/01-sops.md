@@ -356,6 +356,15 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
 
    We rehearsed this on Azure on 23 December 2026. The site couldn't sign from that moment and showed as unavailable, and the vault refused everything within a minute. Your SIEM still has the audit log.
 
+   **To connect it again,** once your security team agrees, use the same window. If you've closed it, run the commands above again first, all but the last one. If Azure says the connection is `Updating`, wait a minute and run it again:
+
+   ```bash
+   az keyvault private-endpoint-connection approve --subscription "$S" -g "$G" \
+     --vault-name "$V" -n "${C##*/}"
+   ```
+
+   In our rehearsal, the site was back in half a minute, without a restart.
+
 2. **To keep the site running, disable the key in Brigalow instead.** Do this if you trust the server and the problem is a person or a file. Sign in as a key custodian, open **Keys**, choose the key, then choose **Disable key** and confirm.
 
    ![Brigalow asks before it disables a key](images/key-disable.png)
@@ -368,7 +377,7 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
 
    Files still waiting for a reviewer can't be signed either. Brigalow says how many there are before you confirm. Their pages say so too, and a reviewer can only reject them. Ask people to upload them again once there's a new key. Until then, **Scripts** and **Folders** ask people to wait.
 
-3. If you did step 1 and the key turns out to be fine, run the last command again with `approve` instead of `reject`. If Azure says the connection is `Updating`, wait a minute and try again. In our rehearsal, the site was back in half a minute. If the key isn't fine, reconnect once the server is safe, then do step 2 straight away.
+3. If you did step 1 and the key turns out to be fine, connect the vault again with the `approve` command in step 1. If the key isn't fine, reconnect once the server is safe, then do step 2 straight away.
 
 **Find out what was signed**
 
@@ -449,6 +458,7 @@ If you can still open Brigalow and you trust the server, start with **Keys**, ch
 | Requests that close soon | Remind the reviewers. **Approvals** says who can decide |
 | Files still checking after 15 minutes | Programs and installers are checked one at a time, so a few big ones can hold up the rest. Scripts being tried on Windows aren't listed until 45 minutes have gone. If nothing moves, see the *Administrator Guide*, "When something goes wrong" |
 | Files that couldn't be finished | Ask for them to be uploaded again. If it keeps happening, see the *Administrator Guide*, "When something goes wrong" |
+| A file that "no longer matched what was uploaded and approved" | SOP 24, straight away |
 | Certificates that end soon | SOP 8 |
 | API tokens that stop working soon | *Administrator Guide*, "Create an API token". Make a new one, put it where the old one was, then turn the old one off |
 | An old list of known malware | SOP 12 |
@@ -1171,3 +1181,42 @@ ContainerAppConsoleLogs
 **If it goes wrong.** In `$W/app-command`, replace `--windows-sandbox` with `--turn-off windows-sandbox` and run it. Then take `--turn-off windows-sandbox` out too, so it isn't there next time. Scripts that are already signed stay signed. The next daily check goes by what was tried before each one was signed.
 
 **Record.** Who agreed to it, and when.
+
+# Look into a request that was changed
+
+::: card
+| Procedure | |
+|---|---|
+| Purpose | Find out why Brigalow refused to sign something because its records didn't match |
+| Who | Administrator, with the security team and the Azure operator |
+| When | A file's page says "What was waiting to be signed no longer matched what was uploaded and approved". A build pipeline gets the code `record_changed` |
+| Time | An hour |
+:::
+
+Just before it signs, Brigalow compares the request with the policy, the key, the recorded decisions and the uploaded file. This message means one of them was different. **Nothing was signed.** Nobody can cause this from Brigalow's pages, so treat it as someone changing the database until you know otherwise.
+
+1. Tell your security team. Don't change or delete anything yet.
+2. Open the file's page. Write down its name, uploader and time, and the ID at the end of the address.
+3. Ask the uploader and the reviewers what they did, and when. Compare that with the page.
+4. Find every entry about it in your SIEM. That copy can't be changed from Brigalow's database:
+
+   ```kusto
+   Brigalow_CL
+   | where Subject == "<ID>"
+   | project Seq, TimeGenerated, ActorName, Action, Details
+   | order by Seq asc
+   ```
+
+   An approval that's on the page but not here, or that the reviewer didn't make, was added by someone else.
+5. Download the audit log, verify it and compare it with your SIEM (SOP 13, steps 1 to 3).
+6. Find out who could have reached the database. Look in Azure's activity log for changes to the database, the vault and Brigalow's container app. The search at the end of SOP 18 shows every time a password was read.
+7. If you can't explain it, or anything in steps 3 to 6 doesn't match:
+   - Stop signing by cutting Brigalow off from the vault (SOP 9, step 1). That step also says how to connect it again.
+   - The site is down now, so use the search in SOP 9, step 4, to list everything signed since the last time you know the records were right. It includes files from build pipelines. Deal with any you can't explain with SOP 4.
+   - Connect the vault again when your security team agrees, then replace the passwords straight away with SOP 18. Brigalow needs the vault to do that.
+
+**Check it worked.** You know what changed the request, and nobody can do it again. Then ask the uploader to send the file again. It gets its own checks and its own decision.
+
+**If it goes wrong.** If it happens again, or to several files at once, stop signing first and look into it afterwards.
+
+**Record.** The file, its ID, what was different, who changed it and how, and what you did.

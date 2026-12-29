@@ -32,6 +32,15 @@
 
     We rehearsed this on Azure on 23 December 2026. The site couldn’t sign from that moment and showed as unavailable, and the vault refused everything within a minute. Your SIEM still has the audit log.
 
+    **To connect it again,** once your security team agrees, use the same window. If you’ve closed it, run the commands above again first, all but the last one. If Azure says the connection is `Updating`, wait a minute and run it again:
+
+    ``` bash
+    az keyvault private-endpoint-connection approve --subscription "$S" -g "$G" \
+      --vault-name "$V" -n "${C##*/}"
+    ```
+
+    In our rehearsal, the site was back in half a minute, without a restart.
+
 2.  **To keep the site running, disable the key in Brigalow instead.** Do this if you trust the server and the problem is a person or a file. Sign in as a key custodian, open **Keys**, choose the key, then choose **Disable key** and confirm.
 
     ![Brigalow asks before it disables a key](images/key-disable.png)
@@ -48,7 +57,7 @@
 
     Files still waiting for a reviewer can’t be signed either. Brigalow says how many there are before you confirm. Their pages say so too, and a reviewer can only reject them. Ask people to upload them again once there’s a new key. Until then, **Scripts** and **Folders** ask people to wait.
 
-3.  If you did step 1 and the key turns out to be fine, run the last command again with `approve` instead of `reject`. If Azure says the connection is `Updating`, wait a minute and try again. In our rehearsal, the site was back in half a minute. If the key isn’t fine, reconnect once the server is safe, then do step 2 straight away.
+3.  If you did step 1 and the key turns out to be fine, connect the vault again with the `approve` command in step 1. If the key isn’t fine, reconnect once the server is safe, then do step 2 straight away.
 
 **Find out what was signed**
 

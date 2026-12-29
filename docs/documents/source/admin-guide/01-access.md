@@ -332,6 +332,7 @@ For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment to
 | Someone changed how long files are kept | `retention.changed` | You have 24 hours before anything is deleted |
 | A signed file turned up on a threat list | `threat.found_later` | It may already be on computers |
 | A signed file is now blocked | `script.found_later`, with `Details.concern` equal to `harmful`, or `script.stopped` | It may already be on computers |
+| Brigalow refused a request that had been changed | `request.failed`, with `Details.reason` equal to `record_changed` | Someone may have changed the database. Follow SOP 24 |
 | A file used a particular technique | `script.scanned`, with the ATT&CK number in `Details.techniques` | For example, `T1685` is turning off security tools |
 | No entries for a day | none | Brigalow or the feed may have stopped |
 
@@ -1099,6 +1100,7 @@ Your organisation's logo can appear beside its name. It has to be a PNG or SVG f
 | Someone in the right group has no roles | They joined after signing in. Or they're in more than about 200 groups, and Entra ID didn't list them. Their page on **Users** says if that's why | Ask them to sign in again. If that doesn't help, give the role on the **Users** page |
 | **Couldn't finish**, once | A sandbox didn't start | Ask them to upload it again |
 | **Couldn't finish**, every time | Sandboxes can't start. The registry, network or Azure quota may have changed | Look at the sandbox resource group, whose name ends in `-sandbox` |
+| **What was waiting to be signed no longer matched what was uploaded and approved** | Someone may have changed Brigalow's database. Nothing was signed | SOP 24, straight away |
 | **The timestamp service sent an answer that couldn't be trusted**, every time | The service now signs with another certificate, or the one Brigalow was given has expired | Check with the service that the change is real. Then replace `signer.pem`, and `root.pem` if that changed too, and run `app-command` again (*Azure Deployment Guide*, **Add timestamps**) |
 | **The timestamp service isn't available** | It's busy, or the site can't reach it. Brigalow has already asked up to four times. Or someone turned timestamps off with `--turn-off tsa` | Upload the file again later. If it keeps happening, check the service, the network and `app-command` |
 | Everything needs review | That's normal for scripts that change things, and for all Office files, programs and installers | Read guide 3 in the *User Guide* |
