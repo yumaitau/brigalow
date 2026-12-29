@@ -3137,7 +3137,11 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
         in_progress = tenant.sign_request(id).await.unwrap().unwrap();
     }
     assert_eq!(in_progress.gate_results.len(), 1);
-    assert!(tenant.claim_signing_job(id).await.unwrap().is_none());
+    assert!(tenant
+        .claim_signing_job(id, Uuid::new_v4())
+        .await
+        .unwrap()
+        .is_none());
     assert_eq!(finished(&f, org, id).await.state, RequestState::Signed);
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), before + 1);
 
@@ -3163,7 +3167,11 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
             .unwrap()
             .contains(&id));
         if dispatched {
-            assert!(tenant.claim_signing_job(id).await.unwrap().is_some());
+            assert!(tenant
+                .claim_signing_job(id, Uuid::new_v4())
+                .await
+                .unwrap()
+                .is_some());
             sqlx::query("UPDATE brigalow.sign_requests SET dispatch_at=clock_timestamp() WHERE org_id=$1 AND id=$2")
                 .bind(org).bind(id).execute(&f.admin).await.unwrap();
         }

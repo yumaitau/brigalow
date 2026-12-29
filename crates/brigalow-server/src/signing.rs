@@ -264,7 +264,7 @@ pub async fn complete(
 async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignRequest>> {
     let tenant = state.store.tenant(org);
     let mut request = loop {
-        let Some(request) = within(PATIENCE, tenant.claim_signing_job(id)).await? else {
+        let Some(request) = take(&tenant, id).await? else {
             return Ok(None);
         };
         if request.state == RequestState::Signing {
@@ -338,6 +338,30 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
     .await?;
     state.notifications.finished(&tenant, &request);
     Ok(Some(request))
+}
+/// Takes a request from the queue. If the answer is lost, the database may have saved that this server has it. Nothing has
+/// been signed, so it goes back in the queue. Otherwise it would sit there for ten minutes and then fail.
+async fn take(
+    tenant: &brigalow_store::Tenant,
+    id: Uuid,
+) -> std::result::Result<Option<SignRequest>, brigalow_store::Error> {
+    use brigalow_store::Error;
+    let mark = Uuid::new_v4();
+    let taken = within(PATIENCE, tenant.claim_signing_job(id, mark)).await;
+    if matches!(taken, Err(Error::Unreachable)) {
+        for wait in &SAVE_AGAIN {
+            tokio::time::sleep(*wait).await;
+            match within(SAVE_LIMIT, tenant.hand_back(id, mark)).await {
+                Err(Error::Unreachable) => {}
+                Ok(true) => {
+                    tracing::info!(%id, "the database didn't answer while this request was being taken, so it's back in the queue");
+                    break;
+                }
+                _ => break,
+            }
+        }
+    }
+    taken
 }
 /// About two minutes in all. Another server gives up on a request ten minutes after it was started.
 const SAVE_AGAIN: [std::time::Duration; 8] = {

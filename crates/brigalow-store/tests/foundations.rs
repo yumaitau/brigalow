@@ -929,7 +929,7 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
     for _ in 0..6 {
         let t = store.tenant(org);
         claim_tasks.push(tokio::spawn(async move {
-            t.claim_signing_job(dup_id).await.unwrap()
+            t.claim_signing_job(dup_id, Uuid::new_v4()).await.unwrap()
         }));
     }
     let mut claimed = 0;
@@ -1291,6 +1291,46 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
     assert_eq!(head.seq, entries.len() as u64);
     assert_eq!(head.key_id, dedicated_audit_key.id);
 
+    // A server that never heard whether it got a request puts it back, and another can sign it. It can only put back its
+    // own, and only while it still has it.
+    let lost = Uuid::new_v4();
+    let sub = submission(online_policy.id, lost);
+    tenant
+        .prepare_sign(&submitter, project, sub, true)
+        .await
+        .unwrap();
+    let (mine, theirs) = (Uuid::new_v4(), Uuid::new_v4());
+    assert!(
+        !tenant.hand_back(lost, mine).await.unwrap(),
+        "nobody has it"
+    );
+    let taken = tenant.claim_signing_job(lost, mine).await.unwrap().unwrap();
+    assert_eq!(taken.state, RequestState::Signing);
+    assert!(tenant
+        .claim_signing_job(lost, theirs)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(!tenant.hand_back(lost, theirs).await.unwrap(), "not theirs");
+    assert!(tenant.hand_back(lost, mine).await.unwrap());
+    let mut taken = tenant
+        .claim_signing_job(lost, theirs)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(taken.state, RequestState::Signing, "it hasn't failed");
+    assert!(
+        !tenant.hand_back(lost, mine).await.unwrap(),
+        "someone else is signing it now"
+    );
+    taken.state = RequestState::Signed;
+    taken.output = Some(vec![1]);
+    tenant.finish_sign(&taken).await.unwrap();
+    assert!(
+        !tenant.hand_back(lost, theirs).await.unwrap(),
+        "it's finished"
+    );
+
     // A key can be turned off while requests wait their turn. None of those is signed, whatever the HSM thinks.
     let waiting = [Uuid::new_v4(), Uuid::new_v4()];
     for id in waiting {
@@ -1298,7 +1338,11 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
         let made = tenant.prepare_sign(&submitter, project, sub, true).await;
         assert_eq!(made.unwrap().state, RequestState::Signing);
     }
-    let first = tenant.claim_signing_job(waiting[0]).await.unwrap().unwrap();
+    let first = tenant
+        .claim_signing_job(waiting[0], Uuid::new_v4())
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(first.state, RequestState::Signing);
     let mut off = tenant.key(online_key.key.id).await.unwrap().unwrap();
     off.state = KeyState::Disabled;
@@ -1306,7 +1350,11 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
         .update_key("custodian", "key.disabled", &off)
         .await
         .unwrap();
-    let second = tenant.claim_signing_job(waiting[1]).await.unwrap().unwrap();
+    let second = tenant
+        .claim_signing_job(waiting[1], Uuid::new_v4())
+        .await
+        .unwrap()
+        .unwrap();
     let said = |r: &brigalow_core::policy::SignRequest| (r.state, r.failure.clone());
     assert_eq!(
         said(&second),
@@ -1315,7 +1363,7 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
     let stored = tenant.sign_request(waiting[1]).await.unwrap().unwrap();
     assert_eq!(said(&stored), said(&second));
     assert!(tenant
-        .claim_signing_job(waiting[1])
+        .claim_signing_job(waiting[1], Uuid::new_v4())
         .await
         .unwrap()
         .is_none());

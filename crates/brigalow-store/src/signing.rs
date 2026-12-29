@@ -18,8 +18,12 @@ impl Tenant {
         Ok(ids)
     }
     /// Commit exclusive dispatch before external I/O. An expired dispatch is never replayed: it comes back failed.
-    /// One whose key was turned off while it waited comes back rejected.
-    pub async fn claim_signing_job(&self, id: Uuid) -> Result<Option<SignRequest>, Error> {
+    /// One whose key was turned off while it waited comes back rejected. `mark` is new each time, for `hand_back`.
+    pub async fn claim_signing_job(
+        &self,
+        id: Uuid,
+        mark: Uuid,
+    ) -> Result<Option<SignRequest>, Error> {
         let mut tx = self.begin().await?;
         self.lock_audit(&mut tx).await?;
         let job: Option<(Json<SignRequest>, bool)> = sqlx::query_as(
@@ -72,15 +76,34 @@ impl Tenant {
             }
         }
         sqlx::query(
-            "UPDATE brigalow.sign_requests SET dispatched=true,
+            "UPDATE brigalow.sign_requests SET dispatched=true, claim=$3,
                      dispatch_at=clock_timestamp()+interval '10 minutes' WHERE org_id=$1 AND id=$2",
         )
         .bind(self.org_id)
         .bind(id)
+        .bind(mark)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
         Ok(Some(request))
+    }
+    /// Puts a request back in the queue if it was taken with this mark and still is. Only for a server that never heard
+    /// whether it got the request, so it can't have started on it. Returns whether there was anything to put back.
+    pub async fn hand_back(&self, id: Uuid, mark: Uuid) -> Result<bool, Error> {
+        let mut tx = self.begin().await?;
+        // Taking a request needs this lock too. So if the database is still busy with that, this waits for it to finish.
+        self.lock_audit(&mut tx).await?;
+        let back = sqlx::query(
+            "UPDATE brigalow.sign_requests SET dispatched=false, claim=NULL, dispatch_at=clock_timestamp()
+             WHERE org_id=$1 AND id=$2 AND claim=$3 AND dispatched AND state IN ('gating','signing')",
+        )
+        .bind(self.org_id)
+        .bind(id)
+        .bind(mark)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(back.rows_affected() == 1)
     }
 
     pub async fn policy(&self, id: Uuid) -> Result<Option<Policy>, Error> {
