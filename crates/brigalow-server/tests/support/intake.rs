@@ -2108,7 +2108,7 @@ async fn every_signed_file_is_listed(
         "script-reviewer",
         "Rae Viewer",
         Some("rae@example.test"),
-        &[],
+        &[Role::Approver],
     );
     named.await.unwrap();
     let approved: Vec<Uuid> = sqlx::query_scalar(

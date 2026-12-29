@@ -83,7 +83,8 @@ macro_rules! found {
                 OR EXISTS (SELECT 1 FROM brigalow.people p WHERE p.org_id=$1
                     AND strpos(lower(concat_ws(' ', p.name, p.login)), lower($3)) > 0
                     AND (p.actor=c.read_by OR EXISTS (SELECT 1 FROM brigalow.approval_decisions d
-                        WHERE d.org_id=$1 AND d.request_id=r.id AND d.actor=p.actor AND d.decision='approve'))))
+                        WHERE d.org_id=$1 AND d.request_id=r.id AND d.actor=p.actor AND d.decision='approve'
+                        AND coalesce(r.record->'approval'->'decisions' ? d.actor, true)))))
            AND ($4::boolean IS NULL OR r.by_a_person=$4)
            AND ($5::uuid IS NULL OR (r.record->'policy'->>'key')::uuid=$5)
            AND ($6::bigint IS NULL OR r.closed_at >= to_timestamp($6))

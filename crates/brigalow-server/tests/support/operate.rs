@@ -44,7 +44,16 @@ fn serve(f: &Fixture, org: Uuid) -> Router {
 }
 /// Signs in as someone in these groups. Returns the status, the cookie and the CSRF value.
 async fn sign_in(f: &Fixture, who: &str, groups: &[&str]) -> (u16, (String, String)) {
-    let claims = json!({"aud":"cli-app","azp":"azure-cli","scp":"cli","sub":"pairwise","oid":who,
+    sign_in_with(f, who, groups, auth::now()).await
+}
+/// With a token that was made at a particular time.
+async fn sign_in_with(
+    f: &Fixture,
+    who: &str,
+    groups: &[&str],
+    made: i64,
+) -> (u16, (String, String)) {
+    let claims = json!({"iat":made,"aud":"cli-app","azp":"azure-cli","scp":"cli","sub":"pairwise","oid":who,
         "name":format!("{who} Example"),"preferred_username":format!("{who}@example.test"),"groups":groups});
     let minted: Value = f
         .http
@@ -117,8 +126,12 @@ async fn at_usr_01_administrators_decide_who_gets_in() {
     // Someone without a role proves who they are, gets no session, and shows up for approval.
     let (status, nobody) = sign_in(&f, "kim", &["strangers"]).await;
     assert_eq!((status, nobody.0.as_str()), (403, ""));
+    // Until someone is an administrator, the page doesn't tell people to ask one.
+    let tenant = f.store.tenant(org);
+    assert!(!tenant.has_administrator().await.unwrap());
     let (status, admin) = sign_in(&f, "priya", &["admins"]).await;
     assert_eq!(status, 200);
+    assert!(tenant.has_administrator().await.unwrap());
     let (status, list) = get(&f, &admin, &users).await;
     assert_eq!(status, 200);
     let (waiting, people) = list.split_once("people-heading").unwrap();
@@ -427,6 +440,16 @@ async fn at_usr_01_administrators_decide_who_gets_in() {
         .contains("audit.exported"));
     let (_, sheet) = get(&f, &admin, &format!("{audit}/export?format=csv")).await;
     assert!(sheet.starts_with("Entry,Time (UTC),Who,") && sheet.contains("kim@example.test"));
+    // A token from before they left the group can't bring their role back, or count as having been confirmed again.
+    assert_eq!(sign_in(&f, "zoe", &["admins"]).await.0, 200);
+    assert_eq!(sign_in(&f, "zoe", &["strangers"]).await.0, 403);
+    let earlier = auth::now() - 200;
+    assert_eq!(sign_in_with(&f, "zoe", &["admins"], earlier).await.0, 403);
+    // For someone Brigalow hasn't heard from since, an old token is an answer from when it was made.
+    assert_eq!(sign_in_with(&f, "yan", &["admins"], earlier).await.0, 200);
+    let seen: i64 = sqlx::query_scalar("SELECT extract(epoch FROM seen_at)::bigint FROM brigalow.people WHERE org_id=$1 AND login='yan@example.test'")
+        .bind(org).fetch_one(&f.admin).await.unwrap();
+    assert_eq!(seen, earlier);
     f.store.close().await;
     f.admin.close().await;
 }

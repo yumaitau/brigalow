@@ -5,13 +5,17 @@ Sign in as a custodian. This makes two files, `session.txt` and `session.json`, 
 ``` bash
 az account get-access-token --subscription "$S" --scope "api://$APP/cli" --query accessToken -o tsv \
   | sed 's/^/header = "Authorization: Bearer /; s/$/"/' \
-  | curl --fail --silent --config - --request POST --cookie-jar "$W/session.txt" "$B/auth/$ORG/entra/cli" > "$W/session.json"
+  | curl --fail --silent --show-error --config - --request POST --cookie-jar "$W/session.txt" "$B/auth/$ORG/entra/cli" > "$W/session.json"
+
+python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["roles"])' "$W/session.json"
 
 api() {
   curl --fail-with-body --silent --cookie "$W/session.txt" --header "Origin: $B" --header 'Content-Type: application/json' \
     --header "x-csrf-token: $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["csrf"])' "$W/session.json")" "$@"
 }
 ```
+
+**It should print `key_custodian` and `org_admin`.** If `curl` says `403`, or a role is missing, stop here. You aren’t in that group, its ID in `entra.json` is wrong, or your Azure CLI token is older than the change. The first row of If something goes wrong has the steps.
 
 Register the key and ask for a certificate request:
 

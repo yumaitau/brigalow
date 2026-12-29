@@ -2336,7 +2336,7 @@ async fn role_session(f: &Fixture, actor: &str, roles: Vec<Role>) -> (String, St
     if p.roles.contains(&Role::Approver) {
         f.store
             .tenant(org)
-            .remember_sign_in(actor, actor, None, &p.roles, false)
+            .remember_person(actor, actor, None, &p.roles)
             .await
             .unwrap();
     }
@@ -3347,7 +3347,7 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
         let tenant = f.store.tenant(org);
         async move {
             tenant
-                .remember_sign_in(&who, &who, None, &roles, false)
+                .remember_person(&who, &who, None, &roles)
                 .await
                 .unwrap()
         }
@@ -3450,7 +3450,7 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
     }
     // Three of the four were signed.
     let before = before + 3;
-    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), before);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), before + 2);
     let generated = json_as(
         &f,
         &format!("/v1/orgs/{org}/projects/{project}/keys"),

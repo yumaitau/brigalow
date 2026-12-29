@@ -55,4 +55,24 @@ On 30 December we did it a third time, with jobs that come up months after an in
 | Sending many programs at once, to hold up an urgent script | **It would have waited behind all of them.** Fixed: it waits for one or two |
 | Changing the downloaded audit log in 14 ways | 11 were refused, and one made no difference. **The two that cut off the end looked fine.** Fixed: the tool says when the log was made, and warns if the end is missing. Compare it with your SIEM to be certain |
 
+Later that day we did it a fourth time. We looked hardest at files that need two approvals, and at whether a reviewer can be shown something other than what Windows runs.
+
+| What we tried | What happened |
+|----|----|
+| Two approvals needed, and the first approver lost the role before the second approved | **It would have been signed with one real approver.** Fixed: the first approval stops counting, the second is kept, and the file waits for another |
+| The same, when the first approver hadn’t signed in for 13 hours, or had been blocked | The same. The first approver could sign in and approve again, unless they were blocked |
+| Taking the role away after the last approval, just before the file was signed | It wasn’t signed |
+| Taking somebody out of the Entra ID group a few hours after they approved, when they hadn’t signed in since | **Their approval still counts, for up to 12 hours after they last signed in.** Brigalow can’t see groups by itself. Blocking them in Brigalow ends it at once |
+| Signing in from the command line with a token made before somebody left the group | **It would have brought the role back, and restarted the 12 hours.** Our reviewer found this before release. An old token now counts from when it was made, and never replaces a newer answer |
+| Installing with the wrong ID for the administrators’ group | **The first administrator was told to ask an administrator, and there wasn’t one.** Fixed: the page says what to check, and the guide has a command that compares every group |
+| Installing with a policy name typed wrongly | **Nothing said which name.** Fixed: the **Policies** page and the log name it |
+| Installing with the wrong address for the timestamp service or the sandbox | The file’s page and the administrator’s overview said which service. The log now names the server it tried for timestamps |
+| An author noticing a mistake after the first approval | **Their page said they didn’t need to do anything.** Fixed: it says to ask a reviewer to reject it, then upload the corrected one. An author can’t take a request back |
+| Sending the corrected script while the wrong one still waited | The wrong one’s page said that a newer one existed. **The reviewer’s list didn’t.** Fixed |
+| Blocking an approver who’s left, then dealing with the file they’d approved | It waited for a third person, and was signed after that |
+| Asking whether a file found on a server was signed here, by its fingerprint: the signed copy, a copy with one space added, and a script that was never sent | Only the signed copy was found. For the changed one, the page gave the possible reasons |
+| 18 scripts written to fool a reviewer’s eyes: other encodings, letters that Windows PowerShell 5.1 reads as quotes, odd line endings, characters that move the cursor, code 3,000 characters to the right or 4,000 lines down | 11 weren’t accepted, because of their encoding or an old signature. One was blocked because PowerShell can’t read it. The other six went to a reviewer, with the hidden command named and its line number |
+| A stolen API key, used from somewhere else: 54 requests for other people’s files, approvals, settings, more keys and web pages | It could send files, as it’s meant to, and read its own key’s public certificate. Everything else was refused. A risky script it sent waited for a person, who saw whose key it was |
+| A developer and a key custodian opening 94 addresses that administrators, approvers and the author could reach | None showed them somebody else’s file |
+
 We ran these ourselves, with AI tools, against a copy on our own computer. For the installation we used a stand-in for Azure, and for sign-in a stand-in for Entra ID. They don’t replace an independent security test.

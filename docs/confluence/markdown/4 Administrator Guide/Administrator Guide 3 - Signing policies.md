@@ -11,6 +11,12 @@ A policy is a rule for one kind of signing: which key to use, who may ask, who h
 
 *Figure 1. The Policies page*
 
+**If uploads need a policy that isn’t there,** this page says so at the top, and names it. Until it’s fixed, files that would use it end as **Couldn’t finish**. Either create it with exactly that name, including capitals, or have whoever runs Brigalow correct `--policies` and run the app command again.
+
+![Only the capital letter is wrong here](images/policies-missing.png)
+
+*Figure 2. Only the capital letter is wrong here*
+
 ## 3.1 Choose what gets signed without a person
 
 Brigalow can sign the simplest scripts by itself. You choose how far that goes:
@@ -33,7 +39,7 @@ Office files, programs and installers always need a person. Dangerous files are 
 
 ![What a script ran on Windows, for its reviewer](images/review-windows.png)
 
-*Figure 2. What a script ran on Windows, for its reviewer*
+*Figure 3. What a script ran on Windows, for its reviewer*
 
 SOP 23 turns it on. `docs/decisions/0016-windows-sandbox.md` says what it can’t see.
 
@@ -41,7 +47,7 @@ Your Azure operator changes this with SOP 22. **Agree it with your security team
 
 ![A harmless script, waiting because this organisation reads everything](images/review-by-choice.png)
 
-*Figure 3. A harmless script, waiting because this organisation reads everything*
+*Figure 4. A harmless script, waiting because this organisation reads everything*
 
 ## 3.2 Create a policy
 

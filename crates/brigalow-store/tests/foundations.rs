@@ -996,7 +996,7 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
     // Nobody can decide without signing in first, and that's what shows they're still an approver.
     for who in [&rev1, &rev2] {
         tenant
-            .remember_sign_in(&who.actor, &who.actor, None, &who.roles, false)
+            .remember_person(&who.actor, &who.actor, None, &who.roles)
             .await
             .unwrap();
     }

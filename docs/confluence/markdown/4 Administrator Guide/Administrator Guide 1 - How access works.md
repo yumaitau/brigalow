@@ -46,9 +46,35 @@ Their browser goes to your sign-in page and comes straight back, usually without
 - The API’s own routes for keys, policies and API tokens don’t ask again, because the installation uses them before anyone can sign in to the website. They still need the right role, and none of them gets a file past a reviewer.
 - What someone sent waits for up to 15 minutes while they sign in. If they start again in another tab, only the latest one is kept.
 
-**If a file needs two approvals** and one of the approvers is blocked before it’s signed, it isn’t signed. The page says so, and the author uploads it again.
+## 1.3 When a file needs two approvals
 
-## 1.3 What each role can do
+A second approver is only worth having if both people are still approvers when the file is signed. The first may have approved it days ago, and Brigalow can’t ask your sign-in about someone who isn’t there. So when the last approval comes, it checks what it knows about everyone who approved earlier.
+
+**An earlier approval stops counting if that person:**
+
+- has been blocked
+- wasn’t an approver the last time they signed in, or tried to, and hasn’t been given the role on the **Users** page
+- hasn’t been confirmed by your sign-in in the last 12 hours.
+
+The new approval is still saved. The file goes on waiting, and any approver who hasn’t approved it yet can give the approval that’s missing. So can the first person, if they’re still an approver: the file is back on their **Approvals** page, and if email is on, they get one about it. A file from a folder is part of that folder’s daily email instead. Signing in to Brigalow for any reason starts their 12 hours again, so people who use it every day rarely notice.
+
+The first two are checked once more just before the file is signed. If someone has been blocked or has lost the role by then, it isn’t signed, and the author uploads it again.
+
+![Someone asked to approve a file again. The page says how many approvals it has, and why they’re needed again](images/asked-again.png)
+
+*Figure 2. Someone asked to approve a file again. The page says how many approvals it has, and why they’re needed again*
+
+|  |  |
+|----|----|
+| Who it’s for | Organisations whose review policy needs two or more approvals. Nothing changes if yours needs one |
+| Settings | None. It’s always on, and the 12 hours can’t be changed |
+| Where you see it | On the file’s page, beside **No longer counts**. In the audit log, as **Stopped counting an approval**, with the reason |
+
+> **Warning:** **What it doesn’t guarantee.** If someone is only taken out of the group in Entra ID, and hasn’t tried to sign in since, an approval they’ve already given can count for up to 12 hours after they last signed in. **Block them in Brigalow and it stops counting straight away.** SOP 3 has the steps.
+
+**An approval can’t be turned into a rejection,** because decisions are never rewritten. Someone who’s asked again and has changed their mind leaves it, and asks another approver to reject it. If nobody else can, it stays unsigned until it closes by itself. The file’s page shows when they first approved it, and the audit log has both times.
+
+## 1.4 What each role can do
 
 |  | Submitter | Approver | Auditor | Project administrator | Administrator | Key custodian |
 |----|----|----|----|----|----|----|
@@ -62,7 +88,7 @@ Their browser goes to your sign-in page and comes straight back, usually without
 
 “Never” means the restriction wins even if the person has another role that would allow it.
 
-## 1.4 Rules nobody can get around
+## 1.5 Rules nobody can get around
 
 - Nobody can approve their own upload.
 - Nobody can get Office macros, a program or an installer signed without a reviewer.
@@ -70,7 +96,7 @@ Their browser goes to your sign-in page and comes straight back, usually without
 - Nobody can override a block.
 - Key custodians can’t upload or approve, whatever other roles they have.
 
-## 1.5 Keep duties apart
+## 1.6 Keep duties apart
 
 | Don’t give one person | Because |
 |----|----|

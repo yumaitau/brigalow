@@ -51,10 +51,10 @@ A second approver is only worth having if both people are still approvers when t
 **An earlier approval stops counting if that person:**
 
 - has been blocked
-- wasn't an approver the last time they signed in, or tried to, and isn't one on the **Users** page
+- wasn't an approver the last time they signed in, or tried to, and hasn't been given the role on the **Users** page
 - hasn't been confirmed by your sign-in in the last 12 hours.
 
-The new approval is still saved. The file goes on waiting, and any approver who hasn't approved it yet can give the approval that's missing. So can the first person, if they're still an approver: the file is back on their **Approvals** page, and they get an email if email is on. Signing in to Brigalow for any reason starts their 12 hours again, so people who use it every day rarely notice.
+The new approval is still saved. The file goes on waiting, and any approver who hasn't approved it yet can give the approval that's missing. So can the first person, if they're still an approver: the file is back on their **Approvals** page, and if email is on, they get one about it. A file from a folder is part of that folder's daily email instead. Signing in to Brigalow for any reason starts their 12 hours again, so people who use it every day rarely notice.
 
 The first two are checked once more just before the file is signed. If someone has been blocked or has lost the role by then, it isn't signed, and the author uploads it again.
 
@@ -70,7 +70,7 @@ The first two are checked once more just before the file is signed. If someone h
 **What it doesn't guarantee.** If someone is only taken out of the group in Entra ID, and hasn't tried to sign in since, an approval they've already given can count for up to 12 hours after they last signed in. **Block them in Brigalow and it stops counting straight away.** SOP 3 has the steps.
 :::
 
-**An approval can't be turned into a rejection,** because decisions are never rewritten. Someone who's asked again and has changed their mind leaves it, and asks another approver to reject it.
+**An approval can't be turned into a rejection,** because decisions are never rewritten. Someone who's asked again and has changed their mind leaves it, and asks another approver to reject it. If nobody else can, it stays unsigned until it closes by itself. The file's page shows when they first approved it, and the audit log has both times.
 
 ## What each role can do
 

@@ -1437,7 +1437,7 @@ fn result_lines(
         progress
             .decisions
             .iter()
-            .filter(move |d| d.decision == decision)
+            .filter(move |d| d.counts && d.decision == decision)
             .map(|d| name(&d.actor))
             .collect::<Vec<_>>()
             .join(", ")

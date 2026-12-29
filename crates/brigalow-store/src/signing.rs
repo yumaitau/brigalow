@@ -213,7 +213,7 @@ impl Tenant {
         .await?;
         let decisions = sqlx::query_as(concat!(
             "SELECT d.actor, d.decision='approve', (",
-            crate::approvals::standing!("max(d.decided_at) OVER ()", "$3"),
+            crate::approvals::standing!(),
             ") IS NOT NULL
              FROM brigalow.approval_decisions d
              LEFT JOIN brigalow.people p ON p.org_id=d.org_id AND p.actor=d.actor
@@ -222,7 +222,6 @@ impl Tenant {
         ))
         .bind(self.org_id)
         .bind(id)
-        .bind(brigalow_core::approvals::COUNTS_FOR_HOURS)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;

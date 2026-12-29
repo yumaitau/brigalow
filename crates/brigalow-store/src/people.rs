@@ -40,10 +40,16 @@ impl Tenant {
         login: Option<&str>,
         group_roles: &[Role],
     ) -> Result<(), Error> {
-        self.remember_sign_in(actor, name, login, group_roles, false)
-            .await
+        // The database never takes a time that's ahead of its own, so this means now.
+        let now = i64::from(i32::MAX);
+        self.remember_sign_in(actor, name, login, group_roles, false, now)
+            .await?;
+        Ok(())
     }
+    #[allow(clippy::too_many_arguments)]
     /// The same, for someone whose identity provider may have left out their groups because there were too many.
+    /// `confirmed` is when it said all this. A command-line token can be over an hour old, and if Brigalow has heard
+    /// something newer since, that stays. Returns the roles their groups give them, by the newest answer there is.
     pub async fn remember_sign_in(
         &self,
         actor: &str,
@@ -51,12 +57,15 @@ impl Tenant {
         login: Option<&str>,
         group_roles: &[Role],
         groups_left_out: bool,
-    ) -> Result<(), Error> {
+        confirmed: i64,
+    ) -> Result<Vec<Role>, Error> {
         let mut tx = self.begin().await?;
         sqlx::query(
-            "INSERT INTO brigalow.people (org_id,actor,name,login,group_roles,groups_left_out) VALUES ($1,$2,$3,$4,$5,$6)
+            "INSERT INTO brigalow.people (org_id,actor,name,login,group_roles,groups_left_out,seen_at)
+             VALUES ($1,$2,$3,$4,$5,$6,least(clock_timestamp(),to_timestamp($7::double precision)))
              ON CONFLICT (org_id,actor) DO UPDATE SET name=excluded.name, login=excluded.login,
-                 group_roles=excluded.group_roles, groups_left_out=excluded.groups_left_out, seen_at=clock_timestamp()",
+                 group_roles=excluded.group_roles, groups_left_out=excluded.groups_left_out, seen_at=excluded.seen_at
+             WHERE people.seen_at <= excluded.seen_at",
         )
         .bind(self.org_id)
         .bind(actor)
@@ -69,10 +78,18 @@ impl Tenant {
                 .collect::<Vec<_>>(),
         )
         .bind(groups_left_out)
+        .bind(confirmed)
         .execute(&mut *tx)
         .await?;
+        let newest: Vec<String> = sqlx::query_scalar(
+            "SELECT group_roles FROM brigalow.people WHERE org_id=$1 AND actor=$2",
+        )
+        .bind(self.org_id)
+        .bind(actor)
+        .fetch_one(&mut *tx)
+        .await?;
         tx.commit().await?;
-        Ok(())
+        Ok(newest.iter().filter_map(|r| Role::parse(r)).collect())
     }
     pub async fn people(&self, actors: &[String]) -> Result<HashMap<String, Person>, Error> {
         if actors.is_empty() {

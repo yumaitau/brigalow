@@ -22,6 +22,8 @@ The new approval is saved and the request keeps waiting. Another approver can co
 
 Twelve hours covers two people on the same working day. A longer time would leave a leaver's approval counting overnight. A shorter one would ask people again who approved before lunch.
 
+A command-line sign-in counts from when its token was made, not from when it's used, and never replaces a newer answer. Otherwise an old token could restart the 12 hours, or bring back a role that had been taken away.
+
 ## What we didn't choose
 
 - **Refusing the last approval.** The file would then depend on the first approver coming back, and they may have left.

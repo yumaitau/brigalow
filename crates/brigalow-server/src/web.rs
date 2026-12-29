@@ -993,13 +993,14 @@ async fn admit(state: &AppState, org: Uuid, person: &mut auth::SignedIn) -> Resu
         .or_else(|| person.login.clone())
         .unwrap_or_else(|| crate::people::short_id(&actor));
     let groups = std::mem::take(&mut person.principal.roles);
-    tenant
+    let groups = tenant
         .remember_sign_in(
             &actor,
             &name,
             person.login.as_deref(),
             &groups,
             person.groups_left_out,
+            person.confirmed,
         )
         .await?;
     let access = tenant.access(&actor).await?;
@@ -1025,6 +1026,7 @@ fn no_access(
     let page = ErrorTemplate {
         heading: "You don\u{2019}t have access yet",
         advice: match person.groups_left_out {
+            true if !managed => format!("{who}Nobody is an administrator here yet, and you\u{2019}re in so many groups that your organisation\u{2019}s sign-in didn\u{2019}t list them. If you\u{2019}re setting Brigalow up, put someone who\u{2019}s in fewer groups in the administrators\u{2019} group. They can then give you access. Section 6 of the Azure Deployment Guide says how to fix it for everyone."),
             // Telling the first administrator to ask an administrator would leave them nowhere to go.
             false if !managed => format!("{who}Nobody is an administrator here yet. If you\u{2019}re setting Brigalow up, check that you\u{2019}re in the administrators\u{2019} group, and that its ID is the one in entra.json. Section 15 of the Azure Deployment Guide has the steps. If you aren\u{2019}t, ask whoever is."),
             true => format!("{who}You\u{2019}re in so many groups that your organisation\u{2019}s sign-in didn\u{2019}t list them, so Brigalow can\u{2019}t tell if one of them gives you access. Ask a Brigalow administrator to give it to you directly. They can see your name in their list of users, and the reason."),

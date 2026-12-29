@@ -417,6 +417,7 @@ Later that day we did it a fourth time. We looked hardest at files that need two
 | The same, when the first approver hadn't signed in for 13 hours, or had been blocked | The same. The first approver could sign in and approve again, unless they were blocked |
 | Taking the role away after the last approval, just before the file was signed | It wasn't signed |
 | Taking somebody out of the Entra ID group a few hours after they approved, when they hadn't signed in since | **Their approval still counts, for up to 12 hours after they last signed in.** Brigalow can't see groups by itself. Blocking them in Brigalow ends it at once |
+| Signing in from the command line with a token made before somebody left the group | **It would have brought the role back, and restarted the 12 hours.** Our reviewer found this before release. An old token now counts from when it was made, and never replaces a newer answer |
 | Installing with the wrong ID for the administrators' group | **The first administrator was told to ask an administrator, and there wasn't one.** Fixed: the page says what to check, and the guide has a command that compares every group |
 | Installing with a policy name typed wrongly | **Nothing said which name.** Fixed: the **Policies** page and the log name it |
 | Installing with the wrong address for the timestamp service or the sandbox | The file's page and the administrator's overview said which service. The log now names the server it tried for timestamps |

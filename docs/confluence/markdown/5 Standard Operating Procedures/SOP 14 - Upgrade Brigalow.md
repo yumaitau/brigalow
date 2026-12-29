@@ -24,7 +24,7 @@
     ``` bash
     git fetch --tags
     git tag --sort=version:refname
-    git checkout v1.83
+    git checkout v1.84
     ```
 
 4.  Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**.

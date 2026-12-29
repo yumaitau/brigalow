@@ -138,7 +138,7 @@ fn approvers(file: &SignedFile) -> impl Iterator<Item = &str> {
     let request = file.listed.request.iter();
     request
         .flat_map(|r| &r.decisions)
-        .filter(|d| d.decision == Decision::Approve)
+        .filter(|d| d.counts && d.decision == Decision::Approve)
         .map(|d| d.actor.as_str())
 }
 impl Entry {

@@ -24,18 +24,10 @@ fn yes() -> bool {
 }
 /// What's wrong with the approval of `p`, someone in `people` with their row `x` of `access`, or NULL. A sign-in that's
 /// refused is recorded in `people` too. So this knows about a lost role as soon as they, or an administrator, do anything.
-/// `$as_of` is when it has to be true.
 macro_rules! standing {
-    ($as_of:literal, $hours:literal) => {
-        concat!(
-            "CASE WHEN coalesce(x.blocked,false) THEN 'blocked'
-                  WHEN NOT 'approver'=ANY(coalesce(p.group_roles,'{}')||coalesce(x.roles,'{}')) THEN 'no_role'
-                  WHEN coalesce(p.seen_at,'-infinity') < ",
-            $as_of,
-            " - make_interval(hours=>",
-            $hours,
-            ") THEN 'not_confirmed' END"
-        )
+    () => {
+        "CASE WHEN coalesce(x.blocked,false) THEN 'blocked'
+              WHEN NOT 'approver'=ANY(coalesce(p.group_roles,'{}')||coalesce(x.roles,'{}')) THEN 'no_role' END"
     };
 }
 pub(crate) use standing;
@@ -438,9 +430,9 @@ impl Tenant {
             return Ok(vec![]);
         }
         Ok(sqlx::query_as(concat!(
-            "SELECT actor, why FROM (SELECT a.actor, ",
-            standing!("clock_timestamp()", "$3"),
-            " AS why FROM unnest($2::text[]) a(actor)
+            "SELECT actor, why FROM (SELECT a.actor, coalesce(",
+            standing!(),
+            ", CASE WHEN coalesce(p.seen_at,'-infinity') < clock_timestamp() - make_interval(hours=>$3) THEN 'not_confirmed' END) AS why FROM unnest($2::text[]) a(actor)
                LEFT JOIN brigalow.people p ON p.org_id=$1 AND p.actor=a.actor
                LEFT JOIN brigalow.access x ON x.org_id=$1 AND x.actor=a.actor) s
              WHERE why IS NOT NULL ORDER BY actor"
