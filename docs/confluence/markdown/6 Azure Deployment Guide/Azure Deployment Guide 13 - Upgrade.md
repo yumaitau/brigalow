@@ -2,13 +2,13 @@
 
 Always upgrade the test site first.
 
-Open a working session, and check that nothing is **Checking**. Build both images as in section 5.3, then apply database changes before starting the new version:
+Note the time and the version you have now (`git log -1`), in case you need to go back. Get the new version, open a working session, and check that nothing is **Checking**. Build both images as in section 5.3, then apply database changes before starting the new version:
 
 ``` bash
 deploy --stage migrate && source "$W/app-command"
 ```
 
-If the update fails, the new version isn’t started. The command waits up to 12 minutes for Azure to hand over what went wrong, then shows it.
+If the update fails, the new version isn’t started. The command waits up to 12 minutes for Azure to hand over what went wrong, then shows it. If the new version doesn’t start, the command says so and the old one keeps running.
 
 **Turning on `--macros` or `--programs` for the first time?** Do all of this first, then add the option to `$W/app-command` and run it again. An old sandbox image can’t scan those files, and programs need database migration 19.
 
@@ -56,4 +56,6 @@ ContainerAppConsoleLogs
 | project TimeGenerated, Log
 ```
 
-Don’t run an older version against a database that’s been migrated. It will refuse to start. Going back after a migration means rebuilding the old version, restoring the database to a time before it, and pointing Brigalow at the restored copy by hand. We haven’t rehearsed that, so always try an upgrade on the test site first.
+The command waits for the new version, and says so if it hasn’t started after five minutes.
+
+If the new version runs but isn’t right, SOP 14 says how to go back. An older version refuses to start on a database that’s been updated, so that can mean going back to a copy of the database too.

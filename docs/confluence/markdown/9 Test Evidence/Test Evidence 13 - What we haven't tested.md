@@ -12,4 +12,5 @@
 | gitlab.com, and build systems other than GitHub, GitLab and Azure DevOps | With a token, the commands are the same. Test a short-lived identity with yours first |
 | Real use with a screen reader, voice control or magnifier | Ask people who use them to try it first |
 | Browsers other than Edge | Try yours. The warnings will differ |
+| Installing on a subscription that has never used Azure’s container service | The tool turns it on. If every script says **Couldn’t finish**, see *When something goes wrong* in the *Azure Deployment Guide* |
 | Heavy use by many people | One person sent 120 files at once. Try your own busiest day |

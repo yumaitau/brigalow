@@ -43,3 +43,7 @@ curl https://<your Brigalow address>/healthz
 | `"status":"unavailable"` | One of them doesn’t. If `/livez` still answers, Brigalow itself is running |
 
 Common causes are a stopped database, a key turned off in the vault, or a change to the managed identity’s permissions.
+
+**If the signing key can’t be used,** this address says so in under a minute, so have your monitoring watch it. Nothing is signed meanwhile. People can still sign in, upload and read. A file that’s approved in that time says **The signing service didn’t respond**, and has to be uploaded and approved again, so ask reviewers to wait.
+
+If someone removed Brigalow’s permission to the key, `deploy --stage azure` puts it back (*Azure Deployment Guide*, section 5). If the database has stopped or is damaged, see SOP 15.

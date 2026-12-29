@@ -1,9 +1,10 @@
 # Test Evidence 10 - What we tested in Azure
 
-These were done from 23 to 28 December 2026, in Azure Australia East.
+These were done from 23 to 29 December 2026, in Azure Australia East.
 
 | What we did | What happened |
 |----|----|
+| Installed it by the *Azure Deployment Guide*, used it as a client would, broke it and deleted it, on 29 December 2026 | A working site in 28 minutes. An upgrade, a move to a restored database, going back to an earlier version, a lost signing key and a site that isn’t on the internet all worked. `docs/proof/trial-installation` has each test, what we fixed, and what it didn’t cover |
 | Signed scripts and an ordinary file with an HSM key | OpenSSL, `osslsigncode` and Windows accepted them |
 | Sent a fingerprint straight to the script key, skipping the checks | Refused |
 | Installed Brigalow from nothing, with only our scripts | Ready in about 17 minutes. No password was typed, shown or saved |

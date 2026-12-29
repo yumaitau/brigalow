@@ -11,10 +11,10 @@ This makes a temporary copy and leaves the real database alone. The copy costs m
 
 1.  Open a working session (*Azure Deployment Guide*, section 12).
 
-2.  Restore the latest backup to a new server. To choose a time, add `--restore-time`, such as `2027-02-01T09:00:00Z`.
+2.  Restore the latest backup to a new server. The first line finds the database this site uses now. To choose a time, add `--restore-time`, such as `2027-02-01T09:00:00Z`.
 
     ``` bash
-    PG=$(az postgres flexible-server list --subscription "$S" -g "$G" --query "[0].name" -o tsv)
+    PG=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("database_server") or sys.argv[2].split(".")[0])' "$W/state.json" "$(output databaseHost)"); echo "$PG"
     az postgres flexible-server restore --subscription "$S" -g "$G" \
       -n "$PG-drill" --source-server "$PG" --yes
     ```
@@ -47,4 +47,41 @@ This makes a temporary copy and leaves the real database alone. The copy costs m
 
 > **Good:** We did this on Azure on 23 December 2026. The copy was ready in 8 minutes with every audit entry. A larger database takes longer.
 
-**In a real disaster.** Stop people using the site, restore to a new server, and compare the last audit entry with your SIEM. Then point Brigalow at the new server by changing `db_host` in its settings. The tool can’t do that yet and we haven’t rehearsed it, so plan it first.
+## Move Brigalow to a restored copy
+
+This is for a real disaster, such as a damaged database. If someone deleted the server itself, Azure can bring it back for five days. Do that first, with [Microsoft’s steps](https://learn.microsoft.com/azure/postgresql/backup-restore/how-to-restore-deleted-server). We haven’t tried it.
+
+Everything since the time you restore to is lost from Brigalow: uploads, decisions and audit entries. Signed files that people already have keep working.
+
+1.  Tell people to stop using the site.
+
+2.  Restore a copy (step 2 above). For damage, choose a time just before it with `--restore-time`. Use a name you’re happy to keep, because this becomes the real one.
+
+3.  Check what’s inside (steps 3 and 4). Compare the last entry number with your SIEM, which still has the entries that are missing.
+
+4.  **List what security changes would be undone.** The copy is from an earlier time, so it doesn’t know about anything done in Brigalow since then. In your SIEM, look for these, and have someone ready to do them again as soon as the site is back:
+
+    - people who were blocked, and roles that were taken away
+    - signing keys and API tokens that were turned off
+    - signed files that were stopped, and requests that were rejected
+    - new signing policies
+
+    If someone was blocked because of an attack, take away their access in Entra ID before you go on.
+
+5.  Move the site to it:
+
+    ``` bash
+    deploy --stage use-restored --server <name of the copy> && source "$W/app-command"
+    ```
+
+    This gives the database’s owner a new password, sets the website’s login, brings the copy up to date with the version you run, and then starts Brigalow on it. If it stops part way, the site stays on its old database. Run the same line again.
+
+6.  Do the security changes from step 4 again.
+
+7.  Store the private folder again. It now says which database this site has, and later upgrades need that.
+
+8.  Sign a test file. Look on the **Scripts** page for anything people sent since the time you restored to, and ask them to send it again.
+
+The old server isn’t touched, so keep it until you’re sure. To go back to it, run step 5 with its name. If you delete it, running `deploy --stage azure` one day makes it again, empty. The site doesn’t use that one, so you can delete it again.
+
+> **Good:** We did this on Azure on 29 December 2026. The copy was ready in 7 minutes, and moving to it took another 5 and a half. A file that was stopped before the backup was still stopped, and a new one was signed.

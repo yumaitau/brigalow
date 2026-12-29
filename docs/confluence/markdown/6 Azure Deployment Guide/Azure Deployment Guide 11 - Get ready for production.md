@@ -15,7 +15,7 @@ Run these after the install. They work with the templates as they are.
 **Keep database backups for longer:**
 
 ``` bash
-PG=$(az postgres flexible-server list --subscription "$S" -g "$G" --query "[0].name" -o tsv)
+PG=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("database_server") or sys.argv[2].split(".")[0])' "$W/state.json" "$(output databaseHost)"); echo "$PG"
 az postgres flexible-server update --subscription "$S" -g "$G" -n "$PG" --backup-retention 35
 ```
 
@@ -33,7 +33,6 @@ az monitor log-analytics workspace update --subscription "$S" -g "$G" -n brigalo
 
 | Change | Why | What’s involved |
 |----|----|----|
-| Internal address only | The site can’t be reached from the internet at all | Set `internal: true` in `main.bicep` before the first install. It can’t be changed later. You’ll also need private DNS |
 | Private endpoint for the registry | It stops accepting connections from outside | Move it to the Premium size, add the endpoint and DNS zones, then turn off public access |
 | Private link for Azure Monitor | The data collection endpoint stops accepting connections from outside. It already refuses anyone but Brigalow | Add the endpoint and workspace to an Azure Monitor Private Link Scope. This affects how everything on the network reaches Azure Monitor |
 | Hub network and firewall | Everything goes through your usual controls | Peer the networks, and route outbound traffic through the firewall |
@@ -50,7 +49,7 @@ Brigalow runs as **one copy**. It doesn’t support two.
 | You upgrade or change a setting | Anyone partway through signing in has to start again | Keep working |
 | The container stops | The site is down until Azure restarts it | Keep working |
 | The database stops | The site is down | Keep working |
-| The vault can’t be reached | No new signatures, and the site may show as unavailable | Keep working |
+| The vault can’t be reached | No new signatures. If Brigalow restarts in that time, it doesn’t start until the vault is back. Azure keeps trying, and can take a few minutes to notice | Keep working |
 | Entra ID is down | Nobody new can sign in | Keep working |
 
 Computers never contact Brigalow to check a signature, so an outage stops new signatures and nothing else.
