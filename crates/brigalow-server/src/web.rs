@@ -277,20 +277,33 @@ fn valid_provider(provider: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
-/// People get a page they can act on. API clients keep the JSON body and the same status.
-fn error_page(status: StatusCode, path: &str) -> Option<Response> {
+const AWAY: &str = "Brigalow isn\u{2019}t available just now";
+const WRONG: &str = "Something went wrong";
+/// People get a page they can act on. API clients keep the JSON body and the same status. `changing` is whether they had
+/// just sent something, such as a file or a decision.
+fn error_page(status: StatusCode, path: &str, changing: bool) -> Option<Response> {
     if let Some(rest) = path.strip_prefix("/auth/") {
         let mut parts = rest.split('/');
         let (org, provider) = (parts.next()?.parse::<Uuid>().ok()?, parts.next()?);
         if (!status.is_client_error() && !status.is_server_error()) || !valid_provider(provider) {
             return None;
         }
+        let again = (format!("/auth/{org}/{provider}/login"), "Sign in again");
+        if status.is_server_error() {
+            let view = ErrorTemplate {
+                support: None,
+                heading: if status == StatusCode::SERVICE_UNAVAILABLE { AWAY } else { WRONG },
+                advice: "Nothing is wrong with your account. Wait a minute, then sign in again. Tell your administrator if it keeps happening.".into(),
+                actions: vec![again],
+            };
+            return Some((status, Html(view.render().ok()?)).into_response());
+        }
         let view = ErrorTemplate {
             support: None,
             heading: "Sign-in didn\u{2019}t finish",
             advice: "Try again, or use a different account. If it still doesn\u{2019}t work, ask your administrator whether your account has access.".into(),
             actions: vec![
-                (format!("/auth/{org}/{provider}/login"), "Sign in again"),
+                again,
                 (
                     format!("/auth/{org}/{provider}/login?choose=true"),
                     "Use a different account",
@@ -326,16 +339,24 @@ fn error_page(status: StatusCode, path: &str) -> Option<Response> {
             "Each file can be up to 20 MB (50 MB for a program or installer), and one upload up to 100 MB. Upload fewer or smaller files.",
         ),
         StatusCode::TOO_MANY_REQUESTS => ("Too many requests", "Wait a minute, then try again."),
+        s if s.is_server_error() && path.ends_with("/logout") => (
+            "You may still be signed in",
+            "Brigalow couldn\u{2019}t sign you out. Wait a minute, then sign out again. Don\u{2019}t leave a shared computer until that works. Otherwise you\u{2019}re signed out within an hour.",
+        ),
+        s if s.is_server_error() && changing => (
+            if s == StatusCode::SERVICE_UNAVAILABLE { AWAY } else { WRONG },
+            "What you just sent may not have been saved, or only some of it. Wait a minute, then look before you send it again. Tell your administrator if it keeps happening.",
+        ),
         StatusCode::SERVICE_UNAVAILABLE => (
-            "Brigalow isn\u{2019}t available just now",
-            "This is usually over in a minute. Wait, then try again. What you\u{2019}ve already uploaded is safe. Tell your administrator if it keeps happening.",
+            AWAY,
+            "This is usually over in a minute. Wait, then refresh this page. Tell your administrator if it keeps happening.",
         ),
         s if s.is_client_error() => (
             "That didn\u{2019}t work",
             "Go back, refresh the page and try again.",
         ),
         s if s.is_server_error() => (
-            "Something went wrong",
+            WRONG,
             "Try again shortly. Tell your administrator if it keeps happening.",
         ),
         _ => return None,
@@ -398,6 +419,7 @@ pub async fn security(request: Request, next: Next) -> Response {
     let arriving = request.method() == Method::GET
         && opening_page(request.headers())
         && cookie(request.headers(), "__Host-brigalow").is_none();
+    let changing = !request.method().is_safe();
     let font = request.uri().path().starts_with("/static/fonts/");
     let mut response = next.run(request).await;
     let html = response
@@ -408,7 +430,7 @@ pub async fn security(request: Request, next: Next) -> Response {
         arriving
             .then(|| resume(response.status(), &path))
             .flatten()
-            .or_else(|| error_page(response.status(), &path))
+            .or_else(|| error_page(response.status(), &path, changing))
     }) {
         response = replacement;
     }
@@ -1243,6 +1265,35 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn an_outage_never_promises_that_something_was_saved_or_blames_an_account() {
+        use http_body_util::BodyExt;
+        let org = Uuid::from_u128(7);
+        let page = |status: StatusCode, path: String, changing: bool| async move {
+            let page = error_page(status, &path, changing).unwrap();
+            assert_eq!(page.status(), status);
+            let body = page.into_body().collect().await.unwrap().to_bytes();
+            String::from_utf8(body.to_vec()).unwrap()
+        };
+        let scripts = format!("/orgs/{org}/scripts");
+        for status in [StatusCode::SERVICE_UNAVAILABLE, StatusCode::BAD_GATEWAY] {
+            let sent = page(status, scripts.clone(), true).await;
+            assert!(sent.contains("may not have been saved") && sent.contains("look before"));
+            let read = page(status, scripts.clone(), false).await;
+            assert!(!read.contains("saved") && !read.contains("safe"), "{read}");
+            let sign_in = page(status, format!("/auth/{org}/entra/callback"), false).await;
+            assert!(sign_in.contains("Nothing is wrong with your account"));
+            assert!(!sign_in.contains("different account"));
+            let sign_out = page(status, format!("/orgs/{org}/logout"), true).await;
+            assert!(sign_out.contains("You may still be signed in") && !sign_out.contains("sent"));
+        }
+        let refused = page(
+            StatusCode::FORBIDDEN,
+            format!("/auth/{org}/entra/callback"),
+            false,
+        );
+        assert!(refused.await.contains("different account"));
+    }
     #[test]
     fn sign_in_only_returns_to_this_organisations_pages() {
         let org = Uuid::from_u128(7);
