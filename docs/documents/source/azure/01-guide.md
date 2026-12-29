@@ -47,12 +47,13 @@ Never let production computers trust the test certificate. Anyone who can get a 
 |---|---|---|
 | Region | Australia East, or Australia Southeast. The templates refuse any other | Platform team |
 | Who can reach the site | List your office and VPN ranges. Nobody else can connect | Network team |
-| Network range | The template uses `10.60.0.0/16`. If that clashes with yours, change it in `main.bicep` before the first install | Network team |
+| Whether it's on the internet at all | On, but closed to everyone except the ranges you list. If your rules need it off the internet, choose that now, because it can't be changed later (section 5.3) | Network and security teams |
+| Network range | Brigalow's own network uses `10.60.0.0/16`. If you'll connect it to a network that already uses that, choose another now with `--network` (section 5.3) | Network team |
 | Certificate authority | Your organisation's own. A throwaway one is fine for a test site | Security team |
 | Name on the certificate | What people will recognise, such as *Example Department Script Signing*. Windows also shows it when someone installs a signed program, so choose one that suits both | Security team |
 | Timestamps | On. They keep signatures valid after the certificate expires. The service sees fingerprints only, but may be overseas | Security team |
 | How many approvals | 1 to start | System owner |
-| How long to keep uploads | Ask your records team. Brigalow doesn't delete them yet | Records team |
+| How long to keep uploads | Ask your records team. Brigalow keeps everything until you choose a period on its **Retention** page | Records team |
 | Which SIEM | Microsoft Sentinel is the simplest on Azure | Security team |
 | Email | A shared mailbox for Brigalow to send from | Exchange administrator |
 | Threat lists | Any TAXII 2.1 feed you can join | Security team |
@@ -184,6 +185,32 @@ If your organisation separates these duties, sections 5, 6.1 and 8 need the plat
 ```bash
 az resource list --subscription "$S" -g "$G" --query "[].{name:name, type:type}" -o table
 ```
+
+## If the site mustn't be on the internet
+
+Do this **instead of** the `deploy --stage azure` command above. Azure fixes both choices when it makes the network, so they can't be changed later:
+
+```bash
+deploy --stage azure --internal --network 10.61.0.0/16
+```
+
+`--internal` gives the site an address on its own private network and no other. `--network` is only needed if something you'll connect it to already uses `10.60.0.0/16`. It has to be a private range ending in `/16`.
+
+Then your network team needs to do two things:
+
+1. **Connect that network to yours,** with network peering, a VPN or ExpressRoute. It's called `brigalow-net`.
+2. **Make the site's name work.** The tool makes a private DNS zone named after the site, with the right address in it. Link the zone to your own Azure networks. If you run your own DNS, forward that name to Azure instead. These show the name and the address:
+
+   ```bash
+   output() { az deployment group show --subscription "$S" -g "$G" -n brigalow --query "properties.outputs.$1.value" -o tsv; }
+   output domain; output siteAddress
+   ```
+
+**Ask them to let your networks reach that one address, on port 443, and nothing else in `brigalow-net`.** A connected network could otherwise try Brigalow's database and key vault. Both still need a password or a role, but nobody else has a reason to knock.
+
+From section 8 on, run the commands from a computer that's on your network, because the site won't answer anywhere else. Use your private ranges with `--allow`, such as `--allow 10.0.0.0/8`. People still sign in with Microsoft in their own browser, so their computers need to reach that. Build pipelines have to run on your network too, on your own agents.
+
+These parts of Azure stay on the internet, and only accept people and systems with a role on them: the image registry, Azure's own management service, the logs, and the endpoint for Microsoft Sentinel if you use it.
 
 ## Build the images
 
@@ -435,7 +462,7 @@ Run these after the install. They work with the templates as they are.
 **Keep database backups for longer:**
 
 ```bash
-PG=$(az postgres flexible-server list --subscription "$S" -g "$G" --query "[0].name" -o tsv)
+PG=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("database_server") or sys.argv[2].split(".")[0])' "$W/state.json" "$(output databaseHost)"); echo "$PG"
 az postgres flexible-server update --subscription "$S" -g "$G" -n "$PG" --backup-retention 35
 ```
 
@@ -455,7 +482,6 @@ Running `deploy --stage azure` again puts the template's own settings back, incl
 
 | Change | Why | What's involved |
 |---|---|---|
-| Internal address only | The site can't be reached from the internet at all | Set `internal: true` in `main.bicep` before the first install. It can't be changed later. You'll also need private DNS |
 | Private endpoint for the registry | It stops accepting connections from outside | Move it to the Premium size, add the endpoint and DNS zones, then turn off public access |
 | Private link for Azure Monitor | The data collection endpoint stops accepting connections from outside. It already refuses anyone but Brigalow | Add the endpoint and workspace to an Azure Monitor Private Link Scope. This affects how everything on the network reaches Azure Monitor |
 | Hub network and firewall | Everything goes through your usual controls | Peer the networks, and route outbound traffic through the firewall |
@@ -472,7 +498,7 @@ Brigalow runs as **one copy**. It doesn't support two.
 | You upgrade or change a setting | Anyone partway through signing in has to start again | Keep working |
 | The container stops | The site is down until Azure restarts it | Keep working |
 | The database stops | The site is down | Keep working |
-| The vault can't be reached | No new signatures, and the site may show as unavailable | Keep working |
+| The vault can't be reached | No new signatures. If Brigalow restarts in that time, it doesn't start until the vault is back. Azure keeps trying, and can take a few minutes to notice | Keep working |
 | Entra ID is down | Nobody new can sign in | Keep working |
 
 Computers never contact Brigalow to check a signature, so an outage stops new signatures and nothing else.
@@ -527,7 +553,9 @@ ContainerAppConsoleLogs
 | project TimeGenerated, Log
 ```
 
-Don't run an older version against a database that's been migrated. It will refuse to start. Going back after a migration means rebuilding the old version, restoring the database to a time before it, and pointing Brigalow at the restored copy by hand. We haven't rehearsed that, so always try an upgrade on the test site first.
+The command waits for the new version, and says so if it hasn't started after five minutes.
+
+If the new version runs but isn't right, SOP 14 says how to go back. An older version refuses to start on a database that's been updated, so that can mean going back to a copy of the database too.
 
 # Remove Brigalow
 

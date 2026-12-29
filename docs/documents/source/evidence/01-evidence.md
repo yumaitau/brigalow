@@ -295,10 +295,11 @@ We then opened the `.zip` on Windows 11, with only signed scripts allowed. All f
 
 # What we tested in Azure
 
-These were done from 23 to 28 December 2026, in Azure Australia East.
+These were done from 23 to 29 December 2026, in Azure Australia East.
 
 | What we did | What happened |
 |---|---|
+| Installed it by the *Azure Deployment Guide*, used it as a client would, broke it and deleted it, on 29 December 2026 | A working site in 28 minutes. An upgrade, a move to a restored database, going back to an earlier version, a lost signing key and a site that isn't on the internet all worked. `docs/proof/trial-installation` has each test, what we fixed, and what it didn't cover |
 | Signed scripts and an ordinary file with an HSM key | OpenSSL, `osslsigncode` and Windows accepted them |
 | Sent a fingerprint straight to the script key, skipping the checks | Refused |
 | Installed Brigalow from nothing, with only our scripts | Ready in about 17 minutes. No password was typed, shown or saved |
@@ -404,6 +405,7 @@ While updating these documents, we also found that a file waiting more than 30 m
 | gitlab.com, and build systems other than GitHub, GitLab and Azure DevOps | With a token, the commands are the same. Test a short-lived identity with yours first |
 | Real use with a screen reader, voice control or magnifier | Ask people who use them to try it first |
 | Browsers other than Edge | Try yours. The warnings will differ |
+| Installing on a subscription that has never used Azure's container service | The tool turns it on. If every script says **Couldn't finish**, see *When something goes wrong* in the *Azure Deployment Guide* |
 | Heavy use by many people | One person sent 120 files at once. Try your own busiest day |
 
 # Check it yourself
@@ -412,6 +414,7 @@ Everything here is in the repository, in `docs/proof`. Each folder has a `README
 
 | Folder | What's in it |
 |---|---|
+| `trial-installation` | A whole installation by the guide, with recovery, on one page |
 | `windows-lab` | The five computers, with 26 pictures |
 | `folders` | Sending a whole folder |
 | `key-change` | Replacing the signing key without stopping |

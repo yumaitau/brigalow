@@ -39,6 +39,8 @@ deploy --stage azure
 
 This takes 5 to 15 minutes, and should end with `created`.
 
+**If the site mustn't be on the internet at all,** or `10.60.0.0/16` is already used on a network you'll connect it to, choose that now, because neither can be changed later. See *If the site mustn't be on the internet* in the *Azure Deployment Guide*, section 5.
+
 You won't be asked for a password or shown one. The tool makes each password itself and puts it straight into Key Vault, which only Brigalow's own network can reach.
 
 ## 3. Build the images
@@ -271,13 +273,13 @@ When you finish, delete `session.txt` and `session.json`. If anything else in th
 
 ## Upgrading
 
-Open a working session, and check that nothing is **Checking**. Build both images as in step 3, then apply database changes before starting the new version:
+Note the time and the version you have now (`git log -1`), in case you need to go back. Get the new version, open a working session, and check that nothing is **Checking**. Build both images as in step 3, then apply database changes before starting the new version:
 
 ```bash
 deploy --stage migrate && source "$W/app-command"
 ```
 
-If the update fails, the new version isn't started. The command waits up to 12 minutes for Azure to hand over what went wrong, then shows it.
+If the update fails, the new version isn't started. The command waits up to 12 minutes for Azure to hand over what went wrong, then shows it. If the new version doesn't start, the command says so and the old one keeps running.
 
 **Turning on `--macros` or `--programs` for the first time?** Do all of this first, then add the option to `$W/app-command` and run it again. An old sandbox image can't scan those files, and programs need database migration 19.
 
