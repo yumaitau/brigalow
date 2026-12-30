@@ -35,6 +35,9 @@ trouble = {"429": 0, "503": 0, "401": 0, "away": 0, "lost": 0, "signin": 0}
 key_state = {"current": 1, "disabled": set(), "block_on_download": False}
 
 
+AWAY = "The timestamp service isn\u2019t available."
+
+
 def note(what, name, more=""):
     log.append({"What": what, "Name": name, "More": more})
 
@@ -55,6 +58,10 @@ def status(upload):
         elif b"TSA_DOWN" in content:
             upload["status"] = "failed"
             upload["failure"] = "timestamp_unavailable"
+        elif b"TSA_AWAY" in content and key_state.get("away", True):
+            # Approved, and waiting for a service that Brigalow can't reach.
+            upload["status"] = "awaiting_approval"
+            upload["waiting_for"] = AWAY
         elif b"UNLUCKY" in content:
             upload["status"] = "failed"
         elif b"RISKY" in content:
@@ -65,6 +72,10 @@ def status(upload):
     elif upload["status"] == "awaiting_approval" and b"APPROVED_SOON" in upload["content"]:
         # A reviewer who decides while the build is still running. It takes a moment to sign.
         upload["status"] = "signing"
+    elif upload.get("waiting_for") and not key_state.get("away", True):
+        upload["waiting_for"] = None
+        upload["status"] = "signed"
+        upload["key"] = key_state["current"]
     elif upload["status"] == "signing":
         upload["status"] = "signed"
         upload["key"] = key_state["current"]
@@ -112,6 +123,8 @@ class Handler(BaseHTTPRequestHandler):
                 key_state["current"] += 1
             elif parts[1] == "disable-key":
                 key_state["disabled"].add(key_state["current"])
+            elif parts[1] in ("services-away", "services-back"):
+                key_state["away"] = parts[1] == "services-away"
             elif parts[1] == "block-signed":
                 for upload in uploads.values():
                     if upload["status"] == "signed" and b"BLOCK_LATER" in upload["content"]:
@@ -187,7 +200,7 @@ class Handler(BaseHTTPRequestHandler):
                 if upload["owner"] == owner and upload["status"] != "failed":
                     newest[(upload["path"].split("/")[-1], upload["sha256"])] = upload
             mine = [newest[(f["name"], f["sha256"])] for f in asked if (f["name"], f["sha256"]) in newest]
-            return self.answer(200, {"files": [{"name": u["path"].split("/")[-1], "sha256": u["sha256"], "id": u["id"], "status": "blocked" if u["blocked_since"] else status(u), "message": "", "settled": True} for u in mine]})
+            return self.answer(200, {"files": [{"name": u["path"].split("/")[-1], "sha256": u["sha256"], "id": u["id"], "status": "blocked" if u["blocked_since"] else status(u), "message": u.get("waiting_for") or "", "settled": True, "waiting_for": u.get("waiting_for")} for u in mine]})
         if method == "POST" and what == ["projects", PROJECT, "scripts"]:
             if trouble["away"]:
                 trouble["away"] -= 1
@@ -212,7 +225,7 @@ class Handler(BaseHTTPRequestHandler):
             # As the real one does: only for what blocked it, and the same advice only once.
             fixes = [{"rule": r["rule"], "line": r["line"], "fix": "Download that code yourself, read it, put it in your script and upload the result."} for r in reasons if r["severity"] == "high"][:1]
             decisions = [{"actor": "alex", "decision": "deny", "reason": "Use the new server name", "at": 1}] if now == "rejected" else [] if now == "signed" else None
-            return self.answer(200, {"id": what[1], "name": upload["path"], "sha256": upload["sha256"], "status": "blocked" if upload["blocked_since"] else now, "blocked_since_signed": upload["blocked_since"], "failure": upload["failure"], "deleted_at": None, "decisions": decisions,
+            return self.answer(200, {"id": what[1], "name": upload["path"], "sha256": upload["sha256"], "status": "blocked" if upload["blocked_since"] else now, "blocked_since_signed": upload["blocked_since"], "failure": upload["failure"], "waiting_for": upload.get("waiting_for"), "deleted_at": None, "decisions": decisions,
                                      "verdict": None if now in ("scanning", "failed") else {"severity": "medium", "route": "review", "reasons": reasons}, "fixes": fixes})
         if what[0] == "scripts" and what[2:] == ["signed"]:
             upload = uploads.get(what[1])
@@ -237,7 +250,7 @@ class Handler(BaseHTTPRequestHandler):
             for path, item in files.items():
                 upload = item if isinstance(item, dict) else None
                 now = ("blocked" if upload["blocked_since"] else status(upload)) if upload else "left_out"
-                each.append({"path": path, "id": upload and upload["id"], "status": now, "message": item if not upload else "Passed every check" if now == "signed" else "",
+                each.append({"path": path, "id": upload and upload["id"], "status": now, "message": item if not upload else "Passed every check" if now == "signed" else upload.get("waiting_for") or "", "waiting_for": upload and upload.get("waiting_for"),
                              "sha256": upload and upload["sha256"], "settled": bool(upload) and now != "failed"})
             # A name nobody sent, which must never be written anywhere.
             each.append({"path": "../escaped.ps1", "id": str(uuid.uuid4()), "status": "signed", "message": "", "sha256": "", "settled": True})

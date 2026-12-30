@@ -291,6 +291,16 @@ try {
     $tsaOne = & $one 'Code [1]/TsaDown.ps1'
     Check 'timestamp failure code is reported in plain English in -OneFile' ($tsaOne.Code -eq 3 -and (& $marks $tsaOne 'TsaDown.ps1') -contains "1 error The timestamp service isn't available.")
 
+    # Approved, but the timestamp service is away. It says so and stops, and doesn't wait for hours or send it again.
+    & $put 'Hold.ps1' "TSA_AWAY`r`n"
+    $held1 = & $one 'Code [1]/Hold.ps1'
+    Check 'an approved file that has to wait for a service says so' ($held1.Code -eq 2 -and ($held1.Said -join ' ') -like "*The timestamp service isn$([char] 0x2019)t available. Brigalow keeps trying by itself for 24 hours, and nobody has to approve it again.*" -and ($held1.Said -join ' ') -notlike '*reviewer has to read*')
+    [void] (& $control 'services-back')
+    [void] (& $log)
+    $held2 = & $one 'Code [1]/Hold.ps1'
+    Check 'once the service is back, running it again collects the copy' ($held2.Code -eq 0 -and -not @(& $log | Where-Object { $_.What -eq 'one' }).Count)
+    [void] (& $control 'services-away')
+
     # An answer can be lost after the file arrived. It's never sent twice, in this run or the next.
     $sends = { @(& $log | Where-Object { $_.What -eq 'one' }).Count }
     & $put 'Away.ps1' "Get-Date`r`n1`r`n"
@@ -500,6 +510,20 @@ try {
         @($diagIssues2 | Where-Object { $_ -like "##vso?task.logissue type=error;sourcepath=diag/Later.ps1;linenumber=1;*This file was blocked after it was signed. Don't use it." }).Count -eq 1 -and
         -not @(& $orders $diag2).Count
     )
+
+    # The timestamp service is away while a build runs. The build ends with the reason, and the next one collects the file.
+    $awaySrc = Join-Path $repo 'away-src'
+    [void] [IO.Directory]::CreateDirectory($awaySrc)
+    [IO.File]::WriteAllText((Join-Path $awaySrc 'Hold.ps1'), "TSA_AWAY`r`n# in a build`r`n")
+    $src = $awaySrc
+    [void] (& $log)
+    $away1 = & $build
+    Check 'a build doesn''t wait for hours while a service is away' ($away1.Code -eq 2 -and $away1.Said -like '*1  Waiting for a service*' -and $away1.Said -like '*type=warning;sourcepath=away-src/Hold.ps1;linenumber=1;*nobody has to approve it again*' -and $away1.Said -notlike '*needs a reviewer*')
+    [void] (& $control 'services-back')
+    [void] (& $log)
+    $away2 = & $build
+    Check 'and the next build collects it without sending it again' ($away2.Code -eq 0 -and $away2.Said -like '*1 of 1 file signed*' -and -not @(& $log | Where-Object { $_.What -eq 'file' }).Count)
+    [void] (& $control 'services-away')
 
     # GitLab CI folder naming and plain-text diagnostics.
     foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $null) }

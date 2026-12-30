@@ -562,12 +562,18 @@ function Show-Findings {
         if ($said.status -eq 'rejected' -and $no.Count) { Write-Issue $file.FullName 1 'error' "A reviewer said no. $($no[-1].reason)" }
         elseif ($said.status -eq 'failed' -or ($said.status -eq 'rejected' -and -not $no.Count)) { Write-Issue $file.FullName 1 'error' (Get-FailureText ([string] (Get-Field $said 'failure'))) }
         elseif ($said.status -eq 'expired') { Write-Issue $file.FullName 1 'error' 'Nobody made a decision in time.' }
+        elseif ($said.status -eq 'awaiting_approval' -and (Get-Field $said 'waiting_for')) { Write-Issue $file.FullName 1 'warning' (Get-WaitText $said.waiting_for) }
         elseif ($said.status -eq 'awaiting_approval' -and -not $found.Count) { Write-Issue $file.FullName 1 'warning' 'A reviewer has to read this file' }
         elseif ($said.status -eq 'blocked' -and -not @($found | Where-Object { $_.severity -eq 'high' }).Count) { Write-Issue $file.FullName 1 'error' 'Brigalow blocked this file.' }
         elseif ($said.status -eq 'signed' -and $file.Answer.status -eq 'awaiting_approval') { Write-Issue $file.FullName 1 'warning' 'A reviewer has just approved this. Run the build again to collect the signed copy.' }
         elseif ($said.status -eq 'signed' -and $said.sha256 -ne $file.Sha256 -and -not $file.Note) { Write-Issue $file.FullName 1 'error' 'Something else has been sent in this file''s place, so it wasn''t collected. Run the build again. If this keeps happening, tell your administrator, because someone else may be using this pipeline''s identity.' }
         elseif ($said.status -eq 'signed') { Write-Issue $file.FullName 1 'error' 'The signed copy couldn''t be downloaded.' }
     }
+}
+function Get-WaitText {
+    # An approved file that can't be signed yet, because Brigalow can't reach a service.
+    param([string] $For)
+    "$For Brigalow keeps trying by itself for 24 hours, and nobody has to approve it again. Run this again later to collect it."
 }
 function Write-Summary {
     # A page of results, shown with the build.
@@ -755,6 +761,10 @@ function Send-OneFile {
             Say "Windows says the signature is: $((Get-AuthenticodeSignature -LiteralPath $place).Status)"
         }
         return 0
+    }
+    if ($said.status -eq 'awaiting_approval' -and (Get-Field $said 'waiting_for')) {
+        Say "$(Get-WaitText $said.waiting_for) See $page"
+        return 2
     }
     if ($said.status -eq 'awaiting_approval') {
         Say "A reviewer has to read it first. Run this again when they've decided. See $page"
@@ -1000,6 +1010,7 @@ try {
         $trusted = ''
         if ($said) {
             $result = if ($names.ContainsKey($said.status)) { $names[$said.status] } else { $said.status }
+            if ($said.status -eq 'awaiting_approval' -and (Get-Field $said 'waiting_for')) { $result = 'Waiting for a service' }
             if (-not $details) { $details = $said.message }
             if ($said.id) { $link = "$site/orgs/$Organisation/scripts/$($said.id)" }
         }
@@ -1042,6 +1053,7 @@ try {
     Say ''
     Say "Full report: $report"
     if ($counts['Needs review']) { Say "$($counts['Needs review']) $(if ($counts['Needs review'] -eq 1) { 'needs' } else { 'need' }) a reviewer. Run this again when they've decided." }
+    if ($counts['Waiting for a service']) { Say "$(Get-Number $counts['Waiting for a service'] 'file') can't be signed yet, because Brigalow can't reach a service it needs. It keeps trying for 24 hours, and nobody has to approve anything again. Run this again later." }
     $took = @($files.Values | Where-Object { $_.Sent -and $unsigned.ContainsKey($_.FullName) })
     if ($took.Count) {
         Say "$(Get-Number $took.Count 'script') went without $(if ($took.Count -eq 1) { 'its old signature' } else { 'their old signatures' }). Your own files haven't changed."
@@ -1062,10 +1074,10 @@ try {
         }
         if ($missed.Count) { $lost++ }
     }
-    $code = if ($counts['Needs review']) { 2 } elseif ($lost) { 3 } else { 0 }
+    $code = if ($counts['Needs review'] -or $counts['Waiting for a service']) { 2 } elseif ($lost) { 3 } else { 0 }
     if ($AllowWaiting -and $code -eq 2 -and -not $lost) {
         $code = 0
-        if ($system -eq 'Azure') { Send-Order '##vso[task.complete result=SucceededWithIssues;]Some files are waiting for a reviewer' }
+        if ($system -eq 'Azure') { Send-Order '##vso[task.complete result=SucceededWithIssues;]Some files are waiting for a reviewer, or for a service' }
     }
 } catch {
     # Whatever went wrong, it never looks as if it worked.
