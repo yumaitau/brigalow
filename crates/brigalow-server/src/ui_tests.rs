@@ -13,7 +13,7 @@ use crate::{
     people::People,
     portal::Support,
     siem::{Connection, SiemTemplate},
-    threats::{indicators, FeedKind, FeedView, LateView, ThreatsTemplate},
+    threats::{indicators, FeedKind, FeedView, LateView, ThreatsTemplate, Withdrawn},
     users::{self, ListTemplate as UsersTemplate, Provider},
     web::{CompleteTemplate, ErrorTemplate, HomeTemplate, ProjectTemplate, Shell, SignInTemplate},
 };
@@ -525,6 +525,9 @@ fn threat_lists(trouble: bool) -> ThreatsTemplate {
         } else {
             vec![]
         },
+        late_count: usize::from(trouble),
+        withdrawn: vec![],
+        can_allow: true,
     }
 }
 /// `starts` is seconds from now. `None` means nobody has chosen a period.
@@ -2279,6 +2282,7 @@ fn pages() -> Vec<(&'static str, String)> {
                 changes: Some(crate::changes::sample(&old, &new, false)),
                 refused: Some(crate::changes::TurnedDown {
                     mistaken: false,
+                    why_mistaken: None,
                     id: Uuid::from_u128(8),
                     who: "Priya Nair (priya.nair@example.gov.au)".into(),
                     at: When(NOW - 86_400),
@@ -2430,10 +2434,6 @@ fn pages() -> Vec<(&'static str, String)> {
         (
             "script-failed",
             render(script(Sample::Failed, "alex").render()),
-        ),
-        (
-            "script-rejected-by-you",
-            render(script(Sample::Rejected, "alex").render()),
         ),
         (
             "script-unsignable",
@@ -2755,6 +2755,29 @@ fn pages() -> Vec<(&'static str, String)> {
         ),
         ("threats", render(threat_lists(true).render())),
         ("threats-quiet", render(threat_lists(false).render())),
+        ("threats-taken-out", {
+            let mut page = threat_lists(true);
+            page.late_count = 140;
+            page.withdrawn = {
+            let one = (Uuid::from_u128(13), "Get-Downloads.ps1".into());
+            let more = (Uuid::from_u128(14), "Copy-Reports.ps1".into());
+            vec![
+                Withdrawn {
+                    feed: "Example CERT".into(),
+                    listed: "cdn.example.net".into(),
+                    count: 212,
+                    files: vec![one.clone(), more],
+                },
+                Withdrawn {
+                    feed: "Industry sharing group".into(),
+                    listed: "files.example.net".into(),
+                    count: 1,
+                    files: vec![one],
+                },
+            ]
+            };
+            render(page.render())
+        }),
         (
             "threats-none",
             render(
@@ -2762,6 +2785,9 @@ fn pages() -> Vec<(&'static str, String)> {
                     shell: administrator("threats"),
                     feeds: vec![],
                     late: vec![],
+                    late_count: 0,
+                    withdrawn: vec![],
+                    can_allow: true,
                 }
                 .render(),
             ),
@@ -2826,7 +2852,25 @@ fn pages() -> Vec<(&'static str, String)> {
             page.listed_since = Some(ListedSince {
                 why: "Mentions updates.example.net, which is on the Example CERT threat list as \u{201c}Loader C2\u{201d}.".into(),
                 at: When(NOW - 1200),
+                withdrawn: false,
             });
+            render(page.render())
+        }),
+        ("script-listed-taken-out", {
+            let mut page = script(Sample::Signed, "drew");
+            page.listed_since = Some(ListedSince {
+                why: "Mentions cdn.example.net, which was on the Example CERT threat list.".into(),
+                at: When(NOW - 7200),
+                withdrawn: true,
+            });
+            render(page.render())
+        }),
+        ("script-mistaken", {
+            let (mut listed, content) = sample(Sample::Rejected);
+            let request = listed.request.as_mut().unwrap();
+            request.failure = Some(brigalow_core::policy::MISTAKEN.into());
+            let mut page = shown(&listed, &content, "sam");
+            page.why_mistaken = Some("I meant Get-OldReports.ps1, which was open in another tab.".into());
             render(page.render())
         }),
         (
@@ -4407,6 +4451,7 @@ fn line_endings_that_break_signatures_are_pointed_out() {
     page.listed_since = Some(ListedSince {
         why: "It is on a list.".into(),
         at: When(NOW),
+        withdrawn: false,
     });
     assert_eq!(has(page), (false, false));
     // Office files and programs aren't text, so this doesn't apply to them.

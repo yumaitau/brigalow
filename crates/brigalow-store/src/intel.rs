@@ -45,6 +45,33 @@ pub struct LateMatch {
     pub found: Match,
     /// Something else in this script was listed before, so people may have heard about that and not this.
     pub again: bool,
+    /// The list has taken the entry out since. One that only ran out is still there, and isn't this.
+    pub withdrawn: bool,
+}
+/// Somebody who was emailed about a match and asked to wait.
+#[derive(Debug, Clone)]
+pub struct Told {
+    pub actor: String,
+    pub file: Uuid,
+    /// What that email was for, so nobody hears twice that it's over.
+    pub reason: String,
+    pub details: serde_json::Value,
+}
+/// Whether an administrator has said since that this match doesn't count, because the list took the entry out. The website
+/// can't change or remove a match, so that's a row of its own: the same match, with who said so. A version from before this
+/// sees one more match, and goes on refusing the file.
+macro_rules! cleared {
+    () => {
+        "(l.match ? 'cleared' OR EXISTS (SELECT 1 FROM brigalow.late_matches c
+            WHERE c.org_id=l.org_id AND c.intake_id=l.intake_id AND c.match ? 'cleared' AND c.found_at>l.found_at
+              AND c.match->>'feed'=l.match->>'feed' AND c.match->>'listed'=l.match->>'listed'))"
+    };
+}
+macro_rules! withdrawn {
+    () => {
+        "NOT EXISTS (SELECT 1 FROM brigalow.indicators i WHERE i.org_id=l.org_id AND i.feed=l.match->>'feed'
+            AND i.kind=l.match->>'kind' AND i.value=l.match->>'listed')"
+    };
 }
 /// Only indicators that apply today.
 macro_rules! current {
@@ -377,17 +404,19 @@ current!(),
         let mut after = (Uuid::nil(), [const { String::new() }; 4]);
         let mut best: BTreeMap<Uuid, LateMatch> = BTreeMap::new();
         // Scripts whose every recorded match has stopped counting.
-        let known: Vec<(Json<Match>, Vec<Uuid>)> = sqlx::query_as(
-            "SELECT match, array_agg(intake_id) FROM brigalow.late_matches WHERE org_id=$1 GROUP BY match",
-        )
+        let known: Vec<(Json<Match>, bool, Vec<Uuid>)> = sqlx::query_as(concat!(
+            "SELECT match, gone, array_agg(intake_id) FROM (SELECT l.match, l.intake_id, ",
+            cleared!(),
+            " AS gone FROM brigalow.late_matches l WHERE l.org_id=$1) m GROUP BY match, gone",
+        ))
         .bind(self.org_id)
         .fetch_all(&mut *tx)
         .await?;
         let (counts, rest): (Vec<_>, Vec<_>) = known
             .into_iter()
-            .partition(|(m, _)| feeds.contains(&m.feed) && !ignored(m));
-        let counts: BTreeSet<Uuid> = counts.into_iter().flat_map(|(_, ids)| ids).collect();
-        let rest: BTreeSet<Uuid> = rest.into_iter().flat_map(|(_, ids)| ids).collect();
+            .partition(|(m, gone, _)| !gone && feeds.contains(&m.feed) && !ignored(m));
+        let counts: BTreeSet<Uuid> = counts.into_iter().flat_map(|(.., ids)| ids).collect();
+        let rest: BTreeSet<Uuid> = rest.into_iter().flat_map(|(.., ids)| ids).collect();
         let reopened: Vec<Uuid> = rest.difference(&counts).copied().collect();
         // Reading needs no lock, and usually finds nothing. A listed domain covers the ones under it, so each
         // domain in a script is also looked up by its parents. That way an index does the work.
@@ -476,6 +505,7 @@ current!(),
                     found_at,
                     found,
                     again,
+                    withdrawn: false,
                 };
                 best.insert(intake, item);
             }
@@ -494,10 +524,13 @@ current!(),
         let mut out = vec![];
         for item in found {
             // Another server may have recorded it since this one looked.
-            let new = sqlx::query(
+            let new = sqlx::query(concat!(
                 "INSERT INTO brigalow.late_matches (org_id,intake_id,match) SELECT $1,$2,$3
-                 WHERE NOT EXISTS (SELECT 1 FROM brigalow.late_matches WHERE org_id=$1 AND intake_id=$2 AND match=$3)",
-            )
+                 WHERE NOT EXISTS (SELECT 1 FROM brigalow.late_matches l
+                     WHERE l.org_id=$1 AND l.intake_id=$2 AND l.match=$3 AND NOT ",
+                cleared!(),
+                ")"
+            ))
             .bind(self.org_id)
             .bind(item.intake)
             .bind(Json(&item.found))
@@ -526,12 +559,15 @@ current!(),
         most: i64,
     ) -> Result<Vec<LateMatch>, Error> {
         let mut tx = self.begin().await?;
-        let rows: Vec<(Uuid, String, i64, Json<Match>, bool)> = sqlx::query_as(
+        let rows: Vec<(Uuid, String, i64, Json<Match>, bool, bool)> = sqlx::query_as(concat!(
             "SELECT l.intake_id, s.record->>'name', floor(extract(epoch FROM l.found_at))::bigint, l.match,
-                    EXISTS (SELECT 1 FROM brigalow.late_matches e WHERE e.org_id=l.org_id AND e.intake_id=l.intake_id AND e.found_at<l.found_at)
-             FROM brigalow.late_matches l JOIN brigalow.script_intakes s ON s.org_id=l.org_id AND s.id=l.intake_id
-             WHERE l.org_id=$1 AND ($2::uuid[] IS NULL OR l.intake_id=ANY($2)) ORDER BY l.found_at DESC, l.intake_id LIMIT $3",
-        )
+                    EXISTS (SELECT 1 FROM brigalow.late_matches e WHERE e.org_id=l.org_id AND e.intake_id=l.intake_id AND e.found_at<l.found_at), ",
+            withdrawn!(),
+            " FROM brigalow.late_matches l JOIN brigalow.script_intakes s ON s.org_id=l.org_id AND s.id=l.intake_id
+             WHERE l.org_id=$1 AND ($2::uuid[] IS NULL OR l.intake_id=ANY($2)) AND NOT ",
+            cleared!(),
+            " ORDER BY l.found_at DESC, l.intake_id LIMIT $3",
+        ))
         .bind(self.org_id)
         .bind(files)
         .bind(files.is_none().then_some(most))
@@ -540,12 +576,82 @@ current!(),
         tx.commit().await?;
         Ok(rows
             .into_iter()
-            .map(|(intake, script, found_at, found, again)| LateMatch {
-                intake,
-                script,
-                found_at,
-                found: found.0,
-                again,
+            .map(
+                |(intake, script, found_at, found, again, withdrawn)| LateMatch {
+                    intake,
+                    script,
+                    found_at,
+                    found: found.0,
+                    again,
+                    withdrawn,
+                },
+            )
+            .collect())
+    }
+    /// An administrator agrees that an entry was wrong, now that its list has taken it out. The files it blocked aren't
+    /// blocked by it any more. If the list names it again, that counts as new. Returns those files, or `Conflict` if the
+    /// entry is still there or never blocked anything.
+    pub async fn clear_withdrawn(
+        &self,
+        actor: &str,
+        feed: &str,
+        listed: &str,
+        reason: &str,
+    ) -> Result<Vec<Uuid>, Error> {
+        let mut tx = self.begin().await?;
+        self.lock_audit(&mut tx).await?;
+        let files: Vec<Uuid> = sqlx::query_scalar(concat!(
+            "INSERT INTO brigalow.late_matches (org_id,intake_id,match)
+             SELECT DISTINCT ON (l.intake_id) l.org_id, l.intake_id, l.match || jsonb_build_object('cleared', $4::text)
+             FROM brigalow.late_matches l
+             WHERE l.org_id=$1 AND l.match->>'feed'=$2 AND l.match->>'listed'=$3 AND NOT ",
+            cleared!(),
+            " AND ",
+            withdrawn!(),
+            " ORDER BY l.intake_id, l.found_at DESC RETURNING intake_id"
+        ))
+        .bind(self.org_id)
+        .bind(feed)
+        .bind(listed)
+        .bind(actor)
+        .fetch_all(&mut *tx)
+        .await?;
+        if files.is_empty() {
+            return Err(Error::Conflict);
+        }
+        for file in &files {
+            let details = serde_json::json!({"feed":feed,"listed":listed,"reason":reason});
+            self.append(&mut tx, actor, "threat.cleared", &file.to_string(), details)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(files)
+    }
+    /// Everyone who was emailed that a file they hold is on a list, and hasn't heard since that it's over. Each of them once
+    /// for each file, however many entries it was about. Not administrators, who decide about it.
+    pub async fn told_to_wait(&self) -> Result<Vec<Told>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<(String, String, String, serde_json::Value)> = sqlx::query_as(
+            "SELECT DISTINCT ON (o.actor, o.subject) o.actor, o.subject, o.reason, o.details FROM brigalow.outbox o
+             WHERE o.org_id=$1 AND o.kind='threat' AND o.details->>'holder'='true' AND o.outcome='sent'
+               AND NOT EXISTS (SELECT 1 FROM brigalow.outbox n WHERE n.org_id=o.org_id AND n.kind='threat-over'
+                   AND n.actor=o.actor AND n.subject=o.subject AND n.created_at>o.created_at)
+             ORDER BY o.actor, o.subject, o.created_at DESC, o.id",
+        )
+        .bind(self.org_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(actor, file, reason, details)| {
+                let file = file.parse().ok()?;
+                Some(Told {
+                    actor,
+                    file,
+                    reason,
+                    details,
+                })
             })
             .collect())
     }

@@ -11,7 +11,8 @@ use askama::Template;
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
-    response::Html,
+    response::{Html, IntoResponse, Redirect, Response},
+    Form,
 };
 use brigalow_core::{
     intake::{EventKind, Finding, Intake, Report, Severity},
@@ -654,8 +655,15 @@ pub(crate) async fn late_among(
             .iter()
             .any(|f| f.name == l.found.feed && !f.ignores(&l.found))
     });
-    let mut seen = std::collections::BTreeSet::new();
-    all.retain(|l| seen.insert(l.intake));
+    // One that's still on a list says more than one that was taken out.
+    let mut still: std::collections::BTreeSet<Uuid> = all
+        .iter()
+        .filter(|l| !l.withdrawn)
+        .map(|l| l.intake)
+        .collect();
+    all.retain(|l| !l.withdrawn || !still.contains(&l.intake));
+    still.clear();
+    all.retain(|l| still.insert(l.intake));
     all.truncate(most);
     Ok(all)
 }
@@ -728,9 +736,20 @@ pub async fn compare_signed(
     tenant: &Tenant,
     feeds: &[Arc<Feed>],
 ) -> Result<(), brigalow_store::Error> {
+    compare_besides(tenant, feeds, None).await
+}
+/// The same, as if this entry of this list didn't count.
+async fn compare_besides(
+    tenant: &Tenant,
+    feeds: &[Arc<Feed>],
+    besides: Option<(&str, &str)>,
+) -> Result<(), brigalow_store::Error> {
     let indicator_feeds = names(feeds, FeedKind::Indicators);
     if !indicator_feeds.is_empty() {
-        let ignored = |m: &Match| feeds.iter().any(|f| f.name == m.feed && f.ignores(m));
+        let ignored = |m: &Match| {
+            besides.is_some_and(|(feed, listed)| m.feed == feed && m.listed == listed)
+                || feeds.iter().any(|f| f.name == m.feed && f.ignores(m))
+        };
         // It records some at a time.
         while !tenant
             .find_late_matches(&indicator_feeds, ignored)
@@ -872,6 +891,103 @@ pub(crate) struct ThreatsTemplate {
     pub shell: web::Shell,
     pub feeds: Vec<FeedView>,
     pub late: Vec<LateView>,
+    /// How many there are, however many are shown.
+    pub late_count: usize,
+    pub withdrawn: Vec<Withdrawn>,
+    /// Whether this person may decide about those.
+    pub can_allow: bool,
+}
+/// An entry that a list has taken out, and the signed files that are still blocked because of it.
+pub(crate) struct Withdrawn {
+    pub feed: String,
+    pub listed: String,
+    pub count: usize,
+    /// The first few.
+    pub files: Vec<(Uuid, String)>,
+}
+/// Files that are on a list now, and entries that their list has taken out since.
+fn sorted(
+    all: Vec<brigalow_store::intel::LateMatch>,
+) -> (Vec<brigalow_store::intel::LateMatch>, Vec<Withdrawn>) {
+    const SHOWN: usize = 5;
+    let (gone, still): (Vec<_>, Vec<_>) = all.into_iter().partition(|l| l.withdrawn);
+    let mut entries: std::collections::BTreeMap<(String, String), Withdrawn> = Default::default();
+    for l in gone {
+        let (feed, listed) = (l.found.feed, l.found.listed);
+        let entry = entries
+            .entry((feed.clone(), listed.clone()))
+            .or_insert(Withdrawn {
+                feed,
+                listed,
+                count: 0,
+                files: vec![],
+            });
+        entry.count += 1;
+        if entry.files.len() < SHOWN {
+            entry.files.push((l.intake, l.script));
+        }
+    }
+    (still, entries.into_values().collect())
+}
+#[derive(Deserialize)]
+pub struct AllowForm {
+    csrf: String,
+    feed: String,
+    listed: String,
+    #[serde(default)]
+    reason: String,
+}
+/// An administrator lets people use files again that only an entry its list has taken out was blocking. They aren't signed
+/// or approved by this: each of them was already. Everything else that blocks a file still does.
+pub async fn allow(
+    State(state): State<AppState>,
+    Path(org): Path<Uuid>,
+    headers: HeaderMap,
+    Form(form): Form<AllowForm>,
+) -> web::Result<Response> {
+    web::check_origin(&state, &headers)?;
+    let session = web::session(&state, &headers, org).await?;
+    web::csrf(&session, Some(&form.csrf))?;
+    if !session.principal.allows(Action::ManageIdentity) {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    let refuse = |heading: &'static str, advice: &'static str| {
+        let page = web::ErrorTemplate {
+            heading,
+            advice: advice.into(),
+            support: None,
+            actions: vec![(format!("/orgs/{org}/threats"), "Go back to Threat lists")],
+        };
+        let page = page.render().map(Html);
+        let page = page.map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
+        Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response())
+    };
+    let reason =
+        crate::people::clean(&form.reason, 1000).filter(|r| brigalow_core::approvals::explains(r));
+    let Some(reason) = reason else {
+        return refuse(
+            "Say why",
+            "Nothing was changed. The reason goes in the audit log, so use more than one word. For example, say who checked with the list\u{2019}s owner.",
+        );
+    };
+    crate::confirm::needed(&session)?;
+    let tenant = state.store.tenant(org);
+    let actor = &session.principal.actor;
+    // Only one match is on record for each file. Whatever else these are on a list for has to be there too before this one
+    // stops counting, or people could get them in the meantime.
+    let feeds = of(&state.portal.threats, org);
+    compare_besides(&tenant, &feeds, Some((&form.feed, &form.listed))).await?;
+    match tenant
+        .clear_withdrawn(actor, &form.feed, &form.listed, &reason)
+        .await
+    {
+        Ok(_) => Ok(Redirect::to(&format!("/orgs/{org}/threats")).into_response()),
+        Err(brigalow_store::Error::Conflict) => refuse(
+            "Nothing was changed",
+            "The list has that entry again, or somebody else has already decided. Go back to see how it is now.",
+        ),
+        Err(other) => Err(other.into()),
+    }
 }
 pub(crate) fn thousands(number: i64) -> String {
     let digits = number.unsigned_abs().to_string();
@@ -911,9 +1027,11 @@ pub async fn page(
             indicators: thousands(now.indicators),
         });
     }
-    let late = late(&configured, &tenant, None)
-        .await?
+    let (still, withdrawn) = sorted(late_among(&configured, &tenant, None, 100_000).await?);
+    let late_count = still.len();
+    let late = still
         .into_iter()
+        .take(100)
         .map(|l| LateView {
             id: l.intake,
             script: l.script,
@@ -930,6 +1048,9 @@ pub async fn page(
         shell: web::Shell::load(&state, org, &session, "threats").await?,
         feeds,
         late,
+        late_count,
+        withdrawn,
+        can_allow: session.principal.allows(Action::ManageIdentity),
     }
     .render()
     .map(Html)

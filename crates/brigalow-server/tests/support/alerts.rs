@@ -618,12 +618,13 @@ async fn at_mail_03_a_late_email_only_says_what_still_matters_to_who_may_know() 
         .unwrap();
     sqlx::query(
         "INSERT INTO brigalow.sign_requests (org_id,id,project_id,policy_id,state,record,closed_at)
-                 VALUES ($1,$2,$3,$4,'signed','{}',clock_timestamp())",
+                 VALUES ($1,$2,$3,$4,'signed',$5,clock_timestamp())",
     )
     .bind(org)
     .bind(file)
     .bind(f.objects[0][0])
     .bind(f.objects[0][2])
+    .bind(json!({"policy":{"key":f.objects[0][1]}}))
     .execute(&f.admin)
     .await
     .unwrap();
@@ -634,6 +635,19 @@ async fn at_mail_03_a_late_email_only_says_what_still_matters_to_who_may_know() 
         .execute(&f.admin)
         .await
         .unwrap();
+    let key = json!({"key":{"id":f.objects[0][1],"algorithm":"rsa3072","purpose":"intake"},"project":f.objects[0][0],"backend":"software",
+        "state":"active","offline":false,"trust":"lab","anchor":null,"public_key":[],"chain":[],"profile_ekus":[],"revision":0});
+    sqlx::query("UPDATE brigalow.signing_keys SET record=$3 WHERE org_id=$1 AND id=$2")
+        .bind(org)
+        .bind(f.objects[0][1])
+        .bind(key)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    // The list still has it.
+    let entry = "INSERT INTO brigalow.indicators (org_id,feed,id,kind,value,name) VALUES ($1,'Example CERT','i','domain','bad.example','')";
+    let run = |sql: &'static str| sqlx::query(sql).bind(org).execute(&f.admin);
+    run(entry).await.unwrap();
     let already = outside.sent().len();
     for _ in 0..2 {
         mailer.plan(&state, &tenant).await.unwrap();
@@ -675,6 +689,77 @@ async fn at_mail_03_a_late_email_only_says_what_still_matters_to_who_may_know() 
     let robin = sent.iter().find(|m| m.0.starts_with("robin")).unwrap();
     assert!(robin.2.contains("run it for now") && robin.2.contains("A list can be wrong"));
     assert!(!robin.2.contains("bad.example"));
+
+    // The list takes the entry out. The administrators hear, once, and the file stays blocked until one of them decides.
+    // Then whoever was asked to wait hears that it's over, once.
+    let clear = || tenant.clear_withdrawn("drew", "Example CERT", "bad.example", "They told me so");
+    assert!(matches!(
+        clear().await,
+        Err(brigalow_store::Error::Conflict)
+    ));
+    let gone = "DELETE FROM brigalow.indicators WHERE org_id=$1 AND feed='Example CERT'";
+    let round = || async {
+        let before = outside.sent().len();
+        for _ in 0..2 {
+            mailer.plan(&state, &tenant).await.unwrap();
+            mailer.deliver(&state, &tenant, 0).await.unwrap();
+        }
+        let mut new = outside.sent()[before..].to_vec();
+        new.sort();
+        new
+    };
+    run(gone).await.unwrap();
+    let heard = round().await;
+    let who: Vec<_> = heard.iter().map(|m| m.0.as_str()).collect();
+    assert_eq!(
+        who,
+        [
+            "drew@example.test",
+            "nia@example.test",
+            "priya@example.test"
+        ],
+        "{heard:?}"
+    );
+    assert!(heard
+        .iter()
+        .all(|m| m.2.contains("has taken an entry out") && m.2.contains("bad.")));
+    assert_eq!(clear().await.unwrap(), [file]);
+    assert!(clear().await.is_err());
+    let heard = round().await;
+    let who: Vec<_> = heard.iter().map(|m| m.0.as_str()).collect();
+    // Robin's email was forgotten above, so as far as Brigalow knows, nobody asked them to wait.
+    assert_eq!(who, ["kim@example.test"], "{heard:?}");
+    assert!(heard[0].2.contains("You can use it again"));
+    // Named again, it's news again, for everyone. Nobody hears that a file is fine while somebody has stopped it.
+    run(entry).await.unwrap();
+    sqlx::query("INSERT INTO brigalow.late_matches (org_id,intake_id,match) VALUES ($1,$2,$3)")
+        .bind(org)
+        .bind(file)
+        .bind(json!({"feed":"Example CERT","indicator":"i","name":"","kind":"domain","listed":"bad.example","found":"bad.example","line":1}))
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    assert_eq!(round().await.len(), 5);
+    run(gone).await.unwrap();
+    clear().await.unwrap();
+    tenant
+        .stop_signed("drew", file, "It has a fault of its own")
+        .await
+        .unwrap();
+    let heard = round().await;
+    assert!(
+        !heard.iter().any(|m| m.2.contains("You can use it again")),
+        "{heard:?}"
+    );
+
+    // The key service is away. The site isn't healthy, but it still answers people.
+    state.mode = Mode::Production;
+    let site = brigalow_server::application(state);
+    for (path, status) in [("/healthz", 503), ("/livez", 200)] {
+        let ask = Request::get(path).body(Body::empty()).unwrap();
+        let answer = site.clone().oneshot(ask).await.unwrap();
+        assert_eq!(answer.status(), status, "{path}");
+    }
     f.store.close().await;
     f.admin.close().await;
 }
@@ -735,6 +820,9 @@ pub(crate) async fn a_feed_changes_what_can_be_signed(
     assert!(page.contains("No malware found, but addresses weren\u{2019}t compared"));
     let two = "iwr https://later.example/a; iwr https://second.example/b";
     let (two, status, _) = send("Two.ps1", two).await;
+    assert_eq!(status, "signed");
+    let both = "iwr https://sixth.example/a; iwr https://seventh.example/b";
+    let (both, status, _) = send("Both.ps1", both).await;
     assert_eq!(status, "signed");
 
     outside.say(
@@ -917,6 +1005,85 @@ pub(crate) async fn a_feed_changes_what_can_be_signed(
     let last = sent.iter().rfind(|m| m.0 == "drew@example.test").unwrap();
     assert!(last.2.contains("Two.ps1") && last.2.contains("second.example"));
     assert!(!last.2.contains("Early.ps1") && !last.2.contains("later.example"));
+
+    // The list takes one entry out. Its file stays blocked and says so, until an administrator says why it was wrong. A file
+    // that's on a list for something else stays blocked. If the list has the entry again, so does Brigalow.
+    let config = outside.feed(org);
+    let usual = tokio::task::spawn_blocking(move || threats::build(&[config]).unwrap())
+        .await
+        .unwrap();
+    f.router = site(&usual);
+    let mut entry = indicator(3, "[domain-name:value = 'later.example']");
+    entry["revoked"] = json!(true);
+    outside.say("objects.json", &listing(&[(6, entry.clone())]));
+    assert!(usual[0].refresh(&tenant).await.unwrap());
+    threats::tick(&tenant, &usual).await.unwrap();
+    assert_eq!(fetch(f, author, &download).await.0, 409);
+    let early = format!("/orgs/{org}/scripts/{signed}");
+    let page = String::from_utf8(fetch(f, author, &early).await.2).unwrap();
+    assert!(
+        page.contains("The list has taken that entry out") && page.contains("which was on the")
+    );
+    let lists = format!("/orgs/{org}/threats");
+    let page = String::from_utf8(fetch(f, admin, &lists).await.2).unwrap();
+    assert!(page.contains("Example CERT has taken an entry out"));
+    let allow = |who: &(String, String), listed: &str, reason: &str| {
+        let body = format!(
+            "csrf={}&feed=Example+CERT&listed={listed}&reason={reason}",
+            who.1
+        );
+        let ask = Request::builder()
+            .method("POST")
+            .uri(&lists)
+            .header("origin", "https://brigalow.test")
+            .header("cookie", &who.0)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(body))
+            .unwrap();
+        let router = f.router.clone();
+        async move { router.oneshot(ask).await.unwrap().status().as_u16() }
+    };
+    let why = "The+owner+confirmed+it";
+    for (who, listed, why, status) in [
+        (author, "later.example", why, 403),
+        (reviewer, "later.example", why, 403),
+        (admin, "later.example", "yes", 422),
+        // Still on the list.
+        (admin, "second.example", why, 422),
+        (admin, "later.example", why, 303),
+        (admin, "later.example", why, 422),
+    ] {
+        assert_eq!(allow(who, listed, why).await, status, "{listed}");
+    }
+    assert_eq!(fetch(f, author, &download).await.0, 200);
+    let other = format!("{two}/download");
+    assert_eq!(fetch(f, author, &other).await.0, 409);
+    let log = fetch(f, admin, &format!("/orgs/{org}/audit")).await.2;
+    assert!(String::from_utf8(log)
+        .unwrap()
+        .contains("The owner confirmed it"));
+    // Two entries name the same file at once, and only one of them is on record. Without that one, the other still counts, and
+    // there's no moment in between when anybody could have it.
+    let both = format!("/orgs/{org}/scripts/{both}/download");
+    let mut sixth = indicator(6, "[domain-name:value = 'sixth.example']");
+    let seventh = indicator(7, "[domain-name:value = 'seventh.example']");
+    outside.say(
+        "objects.json",
+        &listing(&[(7, sixth.clone()), (7, seventh.clone())]),
+    );
+    assert!(usual[0].refresh(&tenant).await.unwrap());
+    threats::tick(&tenant, &usual).await.unwrap();
+    assert_eq!(fetch(f, author, &both).await.0, 409);
+    sixth["revoked"] = json!(true);
+    outside.say("objects.json", &listing(&[(8, sixth)]));
+    assert!(usual[0].refresh(&tenant).await.unwrap());
+    assert_eq!(allow(admin, "sixth.example", why).await, 303);
+    assert_eq!(fetch(f, author, &both).await.0, 409);
+    entry["revoked"] = json!(false);
+    outside.say("objects.json", &listing(&[(9, entry)]));
+    assert!(usual[0].refresh(&tenant).await.unwrap());
+    threats::tick(&tenant, &usual).await.unwrap();
+    assert_eq!(fetch(f, author, &download).await.0, 409);
     f.router = old;
 }
 fn sending(f: &Fixture, mailer: &Arc<mail::Mailer>) -> AppState {

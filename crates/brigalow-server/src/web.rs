@@ -199,7 +199,9 @@ impl Shell {
                     threat_problems += 1;
                 }
             }
-            threat_problems += crate::threats::late(&threats, &tenant, None).await?.len();
+            threat_problems += crate::threats::late_among(&threats, &tenant, None, 100_000)
+                .await?
+                .len();
         }
         let (to_review, pending) = if session.principal.allows(Action::Approve) || at == "overview"
         {

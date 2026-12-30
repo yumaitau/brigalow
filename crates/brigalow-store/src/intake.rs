@@ -40,6 +40,8 @@ pub enum Earlier {
     Signed,
     /// Turned down by a person, not by a rule.
     Refused,
+    /// The same, but they said later that it was a mistake.
+    Mistaken,
 }
 type Stored = (
     Json<Intake>,
@@ -338,7 +340,11 @@ impl Tenant {
                     None => return Ok(None),
                 }
             }
-            Earlier::Refused => None,
+            Earlier::Refused | Earlier::Mistaken => None,
+        };
+        let how = match which {
+            Earlier::Mistaken => brigalow_core::policy::MISTAKEN,
+            _ => "approval_denied",
         };
         let mut tx = self.begin().await?;
         let row: Option<Stored> = sqlx::query_as(concat!(
@@ -351,7 +357,7 @@ impl Tenant {
              JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
              WHERE n.org_id=$1 AND n.id=$2 AND ($3::text IS NULL OR i.submitter=$3)
                AND CASE WHEN $4::uuid IS NOT NULL THEN i.id=$4
-                   ELSE r.state='rejected' AND r.record->>'failure' IN ('approval_denied','rejected_by_mistake') END
+                   ELSE r.state='rejected' AND r.record->>'failure'=$5 END
                AND lower(coalesce(i.folder_path,n.folder_path,''))=lower(coalesce(n.folder_path,i.folder_path,''))
              ORDER BY lower(coalesce(i.folder_path,''))=lower(coalesce(n.folder_path,'')) DESC,
                  r.closed_at DESC, i.id
@@ -361,6 +367,7 @@ impl Tenant {
         .bind(of)
         .bind(submitter)
         .bind(newest)
+        .bind(how)
         .fetch_optional(&mut *tx)
         .await?;
         tx.commit().await?;

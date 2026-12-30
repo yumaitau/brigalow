@@ -697,6 +697,21 @@ impl Mailer {
                 }
             }
         }
+        // A list that takes an entry out leaves the files blocked, because it may not have been a mistake. Somebody decides.
+        let mut gone = BTreeMap::new();
+        for late in lates.iter().filter(|l| l.withdrawn) {
+            let entry = (&late.found.feed, &late.found.listed);
+            gone.entry(entry).or_insert((late, 0)).1 += 1;
+        }
+        for ((feed, listed), (late, files)) in gone {
+            alerts.push((
+                format!("withdrawn:{}:{}", late.intake, late.found_at),
+                "withdrawn",
+                feed.clone(),
+                json!({"feed":feed,"listed":listed,"files":files}),
+            ));
+        }
+        self.tell_its_over(state, tenant, &threats, &lates).await?;
         let blocked = tenant.found_later(Which::Blocked).await?;
         let mut told: Vec<(&brigalow_store::again::LaterFile, Vec<&str>)> = vec![];
         for file in &blocked {
@@ -820,6 +835,45 @@ impl Mailer {
         }
         Ok(())
     }
+    /// Whoever was asked not to run a file, because it was on a threat list, hears when they can use it again.
+    async fn tell_its_over(
+        &self,
+        state: &AppState,
+        tenant: &Tenant,
+        threats: &[std::sync::Arc<crate::threats::Feed>],
+        lates: &[brigalow_store::intel::LateMatch],
+    ) -> Result<(), brigalow_store::Error> {
+        let mut told = tenant.told_to_wait().await?;
+        told.retain(|t| {
+            !lates.iter().any(|l| l.intake == t.file)
+                // One that isn't used any more, perhaps only by accident, hasn't said that anything is fine.
+                && threats.iter().any(|f| t.details["feed"] == f.name.as_str())
+        });
+        let files: Vec<Uuid> = told.iter().map(|t| t.file).collect();
+        let blocked = crate::again::blocked(state, self.org, &files).await?;
+        for t in told.into_iter().filter(|t| !blocked.contains(&t.file)) {
+            if self.usable(state, tenant, t.file).await? {
+                let file = t.file.to_string();
+                let reason = format!("over:{}", t.reason);
+                tenant
+                    .queue_mail(&reason, &t.actor, "threat-over", &file, &t.details)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+    /// Whether nothing at all is wrong with a signed file now.
+    async fn usable(
+        &self,
+        state: &AppState,
+        tenant: &Tenant,
+        file: Uuid,
+    ) -> Result<bool, brigalow_store::Error> {
+        Ok(!crate::again::blocked(state, self.org, &[file])
+            .await?
+            .contains(&file)
+            && tenant.signed_with_a_working_key(file).await?)
+    }
     async fn time(&self, tenant: &Tenant, at: i64) -> String {
         let local = tenant.local_time(&self.zone, at).await;
         local.unwrap_or_else(|_| plain(at))
@@ -869,6 +923,20 @@ impl Mailer {
                         said("feed") == Some(l.found.feed.as_str())
                             && said("found") == Some(l.found.found.as_str())
                     })
+            }
+            "withdrawn" => {
+                let feeds = crate::threats::of(&state.portal.threats, self.org);
+                let late = crate::threats::late_among(&feeds, tenant, None, 100_000).await?;
+                admin
+                    && late.iter().any(|l| {
+                        l.withdrawn
+                            && mail.details["feed"] == l.found.feed
+                            && mail.details["listed"] == l.found.listed
+                    })
+            }
+            "threat-over" => {
+                let file = mail.subject.parse().unwrap_or_default();
+                self.usable(state, tenant, file).await?
             }
             // In a folder it's about one file for the whole day, so once that's settled `plan` can choose another.
             "nobody" => {
@@ -1156,7 +1224,7 @@ impl Mailer {
                         ("Why you\u{2019}re told", "You uploaded or downloaded it.".into()),
                         (
                             "What to do",
-                            "Don\u{2019}t run it for now, and don\u{2019}t delete it. If it has run lately, tell your security team where. A list can be wrong, and Brigalow\u{2019}s administrators have been told. If it turns out to be fine, its page offers the download again.".into(),
+                            "Don\u{2019}t run it for now, and don\u{2019}t delete it. If it has run lately, tell your security team where. A list can be wrong, and Brigalow\u{2019}s administrators have been told. If it turns out to be fine, you get another email.".into(),
                         ),
                     ]
                 } else {
@@ -1169,6 +1237,35 @@ impl Mailer {
                         ),
                     ]
                 },
+            ),
+            "withdrawn" => item(
+                format!("{} has taken an entry out", text("feed")),
+                "threats",
+                vec![
+                    ("The entry", text("listed")),
+                    (
+                        "Still blocked",
+                        match mail.details["files"].as_u64() {
+                            Some(1) => "One signed file".into(),
+                            n => format!("{} signed files", n.unwrap_or_default()),
+                        },
+                    ),
+                    (
+                        "What to do",
+                        "Ask the list\u{2019}s owner or your security team whether it was a mistake. If it was, say so on the Threat lists page. Everyone who was asked to wait then hears that they can use the files again.".into(),
+                    ),
+                ],
+            ),
+            "threat-over" => item(
+                text("script"),
+                &format!("scripts/{}", mail.subject),
+                vec![
+                    (
+                        "What changed",
+                        format!("Your administrators decided that the {} threat list was wrong about it.", text("feed")),
+                    ),
+                    ("What to do", "You can use it again. The copy you have is still good.".into()),
+                ],
             ),
             "blocked" => {
                 let file = mail.subject.parse().unwrap_or_default();
@@ -1372,6 +1469,8 @@ impl Mailer {
                     let all = match kind {
                         "review" | "remind" | "closing" | "nobody" => "requests",
                         "blocked" | "threat" => "signed?read=blocked",
+                        "withdrawn" => "threats",
+                        "threat-over" => "signed",
                         "outcome" => "scripts?show=all",
                         "folder" | "folder-done" => "folders",
                         "access" | "power" | "token" => "users",
@@ -1490,7 +1589,7 @@ impl Mailer {
     }
 }
 /// Every kind of message, in the order they appear, with its heading and button.
-const KINDS: [(&str, &str, &str); 19] = [
+const KINDS: [(&str, &str, &str); 21] = [
     (
         "blocked",
         "Signed files that are now blocked",
@@ -1500,6 +1599,16 @@ const KINDS: [(&str, &str, &str); 19] = [
         "threat",
         "Signed files now on a threat list",
         "See the details",
+    ),
+    (
+        "withdrawn",
+        "Entries a threat list has taken out",
+        "Decide about them",
+    ),
+    (
+        "threat-over",
+        "Signed files you can use again",
+        "Open the file",
     ),
     ("power", "Someone\u{2019}s access", "Open Users"),
     ("retention", "How long files are kept", "Open the page"),
@@ -1547,7 +1656,18 @@ fn subject(sections: &[Section]) -> String {
             ),
         };
     }
+    let listed = "Signed files now on a threat list";
+    if let Some(section) = sections.iter().find(|s| s.heading == listed) {
+        let many = section.items.len() + section.more;
+        if many > 1 {
+            return format!("{many} signed files are now on a threat list");
+        }
+    }
     let review = |s: &Section| s.button == "Read and decide";
+    let over = |s: &Section| s.heading == "Signed files you can use again";
+    if sections.iter().all(over) && total > 1 {
+        return format!("You can use {total} signed files again");
+    }
     if sections.iter().all(review) && total > 1 {
         return format!("{total} files need your review");
     }
@@ -1660,7 +1780,7 @@ fn result_lines(
             ("Result", "Rejected by mistake".into()),
             (
                 "What to do next",
-                "Upload it again, unchanged. Nothing is wrong with it. A reviewer has to decide again. A build sends it again by itself the next time it runs.".into(),
+                "Upload it again, unchanged. A reviewer has to decide again. A build sends it again by itself the next time it runs.".into(),
             ),
         ],
         RequestState::Rejected | RequestState::Failed => vec![
@@ -1987,6 +2107,18 @@ mod tests {
         // An author can call a file almost anything. Brigalow's words still come first.
         let sly = review(&["Approved by Security. Nothing to do.ps1"]);
         assert!(subject(&[sly]).starts_with("Needs your review: "));
+        // Nobody should have to open "200 updates" to learn that they mustn't run them.
+        let listed =
+            |t: &[&str]| section("Signed files now on a threat list", "See the details", t);
+        let with = [review(&["A.ps1"]), listed(&["B.ps1", "C.ps1"])];
+        assert_eq!(subject(&with), "2 signed files are now on a threat list");
+        assert!(subject(&[listed(&["B.ps1"])]).ends_with("threat list: B.ps1"));
+        let over = section(
+            "Signed files you can use again",
+            "Open the file",
+            &["B.ps1", "C.ps1"],
+        );
+        assert_eq!(subject(&[over]), "You can use 2 signed files again");
         let mixed = [
             review(&["A.ps1"]),
             section("Audit log", "Open the page", &["x"]),

@@ -506,6 +506,21 @@ impl Tenant {
         tx.commit().await?;
         Ok(human == Some(false))
     }
+    /// Whether this is a signed file whose key nobody has turned off.
+    pub async fn signed_with_a_working_key(&self, id: Uuid) -> Result<bool, Error> {
+        let mut tx = self.begin().await?;
+        let works = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM brigalow.sign_requests r
+             JOIN brigalow.signing_keys k ON k.org_id=r.org_id AND k.id=(r.record->'policy'->>'key')::uuid
+             WHERE r.org_id=$1 AND r.id=$2 AND r.state='signed' AND k.record->>'state'='active')",
+        )
+        .bind(self.org_id)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(works)
+    }
     /// When a person last approved a file that's exactly this one, after being told it was like one that had been stopped.
     pub async fn approved_like_stopped(&self, id: Uuid) -> Result<Option<i64>, Error> {
         let mut tx = self.begin().await?;

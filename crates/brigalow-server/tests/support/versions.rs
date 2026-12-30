@@ -315,7 +315,8 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
         async move { router.oneshot(request).await.unwrap().status().as_u16() }
     };
     let mistake = format!("/orgs/{org}/scripts/{wrong}/mistake");
-    assert_eq!(form(reviewer, mistake.clone(), "").await, 409);
+    let why = "&reason=I+meant+Get-Other.ps1";
+    assert_eq!(form(reviewer, mistake.clone(), why).await, 409);
     let deny = "&decision=deny&reason=Meant+for+another+script";
     let decide = format!("/orgs/{org}/requests/{wrong}/decisions");
     assert_eq!(form(reviewer, decide.clone(), deny).await, 303);
@@ -330,19 +331,22 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
     };
     assert_eq!(sent(json_as(f, &known, author, ask()).await.2), 1);
     assert!(page(reviewer, wrong).await.contains("It was a mistake"));
-    for (who, status) in [
-        (other, 404),
-        (author, 409),
-        (admin, 409),
-        (reviewer, 303),
-        (reviewer, 409),
+    for (who, why, status) in [
+        (other, why, 404),
+        (author, why, 409),
+        (admin, why, 409),
+        // The next reviewer and an auditor only have this to go by.
+        (reviewer, "", 422),
+        (reviewer, "&reason=oops", 422),
+        (reviewer, why, 303),
+        (reviewer, why, 409),
     ] {
-        assert_eq!(form(who, mistake.clone(), "").await, status);
+        assert_eq!(form(who, mistake.clone(), why).await, status);
     }
     assert_eq!(sent(json_as(f, &known, author, ask()).await.2), 0);
     let after = page(author, wrong).await;
     assert!(after.contains("rejected it by mistake") && !after.contains("It was a mistake"));
-    assert!(after.contains("Meant for another script"));
+    assert!(after.contains("Meant for another script") && after.contains("I meant Get-Other.ps1"));
     let status = settle(f, author, wrong).await;
     assert_eq!(
         (&status["status"], &status["failure"]),
@@ -358,8 +362,24 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
     // Whoever decides next sees what was said, and that it was taken back.
     let next = page(reviewer, again).await;
     assert!(next.contains("rejected an earlier version by mistake"));
-    assert!(next.contains("Meant for another script"));
-    withdraw_waiting(f, again).await;
+    assert!(next.contains("Meant for another script") && next.contains("I meant Get-Other.ps1"));
+    // A rejection that stands isn't hidden by a later one that was taken back.
+    let decide = |id: Uuid| format!("/orgs/{org}/requests/{id}/decisions");
+    let real = "&decision=deny&reason=Opens+the+payroll+share";
+    assert_eq!(form(reviewer, decide(again), real).await, 303);
+    let twice = send(f, author, "Get-Mistake.ps1", content).await;
+    assert_eq!(
+        settle(f, author, twice).await["status"],
+        "awaiting_approval"
+    );
+    assert_eq!(form(reviewer, decide(twice), deny).await, 303);
+    let mistake = format!("/orgs/{org}/scripts/{twice}/mistake");
+    assert_eq!(form(reviewer, mistake, why).await, 303);
+    let last = send(f, author, "Get-Mistake.ps1", content).await;
+    assert_eq!(settle(f, author, last).await["status"], "awaiting_approval");
+    let next = page(reviewer, last).await;
+    assert!(next.contains("Opens the payroll share") && !next.contains("by mistake"));
+    withdraw_waiting(f, last).await;
 
     // A reviewer who approves the correction first, and the file it corrects after that, doesn't make the wrong one the newest.
     let mut sent = vec![];

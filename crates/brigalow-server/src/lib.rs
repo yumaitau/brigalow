@@ -1,5 +1,5 @@
 /// The version, as people know it. The documents and the tag have the same number.
-pub const VERSION: &str = "1.97";
+pub const VERSION: &str = "1.98";
 pub mod again;
 pub mod approvals;
 pub mod auth;
@@ -148,7 +148,10 @@ pub fn application(state: AppState) -> Router {
         .route("/orgs/{org}/tools/Send-ForSigning.ps1", get(help::sender))
         .route("/orgs/{org}/siem", get(siem::page))
         .route("/orgs/{org}/siem/test", post(siem::test))
-        .route("/orgs/{org}/threats", get(threats::page))
+        .route(
+            "/orgs/{org}/threats",
+            get(threats::page).post(threats::allow),
+        )
         .route("/orgs/{org}/email", get(mail::page))
         .route(
             "/orgs/{org}/retention",

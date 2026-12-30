@@ -894,6 +894,8 @@ pub async fn withdraw(
 #[derive(Deserialize)]
 pub struct MistakeForm {
     csrf: String,
+    #[serde(default)]
+    reason: String,
 }
 /// Whoever rejected a file says it was a mistake. Like withdrawing, it never waits for the sign-in service: nothing can be
 /// signed because of it. The file has to be sent again, and somebody has to decide then.
@@ -908,8 +910,21 @@ pub async fn mistake(
     web::csrf(&session, Some(&input.csrf))?;
     let p = &session.principal;
     crate::intake::visible(&state, p, id).await?;
+    let reason =
+        crate::people::clean(&input.reason, 1000).filter(|r| brigalow_core::approvals::explains(r));
+    let Some(reason) = reason else {
+        let page = web::ErrorTemplate {
+            heading: "Say why it was a mistake",
+            support: None,
+            advice: "Nothing was changed. The next reviewer and your auditors only have your reason to go by, so use more than one word. For example, say which file you meant to reject.".into(),
+            actions: vec![(format!("/orgs/{org}/scripts/{id}"), "Go back to the file")],
+        }
+        .render()
+        .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
+        return Ok((StatusCode::UNPROCESSABLE_ENTITY, Html(page)).into_response());
+    };
     let tenant = state.store.tenant(org);
-    let request = tenant.rejected_by_mistake(&p.actor, id).await?;
+    let request = tenant.rejected_by_mistake(&p.actor, id, &reason).await?;
     // They've had an email that says it was rejected.
     let id = id.to_string();
     tenant

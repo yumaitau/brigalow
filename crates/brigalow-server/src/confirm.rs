@@ -49,7 +49,9 @@ fn matters(path: &str) -> Option<Uuid> {
         ["orgs", org, "requests" | "scripts", _, "decisions"]
         | ["orgs", org, "scripts", _, "read"]
         | ["orgs", org, "users" | "keys", _]
-        | ["orgs", org, "keys" | "policies" | "retention" | "windows"] => org.parse().ok(),
+        | ["orgs", org, "keys" | "policies" | "retention" | "windows" | "threats"] => {
+            org.parse().ok()
+        }
         _ => None,
     }
 }

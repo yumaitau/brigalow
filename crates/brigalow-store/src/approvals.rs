@@ -514,7 +514,12 @@ impl Tenant {
     }
     /// Whoever rejected an upload says it was a mistake. Their rejection and its reason stay, and so does the end of the
     /// request: nothing here can lead to a signature. `Conflict` if they didn't reject it, or it ended some other way.
-    pub async fn rejected_by_mistake(&self, actor: &str, id: Uuid) -> Result<SignRequest, Error> {
+    pub async fn rejected_by_mistake(
+        &self,
+        actor: &str,
+        id: Uuid,
+        reason: &str,
+    ) -> Result<SignRequest, Error> {
         let mut tx = self.begin().await?;
         self.lock_audit(&mut tx).await?;
         let row: Option<Json<SignRequest>> = sqlx::query_scalar(
@@ -540,7 +545,7 @@ impl Tenant {
             .bind(Json(&request))
             .execute(&mut *tx)
             .await?;
-        let details = serde_json::json!({});
+        let details = serde_json::json!({ "reason": reason });
         self.append(
             &mut tx,
             actor,
@@ -552,9 +557,24 @@ impl Tenant {
         tx.commit().await?;
         Ok(request)
     }
-    /// Closes an approved upload that's waiting for a service, for someone the caller has checked. Its approval counts for a
-    /// day, so there has to be a way to take it back. What they said is kept with the decisions, like a rejection. If a
-    /// server is trying it again at this moment, that try can't be saved any more. `Conflict` if it isn't waiting.
+    /// What somebody said when they took a rejection back. Nothing for one from before 1.98, which didn't ask.
+    pub async fn why_mistaken(&self, id: Uuid) -> Result<Option<String>, Error> {
+        let mut tx = self.begin().await?;
+        let why: Option<Option<String>> = sqlx::query_scalar(
+            "SELECT entry->'details'->>'reason' FROM brigalow.audit_entries
+             WHERE org_id=$1 AND entry->>'action'='approval.mistaken' AND entry->>'subject'=$2 ORDER BY seq DESC LIMIT 1",
+        )
+        .bind(self.org_id)
+        .bind(id.to_string())
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(why.flatten())
+    }
+    /// Closes an approved upload that isn't signed yet, for someone the caller has checked. Its approval counts for a
+    /// day, so there has to be a way to take it back. The same goes for one whose server stopped while it was signing: the
+    /// next one signs it within ten minutes. What they said is kept with the decisions, like a rejection. If a server is
+    /// signing it at this moment, that signature can't be saved any more. `Conflict` if it isn't about to be signed.
     pub async fn stop_waiting(
         &self,
         actor: &str,
@@ -564,14 +584,16 @@ impl Tenant {
         let mut tx = self.begin().await?;
         self.lock_audit(&mut tx).await?;
         let row: Option<Option<Json<SignRequest>>> = sqlx::query_scalar(
-            "SELECT record FROM brigalow.sign_requests WHERE org_id=$1 AND id=$2 FOR UPDATE",
+            "SELECT r.record FROM brigalow.sign_requests r
+             JOIN brigalow.script_intakes i ON i.org_id=r.org_id AND i.id=r.id
+             WHERE r.org_id=$1 AND r.id=$2 FOR UPDATE OF r",
         )
         .bind(self.org_id)
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?;
         let mut request = row.flatten().ok_or(Error::NotFound)?.0;
-        if request.state != RequestState::Signing || request.failure.is_none() {
+        if request.state != RequestState::Signing {
             return Err(Error::Conflict);
         }
         // Someone who approved it has a decision there already, which stays as it was.

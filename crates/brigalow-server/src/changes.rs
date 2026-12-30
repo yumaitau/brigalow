@@ -48,8 +48,9 @@ pub(crate) struct TurnedDown {
     pub who: String,
     pub at: When,
     pub reason: Option<String>,
-    /// They said later that it was a mistake.
+    /// They said later that it was a mistake, and why.
     pub mistaken: bool,
+    pub why_mistaken: Option<String>,
 }
 #[derive(Debug, PartialEq)]
 pub(crate) enum Found {
@@ -439,20 +440,31 @@ pub(crate) async fn before(
             found,
         });
     }
-    if let Some((old, _)) = tenant.earlier(id, Earlier::Refused, own).await? {
+    // A rejection that still stands comes first. Otherwise a second reviewer could reject the same file, call that a mistake,
+    // and the next one would never hear about the first.
+    for which in [Earlier::Refused, Earlier::Mistaken] {
+        let Some((old, _)) = tenant.earlier(id, which, own).await? else {
+            continue;
+        };
+        let denial = old.request.as_ref().and_then(outcome::denial);
+        let Some(d) = denial.filter(|d| d.at >= decided_at) else {
+            continue;
+        };
         let actors = crate::intake::involved(&old).into_iter();
         let people = People::load(&tenant, &p.actor, actors).await?;
-        let denial = old.request.as_ref().and_then(outcome::denial);
-        out.refused = denial.filter(|d| d.at >= decided_at).map(|d| TurnedDown {
-            mistaken: old
-                .request
-                .as_ref()
-                .is_some_and(|r| r.failure.as_deref() == Some(brigalow_core::policy::MISTAKEN)),
+        let mistaken = which == Earlier::Mistaken;
+        out.refused = Some(TurnedDown {
+            mistaken,
+            why_mistaken: match mistaken {
+                true => tenant.why_mistaken(old.intake.id).await?,
+                false => None,
+            },
             id: old.intake.id,
             who: people.mention(&d.actor),
             at: When(d.at),
             reason: d.reason.clone(),
         });
+        break;
     }
     Ok(out)
 }

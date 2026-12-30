@@ -303,7 +303,14 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
                 }
             ),
         ),
-        "approval.mistaken" => said("said that they\u{2019}d rejected a file by mistake"),
+        "approval.mistaken" => (
+            "said that they\u{2019}d rejected a file by mistake".into(),
+            match text("reason") {
+                // Before 1.98, nobody was asked.
+                reason if reason.is_empty() => reason,
+                reason => format!("Reason: \u{201c}{reason}\u{201d}"),
+            },
+        ),
         "approval.decided" => {
             let reason = match text("reason") {
                 reason if reason.is_empty() => reason,
@@ -441,6 +448,15 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
                 }
                 (found, listed) => format!("{found} ({listed}), on the {} list", text("feed")),
             },
+        ),
+        "threat.cleared" => (
+            "let people use a file again, because a threat list withdrew its entry".into(),
+            format!(
+                "{}, on the {} list. Reason: \u{201c}{}\u{201d}",
+                text("listed"),
+                text("feed"),
+                text("reason")
+            ),
         ),
         other => said(&other.replace(['.', '_'], " ")),
     }

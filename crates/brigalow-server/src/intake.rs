@@ -1875,6 +1875,8 @@ pub(crate) struct PageTemplate {
     pub can_withdraw: bool,
     /// They rejected it, and can say that was a mistake.
     pub can_take_back: bool,
+    /// Why whoever rejected it says that was a mistake.
+    pub why_mistaken: Option<String>,
     /// The uploader can fix this by uploading again.
     pub can_retry: bool,
     /// It has Mac or Linux line endings, and this person may save the signed copy or fix the original.
@@ -2218,14 +2220,22 @@ async fn page(
     }
     let late = crate::threats::late(&feeds, &tenant, Some(id)).await?;
     if let Some(l) = late.into_iter().next() {
+        let why = l.found.finding(brigalow_core::intel::OnMatch::Block).detail;
         page.listed_since = Some(ListedSince {
-            why: format!(
-                "{}.",
-                l.found.finding(brigalow_core::intel::OnMatch::Block).detail
-            ),
+            why: match l.withdrawn {
+                true => format!("{}.", why.replacen(" is on the ", " was on the ", 1)),
+                false => format!("{why}."),
+            },
             at: When(l.found_at),
+            withdrawn: l.withdrawn,
         });
         page.stop();
+    }
+    let mistaken = |r: &brigalow_store::approvals::Progress| {
+        r.failure.as_deref() == Some(brigalow_core::policy::MISTAKEN)
+    };
+    if listed.request.as_ref().is_some_and(mistaken) {
+        page.why_mistaken = tenant.why_mistaken(id).await?;
     }
     if let Some(look) = tenant.last_look(id).await? {
         page.steps[1].again = Some((When(look.at), look.finished));
@@ -2411,6 +2421,8 @@ impl PageTemplate {
 pub(crate) struct ListedSince {
     pub why: String,
     pub at: When,
+    /// The list has taken it out since, and nobody has decided about that yet.
+    pub withdrawn: bool,
 }
 pub(crate) fn view(
     shell: web::Shell,
@@ -2505,7 +2517,7 @@ pub(crate) fn view(
         listed_since: None,
         news: None,
         can_stop: false,
-        waits: outcome::waiting_for(listed).is_some(),
+        waits: outcome::waiting_for(listed).is_some() || outcome::held_up(listed, now),
         downloads: false,
         same_code: false,
         hold: None,
@@ -2549,6 +2561,7 @@ pub(crate) fn view(
         has_techniques: false,
         can_download: shown == "signed" && listed.deleted_at.is_none(),
         key_off: false,
+        why_mistaken: None,
         can_take_back: p.human
             && shown == "rejected"
             && listed.request.as_ref().is_some_and(|r| {

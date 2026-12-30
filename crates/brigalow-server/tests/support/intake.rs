@@ -1843,13 +1843,17 @@ async fn a_file_waits_while_a_service_is_away(
         assert_eq!(done.failure.as_deref(), why);
     }
 
-    // While it waits, it can still be stopped, even in the middle of another try. Then nothing signs it.
-    for (who, name, why) in [
-        (reviewer, "Wait-Stopped.ps1", "approval_denied"),
-        (author, "Wait-Taken-Back.ps1", "withdrawn"),
+    // While it waits, it can still be stopped, even in the middle of another try. Then nothing signs it. The same goes for one
+    // whose server stopped during the first try: the next server signs it, minutes later.
+    let first_try = "UPDATE brigalow.sign_requests SET record=jsonb_set(record,'{failure}','null'),
+        dispatched=true, claim=gen_random_uuid(), dispatch_at=clock_timestamp() WHERE org_id=$1 AND id=$2";
+    for (who, name, why, how) in [
+        (reviewer, "Wait-Stopped.ps1", "approval_denied", cut_off),
+        (author, "Wait-Taken-Back.ps1", "withdrawn", cut_off),
+        (reviewer, "Wait-First.ps1", "approval_denied", first_try),
     ] {
-        let id = approved(name, "1 minute").await;
-        run(cut_off, id).await.unwrap();
+        let id = approved(name, "2 minutes").await;
+        run(how, id).await.unwrap();
         let page = format!("/orgs/{org}/scripts/{id}");
         let stop = |who: &(String, String)| {
             let (who, path) = (who.clone(), format!("{page}/stop"));

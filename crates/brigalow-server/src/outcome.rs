@@ -242,6 +242,15 @@ pub(crate) fn waiting_for(listed: &Listed) -> Option<&'static str> {
         .and_then(|r| r.failure.as_deref())
         .map(|f| fault(f).0)
 }
+/// Whether it's been on its way to a signature for over a minute. That only takes seconds, unless the server stopped.
+pub(crate) fn held_up(listed: &Listed, now: i64) -> bool {
+    let signing = listed.request.as_ref().filter(|r| r.state == "signing");
+    signing.is_some_and(|r| {
+        let approved = r.decisions.iter().map(|d| d.at).max();
+        let ready = approved.or(listed.checked_at);
+        ready.is_some_and(|at| now - at > 60)
+    })
+}
 /// Its state for a build or an editor. They keep asking while a file is being signed, because that only takes seconds. One
 /// that has to wait for a service could take hours, so they're told what they'd be told if a person still had to decide:
 /// stop here, and collect it next time. Copies of the sending script that are already out there understand that too.
@@ -265,7 +274,7 @@ fn fault(code: &str) -> (&'static str, bool) {
         | "signing_request_failed"
         | "signing_or_timestamp_failed" => ("The signing service didn\u{2019}t respond.", true),
         MISTAKEN => (
-            "A reviewer rejected it by mistake, and has said so. Nothing is wrong with it.",
+            "A reviewer rejected it by mistake, and has said so.",
             true,
         ),
         "signing_interrupted" | "signing_outcome_unknown" | "gate_interrupted" => ("Signing was interrupted.", true),
@@ -535,6 +544,10 @@ pub(crate) fn script(
                 ),
             )
         }
+        ("signing", Some(_)) if held_up(listed, crate::auth::now()) => wait(
+            &format!("Signing this {}", words.0),
+            "This is taking longer than usual. Brigalow may have been restarted while it was signing. It tries again by itself within ten minutes, and you don\u{2019}t have to do anything.",
+        ),
         ("signing" | "gating", _) => wait(
             &format!("Signing this {}", words.0),
             "The signature is being created. This takes a few seconds.",
