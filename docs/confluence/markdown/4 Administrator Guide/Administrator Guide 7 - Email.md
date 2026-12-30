@@ -23,7 +23,8 @@ Brigalow can email people from a Microsoft 365 mailbox when something needs them
 | Administrators | A signed file turns up on a threat list |
 | Administrators | Someone chooses when old files will be deleted |
 | Administrators | The audit log hasn’t reached your SIEM for an hour, or a threat list hasn’t updated for a day |
-| Administrators, whoever uploaded it, and everybody who downloaded it | Somebody stops a signed file, or the daily check finds something harmful in it. Builds aren’t people, so look at **See who downloaded it** for those. If a threat list names a file, only administrators hear, because it can be a mistake in the list |
+| Administrators, whoever uploaded it, and everybody who downloaded it | Somebody stops a signed file, or the daily check finds something harmful in it. Builds aren’t people, so look at **See who downloaded it** for those. |
+| Whoever uploaded or downloaded it | A signed file turns up on a threat list. They’re asked not to run it for now, nor to delete it, because a list can be wrong. Nobody writes to them again if it’s cleared, so tell them |
 | Administrators, and reviewers who can read it | A signed file that nobody read needs a reviewer. One message a day, however many there are |
 | Administrators | Someone ends a hold on a file |
 | Administrators | An API token stops working in 5 days, and again a day before. Ones made to last less than a week are left out |

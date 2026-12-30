@@ -43,6 +43,7 @@ Do this only when your security team agrees that the address is safe.
 2.  In `$W/threat-feeds.json`, add the domain or address to that feed’s `ignore` list, such as `"ignore": ["github.com"]`. This covers every name under it too. A signed file that matches something else on a list stays blocked, and administrators get an email about that.
 3.  Run `source "$W/app-command"`, then store the private folder again.
 4.  Tell the feed’s owner, so they can correct it.
+5.  Tell the people who have the file that they can use it again. They had an email that asked them to wait. That’s whoever uploaded it, and everybody under **See who downloaded it** on the file’s page.
 
 **If the malware match is wrong**
 

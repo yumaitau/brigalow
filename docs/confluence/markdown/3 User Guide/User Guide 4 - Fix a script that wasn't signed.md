@@ -60,6 +60,8 @@ Brigalow looks for names such as `Password` and `ApiKey`, logins in database con
 
 ## 4.5 If a reviewer rejected it
 
+**If the page says that it was a mistake,** nothing is wrong with your script. Upload it again as it is.
+
 ![A rejected script, with the reviewer’s reason, name and time](images/rejected.png)
 
 *Figure 3. A rejected script, with the reviewer’s reason, name and time*

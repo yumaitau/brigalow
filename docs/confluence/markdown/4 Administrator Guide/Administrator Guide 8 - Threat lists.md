@@ -38,7 +38,7 @@ Connect at least one list of indicators. With only ATT&CK, each file’s page sa
 | The file itself is listed | Blocked |
 | A listed domain, address or link in the file | Blocked, or sent to a reviewer if you choose that |
 | A name under a listed domain | Sent to a reviewer |
-| Something in a file that’s already signed | Nobody can download it any more, and administrators are told |
+| Something in a file that’s already signed | Nobody can download it any more. Administrators are told, and so is whoever uploaded or downloaded it |
 
 In a program or installer, Brigalow compares only full web addresses, such as `https://bad.example/file`. It can miss a domain or IP address on its own.
 

@@ -222,7 +222,13 @@ Copies already on computers still run, so tell your IT security team as well.
 ## 5.13 If you make a mistake
 
 - **You approved it, and it’s still waiting for someone else.** Open it again and reject it.
-- **You rejected the wrong script.** You can’t undo that. Ask for it to be uploaded again.
+
+- **You rejected the wrong script.** Open it again and choose **It was a mistake**. Only you can do that. The script isn’t opened again: whoever sent it gets an email, and can upload it again unchanged. A build sends it again by itself the next time it runs. Then a reviewer has to decide, and that can be you. Your rejection, its reason and the correction all stay in the audit log.
+
+  ![The box on a script you rejected](images/mistake.png)
+
+  *Figure 13. The box on a script you rejected*
+
 - **You approved the wrong script, and it’s signed.** Open it and choose **Stop this file**, then tell your IT security team straight away. The signed copy keeps working wherever it’s been saved.
 
 If a file moves from your list to **Recently decided**, its author may have withdrawn it. It says so there and on its page, with their reason if they gave one. If you had it open and chose something, your choice isn’t used, and the page tells you. You don’t have to do anything.

@@ -35,9 +35,11 @@
 
     The first list counts each pair of author and approver. Two people who nearly always approve each other’s files may be fine in a small team, but ask. The second shows files that were signed within five minutes of being uploaded, checks included. Open a few of the long ones: could anybody have read them in that time? **Brigalow can’t tell whether a reviewer really read something,** or that two accounts belong to one person. If that worries you, make a review policy that needs two approvals (SOP 7).
 
-6.  Look for API tokens nobody needs. **Users** lists the ones that still work under **API tokens**, with who made each one, when it was last used and when it stops working. **See what it did** shows the files it sent, which usually tells you what uses it. If **Last used** says **Not since the last update**, Brigalow doesn’t know about earlier use, so always look there first. To turn one off, see the *Administrator Guide*, guide 12.
+6.  **See whether a rule was loosened for a while.** Open **Audit log**, choose **Keys and settings**, and set **From** to the last review. Ask about every new policy, and every **Started with different rules** you can’t match with a change. Somebody who loosens a rule and puts it back leaves two of those. If you find that, look in **Signed files** at what was signed in between.
 
-7.  If pipelines use Brigalow, check that each one’s branch is still protected, and that nobody can bypass that (*Administrator Guide*, guide 12). Brigalow can’t see it.
+7.  Look for API tokens nobody needs. **Users** lists the ones that still work under **API tokens**, with who made each one, when it was last used and when it stops working. **See what it did** shows the files it sent, which usually tells you what uses it. If **Last used** says **Not since the last update**, Brigalow doesn’t know about earlier use, so always look there first. To turn one off, see the *Administrator Guide*, guide 12.
+
+8.  If pipelines use Brigalow, check that each one’s branch is still protected, and that nobody can bypass that (*Administrator Guide*, guide 12). Brigalow can’t see it.
 
 **Check it worked.** The list matches what the system owner agreed to.
 
