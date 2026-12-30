@@ -21,7 +21,8 @@ Also looks at programs and installers (.exe, .dll, .ocx and .msi). This takes mu
 
 .PARAMETER SignedFiles
 The spreadsheet from Download for Excel on Brigalow's Signed files page. The report then says which files are the
-current signed version, which have been replaced or blocked, and which didn't come from Brigalow as they are now. It also
+current signed version, which have been replaced or blocked, which were signed under another name, and which didn't come
+from Brigalow as they are now. It also
 says who uploaded and approved each one, with its ticket and a link to its page.
 
 .PARAMETER BatchFolder
@@ -79,6 +80,7 @@ $unreadable = 'Couldn''t be read'
 # And what Brigalow says about it, with -SignedFiles.
 $current = 'Current'
 $replaced = 'Replaced by a newer one'
+$renamed = 'Signed under another name'
 $blocked = 'Blocked since it was signed'
 $keyOff = 'Signed with a key that was turned off'
 $questioned = 'Needs a reviewer'
@@ -142,7 +144,7 @@ function Protect-Cell {
 
 function Read-SignedFiles {
     # What Brigalow says about each signed copy, by the copy's fingerprint: how bad it is, what to call it, why, and who was
-    # behind it. If the same file was signed more than once, the worst news counts.
+    # behind it. If the same file was signed more than once, the worst news counts. Last come the names it was signed under.
     param([string] $File)
     $rows = @(Import-Csv -LiteralPath $File)
     $print = 'SHA-256 of the signed copy'
@@ -151,6 +153,7 @@ function Read-SignedFiles {
         throw "$File isn't the spreadsheet from Brigalow's Signed files page, or it's from a version before 1.87. Download it again."
     }
     $known = @{}
+    $names = @{}
     foreach ($row in $rows) {
         $said = if ($row.Now -eq 'Now blocked') { @(5, $blocked, $row.'Found since') }
             elseif ($row.Now -eq 'Key turned off') { @(4, $keyOff, $row.'Found since') }
@@ -158,10 +161,15 @@ function Read-SignedFiles {
             elseif ($row.$newer) { @(2, $replaced, "Signed $($row.'Signed (UTC)'). A newer one was signed $($row.$newer) (UTC)") }
             else { @(1, $current, "Signed $($row.'Signed (UTC)') (UTC)") }
         foreach ($column in $behind) { $said += if ($row.PSObject.Properties.Name -contains $column) { $row.$column } else { '' } }
+        $signedAs = if ($row.PSObject.Properties.Name -contains 'File') { ([string] $row.File).TrimStart("'") } else { '' }
         foreach ($hash in $row.$print -split '; ') {
-            if ($hash -and (-not $known.ContainsKey($hash) -or $known[$hash][0] -lt $said[0])) { $known[$hash] = $said }
+            if (-not $hash) { continue }
+            if (-not $names.ContainsKey($hash)) { $names[$hash] = @() }
+            $names[$hash] += $signedAs
+            if (-not $known.ContainsKey($hash) -or $known[$hash][0] -lt $said[0]) { $known[$hash] = $said }
         }
     }
+    foreach ($hash in @($known.Keys)) { $known[$hash] += , $names[$hash] }
     $known
 }
 function Get-Print {
@@ -211,7 +219,7 @@ if ($Programs) { foreach ($type in $programTypes) { $wanted[$type] = 'Program' }
 
 $known = if ($SignedFiles) { Read-SignedFiles $SignedFiles }
 $inBrigalow = [ordered] @{}
-foreach ($state in $blocked, $keyOff, $questioned, $replaced, $current, $unknown) { $inBrigalow[$state] = 0 }
+foreach ($state in $blocked, $keyOff, $questioned, $replaced, $renamed, $current, $unknown) { $inBrigalow[$state] = 0 }
 $counts = [ordered] @{}
 foreach ($state in $unsigned, $changed, $untrusted, $outdated, $signed, $macroSigned, $noMacros, $cannotSign, $unreadable) { $counts[$state] = 0 }
 $perFolder = @{}
@@ -290,6 +298,16 @@ try {
                         $here = if ($said) { $said[1] } else { $unknown }
                         $why = if ($said) { $said[2] } else { '' }
                         if ($said) { $who = $said[3..(2 + $behind.Count)] }
+                        # An old version can be signed again as a new file, and then given the name of the current one. A
+                        # browser adds a number to a second download, so that isn't another name.
+                        if ($here -eq $current) {
+                            $signedAs = @($said[3 + $behind.Count] | Where-Object { $_ })
+                            $plain = $item.Name -replace ' ?\(\d+\)(?=\.[^.]+$)'
+                            if ($signedAs -and $signedAs -notcontains $item.Name -and $signedAs -notcontains $plain) {
+                                $here = $renamed
+                                $why = "Brigalow signed it as $($signedAs[0]). Check that it is what its name says"
+                            }
+                        }
                         $inBrigalow[$here]++
                     } catch { $why = $_.Exception.Message }
                 }

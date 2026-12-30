@@ -110,10 +110,14 @@ try {
     [void] (& $tool -Path $share -Programs -Report "$work\programs.csv")
     Check 'programs are checked when asked for' ((Import-Csv "$work\programs.csv" | Where-Object File -eq 'tool.exe').Result -in 'Signed', 'Not signed')
 
-    # Which ones are the current version, by the spreadsheet from Brigalow.
+    # Which ones are the current version, by the spreadsheet from Brigalow. One was signed as something else and renamed since.
+    [IO.File]::WriteAllText("$share\Door.ps1", "Get-Date # an old version`r`n")
+    foreach ($copy in 'signed (2).ps1', 'signed(3).ps1') { Copy-Item -LiteralPath "$share\signed.ps1" -Destination "$share\$copy" }
+    $renamedHash = (Get-FileHash -LiteralPath "$share\Door.ps1").Hash.ToLowerInvariant()
     $hash = { param($Name) (Get-FileHash -LiteralPath "$share\$Name").Hash.ToLowerInvariant() }
     $rows = @(
         @{ File = 'signed.ps1'; Now = ''; Copy = (& $hash 'signed.ps1'); Newer = '' }
+        @{ File = 'Harmless.ps1'; Now = ''; Copy = "bb; $renamedHash"; Newer = '' }
         @{ File = 'theirs.ps1'; Now = ''; Copy = 'aa; ' + (& $hash 'theirs.ps1'); Newer = '2026-12-30 01:02' }
         @{ File = 'wide.ps1'; Now = ''; Copy = (& $hash 'wide.ps1'); Newer = '' }
         @{ File = 'wide.ps1'; Now = 'Now blocked'; Copy = (& $hash 'wide.ps1'); Newer = '2026-12-30 01:02' }
@@ -126,6 +130,8 @@ try {
     $rows = Import-Csv -LiteralPath "$work\current.csv"
     $here = { param($Name) $rows | Where-Object { $_.File -eq $Name -and $_.Folder -eq $share } | ForEach-Object { $_.'In Brigalow' } }
     Check 'the current version' ((& $here 'signed.ps1') -eq 'Current')
+    Check 'a second download isn''t another name' ((& $here 'signed (2).ps1') -eq 'Current' -and (& $here 'signed(3).ps1') -eq 'Current')
+    Check 'one that was signed under another name' ((& $here 'Door.ps1') -eq 'Signed under another name' -and ($rows | Where-Object File -eq 'Door.ps1').'About that' -like '*as Harmless.ps1*')
     Check 'one that a newer one replaced, and when' ((& $here 'theirs.ps1') -eq 'Replaced by a newer one' -and ($rows | Where-Object File -eq 'theirs.ps1').'About that' -like '*2026-12-30 01:02*')
     Check 'one that was blocked, whatever else is said about it' ((& $here 'wide.ps1') -eq 'Blocked since it was signed' -and ($rows | Where-Object File -eq 'wide.ps1').'About that' -eq 'Deletes backups')
     Check 'one that nobody read, and now a reviewer should' ((& $here 'macros.xlsm') -eq 'Needs a reviewer')
@@ -134,7 +140,7 @@ try {
     $one = $rows | Where-Object { $_.File -eq 'signed.ps1' -and $_.Folder -eq $share }
     Check 'who was behind each one' ($one.'Uploaded by' -eq 'Sam Riley' -and $one.'Approved by' -eq 'Alex Chen for signed.ps1' -and $one.'Ticket or change number' -eq 'CHG-7' -and $one.Link -eq 'https://brigalow.example/1')
     Check 'nobody is behind one that Brigalow didn''t sign' (-not ($rows | Where-Object File -eq 'plain.ps1' | Select-Object -First 1).'Approved by')
-    Check 'the summary counts them' ($said -match '(?m)^\s+1\s+Current' -and $said -match '(?m)^\s+1\s+Blocked since')
+    Check 'the summary counts them' ($said -match '(?m)^\s+3\s+Current' -and $said -match '(?m)^\s+1\s+Signed under another name' -and $said -match '(?m)^\s+1\s+Blocked since')
     Check 'any other spreadsheet is refused' (& $refused @{ Path = $share; Report = "$work\e.csv"; SignedFiles = $report })
 
     # A whole share, and two folders with one name.
