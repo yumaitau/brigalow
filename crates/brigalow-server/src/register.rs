@@ -344,12 +344,16 @@ fn row(
     let at = |t: Option<i64>| t.map(|t| When(t).plain()).unwrap_or_default();
     let approved: Vec<String> = approvers(file).map(|a| people.full(a)).collect();
     let found = intake.verdict.iter().flat_map(|v| v.found());
-    let found: Vec<&str> = found.map(|f| f.detail.as_str()).collect();
+    let found: Vec<String> = found
+        .map(|f| crate::intake::visible_line(&f.detail))
+        .collect();
     let since = file.later.iter().flat_map(|l| &l.reasons);
-    let mut since: Vec<&str> = since.map(|r| r.detail.as_str()).collect();
-    since.extend(file.stopped.as_deref());
+    let mut since: Vec<String> = since
+        .map(|r| crate::intake::visible_line(&r.detail))
+        .collect();
+    since.extend(file.stopped.clone());
     if file.since == Some(Since::Blocked) && since.is_empty() {
-        since.push("It\u{2019}s on a threat list");
+        since.push("It\u{2019}s on a threat list".into());
     }
     // Stopping a file doesn't mean they read it.
     let by = |so: bool| {

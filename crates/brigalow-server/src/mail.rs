@@ -1066,7 +1066,7 @@ impl Mailer {
                     let found = file.later.reasons.first();
                     why.push((
                         "What we found",
-                        found.map(|r| r.detail.clone()).unwrap_or_default(),
+                        found.map(|r| crate::intake::visible_line(&r.detail)).unwrap_or_default(),
                     ));
                 }
                 why.push(("What to do", "Don\u{2019}t run it. Tell your IT security team now. Nobody can download it from Brigalow, but copies already on computers still run.".into()));

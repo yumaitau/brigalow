@@ -87,6 +87,22 @@ pub(crate) struct Outcome {
     pub again: bool,
 }
 impl Outcome {
+    /// It couldn't be signed because of its key, and uploads have a working one again. Nobody has to wait for the
+    /// administrator any more.
+    pub(crate) fn has_a_new_key(&mut self, uploader: Option<&str>) {
+        let next = match uploader {
+            None => "There\u{2019}s a working signing key now, so upload it again.".into(),
+            Some(name) => {
+                format!("There\u{2019}s a working signing key now, so {name} can upload it again.")
+            }
+        };
+        for (label, value) in &mut self.rows {
+            if *label == NEXT {
+                *value = text(next.clone());
+            }
+        }
+        self.again = true;
+    }
     /// The checks have found something since, so this can't sound as sure as it did.
     pub(crate) fn no_longer_sure(&mut self) {
         self.headline = "The signed copy".into();
@@ -210,6 +226,13 @@ pub(crate) fn noun(name: &str) -> &'static str {
         Kind::Program if ends(".ocx") => "ActiveX control",
         Kind::Program => "program",
     }
+}
+/// Whether this ended because of the key it was to be signed with.
+pub(crate) fn lost_its_key(listed: &Listed) -> bool {
+    let request = listed.request.as_ref().and_then(|r| r.failure.as_deref());
+    let code = request.or(listed.intake.failure.as_deref());
+    matches!(code, Some("key_off" | "certificate_expired"))
+        && matches!(state(listed), "failed" | "rejected")
 }
 /// Stored failure codes in plain words, and whether trying again could help.
 fn fault(code: &str) -> (&'static str, bool) {
@@ -648,7 +671,7 @@ fn blocked(listed: &Listed, page: usize, reading: &Reading) -> Outcome {
                     .iter()
                     .zip(fixes(listed))
                     .map(|(r, fix)| Found {
-                        detail: r.detail.clone(),
+                        detail: crate::intake::visible_line(&r.detail),
                         line: r
                             .line
                             .map(|l| (reading.place(l), crate::intake::line_link(l, page))),
@@ -695,7 +718,7 @@ pub(crate) fn note(listed: &Listed, p: &Principal, now: i64, people: &People) ->
             .iter()
             .flat_map(|v| &v.reasons)
             .find(|r| r.severity == Severity::High)
-            .map(|r| brief(&r.detail))
+            .map(|r| brief(&crate::intake::visible_line(&r.detail)))
             .unwrap_or_default(),
         state => match progress {
             Some(progress) => settled(state, progress, people),

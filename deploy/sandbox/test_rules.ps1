@@ -491,6 +491,23 @@ $path = Join-Path ([IO.Path]::GetTempPath()) 'accents.ps1'
 [IO.File]::WriteAllText($path, ('$caf' + [char]0x00E9 + ' = 1; $d' + [char]0x00FC + 'rr = 2; Write-Output $caf' + [char]0x00E9 + ' $d' + [char]0x00FC + 'rr'), [Text.UTF8Encoding]::new($true))
 $named = @((& "$PSScriptRoot/analyse.ps1" $path | ConvertFrom-Json).findings)
 if ($named.Count) { $failed++; Write-Output "WRONG (accents): $($named.detail -join ',')" }
+# Characters nobody can see, inside text. Some can hold a whole message. An emoji and a keycap have one each that's ordinary.
+$path = Join-Path ([IO.Path]::GetTempPath()) 'unseen.ps1'
+foreach ($point in 0x0C, 0x85, 0xA0, 0xAD, 0x2003, 0x202F, 0x3000, 0x17B4, 0x180B, 0x200B, 0x2028, 0x202E, 0x206A, 0x2800, 0xFE00, 0xFE0F, 0xFFF9, 0x13430, 0x16FE4, 0x1BCA0, 0x1D159, 0x1D173, 0xE0041, 0xE0100, 0xE01EF) {
+    [IO.File]::WriteAllText($path, "Write-Output 'Done$([char]::ConvertFromUtf32($point))'", [Text.UTF8Encoding]::new($true))
+    if ('hidden-characters' -notin (& "$PSScriptRoot/analyse.ps1" $path | ConvertFrom-Json).findings.rule) { $failed++; Write-Output ('WRONG (unseen): U+{0:X4} was missed' -f $point) }
+}
+$mark = [char]0xFE0F
+# After a blank, or anything else that isn't a symbol, the mark for emoji could hold a message as well.
+foreach ($text in "$([char]0x3000)$mark", "$([char]0x205F)$mark", "$([char]0x2500)$mark", "$([char]::ConvertFromUtf32(0x20000))$mark", "$([char]0x26A0)$([char]0xFE03)", "$([char]0x26A0)$mark$mark", "$([char]0x26A0)``$mark", "1$mark") {
+    [IO.File]::WriteAllText($path, ('Write-Output "' + $text + '"'), [Text.UTF8Encoding]::new($true))
+    if ('hidden-characters' -notin (& "$PSScriptRoot/analyse.ps1" $path | ConvertFrom-Json).findings.rule) { $failed++; Write-Output "WRONG (unseen): $($text.ToCharArray().ForEach({ '{0:X4}' -f [int]$_ })) was missed" }
+}
+foreach ($text in "$([char]0x26A0)$mark Full", "$([char]::ConvertFromUtf32(0x1F5A8))$mark", "1$mark$([char]0x20E3)", "caf$([char]0xE9) $([char]0x2013) $([char]0x201C)ok$([char]0x201D)") {
+    [IO.File]::WriteAllText($path, "Write-Output '$text'", [Text.UTF8Encoding]::new($true))
+    $said = @((& "$PSScriptRoot/analyse.ps1" $path | ConvertFrom-Json).findings)
+    if ($said.Count) { $failed++; Write-Output "WRONG (emoji): $text -> $($said.detail -join ',')" }
+}
 # The sandbox starts the rules by themselves for each upload, which isn't quite the same as calling them from here.
 $path = Join-Path ([IO.Path]::GetTempPath()) 'alone.ps1xml'
 [IO.File]::WriteAllText($path, '<Types><Type><Name>x; Remove-Item C:\a #</Name></Type></Types>')

@@ -1642,7 +1642,8 @@ $patterns = @(
     @('dynamic-code', 'medium', '(?i)\b(get_)?(InvokeProvider|InvokeCommand|SessionState|SessionStateProxy|ExecutionContext|PSDefaultParameterValues)\b|\bExpandP\w*\s+["'']?ScriptBlock\b', "Mentions PowerShell's own controls, which can change files or run other code"),
     @('control-codes', 'medium', '(?i)\[char\]\s*["''(]*(27|0x0*1b|0x0*9[0-9a-f]|14[4-9]|15[0-9])\b', 'Sends control codes to the window, which can do more than change colours'),
     @('control-codes', 'medium', '(?i)(%|\\x|\\u\{?0*|&#x0*)(07|1b|9b)(?![0-9a-z])|&#0*(7|27|155);|\\(e\]|e\[|033)', 'Has a code for a character that gives the window an order'),
-    @('hidden-characters', 'medium', '[\x00-\x08\x0B\x0E-\x1F\x7F\u00AD\u034F\u061C\u115F\u1160\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2069\u3164\uFEFF\uFFA0]|\uDB40[\uDC00-\uDC7F]', 'Has characters nobody can see, which can make code look like something else'),
+    # `text.rs` has the same list. The last part leaves out the mark that most emoji have.
+    @('hidden-characters', 'medium', '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\xA0\u00AD\u034F\u061C\u115F\u1160\u1680\u17B4\u17B5\u180B-\u180F\u2000-\u200F\u2028-\u202F\u205F-\u206F\u2800\u3000\u3164\uFE00-\uFE0D\uFEFF\uFFA0\uFFF0-\uFFFB\uDB40-\uDB43]|\uD80D[\uDC30-\uDC55]|\uD81B\uDFE4|\uD82F[\uDCA0-\uDCA3]|\uD834[\uDD59\uDD73-\uDD7A]|(?<![\u00A9\u00AE\u203C\u2049\u2122\u2139\u2190-\u21FF\u2300-\u23FF\u2460-\u24FF\u25A0-\u27BF\u2900-\u297F\u2B00-\u2BFF\u3030\u303D\u3297\u3299]|[\uD83C-\uD83E][\uDC00-\uDFFF]|[0-9#*](?=\uFE0F\u20E3))[\uFE0E\uFE0F]', 'Has characters nobody can see, or spaces that aren''t ordinary ones. They can hide text, or make code look like something else'),
     @('dynamic-code', 'medium', '(?i)\.(EXTERNALHELP|FORWARDHELP|REMOTEHELPRUNSPACE)', 'Gets its help from another file or command'),
     @('dynamic-code', 'medium', '`(e|u\{)', 'Uses a backtick code that Windows PowerShell reads as something else'),
     @('drive-variable', 'medium', '(?i)\s-(ov|ev|wv|iv|pv|(Out|Error|Warning|Information|Pipeline)V\w*)[:\s]+["''(]*\+?(?!(script|local|private):\w+\b(?!:))[^\s;|)]*[:\\$(]', 'Saves output to something other than an ordinary variable'),
@@ -1679,8 +1680,10 @@ foreach ($t in $seen.Texts) {
     if ($why -is [string]) { Add-Finding 'network-command' 'medium' "$why`: $($t.Value)" $t.Extent.StartLineNumber }
 }
 foreach ($p in $patterns) {
-    $m = [regex]::Match($(if ($p[2][0] -eq '`') { $body } else { $scanBody }), $p[2])
-    if ($m.Success) { Add-Finding $p[0] $p[1] $p[3] ($scanBody.Substring(0, $m.Index).Split("`n").Count) }
+    # A backtick can come between a symbol and the mark after it, so this one needs them too.
+    $where = if ($p[2][0] -eq '`' -or $p[0] -eq 'hidden-characters') { $body } else { $scanBody }
+    $m = [regex]::Match($where, $p[2])
+    if ($m.Success) { Add-Finding $p[0] $p[1] $p[3] ($where.Substring(0, $m.Index).Split("`n").Count) }
 }
 # Passwords and keys. Everyone who can open the script can read them, and Brigalow keeps it. A person looks at what's found
 # here, and the message never repeats it. Comments count, because that's where people leave them.

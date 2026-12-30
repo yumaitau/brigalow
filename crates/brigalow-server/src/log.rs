@@ -239,7 +239,12 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
         "script.resumed" => {
             said("started checking a file again, because the checks were interrupted")
         }
-        "script.downloaded" => said("downloaded a signed file"),
+        "script.downloaded" => (
+            "downloaded a signed file".into(),
+            d["run_id"]
+                .as_str()
+                .map_or(String::new(), |r| format!("Run {r}")),
+        ),
         "script.read" => said("downloaded a file\u{2019}s code to read"),
         "script.deleted" => (
             "deleted a file at the end of its retention period".into(),

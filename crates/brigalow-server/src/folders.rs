@@ -971,8 +971,8 @@ fn csv(
                 .into_iter()
                 .flat_map(|v| v.found())
                 .map(|f| match f.line {
-                    Some(n) => format!("Line {n}: {}", f.detail),
-                    None => f.detail.clone(),
+                    Some(n) => format!("Line {n}: {}", intake::visible_line(&f.detail)),
+                    None => intake::visible_line(&f.detail),
                 })
                 .collect();
             (

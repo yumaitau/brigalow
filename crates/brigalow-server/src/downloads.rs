@@ -23,6 +23,8 @@ use uuid::Uuid;
 const MOST: i64 = 500;
 pub(crate) struct Download {
     pub who: String,
+    /// The build system's own number for the run, if a pipeline collected it.
+    pub run: Option<String>,
     pub at: When,
 }
 #[derive(Template)]
@@ -55,6 +57,7 @@ impl DownloadsTemplate {
         }
         let download = |e: &Entry| Download {
             who: people.full(&e.actor),
+            run: e.details["run_id"].as_str().map(String::from),
             at: When(e.at / 1000),
         };
         Self {

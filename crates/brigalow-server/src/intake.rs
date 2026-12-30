@@ -1191,13 +1191,13 @@ pub(crate) async fn signed(state: &AppState, p: &Principal, id: Uuid) -> Result<
     .ok()
     .and_then(|signed| signed.ok())
     .ok_or(WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
+    let mut details = serde_json::json!({"signed_sha256":format!("{:x}", Sha256::digest(&bytes))});
+    // A build collects a copy that's already signed without sending anything, so this is all that says which run has it.
+    if let Some(run) = p.claims.get("run_id").filter(|_| !p.human) {
+        details["run_id"] = run.as_str().into();
+    }
     tenant
-        .record(
-            &p.actor,
-            "script.downloaded",
-            &id.to_string(),
-            serde_json::json!({"signed_sha256":format!("{:x}", Sha256::digest(&bytes))}),
-        )
+        .record(&p.actor, "script.downloaded", &id.to_string(), details)
         .await?;
     // Builds collect the same copy again and again. Someone downloading it from the site is done with ours.
     if !p.human {
@@ -2046,6 +2046,16 @@ async fn page(
     };
     let mut page = view(shell, p, now, &listed, &reading, query.page, &people);
     page.folder = tenant.sources(&[id]).await?.remove(&id);
+    if outcome::lost_its_key(&listed)
+        && no_key(&state, org, Some(listed.intake.project))
+            .await?
+            .is_none()
+    {
+        let uploader = people.short(&listed.intake.principal.actor);
+        page.outcome
+            .has_a_new_key((!page.mine).then_some(uploader.as_str()));
+        page.can_retry = page.mine;
+    }
     if let Some(folder) = page.folder.as_ref().filter(|_| page.decided) {
         page.next = crate::folders::next(&state, p, folder.folder).await?;
     }
@@ -2296,7 +2306,7 @@ pub(crate) fn view(
                 intake::Severity::Medium => "warn",
                 _ => "",
             },
-            detail: r.detail.clone(),
+            detail: visible_line(&r.detail),
             place: r.line.map(|l| {
                 let place = reading.place(l);
                 match place.strip_prefix("line") {
@@ -2490,7 +2500,9 @@ pub(crate) fn line_link(line: u32, showing: usize) -> String {
         format!("?page={page}#L{line}")
     }
 }
-/// Shows bidirectional and invisible characters, which can make code read differently to how it runs.
+/// Shows characters that can't be seen or change the order of others, which can make code read differently to how it runs.
+///
+/// What the checks say quotes the file too, so it goes through this as well.
 pub(crate) fn visible_line(line: &str) -> String {
     let pieces = visible_pieces(&[(false, line)]).into_iter();
     pieces.map(|(_, text)| text).collect()
@@ -2499,17 +2511,24 @@ pub(crate) fn visible_line(line: &str) -> String {
 pub(crate) fn visible_pieces(pieces: &[(bool, &str)]) -> Vec<(bool, String)> {
     use std::fmt::Write as _;
     let mut count = 0usize;
+    let mut before = None;
     let mut out: Vec<(bool, String)> = vec![];
     for (changed, piece) in pieces {
         let mut text = String::with_capacity(piece.len().min(LONGEST_LINE));
-        for c in piece.chars() {
+        let mut rest = piece.chars().peekable();
+        while let Some(c) = rest.next() {
             if count < LONGEST_LINE {
-                if brigalow_core::text::disguises(c) {
+                let hidden = brigalow_core::text::odd_space(c)
+                    || brigalow_core::text::disguises(c)
+                        && !brigalow_core::text::styles_a_symbol(before, c, rest.peek().copied());
+                // PowerShell starts a new line at a carriage return, and so does the page.
+                if hidden || (c.is_control() && !matches!(c, '\t' | '\r' | '\n')) {
                     let _ = write!(&mut text, "\u{27e8}U+{:04X}\u{27e9}", c as u32);
                 } else {
                     text.push(c);
                 }
             }
+            before = Some(c);
             count += 1;
         }
         out.push((*changed, text));
@@ -2929,6 +2948,15 @@ mod tests {
         assert_eq!(
             visible_line("a\u{202e}b\u{200b}c"),
             "a\u{27e8}U+202E\u{27e9}b\u{27e8}U+200B\u{27e9}c"
+        );
+        assert_eq!(
+            visible_line("a\u{a0}b\u{3000}\u{fe0f}"),
+            "a\u{27e8}U+00A0\u{27e9}b\u{27e8}U+3000\u{27e9}\u{27e8}U+FE0F\u{27e9}"
+        );
+        // A message can be hidden in characters that only pick how others are drawn. An emoji has one of its own.
+        assert_eq!(
+            visible_line("$a = '\u{fe03}\u{e0143}' # \u{26a0}\u{fe0f}\u{fe0f}\u{8}"),
+            "$a = '\u{27e8}U+FE03\u{27e9}\u{27e8}U+E0143\u{27e9}' # \u{26a0}\u{fe0f}\u{27e8}U+FE0F\u{27e9}\u{27e8}U+0008\u{27e9}"
         );
         let long = "x".repeat(LONGEST_LINE + 7);
         let shown = visible_line(&long);

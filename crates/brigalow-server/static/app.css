@@ -1272,6 +1272,16 @@ summary {
   white-space: pre-wrap;
 }
 
+/* Code in the order it's written, and what the checks quote from it. Hebrew or Arabic could otherwise swap what's on
+   each side of it. */
+.source code,
+.bullets code,
+.plain > li,
+[data-label="Finding"] > div {
+  direction: ltr;
+  unicode-bidi: bidi-override;
+}
+
 .source li {
   padding-inline-start: var(--space-2);
 }

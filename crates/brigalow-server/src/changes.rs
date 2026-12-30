@@ -4,7 +4,7 @@
 //! Someone trying to slip a bad change past a reviewer chooses what's uploaded, so this says what it didn't compare, who
 //! read the earlier version, and when it couldn't show everything.
 use crate::{
-    intake::{line_link, visible_pieces, Reading, LONGEST_LINE},
+    intake::{line_link, visible_line, visible_pieces, Reading, LONGEST_LINE},
     outcome::{self, When},
     people::People,
     web::Result,
@@ -353,7 +353,7 @@ pub(crate) async fn before(
                     let by = People::load(&tenant, &p.actor, std::iter::once(who.as_str())).await?;
                     Some(format!("{} stopped it, and said: {reason}", by.full(&who)))
                 }
-                _ => file.later.reasons.first().map(|r| r.detail.clone()),
+                _ => file.later.reasons.first().map(|r| visible_line(&r.detail)),
             },
             None => (!late.is_empty()).then(|| "It\u{2019}s on a threat list".into()),
         };

@@ -263,6 +263,12 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
         settle(f, author, urgent).await["failure"],
         "certificate_expired"
     );
+    // Uploads have a key that works, so nobody is sent to the administrator to wait for one.
+    let page = read(author.clone(), format!("/orgs/{org}/scripts/{urgent}")).await;
+    assert!(page.contains("a working signing key now, so upload it again"));
+    assert!(page.contains(">Upload again</a>") && !page.contains("Trying again won"));
+    let page = read(reviewer.clone(), format!("/orgs/{org}/scripts/{urgent}")).await;
+    assert!(page.contains("a working signing key now, so ") && !page.contains(">Upload again</a>"));
 
     // Nobody can fill the database in a day.
     sqlx::query("UPDATE brigalow.script_intakes SET record=jsonb_set(record,'{size}','5368709120') WHERE id=$1")

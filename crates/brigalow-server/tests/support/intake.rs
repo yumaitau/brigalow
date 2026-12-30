@@ -751,6 +751,21 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
         if signed == 200 {
             let found = found.into_body().collect().await.unwrap().to_bytes();
             assert!(found.starts_with(script));
+            // A later run finds it already signed and sends nothing, so the log is all that says it has a copy.
+            let mut later = ours.clone();
+            later["run_id"] = json!("4343");
+            let later = mint(&f, later, false, "RS256").await;
+            let again = bearer(&later, "GET", copy(), b"").await.unwrap();
+            assert_eq!(again.status(), 200);
+            let log = f.store.tenant(org).audit_page(0, 1000).await.unwrap();
+            let runs: Vec<_> = log
+                .iter()
+                .filter(|e| e.action == "script.downloaded" && e.subject == id.to_string())
+                .map(|e| e.details["run_id"].as_str().unwrap_or("none"))
+                .collect();
+            assert_eq!(runs, ["4242", "4343"]);
+            let page = html(&admin, format!("/orgs/{org}/scripts/{id}/downloads")).await;
+            assert!(page.contains(", run 4343</td>"));
         }
         // Another trusted pipeline can't see it.
         let other = claims(

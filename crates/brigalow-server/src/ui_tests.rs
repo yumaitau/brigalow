@@ -944,6 +944,38 @@ fn only_the_author_can_withdraw_and_it_never_looks_like_a_fault() {
         assert!(!page.contains("Couldn\u{2019}t finish") && !page.contains("ejected"));
     }
 }
+/// Its last line looks like empty text to anyone who opens it in an ordinary editor.
+fn hidden_text() -> PageTemplate {
+    let (mut listed, content) = sample(Sample::Waiting);
+    let content = format!(
+        "\u{feff}{}\r\n$note = '\u{e0158}\u{e0159}\u{e0154}\u{e0154}\u{e0155}\u{e015e}'\r\n",
+        content.trim_end()
+    );
+    let verdict = listed.intake.verdict.take().unwrap();
+    let line = u32::try_from(content.lines().count()).unwrap();
+    listed.intake.verdict = Some(verdict.with(vec![finding(
+        Severity::Medium,
+        "hidden-characters",
+        "Has characters nobody can see, or spaces that aren\u{2019}t ordinary ones. They can hide text, or make code look like something else",
+        line,
+    )]));
+    shown(&listed, &content, "alex")
+}
+#[test]
+fn a_reviewer_sees_text_that_was_hidden_from_them() {
+    let page = hidden_text().render().unwrap();
+    assert!(page.contains("$note = &#39;\u{27e8}U+E0158\u{27e9}\u{27e8}U+E0159\u{27e9}"));
+    assert!(!page.contains('\u{e0158}'));
+    // What the checks say quotes the file, so the same trick could be tried there.
+    let (mut listed, content) = sample(Sample::Waiting);
+    let verdict = listed.intake.verdict.take().unwrap();
+    let quoted = "Reaches another computer: \\\\files\u{200b}\u{3000}\\share";
+    let quoted = finding(Severity::Medium, "network-command", quoted, 1);
+    listed.intake.verdict = Some(verdict.with(vec![quoted]));
+    let page = shown(&listed, &content, "alex").render().unwrap();
+    assert!(page.contains("files\u{27e8}U+200B\u{27e9}\u{27e8}U+3000\u{27e9}\\share"));
+    assert!(!page.contains('\u{200b}') && !page.contains('\u{3000}'));
+}
 /// A pipeline sent it, so whoever wrote it could be the one deciding.
 fn from_a_build() -> PageTemplate {
     let (mut listed, content) = sample(Sample::Waiting);
@@ -2044,6 +2076,7 @@ fn pages() -> Vec<(&'static str, String)> {
         }),
         ("script-like-a-stopped-one", render(like_a_stopped_one().render())),
         ("script-from-a-build", render(from_a_build().render())),
+        ("script-hidden-text", render(hidden_text().render())),
         ("script-approved-once", render(approved_once("alex").render())),
         ("script-asked-again", render(asked_again("alex").render())),
         ("script-approval-lapsed", render(asked_again("sam").render())),
@@ -2073,6 +2106,7 @@ fn pages() -> Vec<(&'static str, String)> {
             render(page.render())
         }),
         ("downloads", render(downloads("Budget 2027.xlsm", &["sam", "alex", "sam"]).render())),
+        ("downloads-build", render(downloads("Get-LargeFiles.ps1", &[PIPELINE, PIPELINE]).render())),
         ("downloads-none", render(downloads("Get-LargeFiles.ps1", &[]).render())),
         ("script-can-hold", {
             let mut page = script(Sample::Signed, "sam");
@@ -2670,6 +2704,7 @@ fn signing_key(id: u128, state: KeyState, purpose: Purpose) -> KeyRecord {
         revision: 1,
     }
 }
+const PIPELINE: &str = r#"["https://vstoken.dev.azure.com/55555555-0000-4000-8000-000000000000","p://example/tools/Sign scripts#66666666-0000-4000-8000-000000000000/12"]"#;
 fn downloads(name: &str, who: &[&str]) -> crate::downloads::DownloadsTemplate {
     let entries: Vec<_> = who
         .iter()
@@ -2684,7 +2719,10 @@ fn downloads(name: &str, who: &[&str]) -> crate::downloads::DownloadsTemplate {
                     actor: (*actor).into(),
                     action: "script.downloaded".into(),
                     subject: Uuid::from_u128(7).to_string(),
-                    details: serde_json::json!({ "signed_sha256": "c4".repeat(32) }),
+                    details: match *actor {
+                        PIPELINE => serde_json::json!({ "signed_sha256": "c4".repeat(32), "run_id": (4343 - n).to_string() }),
+                        _ => serde_json::json!({ "signed_sha256": "c4".repeat(32) }),
+                    },
                 },
             )
             .unwrap()
@@ -3032,7 +3070,20 @@ fn threat_lists_and_email_pages_say_what_is_wrong() {
         assert!(failing.contains(text), "{text}");
     }
     assert!(page("email").contains(">Working<"));
-    assert!(page("email-none").contains("Not set up yet"));
+    // Without email, nobody hears that an administrator has been locked out. So the page says where to look instead.
+    let none = page("email-none");
+    for text in [
+        "Not set up yet",
+        "nobody is told",
+        "an administrator being blocked",
+        "/audit?show=access",
+    ] {
+        assert!(none.contains(text), "{text}");
+    }
+    assert!(!page("email").contains("nobody is told"));
+    for name in ["email", "email-none"] {
+        assert!(page(name).contains("a role that comes from a group is never in an email"));
+    }
 }
 #[test]
 fn retention_pages_say_when_files_go_and_how_to_stop_it() {

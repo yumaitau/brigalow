@@ -273,7 +273,9 @@ pub(crate) fn news(file: &LaterFile, p: &Principal, reviews: bool, people: &Peop
     let can_stop = !file.blocked() && reviews && file.independent_of(&p.actor);
     News {
         blocked: file.blocked(),
-        reasons: reasons.map(|r| (r.line, r.detail.clone())).collect(),
+        reasons: reasons
+            .map(|r| (r.line, crate::intake::visible_line(&r.detail)))
+            .collect(),
         at: When(file.found_at),
         read: file
             .read
