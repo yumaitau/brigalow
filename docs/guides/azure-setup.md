@@ -15,6 +15,15 @@ You need:
 
 Run every command from the top folder of the repository, in one terminal window.
 
+**Use a released version, and check that it's the real one.** Everything you install comes from this folder, so a changed copy would be trusted with your signing key. Clone the repository yourself, into a new folder. Don't use a folder or a ZIP file that somebody sent you, because changes can be hidden in one.
+
+```bash
+git fetch --tags && git checkout v1.92
+git rev-parse HEAD     # a code of 40 letters and digits
+```
+
+In a fresh clone, the code stands for every file in the version. Ask whoever supplies Brigalow to you for it by another route, such as a phone call, and compare them. If they differ, stop. Do the same before each upgrade.
+
 ## 1. Choose names and make a private folder
 
 ```bash
@@ -51,8 +60,11 @@ R=$(output registryName)
 
 az acr build   --subscription "$S" -r "$R" -t brigalow:1 --platform linux/amd64 --target production .
 az acr build   --subscription "$S" -r "$R" -t brigalow-sandbox:1 --platform linux/amd64 deploy/sandbox
-az acr import  --subscription "$S" -n "$R" --source docker.io/library/postgres:16-alpine -t postgres:16-alpine
+az acr import  --subscription "$S" -n "$R" -t postgres:16-alpine \
+  --source docker.io/library/postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
 ```
+
+The long code in the last line is the exact image that Brigalow was tested with. Jobs that use it get the database owner's password, so the tool doesn't accept another one.
 
 ## 4. Prepare the keys and the sandbox
 
@@ -316,7 +328,7 @@ When you finish, delete `session.txt` and `session.json`. If anything else in th
 
 ## Upgrading
 
-Note the time and the version you have now (`git describe --tags --always`), in case you need to go back. Read [what each version changes](../changes.md). Get the new one with `git fetch --tags` and `git checkout v1.91`, open a working session, and check that nothing is **Checking**. Build both images as in step 3, then apply database changes before starting the new version:
+Note the time and the version you have now (`git describe --tags --always`), in case you need to go back. Read [what each version changes](../changes.md). Get the new one with `git fetch --tags` and `git checkout v1.92`, open a working session, and check that nothing is **Checking**. Build both images as in step 3, then apply database changes before starting the new version:
 
 ```bash
 deploy --stage migrate && source "$W/app-command"

@@ -545,6 +545,25 @@ The eleventh time, we checked the last version's own changes among thousands of 
 | Hiding code from a reviewer: 4,000 spaces to the right, 30,000 empty lines down, after a lone carriage return, and after line breaks that only some programs know | All of it was on the page, and long lines wrap. The command was named with its line, or the odd character was. Text in an older encoding, a zero byte and code after a signature were refused when uploaded |
 | A build's identity, stolen and used for another project, organisation, branch or pipeline, or to read files, approve or make a token | Refused every time |
 
+The twelfth time, we filled a copy with a made-up year: 20,000 files from 150 people, with 160,000 entries in the audit log. We did an operator's ordinary day in it, and followed our guide as a desktop engineer with 200 computers. We reviewed files on a phone and with only a keyboard, and attacked sign-in, Brigalow's own connections and the installation.
+
+| What we tried | What happened |
+|---|---|
+| Starting 1,100 sign-ins without an account | It took two seconds. **Nobody could sign in for the next five minutes.** Fixed: the oldest unfinished one is given up, never the new one. After 25,000 of them, a person still got in |
+| Using a sign-in answer twice, in another browser or for somebody else, and a session after signing out | Refused every time |
+| An ordinary day after a year | Every page opened in under a tenth of a second, and every search took under one. The whole audit log downloaded in 2 seconds, and checking it took one |
+| Backing up that year and restoring it | 7 and 31 seconds on our computer. Every audit entry was the same |
+| The daily look at everything that's been signed, after a year | About 100 files a minute, so all of them fit in a day |
+| Making 200 computers trust signed scripts, by the guide alone | **It didn't say how to find the ones a policy had missed, or how to take the policy away again.** Fixed: a script lists them, and the guide has both |
+| Taking that trust away again | **The guide said to remove the certificate first, which would have stopped every script at once.** Fixed: the policy goes first, then the certificate |
+| Reviewing a changed script on a phone, and with only a keyboard | Both worked. The changes came before the code, nothing was off the screen, and a half-written reason was still there after closing the box |
+| A long reason for a rejection | The author got all of it on the page, in the email and in a build's messages. More than one word is needed wherever a person rejects on the website |
+| Sending Brigalow to another address through a redirect or an outside answer | It doesn't follow redirects anywhere, and no answer from outside chooses an address. We checked this by reading the code |
+| Two people pressing the same button at once, on every step that changes something | One counted each time, and the log had only that one |
+| Installing a changed copy of Brigalow, or a changed image | **The guide didn't say which version to get, or how to tell that it's genuine. The database tools, which get the owner's password, were fetched by a name that can change.** Fixed: there's a code to compare, and the tools are one exact image |
+
+We couldn't try Group Policy, Intune or 200 real computers. The new script's test runs on one real Windows computer in every build.
+
 We ran these ourselves, with AI tools, against a copy on our own computer. For the installation we used a stand-in for Azure, and for sign-in a stand-in for Entra ID. They don't replace an independent security test.
 
 # What we found and fixed

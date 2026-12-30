@@ -120,6 +120,8 @@ The last column names the automated test for each threat, where there is one. Gi
 | Files inside a signed installer are swapped | The signature covers their names, sizes and times as well as what's in them | None known | AT-PRG-01 |
 | Someone alters a signed program or installer | The signature no longer matches, and App Control blocks it | Without App Control, Windows runs an altered program | AT-PRG-01, and the Windows test |
 | A damaged program or installer is built to take over Brigalow, or stop it | The code that reads them is safe Rust, checks every number before using it and stops at fixed limits. Each one is checked on its own. Every build feeds that code damaged files | A flaw nobody has found. It runs in Brigalow itself, not in the sandbox | Fuzz test in every build |
+| Someone starts thousands of sign-ins without an account, so nobody else can sign in | The oldest unfinished one is given up when there are 20,000, never the new one | They can still push out somebody who takes long enough. For half a minute, that takes about 700 requests a second, and for two minutes about 170. Limit which networks can open the site | AT-ID-09 |
+| Somebody gives you a changed copy of Brigalow to install | The guide has you check the version's code with whoever supplies it. The Linux images start from exact versions, and so do PowerShell and the database tools | Only if you check. System packages are the newest on the day you build. Windows' own image for the second sandbox isn't an exact version | AT-DEP-01 |
 | Too many requests | Limits per person and token, on size, and on how much runs at once | A large attack on the network itself | AT-OPS-02 |
 | Secrets end up in logs | Secrets come from Key Vault, files or the environment, and are hidden in messages | Secrets people put in their own files | AT-OPS-01 |
 | Someone steals a password from the vault | Closed to the internet. Nobody has a role that opens it, and each identity can read only its own | An Azure Owner can give themselves access. The vault's log would show it | Checked on Azure |
@@ -390,4 +392,4 @@ Brigalow is one part of the protection. These are yours.
 | The audit log fails verification | Keep everything as it is, and compare with the SIEM | SOP 13 |
 | An upload matched malware or a threat list | Look at the author's computer, and stop any copies | SOP 17 |
 
-To report a security problem in Brigalow itself, tell whoever supplied it to you, privately. `SECURITY.md` in the repository has the other ways. Please don't open a public issue. We'll reply within five business days.
+To report a security problem in Brigalow itself, use [GitHub's private form](https://github.com/yumaitau/brigalow/security/advisories/new). You need a GitHub account, and only the people who look after Brigalow can read it. Without one, tell whoever supplied Brigalow to you, privately. Please don't open a public issue. We'll reply within five business days.

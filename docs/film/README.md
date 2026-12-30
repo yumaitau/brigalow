@@ -1,8 +1,8 @@
 # The film
 
-[![What script signing should have been: play the film](cover.png)](brigalow.mp4)
+[![What script signing should have been: play the film](cover.png)](https://films.middler.io/brigalow)
 
-[brigalow.mp4](brigalow.mp4) is 50 seconds long, with music and no speech. It shows a harmless script being signed, a dangerous one blocked, a risky one read and approved by a person, invisible characters being pointed out, the audit log, what Windows does with a signed and a changed script, and how to find other files with a harmful script's code. If your browser downloads it instead of playing it, open the file.
+**[Play the film in your browser](https://films.middler.io/brigalow).** It's 50 seconds long, with music and no speech. It shows a harmless script being signed, a dangerous one blocked, a risky one read and approved by a person, invisible characters being pointed out, the audit log, what Windows does with a signed and a changed script, and how to find other files with a harmful script's code. The same film is here as a file, [brigalow.mp4](brigalow.mp4). Code hosts offer that as a download and don't play it.
 
 ## What's real in it
 
