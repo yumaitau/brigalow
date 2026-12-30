@@ -200,7 +200,7 @@ A program or library is blocked only by known malware or a threat list. Anything
 
 - **Sign-in** uses OpenID Connect with PKCE through your identity provider. Brigalow never sees a password.
 - **Each answer is checked:** its signature, who issued it, who it's for, when it expires, and that this browser asked for it.
-- **People are identified by their permanent ID,** not their name or email address, which can change or be reused.
+- **People are identified by their permanent ID,** not their name or email address, which can change or be reused. A change is in the audit log. Emails go only to whoever signed in with an address last, so somebody who gets a leaver's address doesn't get the leaver's mail.
 - **Sessions** last an hour at most. The token is stored only as a hash, and that record is deleted 30 days after the session ends. The audit log still says who signed in.
 - **Changing or blocking someone** ends their sessions at the same moment.
 - **Before a decision, or anything that gives someone more,** the identity provider is asked again if it hasn't answered in the last five minutes. The action itself refuses without that answer, however the request is written. The API's routes for keys, policies and API tokens are the exception, because the installation needs them.

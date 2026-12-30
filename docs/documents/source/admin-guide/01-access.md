@@ -67,7 +67,7 @@ The first two are checked once more just before the file is signed. If someone h
 | Where you see it | On the file's page, beside **No longer counts**. In the audit log, as **Stopped counting an approval**, with the reason |
 
 ::: warning
-**What it doesn't guarantee.** If someone is only taken out of the group in Entra ID, and hasn't tried to sign in since, an approval they've already given can count for up to 12 hours after they last signed in. **Block them in Brigalow and it stops counting straight away.** SOP 3 has the steps.
+**What it doesn't guarantee.** If someone is only taken out of the group in Entra ID, and hasn't tried to sign in since, an approval they've already given can count for up to 12 hours after they last signed in. If an approved file then has to wait for a service, that adds up to 24 hours more. **Block them in Brigalow and it stops counting straight away.** SOP 3 has the steps.
 :::
 
 **Anyone who approved it can still reject it,** until the last approval comes. That's true whether they've just noticed something or they've been asked to approve it again. They open the file, choose **Reject this script** and say why.
@@ -167,6 +167,26 @@ After taking away a group role, check their page once they've signed in again. I
 They're signed out straight away and can't get back in, even if a group still gives them a role. API tokens they made stop working. What they did stays in the audit log.
 
 To let them back in, choose **Unblock**. Tokens they made before stay off, so they'll need new ones.
+
+## When someone's name or address changes
+
+Brigalow knows people by their permanent ID in your sign-in service. So when somebody marries, or gets a new address, nothing they've done is lost, and neither are their roles. Nobody has to do anything.
+
+| | |
+|---|---|
+| What people see | The new name everywhere, from their next sign-in. That includes files they approved years ago |
+| Where the old name is | In the **Audit log**, as **Signed in with a new name or address**, with what it was before |
+| Finding what they did | Search the audit log for either name. **Signed files**, **Scripts** and **Users** know only the new one |
+| Settings | None. It's always on. Changes from before version 1.94 aren't recorded |
+
+**If a leaver's address is given to somebody new,** the new person gets none of the leaver's roles, files or approvals, because their ID is different. Brigalow doesn't send the leaver's emails any more either, or the new person would read about files that aren't theirs. If that was a mistake, and the first person signs in again within a week, they get the ones that still matter. If the leaver still has a role, **Users** says so. Block them (SOP 3):
+
+![Users, when something about the roles needs attention](images/users-check.png){.part}
+
+**If somebody comes back,** look at their page in **Users**:
+
+- **Your sign-in service still had their old account.** They're the same person here. If you blocked them, choose **Unblock**. Then check their roles, because any that were given in Brigalow are still there.
+- **They have a new account.** They're a new person here, with only the roles their groups give them, and they can't see what they uploaded before. An auditor or administrator still can. Their old account stays on the list, so block it.
 
 ## Why you can't change your own page
 
@@ -318,7 +338,7 @@ Assessors often ask for this first. **Signed files** lists every file Brigalow h
 3. To look at a period, set **From** and **To** before you search. You can also search for a file's name, a ticket number, the person who uploaded it, or a pipeline's repository. If you have a copy from a computer, search for its SHA-256 from `Get-FileHash`. That finds the original or the signed copy, unless someone has changed the file since. Files signed for a build system aren't on this list.
 4. Choose **Download for Excel** for everything the search found. It has the approvers' full names, the ticket number, what the checks found, when it was last checked again, and the fingerprint of each original.
 
-**An older version still says `Valid` in Windows,** because its signature is still good. If a newer file with the same name has been signed for the same project, the older one's page says so and links to it. In the spreadsheet, look at the last two columns: **SHA-256 of the signed copy**, which is empty until somebody downloads it, and **A newer file with this name was signed**. To check every file on a server at once, see *Find out which files are current*, next.
+**An older version still says `Valid` in Windows,** because its signature is still good. If a newer file with the same name has been signed for the same project, the older one's page says so and links to it. **The newest is the one that was approved last,** or whose checks ended last if nobody had to approve it. A file that had to wait for a service can be signed after the one that corrects it, and it's still the older one. In the spreadsheet, look at the last two columns: **SHA-256 of the signed copy**, which is empty until somebody downloads it, and **A newer file with this name was signed**. To check every file on a server at once, see *Find out which files are current*, next.
 
 ![An older version's page](images/replaced.png)
 
@@ -356,7 +376,7 @@ For whoever looks after a module or a shared folder of scripts, and needs to kno
    | It says | What it means | What to do |
    |---|---|---|
    | **Current** | It's the newest signed copy with that name | Nothing |
-   | **Replaced by a newer one** | It's a real signed copy, and **About that** says when a newer one was signed | Download the newer one and copy it over |
+   | **Replaced by a newer one** | It's a real signed copy, and **About that** says when a newer one was signed. That can be the earlier of the two times, if this one had to wait for a service | Download the newer one and copy it over |
    | **Blocked since it was signed** | Someone stopped it, or something harmful was found. **About that** says why | Delete it, and follow SOP 4 |
    | **Needs a reviewer** | Nobody read it before it was signed, and today a person would have to. It still works | Ask a reviewer to read it (*User Guide*, guide 5) |
    | **Not a signed copy from Brigalow** | It isn't signed, somebody else signed it, or it's changed since. **Result** says which | See the first column |
@@ -477,6 +497,7 @@ For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment to
 | A file matched malware, or was blocked | `script.scanned`, with `Details.route` equal to `block` | Someone may have an infected file, or be testing the limits |
 | Someone uploaded a program or installer | `script.uploaded`, where `Details.origin` isn't empty | Someone wants new software trusted. `Details.origin` is where they say it came from |
 | Someone's access changed in Brigalow | starts with `access.` | New approvers and administrators matter |
+| Someone signed in with a new name or address | `person.renamed` | Usually a marriage or a new address. Look closely if the new name is like an approver's or an administrator's. `Details.was` has the old one |
 | Someone joined a Brigalow group | In Entra ID's own audit log, not Brigalow's | It gives them the same power, and Brigalow can't see it happen |
 | A key changed | starts with `key.` | This should only happen when you've planned it |
 | A policy was created | `policy.created` | It could lower the number of approvals |
@@ -548,7 +569,7 @@ If Brigalow sends its log to your SIEM, an alert there does the second one for y
 
 1. Choose **Email** in the menu.
 2. Choose **Send me a test email**. It should arrive within two minutes.
-3. Look for **Brigalow can't email everyone**. It lists people whose sign-in name isn't an email address.
+3. Look for **Brigalow can't email everyone**. It lists people whose sign-in name isn't an email address, or belongs to somebody else now.
 
 If the page says **Not getting through**, follow SOP 16.
 
@@ -1466,7 +1487,7 @@ curl https://<your Brigalow address>/healthz
 | `"status":"ok"` | The database and the signing key both answer |
 | `"status":"unavailable"` | One of them doesn't. If `/livez` still answers, Brigalow itself is running |
 
-Common causes are a stopped database, a key turned off in the vault, or a change to the managed identity's permissions.
+Common causes are a stopped database, a key turned off in the vault, or a change to the managed identity's permissions. Another is a database password that was changed in only one place: the log then says **database startup failed** and **it refused**. Run `deploy --stage passwords && source "$W/app-command"`, which sets it in both (SOP 18).
 
 **If the signing key can't be used,** this address says so in under a minute, so have your monitoring watch it. Nothing is signed meanwhile. If the site still opens, people can sign in, upload and read. A file that's approved in that time says **Waiting to sign**, and Brigalow signs it by itself once the key works again. After 24 hours it says **Couldn't finish**, and then it has to be uploaded and approved again. It's the same if someone turned the key off in the vault: the file is signed if they turn it back on within 24 hours. To stop that, turn the key off in Brigalow too.
 

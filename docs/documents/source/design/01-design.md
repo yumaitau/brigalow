@@ -387,7 +387,7 @@ Pipelines use a short-lived identity from the build system, or an API token limi
 |---|---|
 | `seq` | Its number, starting at 1 with no gaps |
 | `at` | When, in UTC |
-| `actor` | Who, by permanent ID |
+| `actor` | Who, by permanent ID. Their name can change, and `person.renamed` records that |
 | `action` | What they did, such as `script.uploaded` |
 | `subject` | What they did it to |
 | `details` | More about it, such as where a program came from. Never a file's contents |
@@ -438,10 +438,11 @@ The second picture is what we recommend for production. We haven't built it, and
 | If this fails | What happens | Is anything signed wrongly? |
 |---|---|---|
 | Brigalow restarts while it's checking a file | The new copy starts the checks again from the beginning. After a crash, that takes about two minutes. A file cut off three times is marked **Couldn't finish**, in case it's the cause | No |
+| Brigalow is told to stop while somebody is uploading | It gives requests that are under way 8 seconds, then hands over its work and stops. An upload cut off has to be sent again, and nothing of it is kept | No |
 | Brigalow restarts while something waits for approval | Nothing is lost | No |
 | The connection drops while the HSM is signing | An uploaded file waits, and Brigalow signs it again later. A fingerprint fails, because the build can ask again | No. Nobody gets the first signature, but the vault's log may show it |
 | A sandbox doesn't start, or fails during a check | Brigalow tries again in a new one. If that doesn't work either, the file couldn't finish | No |
-| The timestamp service or the HSM doesn't answer | Brigalow asks a timestamp service up to four times within a minute. Then an uploaded file waits, with its approval, and Brigalow tries again: after half a minute at first, and up to ten minutes apart later. It checks that the timestamp service is back before it uses the key again. A person can stop it while it waits. After 24 hours the file couldn't finish. A fingerprint that a build sent to be signed doesn't wait, because the build can ask again | No. The vault's log may show an extra signature |
+| The timestamp service or the HSM doesn't answer | Brigalow asks a timestamp service up to four times within a minute. Then an uploaded file waits, with its approval, and Brigalow tries again: after half a minute at first, and up to ten minutes apart later. It checks that the timestamp service is back before it uses the key again. New work is signed before files that have waited. A person can stop it while it waits. After 24 hours the file couldn't finish. A fingerprint that a build sent to be signed doesn't wait, because the build can ask again | No. The vault's log may show an extra signature |
 | The database stops | The site is down | No |
 | The SIEM stops | Entries wait and catch up later | No |
 

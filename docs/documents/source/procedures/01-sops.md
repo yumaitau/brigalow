@@ -79,7 +79,7 @@ You can't change your own access. Ask another administrator.
 
 1. Open **Users** and choose their name. If it says that API tokens they made still work, blocking stops those too, and anything that uses them. Unless the account may be compromised, replace the ones that are needed first, as in step 6 of SOP 2.
 2. Under **Remove or pause access**, choose the red **Block** button with their name on it.
-3. Remove them from the Brigalow groups in Entra ID.
+3. Remove them from the Brigalow groups in Entra ID. **That isn't enough by itself.** Brigalow only hears about it when they sign in, so they'd stay on the list of approvers.
 4. Open **Approvals**. If anything was waiting only for them, ask another approver to look, or ask the author to upload it again. If your files need two approvals, one they've already given stops counting, and someone else has to give it.
 
 **Check it worked.** Their page says they're blocked. They're signed out at once, and API tokens they made have stopped working.
@@ -206,7 +206,7 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
    - Do they still work here, in the same job?
    - Have they used it in the last three months? Sort the list by **Days since then**.
    - Does each submitter still need every type of file they can upload? Look hardest at programs and installers.
-   - Does **Users** say **Check who has these roles**? It shows if anyone is both an administrator and a key custodian, or if there's only one administrator or approver. Put those right.
+   - Does **Users** say **Check who has these roles**? It shows if anyone is both an administrator and a key custodian, or if there's only one administrator or approver. It also shows if somebody else signs in with a leaver's address now. Put those right.
 4. Change or block people with SOPs 2 and 3.
 5. Look for API tokens nobody needs. **Users** lists the ones that still work under **API tokens**, with who made each one, when it was last used and when it stops working. **See what it did** shows the files it sent, which usually tells you what uses it. If **Last used** says **Not since the last update**, Brigalow doesn't know about earlier use, so always look there first. To turn one off, see the *Administrator Guide*, guide 12.
 6. If pipelines use Brigalow, check that each one's branch is still protected, and that nobody can bypass that (*Administrator Guide*, guide 12). Brigalow can't see it.
@@ -650,7 +650,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    ```bash
    git fetch --tags
    git tag --sort=version:refname
-   git checkout v1.93
+   git checkout v1.94
    git rev-parse HEAD   # compare it with the code from whoever supplies Brigalow
    ```
 
@@ -684,7 +684,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
 
 **If the new version doesn't start,** the command says so after five minutes. Azure keeps the old one running, with its old settings. **Don't leave it like that if the upgrade changed the database,** because the old version can't start again once it stops. Look at the messages in Log Analytics, fix the setting and run `app-command` again.
 
-**If it runs but isn't right, go back:**
+**If it runs but isn't right, go back.** If **Overview** says that files are waiting for a service, wait until they're signed if you can. Versions before 1.93 don't know about waiting, so those files would fail there and need another upload and approval.
 
 1. Keep the new version's folder for every `deploy` command, because the older tool may not know which database this site has. Get the version you had before in a second folder, and build both images from there (step 5):
 
@@ -1299,7 +1299,7 @@ Do this before you change how long files are kept, and before the person's files
 
 1. **Put the files that matter on hold.** Open **Scripts**, choose **All**, and search for the ticket number, the file's name or the person. Open each upload, choose **Put on hold** and give the case number. Every version is an upload of its own.
 2. Open **Retention**. Check that **Files on hold** lists all of them.
-3. Open **Audit log** and search for the person's name. Choose **Download for Excel**. It has what they did, what other people did with the files they sent, and every reason that was given.
+3. Open **Audit log** and search for the person's name. An old name works here too, but not in steps 1 and 4, so use the one on their page in **Users** there. Choose **Download for Excel**. It has what they did, what other people did with the files they sent, and every reason that was given.
 
    ::: warning
    **Two people can have the same name,** and the search finds part of a name too. Check the **Login or ID** column. Searching for the person's sign-in name is safer.
