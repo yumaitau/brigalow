@@ -209,12 +209,9 @@ async fn at_usr_01_administrators_decide_who_gets_in() {
     let none = "None are working right now";
     let page = get(&f, &admin, &users).await.1;
     assert!(page.contains(none));
-    // So are the builds that need none, with what Brigalow can't know about them.
-    assert!(
-        page.contains("Builds that need no token") && page.contains("repository: acme/app"),
-        "{page}"
-    );
-    assert!(page.contains("see whether a branch is protected"));
+    // No build is trusted without one here, so there's nothing to warn about.
+    assert!(page.contains("Builds that need no token") && page.contains("None are trusted"));
+    assert!(!page.contains("see whether a branch is protected"));
     let mut made = vec![];
     for _ in 0..2 {
         let ends = auth::now() + 3600;

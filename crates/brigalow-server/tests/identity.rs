@@ -912,6 +912,19 @@ async fn at_id_02_workload_claims_and_at_id_03_expiry_rechecked() {
     let token = mint(&f, single, false, "RS256").await;
     assert!(f.identity.workload(org, &token, &scope).await.is_ok());
 
+    // An administrator sees the build in Brigalow, with what Brigalow can't know about it.
+    let (cookie, _) = login(&f, org).await;
+    let users = format!("/orgs/{org}/users");
+    let page = request(&f, "GET", &users, Some(&cookie), None, None, Value::Null).await;
+    assert_eq!(page.0, 200);
+    for part in [
+        "repository: acme/app",
+        ">main<",
+        "see whether a branch is protected",
+    ] {
+        assert!(page.2.contains(part), "{part}: {}", page.2);
+    }
+
     // A build's identity starts at the moment it's made. A server a little behind the build system still takes it, and
     // one that's far behind says why.
     for (behind, accepted) in [(5, true), (25, true), (120, false)] {
