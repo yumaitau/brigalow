@@ -12,7 +12,12 @@ async fn send(f: &Fixture, who: &Who, name: &str, content: &[u8]) -> Uuid {
 /// Each row of a spreadsheet, from its headings.
 fn rows(sheet: &str) -> Vec<BTreeMap<String, String>> {
     let cells = |l: &str| -> Vec<String> {
-        let l = l.trim_start_matches('\u{feff}').trim_matches('"');
+        let l = l.trim_start_matches('\u{feff}');
+        // One quote from each end. The last cell may be empty.
+        let l = l
+            .strip_prefix('"')
+            .and_then(|l| l.strip_suffix('"'))
+            .unwrap();
         l.split("\",\"").map(String::from).collect()
     };
     let mut lines = sheet.lines();
@@ -22,12 +27,15 @@ fn rows(sheet: &str) -> Vec<BTreeMap<String, String>> {
 }
 pub(crate) async fn old_and_stopped_versions_need_a_person(
     f: &Fixture,
-    author: &Who,
-    other: &Who,
     reviewer: &Who,
     admin: &Who,
 ) {
     let org = f.orgs[0];
+    // Sessions of their own, because each has only so many requests, and the tests around this one use the others.
+    let (author, other) = (
+        &role_session(f, "script-author", vec![Role::Submitter]).await,
+        &role_session(f, "script-other", vec![Role::Submitter]).await,
+    );
     let read = |who: Who, path: String| async move {
         let (status, _, body) = fetch(f, &who, &path).await;
         assert_eq!(status, 200, "{path}");
@@ -193,8 +201,15 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
     assert!(decisions.contains("An old one") && !decisions.contains("Uploaded a file"));
     // The evidence is never cut down, because a part of it can't be checked.
     let evidence = export("format=jsonl&q=vera+leaver").await;
-    assert_eq!(evidence.lines().count(), whole.lines().count() + 1);
-    let log = tenant.audit_page(0, 1_000_000).await.unwrap();
+    let numbers = evidence.lines().map(|l| {
+        let entry: Value = serde_json::from_str(l).unwrap();
+        entry["seq"].as_u64().unwrap()
+    });
+    assert!(numbers.eq(1..=evidence.lines().count() as u64));
+    assert!(evidence.lines().last().unwrap().contains("audit.exported"));
+    // One page has at most 1,000 entries, so start near the end.
+    let near_end = evidence.lines().count().saturating_sub(20) as i64;
+    let log = tenant.audit_page(near_end, 1000).await.unwrap();
     let given = log
         .iter()
         .filter(|e| e.action == "audit.exported" && e.details["search"] == "vera leaver");
