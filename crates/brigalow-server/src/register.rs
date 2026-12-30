@@ -192,6 +192,11 @@ impl Entry {
             deleted: listed.deleted_at.is_some(),
             since: file.since.map(|s| match s {
                 Since::Blocked => intake::NOW_BLOCKED,
+                Since::KeyOff => Status {
+                    label: "Key turned off",
+                    tone: "bad",
+                    busy: false,
+                },
                 Since::Review => Status {
                     label: "Needs a reviewer",
                     tone: "warn",
@@ -393,6 +398,12 @@ fn row(
     if file.since == Some(Since::Blocked) && since.is_empty() {
         since.push("It\u{2019}s on a threat list".into());
     }
+    if file.since == Some(Since::KeyOff) {
+        since.insert(
+            0,
+            "The key that signed it has been turned off. Ask your IT security team before you use it".into(),
+        );
+    }
     // Stopping a file doesn't mean they read it.
     let by = |so: bool| {
         let who = file.read_since.as_deref().filter(|_| so);
@@ -413,6 +424,7 @@ fn row(
         found.join("; "),
         match file.since {
             Some(Since::Blocked) => "Now blocked",
+            Some(Since::KeyOff) => "Key turned off",
             Some(Since::Review) => "Needs a reviewer",
             None => "",
         }

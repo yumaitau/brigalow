@@ -1898,7 +1898,7 @@ pub(crate) struct PageTemplate {
     /// What the same person has sent since, while this one waits.
     pub newer: Option<(Uuid, When)>,
     /// A signed file with the same name that's newer than this one, which is signed too.
-    /// The newer one, when it was signed, and whether this one was signed even later because it had to wait.
+    /// The newer one, when it was signed, and whether this one was signed even later.
     pub replaced_by: Option<(Uuid, When, bool)>,
     /// Once this one shouldn't be used: how many other files with its name are signed and still can be.
     pub others: usize,

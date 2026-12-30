@@ -636,10 +636,10 @@ fn waiting(
         .filter(|d| !d.counts && d.actor != p.actor);
     let gone: Vec<_> = gone.map(|d| people.mention(&d.actor)).collect();
     if !gone.is_empty() {
-        rows.push(("No longer counts", text(format!("The approval from {}. When the last approval came, Brigalow couldn\u{2019}t tell that they were still an approver. They can approve it again if they are, or someone else can.", all_of(gone)))));
+        rows.push(("No longer counts", text(format!("The approval from {}. Before signing it, Brigalow checked again, and couldn\u{2019}t tell that they\u{2019}re still an approver. They can approve it again if they are, or someone else can.", all_of(gone)))));
     }
     if asked_again(progress, p) && approval.may_decide(p, now) {
-        rows.push(("Why you again", text("You approved this before, but by the time the last approval came, your organisation\u{2019}s sign-in hadn\u{2019}t confirmed you for 12 hours, or you weren\u{2019}t an approver.")));
+        rows.push(("Why you again", text("You approved this before. When Brigalow checked again, your organisation\u{2019}s sign-in hadn\u{2019}t confirmed you for 12 hours, or you weren\u{2019}t an approver.")));
     }
     rows.push(("Decide by", Value::Time(When(approval.expires_at))));
     Outcome {

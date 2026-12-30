@@ -40,16 +40,19 @@ pub enum Since {
     Review,
     /// Nobody should use it any more.
     Blocked,
+    /// The key that signed it was turned off, which only happens in an emergency.
+    KeyOff,
 }
 impl Since {
     fn as_str(self) -> &'static str {
         match self {
             Self::Review => "review",
             Self::Blocked => "blocked",
+            Self::KeyOff => "key_off",
         }
     }
     fn parse(text: &str) -> Option<Self> {
-        [Self::Review, Self::Blocked]
+        [Self::Review, Self::Blocked, Self::KeyOff]
             .into_iter()
             .find(|s| s.as_str() == text)
     }
@@ -77,8 +80,10 @@ macro_rules! found {
         " FROM brigalow.sign_requests r JOIN brigalow.script_intakes i ON i.org_id=r.org_id AND i.id=r.id
          LEFT JOIN brigalow.rechecks c ON c.org_id=r.org_id AND c.intake_id=r.id
          LEFT JOIN brigalow.folders f ON f.org_id=i.org_id AND f.id=i.folder_id
+         LEFT JOIN brigalow.signing_keys k ON k.org_id=r.org_id AND k.id=(r.record->'policy'->>'key')::uuid
          CROSS JOIN LATERAL (SELECT CASE
              WHEN c.found->>'concern'='harmful' OR c.stopped_reason IS NOT NULL OR r.id=ANY($9) THEN 'blocked'
+             WHEN k.record->>'state' IN ('disabled','retired') THEN 'key_off'
              WHEN c.found->>'concern'='unread' AND c.read_at IS NULL AND i.deleted_at IS NULL THEN 'review' END AS since) s
          WHERE r.org_id=$1 AND r.state='signed' AND r.closed_at IS NOT NULL
            AND ($2::text IS NULL OR i.submitter=$2)
@@ -104,7 +109,8 @@ macro_rules! found {
     };
 }
 /// When the signed upload `i`, with its request `r`, was ready to be signed: at its last approval, or else when its checks
-/// were done. Versions go by this. A file that waited for a service can be signed hours later, after one that corrects it.
+/// were done. A file that waited for a service can be signed hours later. Versions don't go by this, but by when they were
+/// uploaded: reviewers don't approve in that order, and the one that corrects another was still sent after it.
 macro_rules! ready_at {
     () => {
         "least(r.closed_at, coalesce((SELECT max(d.decided_at) FROM brigalow.approval_decisions d
@@ -112,11 +118,101 @@ macro_rules! ready_at {
     };
 }
 pub(crate) use ready_at;
+type Row = (
+    Uuid,
+    Uuid,
+    String,
+    Option<String>,
+    String,
+    String,
+    bool,
+    i64,
+    Option<i64>,
+    bool,
+    bool,
+);
+/// An upload, as far as it matters for telling versions apart. Times are in microseconds.
+#[derive(Debug, Clone)]
+pub(crate) struct Named {
+    pub id: Uuid,
+    project: Uuid,
+    name: String,
+    folder: Option<String>,
+    pub sha256: String,
+    pub submitter: String,
+    pub sent: i64,
+    /// Zero if it hasn't been.
+    signed: i64,
+    /// A person approved it, after hearing that a newer version had been signed.
+    pub asked: bool,
+    stopped: bool,
+}
+impl Named {
+    /// Whether they have the same name in the same project. If both came in folders, they were in the same place there.
+    pub fn like(&self, other: &Self) -> bool {
+        let apart = |(a, b)| a != b;
+        self.project == other.project
+            && self.name == other.name
+            && !self
+                .folder
+                .as_ref()
+                .zip(other.folder.as_ref())
+                .is_some_and(apart)
+    }
+    /// Whether they were in the same place in a folder, or both came by themselves.
+    pub fn same_place(&self, other: &Self) -> bool {
+        self.folder.as_deref().unwrap_or_default() == other.folder.as_deref().unwrap_or_default()
+    }
+}
+/// One of the different files that were signed under a name.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Version {
+    pub sha256: String,
+    /// The highest is the newest.
+    pub place: i64,
+    /// The last time it was uploaded, and when that was signed.
+    pub id: Uuid,
+    signed: i64,
+    stopped: bool,
+}
+/// The different files among these uploads, which have to be in the order they were sent. A version gets its place when it's
+/// first sent, not when it's approved or signed: reviewers don't work in that order, and a file can wait for a service. It
+/// gets a new place if it's sent again after a later one was signed, because then somebody has gone back to it. Sent again
+/// while that one still waits for a reviewer, it's only the same version once more.
+pub(crate) fn versions<'a>(signed: impl Iterator<Item = &'a Named>) -> Vec<Version> {
+    let signed: Vec<&Named> = signed.collect();
+    let mut out: Vec<Version> = vec![];
+    let mut known: HashMap<&str, usize> = HashMap::new();
+    for (at, one) in signed.iter().enumerate() {
+        let Some(version) = known.get(one.sha256.as_str()) else {
+            known.insert(&one.sha256, out.len());
+            out.push(Version {
+                sha256: one.sha256.clone(),
+                place: one.sent,
+                id: one.id,
+                signed: one.signed,
+                stopped: one.stopped,
+            });
+            continue;
+        };
+        let version = &mut out[*version];
+        let since = signed[..at]
+            .iter()
+            .rev()
+            .take_while(|o| o.sent > version.place);
+        let mut later = since.filter(|o| o.sha256 != one.sha256);
+        if later.any(|o| o.signed < one.sent) {
+            version.place = one.sent;
+        }
+        (version.id, version.signed, version.stopped) = (one.id, one.signed, one.stopped);
+    }
+    out
+}
 /// What else has been signed under a file's name, in the same project and the same place in a folder.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Versions {
-    /// The newest one (see `ready_at`) and when it was signed, if this file isn't exactly the same as it. It may well
-    /// replace this one.
+    /// The newest one (see `versions`) and when it was signed, if this file isn't exactly the same as it. It may well replace
+    /// this one.
     pub newest: Option<(Uuid, i64)>,
     /// How many different files there are besides this one that people can still use.
     pub others: usize,
@@ -129,23 +225,51 @@ impl Tenant {
         submitter: Option<&str>,
         listed: &[Uuid],
     ) -> Result<HashMap<Uuid, Versions>, Error> {
+        let (files, signed) = self.named(of, submitter, listed).await?;
+        let mut known: HashMap<_, Vec<Version>> = HashMap::new();
+        let mut out = HashMap::new();
+        for file in &files {
+            let versions = known
+                .entry((file.project, &file.name, &file.folder))
+                .or_insert_with(|| versions(signed.iter().filter(|o| file.like(o))));
+            // One that's been stopped doesn't replace anything.
+            let usable = || versions.iter().filter(|v| !v.stopped);
+            let own = usable().find(|v| v.sha256 == file.sha256).map(|v| v.place);
+            let others = || usable().filter(|v| v.sha256 != file.sha256);
+            let newest = others().max_by_key(|v| v.place);
+            let newest = newest.filter(|v| own.is_none_or(|own| v.place > own));
+            let found = Versions {
+                newest: newest.map(|v| (v.id, v.signed.div_euclid(1_000_000))),
+                others: others().count(),
+            };
+            if found.others > 0 {
+                out.insert(file.id, found);
+            }
+        }
+        Ok(out)
+    }
+    /// These files, and everything that was signed under any of their names, by when it was uploaded.
+    pub(crate) async fn named(
+        &self,
+        of: &[Uuid],
+        submitter: Option<&str>,
+        listed: &[Uuid],
+    ) -> Result<(Vec<Named>, Vec<Named>), Error> {
         let mut tx = self.begin().await?;
-        // One row for each different file, however many times it was signed. Stopping one stops them all.
-        let rows: Vec<(Uuid, Uuid, i64, i64, bool, bool)> = sqlx::query_as(concat!(
-            "SELECT DISTINCT ON (n.id, i.record->>'sha256') n.id, i.id, (extract(epoch FROM ",
-            ready_at!(),
-            ")*1000000)::bigint, floor(extract(epoch FROM r.closed_at))::bigint,
-                    i.record->>'sha256' = n.record->>'sha256',
+        let rows: Vec<Row> = sqlx::query_as(
+            "WITH wanted AS (SELECT DISTINCT project_id, lower(record->>'name') AS name FROM brigalow.script_intakes
+                 WHERE org_id=$1 AND id=ANY($2))
+             SELECT i.id, i.project_id, w.name, lower(i.folder_path), i.record->>'sha256', i.submitter, i.id=ANY($2),
+                    (extract(epoch FROM i.created_at)*1000000)::bigint, CASE WHEN r.state='signed' THEN (extract(epoch FROM r.closed_at)*1000000)::bigint END,
+                    coalesce(r.by_a_person, false) AND coalesce(i.record->'verdict'->'reasons' @> '[{\"rule\":\"older-version\"}]', false),
                     coalesce(c.found->>'concern'='harmful', false) OR c.stopped_reason IS NOT NULL OR i.id=ANY($4)
-             FROM brigalow.script_intakes n
-             JOIN brigalow.script_intakes i ON i.org_id=n.org_id AND i.project_id=n.project_id
-                  AND lower(i.record->>'name')=lower(n.record->>'name')
-             JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id AND r.state='signed' AND r.closed_at IS NOT NULL
+             FROM wanted w
+             JOIN brigalow.script_intakes i ON i.org_id=$1 AND i.project_id=w.project_id AND lower(i.record->>'name')=w.name
+             LEFT JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
              LEFT JOIN brigalow.rechecks c ON c.org_id=i.org_id AND c.intake_id=i.id
-             WHERE n.org_id=$1 AND n.id=ANY($2) AND ($3::text IS NULL OR i.submitter=$3)
-               AND lower(coalesce(i.folder_path,n.folder_path,''))=lower(coalesce(n.folder_path,i.folder_path,''))
-             ORDER BY n.id, i.record->>'sha256', 3 DESC, i.id",
-        ))
+             WHERE i.id=ANY($2) OR (r.state='signed' AND r.closed_at IS NOT NULL AND ($3::text IS NULL OR i.submitter=$3))
+             ORDER BY i.created_at, i.id",
+        )
         .bind(self.org_id)
         .bind(of)
         .bind(submitter)
@@ -153,29 +277,28 @@ impl Tenant {
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
-        let mut out: HashMap<Uuid, Versions> = HashMap::new();
-        let mut own: HashMap<Uuid, i64> = HashMap::new();
-        let mut last: HashMap<Uuid, i64> = HashMap::new();
-        // One that's been stopped doesn't replace anything.
-        for (file, other, at, signed, same, _) in rows.into_iter().filter(|r| !r.5) {
-            if same {
-                own.insert(file, at);
-                continue;
+        let (mut files, mut signed) = (vec![], vec![]);
+        for (id, project, name, folder, sha256, by, wanted, sent, at, asked, stopped) in rows {
+            let one = Named {
+                id,
+                project,
+                name,
+                folder,
+                sha256,
+                submitter: by,
+                sent,
+                signed: at.unwrap_or_default(),
+                asked,
+                stopped,
+            };
+            if at.is_some() && submitter.is_none_or(|s| s == one.submitter) {
+                signed.push(one.clone());
             }
-            let found = out.entry(file).or_default();
-            found.others += 1;
-            if last.get(&file).is_none_or(|last| at > *last) {
-                last.insert(file, at);
-                found.newest = Some((other, signed));
+            if wanted {
+                files.push(one);
             }
         }
-        for (file, found) in &mut out {
-            // If this very file was the last one, nothing has replaced it. Two can be signed in the same second.
-            if own.get(file) >= last.get(file) {
-                found.newest = None;
-            }
-        }
-        Ok(out)
+        Ok((files, signed))
     }
     /// Each signed copy's own fingerprint, for the ones that have been downloaded. There's more than one for a file only if a
     /// newer version of Brigalow puts the copy together differently. This reads the whole audit log, so ask only once.
@@ -342,5 +465,57 @@ impl Tenant {
         .await?;
         tx.commit().await?;
         Ok(counts)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// The newest file, from each upload's contents, when it was sent and when it was signed.
+    fn newest(sent: &[(&str, i64, i64)]) -> String {
+        let named = |(sha256, sent, signed): &(&str, i64, i64)| Named {
+            id: Uuid::new_v4(),
+            project: Uuid::nil(),
+            name: "a.ps1".into(),
+            folder: None,
+            sha256: (*sha256).into(),
+            submitter: "sam".into(),
+            sent: *sent,
+            signed: *signed,
+            asked: false,
+            stopped: false,
+        };
+        let all: Vec<_> = sent.iter().map(named).collect();
+        let found = versions(all.iter());
+        found.into_iter().max_by_key(|v| v.place).unwrap().sha256
+    }
+    #[test]
+    fn the_newest_version_is_the_one_people_mean() {
+        // In order, approved the other way round, and signed hours late.
+        assert_eq!(newest(&[("a", 1, 2), ("b", 3, 4)]), "b");
+        assert_eq!(newest(&[("a", 1, 9), ("b", 3, 4)]), "b");
+        // The old one is only sent again while the new one waits for a reviewer. That doesn't bring it back.
+        assert_eq!(newest(&[("a", 1, 2), ("b", 3, 9), ("a", 5, 6)]), "b");
+        // Somebody went back to it on purpose, and then forward again.
+        assert_eq!(newest(&[("a", 1, 2), ("b", 3, 4), ("a", 5, 6)]), "a");
+        assert_eq!(
+            newest(&[
+                ("a", 1, 2),
+                ("b", 3, 4),
+                ("a", 5, 6),
+                ("a", 7, 8),
+                ("b", 9, 10)
+            ]),
+            "b"
+        );
+        // The same, when the old one had also been sent while the new one waited.
+        assert_eq!(
+            newest(&[("a", 1, 2), ("b", 3, 9), ("a", 5, 6), ("a", 10, 11)]),
+            "a"
+        );
+        // One that waits in between doesn't hide that another was signed.
+        assert_eq!(
+            newest(&[("a", 1, 2), ("c", 3, 4), ("b", 4, 99), ("a", 5, 6)]),
+            "a"
+        );
     }
 }

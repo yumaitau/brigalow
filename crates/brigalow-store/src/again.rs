@@ -297,7 +297,9 @@ impl Tenant {
                  WHEN 'one' THEN c.intake_id=$2
                  WHEN 'blocked' THEN (c.found->>'concern'='harmful' OR c.stopped_reason IS NOT NULL)
                      AND greatest(c.read_at, c.found_at) > clock_timestamp() - interval '14 days'
-                 ELSE c.found->>'concern'='unread' AND c.read_at IS NULL AND i.deleted_at IS NULL END
+                 ELSE c.found->>'concern'='unread' AND c.read_at IS NULL AND i.deleted_at IS NULL
+                     AND NOT EXISTS (SELECT 1 FROM brigalow.sign_requests r JOIN brigalow.signing_keys k ON k.org_id=r.org_id AND k.id=(r.record->'policy'->>'key')::uuid
+                         WHERE r.org_id=c.org_id AND r.id=c.intake_id AND k.record->>'state' IN ('disabled','retired')) END
              ORDER BY c.found_at DESC, c.intake_id LIMIT 1000",
         )
         .bind(self.org_id)
@@ -371,7 +373,9 @@ impl Tenant {
                      WHERE org_id=$1 AND kit IS NOT NULL ORDER BY checked_at DESC LIMIT 1),
                     count(*) FILTER (WHERE (c.found->>'concern'='harmful' OR c.stopped_reason IS NOT NULL)
                                        AND greatest(c.read_at, c.found_at) > clock_timestamp() - interval '14 days'),
-                    count(*) FILTER (WHERE c.found->>'concern'='unread' AND c.read_at IS NULL AND i.deleted_at IS NULL)
+                    count(*) FILTER (WHERE c.found->>'concern'='unread' AND c.read_at IS NULL AND i.deleted_at IS NULL
+                     AND NOT EXISTS (SELECT 1 FROM brigalow.sign_requests r JOIN brigalow.signing_keys k ON k.org_id=r.org_id AND k.id=(r.record->'policy'->>'key')::uuid
+                         WHERE r.org_id=c.org_id AND r.id=c.intake_id AND k.record->>'state' IN ('disabled','retired')))
              FROM brigalow.rechecks c JOIN brigalow.script_intakes i ON i.org_id=c.org_id AND i.id=c.intake_id
              WHERE c.org_id=$1 AND c.found IS NOT NULL",
         )
@@ -452,37 +456,55 @@ impl Tenant {
         };
         Ok(rows.into_iter().map(file).collect())
     }
-    /// Whether this is exactly a version that was signed before, and a different one has been signed since under its name.
+    /// Whether this is exactly a version that was signed before, and a different one that was sent later has been signed
+    /// under its name.
     /// Signing this would bring the old one back. A person is asked about each file only once: after they've said yes, only
     /// a version that's new since then counts. Nor is a build asked about its own file, which it may send every time, just
     /// because somebody else has one with the same name.
     pub async fn replaced(&self, id: Uuid) -> Result<bool, Error> {
+        use crate::register::{versions, Named};
+        let (files, signed) = self.named(&[id], None, &[]).await?;
+        let Some(file) = files.first() else {
+            return Ok(false);
+        };
+        let signed: Vec<&Named> = signed
+            .iter()
+            .filter(|o| o.id != id && file.like(o))
+            .collect();
+        let versions = versions(signed.iter().copied());
+        let Some(before) = versions.iter().find(|v| v.sha256 == file.sha256) else {
+            return Ok(false);
+        };
+        fn of<'a>(all: &'a [&'a Named], sha256: &'a str) -> impl Iterator<Item = &'a Named> {
+            all.iter().copied().filter(move |o| o.sha256 == sha256)
+        }
+        let build = self.sent_by_a_build(id).await?;
+        let its_own = |sha256: &str| of(&signed, sha256).any(|o| o.submitter == file.submitter);
+        let asked = of(&signed, &file.sha256)
+            .filter(|o| o.asked)
+            .map(|o| o.sent)
+            .max();
+        Ok(versions
+            .iter()
+            .filter(|v| v.sha256 != file.sha256 && v.place > before.place)
+            .any(|v| {
+                let first = of(&signed, &v.sha256).map(|o| o.sent).min();
+                (asked.is_none() || first > asked)
+                    && (its_own(&v.sha256) || !(build && its_own(&file.sha256)))
+            }))
+    }
+    async fn sent_by_a_build(&self, id: Uuid) -> Result<bool, Error> {
         let mut tx = self.begin().await?;
-        let found = sqlx::query_scalar(concat!(
-            "WITH named AS (
-                 SELECT i.submitter, i.record->>'sha256' AS sha256, ",
-            crate::register::ready_at!(),
-            " AS at, r.by_a_person
-                        AND i.record->'verdict'->'reasons' @> '[{\"rule\":\"older-version\"}]' AS asked,
-                        n.submitter AS sender, n.record->>'sha256' AS sent, (n.record->'principal'->>'human')::boolean AS human
-                 FROM brigalow.script_intakes n
-                 JOIN brigalow.script_intakes i ON i.org_id=n.org_id AND i.project_id=n.project_id AND i.id<>n.id
-                      AND lower(i.record->>'name')=lower(n.record->>'name')
-                      AND lower(coalesce(i.folder_path,n.folder_path,''))=lower(coalesce(n.folder_path,i.folder_path,''))
-                 JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id AND r.state='signed' AND r.closed_at IS NOT NULL
-                 WHERE n.org_id=$1 AND n.id=$2),
-             before AS (SELECT max(at) AS at, max(at) FILTER (WHERE asked) AS asked,
-                               coalesce(bool_or(submitter=sender AND NOT human), false) AS own FROM named WHERE sha256=sent),
-             since AS (SELECT min(at) AS first, max(at) AS last, bool_or(submitter=sender) AS own FROM named WHERE sha256<>sent GROUP BY sha256)
-             SELECT EXISTS (SELECT 1 FROM before b, since s WHERE s.last > b.at AND (b.asked IS NULL OR s.first > b.asked)
-                 AND (s.own OR NOT b.own))",
-        ))
+        let human: Option<bool> = sqlx::query_scalar(
+            "SELECT (record->'principal'->>'human')::boolean FROM brigalow.script_intakes WHERE org_id=$1 AND id=$2",
+        )
         .bind(self.org_id)
         .bind(id)
-        .fetch_one(&mut *tx)
-        .await?;
+        .fetch_optional(&mut *tx)
+        .await?
+        .flatten();
         tx.commit().await?;
-        Ok(found)
+        Ok(human == Some(false))
     }
     /// When a person last approved a file that's exactly this one, after being told it was like one that had been stopped.
     pub async fn approved_like_stopped(&self, id: Uuid) -> Result<Option<i64>, Error> {

@@ -243,11 +243,11 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
     assert_eq!(settle(f, author, wrong).await["status"], "signed");
     let right = send(f, author, "Get-Late.ps1", b"Write-Output 'right'\r\n").await;
     assert_eq!(settle(f, author, right).await["status"], "signed");
-    sqlx::query("UPDATE brigalow.sign_requests SET closed_at=(SELECT closed_at FROM brigalow.sign_requests WHERE id=$2)+interval '1 millisecond' WHERE id=$1")
+    sqlx::query("UPDATE brigalow.sign_requests SET closed_at=(SELECT closed_at FROM brigalow.sign_requests WHERE id=$2)+interval '2 seconds' WHERE id=$1")
         .bind(wrong).bind(right).execute(&f.admin).await.unwrap();
-    assert!(page(author, wrong)
-        .await
-        .contains("A newer file with this name"));
+    let late = page(author, wrong).await;
+    assert!(late.contains("A newer file with this name"));
+    assert!(late.contains("signed after that, but it was uploaded first"));
     assert!(!page(author, right)
         .await
         .contains("A newer file with this name"));
@@ -289,6 +289,45 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
         "{compared}"
     );
     withdraw_waiting(f, next).await;
+
+    // A reviewer who approves the correction first, and the file it corrects after that, doesn't make the wrong one the newest.
+    let mut sent = vec![];
+    for content in [&b"RISKY wrong\r\n"[..], b"RISKY right\r\n"] {
+        let id = send(f, author, "Get-Order.ps1", content).await;
+        assert_eq!(settle(f, author, id).await["status"], "awaiting_approval");
+        sent.push(id);
+    }
+    for id in [sent[1], sent[0]] {
+        assert_eq!(approve_in_browser(f, reviewer, id).await.0, 303);
+        assert_eq!(settle(f, author, id).await["status"], "signed");
+    }
+    // The old one is sent again while a fix waits for a reviewer. The fix is still the newer one, and what it's compared with.
+    let old: &[u8] = b"Write-Output 'before the fix'\r\n";
+    let first = send(f, author, "Get-Fix.ps1", old).await;
+    assert_eq!(settle(f, author, first).await["status"], "signed");
+    let fix = send(f, author, "Get-Fix.ps1", b"RISKY fix\r\n").await;
+    assert_eq!(settle(f, author, fix).await["status"], "awaiting_approval");
+    let again = send(f, author, "Get-Fix.ps1", old).await;
+    assert_eq!(settle(f, author, again).await["status"], "signed");
+    assert_eq!(approve_in_browser(f, reviewer, fix).await.0, 303);
+    assert_eq!(settle(f, author, fix).await["status"], "signed");
+    let newer = "A newer file with this name";
+    assert!(!page(author, fix).await.contains(newer));
+    assert!(page(author, again).await.contains(newer));
+    let reverted = send(f, author, "Get-Fix.ps1", old).await;
+    assert_eq!(
+        settle(f, author, reverted).await["status"],
+        "awaiting_approval"
+    );
+    assert!(page(reviewer, reverted).await.contains("RISKY fix"));
+    // The reviewer agrees to go back, so now the old one is the newest.
+    assert_eq!(approve_in_browser(f, reviewer, reverted).await.0, 303);
+    assert_eq!(settle(f, author, reverted).await["status"], "signed");
+    assert!(page(author, fix).await.contains(newer));
+    assert!(!page(author, reverted).await.contains(newer));
+    let wrong = page(author, sent[0]).await;
+    assert!(wrong.contains(newer));
+    assert!(!page(author, sent[1]).await.contains(newer));
 
     // Bringing back a version that nobody stopped is asked about once. After that, only a newer version makes it old again.
     let (a, b): (&[u8], &[u8]) = (b"Write-Output 'a'\r\n", b"Write-Output 'b'\r\n");

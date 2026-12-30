@@ -24,7 +24,7 @@ pub struct Listed {
     pub blocked_since: bool,
 }
 impl Listed {
-    /// When it was ready to be signed, if it has been. The same as `ready_at!`: versions go by this.
+    /// When it was ready to be signed, if it has been. The same as `ready_at!`.
     pub fn ready_at(&self) -> Option<i64> {
         let request = self.request.as_ref()?;
         let approvals = request.decisions.iter();
@@ -320,6 +320,26 @@ impl Tenant {
         which: Earlier,
         submitter: Option<&str>,
     ) -> Result<Option<(Listed, Option<Vec<u8>>)>, Error> {
+        let newest = match which {
+            Earlier::Signed => {
+                let (files, signed) = self.named(&[of], submitter, &[]).await?;
+                let Some(file) = files.first() else {
+                    return Ok(None);
+                };
+                let before = |same_place: bool| {
+                    let like = signed.iter().filter(move |o| {
+                        o.sent < file.sent && file.like(o) && (!same_place || o.same_place(file))
+                    });
+                    let all = crate::register::versions(like);
+                    all.into_iter().max_by_key(|v| v.place).map(|v| v.id)
+                };
+                match before(true).or_else(|| before(false)) {
+                    Some(id) => Some(id),
+                    None => return Ok(None),
+                }
+            }
+            Earlier::Refused => None,
+        };
         let mut tx = self.begin().await?;
         let row: Option<Stored> = sqlx::query_as(concat!(
             "SELECT i.record, i.content, floor(extract(epoch FROM i.created_at))::bigint,
@@ -330,19 +350,17 @@ impl Tenant {
                   AND lower(i.record->>'name')=lower(n.record->>'name') AND i.created_at < n.created_at
              JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
              WHERE n.org_id=$1 AND n.id=$2 AND ($3::text IS NULL OR i.submitter=$3)
-               AND CASE WHEN $4 THEN r.state='signed'
+               AND CASE WHEN $4::uuid IS NOT NULL THEN i.id=$4
                    ELSE r.state='rejected' AND r.record->>'failure'='approval_denied' END
                AND lower(coalesce(i.folder_path,n.folder_path,''))=lower(coalesce(n.folder_path,i.folder_path,''))
              ORDER BY lower(coalesce(i.folder_path,''))=lower(coalesce(n.folder_path,'')) DESC,
-                 CASE WHEN $4 THEN ",
-            crate::register::ready_at!(),
-            " ELSE r.closed_at END DESC, i.id
+                 r.closed_at DESC, i.id
              LIMIT 1"
         ))
         .bind(self.org_id)
         .bind(of)
         .bind(submitter)
-        .bind(matches!(which, Earlier::Signed))
+        .bind(newest)
         .fetch_optional(&mut *tx)
         .await?;
         tx.commit().await?;

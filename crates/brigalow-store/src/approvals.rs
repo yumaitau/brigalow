@@ -234,7 +234,8 @@ impl Tenant {
         now: i64,
     ) -> Result<bool, Error> {
         let key = request.key.as_ref().ok_or(Error::Invalid)?;
-        if !key.offline {
+        // It was given a place before it had to wait and was approved again.
+        if !key.offline || request.window.is_some() {
             return Ok(true);
         }
         let row:Option<(Json<ReleaseWindow>,i64)>=sqlx::query_as("SELECT record,used FROM brigalow.release_windows WHERE org_id=$1 AND key_id=$2 AND project_id=$3 AND NOT closed AND (record->>'starts_at')::bigint<=$4 AND (record->>'ends_at')::bigint>$4 AND (record->>'cap' IS NULL OR used<(record->>'cap')::bigint) ORDER BY id LIMIT 1 FOR UPDATE").bind(self.org_id).bind(key.key.id).bind(key.project).bind(now).fetch_optional(&mut **tx).await?;
@@ -375,7 +376,7 @@ impl Tenant {
             .execute(&mut *tx)
             .await?;
         } else {
-            sqlx::query(
+            let saved = sqlx::query(
                 "INSERT INTO brigalow.approval_decisions (org_id,request_id,actor,decision,reason) VALUES ($1,$2,$3,$4,$5)
                  ON CONFLICT (org_id,request_id,actor) DO NOTHING",
             )
@@ -389,6 +390,10 @@ impl Tenant {
             .bind(&reason)
             .execute(&mut *tx)
             .await?;
+            // Their first approval keeps its time. `wait_for_service` counts from this one all the same.
+            if let (0, Some(approval)) = (saved.rows_affected(), request.approval.as_mut()) {
+                approval.expires_at = now + i64::from(approval.rule.ttl_seconds);
+            }
         }
         let mut details = serde_json::json!({"decision":decision,"reason":reason});
         if changed {
@@ -574,6 +579,57 @@ impl Tenant {
             .await?;
         tx.commit().await?;
         Ok(request)
+    }
+    /// Looks at everyone who approved this upload again, now that it's waited for a service and is about to be signed. Someone
+    /// may have been blocked meanwhile, or taken out of the group, which Brigalow only hears about when they sign in. If too
+    /// few are left, it goes back to the reviewers. `None` if it can be signed, or this server doesn't have it any more.
+    pub async fn ask_again(&self, id: Uuid, mark: Uuid) -> Result<Option<SignRequest>, Error> {
+        let mut tx = self.begin().await?;
+        self.lock_audit(&mut tx).await?;
+        let row: Option<Json<SignRequest>> = sqlx::query_scalar(
+            "SELECT record FROM brigalow.sign_requests
+             WHERE org_id=$1 AND id=$2 AND claim=$3 AND dispatched AND state='signing' FOR UPDATE",
+        )
+        .bind(self.org_id)
+        .bind(id)
+        .bind(mark)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(Json(mut request)) = row else {
+            return Ok(None);
+        };
+        let Some(approval) = request.approval.as_mut() else {
+            return Ok(None);
+        };
+        let earlier: Vec<String> = approval.decisions.keys().cloned().collect();
+        let lapsed = self.lapsed(&mut tx, &earlier).await?;
+        for (actor, _) in &lapsed {
+            approval.decisions.remove(actor);
+        }
+        let now = Self::now(&mut tx).await?;
+        if lapsed.is_empty() || approval.status(now) == Status::Approved {
+            return Ok(None);
+        }
+        // They have as long as they had the first time, however late it is. Whatever else had to pass is asked again too.
+        approval.expires_at = now + i64::from(approval.rule.ttl_seconds);
+        request.gate_results.clear();
+        for (actor, why) in lapsed {
+            let details = serde_json::json!({"approver":actor,"reason":why});
+            self.append(
+                &mut tx,
+                "system",
+                "approval.lapsed",
+                &id.to_string(),
+                details,
+            )
+            .await?;
+        }
+        request.failure = None;
+        request.state = RequestState::AwaitingApproval;
+        self.persist_request(&mut tx, &request, "system", "request.awaiting_approval")
+            .await?;
+        tx.commit().await?;
+        Ok(Some(request))
     }
     /// Which of these approvers can't be counted now, and why.
     async fn lapsed(

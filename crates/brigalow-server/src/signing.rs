@@ -309,6 +309,22 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
             return Ok(Some(next));
         }
     };
+    if request.failure.is_some() {
+        // It waited, for up to a day. Were it signed straight away, this would have been settled when it was approved.
+        match persist(|| tenant.ask_again(id, mark), &SAVE_AGAIN[..5]).await {
+            (Ok(None), false) => {}
+            (Ok(Some(_)), _) => return Ok(None),
+            // It may have gone back to the reviewers, with only the answer lost. If not, it's tried again.
+            (Ok(None), true) => {
+                put_back(&tenant, id, mark).await;
+                return Ok(None);
+            }
+            (Err(e), _) => {
+                put_back(&tenant, id, mark).await;
+                return Err(e.into());
+            }
+        }
+    }
     let (still, _) = persist(|| unchanged(&tenant, id, &request), &SAVE_AGAIN[..5]).await;
     let result = match still {
         Ok(Still::Good) => match still_away(state, &request).await {

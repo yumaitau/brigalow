@@ -29,7 +29,7 @@
 {% endif %}
 {% if let Some((other, at, late)) = &replaced_by %}
 <section class="panel" data-tone="warn" aria-labelledby="replaced-heading">
-<div class="panel-header panel-header-row"><div><h2 id="replaced-heading">A newer file with this name has been signed</h2><p>It was signed {{ at }}. {% if *late %}This one was signed after that because it had to wait for a service, but it was ready first. {% endif %}If it replaced this one, use that. Windows still runs copies of this one, because its signature is still good.</p></div><a data-slot="button" href="/orgs/{{ shell.org }}/scripts/{{ other }}">See the newer file</a></div>
+<div class="panel-header panel-header-row"><div><h2 id="replaced-heading">A newer file with this name has been signed</h2><p>It was signed {{ at }}. {% if *late %}This one was signed after that, but it was uploaded first. {% endif %}If it replaced this one, use that. Windows still runs copies of this one, because its signature is still good.</p></div><a data-slot="button" href="/orgs/{{ shell.org }}/scripts/{{ other }}">See the newer file</a></div>
 </section>
 {% endif %}
 {% if others > 0 %}
@@ -107,10 +107,10 @@
 {% when Found::SameCode %}<p class="panel-body">The code is the same. {% if kind == Kind::Macros %}Brigalow didn’t compare cells, text or pictures.{% else %}Only its line endings, or how it’s saved, are different.{% endif %}</p>
 {% when Found::Unlike %}<p class="panel-body">Almost nothing in it matches that version. Read it as new, and ask why it has the same name.</p>
 {% when Found::TooLong %}<p class="panel-body">They’re too long to compare here, so read it as new.</p>
-{% when Found::Changed { parts, more, cut, .. } %}<p class="panel-body">{% if *more > 0 %}<b>{{ more }} more changed line{% if *more != 1 %}s don’t{% else %} doesn’t{% endif %} fit here, so read the whole {{ noun }} below.</b> {% endif %}{% if *cut %}<b>A changed line is too long to show in full. Download it to read the rest.</b> {% endif %}<span class="key" data-mark="added">+ added</span> <span class="key" data-mark="removed">− removed</span> Other lines are the same.</p>
+{% when Found::Changed { parts, more, cut, spaces, .. } %}<p class="panel-body">{% if *spaces > 0 %}<b>{{ spaces }} other line{% if *spaces != 1 %}s differ{% else %} differs{% endif %} only in the spaces at the start or end.</b> They aren’t shown here. That can still change text that goes over several lines. {% endif %}{% if *more > 0 %}<b>{{ more }} more changed line{% if *more != 1 %}s don’t{% else %} doesn’t{% endif %} fit here, so read the whole {{ noun }} below.</b> {% endif %}{% if *cut %}<b>A changed line is too long to show in full. Download it to read the rest.</b> {% endif %}<span class="key" data-mark="added">+ added</span> <span class="key" data-mark="removed">− removed</span> {% if *spaces == 0 %}Other lines are the same.{% endif %}</p>
 {% for part in parts %}<h3 class="source-name"><a href="{{ part.href }}">{{ part.place }}</a></h3>
 <ol class="source changes" aria-label="Changes near {{ part.place }}">{% for l in &part.lines %}<li data-mark="{{ l.mark.name() }}"{% if let Some(n) = l.number %} value="{{ n }}"{% else %} data-plain{% endif %}><span class="sign" aria-hidden="true">{{ l.mark.sign() }}</span><span class="unseen">{{ l.mark.spoken() }}</span><code>{% for (changed, piece) in &l.text %}{% if *changed %}<mark>{{ piece }}</mark>{% else %}{{ piece }}{% endif %}{% endfor %}</code></li>{% endfor %}</ol>{% endfor %}
-<p class="panel-body">{% if *more == 0 && !*cut %}That’s every change{% if kind == Kind::Macros %} to the code and forms. Brigalow didn’t compare cells, text or pictures{% endif %}. {% endif %}A small change can use something that was already there, so read what’s around it too.</p>{% endmatch %}
+<p class="panel-body">{% if *more == 0 && !*cut %}That’s every {% if *spaces > 0 %}other {% endif %}change{% if kind == Kind::Macros %} to the code and forms. Brigalow didn’t compare cells, text or pictures{% endif %}. {% endif %}A small change can use something that was already there, so read what’s around it too.</p>{% endmatch %}
 </section>
 {% endif %}
 {% if deleted.is_none() && (kind != Kind::Program || !modules.is_empty()) %}

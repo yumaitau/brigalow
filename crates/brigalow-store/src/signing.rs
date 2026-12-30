@@ -125,7 +125,9 @@ impl Tenant {
         let first: Option<(String, bool)> = sqlx::query_as(
             "WITH ready AS (
                  SELECT r.id, r.record->>'failure' AS was, greatest(i.checked_at, (SELECT max(d.decided_at)
-                     FROM brigalow.approval_decisions d WHERE d.org_id=r.org_id AND d.request_id=r.id)) AS at
+                     FROM brigalow.approval_decisions d WHERE d.org_id=r.org_id AND d.request_id=r.id),
+                     -- When it was last put to the reviewers, or somebody approved it a second time.
+                     to_timestamp((r.record->'approval'->>'expires_at')::bigint - (r.record->'approval'->'rule'->>'ttl_seconds')::bigint)) AS at
                  FROM brigalow.sign_requests r JOIN brigalow.script_intakes i ON i.org_id=r.org_id AND i.id=r.id
                  WHERE r.org_id=$1 AND r.id=$2)
              UPDATE brigalow.sign_requests r SET dispatched=false, claim=NULL,

@@ -1326,6 +1326,11 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     let off = String::from_utf8(off.2).unwrap();
     assert!(off.contains("Downloads of this script have stopped"));
     assert!(off.contains("turned off the key that signed it"));
+    // The list and the spreadsheet say so too, or the report on a file server would call these files current.
+    let listed = read(&reviewer, format!("/orgs/{org}/signed")).await;
+    assert!(listed.contains("Key turned off"));
+    let sheet = read(&reviewer, format!("/orgs/{org}/signed/export")).await;
+    assert!(sheet.contains("\"Key turned off\",\"The key that signed it has been turned off."));
     assert!(!off.contains("The signed copy is ready") && !off.contains(&download));
     // So do the pages people upload from, before they wait for checks that can't end in a signature.
     assert_eq!(warned(&author).await, 3);
@@ -1703,10 +1708,101 @@ async fn a_file_waits_while_a_service_is_away(
         .await
         .unwrap();
 
-    // A server that stopped in the middle of another try changes nothing.
-    let id = approved("Wait-Restart.ps1", "1 minute").await;
     let cut_off = "UPDATE brigalow.sign_requests SET record=jsonb_set(record,'{failure}','\"timestamp_unavailable\"'),
         dispatched=true, claim=gen_random_uuid(), dispatch_at=clock_timestamp() WHERE org_id=$1 AND id=$2";
+    // An approver who was only taken out of the group: Brigalow can't know, but nobody has confirmed them for 12 hours. The
+    // file goes back to the reviewers instead of being signed. An hour less, and the approval still counts.
+    let name = "script-reviewer";
+    for (hours, signed) in [(11, true), (13, false)] {
+        let file = format!("Wait-Left-{hours}.ps1");
+        let sent = upload(f, author, &[(&file, b"RISKY while someone leaves\r\n")]).await;
+        let id = id_from(&sent.1);
+        assert_eq!(settle(f, author, id).await["status"], "awaiting_approval");
+        run("UPDATE brigalow.sign_requests SET record=jsonb_set(record,'{policy,timestamp}','\"required\"') WHERE org_id=$1 AND id=$2", id).await.unwrap();
+        let decided = tenant
+            .decide(
+                &brigalow_core::rbac::Principal {
+                    actor: name.into(),
+                    roles: [Role::Approver].into(),
+                    ..tenant.intake(id).await.unwrap().unwrap().0.intake.principal
+                },
+                id,
+                brigalow_core::approvals::Decision::Approve,
+                None,
+                true,
+            )
+            .await
+            .unwrap();
+        assert_eq!(decided.state, brigalow_core::policy::RequestState::Signing);
+        run(cut_off, id).await.unwrap();
+        // It was sent, checked and approved long ago, and the reviewers' time to decide has gone.
+        run("UPDATE brigalow.script_intakes SET checked_at=clock_timestamp()-interval '30 hours' WHERE org_id=$1 AND id=$2", id).await.unwrap();
+        run("UPDATE brigalow.approval_decisions SET decided_at=clock_timestamp()-interval '30 hours' WHERE org_id=$1 AND request_id=$2", id).await.unwrap();
+        run("UPDATE brigalow.sign_requests SET record=jsonb_set(record,'{approval,expires_at}','1000000') WHERE org_id=$1 AND id=$2", id).await.unwrap();
+        let seen = "UPDATE brigalow.people SET seen_at=clock_timestamp()-make_interval(hours=>$3) WHERE org_id=$1 AND actor=$2";
+        sqlx::query(seen)
+            .bind(org)
+            .bind(name)
+            .bind(hours)
+            .execute(&f.admin)
+            .await
+            .unwrap();
+        brigalow_server::signing::recover_jobs(&back, org)
+            .await
+            .unwrap();
+        let mut after = settle(f, author, id).await;
+        for _ in 0..100 {
+            if after["failure"].is_null() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            after = settle(f, author, id).await;
+        }
+        assert_eq!(
+            after["status"],
+            if signed {
+                "signed"
+            } else {
+                "awaiting_approval"
+            },
+            "{after}"
+        );
+        if signed {
+            continue;
+        }
+        assert_eq!(
+            (&after["failure"], &after["waiting_for"]),
+            (&Value::Null, &Value::Null)
+        );
+        let why: Value = sqlx::query_scalar("SELECT entry->'details' FROM brigalow.audit_entries WHERE org_id=$1 AND entry->>'subject'=$2::text AND entry->>'action'='approval.lapsed'")
+            .bind(org).bind(id).fetch_one(&f.admin).await.unwrap();
+        assert_eq!(why, json!({"approver":name,"reason":"not_confirmed"}));
+        // They're still an approver after all, and say so again.
+        sqlx::query(seen)
+            .bind(org)
+            .bind(name)
+            .bind(0)
+            .execute(&f.admin)
+            .await
+            .unwrap();
+        assert_eq!(approve_in_browser(f, reviewer, id).await.0, 303);
+        // The server behind that page has no timestamp service.
+        for _ in 0..100 {
+            if !settle(f, author, id).await["waiting_for"].is_null() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        run("UPDATE brigalow.sign_requests SET dispatch_at=clock_timestamp() WHERE org_id=$1 AND id=$2", id).await.unwrap();
+        brigalow_server::signing::recover_jobs(&back, org)
+            .await
+            .unwrap();
+        let done = finished(f, org, id).await;
+        assert_eq!(done.state, brigalow_core::policy::RequestState::Signed);
+    }
+
+    // A server that stopped in the middle of another try changes nothing.
+    let id = approved("Wait-Restart.ps1", "1 minute").await;
     run(cut_off, id).await.unwrap();
     brigalow_server::signing::recover_jobs(&back, org)
         .await
@@ -1757,6 +1853,7 @@ async fn a_file_waits_while_a_service_is_away(
     }
 
     let id = approved("Wait-Too-Long.ps1", "25 hours").await;
+    run("UPDATE brigalow.sign_requests SET record=jsonb_set(record,'{approval,expires_at}','1000000') WHERE org_id=$1 AND id=$2", id).await.unwrap();
     run("UPDATE brigalow.script_intakes SET checked_at=clock_timestamp()-interval '26 hours' WHERE org_id=$1 AND id=$2", id).await.unwrap();
     brigalow_server::signing::recover_jobs(&away, org)
         .await

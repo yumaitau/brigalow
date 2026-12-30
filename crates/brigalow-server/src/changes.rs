@@ -68,9 +68,18 @@ pub(crate) enum Found {
         more: usize,
         /// Part of a changed line was too long to show.
         cut: bool,
+        /// Other lines that differ only in the spaces at their start or end. Only counted if there are too many to show.
+        spaces: usize,
     },
 }
 impl Found {
+    /// How many lines were added or removed.
+    fn size(&self) -> usize {
+        match self {
+            Self::Changed { added, removed, .. } => added + removed,
+            _ => usize::MAX,
+        }
+    }
     /// "3 lines added and 1 removed"
     pub(crate) fn tally(&self) -> String {
         let Self::Changed { added, removed, .. } = self else {
@@ -78,6 +87,7 @@ impl Found {
         };
         let lines = |n: usize| if n == 1 { "line" } else { "lines" };
         match (*added, *removed) {
+            (0, 0) => "No line has different code".into(),
             (n, 0) => format!("{n} {} added, and none removed", lines(n)),
             (0, n) => format!("{n} {} removed, and none added", lines(n)),
             (a, r) => format!("{a} {} added and {r} removed", lines(a)),
@@ -140,15 +150,56 @@ fn compare(old: &str, new: &Reading, showing: usize) -> Found {
     if before.len().max(after.len()) > MOST_LINES {
         return Found::TooLong;
     }
+    let found = differences(&before, &after, new, showing, |l| l);
+    if let Found::Changed { more: 0, .. } = found {
+        return found;
+    }
+    let small = found.size();
+    // Somebody may have indented the whole file. One real change among thousands of those is what a reviewer has to see.
+    match differences(&before, &after, new, showing, without_spaces) {
+        better @ Found::Changed { .. } if better.size() < small => better,
+        _ => found,
+    }
+}
+/// A line without the spaces around it, unless they decide what the code around it means: where text over several lines ends,
+/// and after a mark that carries a line on.
+fn without_spaces(line: &str) -> &str {
+    let bare = line.trim_matches([' ', '\t']);
+    let matters = ["'@", "\"@", "@'", "@\""]
+        .iter()
+        .any(|mark| bare.contains(mark))
+        || bare.ends_with('`');
+    if matters {
+        line
+    } else {
+        bare
+    }
+}
+/// `as_seen` is what two lines have to share to count as the same. What's shown is always the whole line.
+fn differences(
+    before: &[&str],
+    after: &[&str],
+    new: &Reading,
+    showing: usize,
+    as_seen: fn(&str) -> &str,
+) -> Found {
+    let old_lines: Vec<&str> = before.iter().map(|l| as_seen(l)).collect();
+    let new_lines: Vec<&str> = after.iter().map(|l| as_seen(l)).collect();
     let diff = TextDiff::configure()
         .algorithm(Algorithm::Patience)
         .timeout(PATIENCE)
-        .diff_slices(&before, &after);
+        .diff_slices(&old_lines, &new_lines);
     if diff.ratio() < 0.3 && before.len() + after.len() > 20 {
         return Found::Unlike;
     }
     let (mut added, mut removed, mut shown, mut more) = (0, 0, 0, 0);
     let (mut parts, mut cut) = (vec![], false);
+    // Lines that are taken to be the same, and aren't quite.
+    let mut spaces = 0;
+    for op in diff.ops().iter().filter(|op| op.tag() == DiffTag::Equal) {
+        let pairs = op.old_range().zip(op.new_range());
+        spaces += pairs.filter(|(o, n)| before[*o] != after[*n]).count();
+    }
     for group in diff.grouped_ops(AROUND) {
         let mut lines = vec![];
         for op in &group {
@@ -166,7 +217,11 @@ fn compare(old: &str, new: &Reading, showing: usize) -> Found {
                     continue;
                 }
                 shown += 1;
-                let text = change.value();
+                let text = match (change.old_index(), change.new_index()) {
+                    (_, Some(i)) => after[i],
+                    (Some(i), None) => before[i],
+                    (None, None) => change.value(),
+                };
                 cut |= mark != Mark::Same && text.chars().nth(LONGEST_LINE).is_some();
                 // Where some lines took the place of others, each is held up against the one it's most like.
                 let other = match (mark, change.old_index(), change.new_index()) {
@@ -196,6 +251,7 @@ fn compare(old: &str, new: &Reading, showing: usize) -> Found {
         parts,
         more,
         cut,
+        spaces,
     }
 }
 /// How much two lines have in common, in bytes of the first: from the start, and then back from the end.
@@ -419,6 +475,7 @@ mod tests {
                 parts,
                 more,
                 cut,
+                ..
             } => Seen {
                 added,
                 removed,
@@ -477,6 +534,81 @@ mod tests {
         let shown = lines().filter(|l| l.mark != Mark::Same).count();
         assert_eq!((s.added, s.removed, shown + s.more), (1000, 1000, 2000));
         assert!(s.more > 0 && lines().count() <= MOST_SHOWN);
+    }
+    #[test]
+    fn a_tidy_up_cant_hide_a_change() {
+        let old = body(4000);
+        let mut lines: Vec<String> = old.lines().map(|l| format!("    {l}")).collect();
+        lines[3000] = "\tStop-Computer payroll".into();
+        let found = compare(&old, &script(&lines.join("\r\n")), 1);
+        let Found::Changed {
+            added: 1,
+            removed: 1,
+            parts,
+            more: 0,
+            spaces: 3999,
+            ..
+        } = &found
+        else {
+            panic!("{found:?}");
+        };
+        assert_eq!(parts[0].place, "Line 3001");
+        let added = parts[0].lines.iter().find(|l| l.mark == Mark::Added);
+        assert_eq!(text(added.unwrap()).trim(), "Stop-Computer payroll");
+        // Only a tidy-up. And where spaces decide what's code and what's text, a line that moved is a change like any other.
+        let tidy = |l: &str| format!("  {l}\r\n");
+        let all: String = old.lines().map(tidy).collect();
+        let found = compare(&old, &script(&all), 1);
+        assert!(matches!(
+            found,
+            Found::Changed {
+                added: 0,
+                removed: 0,
+                spaces: 4000,
+                ..
+            }
+        ));
+        assert_eq!(found.tally(), "No line has different code");
+        let quoted = format!("$a = @'\r\n  '@\r\nStop-Computer\r\n'@\r\n{old}");
+        let ended: String = quoted
+            .lines()
+            .map(|l| {
+                if l == "  '@" {
+                    "'@\r\n".into()
+                } else {
+                    tidy(l)
+                }
+            })
+            .collect();
+        let Found::Changed { parts, .. } = compare(&quoted, &script(&ended), 1) else {
+            panic!();
+        };
+        assert!(parts[0]
+            .lines
+            .iter()
+            .any(|l| l.mark == Mark::Added && text(l) == "'@"));
+        // Lines are counted where they are, even if the same one is somewhere else in the file.
+        let braces = format!("{{\r\n}}\r\n    }}\r\n{old}");
+        let all: String = braces.lines().map(|l| format!("    {l}\r\n")).collect();
+        let found = compare(&braces, &script(&all), 1);
+        assert!(
+            matches!(
+                found,
+                Found::Changed {
+                    added: 0,
+                    removed: 0,
+                    spaces: 4003,
+                    ..
+                }
+            ),
+            "{found:?}"
+        );
+        // A small one is shown as it is, spaces and all.
+        let s = seen(
+            "Get-Date\r\nGet-Host\r\n",
+            &script("Get-Date\r\n  Get-Host\r\n"),
+        );
+        assert_eq!((s.added, s.removed), (1, 1));
     }
     #[test]
     fn a_change_that_cannot_be_seen_is_pointed_out() {
