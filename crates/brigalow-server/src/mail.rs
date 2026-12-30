@@ -306,7 +306,12 @@ pub(crate) struct Section {
     pub heading: &'static str,
     pub button: &'static str,
     pub items: Vec<Item>,
+    /// How many more there are than fit, and where to see them all.
+    pub more: usize,
+    pub all: String,
 }
+/// How many of one kind a message lists. After an outage there can be hundreds, and nobody reads that far.
+const MOST_LISTED: usize = 30;
 #[derive(Template)]
 #[template(path = "mail.html")]
 pub(crate) struct MailTemplate {
@@ -494,7 +499,8 @@ impl Mailer {
             }
         }
         let mut told = BTreeSet::new();
-        let lapsed: BTreeSet<_> = tenant.lapsed_approvals().await?.into_iter().collect();
+        let lapsed = tenant.lapsed_approvals().await?.into_iter();
+        let lapsed: BTreeSet<Uuid> = lapsed.map(|(id, _)| id).collect();
         for request in &pending {
             let Some(approval) = &request.approval else {
                 continue;
@@ -524,7 +530,11 @@ impl Mailer {
                     let first =
                         (waited >= FOLDER_SETTLES).then(|| format!("folder:{about}:{day}:{to}"));
                     let last = closing.map(|h| format!("folder-closing:{about}:{h}:{day}:{to}"));
-                    for reason in first.into_iter().chain(last) {
+                    let again = lapsed.contains(&id).then(|| {
+                        let day = approval.expires_at.div_euclid(24 * HOUR);
+                        format!("folder-again:{about}:{day}:{to}")
+                    });
+                    for reason in first.into_iter().chain(last).chain(again) {
                         if told.insert(reason.clone()) {
                             tenant
                                 .queue_mail(&reason, to, "folder", &about.to_string(), &none)
@@ -534,9 +544,10 @@ impl Mailer {
                     continue;
                 }
                 let mut queue = vec![(format!("review:{id}:{to}"), "review")];
-                // They've had that one, and approved it. Now they're needed again.
-                if lapsed.contains(&(id, to.clone())) {
-                    queue.push((format!("again:{id}:{to}"), "review"));
+                // They've had that one, and somebody approved it. Now that doesn't count, and whoever it was may have left. So
+                // everyone hears, each time it happens.
+                if lapsed.contains(&id) {
+                    queue.push((format!("again:{id}:{}:{to}", approval.expires_at), "review"));
                 }
                 if let Some(h) = due_after(&self.after, waited) {
                     queue.push((format!("remind:{id}:{h}:{to}"), "remind"));
@@ -651,8 +662,9 @@ impl Mailer {
                 json!({"script":late.script,"feed":late.found.feed,"found":late.found.found}),
             ));
         }
-        for file in tenant.found_later(Which::Blocked).await? {
-            let id = file.intake.to_string();
+        let blocked = tenant.found_later(Which::Blocked).await?;
+        let mut told: Vec<(&brigalow_store::again::LaterFile, Vec<&str>)> = vec![];
+        for file in &blocked {
             let mut to = admins.clone();
             // Whoever uploaded it probably has a copy. If a token did, that's whoever made the token.
             for actor in [Some(file.uploader.as_str()), file.owner.as_deref()] {
@@ -660,13 +672,50 @@ impl Mailer {
                     actor.filter(|a| !to.contains(a) && people.iter().any(|(u, _)| u.actor == *a));
                 to.extend(actor);
             }
+            told.push((file, to));
+        }
+        // It can be blocked again after it's been cleared, and that's news too.
+        // Copies of the same file are stopped together, and that's one message.
+        let reason = |file: &brigalow_store::again::LaterFile, to: &str| {
+            let id = file.intake.to_string();
+            let what = file.stopped.as_ref().map_or(&id, |_| &file.sha256);
+            format!("blocked:{what}:{}:{to}", file.changed_at())
+        };
+        // Whoever downloaded it may still have it, or have passed it on. Nobody can download it now, so it's enough to look
+        // once, before anyone's told about any of them: it means reading the audit log. Only this upload's own downloads
+        // count. Someone else's may be the same file, but its name is nobody else's business.
+        let all = told
+            .iter()
+            .flat_map(|(f, to)| to.iter().map(|to| reason(f, to)));
+        let known = tenant.mail_known(&all.collect::<Vec<_>>()).await?;
+        let new = told
+            .iter()
+            .filter(|(f, to)| to.iter().any(|to| !known.contains(&reason(f, to))));
+        let new: Vec<Uuid> = new.map(|(f, _)| f.intake).collect();
+        let had = tenant.downloaded_by(&new).await?;
+        for (file, to) in &told {
+            let id = file.intake.to_string();
+            for (user, _) in &people {
+                let theirs = (file.intake, user.actor.clone());
+                if had.contains(&theirs) && !to.contains(&user.actor.as_str()) {
+                    let details = json!({ "downloaded": true });
+                    tenant
+                        .queue_mail(
+                            &reason(file, &user.actor),
+                            &user.actor,
+                            "blocked",
+                            &id,
+                            &details,
+                        )
+                        .await?;
+                }
+            }
+        }
+        for (file, to) in &told {
+            let id = file.intake.to_string();
             for to in to {
-                // It can be blocked again after it's been cleared, and that's news too.
-                // Copies of the same file are stopped together, and that's one message.
-                let what = file.stopped.as_ref().map_or(&id, |_| &file.sha256);
-                let reason = format!("blocked:{what}:{}:{to}", file.changed_at());
                 tenant
-                    .queue_mail(&reason, to, "blocked", &id, &none)
+                    .queue_mail(&reason(file, to), to, "blocked", &id, &none)
                     .await?;
             }
         }
@@ -806,6 +855,7 @@ impl Mailer {
             "power" => admin || locked_out(mail, &person.actor),
             "retention" | "hold" | "token" => admin,
             "certificate" => admin || person.allows(Action::ManageKey),
+            "blocked" if !admin && mail.details["downloaded"] == true => true,
             "blocked" if !admin => {
                 let id = mail.subject.parse().unwrap_or_default();
                 let file = tenant.found_later(Which::One(id)).await?.pop();
@@ -890,6 +940,13 @@ impl Mailer {
                         let by = self.time(tenant, approval.expires_at).await;
                         item.lines.push(("Decide by", by));
                     }
+                    let before = tenant.progress(id).await?;
+                    let before = before.iter().flat_map(|p| &p.decisions);
+                    let before: Vec<_> = before.filter(|d| !d.counts).map(|d| name(&d.actor)).collect();
+                    if !before.is_empty() {
+                        let why = format!("{} approved it before, but Brigalow couldn\u{2019}t tell that they\u{2019}re still an approver. The file hasn\u{2019}t changed.", before.join(" and "));
+                        item.lines.push(("Why again", why));
+                    }
                 }
                 Some(item)
             }
@@ -941,15 +998,26 @@ impl Mailer {
                 let Some(soonest) = closes.iter().min() else {
                     return Ok(None);
                 };
+                let lapsed = tenant.lapsed_approvals().await?;
+                let before = |r: &&brigalow_core::policy::SignRequest| {
+                    let id = r.submission.request_id;
+                    sources.get(&id).is_some_and(|s| s.folder.to_string() == mail.subject)
+                        && lapsed.iter().any(|(of, _)| *of == id)
+                };
+                let again = pending.iter().filter(before).count();
                 let waiting = match closes.len() {
                     1 => "1 file".into(),
                     n => format!("{n} files"),
                 };
-                let lines = vec![
+                let mut lines = vec![
                     ("Waiting for you", waiting),
                     ("Sent by", name(&folder.owner)),
                     ("Decide by", self.time(tenant, *soonest).await),
                 ];
+                if again > 0 {
+                    let some = if again == 1 { "1 was".into() } else { format!("{again} were") };
+                    lines.push(("Why again", format!("{some} approved before, but Brigalow couldn\u{2019}t tell that whoever did it is still an approver. The files haven\u{2019}t changed.")));
+                }
                 item(folder.name, &format!("{path}?show=review"), lines)
             }
             "certificate" => {
@@ -1069,6 +1137,9 @@ impl Mailer {
                         "What we found",
                         found.map(|r| crate::intake::visible_line(&r.detail)).unwrap_or_default(),
                     ));
+                }
+                if mail.details["downloaded"] == true {
+                    why.push(("Why you\u{2019}re told", "You downloaded it. If you gave it to someone, tell them too.".into()));
                 }
                 why.push(("What to do", "Don\u{2019}t run it. Tell your IT security team now. Nobody can download it from Brigalow, but copies already on computers still run.".into()));
                 item(file.name, &format!("scripts/{}", mail.subject), why)
@@ -1244,10 +1315,22 @@ impl Mailer {
                     }
                 }
                 if !items.is_empty() {
+                    let more = items.len().saturating_sub(MOST_LISTED);
+                    items.truncate(MOST_LISTED);
+                    let all = match kind {
+                        "review" | "remind" | "closing" | "nobody" => "requests",
+                        "blocked" | "threat" => "signed?read=blocked",
+                        "outcome" => "scripts?show=all",
+                        "folder" | "folder-done" => "folders",
+                        "access" | "power" | "token" => "users",
+                        _ => "",
+                    };
                     sections.push(Section {
                         heading,
                         button,
                         items,
+                        more,
+                        all: self.page(all),
                     });
                 }
             }
@@ -1394,7 +1477,7 @@ pub(crate) fn pieces(title: &str) -> std::str::Split<'_, char> {
     title.split('.')
 }
 fn subject(sections: &[Section]) -> String {
-    let total: usize = sections.iter().map(|s| s.items.len()).sum();
+    let total: usize = sections.iter().map(|s| s.items.len() + s.more).sum();
     let Some((first, item)) = sections
         .first()
         .and_then(|s| s.items.first().map(|i| (s, i)))
@@ -1408,7 +1491,7 @@ fn subject(sections: &[Section]) -> String {
             [one] => format!("Now blocked, so don\u{2019}t run it: {}", one.title),
             many => format!(
                 "Don\u{2019}t run {} signed files: they\u{2019}re now blocked",
-                many.len()
+                many.len() + section.more
             ),
         };
     }
@@ -1814,7 +1897,22 @@ mod tests {
                     lines: vec![("Result", "Rejected".into())],
                 })
                 .collect(),
+            more: 0,
+            all: String::new(),
         }
+    }
+    #[test]
+    fn the_subject_counts_the_ones_that_dont_fit() {
+        let mut review = section("Needs your review", "Read and decide", &["a.ps1", "b.ps1"]);
+        review.more = 198;
+        assert_eq!(subject(&[review]), "200 files need your review");
+        let mut blocked = section(
+            "Signed files that are now blocked",
+            "See the details",
+            &["a.ps1", "b.ps1"],
+        );
+        blocked.more = 1;
+        assert!(subject(&[blocked]).contains("run 3 signed files"));
     }
     #[test]
     fn the_subject_says_what_it_is() {
@@ -2017,6 +2115,8 @@ mod tests {
             heading,
             button,
             items: vec![expired],
+            more: 0,
+            all: String::new(),
         };
         let subj = subject(std::slice::from_ref(&section));
         assert_eq!(subj, "A signing certificate has expired");

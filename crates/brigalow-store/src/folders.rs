@@ -456,6 +456,20 @@ impl Tenant {
         tx.commit().await?;
         Ok(rows.into_iter().collect())
     }
+    /// When each upload was sent, in microseconds.
+    pub async fn sent(&self, uploads: &[Uuid]) -> Result<HashMap<Uuid, i64>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<(Uuid, i64)> = sqlx::query_as(
+            "SELECT id, (extract(epoch FROM created_at)*1000000)::bigint FROM brigalow.script_intakes
+             WHERE org_id=$1 AND id=ANY($2)",
+        )
+        .bind(self.org_id)
+        .bind(uploads)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().collect())
+    }
     /// Which folder each upload came from, for the ones that came from one.
     pub async fn sources(&self, uploads: &[Uuid]) -> Result<HashMap<Uuid, Source>, Error> {
         let mut tx = self.begin().await?;

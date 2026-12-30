@@ -85,7 +85,7 @@ impl Tenant {
                  JOIN target t ON o.actor = t.actor
                  WHERE o.org_id=$1 AND o.done_at IS NULL AND o.next_try<=clock_timestamp()
                  ORDER BY o.created_at, o.id
-                 LIMIT 50
+                 LIMIT 1000
                  FOR UPDATE OF o SKIP LOCKED
              ),
              claimed AS (

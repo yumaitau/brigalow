@@ -505,6 +505,8 @@ pub(crate) struct Pending {
     pub before: Option<&'static str>,
     /// The ticket or change number whoever sent it gave. It's their words, so the page says so.
     pub ticket: Option<String>,
+    /// Who approved it before, if that stopped counting.
+    pub again: Option<String>,
 }
 /// Whether a pending request's signing key is no longer active.
 fn request_key_off(r: &SignRequest, active: &HashSet<Uuid>) -> bool {
@@ -518,6 +520,11 @@ fn request_key_off(r: &SignRequest, active: &HashSet<Uuid>) -> bool {
 /// of sight. Each file still needs its own decision. Signable items stay ahead of ones whose signing key is off.
 pub(crate) fn group(rows: Vec<(Pending, Option<&Source>)>, org: Uuid) -> Vec<Pending> {
     let mut folders = HashMap::<Uuid, (usize, bool)>::new();
+    let again: HashSet<Uuid> = rows
+        .iter()
+        .filter(|(row, _)| row.again.is_some())
+        .filter_map(|(_, source)| source.map(|s| s.folder))
+        .collect();
     for (row, source) in &rows {
         if let Some(s) = source {
             let entry = folders.entry(s.folder).or_insert((0, true));
@@ -535,6 +542,10 @@ pub(crate) fn group(rows: Vec<(Pending, Option<&Source>)>, org: Uuid) -> Vec<Pen
             };
             row.files = Some(files);
             row.before = None;
+            row.again = again.contains(&source.folder).then(|| {
+                "Some were approved before, which no longer counts. They haven\u{2019}t changed"
+                    .into()
+            });
             row.name = source.name.clone();
             row.href = format!("/orgs/{org}/folders/{}?show=review#files", source.folder);
             row.key_off = all_off;
@@ -564,7 +575,12 @@ async fn visible_pending(
 }
 /// Requests whose requester has since sent another with the same name. A reviewer probably wants the newest one. Folders
 /// have files with the same name in different places, so they're left out. Each file's own page looks harder than this.
-fn outdated(requests: &[SignRequest], in_folders: &HashMap<Uuid, Source>) -> HashSet<Uuid> {
+/// `uploaded` is when each upload was sent. The deadline doesn't say that: it moves if a request goes back to the reviewers.
+fn outdated(
+    requests: &[SignRequest],
+    in_folders: &HashMap<Uuid, Source>,
+    uploaded: &HashMap<Uuid, i64>,
+) -> HashSet<Uuid> {
     let alone = |r: &&SignRequest| !in_folders.contains_key(&r.submission.request_id);
     let name = |r: &SignRequest| {
         (
@@ -572,10 +588,7 @@ fn outdated(requests: &[SignRequest], in_folders: &HashMap<Uuid, Source>) -> Has
             r.submission.artifact_name.to_lowercase(),
         )
     };
-    let sent = |r: &SignRequest| {
-        let approval = r.approval.as_ref();
-        approval.map(|a| a.expires_at - i64::from(a.rule.ttl_seconds))
-    };
+    let sent = |r: &SignRequest| uploaded.get(&r.submission.request_id).copied();
     let mut newest = HashMap::new();
     for r in requests.iter().filter(alone) {
         let last = newest.entry(name(r)).or_insert(None);
@@ -706,7 +719,14 @@ pub async fn queue(
             .map(|k| k.key.id)
             .collect(),
     };
-    let outdated = outdated(&requests, &sources);
+    let uploaded = state.store.tenant(org).sent(&ids).await?;
+    let outdated = outdated(&requests, &sources, &uploaded);
+    let mut again: HashMap<Uuid, Vec<String>> = HashMap::new();
+    for (id, actor) in state.store.tenant(org).lapsed_approvals().await? {
+        again.entry(id).or_default().push(actor);
+    }
+    let gone = again.values().flatten().map(String::as_str);
+    let approved = People::load(&state.store.tenant(org), &p.actor, gone).await?;
     let (mut mine, mut others) = (vec![], vec![]);
     for r in requests {
         let replaced = outdated.contains(&r.submission.request_id);
@@ -737,6 +757,13 @@ pub async fn queue(
                 .filter(|_| !replaced)
                 .or(replaced.then_some("They\u{2019}ve sent a newer one since")),
             ticket: tickets.remove(&r.submission.request_id),
+            again: again.get(&r.submission.request_id).map(|who| {
+                let who: Vec<_> = who.iter().map(|a| approved.mention(a)).collect();
+                format!(
+                    "Approved before by {}, which no longer counts. The file hasn\u{2019}t changed",
+                    who.join(" and ")
+                )
+            }),
         };
         if can_decide {
             mine.push((row, source));
@@ -977,6 +1004,7 @@ mod tests {
             key_off,
             before: None,
             ticket: None,
+            again: None,
         }
     }
 
@@ -1105,7 +1133,8 @@ mod tests {
             r.submission.request_id = Uuid::from_u128(id);
             r.submission.artifact_name = name.into();
             r.requester = who.into();
-            r.approval = Approval::new(rule, who.into(), at).ok();
+            // Going by the deadline would be wrong: the first one went back to the reviewers after the second was sent.
+            r.approval = Approval::new(rule, who.into(), i64::from(1000 - at)).ok();
             r
         };
         let waiting = [
@@ -1122,7 +1151,13 @@ mod tests {
         };
         let in_folders = HashMap::from([(Uuid::from_u128(4), folder)]);
         assert_eq!(
-            outdated(&waiting, &in_folders),
+            outdated(
+                &waiting,
+                &in_folders,
+                &[(1, 100), (2, 200), (3, 50), (4, 10)]
+                    .map(|(id, at)| (Uuid::from_u128(id), at))
+                    .into()
+            ),
             HashSet::from([Uuid::from_u128(1)])
         );
 

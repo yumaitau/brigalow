@@ -1256,6 +1256,28 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
     let outcome = later.iter().find(|m| m.0 == "sam@example.test").unwrap();
     assert_eq!(outcome.1, "Not reviewed in time: Two.ps1");
 
+    // Lee had approved it, and was blocked while it waited for a service. It goes back to the reviewers, and the others hear
+    // that and why, though they've had an email about it before. Lee may be the only other one who knew.
+    let already = outside.sent().len();
+    sqlx::query("INSERT INTO brigalow.approval_decisions (org_id,request_id,actor,decision) VALUES ($1,$2,'lee','approve')")
+        .bind(org).bind(first).execute(&f.admin).await.unwrap();
+    for _ in 0..2 {
+        mailer.plan(&state, &tenant).await.unwrap();
+        mailer.deliver(&state, &tenant, 0).await.unwrap();
+    }
+    let again = outside.sent()[already..].to_vec();
+    assert_eq!(again.len(), 1, "{again:?}");
+    assert_eq!(
+        (again[0].0.as_str(), again[0].1.as_str()),
+        ("alex@example.test", "Needs your review: One.ps1")
+    );
+    assert!(again[0].2.contains("Lee approved it before") && again[0].2.contains("changed"));
+    sqlx::query("DELETE FROM brigalow.approval_decisions WHERE request_id=$1")
+        .bind(first)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+
     // AT-FLD-06: a folder is one message for each person, however many files it has, and not before it settles.
     let already = outside.sent().len();
     let folder = tenant
@@ -1370,6 +1392,25 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
         let c = folder.counts;
         assert_eq!((c.signed, c.blocked_since, c.stopped), expected);
     }
+    // Alex has a copy, so Alex hears too, and why.
+    tenant
+        .record("alex", "script.downloaded", &ids[0].to_string(), json!({}))
+        .await
+        .unwrap();
+    // Someone else sent the same file under another name and downloaded that. This name is none of their business.
+    let theirs = Uuid::new_v4();
+    sqlx::query("INSERT INTO brigalow.script_intakes (org_id,id,project_id,submitter,content,state,record)
+                 SELECT org_id,$2,project_id,'cara',content,state,jsonb_set(jsonb_set(record,'{id}',to_jsonb($2::text)),'{name}','\"Secret-name.ps1\"')
+                 FROM brigalow.script_intakes WHERE id=$1")
+        .bind(ids[0]).bind(theirs).execute(&f.admin).await.unwrap();
+    for id in [ids[0], theirs] {
+        sqlx::query("INSERT INTO brigalow.fingerprints (org_id,intake_id,value) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING")
+            .bind(org).bind(id).bind(vec![7u8; 32]).execute(&f.admin).await.unwrap();
+    }
+    tenant
+        .record("jo", "script.downloaded", &theirs.to_string(), json!({}))
+        .await
+        .unwrap();
     look().await;
     let sent = look().await[3..].to_vec();
     let subjects = |sent: &[(String, String, String)]| {
@@ -1380,11 +1421,24 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
     let blocked = "Now blocked, so don\u{2019}t run it: Many.ps1".to_string();
     let to = |who: &str, subject: &str| (format!("{who}@example.test"), subject.to_string());
     let expected = [
-        to("alex", "1 signed file needs a reviewer"),
+        to("alex", &blocked),
         to("priya", &blocked),
         to("sam", &blocked),
     ];
     assert_eq!(subjects(&sent), expected);
+    let had = |who: &str| {
+        let theirs = sent.iter().find(|s| s.0.starts_with(who)).unwrap();
+        theirs.2.contains("You downloaded it")
+    };
+    assert!(had("alex") && !had("priya") && !had("sam"));
+    let to_jo: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM brigalow.outbox WHERE org_id=$1 AND actor='jo' AND kind='blocked'",
+    )
+    .bind(org)
+    .fetch_one(&f.admin)
+    .await
+    .unwrap();
+    assert_eq!(to_jo, 0);
     let priya = sent.iter().find(|s| s.0.starts_with("priya")).unwrap();
     assert!(priya.2.contains(&format!("scripts/{}", ids[0])) && !priya.2.contains("<Example>"));
     assert!(priya
@@ -1398,7 +1452,11 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
     let sent = look().await[6..].to_vec();
     assert_eq!(
         subjects(&sent),
-        [to("priya", &blocked), to("sam", &blocked)]
+        [
+            to("alex", &blocked),
+            to("priya", &blocked),
+            to("sam", &blocked)
+        ]
     );
 
     // Certificate expiry alerts go to both administrators and key custodians (deduped, skipping

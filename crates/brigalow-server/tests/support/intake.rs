@@ -1747,6 +1747,20 @@ async fn a_file_waits_while_a_service_is_away(
             .execute(&f.admin)
             .await
             .unwrap();
+        // Another one they approved waits for its own time, much later.
+        let other = match signed {
+            true => None,
+            false => {
+                let sent =
+                    upload(f, author, &[("Wait-Too.ps1", b"RISKY and theirs too\r\n")]).await;
+                let other = id_from(&sent.1);
+                settle(f, author, other).await;
+                run("UPDATE brigalow.sign_requests SET state='signing', dispatch_at=clock_timestamp()+interval '1 hour',
+                         record=jsonb_set(jsonb_set(jsonb_set(record,'{state}','\"signing\"'),'{failure}','\"timestamp_unavailable\"'),
+                             '{approval,decisions}','{\"script-reviewer\":\"approve\"}') WHERE org_id=$1 AND id=$2", other).await.unwrap();
+                Some(other)
+            }
+        };
         brigalow_server::signing::recover_jobs(&back, org)
             .await
             .unwrap();
@@ -1777,6 +1791,10 @@ async fn a_file_waits_while_a_service_is_away(
         let why: Value = sqlx::query_scalar("SELECT entry->'details' FROM brigalow.audit_entries WHERE org_id=$1 AND entry->>'subject'=$2::text AND entry->>'action'='approval.lapsed'")
             .bind(org).bind(id).fetch_one(&f.admin).await.unwrap();
         assert_eq!(why, json!({"approver":name,"reason":"not_confirmed"}));
+        // It's looked at now as well, so the reviewers hear about both together.
+        let other = other.unwrap();
+        assert!(tenant.due_signing_jobs().await.unwrap().contains(&other));
+        run("UPDATE brigalow.sign_requests SET state='expired', dispatch_at=NULL, closed_at=clock_timestamp(), record=jsonb_set(record,'{state}','\"expired\"') WHERE org_id=$1 AND id=$2", other).await.unwrap();
         // They're still an approver after all, and say so again.
         sqlx::query(seen)
             .bind(org)

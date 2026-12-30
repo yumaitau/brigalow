@@ -613,6 +613,7 @@ impl Tenant {
         // They have as long as they had the first time, however late it is. Whatever else had to pass is asked again too.
         approval.expires_at = now + i64::from(approval.rule.ttl_seconds);
         request.gate_results.clear();
+        let gone: Vec<String> = lapsed.iter().map(|(actor, _)| actor.clone()).collect();
         for (actor, why) in lapsed {
             let details = serde_json::json!({"approver":actor,"reason":why});
             self.append(
@@ -624,6 +625,18 @@ impl Tenant {
             )
             .await?;
         }
+        // The others they approved are looked at now as well. Each waits for its own time, up to ten minutes apart, so the
+        // reviewers would get an email about every few.
+        sqlx::query(
+            "UPDATE brigalow.sign_requests SET dispatch_at=clock_timestamp()
+             WHERE org_id=$1 AND id<>$2 AND state='signing' AND NOT dispatched AND dispatch_at>clock_timestamp()
+               AND record->>'failure' IS NOT NULL AND record->'approval'->'decisions' ?| $3",
+        )
+        .bind(self.org_id)
+        .bind(id)
+        .bind(gone)
+        .execute(&mut *tx)
+        .await?;
         request.failure = None;
         request.state = RequestState::AwaitingApproval;
         self.persist_request(&mut tx, &request, "system", "request.awaiting_approval")

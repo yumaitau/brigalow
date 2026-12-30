@@ -620,6 +620,8 @@ fn message() -> MailTemplate {
                     ],
                 ),
             ],
+            more: 0,
+            all: String::new(),
         }],
         site: "https://brigalow.example.gov.au".into(),
         support: shell("x").support,
@@ -1750,6 +1752,7 @@ fn waiting(name: &str, who: &str, who_can: Option<&str>) -> Pending {
         key_off: false,
         before: None,
         ticket: None,
+        again: None,
     }
 }
 fn settled(name: &str, kind: Sample) -> Settled {
@@ -2438,6 +2441,9 @@ fn pages() -> Vec<(&'static str, String)> {
                         before: Some("Changed since it was last signed"),
                         ticket: Some("INC-2041, before 5 pm".into()),
                         ..waiting("Restart-PrintSpooler.ps1", "Sam Riley", None)
+                    }, Pending {
+                        again: Some("Approved before by Priya Shah (priya@example.gov.au), which no longer counts. The file hasn\u{2019}t changed".into()),
+                        ..waiting("Set-ShareQuota.ps1", "Lee Park", None)
                     }],
                     others: vec![
                         waiting("Remove-StaleProfiles.ps1", "You", Some("Jo Nguyen")),
@@ -4138,7 +4144,7 @@ fn folders_say_what_happened_and_never_decide() {
     for text in [
         "1 still being checked",
         "Month end/Archive/Get-LargeFiles.ps1",
-        "Download 2 signed copies (.zip)",
+        "Download 2 of ",
         "Download the report (.csv)",
         "Send this folder again",
         "Only files that are new, changed or unfinished are sent",

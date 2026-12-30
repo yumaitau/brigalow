@@ -12,7 +12,8 @@
 {% for (label, value) in item.lines %}<p style="margin:0 0 4px"><span style="color:#515b6b">{{ label }}:</span> {{ value }}</p>
 {% endfor %}<p style="margin:12px 0 2px"><a href="{{ item.link }}" style="display:inline-block;background:#eb6c0f;color:#0d111b;font-weight:bold;text-decoration:none;padding:9px 16px;border-radius:4px">{{ section.button }}</a></p>
 </td></tr></table>
-{% endfor %}{% endfor %}<p style="margin:20px 0 0;color:#515b6b;font-size:13px">Links go to {{ site }} and ask you to sign in. Brigalow never asks for your password in an email.{% if let Some(s) = &support %} Need help? Contact {{ s.name }}{% if let Some(phone) = &s.phone %} on {{ phone }}{% endif %}.{% endif %}</p>
+{% endfor %}{% if section.more > 0 %}<p style="margin:0 0 12px"><strong>And {{ section.more }} more.</strong> <a href="{{ section.all }}" style="color:#0d5c86">See them all in Brigalow</a></p>
+{% endif %}{% endfor %}<p style="margin:20px 0 0;color:#515b6b;font-size:13px">Links go to {{ site }} and ask you to sign in. Brigalow never asks for your password in an email.{% if let Some(s) = &support %} Need help? Contact {{ s.name }}{% if let Some(phone) = &s.phone %} on {{ phone }}{% endif %}.{% endif %}</p>
 </td></tr></table>
 </td></tr></table>
 </body></html>

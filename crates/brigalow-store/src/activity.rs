@@ -87,6 +87,27 @@ impl Tenant {
         tx.commit().await?;
         Ok(rows.into_iter().map(|r| r.0).collect())
     }
+    /// Who downloaded each of these uploads. Not other uploads of the same file.
+    pub async fn downloaded_by(
+        &self,
+        files: &[Uuid],
+    ) -> Result<std::collections::HashSet<(Uuid, String)>, Error> {
+        if files.is_empty() {
+            return Ok(Default::default());
+        }
+        let files: Vec<String> = files.iter().map(Uuid::to_string).collect();
+        let mut tx = self.begin().await?;
+        let rows: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT DISTINCT (entry->>'subject')::uuid, entry->>'actor' FROM brigalow.audit_entries
+             WHERE org_id=$1 AND entry->>'action'='script.downloaded' AND entry->>'subject'=ANY($2)",
+        )
+        .bind(self.org_id)
+        .bind(files)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().collect())
+    }
     /// Every time someone downloaded a signed file, or another upload of the same file, newest first.
     pub async fn downloads(&self, file: Uuid, limit: i64) -> Result<Vec<Entry>, Error> {
         let mut tx = self.begin().await?;

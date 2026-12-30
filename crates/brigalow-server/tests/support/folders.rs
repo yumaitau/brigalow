@@ -228,6 +228,9 @@ pub(crate) async fn a_folder_is_only_a_list(
         (status.as_u16(), &headers["content-type"]),
         (200, &"application/zip".parse().unwrap())
     );
+    // Whoever is given only this has to see that it isn't the whole folder.
+    let name = headers["content-disposition"].to_str().unwrap();
+    assert!(name.contains("only%20"), "{name}");
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(zip)).unwrap();
     let mut inside = BTreeMap::new();
     for i in 0..zip.len() {
@@ -848,7 +851,7 @@ async fn at_fld_key_off_hides_zip_and_explains_stopped_downloads() {
     assert!(tenant.folder_key_off(folder, &[]).await.unwrap().is_empty());
     let (status, before_author) = text(&f, &author, &base).await;
     assert_eq!(status, 200);
-    assert!(before_author.contains("Download the signed copy (.zip)"));
+    assert!(before_author.contains(" signed (.zip)"));
     let (status, before_reviewer) = text(&f, &reviewer, &base).await;
     assert_eq!(status, 200);
     assert!(before_reviewer.contains("Review the next file"));

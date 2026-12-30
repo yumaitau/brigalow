@@ -758,7 +758,18 @@ fn ready(files: &[FolderFile], key_off: &HashSet<Uuid>) -> Vec<Ready> {
     });
     each.collect()
 }
-fn zips(ready: &[Ready]) -> Vec<Zip> {
+/// How many files the folder's signed copies should have, if everything went well. That includes ones that never arrived,
+/// but not ones that somebody else had signed already: they're fine as they are.
+fn wanted(folder: &Folder, files: &[FolderFile]) -> usize {
+    let theirs = files
+        .iter()
+        .filter(|f| matches!(&f.file, Err(why) if why == ALREADY_SIGNED))
+        .count();
+    let expected = usize::try_from(folder.expected).unwrap_or_default();
+    files.len().max(expected).saturating_sub(theirs)
+}
+/// `files` is how many there should be.
+fn zips(ready: &[Ready], files: usize) -> Vec<Zip> {
     let mut parts: Vec<(usize, usize)> = vec![];
     let (mut start, mut size) = (0, 0);
     for (i, file) in ready.iter().enumerate() {
@@ -774,6 +785,9 @@ fn zips(ready: &[Ready]) -> Vec<Zip> {
     let only = parts.len() == 1;
     let zip = |(start, end): (usize, usize)| Zip {
         label: match (only, end - start) {
+            (true, n) if n < files => {
+                format!("Download {n} of {files} signed (.zip)")
+            }
             (true, 1) => "Download the signed copy (.zip)".into(),
             (true, n) => format!("Download {n} signed copies (.zip)"),
             _ => format!("Download signed copies {} to {end} (.zip)", start + 1),
@@ -809,7 +823,7 @@ pub(crate) fn view(
     chooser: Option<Chooser>,
     key_off: &HashSet<Uuid>,
 ) -> FolderTemplate {
-    let zips = zips(&ready(&files, key_off));
+    let zips = zips(&ready(&files, key_off), wanted(&folder, &files));
     let next = files
         .iter()
         .find(|f| waits_for(f, p, now, key_off))
@@ -1090,7 +1104,8 @@ async fn signed(
     let p = session.principal.clone();
     let folder = visible(&state, &p, id).await?;
     let key_off = key_off(&state.store.tenant(org), id).await?;
-    let ready = ready(&files(&state, org, id).await?, &key_off);
+    let all_files = files(&state, org, id).await?;
+    let ready = ready(&all_files, &key_off);
     let at = |path: &str| ready.iter().position(|r| r.path == path);
     let (Some(first), Some(last)) = (at(&range.from), at(&range.to)) else {
         return Err(WebError(StatusCode::NOT_FOUND));
@@ -1098,6 +1113,12 @@ async fn signed(
     if first > last {
         return Err(WebError(StatusCode::BAD_REQUEST));
     }
+    // A module only loads if all of it is signed, and whoever gets this file may never have seen the folder's page.
+    let all = wanted(&folder, &all_files);
+    let name = match ready.len() {
+        n if n < all => format!("{} - only {n} of {all} signed.zip", folder.name),
+        _ => format!("{} - signed.zip", folder.name),
+    };
     let files: Vec<Ready> = ready
         .into_iter()
         .skip(first)
@@ -1151,7 +1172,7 @@ async fn signed(
     let stream = futures_util::stream::unfold(receive, |mut receive| async move {
         receive.recv().await.map(|next| (next, receive))
     });
-    let mut response = intake::attachment((format!("{} - signed.zip", folder.name), vec![]));
+    let mut response = intake::attachment((name, vec![]));
     let zip = header::HeaderValue::from_static("application/zip");
     response.headers_mut().insert(header::CONTENT_TYPE, zip);
     response.headers_mut().remove(header::CONTENT_LENGTH);
@@ -1171,12 +1192,14 @@ mod tests {
     }
     #[test]
     fn downloads_are_split_by_number_and_by_size() {
-        assert_eq!(zips(&[]), []);
-        let one = zips(&[file("a.ps1", 1)]);
+        assert_eq!(zips(&[], 0), []);
+        let one = zips(&[file("a.ps1", 1)], 1);
+        let part = zips(&[file("a.ps1", 1)], 5);
+        assert_eq!(part[0].label, "Download 1 of 5 signed (.zip)");
         assert_eq!(one.len(), 1);
         assert_eq!(one[0].label, "Download the signed copy (.zip)");
         let many: Vec<_> = (0..600).map(|i| file(&format!("{i:03}.ps1"), 1)).collect();
-        let parts = zips(&many);
+        let parts = zips(&many, 600);
         let ends: Vec<_> = parts.iter().map(|z| (&*z.from, &*z.to)).collect();
         assert_eq!(
             ends,
@@ -1189,7 +1212,7 @@ mod tests {
         assert_eq!(parts[1].label, "Download signed copies 251 to 500 (.zip)");
         // A file as big as the limit still goes somewhere.
         let big = [file("a", ZIP_BYTES), file("b", 1), file("c", ZIP_BYTES)];
-        assert_eq!(zips(&big).len(), 3);
+        assert_eq!(zips(&big, 3).len(), 3);
     }
     #[test]
     fn a_spreadsheet_never_runs_a_file_name() {
