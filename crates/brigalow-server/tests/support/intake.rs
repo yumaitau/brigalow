@@ -1208,6 +1208,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     every_signed_file_is_listed(&f, &author, &other, &reviewer).await;
     signed_files_are_looked_at_again(&f, &service, &author, &reviewer).await;
     a_swapped_fingerprint_is_not_signed(&f, &service, &author).await;
+    a_file_waits_while_a_service_is_away(&f, &service, &author, &other, &reviewer, &admin).await;
     a_restart_loses_nothing(&f, &service, &author).await;
     the_overview_has_the_daily_check(&f, &author, &admin).await;
     folders::a_folder_is_only_a_list(&f, &author, &other, &reviewer, &admin).await;
@@ -1440,6 +1441,312 @@ async fn a_swapped_fingerprint_is_not_signed(
     let done = finished(f, org, id).await;
     assert_eq!(done.failure.as_deref(), Some("record_changed"));
     assert!(done.output.is_none());
+}
+/// Counts how often it's asked to sign. If it's away, it never answers.
+struct Watched {
+    keys: std::sync::Arc<dyn brigalow_crypto::KeyBackend>,
+    away: bool,
+    asked: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+impl brigalow_crypto::KeyBackend for Watched {
+    fn generate(
+        &self,
+        algorithm: brigalow_crypto::Algorithm,
+        purpose: brigalow_core::Purpose,
+    ) -> brigalow_crypto::Result<brigalow_crypto::Key> {
+        self.keys.generate(algorithm, purpose)
+    }
+    fn public_key(&self, key: &brigalow_crypto::Key) -> brigalow_crypto::Result<Vec<u8>> {
+        self.keys.public_key(key)
+    }
+    fn sign_digest(
+        &self,
+        key: &brigalow_crypto::Key,
+        algorithm: brigalow_crypto::DigestAlgorithm,
+        digest: &[u8],
+    ) -> brigalow_crypto::Result<Vec<u8>> {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        match self.away {
+            true => Err(brigalow_crypto::Error::Backend),
+            false => self.keys.sign_digest(key, algorithm, digest),
+        }
+    }
+    fn disable(&self, key: &brigalow_crypto::Key) -> brigalow_crypto::Result<()> {
+        self.keys.disable(key)
+    }
+    fn is_lab(&self) -> bool {
+        self.keys.is_lab()
+    }
+}
+/// AT-SIGN-05. An approved file keeps its approval and its place while the timestamp service is away, and is signed when
+/// it's back. After a day, it fails, so somebody looks.
+async fn a_file_waits_while_a_service_is_away(
+    f: &Fixture,
+    service: &Service,
+    author: &(String, String),
+    other: &(String, String),
+    reviewer: &(String, String),
+    admin: &(String, String),
+) {
+    let org = f.orgs[0];
+    let tenant = f.store.tenant(org);
+    let secrets = std::path::PathBuf::from(std::env::var("BRIGALOW_TEST_SECRETS").unwrap());
+    let timestamps = |path: &str| {
+        let mut client = brigalow_crypto::timestamp::Client::new(
+            &format!("{}/{path}", std::env::var("BRIGALOW_TEST_TSA_URL").unwrap()),
+            Some(&std::fs::read(secrets.join("ca.crt")).unwrap()),
+            std::fs::read(secrets.join("tsa.der")).unwrap(),
+            vec![std::fs::read(secrets.join("ca.der")).unwrap()],
+        )
+        .unwrap();
+        client.waits = vec![];
+        client
+    };
+    let server = |tsa, keys| AppState {
+        intake: Some(service.clone()),
+        portal: Default::default(),
+        workers: Default::default(),
+        rate_limit: Default::default(),
+        gates: Default::default(),
+        notifications: Default::default(),
+        tsa: Some(tsa),
+        keys: Some(keys),
+        store: f.store.clone(),
+        mode: Mode::Lab,
+        identity: Some(f.identity.clone()),
+    };
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let watched = |away| {
+        let mut keys = f.keys.clone();
+        keys.backend = std::sync::Arc::new(Watched {
+            keys: f.keys.backend.clone(),
+            away,
+            asked: asked.clone(),
+        });
+        keys
+    };
+    let away = server(timestamps("down"), watched(false));
+    let no_key = server(f.tsa.clone(), watched(true));
+    let back = server(f.tsa.clone(), f.keys.clone());
+    let run = |sql: &'static str, id: Uuid| sqlx::query(sql).bind(org).bind(id).execute(&f.admin);
+    // Approved a moment ago, or longer ago than Brigalow keeps trying.
+    let approve = |id: Uuid, ago: &'static str| async move {
+        assert_eq!(settle(f, author, id).await["status"], "awaiting_approval");
+        sqlx::query("INSERT INTO brigalow.approval_decisions (org_id,request_id,actor,decision,decided_at) VALUES ($1,$2,'script-reviewer','approve',clock_timestamp()-$3::interval)")
+            .bind(org).bind(id).bind(ago).execute(&f.admin).await.unwrap();
+        run(
+            "UPDATE brigalow.policies SET record=jsonb_set(record,'{timestamp}','\"required\"')
+             WHERE org_id=$1 AND id=(SELECT policy_id FROM brigalow.sign_requests WHERE id=$2)",
+            id,
+        )
+        .await
+        .unwrap();
+        run("UPDATE brigalow.sign_requests SET state='signing', dispatch_at=clock_timestamp(),
+                 record=jsonb_set(jsonb_set(record,'{state}','\"signing\"'),'{policy,timestamp}','\"required\"')
+             WHERE org_id=$1 AND id=$2", id).await.unwrap();
+        id
+    };
+    let approved = |name: &'static str, ago: &'static str| async move {
+        let content = format!("RISKY {name}\r\n");
+        let sent = upload(f, author, &[(name, content.as_bytes())]).await;
+        approve(id_from(&sent.1), ago).await
+    };
+    let id = approved("Wait-Here.ps1", "1 minute").await;
+    // It was checked long ago. The day counts from the approval.
+    run("UPDATE brigalow.script_intakes SET checked_at=clock_timestamp()-interval '26 hours' WHERE org_id=$1 AND id=$2", id).await.unwrap();
+    let waiting = "SELECT r.state='signing' AND NOT r.dispatched AND r.claim IS NULL AND r.dispatch_at>clock_timestamp()
+            AND r.record->>'failure'=$3 AND r.record->>'output' IS NULL
+            AND 1=(SELECT count(*) FROM brigalow.audit_entries a WHERE a.org_id=$1 AND a.entry->>'action'='request.waiting' AND a.entry->>'subject'=$2::text)
+        FROM brigalow.sign_requests r WHERE r.org_id=$1 AND r.id=$2";
+    // The second time, it's still away. It waits again, and the log doesn't fill up with that.
+    for _ in 0..2 {
+        brigalow_server::signing::recover_jobs(&away, org)
+            .await
+            .unwrap();
+        let mut left = 100;
+        while !sqlx::query_scalar::<_, bool>(waiting)
+            .bind(org)
+            .bind(id)
+            .bind("timestamp_unavailable")
+            .fetch_one(&f.admin)
+            .await
+            .unwrap()
+        {
+            left -= 1;
+            assert!(left > 0, "it isn't waiting");
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        let (_, _, page) = fetch(f, author, &format!("/orgs/{org}/scripts/{id}")).await;
+        let page = String::from_utf8_lossy(&page);
+        assert!(
+            page.contains("Waiting to sign this script")
+                && page.contains("Nobody has to approve it again"),
+            "{page}"
+        );
+        // The key was used once. After that, the timestamp service has to answer first.
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+        // A build isn't kept waiting for it.
+        let (_, _, said) = fetch(f, author, &format!("/v1/orgs/{org}/scripts/{id}")).await;
+        let said: Value = serde_json::from_slice(&said).unwrap();
+        assert_eq!(said["status"], "awaiting_approval");
+        let why = "The timestamp service isn\u{2019}t available.";
+        assert_eq!(said["waiting_for"], why);
+        assert_eq!(
+            tenant.daily().await.unwrap().waiting,
+            [(id, "Wait-Here.ps1".to_string())]
+        );
+        run("UPDATE brigalow.sign_requests SET dispatch_at=clock_timestamp() WHERE org_id=$1 AND id=$2", id).await.unwrap();
+    }
+    brigalow_server::signing::recover_jobs(&back, org)
+        .await
+        .unwrap();
+    let done = finished(f, org, id).await;
+    assert_eq!(
+        (done.state, done.failure),
+        (brigalow_core::policy::RequestState::Signed, None)
+    );
+    assert!(done.output.is_some() && done.timestamp.is_some());
+    assert!(tenant.daily().await.unwrap().waiting.is_empty());
+
+    // The same when it's the signing key that can't be reached.
+    let id = approved("Wait-For-Key.ps1", "1 minute").await;
+    brigalow_server::signing::recover_jobs(&no_key, org)
+        .await
+        .unwrap();
+    let mut left = 100;
+    while !sqlx::query_scalar::<_, bool>(waiting)
+        .bind(org)
+        .bind(id)
+        .bind("signing_unavailable")
+        .fetch_one(&f.admin)
+        .await
+        .unwrap()
+    {
+        left -= 1;
+        assert!(left > 0, "it isn't waiting for the key");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    run(
+        "UPDATE brigalow.sign_requests SET dispatch_at=clock_timestamp() WHERE org_id=$1 AND id=$2",
+        id,
+    )
+    .await
+    .unwrap();
+    brigalow_server::signing::recover_jobs(&back, org)
+        .await
+        .unwrap();
+    let done = finished(f, org, id).await;
+    assert_eq!(
+        (done.state, done.failure),
+        (brigalow_core::policy::RequestState::Signed, None)
+    );
+
+    // Builds ask about files they've sent before, and about whole folders. Neither answer keeps them waiting.
+    let project = f.objects[0][0];
+    let (_, made) = folders::create(f, author, &author.1, project, "Waiting").await;
+    let folder: Uuid = made["id"].as_str().unwrap().parse().unwrap();
+    let content: &[u8] = b"RISKY and in a folder\r\n";
+    let (_, sent) = folders::add(f, author, folder, "Wait-Folder.ps1", Ok(content)).await;
+    assert_eq!(sent["result"], "sent");
+    assert_eq!(folders::progress(f, author, folder, None).await, 200);
+    let files = tenant.folder_files(folder).await.unwrap();
+    let (id, sha256) = files[0]
+        .file
+        .as_ref()
+        .map(|l| (l.intake.id, l.intake.sha256.clone()))
+        .ok()
+        .unwrap();
+    approve(id, "1 minute").await;
+    run("UPDATE brigalow.sign_requests SET record=jsonb_set(record,'{failure}','\"timestamp_unavailable\"'),
+        dispatch_at=clock_timestamp()+interval '1 hour' WHERE org_id=$1 AND id=$2", id).await.unwrap();
+    let why = "The timestamp service isn\u{2019}t available.";
+    let (_, _, all) = fetch(f, author, &format!("/v1/orgs/{org}/folders/{folder}")).await;
+    let all: Value = serde_json::from_slice(&all).unwrap();
+    assert_eq!(
+        (&all["counts"]["busy"], &all["counts"]["review"]),
+        (&json!(0), &json!(1)),
+        "{all}"
+    );
+    assert_eq!(all["files"][0]["status"], "awaiting_approval");
+    assert_eq!(all["files"][0]["waiting_for"], why);
+    let ask = json!({"files":[{"name":"Wait-Folder.ps1","sha256":sha256}]});
+    let path = format!("/v1/orgs/{org}/projects/{project}/scripts/known");
+    let known: Value = serde_json::from_str(&json_as(f, &path, author, ask).await.2).unwrap();
+    assert_eq!(known["files"][0]["status"], "awaiting_approval", "{known}");
+    assert_eq!(known["files"][0]["waiting_for"], why);
+    tenant
+        .stop_waiting("script-reviewer", id, "Only a test")
+        .await
+        .unwrap();
+
+    // A server that stopped in the middle of another try changes nothing.
+    let id = approved("Wait-Restart.ps1", "1 minute").await;
+    let cut_off = "UPDATE brigalow.sign_requests SET record=jsonb_set(record,'{failure}','\"timestamp_unavailable\"'),
+        dispatched=true, claim=gen_random_uuid(), dispatch_at=clock_timestamp() WHERE org_id=$1 AND id=$2";
+    run(cut_off, id).await.unwrap();
+    brigalow_server::signing::recover_jobs(&back, org)
+        .await
+        .unwrap();
+    let done = finished(f, org, id).await;
+    assert_eq!(done.state, brigalow_core::policy::RequestState::Signed);
+
+    // While it waits, it can still be stopped, even in the middle of another try. Then nothing signs it.
+    for (who, name, why) in [
+        (reviewer, "Wait-Stopped.ps1", "approval_denied"),
+        (author, "Wait-Taken-Back.ps1", "withdrawn"),
+    ] {
+        let id = approved(name, "1 minute").await;
+        run(cut_off, id).await.unwrap();
+        let page = format!("/orgs/{org}/scripts/{id}");
+        let stop = |who: &(String, String)| {
+            let (who, path) = (who.clone(), format!("{page}/stop"));
+            async move {
+                let body = format!("csrf={}&reason=Wrong+server", who.1);
+                let kind = "application/x-www-form-urlencoded";
+                folders::post(f, &who, &path, "https://brigalow.test", kind, body.into())
+                    .await
+                    .0
+            }
+        };
+        let (_, _, shown) = fetch(f, who, &page).await;
+        let shown = String::from_utf8_lossy(&shown).into_owned();
+        assert!(
+            shown.contains("Why shouldn\u{2019}t this be signed?")
+                && shown.contains("Stop this file"),
+            "{shown}"
+        );
+        assert!([403, 404].contains(&stop(other).await));
+        assert_eq!(stop(who).await, 303);
+        brigalow_server::signing::recover_jobs(&back, org)
+            .await
+            .unwrap();
+        let done = finished(f, org, id).await;
+        assert_eq!(
+            (done.state, done.failure.as_deref()),
+            (brigalow_core::policy::RequestState::Rejected, Some(why))
+        );
+        assert!(done.output.is_none());
+        // A second time, there's nothing left to stop.
+        assert_eq!(stop(admin).await, 422);
+        let (_, _, shown) = fetch(f, who, &page).await;
+        assert!(String::from_utf8_lossy(&shown).contains("Wrong server"));
+    }
+
+    let id = approved("Wait-Too-Long.ps1", "25 hours").await;
+    run("UPDATE brigalow.script_intakes SET checked_at=clock_timestamp()-interval '26 hours' WHERE org_id=$1 AND id=$2", id).await.unwrap();
+    brigalow_server::signing::recover_jobs(&away, org)
+        .await
+        .unwrap();
+    let done = finished(f, org, id).await;
+    assert_eq!(done.failure.as_deref(), Some("timestamp_unavailable"));
+    assert_eq!(done.state, brigalow_core::policy::RequestState::Failed);
+    run(
+        "UPDATE brigalow.policies SET record=jsonb_set(record,'{timestamp}','\"disabled\"')
+         WHERE org_id=$1 AND id=(SELECT policy_id FROM brigalow.sign_requests WHERE id=$2)",
+        id,
+    )
+    .await
+    .unwrap();
 }
 /// AT-SCR-15: files a server had in hand when it stopped are checked by the next one, from the start.
 async fn a_restart_loses_nothing(f: &Fixture, service: &Service, author: &(String, String)) {

@@ -126,7 +126,8 @@ impl ArtifactSigning {
             "{}/codesigningaccounts/{}/certificateprofiles/{}",
             self.origin, binding.account, binding.profile
         );
-        // Submitted once. A lost response fails the request instead of signing twice.
+        // Submitted once in each try. After a lost response, an uploaded file waits and is tried again later. Nobody gets the
+        // first signature.
         let mut body = json_body(
             self.client
                 .post(format!("{profile}:sign?{API}"))

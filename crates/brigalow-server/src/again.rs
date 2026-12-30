@@ -440,6 +440,17 @@ pub async fn stop(
     let Some(reason) = crate::people::clean(&form.reason, 1000) else {
         return refuse(page, "Say why", SAY_WHY);
     };
+    // One that's approved and waiting for a service hasn't been signed, so there's nothing to block. It's closed instead.
+    let tenant = state.store.tenant(org);
+    match tenant.stop_waiting(&p.actor, id, &reason).await {
+        Ok(request) => {
+            state.notifications.finished(&tenant, &request);
+            return Ok(Redirect::to(&page).into_response());
+        }
+        // It was signed, now or long ago.
+        Err(Error::Conflict | Error::NotFound) => {}
+        Err(other) => return Err(other.into()),
+    }
     halt(&state, p, id, &reason).await
 }
 const SAY_WHY: &str = "Nothing was changed. Whoever uploaded it needs to know what\u{2019}s wrong, and the reason goes in the audit log.";

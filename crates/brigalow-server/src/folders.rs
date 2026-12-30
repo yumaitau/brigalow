@@ -523,7 +523,7 @@ async fn api_folder(
             // Copies of the sending script that are already out there know this one, and fail the run for it. The message
             // says that its author took it back.
             Some(l) if crate::outcome::state(l) == "withdrawn" => "rejected",
-            Some(l) => crate::outcome::state(l),
+            Some(l) => crate::outcome::state_for_builds(l),
             // Nothing is wrong with the file, so whoever sent it shouldn't be told that it can't be signed. Copies of the
             // sending script that are already out there fail the run for this one, and send it again next time.
             None if file.file.as_ref().is_err_and(|e| intake::is_spent(e)) => "failed",
@@ -531,6 +531,7 @@ async fn api_folder(
         }
         .to_string();
         let sha256 = listed.map(|l| l.intake.sha256.clone());
+        let waiting_for = listed.and_then(crate::outcome::waiting_for);
         let line = line(file, &p, now, &people, &key_off);
         serde_json::json!({
             "path": line.path,
@@ -539,8 +540,12 @@ async fn api_folder(
             "message": line.note,
             "sha256": sha256,
             "settled": settled,
+            "waiting_for": waiting_for,
         })
     });
+    let each: Vec<_> = each.collect();
+    // What's only waiting for a service isn't busy, or whoever sent it would go on asking until it's back.
+    let away = each.iter().filter(|f| !f["waiting_for"].is_null()).count() as i64;
     let c = folder.counts;
     Ok(Json(serde_json::json!({
         "id": id,
@@ -548,8 +553,8 @@ async fn api_folder(
         "reference": folder.reference,
         "expected": folder.expected,
         "all_sent": folder.sent_at.is_some(),
-        "counts": {"files": c.files, "busy": c.busy, "review": c.review, "signed": c.signed, "blocked_since_signed": c.blocked_since, "stopped": c.stopped, "left_out": c.left_out},
-        "files": each.collect::<Vec<_>>(),
+        "counts": {"files": c.files, "busy": c.busy - away, "review": c.review + away, "signed": c.signed, "blocked_since_signed": c.blocked_since, "stopped": c.stopped, "left_out": c.left_out},
+        "files": each,
     })))
 }
 

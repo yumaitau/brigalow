@@ -1828,8 +1828,10 @@ pub(crate) struct PageTemplate {
     pub listed_since: Option<ListedSince>,
     /// Something found since it was signed.
     pub news: Option<News>,
-    /// It's signed, and this person can say nobody should use it any more.
+    /// It's signed or waiting to be, and this person can say nobody should use it.
     pub can_stop: bool,
+    /// It's approved, and waits for a service that's away.
+    pub waits: bool,
     /// It's signed, and this person can see who downloaded it.
     pub downloads: bool,
     /// Whether to offer a list of every signed file with this one's code.
@@ -2250,7 +2252,7 @@ async fn page(
     }
     // The question a reviewer is asked has its own button.
     let asked = page.news.as_ref().is_some_and(|n| n.can_stop);
-    page.can_stop = shown_signed(&listed)
+    page.can_stop = (shown_signed(&listed) || page.waits)
         && !asked
         && crate::again::may_stop(
             &state,
@@ -2497,6 +2499,7 @@ pub(crate) fn view(
         listed_since: None,
         news: None,
         can_stop: false,
+        waits: outcome::waiting_for(listed).is_some(),
         downloads: false,
         same_code: false,
         hold: None,
@@ -2892,8 +2895,13 @@ async fn known_api(
                 "name": l.intake.name,
                 "sha256": l.intake.sha256,
                 "id": l.intake.id,
-                "status": if l.blocked_since { "blocked" } else { display_state(l) },
-                "message": "",
+                "status": match outcome::waiting_for(l) {
+                    _ if l.blocked_since => "blocked",
+                    Some(_) => outcome::state_for_builds(l),
+                    None => display_state(l),
+                },
+                "message": outcome::waiting_for(l).unwrap_or_default(),
+                "waiting_for": outcome::waiting_for(l),
                 "settled": true,
             })
         })
@@ -2926,7 +2934,7 @@ async fn status_api(
         // A pipeline that sees "signed" goes on to download it, and that would be refused.
         // "rejected" means a person said no. Anything else that stopped it is "failed", which is worth sending again.
         // So is one that was taken back, with "withdrawn" as its failure.
-        "status": match outcome::state(&listed) {
+        "status": match outcome::state_for_builds(&listed) {
             _ if listed.blocked_since => "blocked",
             "withdrawn" => "failed",
             state => state,
@@ -2936,6 +2944,8 @@ async fn status_api(
         "fixes": fixes,
         "report": listed.intake.report,
         "failure": failure,
+        // Why an approved file isn't signed yet, if a service is away. Nobody has to approve it again.
+        "waiting_for": outcome::waiting_for(&listed),
         "compared": listed.intake.compared,
         "decisions": listed.request.as_ref().map(|r| &r.decisions),
         "deleted_at": listed.deleted_at,

@@ -271,6 +271,9 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
         "request.awaiting_approval" => said("needs a reviewer\u{2019}s decision"),
         "request.gating" => said("started the required checks"),
         "request.signing" => said("started signing"),
+        "request.waiting" => {
+            said("has to wait to get a file signed, because a service didn\u{2019}t answer")
+        }
         "request.signed" => said("got a file signed"),
         "request.withdrawn" => {
             let why = match text("reason") {

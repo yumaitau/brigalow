@@ -234,6 +234,22 @@ pub(crate) fn lost_its_key(listed: &Listed) -> bool {
     matches!(code, Some("key_off" | "certificate_expired"))
         && matches!(state(listed), "failed" | "rejected")
 }
+/// What an approved file has to wait for, if a service it needs is away, in plain words.
+pub(crate) fn waiting_for(listed: &Listed) -> Option<&'static str> {
+    let signing = listed.request.as_ref().filter(|r| r.state == "signing");
+    signing
+        .and_then(|r| r.failure.as_deref())
+        .map(|f| fault(f).0)
+}
+/// Its state for a build or an editor. They keep asking while a file is being signed, because that only takes seconds. One
+/// that has to wait for a service could take hours, so they're told what they'd be told if a person still had to decide:
+/// stop here, and collect it next time. Copies of the sending script that are already out there understand that too.
+pub(crate) fn state_for_builds(listed: &Listed) -> &str {
+    match waiting_for(listed) {
+        Some(_) => "awaiting_approval",
+        None => state(listed),
+    }
+}
 /// Stored failure codes in plain words, and whether trying again could help.
 fn fault(code: &str) -> (&'static str, bool) {
     match code {
@@ -484,6 +500,21 @@ pub(crate) fn script(
                 Kind::Script => "Scanning it for malware, reading the code, then running it in a sealed sandbox. This usually takes a few minutes. You can leave this page.",
             },
         ),
+        ("signing", Some(progress)) if progress.failure.is_some() => {
+            let approved = progress.approval.is_some();
+            wait(
+                &format!("Waiting to sign this {}", words.0),
+                &format!(
+                    "{} Brigalow keeps trying by itself for 24 hours. {}",
+                    fault(progress.failure.as_deref().unwrap_or_default()).0,
+                    if approved {
+                        "Nobody has to approve it again."
+                    } else {
+                        "You don\u{2019}t have to do anything."
+                    }
+                ),
+            )
+        }
         ("signing" | "gating", _) => wait(
             &format!("Signing this {}", words.0),
             "The signature is being created. This takes a few seconds.",
@@ -707,6 +738,13 @@ pub(crate) fn note(listed: &Listed, p: &Principal, now: i64, people: &People) ->
     let progress = listed.request.as_ref();
     match state(listed) {
         "scanning" => "Usually takes a few minutes".into(),
+        "signing" if progress.is_some_and(|p| p.failure.is_some()) => fault(
+            progress
+                .and_then(|p| p.failure.as_deref())
+                .unwrap_or_default(),
+        )
+        .0
+        .into(),
         "signing" | "gating" => "Creating the signature".into(),
         "awaiting_approval" => {
             let Some(approval) = progress.and_then(|r| r.approval.as_ref()) else {
@@ -937,6 +975,9 @@ pub(crate) fn steps(listed: &Listed, people: &People) -> [Step; 4] {
             signed(Mark::Done, "No longer kept here", closed)
         }
         "signed" => signed(Mark::Done, "", closed),
+        "signing" if listed.request.as_ref().is_some_and(|r| r.failure.is_some()) => {
+            signed(Mark::Now, "Waiting for a service", None)
+        }
         "signing" | "gating" => signed(Mark::Now, "Creating the signature", None),
         "failed" if checks.mark == Mark::Done && review.mark != Mark::Stopped => signed(
             Mark::Stopped,

@@ -17,7 +17,9 @@ impl Tenant {
         tx.commit().await?;
         Ok(ids)
     }
-    /// Commit exclusive dispatch before external I/O. An expired dispatch is never replayed: it comes back failed.
+    /// Commit exclusive dispatch before external I/O. An expired dispatch is never replayed: it comes back failed. The one
+    /// exception is an upload that was waiting for a service. It's tried again anyway, so a restart in the middle of that
+    /// changes nothing: every try signs the same approved file, and only one can be saved.
     /// One whose key was turned off while it waited comes back rejected. `mark` is new each time, for `hand_back`.
     pub async fn claim_signing_job(
         &self,
@@ -39,7 +41,8 @@ impl Tenant {
             tx.commit().await?;
             return Ok(None);
         };
-        if dispatched {
+        let waited = request.state == RequestState::Signing && request.failure.is_some();
+        if dispatched && !waited {
             request.failure = Some(
                 if request.state == RequestState::Signing {
                     "signing_outcome_unknown"
@@ -104,6 +107,52 @@ impl Tenant {
         .await?;
         tx.commit().await?;
         Ok(back.rows_affected() == 1)
+    }
+
+    /// Keeps an uploaded file in the queue while something it needs is away, so nobody has to approve it again. It's tried
+    /// again after a quarter of the time it has waited, between half a minute and ten minutes. False if it isn't an upload,
+    /// or it has waited a day since the checks or the last approval: somebody has to look at it then.
+    pub async fn wait_for_service(
+        &self,
+        id: Uuid,
+        mark: Uuid,
+        reason: &str,
+    ) -> Result<bool, Error> {
+        let mut tx = self.begin().await?;
+        self.lock_audit(&mut tx).await?;
+        let first: Option<(String, bool)> = sqlx::query_as(
+            "WITH ready AS (
+                 SELECT r.id, r.record->>'failure' AS was, greatest(i.checked_at, (SELECT max(d.decided_at)
+                     FROM brigalow.approval_decisions d WHERE d.org_id=r.org_id AND d.request_id=r.id)) AS at
+                 FROM brigalow.sign_requests r JOIN brigalow.script_intakes i ON i.org_id=r.org_id AND i.id=r.id
+                 WHERE r.org_id=$1 AND r.id=$2)
+             UPDATE brigalow.sign_requests r SET dispatched=false, claim=NULL,
+                 record=jsonb_set(r.record,'{failure}',to_jsonb($4::text)),
+                 dispatch_at=clock_timestamp()+least(interval '10 minutes', greatest(interval '30 seconds', (clock_timestamp()-ready.at)/4))
+             FROM ready
+             WHERE r.org_id=$1 AND r.id=ready.id AND r.claim=$3 AND r.dispatched AND r.state='signing'
+               AND ready.at > clock_timestamp()-interval '24 hours'
+             RETURNING r.record->>'requester', ready.was IS DISTINCT FROM $4",
+        )
+        .bind(self.org_id)
+        .bind(id)
+        .bind(mark)
+        .bind(reason)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some((requester, true)) = &first {
+            let details = serde_json::json!({ "reason": reason });
+            self.append(
+                &mut tx,
+                requester,
+                "request.waiting",
+                &id.to_string(),
+                details,
+            )
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(first.is_some())
     }
 
     pub async fn policy(&self, id: Uuid) -> Result<Option<Policy>, Error> {

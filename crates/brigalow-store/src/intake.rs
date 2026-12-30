@@ -114,6 +114,8 @@ pub struct Daily {
     pub slow: Vec<(Uuid, String)>,
     /// Files that couldn't be finished lately, that nobody has uploaded again, the newest first.
     pub unfinished: Vec<(Uuid, String)>,
+    /// Files that are only waiting for the timestamp or signing service to answer, the oldest first.
+    pub waiting: Vec<(Uuid, String)>,
     /// Requests that close within a day, or are past half their time if they had less than two, with no decision.
     pub closing: i64,
     /// The last three scripts that had a turn in the Windows sandbox all came back with nothing.
@@ -424,6 +426,15 @@ impl Tenant {
         .bind(self.org_id)
         .fetch_all(&mut *tx)
         .await?;
+        let waiting = sqlx::query_as(
+            "SELECT i.id, i.record->>'name' FROM brigalow.sign_requests r
+             JOIN brigalow.script_intakes i ON i.org_id=r.org_id AND i.id=r.id
+             WHERE r.org_id=$1 AND r.dispatch_at IS NOT NULL AND r.state='signing' AND r.record->>'failure' IS NOT NULL
+             ORDER BY i.checked_at, i.id LIMIT 1000",
+        )
+        .bind(self.org_id)
+        .fetch_all(&mut *tx)
+        .await?;
         let closing = sqlx::query_scalar(
             "SELECT count(*) FROM brigalow.sign_requests r
              WHERE r.org_id=$1 AND r.state='awaiting_approval'
@@ -447,6 +458,7 @@ impl Tenant {
         Ok(Daily {
             slow,
             unfinished,
+            waiting,
             closing,
             windows_down,
         })

@@ -311,7 +311,10 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
     };
     let (still, _) = persist(|| unchanged(&tenant, id, &request), &SAVE_AGAIN[..5]).await;
     let result = match still {
-        Ok(Still::Good) => produce(state, &request).await,
+        Ok(Still::Good) => match still_away(state, &request).await {
+            false => produce(state, &request).await,
+            true => Err(Unsigned::Timestamp(Crypto::Backend)),
+        },
         Ok(Still::Changed) => Err(Unsigned::Changed),
         Ok(Still::ApproverBlocked) => Err(Unsigned::ApproverBlocked),
         // Nothing has been signed, so it goes back in the queue instead of failing after ten minutes.
@@ -333,8 +336,29 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
             request.output = Some(output);
             request.timestamp = timestamp;
             request.state = RequestState::Signed;
+            // It may have had to wait for a service.
+            request.failure = None;
         }
         Err(e) => {
+            // Something that's only away for a while shouldn't cost anybody another upload and another approval.
+            let away = match e {
+                Unsigned::Timestamp(Crypto::Backend | Crypto::Unavailable) => Some(NO_TIMESTAMP),
+                Unsigned::Key(Crypto::Backend) => Some("signing_unavailable"),
+                _ => None,
+            };
+            if let Some(reason) = away {
+                let wait = || tenant.wait_for_service(id, mark, reason);
+                match persist(wait, &SAVE_AGAIN).await {
+                    (Ok(true), _) => {
+                        tracing::warn!(%org, %id, reason, "a service didn't answer, so this file waits and is tried again");
+                        return Ok(None);
+                    }
+                    // An earlier try was saved, and only its answer was lost.
+                    (Ok(false), true) if waits(&tenant, id, reason).await => return Ok(None),
+                    (Ok(false), _) => {}
+                    (Err(e), _) => return Err(e.into()),
+                }
+            }
             // The person only sees that signing failed. An operator needs to know which part of it.
             tracing::warn!(%org, %id, error = %e, "signing failed");
             request.state = RequestState::Failed;
@@ -380,6 +404,33 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
     .await?;
     state.notifications.finished(&tenant, &request);
     Ok(Some(request))
+}
+/// What a file is waiting for, when the timestamp service doesn't answer.
+const NO_TIMESTAMP: &str = "timestamp_unavailable";
+/// Whether a file that waited for a timestamp would have to again. This asks with a made-up signature first, so the signing
+/// key isn't used each time only to find out.
+async fn still_away(state: &AppState, request: &SignRequest) -> bool {
+    use brigalow_crypto::Error;
+    if request.failure.as_deref() != Some(NO_TIMESTAMP) {
+        return false;
+    }
+    // Someone turned timestamps off while it waited. Its policy needs one, or it wouldn't be waiting.
+    let Some(tsa) = state.tsa.as_ref() else {
+        return true;
+    };
+    let now = u64::try_from(crate::auth::now()).unwrap_or_default();
+    let made_up = Uuid::new_v4();
+    matches!(
+        tsa.stamp(made_up.as_bytes(), now).await,
+        Err(Error::Backend)
+    )
+}
+/// Whether the database has it waiting for this.
+async fn waits(tenant: &brigalow_store::Tenant, id: Uuid, reason: &str) -> bool {
+    let now = persist(|| tenant.sign_request(id), &SAVE_AGAIN[..5])
+        .await
+        .0;
+    matches!(now, Ok(Some(r)) if r.state == RequestState::Signing && r.failure.as_deref() == Some(reason))
 }
 /// Takes a request from the queue. If the answer is lost, the database may have saved that this server has it. Nothing has
 /// been signed, so it goes back in the queue. Otherwise it would sit there for ten minutes and then fail.

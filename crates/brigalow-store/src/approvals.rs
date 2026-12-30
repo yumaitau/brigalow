@@ -507,6 +507,74 @@ impl Tenant {
         tx.commit().await?;
         Ok(request)
     }
+    /// Closes an approved upload that's waiting for a service, for someone the caller has checked. Its approval counts for a
+    /// day, so there has to be a way to take it back. What they said is kept with the decisions, like a rejection. If a
+    /// server is trying it again at this moment, that try can't be saved any more. `Conflict` if it isn't waiting.
+    pub async fn stop_waiting(
+        &self,
+        actor: &str,
+        id: Uuid,
+        reason: &str,
+    ) -> Result<SignRequest, Error> {
+        let mut tx = self.begin().await?;
+        self.lock_audit(&mut tx).await?;
+        let row: Option<Option<Json<SignRequest>>> = sqlx::query_scalar(
+            "SELECT record FROM brigalow.sign_requests WHERE org_id=$1 AND id=$2 FOR UPDATE",
+        )
+        .bind(self.org_id)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let mut request = row.flatten().ok_or(Error::NotFound)?.0;
+        if request.state != RequestState::Signing || request.failure.is_none() {
+            return Err(Error::Conflict);
+        }
+        // Someone who approved it has a decision there already, which stays as it was.
+        let decided = sqlx::query(
+            "INSERT INTO brigalow.approval_decisions (org_id,request_id,actor,decision,reason) VALUES ($1,$2,$3,'deny',$4)
+             ON CONFLICT (org_id,request_id,actor) DO NOTHING",
+        )
+        .bind(self.org_id)
+        .bind(id)
+        .bind(actor)
+        .bind(reason)
+        .execute(&mut *tx)
+        .await?;
+        let changed = decided.rows_affected() == 0;
+        if changed {
+            sqlx::query(
+                "INSERT INTO brigalow.changed_minds (org_id,request_id,actor,reason) VALUES ($1,$2,$3,$4)",
+            )
+            .bind(self.org_id)
+            .bind(id)
+            .bind(actor)
+            .bind(reason)
+            .execute(&mut *tx)
+            .await?;
+        }
+        let theirs = request.requester == actor;
+        let (action, mut details) = match theirs {
+            true => ("request.withdrawn", serde_json::json!({"reason":reason})),
+            false => (
+                "approval.decided",
+                serde_json::json!({"decision":"deny","reason":reason}),
+            ),
+        };
+        if changed {
+            details["was"] = "approve".into();
+        }
+        self.append(&mut tx, actor, action, &id.to_string(), details)
+            .await?;
+        request.state = RequestState::Rejected;
+        request.failure = Some(match theirs {
+            true => brigalow_core::policy::WITHDRAWN.into(),
+            false => "approval_denied".into(),
+        });
+        self.persist_request(&mut tx, &request, actor, "request.rejected")
+            .await?;
+        tx.commit().await?;
+        Ok(request)
+    }
     /// Which of these approvers can't be counted now, and why.
     async fn lapsed(
         &self,

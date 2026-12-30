@@ -1210,6 +1210,30 @@ fn approved_once(viewer: &str) -> PageTemplate {
     }];
     shown(&listed, &content, viewer)
 }
+/// It's approved, and the timestamp service doesn't answer.
+fn waits_for_a_service(viewer: &str) -> PageTemplate {
+    let (mut listed, content) = sample(Sample::Approved);
+    let progress = listed.request.as_mut().unwrap();
+    progress.state = "signing".into();
+    progress.failure = Some("timestamp_unavailable".into());
+    progress.closed_at = None;
+    shown(&listed, &content, viewer)
+}
+#[test]
+fn a_file_that_waits_for_a_service_says_so_and_can_be_stopped() {
+    let mut page = waits_for_a_service("alex");
+    page.can_stop = true;
+    let html = page.render().unwrap();
+    for text in [
+        "Waiting to sign this script",
+        "keeps trying by itself for 24 hours. Nobody has to approve it again.",
+        "Stop this file",
+        "It won\u{2019}t be signed when the service is back.",
+    ] {
+        assert!(html.contains(text), "{text}");
+    }
+    assert!(!html.contains("Copies already on computers"));
+}
 #[test]
 fn someone_who_approved_can_change_their_mind_until_its_signed() {
     let html = |viewer| approved_once(viewer).render().unwrap();
@@ -1841,6 +1865,10 @@ fn pages() -> Vec<(&'static str, String)> {
                         unfinished: (1..=7)
                             .map(|n| (Uuid::from_u128(n), format!("Get-Report-{n:02}.ps1")))
                             .collect(),
+                        waiting: vec![
+                            (Uuid::from_u128(1), "Restart-PrintSpooler.ps1".into()),
+                            (Uuid::from_u128(2), "Get-DiskReport.ps1".into()),
+                        ],
                         closing: 2,
                         windows_down: true,
                     },
@@ -2301,6 +2329,11 @@ fn pages() -> Vec<(&'static str, String)> {
         ("script-from-a-build", render(from_a_build().render())),
         ("script-hidden-text", render(hidden_text().render())),
         ("script-approved-once", render(approved_once("alex").render())),
+        ("script-waiting-service", render({
+            let mut page = waits_for_a_service("sam");
+            page.can_stop = true;
+            page.render()
+        })),
         ("script-asked-again", render(asked_again("alex").render())),
         ("script-approval-lapsed", render(asked_again("sam").render())),
         ("script-signed", {

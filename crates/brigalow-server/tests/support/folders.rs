@@ -5,7 +5,7 @@ use std::io::Read;
 
 type Who = (String, String);
 
-async fn post(
+pub(super) async fn post(
     f: &Fixture,
     who: &Who,
     path: &str,
@@ -76,7 +76,7 @@ async fn text(f: &Fixture, who: &Who, path: &str) -> (u16, String) {
     (status.as_u16(), String::from_utf8_lossy(&body).into_owned())
 }
 /// Starts sending again, or says it's finished.
-async fn progress(f: &Fixture, who: &Who, folder: Uuid, files: Option<i32>) -> u16 {
+pub(super) async fn progress(f: &Fixture, who: &Who, folder: Uuid, files: Option<i32>) -> u16 {
     let files = files.map(|n| format!("&files={n}")).unwrap_or_default();
     let body = format!("csrf={}{files}", who.1);
     let path = format!("/orgs/{}/folders/{folder}", f.orgs[0]);
