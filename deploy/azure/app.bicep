@@ -83,7 +83,9 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
         volumeMounts: [{ volumeName: 'config', mountPath: '/run/brigalow' }]
         probes: [
           { type: 'Liveness', httpGet: { path: '/livez', port: 8080 }, periodSeconds: 30, timeoutSeconds: 5 }
-          { type: 'Readiness', httpGet: { path: '/healthz', port: 8080 }, periodSeconds: 15, timeoutSeconds: 8 }
+          // Not /healthz, which also fails while only the key vault is away. Files wait then, and people still have to get in.
+          // Brigalow doesn't answer at all before its database and key are ready. Every version has /livez, for going back.
+          { type: 'Readiness', httpGet: { path: '/livez', port: 8080 }, periodSeconds: 15, timeoutSeconds: 8 }
         ]
       }]
     }
