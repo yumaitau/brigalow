@@ -166,9 +166,7 @@ impl Identity {
         if let Some(new) = &resume {
             pending.retain(|_, p| p.resume.as_ref().is_none_or(|r| r.actor != new.actor));
         }
-        if pending.len() >= 1024 {
-            return Err(AuthError);
-        }
+        make_room(&mut pending, MOST_PENDING)?;
         pending.insert(
             hash(&state),
             Pending {
@@ -315,6 +313,28 @@ fn validate_cli_claims(
     Ok(())
 }
 
+/// How many sign-ins can be under way at once. Starting one needs no account, so anyone who can open the site can start as
+/// many as they like. Each takes under a kilobyte.
+const MOST_PENDING: usize = 20_000;
+/// Gives up the oldest sign-in when there are too many, never the new one. Turning new ones away would let one person keep
+/// everybody else out. To push out somebody who takes half a minute to sign in, they'd have to start 700 a second.
+/// Something a person already sent isn't given up, because only people who are signed in can have one waiting.
+fn make_room(
+    pending: &mut std::collections::HashMap<String, Pending>,
+    most: usize,
+) -> Result<(), AuthError> {
+    while pending.len() >= most {
+        let oldest = pending
+            .iter()
+            .filter(|(_, p)| p.resume.is_none())
+            .min_by_key(|(_, p)| p.expires)
+            .map(|(key, _)| key.clone())
+            .ok_or(AuthError)?;
+        pending.remove(&oldest);
+    }
+    Ok(())
+}
+
 /// Narrow OIDC authorization-code profile, after JWT signature/issuer/time validation.
 /// As before, additional audiences are untrusted; implicit/hybrid flows are unsupported.
 fn validate_id_claims(
@@ -347,6 +367,35 @@ fn validate_id_claims(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nobody_can_keep_others_out_by_starting_sign_ins() {
+        let one = |started: u64, resume: bool| Pending {
+            org: Uuid::nil(),
+            provider: "test".into(),
+            browser_hash: String::new(),
+            nonce: String::new(),
+            pkce: String::new(),
+            expires: Instant::now() + Duration::from_secs(started),
+            next: None,
+            resume: resume.then(|| Resume {
+                actor: "alex".into(),
+                roles: vec![],
+                path: String::new(),
+                fields: vec![],
+                csrf: String::new(),
+            }),
+        };
+        // The one with something in it is the oldest, and it stays.
+        let mut pending = std::collections::HashMap::from([("sent".to_string(), one(0, true))]);
+        for n in 1..=9 {
+            make_room(&mut pending, 4).unwrap();
+            pending.insert(n.to_string(), one(n, false));
+        }
+        let mut left: Vec<_> = pending.keys().map(String::as_str).collect();
+        left.sort_unstable();
+        assert_eq!(left, ["7", "8", "9", "sent"]);
+    }
 
     #[test]
     fn pkce_s256_matches_rfc7636_appendix_b() {

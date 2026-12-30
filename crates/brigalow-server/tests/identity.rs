@@ -682,6 +682,11 @@ async fn at_id_01_pkce_nonce_groups_and_one_use_browser_bound_login() {
         .unwrap();
     assert_eq!(response.status(), 400);
     // Group mapping confers administration; it does not confer submitter/approver authority.
+    // AT-ID-09. Nobody needs an account to start one, so however many there are, the next person still gets in.
+    for _ in 0..1100 {
+        let started = f.identity.login(org, "valid", None, false).await;
+        assert!(started.is_ok());
+    }
     let (cookie, csrf) = login(&f, org).await;
     assert_eq!(
         request(
