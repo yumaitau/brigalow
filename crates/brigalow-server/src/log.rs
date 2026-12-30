@@ -77,7 +77,7 @@ const GROUPS: [(&str, &str, &[&str]); 5] = [
     (
         "access",
         "Sign-ins and access",
-        &["credential.", "access.", "pipeline."],
+        &["credential.", "access.", "person.", "pipeline."],
     ),
     (
         "settings",
@@ -394,6 +394,17 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
             },
         ),
         "audit.exported" => said("downloaded the audit log"),
+        "person.renamed" => {
+            let was = |name: &str| d["was"][name].as_str().unwrap_or_default();
+            let before = match was("login") {
+                "" => was("name").to_string(),
+                login => format!("{} ({login})", was("name")),
+            };
+            (
+                "signed in with a new name or address".into(),
+                format!("Was {before}"),
+            )
+        }
         "access.exported" => said("downloaded the list of users"),
         "script.found_later" => (
             match d["concern"] == "harmful" {

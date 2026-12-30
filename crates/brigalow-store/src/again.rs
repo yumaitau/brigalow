@@ -458,9 +458,11 @@ impl Tenant {
     /// because somebody else has one with the same name.
     pub async fn replaced(&self, id: Uuid) -> Result<bool, Error> {
         let mut tx = self.begin().await?;
-        let found = sqlx::query_scalar(
+        let found = sqlx::query_scalar(concat!(
             "WITH named AS (
-                 SELECT i.submitter, i.record->>'sha256' AS sha256, r.closed_at AS at, r.by_a_person
+                 SELECT i.submitter, i.record->>'sha256' AS sha256, ",
+            crate::register::ready_at!(),
+            " AS at, r.by_a_person
                         AND i.record->'verdict'->'reasons' @> '[{\"rule\":\"older-version\"}]' AS asked,
                         n.submitter AS sender, n.record->>'sha256' AS sent, (n.record->'principal'->>'human')::boolean AS human
                  FROM brigalow.script_intakes n
@@ -474,7 +476,7 @@ impl Tenant {
              since AS (SELECT min(at) AS first, max(at) AS last, bool_or(submitter=sender) AS own FROM named WHERE sha256<>sent GROUP BY sha256)
              SELECT EXISTS (SELECT 1 FROM before b, since s WHERE s.last > b.at AND (b.asked IS NULL OR s.first > b.asked)
                  AND (s.own OR NOT b.own))",
-        )
+        ))
         .bind(self.org_id)
         .bind(id)
         .fetch_one(&mut *tx)
@@ -485,13 +487,16 @@ impl Tenant {
     /// When a person last approved a file that's exactly this one, after being told it was like one that had been stopped.
     pub async fn approved_like_stopped(&self, id: Uuid) -> Result<Option<i64>, Error> {
         let mut tx = self.begin().await?;
-        let at = sqlx::query_scalar(
-            "SELECT floor(extract(epoch FROM max(r.closed_at)))::bigint FROM brigalow.script_intakes n
+        let at = sqlx::query_scalar(concat!(
+            // Going by the approval: something may have been stopped while this waited to be signed.
+            "SELECT floor(extract(epoch FROM max(",
+            crate::register::ready_at!(),
+            ")))::bigint FROM brigalow.script_intakes n
              JOIN brigalow.script_intakes i ON i.org_id=n.org_id AND i.project_id=n.project_id AND i.id<>n.id
                   AND i.record->>'sha256'=n.record->>'sha256' AND lower(i.record->>'name')=lower(n.record->>'name')
              JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id AND r.state='signed' AND r.by_a_person
-             WHERE n.org_id=$1 AND n.id=$2 AND i.record->'verdict'->'reasons' @> '[{\"rule\":\"like-a-stopped-one\"}]'",
-        )
+             WHERE n.org_id=$1 AND n.id=$2 AND i.record->'verdict'->'reasons' @> '[{\"rule\":\"like-a-stopped-one\"}]'"
+        ))
         .bind(self.org_id)
         .bind(id)
         .fetch_one(&mut *tx)

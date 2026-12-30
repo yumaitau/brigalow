@@ -103,10 +103,20 @@ macro_rules! found {
         )
     };
 }
+/// When the signed upload `i`, with its request `r`, was ready to be signed: at its last approval, or else when its checks
+/// were done. Versions go by this. A file that waited for a service can be signed hours later, after one that corrects it.
+macro_rules! ready_at {
+    () => {
+        "least(r.closed_at, coalesce((SELECT max(d.decided_at) FROM brigalow.approval_decisions d
+              WHERE d.org_id=r.org_id AND d.request_id=r.id AND d.decision='approve'), i.checked_at))"
+    };
+}
+pub(crate) use ready_at;
 /// What else has been signed under a file's name, in the same project and the same place in a folder.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Versions {
-    /// The newest one and when it was signed, if this file isn't exactly the same as it. It may well replace this one.
+    /// The newest one (see `ready_at`) and when it was signed, if this file isn't exactly the same as it. It may well
+    /// replace this one.
     pub newest: Option<(Uuid, i64)>,
     /// How many different files there are besides this one that people can still use.
     pub others: usize,
@@ -121,8 +131,10 @@ impl Tenant {
     ) -> Result<HashMap<Uuid, Versions>, Error> {
         let mut tx = self.begin().await?;
         // One row for each different file, however many times it was signed. Stopping one stops them all.
-        let rows: Vec<(Uuid, Uuid, i64, bool, bool)> = sqlx::query_as(
-            "SELECT DISTINCT ON (n.id, i.record->>'sha256') n.id, i.id, (extract(epoch FROM r.closed_at)*1000000)::bigint,
+        let rows: Vec<(Uuid, Uuid, i64, i64, bool, bool)> = sqlx::query_as(concat!(
+            "SELECT DISTINCT ON (n.id, i.record->>'sha256') n.id, i.id, (extract(epoch FROM ",
+            ready_at!(),
+            ")*1000000)::bigint, floor(extract(epoch FROM r.closed_at))::bigint,
                     i.record->>'sha256' = n.record->>'sha256',
                     coalesce(c.found->>'concern'='harmful', false) OR c.stopped_reason IS NOT NULL OR i.id=ANY($4)
              FROM brigalow.script_intakes n
@@ -132,8 +144,8 @@ impl Tenant {
              LEFT JOIN brigalow.rechecks c ON c.org_id=i.org_id AND c.intake_id=i.id
              WHERE n.org_id=$1 AND n.id=ANY($2) AND ($3::text IS NULL OR i.submitter=$3)
                AND lower(coalesce(i.folder_path,n.folder_path,''))=lower(coalesce(n.folder_path,i.folder_path,''))
-             ORDER BY n.id, i.record->>'sha256', r.closed_at DESC, i.id",
-        )
+             ORDER BY n.id, i.record->>'sha256', 3 DESC, i.id",
+        ))
         .bind(self.org_id)
         .bind(of)
         .bind(submitter)
@@ -143,24 +155,25 @@ impl Tenant {
         tx.commit().await?;
         let mut out: HashMap<Uuid, Versions> = HashMap::new();
         let mut own: HashMap<Uuid, i64> = HashMap::new();
+        let mut last: HashMap<Uuid, i64> = HashMap::new();
         // One that's been stopped doesn't replace anything.
-        for (file, other, at, same, _) in rows.into_iter().filter(|r| !r.4) {
+        for (file, other, at, signed, same, _) in rows.into_iter().filter(|r| !r.5) {
             if same {
                 own.insert(file, at);
                 continue;
             }
             let found = out.entry(file).or_default();
             found.others += 1;
-            if found.newest.is_none_or(|(_, last)| at > last) {
-                found.newest = Some((other, at));
+            if last.get(&file).is_none_or(|last| at > *last) {
+                last.insert(file, at);
+                found.newest = Some((other, signed));
             }
         }
         for (file, found) in &mut out {
-            // If this very file was the last to be signed, nothing has replaced it. Two can be signed in the same second.
-            let newer = found
-                .newest
-                .filter(|(_, at)| own.get(file).is_none_or(|own| at > own));
-            found.newest = newer.map(|(id, at)| (id, at.div_euclid(1_000_000)));
+            // If this very file was the last one, nothing has replaced it. Two can be signed in the same second.
+            if own.get(file) >= last.get(file) {
+                found.newest = None;
+            }
         }
         Ok(out)
     }

@@ -23,6 +23,17 @@ pub struct Listed {
     /// threat lists are in use.
     pub blocked_since: bool,
 }
+impl Listed {
+    /// When it was ready to be signed, if it has been. The same as `ready_at!`: versions go by this.
+    pub fn ready_at(&self) -> Option<i64> {
+        let request = self.request.as_ref()?;
+        let approvals = request.decisions.iter();
+        let approved =
+            approvals.filter(|d| d.decision == brigalow_core::approvals::Decision::Approve);
+        let ready = approved.map(|d| d.at).max().or(self.checked_at);
+        request.closed_at.map(|at| ready.map_or(at, |r| r.min(at)))
+    }
+}
 /// Which earlier version of a file to look for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Earlier {
@@ -322,7 +333,10 @@ impl Tenant {
                AND CASE WHEN $4 THEN r.state='signed'
                    ELSE r.state='rejected' AND r.record->>'failure'='approval_denied' END
                AND lower(coalesce(i.folder_path,n.folder_path,''))=lower(coalesce(n.folder_path,i.folder_path,''))
-             ORDER BY lower(coalesce(i.folder_path,''))=lower(coalesce(n.folder_path,'')) DESC, r.closed_at DESC, i.id
+             ORDER BY lower(coalesce(i.folder_path,''))=lower(coalesce(n.folder_path,'')) DESC,
+                 CASE WHEN $4 THEN ",
+            crate::register::ready_at!(),
+            " ELSE r.closed_at END DESC, i.id
              LIMIT 1"
         ))
         .bind(self.org_id)
@@ -338,7 +352,7 @@ impl Tenant {
     /// `earlier` says it is.
     pub async fn new_versions(&self, of: &[Uuid]) -> Result<HashMap<Uuid, bool>, Error> {
         let mut tx = self.begin().await?;
-        let rows: Vec<(Uuid, bool)> = sqlx::query_as(
+        let rows: Vec<(Uuid, bool)> = sqlx::query_as(concat!(
             "SELECT DISTINCT ON (n.id) n.id, r.state='signed'
              FROM brigalow.script_intakes n
              JOIN brigalow.script_intakes i ON i.org_id=n.org_id AND i.project_id=n.project_id
@@ -348,8 +362,10 @@ impl Tenant {
                AND (r.state='signed' OR (r.state='rejected' AND r.record->>'failure'='approval_denied'))
                AND i.record->>'sha256' IS DISTINCT FROM n.record->>'sha256'
                AND lower(coalesce(i.folder_path,n.folder_path,''))=lower(coalesce(n.folder_path,i.folder_path,''))
-             ORDER BY n.id, r.closed_at DESC, i.id",
-        )
+             ORDER BY n.id, CASE WHEN r.state='signed' THEN ",
+            crate::register::ready_at!(),
+            " ELSE r.closed_at END DESC, i.id",
+        ))
         .bind(self.org_id)
         .bind(of)
         .fetch_all(&mut *tx)

@@ -129,6 +129,7 @@ fn user(name: &str, groups: &[Role], given: &[Role], blocked: bool) -> User {
         seen_at: NOW - 5400,
         group_roles: groups.to_vec(),
         groups_left_out: false,
+        address_moved: false,
         access: Access {
             roles: given.to_vec(),
             file_types: None,
@@ -366,6 +367,20 @@ fn the_users_page_says_what_is_wrong_with_the_roles() {
     ]);
     assert_eq!(nobody.len(), 1);
     assert!(nobody[0].starts_with("Nobody is an approver"));
+    // A leaver whose address was given to someone new. Without a role, or once they're blocked, there's nothing to do.
+    let mut team = fine.to_vec();
+    for (name, roles, blocked) in [
+        ("Lena", &[Role::Approver][..], false),
+        ("Bea", &[], false),
+        ("Max", &[Role::Approver][..], true),
+    ] {
+        let mut gone = user(name, roles, &[], blocked);
+        gone.address_moved = true;
+        team.push(gone);
+    }
+    let left = users::gaps(&team);
+    assert_eq!(left.len(), 1);
+    assert!(left[0].starts_with("Lena still has a role, but someone else signs in as "));
 }
 #[test]
 fn the_list_of_users_has_what_an_access_review_asks() {
@@ -1143,7 +1158,7 @@ fn a_reviewer_can_go_on_to_the_next_file_once_this_one_is_signed() {
 /// Signed, and then a newer one with the same name was.
 fn replaced() -> PageTemplate {
     let mut page = script(Sample::Signed, "alex");
-    page.replaced_by = Some((Uuid::from_u128(77), When(NOW - 600)));
+    page.replaced_by = Some((Uuid::from_u128(77), When(NOW - 600), false));
     page
 }
 /// It has all the code of one that somebody stopped.
@@ -2565,6 +2580,10 @@ fn pages() -> Vec<(&'static str, String)> {
                 user("Alex Chen", &[Role::Approver], &[], false),
                 user("Jo Nguyen", &[Role::Approver], &[], true),
                 user("Priya Shah", &[Role::OrgAdmin, Role::KeyCustodian], &[], false),
+                User {
+                    address_moved: true,
+                    ..user("Sam Riley", &[Role::Submitter], &[], false)
+                },
             ];
             let page = users::ListTemplate {
                 shell: administrator("users"),

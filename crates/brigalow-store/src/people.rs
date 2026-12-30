@@ -9,6 +9,8 @@ pub struct Person {
     pub login: Option<String>,
     /// Someone else in this organisation has the same name.
     pub shared: bool,
+    /// Someone else has signed in with this address since, so writing to it would reach them.
+    pub address_moved: bool,
 }
 /// Whether whoever uploaded `i` has `$3` in their name or login. A pipeline isn't a person, so for one it's the
 /// repository or pipeline in its identity, which is `[issuer, subject]`. Never the branch, or "main" would find them all.
@@ -42,28 +44,67 @@ impl Tenant {
     ) -> Result<(), Error> {
         // The database never takes a time that's ahead of its own, so this means now.
         let now = i64::from(i32::MAX);
-        self.remember_sign_in(actor, name, login, group_roles, false, now)
+        self.remember_sign_in(actor, name, true, login, group_roles, false, now)
             .await?;
         Ok(())
     }
     #[allow(clippy::too_many_arguments)]
     /// The same, for someone whose identity provider may have left out their groups because there were too many.
     /// `confirmed` is when it said all this. A command-line token can be over an hour old, and if Brigalow has heard
-    /// something newer since, that stays. Returns the roles their groups give them, by the newest answer there is.
+    /// something newer since, that stays. Without `named`, the provider sent no name, and `name` only stands in until
+    /// one is known. An address that's left out doesn't replace one either. Returns the roles their groups give them, by the newest answer there is.
     pub async fn remember_sign_in(
         &self,
         actor: &str,
         name: &str,
+        named: bool,
         login: Option<&str>,
         group_roles: &[Role],
         groups_left_out: bool,
         confirmed: i64,
     ) -> Result<Vec<Role>, Error> {
         let mut tx = self.begin().await?;
+        const WAS: &str = "SELECT name, login FROM brigalow.people
+             WHERE org_id=$1 AND actor=$2 AND seen_at <= least(clock_timestamp(),to_timestamp($3::double precision))";
+        let same = |a: Option<&str>, b: Option<&str>| {
+            a.unwrap_or_default().to_lowercase() == b.unwrap_or_default().to_lowercase()
+        };
+        // What will be kept, the same way as below.
+        let after = |was: &str, before: Option<&str>| match named || Some(was) == before {
+            true => name.to_string(),
+            false => was.to_string(),
+        };
+        let changed = |(was, before): &(String, Option<String>)| {
+            after(was, before.as_deref()) != *was
+                || (login.is_some() && !same(before.as_deref(), login))
+        };
+        let was: Option<(String, Option<String>)> = sqlx::query_as(WAS)
+            .bind(self.org_id)
+            .bind(actor)
+            .bind(confirmed)
+            .fetch_optional(&mut *tx)
+            .await?;
+        if was.is_some_and(|was| changed(&was)) {
+            // Only now, so that signing in doesn't wait for the log. Someone can sign in twice at once, so it looks again.
+            self.lock_audit(&mut tx).await?;
+            let was: Option<(String, Option<String>)> = sqlx::query_as(WAS)
+                .bind(self.org_id)
+                .bind(actor)
+                .bind(confirmed)
+                .fetch_optional(&mut *tx)
+                .await?;
+            if let Some((was, before)) = was.filter(changed) {
+                let details = serde_json::json!({"name":after(&was, before.as_deref()),"login":login.or(before.as_deref()),"was":{"name":was,"login":before}});
+                self.append(&mut tx, actor, "person.renamed", actor, details)
+                    .await?;
+            }
+        }
         sqlx::query(
             "INSERT INTO brigalow.people (org_id,actor,name,login,group_roles,groups_left_out,seen_at)
              VALUES ($1,$2,$3,$4,$5,$6,least(clock_timestamp(),to_timestamp($7::double precision)))
-             ON CONFLICT (org_id,actor) DO UPDATE SET name=excluded.name, login=excluded.login,
+             ON CONFLICT (org_id,actor) DO UPDATE SET
+                 name=CASE WHEN $8 OR people.name=people.login THEN excluded.name ELSE people.name END,
+                 login=coalesce(excluded.login,people.login),
                  group_roles=excluded.group_roles, groups_left_out=excluded.groups_left_out, seen_at=excluded.seen_at
              WHERE people.seen_at <= excluded.seen_at",
         )
@@ -79,6 +120,7 @@ impl Tenant {
         )
         .bind(groups_left_out)
         .bind(confirmed)
+        .bind(named)
         .execute(&mut *tx)
         .await?;
         let newest: Vec<String> = sqlx::query_scalar(
@@ -96,25 +138,26 @@ impl Tenant {
             return Ok(HashMap::new());
         }
         let mut tx = self.begin().await?;
-        let rows: Vec<(String, String, Option<String>, bool)> = sqlx::query_as(
+        let rows: Vec<(String, String, Option<String>, bool, bool)> = sqlx::query_as(concat!(
             "SELECT p.actor, p.name, p.login, EXISTS (
                  SELECT 1 FROM brigalow.people o
-                 WHERE o.org_id=p.org_id AND o.actor<>p.actor AND lower(o.name)=lower(p.name))
-             FROM brigalow.people p WHERE p.org_id=$1 AND p.actor=ANY($2)",
-        )
+                 WHERE o.org_id=p.org_id AND o.actor<>p.actor AND lower(o.name)=lower(p.name)), ",
+            crate::access::address_moved!(),
+            " FROM brigalow.people p WHERE p.org_id=$1 AND p.actor=ANY($2)"
+        ))
         .bind(self.org_id)
         .bind(actors)
         .fetch_all(&mut *tx)
         .await?;
         // A token isn't a person, so it goes by whoever made it.
-        let tokens: Vec<(String, String, Option<String>, bool)> = match actors
+        let tokens: Vec<(String, String, Option<String>, bool, bool)> = match actors
             .iter()
             .any(|a| a.starts_with("api:"))
         {
             false => vec![],
             true => {
                 sqlx::query_as(
-                    "SELECT c.principal->>'actor', 'API token made by ' || p.name, NULL::text, true
+                    "SELECT c.principal->>'actor', 'API token made by ' || p.name, NULL::text, true, false
                      FROM brigalow.credentials c
                      JOIN brigalow.people p ON p.org_id=c.org_id AND p.actor=c.principal->>'credential_owner'
                      WHERE c.org_id=$1 AND c.kind='api' AND c.principal->>'actor'=ANY($2)",
@@ -129,13 +172,14 @@ impl Tenant {
         Ok(rows
             .into_iter()
             .chain(tokens)
-            .map(|(actor, name, login, shared)| {
+            .map(|(actor, name, login, shared, address_moved)| {
                 (
                     actor,
                     Person {
                         name,
                         login,
                         shared,
+                        address_moved,
                     },
                 )
             })

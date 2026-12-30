@@ -5,11 +5,13 @@ use brigalow_core::{
     rbac::Principal,
 };
 impl Tenant {
+    /// What can be signed now. New work first: after a long outage, hundreds of files can become due together, and an urgent
+    /// one shouldn't have to wait for them.
     pub async fn due_signing_jobs(&self) -> Result<Vec<Uuid>, Error> {
         let mut tx = self.begin().await?;
         let ids = sqlx::query_scalar(
             "SELECT id FROM brigalow.sign_requests WHERE org_id=$1
-            AND dispatch_at<=statement_timestamp() ORDER BY dispatch_at,id LIMIT 8",
+            AND dispatch_at<=statement_timestamp() ORDER BY record->>'failure' IS NOT NULL,dispatch_at,id LIMIT 8",
         )
         .bind(self.org_id)
         .fetch_all(&mut *tx)

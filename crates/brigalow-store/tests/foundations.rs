@@ -444,6 +444,47 @@ async fn at_ten_01_store_isolation_and_atomic_audit() {
     assert_eq!(matched.len(), 1);
     assert_eq!(matched[0].action, "a_b.one");
 
+    // Someone marries. What they did under the old name is still found by it, and signing in again adds nothing.
+    let who = r#"["https://idp.example","0a1b2c3d-4e5f-6789"]"#;
+    let (old, new) = (
+        ("Ola Oldname", "ola.o@example.test"),
+        ("Ola Newname", "ola.n@example.test"),
+    );
+    for (name, login) in [old, old] {
+        search_tenant
+            .remember_person(who, name, Some(login), &[])
+            .await
+            .unwrap();
+    }
+    search_tenant.refused(who, false).await.unwrap();
+    // The last ones are from a provider that sent no name, or nothing at all.
+    for (name, login) in [new, new] {
+        search_tenant
+            .remember_person(who, name, Some(login), &[])
+            .await
+            .unwrap();
+    }
+    for (name, login) in [(new.1, Some(new.1)), ("0a1b2c3d-4e5\u{2026}", None)] {
+        search_tenant
+            .remember_sign_in(who, name, false, login, &[], false, i64::from(i32::MAX))
+            .await
+            .unwrap();
+    }
+    let known = search_tenant.people(&[who.to_string()]).await.unwrap();
+    assert_eq!(
+        (known[who].name.as_str(), known[who].login.as_deref()),
+        (new.0, Some(new.1))
+    );
+    for text in ["oldname", "ola.o@", "newname"] {
+        let search = brigalow_store::activity::Search {
+            text: Some(text.into()),
+            ..Default::default()
+        };
+        let found = search_tenant.activity(&search, 10).await.unwrap();
+        let actions: Vec<_> = found.iter().map(|e| e.action.as_str()).collect();
+        assert_eq!(actions, ["person.renamed", "access.refused"], "{text}");
+    }
+
     // set_access rejects unknown file types and deduplicates roles and file types canonically.
     search_tenant
         .remember_person("bob", "Bob", Some("bob@example.test"), &[])

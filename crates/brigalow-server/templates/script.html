@@ -27,9 +27,9 @@
 <dl class="details"><dt>It was called</dt><dd>{{ s.name }}</dd><dt>Stopped</dt><dd>{{ s.when() }}</dd><dt>Reason</dt><dd><blockquote class="quote">{{ s.why }}</blockquote></dd></dl>
 </section>
 {% endif %}
-{% if let Some((other, at)) = &replaced_by %}
+{% if let Some((other, at, late)) = &replaced_by %}
 <section class="panel" data-tone="warn" aria-labelledby="replaced-heading">
-<div class="panel-header panel-header-row"><div><h2 id="replaced-heading">A newer file with this name has been signed</h2><p>It was signed {{ at }}. If it replaced this one, use that. Windows still runs copies of this one, because its signature is still good.</p></div><a data-slot="button" href="/orgs/{{ shell.org }}/scripts/{{ other }}">See the newer file</a></div>
+<div class="panel-header panel-header-row"><div><h2 id="replaced-heading">A newer file with this name has been signed</h2><p>It was signed {{ at }}. {% if *late %}This one was signed after that because it had to wait for a service, but it was ready first. {% endif %}If it replaced this one, use that. Windows still runs copies of this one, because its signature is still good.</p></div><a data-slot="button" href="/orgs/{{ shell.org }}/scripts/{{ other }}">See the newer file</a></div>
 </section>
 {% endif %}
 {% if others > 0 %}

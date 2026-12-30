@@ -1009,6 +1009,7 @@ async fn admit(state: &AppState, org: Uuid, person: &mut auth::SignedIn) -> Resu
         .remember_sign_in(
             &actor,
             &name,
+            person.name.is_some(),
             person.login.as_deref(),
             &groups,
             person.groups_left_out,

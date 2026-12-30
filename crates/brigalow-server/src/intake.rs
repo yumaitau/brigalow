@@ -1898,7 +1898,8 @@ pub(crate) struct PageTemplate {
     /// What the same person has sent since, while this one waits.
     pub newer: Option<(Uuid, When)>,
     /// A signed file with the same name that's newer than this one, which is signed too.
-    pub replaced_by: Option<(Uuid, When)>,
+    /// The newer one, when it was signed, and whether this one was signed even later because it had to wait.
+    pub replaced_by: Option<(Uuid, When, bool)>,
     /// Once this one shouldn't be used: how many other files with its name are signed and still can be.
     pub others: usize,
     /// For a reviewer: the stopped file that has the same code as this one.
@@ -2246,7 +2247,10 @@ async fn page(
             if page.now_blocked() {
                 page.others = v.others;
             } else {
-                page.replaced_by = v.newest.map(|(id, at)| (id, When(at)));
+                let signed = listed.request.as_ref().and_then(|r| r.closed_at);
+                page.replaced_by = v
+                    .newest
+                    .map(|(id, at)| (id, When(at), signed.is_some_and(|own| own > at)));
             }
         }
     }

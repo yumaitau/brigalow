@@ -40,7 +40,11 @@ impl Tenant {
             ($order:literal) => {
                 concat!(
                     "WITH people AS (SELECT actor FROM brigalow.people
-                 WHERE org_id=$1 AND $3::text IS NOT NULL AND strpos(lower(concat_ws(' ', name, login)), lower($3)) > 0),
+                 WHERE org_id=$1 AND $3::text IS NOT NULL AND strpos(lower(concat_ws(' ', name, login)), lower($3)) > 0
+                 -- Or had it before. An email from last year has their old name.
+                 UNION SELECT entry->>'subject' FROM brigalow.audit_entries
+                 WHERE org_id=$1 AND $3::text IS NOT NULL AND entry->>'action'='person.renamed'
+                   AND strpos(lower(concat_ws(' ', entry->'details'->'was'->>'name', entry->'details'->'was'->>'login')), lower($3)) > 0),
              files AS (SELECT id::text AS id FROM brigalow.script_intakes
                  WHERE org_id=$1 AND $3::text IS NOT NULL
                    AND (strpos(lower(concat_ws(' ', record->>'name', record->>'reference')), lower($3)) > 0

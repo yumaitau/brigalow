@@ -442,7 +442,7 @@ pub(crate) fn gaps(users: &[User]) -> Vec<String> {
     let with = |role: Role| {
         users
             .iter()
-            .filter(move |u| !u.access.blocked && u.roles().contains(&role))
+            .filter(move |u| !u.access.blocked && !u.address_moved && u.roles().contains(&role))
     };
     let mut gaps = vec![];
     if with(Role::OrgAdmin).count() == 1 {
@@ -459,6 +459,12 @@ pub(crate) fn gaps(users: &[User]) -> Vec<String> {
     }
     for user in with(Role::OrgAdmin).filter(|u| u.roles().contains(&Role::KeyCustodian)) {
         gaps.push(format!("{} is both an administrator and a key custodian. Give one of those jobs to someone else.", user.name));
+    }
+    for user in users
+        .iter()
+        .filter(|u| u.address_moved && !u.access.blocked && !u.roles().is_empty())
+    {
+        gaps.push(format!("{} still has a role, but someone else signs in as {} now. If {0} has left, block them on their page. Brigalow doesn\u{2019}t email them meanwhile.", user.name, user.login.as_deref().unwrap_or_default()));
     }
     gaps
 }

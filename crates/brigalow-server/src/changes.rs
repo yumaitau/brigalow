@@ -327,7 +327,7 @@ pub(crate) async fn before(
     let own = (!crate::intake::sees_all(p)).then_some(p.actor.as_str());
     let id = listed.intake.id;
     let mut out = Before::default();
-    let mut signed_at = i64::MIN;
+    let mut decided_at = i64::MIN;
     if let Some((old, content)) = tenant.earlier(id, Earlier::Signed, own).await? {
         let actors = crate::intake::involved(&old).into_iter();
         let people = People::load(&tenant, &p.actor, actors).await?;
@@ -360,14 +360,16 @@ pub(crate) async fn before(
         let from = tenant.sources(&[old.intake.id]).await?;
         let from = from.into_values().next();
         let closed = old.request.as_ref().and_then(|r| r.closed_at);
-        signed_at = closed.unwrap_or(old.created_at);
+        let signed = closed.unwrap_or(old.created_at);
+        // Someone may have turned down another version while this one waited to be signed.
+        decided_at = old.ready_at().unwrap_or(signed);
         let approved = outcome::approved_by(&old, &people);
         if found != Found::Unlike {
             out.fresh = fresh(&old, listed);
         }
         out.changes = Some(Changes {
             id: old.intake.id,
-            signed: When(signed_at),
+            signed: When(signed),
             who: people.mention(&old.intake.principal.actor),
             unread: approved.is_none(),
             why: approved.map_or("signed automatically".into(), |n| {
@@ -383,7 +385,7 @@ pub(crate) async fn before(
         let actors = crate::intake::involved(&old).into_iter();
         let people = People::load(&tenant, &p.actor, actors).await?;
         let denial = old.request.as_ref().and_then(outcome::denial);
-        out.refused = denial.filter(|d| d.at >= signed_at).map(|d| TurnedDown {
+        out.refused = denial.filter(|d| d.at >= decided_at).map(|d| TurnedDown {
             id: old.intake.id,
             who: people.mention(&d.actor),
             at: When(d.at),

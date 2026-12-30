@@ -27,6 +27,12 @@ async fn send_one(f: &Fixture, who: &Who, path: &str, content: &[u8]) -> Value {
     body["status"] = json!(status);
     body
 }
+/// Takes a request out of the reviewers' list, for the tests that come after.
+async fn withdraw_waiting(f: &Fixture, id: Uuid) {
+    let late = "UPDATE brigalow.sign_requests SET state='expired', closed_at=clock_timestamp(),
+        record=jsonb_set(record,'{state}','\"expired\"') WHERE id=$1";
+    sqlx::query(late).bind(id).execute(&f.admin).await.unwrap();
+}
 /// Each row of a spreadsheet, from its headings.
 fn rows(sheet: &str) -> Vec<BTreeMap<String, String>> {
     let cells = |l: &str| -> Vec<String> {
@@ -231,6 +237,58 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
     // A fixed version is still signed by itself.
     let fixed = send(f, author, "Get-Versions.ps1", b"Write-Output 'fixed'\r\n").await;
     assert_eq!(settle(f, author, fixed).await["status"], "signed");
+
+    // The first one had to wait for a service, and was signed after the one that corrects it. It's still the older one.
+    let wrong = send(f, author, "Get-Late.ps1", b"Write-Output 'wrong'\r\n").await;
+    assert_eq!(settle(f, author, wrong).await["status"], "signed");
+    let right = send(f, author, "Get-Late.ps1", b"Write-Output 'right'\r\n").await;
+    assert_eq!(settle(f, author, right).await["status"], "signed");
+    sqlx::query("UPDATE brigalow.sign_requests SET closed_at=(SELECT closed_at FROM brigalow.sign_requests WHERE id=$2)+interval '1 millisecond' WHERE id=$1")
+        .bind(wrong).bind(right).execute(&f.admin).await.unwrap();
+    assert!(page(author, wrong)
+        .await
+        .contains("A newer file with this name"));
+    assert!(!page(author, right)
+        .await
+        .contains("A newer file with this name"));
+    let again = send(f, author, "Get-Late.ps1", b"Write-Output 'right'\r\n").await;
+    assert_eq!(settle(f, author, again).await["status"], "signed");
+    // Someone turned down another version while the last one that was signed still waited. The next reviewer hears why.
+    let refused = send(f, author, "Get-Late.ps1", b"RISKY refused\r\n").await;
+    assert_eq!(
+        settle(f, author, refused).await["status"],
+        "awaiting_approval"
+    );
+    let deny = Request::builder()
+        .method("POST")
+        .uri(format!("/orgs/{org}/requests/{refused}/decisions"))
+        .header("origin", "https://brigalow.test")
+        .header("cookie", &reviewer.0)
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(Body::from(format!(
+            "csrf={}&decision=deny&reason=Stops+the+payroll",
+            reviewer.1
+        )))
+        .unwrap();
+    let answer = f.router.clone().oneshot(deny).await.unwrap().status();
+    assert_eq!(answer, 303);
+    sqlx::query(
+        "UPDATE brigalow.sign_requests SET closed_at=clock_timestamp()+interval '2 seconds' WHERE id=ANY($1)",
+    )
+    .bind(vec![right, again])
+    .execute(&f.admin)
+    .await
+    .unwrap();
+    let next = send(f, author, "Get-Late.ps1", b"RISKY next\r\n").await;
+    assert_eq!(settle(f, author, next).await["status"], "awaiting_approval");
+    let compared = page(reviewer, next).await;
+    assert!(
+        compared.contains("Stops the payroll")
+            && compared.contains("&#39;right&#39;")
+            && !compared.contains("&#39;wrong&#39;"),
+        "{compared}"
+    );
+    withdraw_waiting(f, next).await;
 
     // Bringing back a version that nobody stopped is asked about once. After that, only a newer version makes it old again.
     let (a, b): (&[u8], &[u8]) = (b"Write-Output 'a'\r\n", b"Write-Output 'b'\r\n");

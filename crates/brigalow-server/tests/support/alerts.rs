@@ -406,6 +406,72 @@ async fn at_mail_03_a_late_email_only_says_what_still_matters_to_who_may_know() 
     assert!(sent[1].0 == "priya@example.test" && sent[1].2.contains("KIM"));
     assert!(!sent[1].2.contains("ROBIN"), "already told");
 
+    // Priya's address went to somebody new, who has nothing to do with this. Neither of them gets Priya's mail until Priya
+    // signs in with it again.
+    let already = outside.sent().len();
+    for (turn, last) in ["Priya New", "PRIYA"].into_iter().enumerate() {
+        let (who, roles) = match turn {
+            0 => ("newcomer", vec![Role::Submitter]),
+            _ => ("priya", vec![Role::OrgAdmin, Role::Approver]),
+        };
+        tenant
+            .remember_person(
+                "priya",
+                "PRIYA",
+                Some("priya@example.test"),
+                &[Role::OrgAdmin, Role::Approver],
+            )
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        tenant
+            .remember_person(who, last, Some("Priya@Example.test"), &roles)
+            .await
+            .unwrap();
+        let moved: Vec<_> = tenant.users().await.unwrap();
+        let moved: Vec<_> = moved
+            .iter()
+            .filter(|u| u.address_moved)
+            .map(|u| u.actor.as_str())
+            .collect();
+        assert_eq!(moved, [["priya"], ["newcomer"]][turn]);
+        let asked = tenant.approvers().await.unwrap();
+        assert_eq!(asked.contains(&"priya".to_string()), turn == 1);
+        if turn == 0 {
+            tenant
+                .queue_mail(
+                    &format!("test:moved:{turn}"),
+                    "priya",
+                    "test",
+                    "priya",
+                    &json!({}),
+                )
+                .await
+                .unwrap();
+        }
+        mailer.deliver(&state, &tenant, 0).await.unwrap();
+        assert_eq!(outside.sent().len(), already);
+        // What waited goes out once the address is theirs again.
+        if turn == 1 {
+            sqlx::query("UPDATE brigalow.outbox SET next_try=clock_timestamp() WHERE org_id=$1")
+                .bind(org)
+                .execute(&f.admin)
+                .await
+                .unwrap();
+            mailer.deliver(&state, &tenant, 0).await.unwrap();
+            assert_eq!(outside.sent().len(), already + 1);
+        }
+    }
+    tenant
+        .remember_person(
+            "priya",
+            "PRIYA",
+            Some("priya@example.test"),
+            &[Role::OrgAdmin],
+        )
+        .await
+        .unwrap();
+
     // After a week of failing, the oldest are given up on. Something newer in the same message isn't.
     let already = outside.sent().len();
     // These are told apart by the second they happened in.

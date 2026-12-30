@@ -795,7 +795,8 @@ impl Mailer {
                 let someone = |a: &brigalow_core::approvals::Approval| {
                     users
                         .iter()
-                        .any(|u| !u.access.blocked && a.may_decide(&principal(self.org, u), now))
+                        .filter(|u| !u.access.blocked && !u.address_moved)
+                        .any(|u| a.may_decide(&principal(self.org, u), now))
                 };
                 admin
                     && waiting
@@ -1205,6 +1206,16 @@ impl Mailer {
                 tenant.mail_done(&ids, "no email address").await?;
                 continue;
             };
+            // Whoever has it now would read about files that aren't theirs. It waits, in case this person signs in again.
+            if user.address_moved {
+                let over = due.iter().filter(|m| m.tries >= 7 * 24);
+                let over: Vec<_> = over.map(|m| m.id).collect();
+                tenant
+                    .mail_done(&over, "someone else has their address now")
+                    .await?;
+                tenant.mail_later(&ids, 3600).await?;
+                continue;
+            }
             let person = principal(self.org, user);
             let mut sections: Vec<Section> = vec![];
             let (mut used, mut stale, mut over) = (vec![], vec![], vec![]);
@@ -1668,7 +1679,7 @@ pub async fn page(
                     .filter(|u| {
                         !u.access.blocked
                             && u.roles().iter().any(|r| *r != Role::Auditor)
-                            && !u.login.as_deref().is_some_and(address)
+                            && (u.address_moved || !u.login.as_deref().is_some_and(address))
                     })
                     .map(|u| u.name)
                     .collect(),
@@ -1902,6 +1913,7 @@ mod tests {
             seen_at: 0,
             group_roles: roles,
             groups_left_out: false,
+            address_moved: false,
             access: brigalow_store::access::Access {
                 blocked,
                 ..Default::default()

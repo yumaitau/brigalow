@@ -118,6 +118,7 @@ impl People {
                         name: (*name).into(),
                         login: Some((*login).into()),
                         shared: false,
+                        address_moved: false,
                     };
                     ((*actor).to_string(), person)
                 })
@@ -161,7 +162,11 @@ impl People {
     pub(crate) fn whom_to_ask(&self, approval: &Approval) -> Option<String> {
         const MOST: usize = 6;
         let who = self.others(approval);
-        let mut names: Vec<_> = who.iter().take(MOST).map(|a| self.full(a)).collect();
+        let reach = |a: &String| match self.known.get(a) {
+            Some(p) if p.address_moved => p.name.clone(),
+            _ => self.full(a),
+        };
+        let mut names: Vec<_> = who.iter().take(MOST).map(|a| reach(a)).collect();
         if let Some(more) = who.len().checked_sub(MOST).filter(|&n| n > 0) {
             names.push(format!("{more} more"));
         }
@@ -233,6 +238,7 @@ mod tests {
             name: name.into(),
             login: login.map(Into::into),
             shared,
+            address_moved: false,
         }
     }
     #[test]

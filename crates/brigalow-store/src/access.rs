@@ -10,6 +10,32 @@ pub struct Access {
     pub file_types: Option<Vec<String>>,
     pub blocked: bool,
 }
+/// Which provider someone signs in through. Only one provider's addresses are sure to belong to one person at a time.
+macro_rules! issuer {
+    ($p:literal) => {
+        concat!(
+            "CASE WHEN starts_with(",
+            $p,
+            ".actor,'[\"') THEN ",
+            $p,
+            ".actor::jsonb->>0 END"
+        )
+    };
+}
+/// Whether somebody else has signed in with the address of `p` since. The same as `User::address_moved`.
+macro_rules! address_moved {
+    () => {
+        concat!(
+            "EXISTS (SELECT 1 FROM brigalow.people o WHERE o.org_id=p.org_id AND o.actor<>p.actor
+                 AND lower(o.login)=lower(p.login) AND o.seen_at>p.seen_at AND ",
+            $crate::access::issuer!("o"),
+            " IS NOT DISTINCT FROM ",
+            $crate::access::issuer!("p"),
+            ")"
+        )
+    };
+}
+pub(crate) use {address_moved, issuer};
 /// The most people `users` reads. Everyone with a role comes first, so only someone without access can be left out.
 pub const MOST_PEOPLE: i64 = 5000;
 /// Someone who has signed in at least once, whether or not they were let in.
@@ -23,6 +49,9 @@ pub struct User {
     pub group_roles: Vec<Role>,
     /// Their identity provider wouldn't list their groups then, because there were too many.
     pub groups_left_out: bool,
+    /// Someone else has signed in with the same address since, through the same provider. Organisations give a leaver's
+    /// address to somebody new.
+    pub address_moved: bool,
     pub access: Access,
     pub changed_by: Option<String>,
     pub changed_at: Option<i64>,
@@ -52,6 +81,7 @@ type Row = (
     i64,
     Vec<String>,
     bool,
+    bool,
     Option<Vec<String>>,
     Option<Vec<String>>,
     Option<bool>,
@@ -80,15 +110,18 @@ impl Tenant {
     /// Everyone who has signed in, by name.
     pub async fn users(&self) -> Result<Vec<User>, Error> {
         let mut tx = self.begin().await?;
-        let rows: Vec<Row> = sqlx::query_as(
-            "SELECT actor, name, login, seen, group_roles, groups_left_out, roles, file_types, blocked, changed_by, changed FROM (
+        let rows: Vec<Row> = sqlx::query_as(concat!(
+            "SELECT actor, name, login, seen, group_roles, groups_left_out, address_moved, roles, file_types, blocked, changed_by, changed FROM (
                  SELECT p.actor, p.name, p.login, floor(extract(epoch FROM p.seen_at))::bigint AS seen, p.group_roles, p.groups_left_out,
+                        p.login IS NOT NULL AND row_number() OVER (PARTITION BY lower(p.login), ",
+            issuer!("p"),
+            " ORDER BY p.seen_at DESC, p.actor)>1 AS address_moved,
                         a.roles, a.file_types, a.blocked, a.changed_by, floor(extract(epoch FROM a.changed_at))::bigint AS changed
                  FROM brigalow.people p LEFT JOIN brigalow.access a ON a.org_id=p.org_id AND a.actor=p.actor
                  WHERE p.org_id=$1
                  ORDER BY (a.actor IS NOT NULL OR cardinality(p.group_roles)>0) DESC, p.seen_at DESC, p.actor LIMIT $2) u
-             ORDER BY lower(name), actor",
-        )
+             ORDER BY lower(name), actor"
+        ))
         .bind(self.org_id)
         .bind(MOST_PEOPLE)
         .fetch_all(&mut *tx)
@@ -104,6 +137,7 @@ impl Tenant {
                     seen_at,
                     groups,
                     groups_left_out,
+                    address_moved,
                     given,
                     file_types,
                     blocked,
@@ -116,6 +150,7 @@ impl Tenant {
                     seen_at,
                     group_roles: roles(groups),
                     groups_left_out,
+                    address_moved,
                     access: Access {
                         roles: roles(given.unwrap_or_default()),
                         file_types,
@@ -324,14 +359,17 @@ impl Tenant {
         tx.commit().await?;
         Ok(true)
     }
-    /// People who could approve something now, as far as Brigalow knows, whoever signed in last first.
+    /// People who could approve something now, as far as Brigalow knows, whoever signed in last first. Not somebody whose
+    /// address belongs to someone else now, because whoever writes to them would reach the wrong person.
     pub async fn approvers(&self) -> Result<Vec<String>, Error> {
         let mut tx = self.begin().await?;
-        let actors = sqlx::query_scalar(
+        let actors = sqlx::query_scalar(concat!(
             "SELECT p.actor FROM brigalow.people p LEFT JOIN brigalow.access a ON a.org_id=p.org_id AND a.actor=p.actor
              WHERE p.org_id=$1 AND 'approver'=ANY(p.group_roles||coalesce(a.roles,'{}')) AND NOT coalesce(a.blocked,false)
-             ORDER BY p.seen_at DESC, p.actor LIMIT 100",
-        )
+               AND NOT ",
+            address_moved!(),
+            " ORDER BY p.seen_at DESC, p.actor LIMIT 100"
+        ))
         .bind(self.org_id)
         .fetch_all(&mut *tx)
         .await?;

@@ -285,9 +285,8 @@ async fn run() -> Result<(), &'static str> {
     }
     let stopping = app.clone();
     let workers = app.workers.clone();
-    let result = axum::serve(listener, application(app))
-        .with_graceful_shutdown(shutdown())
-        .await;
+    let result =
+        brigalow_server::serve(listener, application(app), shutdown(), PATIENCE_AT_END).await;
     if let Some(task) = maintenance_task {
         task.abort();
         let _ = task.await;
@@ -304,6 +303,8 @@ async fn run() -> Result<(), &'static str> {
     let _ = tokio::time::timeout(std::time::Duration::from_secs(5), store.close()).await;
     result.map_err(|_| "HTTP server stopped unexpectedly")
 }
+/// How long requests that are under way may still take once the server's told to stop.
+const PATIENCE_AT_END: std::time::Duration = std::time::Duration::from_secs(8);
 async fn shutdown() {
     #[cfg(unix)]
     {

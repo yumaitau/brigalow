@@ -1674,6 +1674,30 @@ async fn a_file_waits_while_a_service_is_away(
     let known: Value = serde_json::from_str(&json_as(f, &path, author, ask).await.2).unwrap();
     assert_eq!(known["files"][0]["status"], "awaiting_approval", "{known}");
     assert_eq!(known["files"][0]["waiting_for"], why);
+    // When both are due, new work goes before what has waited since yesterday.
+    let fresh = approve(
+        id_from(
+            &upload(f, author, &[("Urgent.ps1", b"RISKY and urgent\r\n")])
+                .await
+                .1,
+        ),
+        "1 second",
+    )
+    .await;
+    for (due, id) in [("1 hour", id), ("0 hours", fresh)] {
+        sqlx::query("UPDATE brigalow.sign_requests SET dispatch_at=clock_timestamp()-$3::interval WHERE org_id=$1 AND id=$2")
+            .bind(org).bind(id).bind(due).execute(&f.admin).await.unwrap();
+    }
+    assert_eq!(tenant.due_signing_jobs().await.unwrap(), [fresh, id]);
+    brigalow_server::signing::recover_jobs(&back, org)
+        .await
+        .unwrap();
+    for id in [fresh, id] {
+        let done = finished(f, org, id).await;
+        assert_eq!(done.state, brigalow_core::policy::RequestState::Signed);
+    }
+    let id = approved("Wait-Stop.ps1", "1 minute").await;
+    run("UPDATE brigalow.sign_requests SET record=jsonb_set(record,'{failure}','\"timestamp_unavailable\"') WHERE org_id=$1 AND id=$2", id).await.unwrap();
     tenant
         .stop_waiting("script-reviewer", id, "Only a test")
         .await
