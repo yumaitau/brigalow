@@ -486,6 +486,16 @@ $path = Join-Path ([IO.Path]::GetTempPath()) 'many.ps1'
 [IO.File]::WriteAllText($path, ((1..5 | ForEach-Object { "function Set-Thing$_ { $_ }" }) -join "`n") + "`nGet-Volume`n" + ((1..5 | ForEach-Object { "Set-Thing$_" }) -join "`n"))
 $many = @((& "$PSScriptRoot/analyse.ps1" $path | ConvertFrom-Json).findings | Where-Object rule -eq 'not-plain')
 if ($many.Count -ne 1 -or $many[0].line -ne 7 -or $many[0].detail -notlike '*Set-Thing1, Set-Thing2 and 3 more') { $failed++; Write-Output "WRONG (many): $($many.detail -join ',')" }
+# A reviewer hears that another file isn't part of what they approve.
+$path = Join-Path ([IO.Path]::GetTempPath()) 'other.ps1'
+foreach ($code in '. .\helpers.ps1', '. helpers.ps1', '& "$PSScriptRoot\tool.exe" /x', '\\files\share\run.cmd', '& (Join-Path $PSScriptRoot "a.ps1")', 'Import-Module .\Tools.psm1', 'Import-Module Contoso.Tools') {
+    [IO.File]::WriteAllText($path, $code)
+    if (-not ((& "$PSScriptRoot/analyse.ps1" $path | ConvertFrom-Json).findings.detail -like "*It isn't part of this *, so it can change after this is approved")) { $failed++; Write-Output "WRONG (another file): $code" }
+}
+foreach ($code in 'C:\Windows\System32\ipconfig.exe /all', '& $name', 'Restart-Service Spooler', 'ActiveDirectory\Remove-ADUser jsmith') {
+    [IO.File]::WriteAllText($path, $code)
+    if ((& "$PSScriptRoot/analyse.ps1" $path | ConvertFrom-Json).findings.detail -like "*isn't part of this*") { $failed++; Write-Output "WRONG (not another file): $code" }
+}
 # Accented names are ordinary ones. Saved with a marker, as Windows PowerShell needs.
 $path = Join-Path ([IO.Path]::GetTempPath()) 'accents.ps1'
 [IO.File]::WriteAllText($path, ('$caf' + [char]0x00E9 + ' = 1; $d' + [char]0x00FC + 'rr = 2; Write-Output $caf' + [char]0x00E9 + ' $d' + [char]0x00FC + 'rr'), [Text.UTF8Encoding]::new($true))

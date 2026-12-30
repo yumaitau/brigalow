@@ -1200,7 +1200,9 @@ foreach ($c in $seen.Commands) {
     if (-not $raw) {
         $first = $c.CommandElements[0]
         if ($first -isnot [System.Management.Automation.Language.ScriptBlockExpressionAst]) {
-            Add-Finding 'dynamic-command' 'medium' 'Runs a command whose name is worked out at run time' $line
+            $shown = ($first.Extent.Text -split "`n")[0]
+            if ($shown -match '(?i)\$PSScriptRoot|\$PSCommandPath|\.(ps1|psm1|exe|cmd|bat|com|vbs|js|msi)\b') { Add-Finding 'dynamic-command' 'medium' "Runs another file, $shown. It isn't part of this one, so it can change after this is approved" $line }
+            else { Add-Finding 'dynamic-command' 'medium' 'Runs a command whose name is worked out at run time' $line }
         }
         continue
     }
@@ -1244,6 +1246,10 @@ foreach ($c in $seen.Commands) {
             if (-not $badParam -and $type -is [System.Management.Automation.Language.StringConstantExpressionAst] -and (Test-SafeType $type.Value) -and $type.Value -notmatch $fileTypes) { continue }
             $shown = if ($type) { $type.Extent.Text } else { $text }
             Add-Finding 'dotnet-object' 'medium' "Creates a .NET object: $shown" $line
+        } elseif (($hasPath -or ($isDot -and $raw -match '\.')) -and $raw -notmatch '^(?i)([a-z]:\\windows|\$env:(windir|systemroot))\\' -and $raw -notmatch '^[\w.]+\\\w+-\w+$') {
+            Add-Finding 'can-change-things' 'medium' "Runs another file, $raw. It isn't part of this one, so it can change after this is approved" $line
+        } elseif ($name -eq 'Import-Module') {
+            Add-Finding 'can-change-things' 'medium' "Loads another module: $(($text -split "`n")[0]). It isn't part of this file, so it can change after this is approved" $line
         } elseif ($hasPath -or $isDot -or $exists[$name] -or $name -notmatch $sounds -or $name -match $reaches) { Add-Finding 'can-change-things' 'medium' "Runs $name, which isn't on the list of commands known to be harmless" $line }
     }
     if ($plain) {
