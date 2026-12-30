@@ -70,7 +70,7 @@ api "$B/v1/orgs/$ORG/keys/$KEY/certificate" --data "@$W/chain.json"
 api "$B/v1/orgs/$ORG/keys/$KEY/activate" --data '{}'
 ```
 
-The last reply should include `"state":"active"`.
+The last reply should include `"state":"active"`. If somebody else loaded the certificate, it says so instead, and nothing is activated. Look at the certificate on the key’s page, and activate the key there.
 
 Then add the two signing policies.
 

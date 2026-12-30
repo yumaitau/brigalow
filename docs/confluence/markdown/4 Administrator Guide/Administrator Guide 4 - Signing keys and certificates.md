@@ -38,6 +38,29 @@ On a new site, **Set up signing** at the top of **Keys** shows what’s done and
 
 If somebody offers you a `.pfx` or `.p12` file, you don’t need it. It has a secret key in it, and Brigalow only uses keys that were made in the vault.
 
+**Who does what, and how long it takes**
+
+| Step | Who | How long |
+|----|----|----|
+| Get the authority’s root into the settings | Whoever runs the server, with the file from the authority | Minutes, once you have the file |
+| Add the key and make the request | A **key custodian** | 5 minutes |
+| Issue the certificate | The certificate authority | An hour to a few weeks. **This is the wait to plan for** |
+| Load it and activate the key | A key custodian | 5 minutes |
+| Put the certificates on every computer | The Windows team | A day or more, because computers have to be on |
+| Make the two policies | An **administrator** | 5 minutes |
+
+A key custodian is somebody in the group that gives that role. It’s set in your sign-in service, such as Microsoft Entra ID, and not in Brigalow. The Azure guide makes the group. While you wait, you can leave Brigalow and come back: **Keys** shows where you are, and the key’s page says who asked for a certificate and when.
+
+**Words you’ll meet**
+
+| Word | What it means |
+|----|----|
+| **Certificate authority**, or CA | Whoever issues certificates and vouches for them |
+| **Root certificate** | The authority’s own certificate. Computers that trust it trust what it issues |
+| **Issuing certificate** | Many authorities issue from a second certificate, below the root. It links yours to the root |
+| **Publisher** | The name on your certificate. Windows shows it to people |
+| **Activate** | From then on, the key can sign. Its certificate can’t be changed any more |
+
 ## 4.2 Choose where the certificate comes from
 
 |  | Your organisation’s own authority | A commercial authority |
@@ -136,7 +159,13 @@ Send back both files. `signing-chain.p7b` has the certificate and everything abo
 
 | Brigalow says | Why | What to do |
 |----|----|----|
-| **None of these is for this key** | The certificate came from another request, or you only loaded the issuer’s | Load the one that was issued from this key’s request |
+| **None of these is for this key** | The certificate came from somewhere else, or you only loaded the issuer’s | Load the one that was issued from this key’s request |
+| **That’s for another key here** | Two keys were started, perhaps by two people | Open the key it names and load it there |
+| **It’s issued to …, and you asked for …** | The authority used another name, often that of whoever sent the request | Ask them to issue it again and keep the name in the request. In Microsoft’s authority, that’s **Supply in the request** |
+| **It ends in … days** | The authority’s rules, or its own certificate ends then | Ask for one that lasts a year |
+| **Signed with SHA-1** | The authority was set up long ago | Ask them to issue it again with SHA-256. They may have to change their server first |
+| **Has a key of only … bits**, or **has ended** | It’s about the authority’s own certificate | Ask for one from an issuer that’s up to date |
+| **That isn’t a certificate** | You chose an email or a web page, or part of the text is missing | Choose the file they sent |
 | **This certificate isn’t for signing code** | The authority used the wrong kind, often the one for websites | Ask them to issue it again from the same request, as code signing |
 | **This server doesn’t know who issued it** | An issuing certificate is missing, or the server doesn’t have the root | Load every file together. If that isn’t it, see *Give Brigalow the root first* |
 | **That has a private key in it** | You were sent a `.pfx`, or chose the wrong file | Ask for the certificate only |
@@ -157,17 +186,21 @@ You need the Key custodian role.
 
 5.  When the certificate comes back, choose the files under **Certificate files you were sent**, then **Load certificate**.
 
-6.  Check who it was issued to and when it ends. **You can’t change it after the next step.** Then choose **Activate key**.
+6.  Check who it was issued to and when it ends. **You can’t change it after the next step.** Then choose **Activate key**. If something looks odd, a yellow box says what:
+
+    ![A certificate with another name than the one asked for](images/key-doubts.png)
+
+    *Figure 5. A certificate with another name than the one asked for*
 
     ![A key that’s ready to activate, with its certificate below](images/key-next.png)
 
-    *Figure 5. A key that’s ready to activate, with its certificate below*
+    *Figure 6. A key that’s ready to activate, with its certificate below*
 
 7.  Give your Windows team the certificates under **For your computers**, on the same page. Guide 9 says how to send them out.
 
     ![The certificates that every computer needs](images/for-computers.png)
 
-    *Figure 6. The certificates that every computer needs*
+    *Figure 7. The certificates that every computer needs*
 
 8.  Ask an administrator to create a policy that uses the key.
 

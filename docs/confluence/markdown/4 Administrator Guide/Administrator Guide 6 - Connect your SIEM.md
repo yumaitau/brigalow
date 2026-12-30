@@ -53,7 +53,8 @@ For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment to
 | A signed file is now blocked | `script.found_later`, with `Details.concern` equal to `harmful`, or `script.stopped` | It may already be on computers |
 | An approval stopped counting | `approval.lapsed` | `Details.reason` says why: `blocked`, `no_role` or `not_confirmed`. The first two mean that someone who’s lost their role had approved a file |
 | An approved file has to wait, because the timestamp or signing service is away | `request.waiting` | It’s recorded once for each file. Several within a few minutes mean that nothing is being signed |
-| An administrator let people use files again after a threat list took an entry out | `threat.cleared` | It has the list, the entry and the reason. Check with whoever runs the list |
+| A certificate was loaded, or a key can sign now | `key.certificate_imported`, `key.activated` | `Details.certificate` has the name, the issuer, the end date and the fingerprint. Nobody should do this without a ticket |
+| An administrator decided that an entry a threat list took out doesn’t block a file any more | `threat.cleared` | It has the list, the entry and the reason. Check with whoever runs the list |
 | A reviewer took back a rejection | `approval.mistaken` | The file can be sent again unchanged, and somebody has to decide again. Usually the wrong file. Look closer if the same person approves it afterwards |
 | An author withdrew a request | `request.withdrawn` | Usually a typing mistake. Several from one person in a day are worth a look, because they may be testing what gets through |
 | The rules set on the server changed | `settings.changed`, with `Details.was` that isn’t empty | Someone loosened what’s signed without a person, changed which groups give roles or who’s trusted to sign people in, or trusted another pipeline. Match it with a change you know about, even if it was put back a minute later |

@@ -44,7 +44,7 @@ Both keys are connected during the change. Everything is signed with the old one
 
     *Figure 1. Where the certificates go in Group Policy. You should see both, the old one and the new one*
 
-8.  As a key custodian, import the certificate on the key’s page. Check who it’s issued to and when it ends, then activate the key. Nothing uses it yet.
+8.  As a key custodian, load the certificate on the key’s page. Check who it’s issued to and when it ends, then activate the key. Nothing uses it yet. Every administrator and key custodian gets an email about it.
 
 **Switch to it**
 

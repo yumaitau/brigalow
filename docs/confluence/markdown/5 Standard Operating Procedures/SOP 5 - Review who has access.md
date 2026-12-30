@@ -24,16 +24,15 @@
 
 4.  Change or block people with SOPs 2 and 3.
 
-5.  **See who approves whom.** Open **Scripts**, choose **Signed files**, clear the search and choose **Download for Excel**. In PowerShell, in the folder with that spreadsheet:
+5.  **See who approves whom.** Open **Scripts**, **Signed files**, then **Who approves whom**. It shows how often each reviewer approved each author in the last 90 days, how often it went the other way, and how many were approved within a minute of being ready.
 
-    ``` powershell
-    $signed = Import-Csv .\brigalow-signed-files.csv | Where-Object 'Approved by' -notlike 'Automatic checks only*'
-    $signed | Group-Object 'Uploaded by', 'Approved by' | Sort-Object Count -Descending | Format-Table Count, Name -AutoSize
-    $signed | Where-Object { ([datetime] $_.'Signed (UTC)') - ([datetime] $_.'Uploaded (UTC)') -lt '00:05' } |
-      Format-List File, 'Uploaded by', 'Approved by', Link
-    ```
+    ![Who approves whom](images/who-approves.png)
 
-    The first list counts each pair of author and approver. Two people who nearly always approve each other’s files may be fine in a small team, but ask. The second shows files that were signed within five minutes of being uploaded, checks included. Open a few of the long ones: could anybody have read them in that time? **Brigalow can’t tell whether a reviewer really read something,** or that two accounts belong to one person. If that worries you, make a review policy that needs two approvals (SOP 7).
+    *Figure 2. Who approves whom*
+
+    Two people who nearly always approve each other’s files may be fine in a small team, but ask. Then open a few of their longer files. Could anybody have read them in that time? **Brigalow can’t tell whether a reviewer really read something,** or that two accounts belong to one person. If that worries you, make a review policy that needs two approvals (SOP 7).
+
+    For another period, or to count something else, use **Download for Excel** on **Signed files**.
 
 6.  **See whether a rule was loosened for a while.** Open **Audit log**, choose **Keys and settings**, and set **From** to the last review. Ask about every new policy, and every **Started with different rules** you can’t match with a change. Somebody who loosens a rule and puts it back leaves two of those. If you find that, look in **Signed files** at what was signed in between.
 

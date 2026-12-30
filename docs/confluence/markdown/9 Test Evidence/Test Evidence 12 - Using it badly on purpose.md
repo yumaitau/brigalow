@@ -322,4 +322,19 @@ After that, we set up a new site as somebody who has never dealt with a certific
 
 We couldn’t try a certificate template, which needs a Windows domain, or a commercial authority.
 
+The nineteenth time, we went through that first day again with an authority that makes mistakes. Then we attacked the set-up, did an auditor’s job, and took only the key vault away.
+
+| What we tried | What happened |
+|----|----|
+| 19 answers from an authority: for a website, for encryption, for nothing in particular, for an older request, for somebody else’s key, ended, not started, signed with SHA-1, from an issuer with a short key or that had ended, a `.pfx`, a `.pfx` called `.cer`, an email, the request itself, only the issuer, and the right one alone, in the wrong order, with a person’s name or ending in nine days | No wrong one could be activated. **Seven gave a vague or misleading answer, and the last two loaded without a word.** Fixed: each says what’s wrong and what to ask for |
+| Leaving it for two weeks, while a second custodian started as well | **Nothing said that a request had been sent, by whom or for which key.** Fixed |
+| Loading another certificate after a colleague had checked the right one, and before they activated it | **They activated the other one, for good. The log said only that a certificate had been loaded.** Fixed: only the one they looked at can be activated, the log has its name and fingerprint, and everybody who looks after keys gets an email |
+| Adding an issuer with the right name but the wrong key | It gave no trust. **It would have been kept, and offered for every computer.** Fixed |
+| Accounting for signed scripts picked at random, after the rules had changed twice | Who sent and approved each was clear. **Which rules applied that day had to be worked out from the log.** Fixed: it’s on the page and in the spreadsheet |
+| Two colleagues who only approve each other’s files | **Seeing it took a spreadsheet and a script.** Now there’s a page. It shows numbers, and says when they’re normal |
+| Letting people use files again after a threat list took its entry out, when a reviewer had stopped one of them for another reason | The stopped one stayed blocked, and its page said why. **The log said that people could use it again.** Fixed |
+| The key vault being away, with the site in use | Everybody could sign in, read and approve. Pages said what was waiting and why. The waiting files were signed half a minute after it came back |
+
+The authority and the key vault were stand-ins on our own computer.
+
 We ran these ourselves, with AI tools, against a copy on our own computer. For the installation we used a stand-in for Azure, and for sign-in a stand-in for Entra ID. They don’t replace an independent security test.

@@ -32,15 +32,21 @@ Assessors often ask for this first. **Signed files** lists every file Brigalow h
 1.  Open **Scripts** and choose **Signed files** at the top.
 2.  Choose **Automatic checks only** for files nobody read before they were signed, or **Approved by a person** for the rest.
 3.  To look at a period, set **From** and **To** before you search. You can also search for a file’s name, a ticket number, the person who uploaded it, or a pipeline’s repository. If you have a copy from a computer, search for its SHA-256 from `Get-FileHash`. That finds the original or the signed copy, unless someone has changed the file since. Files signed for a build system aren’t on this list.
-4.  Choose **Download for Excel** for everything the search found. It has the approvers’ full names, the ticket number, what the checks found, when it was last checked again, and the fingerprint of each original.
+4.  Choose **Download for Excel** for everything the search found. It has the approvers’ full names, the ticket number, what the checks found, when it was last checked again, and the fingerprint of each original. The last three columns are the rules each file was signed under: **Policy**, **Approvals needed**, and **What was signed without a person then**. They’re empty for people who only upload.
+
+**To check a few files at random,** open each one from the **Link** column. Its page says who uploaded it and who approved it, when, and what the checks found. **The rules it was signed under** has the policy, how many approvals that needed, and what Brigalow signed without a person on that day, even if the rules have changed since. You see that as an auditor, administrator or reviewer. Brigalow knows who uploaded a file, not who wrote it. For that, ask them, or look at the ticket.
+
+![The rules a file was signed under](images/rules-then.png)
+
+*Figure 4. The rules a file was signed under*
 
 **An older version still says `Valid` in Windows,** because its signature is still good. If a newer file with the same name has been signed for the same project, the older one’s page says so and links to it. **The newest is the one that was sent last,** whatever order they were approved or signed in. Sending an old one again doesn’t make it the newest, unless a newer one had been signed by then and somebody approved going back.
 
-**A file marked Key turned off** was signed with a key that somebody has stopped since. That only happens in an emergency (SOP 9), so ask your security team before anyone uses it. When you replace a key as planned (SOP 8), the old one stays active and nothing is marked. In the spreadsheet, look at the last two columns: **SHA-256 of the signed copy**, which is empty until somebody downloads it, and **A newer file with this name was signed**. To check every file on a server at once, see *Find out which files are current*, next.
+**A file marked Key turned off** was signed with a key that somebody has stopped since. That only happens in an emergency (SOP 9), so ask your security team before anyone uses it. When you replace a key as planned (SOP 8), the old one stays active and nothing is marked. In the spreadsheet, look at two columns near the end: **SHA-256 of the signed copy**, which is empty until somebody downloads it, and **A newer file with this name was signed**. To check every file on a server at once, see *Find out which files are current*, next.
 
 ![An older version’s page](images/replaced.png)
 
-*Figure 4. An older version’s page*
+*Figure 5. An older version’s page*
 
 Files stay on the list after Brigalow deletes its copies. People who only upload see their own files here.
 
@@ -55,13 +61,33 @@ Files stay on the list after Brigalow deletes its copies. People who only upload
 
 ![Files that are now blocked, and the block list](images/signed-blocked.png)
 
-*Figure 5. Files that are now blocked, and the block list*
+*Figure 6. Files that are now blocked, and the block list*
 
 New malware signatures arrive only when you rebuild the sandbox image (SOP 12). `docs/decisions/0011-checking-again.md` explains how it works.
 
 To see what one key signed, open **Keys**, choose the key, then **See the files it signed**. The list covers files people upload. Signatures your build system asked for are in **Approvals** and the audit log.
 
-## 5.3 Find out which files are current
+## 5.3 See who approves whom
+
+For auditors and administrators who want to know whether approvals mean something. Open **Scripts**, **Signed files**, then **Who approves whom**. It counts the files that were signed after a person approved them, in the last 90 days.
+
+![Who approves whom](images/who-approves.png)
+
+*Figure 7. Who approves whom*
+
+| Column | What it means |
+|----|----|
+| **Files** | How many of this author’s files this reviewer approved |
+| **And back** | How many of the reviewer’s own files the author approved |
+| **Quick** | How many were approved less than a minute after the checks had finished |
+
+**These are numbers, not a verdict.** Two people in a small team approve each other’s files because there’s nobody else, and a three-line script takes seconds to read. Brigalow doesn’t mark anybody, tell anybody or stop anything because of this. It’s a reason to ask, when two people in a large team only ever approve each other, or when long files are approved quickly.
+
+It has limits. **Quick** can’t show somebody who approved in seconds a file that had waited for an hour. Files sent with an API token count for whoever made the token. A build’s files are under the build, because Brigalow doesn’t know who wrote them.
+
+**If one approval isn’t enough,** make a review policy that needs two, or that names who may approve (*Create a policy*, in guide 3).
+
+## 5.4 Find out which files are current
 
 For whoever looks after a module or a shared folder of scripts, and needs to know which copies on a server are the newest signed ones. **Ask an auditor, a reviewer or an administrator for the spreadsheet in step 1.** Someone who only uploads sees only their own files, so theirs can say **Current** when a colleague has had a newer one signed.
 
@@ -93,11 +119,11 @@ For whoever looks after a module or a shared folder of scripts, and needs to kno
 
 It goes by names. Two different files with the same name in one project look like versions of each other, unless they came in folders and were in different places there. An Office file counts as changed as soon as someone saves it.
 
-## 5.4 Hand over one person’s records
+## 5.5 Hand over one person’s records
 
 For a records request, a complaint, or someone who’s left. SOP 25 has the steps.
 
-## 5.5 Prove who approved one file
+## 5.6 Prove who approved one file
 
 For an auditor who has a file from a server and has to show who let it be signed. You need the **Auditor** role. This works after Brigalow has deleted its own copy, too.
 
@@ -135,11 +161,11 @@ If that finds nothing either, look at who the certificate belongs to. If it’s 
 
 Keep a picture of the file’s page, the evidence file and the last entry’s `EntryHash` from your SIEM together.
 
-## 5.6 Give an assessor evidence
+## 5.7 Give an assessor evidence
 
 ![Giving an assessor evidence](images/guide-audit.png)
 
-*Figure 6. Giving an assessor evidence*
+*Figure 8. Giving an assessor evidence*
 
 1.  Choose **Download as evidence**. This is the whole log, exactly as stored.
 2.  Clear the search, then choose **Download for Excel** for a copy that’s easy to read. With a search, it has only what the search found.
@@ -154,7 +180,7 @@ brig audit verify brigalow-audit.jsonl
 
 It says how many entries it checked and when the file was made, then prints the last entry’s number and hash. **Check that the time is when you downloaded it.** Every download ends with an entry about itself, so the tool warns you if that’s missing. The entry with that number in the SIEM should have the same hash. If the SIEM has later entries from before the file was downloaded, some are missing from the end of the file.
 
-## 5.7 What that check proves, and what it doesn’t
+## 5.8 What that check proves, and what it doesn’t
 
 | Question | Does it answer it? |
 |----|----|
