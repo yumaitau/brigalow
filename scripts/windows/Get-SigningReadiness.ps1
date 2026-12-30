@@ -52,7 +52,8 @@ $read = {
     if ($publisher) {
         if ("$($ExecutionContext.SessionState.LanguageMode)" -eq 'FullLanguage') {
             # The computer's own stores, not those of whoever is asking. An expired certificate still leads to its root.
-            $chain = New-Object Security.Cryptography.X509Certificates.X509Chain($true)
+            # Not New-Object, which doesn't trust even $true once something restricted has run in the same window.
+            $chain = [Security.Cryptography.X509Certificates.X509Chain]::new($true)
             $chain.ChainPolicy.RevocationMode = 'NoCheck'
             $chain.ChainPolicy.VerificationFlags = 'IgnoreNotTimeValid'
             $rooted = $chain.Build($publisher)

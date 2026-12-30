@@ -61,9 +61,9 @@ if ($env:OS -eq 'Windows_NT') {
     if ($was.Values -contains $true) { throw 'This computer already has a PowerShell policy, so the test leaves it alone.' }
     $made = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Readiness test' -CertStoreLocation Cert:\LocalMachine\My
     function Edit-Store([string] $Store, [string] $Do) {
-        $open = New-Object Security.Cryptography.X509Certificates.X509Store($Store, 'LocalMachine')
+        $open = [Security.Cryptography.X509Certificates.X509Store]::new($Store, 'LocalMachine')
         $open.Open('ReadWrite')
-        try { $open.$Do((New-Object Security.Cryptography.X509Certificates.X509Certificate2(, $made.RawData))) } finally { $open.Close() }
+        try { $open.$Do([Security.Cryptography.X509Certificates.X509Certificate2]::new([byte[]] $made.RawData)) } finally { $open.Close() }
     }
     try {
         $ask = @('-Thumbprint', $made.Thumbprint)
