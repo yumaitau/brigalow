@@ -18,6 +18,8 @@
 
 *Figure 1. A blocked person’s page*
 
+**If they were an administrator, or looked after the server,** blocking them isn’t enough. Do SOP 26 as well, the same day.
+
 **If their account was compromised,** also:
 
 1.  Open **Audit log**, search for their name, and set **From** to the last time you’re sure it was really them.

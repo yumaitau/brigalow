@@ -210,4 +210,22 @@ The twelfth time, we filled a copy with a made-up year: 20,000 files from 150 pe
 
 We couldn’t try Group Policy, Intune or 200 real computers. The new script’s test runs on one real Windows computer in every build.
 
+The thirteenth time, we ran builds through a bad week, and took the timestamp service and the database away in the middle of work. Then we tried to get a file signed as somebody who can edit a pipeline, used a stolen build identity, and left a way back as a departing administrator.
+
+| What we tried | What happened |
+|----|----|
+| Taking the timestamp service away for over a minute, while files were being approved | **They failed after half a minute, for good. Each needed another upload and another approval.** Fixed: they wait with their approval, and were signed by themselves within half a minute of the service coming back |
+| A build while that service was away | **Our first fix would have kept a build waiting for hours.** Now it ends in seconds with the reason, and the next one collected the file without sending it again. So does the older sending script, which says that the file needs a reviewer |
+| Taking the database away for three minutes, with one file being checked, one just approved and two waiting | Everyone was told within three seconds. Nobody had to sign in again. The check started again by itself, and each file was signed once |
+| Killing a build’s computer half way, then starting the stage again | It carried on where the first had stopped, and nothing was sent twice |
+| Sending an approved file again: from the same build, under another name, with one more space, and as a person | A reviewer had to decide each time. No approval counted for another request |
+| A build trying to approve its own file | Refused |
+| Cutting off a stolen build identity | Refused as soon as the server started with the new settings. **What it had already sent was still waiting for a reviewer, and no guide said so, or how to find it.** There’s a procedure now, SOP 27 |
+| A departing administrator who makes a second account an administrator, and keeps an API token | Blocking them stopped the token and the session at once. **The second account could unblock them, and the procedure for leavers didn’t mention looking for one.** Searching the audit log for their name shows it. SOP 26 has that, and what to check in Azure and Entra ID |
+| Trying to take back an approved file while it waited | **Nobody could, not even an administrator, so a file from a stolen build would have been signed as soon as the service was back.** Our own first fix caused that. Now whoever sent it, a reviewer or an administrator can stop it. The procedure for a stolen key also says to turn the key off before the vault is connected again |
+| Finding what a stolen API token had sent | **The procedure said to search for its ID, and that finds nothing.** It now uses **See what it did**, before the token is turned off |
+| Reading our own design again after the fix | **Two guides and a design decision still said that a file fails when the signing service’s answer is lost.** They now say that it waits, and that the vault’s log can show more signatures than Brigalow’s |
+
+Our timestamp service, sign-in and build system were stand-ins. We couldn’t take a real key vault away. An automatic test uses a signing service that never answers, and the file waits, then is signed once it does.
+
 We ran these ourselves, with AI tools, against a copy on our own computer. For the installation we used a stand-in for Azure, and for sign-in a stand-in for Entra ID. They don’t replace an independent security test.

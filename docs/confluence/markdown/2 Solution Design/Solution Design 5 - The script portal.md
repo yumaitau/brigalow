@@ -13,7 +13,7 @@ The picture shows scripts. An Office file, program or installer never goes strai
 | `scanning` | Checking | The sandbox reports, or fails |
 | `blocked` | Blocked | Never |
 | `awaiting_approval` | Needs review | Enough people approve, one rejects, its author withdraws it, or time runs out |
-| `signing` | Signing | The HSM and timestamp service answer |
+| `signing` | Signing | The HSM and timestamp service answer. If one is away, the page says which, and builds are told `awaiting_approval` with the reason in `waiting_for` |
 | `signed` | Signed | Never |
 | `rejected` | Rejected, or Withdrawn if the author took it back | Never |
 | `expired` | Not reviewed | Never |

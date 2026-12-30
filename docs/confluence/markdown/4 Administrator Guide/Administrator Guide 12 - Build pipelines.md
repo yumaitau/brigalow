@@ -147,7 +147,7 @@ All five lines under `trust` are needed. Brigalow won’t start with fewer.
 
 ## 12.5 Stop trusting a pipeline
 
-Take its block out of `pipelines.json` and run `source "$W/app-command"`. If it was the only one, put `--turn-off pipelines` in `app-command` in place of `--pipelines` and its file, run it, then take that out again. The pipeline can’t sign in once the new version of the site has started, which takes a minute or two. The **Users** page doesn’t list these pipelines.
+Take its block out of `pipelines.json` and run `source "$W/app-command"`. If it was the only one, put `--turn-off pipelines` in `app-command` in place of `--pipelines` and its file, run it, then take that out again. The pipeline can’t sign in once the new version of the site has started, which takes a minute or two. **Users** then no longer lists it under **Builds that need no token**. Files it had already sent stay where they were. If somebody else may have been using it, follow SOP 27.
 
 ## 12.6 See which pipelines were refused
 
@@ -225,7 +225,7 @@ To run it every night, use a scheduled task with its own service account and a t
 |----|----|
 | 0 | Everything that can be signed is signed |
 | 1 | It had to stop. The message says why, and running it again carries on |
-| 2 | Some files are waiting for a reviewer |
+| 2 | Some files are waiting for a reviewer, or for a service that Brigalow can’t reach |
 | 3 | Some files were blocked or rejected, or couldn’t be finished |
 
 ## 12.10 Let developers sign from Visual Studio Code

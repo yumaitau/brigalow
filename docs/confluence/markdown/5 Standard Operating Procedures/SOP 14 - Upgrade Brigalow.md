@@ -24,7 +24,7 @@
     ``` bash
     git fetch --tags
     git tag --sort=version:refname
-    git checkout v1.92
+    git checkout v1.93
     git rev-parse HEAD   # compare it with the code from whoever supplies Brigalow
     ```
 

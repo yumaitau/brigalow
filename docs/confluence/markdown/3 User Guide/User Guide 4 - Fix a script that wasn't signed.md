@@ -76,11 +76,21 @@ Brigalow looks for names such as `Password` and `ApiKey`, logins in database con
 
 **Signing Office macros, or programs and installers, isn’t turned on.** Ask your administrator.
 
-## 4.6 If it couldn’t finish
+## 4.6 If it’s waiting to sign
+
+![It’s approved, and it’s signed by itself once the service is back](images/waiting-service.png)
+
+*Figure 4. It’s approved, and it’s signed by itself once the service is back*
+
+The file has passed or been approved, and a service that Brigalow needs is away. You don’t have to do anything, and nobody has to approve it again. Brigalow keeps trying for 24 hours. If the service is still away then, the page says **Couldn’t finish**.
+
+**If it shouldn’t be signed after all,** open its page and choose **Stop this file**, then say why. Whoever uploaded it can do that, and so can a reviewer or an administrator. It works until the moment it’s signed.
+
+## 4.7 If it couldn’t finish
 
 ![The checks couldn’t finish. This is a fault with Brigalow, not the script](images/failed.png)
 
-*Figure 4. The checks couldn’t finish. This is a fault with Brigalow, not the script*
+*Figure 5. The checks couldn’t finish. This is a fault with Brigalow, not the script*
 
 Read what the page says went wrong, then:
 

@@ -51,6 +51,7 @@ For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment to
 | A signed file turned up on a threat list | `threat.found_later` | It may already be on computers |
 | A signed file is now blocked | `script.found_later`, with `Details.concern` equal to `harmful`, or `script.stopped` | It may already be on computers |
 | An approval stopped counting | `approval.lapsed` | `Details.reason` says why: `blocked`, `no_role` or `not_confirmed`. The first two mean that someone who’s lost their role had approved a file |
+| An approved file has to wait, because the timestamp or signing service is away | `request.waiting` | It’s recorded once for each file. Several within a few minutes mean that nothing is being signed |
 | An author withdrew a request | `request.withdrawn` | Usually a typing mistake. Several from one person in a day are worth a look, because they may be testing what gets through |
 | The rules set on the server changed | `settings.changed`, with `Details.was` that isn’t empty | Someone loosened what’s signed without a person, changed which groups give roles or who’s trusted to sign people in, or trusted another pipeline. Match it with a change you know about, even if it was put back a minute later |
 | Brigalow moved to another copy of its database | `database.moved` | Only after a restore you know about. Everything after the entry in `Details.last_entry` is missing from Brigalow, and only the SIEM has it |

@@ -41,6 +41,8 @@
 
     In our rehearsal, the site was back in half a minute, without a restart.
 
+    > **Warning:** **Files that were approved in the meantime are waiting, and Brigalow signs them as soon as the vault answers.** They can also be harmless files that nobody had to approve. If the key isn’t fine, do step 3 before you connect it again.
+
 2.  **To keep the site running, disable the key in Brigalow instead.** Do this if you trust the server and the problem is a person or a file. Sign in as a key custodian, open **Keys**, choose the key, then choose **Disable key** and confirm.
 
     ![Brigalow asks before it disables a key](images/key-disable.png)
@@ -57,7 +59,9 @@
 
     Files still waiting for a reviewer can’t be signed either. Brigalow says how many there are before you confirm. Brigalow then closes them by itself within a few minutes, and tells whoever sent them. **Ask reviewers not to reject them,** because a build would take that as a no to the file. Ask people to upload them again once there’s a new key. Builds that use `Send-ForSigning.ps1` send them again by themselves. Until then, **Scripts** and **Folders** ask people to wait.
 
-3.  If you did step 1 and the key turns out to be fine, connect the vault again with the `approve` command in step 1. If the key isn’t fine, reconnect once the server is safe, then do step 2 straight away.
+3.  If you did step 1 and the key turns out to be fine, connect the vault again with the `approve` command in step 1. If the key isn’t fine, try step 2 while the vault is still cut off, because turning the key off doesn’t need the vault. Then reconnect it once the server is safe.
+
+    Azure may not open the site without the vault. In that case, reconnect it once the server is safe and do step 2 in the same minute. Brigalow goes back to each waiting file within ten minutes, so it can sign some of them first. Step 4 finds those.
 
 **Find out what was signed**
 
@@ -68,7 +72,7 @@ If you can still open Brigalow and you trust the server, start with **Keys**, ch
     ```kusto
     let names = Brigalow_CL | where Action == "script.uploaded" | project Subject, Script = tostring(Details.name);
     Brigalow_CL
-    | where Action in ("request.signed", "request.failed", "key.csr")
+    | where Action in ("request.signed", "request.failed", "request.waiting", "key.csr")
     | join kind=leftouter names on Subject
     | project TimeGenerated, Action, Script, Subject
     | order by TimeGenerated desc
@@ -82,7 +86,7 @@ If you can still open Brigalow and you trust the server, start with **Keys**, ch
     | summarize Signatures = count() by bin(TimeGenerated, 1h), CallerIpAddress
     ```
 
-    A signature in the vault’s list with nothing in Brigalow’s at that time is the one to worry about.
+    A signature in the vault’s list with nothing in Brigalow’s at that time is the one to worry about. `request.waiting` means that Brigalow used the key, but a service didn’t answer, so nobody got that signature and the file is signed again later. If it was the signing service that didn’t answer, there can be more of those than entries.
 
 **Decide about computers**
 

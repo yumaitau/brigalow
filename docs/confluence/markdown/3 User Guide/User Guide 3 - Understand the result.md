@@ -5,7 +5,7 @@
 | Status | What it means | What to do |
 |----|----|----|
 | **Checking** | The malware scan, code check and sandbox are running | Nothing. It usually takes a few minutes |
-| **Signing** | It passed, and the signature is being made | Nothing. It takes a few seconds |
+| **Signing** | It passed, and the signature is being made | Nothing. It usually takes a few seconds. If a service that Brigalow needs is away, the page says **Waiting to sign**. Brigalow keeps trying for 24 hours, and nobody has to approve the file again |
 | **Needs review** | It could change something, or it’s an Office file, program or installer. A person has to decide | If you uploaded it, nothing |
 | **Signed** | It passed every check, or a reviewer approved it | Download the signed copy and use that one |
 | **Rejected** | A reviewer said no, and gave a reason | Make the change they asked for and upload it again |

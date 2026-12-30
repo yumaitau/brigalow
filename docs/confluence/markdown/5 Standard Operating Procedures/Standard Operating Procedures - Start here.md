@@ -37,5 +37,7 @@ Where we haven’t rehearsed a procedure on Azure, it says so. Rehearse those on
 | [SOP 23 - Turn on the Windows sandbox](SOP%2023%20-%20Turn%20on%20the%20Windows%20sandbox.md) |
 | [SOP 24 - Look into a request that was changed](SOP%2024%20-%20Look%20into%20a%20request%20that%20was%20changed.md) |
 | [SOP 25 - Hand over or hold one person’s records](SOP%2025%20-%20Hand%20over%20or%20hold%20one%20person%27s%20records.md) |
+| [SOP 26 - When an administrator leaves](SOP%2026%20-%20When%20an%20administrator%20leaves.md) |
+| [SOP 27 - Cut off a build that someone else may be using](SOP%2027%20-%20Cut%20off%20a%20build%20that%20someone%20else%20may%20be%20using.md) |
 
-Version 1.92, 30 December 2026. Describes Brigalow 0.0.1, as at 30 December 2026.
+Version 1.93, 31 December 2026. Describes Brigalow 0.0.1, as at 31 December 2026.

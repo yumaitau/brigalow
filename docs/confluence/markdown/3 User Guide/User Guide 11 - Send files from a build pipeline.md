@@ -203,7 +203,8 @@ After that:
 When everything’s signed, the copies are in an artifact called **signed**. Deploy those, not the files in the repository. If the pipeline fails, there’s no artifact, so nothing unsigned goes out by accident.
 
 - **It stops trying once a build passes,** until something changes. If you can’t wait half an hour, run it yourself.
-- **To pass while files are waiting,** add `-AllowWaiting` after `-Pipeline`. Those files are left out of the artifact, and the run shows a warning.
+- **To pass while files are waiting** for a reviewer, or for a service that Brigalow can’t reach, add `-AllowWaiting` after `-Pipeline`. Those files are left out of the artifact, and the run shows a warning.
+- **If it says that Brigalow can’t reach a service,** nothing is wrong with your files. Approvals still count. Run the build again later, and it collects what was signed in the meantime.
 - **To leave files out on purpose,** such as another company’s scripts, add `-Exclude 'vendor/*'`. Every other PowerShell and Office file has to be signed, or the pipeline fails.
 - **Azure DevOps Server,** the one you run yourself, can’t prove which pipeline is running. Ask your administrator for an API token, and keep it in a secret variable called `BRIGALOW_TOKEN`. Then put `BRIGALOW_TOKEN: $(BRIGALOW_TOKEN)` under `env`, in place of the line above.
 

@@ -18,7 +18,7 @@
 | Request | Does |
 |----|----|
 | `POST /v1/orgs/{org}/projects/{project}/scripts` | Uploads a file. For a program or installer, `origin` says where it came from, and is required |
-| `GET /v1/orgs/{org}/scripts/{id}` | Gets its status |
+| `GET /v1/orgs/{org}/scripts/{id}` | Gets its status. `waiting_for` says which service an approved file is waiting for, and is empty otherwise |
 | `GET /v1/orgs/{org}/scripts/{id}/signed` | Downloads the signed copy |
 | `POST /v1/orgs/{org}/projects/{project}/policies` | Creates a policy |
 | `POST /v1/orgs/{org}/projects/{project}/keys` | Registers a key |
