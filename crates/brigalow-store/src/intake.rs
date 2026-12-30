@@ -278,6 +278,8 @@ impl Tenant {
                    JOIN brigalow.sign_requests done ON done.org_id=twin.org_id AND done.id=twin.id AND done.state='signed'
                    WHERE twin.org_id=$1 AND twin.project_id=$2 AND lower(twin.record->>'name')=lower(w.name) AND twin.record->>'name'=w.name
                      AND twin.record->>'sha256'=w.sha256 AND twin.submitter=$3 AND twin.deleted_at IS NULL
+                     -- One signed before this was even sent is an older version that somebody may be bringing back.
+                     AND done.closed_at > i.created_at
                      -- Nobody can download it once its key is turned off.
                      AND EXISTS (SELECT 1 FROM brigalow.signing_keys k WHERE k.org_id=$1
                                  AND k.id=(done.record->'key'->'key'->>'id')::uuid AND k.record->>'state'='active')))

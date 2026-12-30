@@ -778,7 +778,7 @@ async fn at_fld_key_off_hides_zip_and_explains_stopped_downloads() {
         5,
     )
     .unwrap();
-    f.router = application(AppState {
+    let state = AppState {
         intake: Some(service),
         portal: Default::default(),
         workers: Default::default(),
@@ -790,7 +790,8 @@ async fn at_fld_key_off_hides_zip_and_explains_stopped_downloads() {
         store: f.store.clone(),
         mode: Mode::Lab,
         identity: Some(f.identity.clone()),
-    });
+    };
+    f.router = application(state.clone());
 
     let (status, made) = create(&f, &author, &author.1, project, "Key-Off Folder").await;
     assert_eq!(status, 201);
@@ -914,10 +915,11 @@ async fn at_fld_key_off_hides_zip_and_explains_stopped_downloads() {
             .any(|x| x.path == "Needs-Review.ps1" && x.settled)
     };
     assert!(settled(tenant.folder_files(folder).await.unwrap()));
-    let closed = tenant.close_unsignable(&[]).await.unwrap();
-    assert_eq!(closed.len(), 1);
-    assert_eq!(closed[0].submission.request_id, risky_id);
-    assert_eq!(closed[0].failure.as_deref(), Some("key_off"));
+    brigalow_server::manage::close_unsignable(&state, &tenant)
+        .await
+        .unwrap();
+    let closed = tenant.sign_request(risky_id).await.unwrap().unwrap();
+    assert_eq!(closed.failure.as_deref(), Some("key_off"));
     assert!(tenant.close_unsignable(&[]).await.unwrap().is_empty());
     assert!(!settled(tenant.folder_files(folder).await.unwrap()));
     assert_eq!(settle(&f, &author, risky_id).await["status"], "failed");

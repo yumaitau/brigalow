@@ -1929,6 +1929,31 @@ async fn at_mail_05_administrators_hear_when_one_of_them_is_locked_out() {
     assert!(drew[0].contains(lost) && drew[0].contains("PRIYA"));
     assert!(!drew[0].contains("Old files will be deleted"));
     assert!(to("robin").is_empty());
+
+    // Taking the role away is the same. Robin was made an administrator in Brigalow, and then wasn't one.
+    let admin = brigalow_store::access::Access {
+        roles: vec![Role::OrgAdmin],
+        ..Default::default()
+    };
+    tenant.set_access("priya", "robin", &admin).await.unwrap();
+    let save = [("do", "save"), ("role", "auditor"), ("type", "ps1")];
+    assert_eq!(
+        super::operate::change(&f, &priya, &pages["ROBIN"], &save).await,
+        303
+    );
+    mailer.deliver(&state, &tenant, 0).await.unwrap();
+    let sent = outside.sent();
+    let lost = "ROBIN is no longer an administrator";
+    let robin: Vec<_> = sent
+        .iter()
+        .filter(|m| m.0 == "robin@example.test")
+        .collect();
+    assert!(
+        robin
+            .iter()
+            .any(|m| m.2.contains(lost) && m.2.contains("role was taken away")),
+        "{sent:?}"
+    );
     f.store.close().await;
     f.admin.close().await;
 }

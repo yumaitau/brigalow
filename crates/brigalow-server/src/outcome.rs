@@ -102,7 +102,7 @@ impl Outcome {
     /// It's waiting for a reviewer, but the key it needs can't sign, so there's nothing to gain by reading it.
     pub(crate) fn cannot_sign(noun: &str, can_decide: bool, why: &'static str) -> Self {
         let next = match can_decide {
-            true => "Nothing. It comes off your list by itself within a minute. It can be sent again when your organisation has a new key.",
+            true => "Nothing. It comes off your list by itself soon. It can be sent again when your organisation has a new key.",
             false => "When your organisation has a new key, it can be sent again.",
         };
         Self {

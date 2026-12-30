@@ -44,16 +44,6 @@ impl Code {
     /// Whether there's a line in it that isn't in half the scripts there are. One that only sets itself up, and does nothing,
     /// would otherwise look like every other script that starts the same way.
     fn does_something(&self) -> bool {
-        const STARTS: [&str; 8] = [
-            "[cmdletbinding(",
-            "set-strictmode",
-            "$erroractionpreference=",
-            "$progresspreference=",
-            "$verbosepreference=",
-            "usingnamespace",
-            "=====",
-            "attributevb_",
-        ];
         const WHOLE: [&str; 22] = [
             "param(",
             "param()",
@@ -78,12 +68,42 @@ impl Code {
             "else",
             "exitsub",
         ];
-        // More than one thing on a line is never just setting up.
+        const SETTINGS: [&str; 4] = [
+            "$erroractionpreference=",
+            "$warningpreference=",
+            "$progresspreference=",
+            "$verbosepreference=",
+        ];
+        const CHOICES: [&str; 6] = [
+            "stop",
+            "silentlycontinue",
+            "continue",
+            "inquire",
+            "ignore",
+            "suspend",
+        ];
+        let plain = |s: &str| s.chars().all(|c| c.is_alphanumeric() || "._-".contains(c));
+        // Each has to be exactly what it looks like. A setting's value can be a command, and so can a parameter's default.
         let usual = |l: &String| {
+            let setting = SETTINGS.iter().find_map(|s| l.strip_prefix(s));
+            let strict = l
+                .strip_prefix("set-strictmode-version")
+                .or(l.strip_prefix("usingnamespace"));
+            let binding = l
+                .strip_prefix("[cmdletbinding(")
+                .and_then(|r| r.strip_suffix(")]"));
+            let heading = l
+                .strip_prefix("=====")
+                .and_then(|r| r.strip_suffix("====="));
             WHOLE.contains(&&**l)
-                || (!l.contains([';', '|', '(']) || l.starts_with('['))
-                    && STARTS.iter().any(|s| l.starts_with(s))
-                    && !l.contains([';', '|'])
+                || setting.is_some_and(|v| CHOICES.contains(&v.trim_matches(['\'', '"'])))
+                || strict.is_some_and(plain)
+                || binding.is_some_and(|v| {
+                    v.split(',')
+                        .all(|o| plain(&o.replacen('=', "", 1).replace('$', "")))
+                })
+                || heading.is_some()
+                || l.starts_with("attributevb_")
         };
         !self.0.iter().all(usual)
     }
@@ -140,6 +160,20 @@ mod tests {
     fn a_file_that_does_nothing_isnt_like_the_others() {
         let usual = "[CmdletBinding()]\nparam(\n)\nSet-StrictMode -Version Latest\n$ErrorActionPreference = 'Stop'\ntry {\n} catch {\n}\n";
         assert!(!has_all_of(&format!("{usual}Get-Date\nGet-Host\n"), usual));
+        // A command that looks like one of those lines counts as what it is.
+        for sly in [
+            "$ErrorActionPreference = Remove-Item C:\\Backups -Recurse",
+            "$VerbosePreference = 'Stop'; Remove-Item C:\\Backups",
+            "[CmdletBinding()]param() Remove-Item C:\\Backups -Recurse",
+            "param($x = (Remove-Item C:\\Backups))",
+            "Set-StrictMode -Version (Remove-Item C:\\Backups)",
+        ] {
+            let bad = format!("{usual}{sly}\n");
+            assert!(
+                has_all_of(&format!("{bad}Get-Date\nGet-Host\n"), &bad),
+                "{sly}"
+            );
+        }
         // With one line of its own, it is.
         let bad = format!("{usual}Remove-Item C:\\Backups -Recurse\n");
         assert!(has_all_of(

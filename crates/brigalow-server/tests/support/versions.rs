@@ -9,6 +9,24 @@ type Who = (String, String);
 async fn send(f: &Fixture, who: &Who, name: &str, content: &[u8]) -> Uuid {
     id_from(&upload(f, who, &[(name, content)]).await.1)
 }
+/// One upload the way a script or an editor sends it. The answer has its status in it.
+async fn send_one(f: &Fixture, who: &Who, path: &str, content: &[u8]) -> Value {
+    let request = Request::builder()
+        .method("POST")
+        .uri(path)
+        .header("origin", "https://brigalow.test")
+        .header("cookie", &who.0)
+        .header("x-csrf-token", &who.1)
+        .header("content-type", "application/octet-stream")
+        .body(Body::from(content.to_vec()))
+        .unwrap();
+    let answer = f.router.clone().oneshot(request).await.unwrap();
+    let status = answer.status().as_u16();
+    let body = answer.into_body().collect().await.unwrap().to_bytes();
+    let mut body: Value = serde_json::from_slice(&body).unwrap();
+    body["status"] = json!(status);
+    body
+}
 /// Each row of a spreadsheet, from its headings.
 fn rows(sheet: &str) -> Vec<BTreeMap<String, String>> {
     let cells = |l: &str| -> Vec<String> {
@@ -215,6 +233,37 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
         .filter(|e| e.action == "audit.exported" && e.details["search"] == "vera leaver");
     assert_eq!(given.count(), 2);
 
+    // The reviewers' list shows the ticket, in the words of whoever sent it.
+    let project = f.objects[0][0];
+    let path =
+        format!("/v1/orgs/{org}/projects/{project}/scripts?name=Urgent.ps1&reference=INC-2041");
+    let sent = send_one(f, author, &path, b"RISKY and urgent\r\n").await;
+    let urgent: Uuid = sent["id"].as_str().unwrap().parse().unwrap();
+    assert_eq!(
+        settle(f, author, urgent).await["status"],
+        "awaiting_approval"
+    );
+    let list = read(reviewer.clone(), format!("/orgs/{org}/requests")).await;
+    assert!(list.contains("Ticket, from the uploader: INC-2041"));
+    // When the certificate of the key it needs has ended, it's closed for that reason. Another key's requests aren't.
+    let request = tenant.sign_request(urgent).await.unwrap().unwrap();
+    let key = request.key.as_ref().map(|k| k.key.id);
+    let key = key.or(request.policy.as_ref().map(|p| p.key)).unwrap();
+    assert!(tenant
+        .close_unsignable(&[Uuid::new_v4()])
+        .await
+        .unwrap()
+        .is_empty());
+    let closed = tenant.close_unsignable(&[key]).await.unwrap();
+    assert!(closed.iter().any(|r| r.submission.request_id == urgent));
+    assert!(closed
+        .iter()
+        .all(|r| r.failure.as_deref() == Some("certificate_expired")));
+    assert_eq!(
+        settle(f, author, urgent).await["failure"],
+        "certificate_expired"
+    );
+
     // Nobody can fill the database in a day.
     sqlx::query("UPDATE brigalow.script_intakes SET record=jsonb_set(record,'{size}','5368709120') WHERE id=$1")
         .bind(near)
@@ -224,7 +273,6 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
     let (_, _, full) = upload(f, other, &[("Get-One.ps1", b"Write-Output 1\r\n")]).await;
     assert!(full.contains("in 24 hours, which is 5 GB"), "{full}");
     // In a folder, nothing is wrong with the file, so nobody is told that it can't be signed. It goes again next time.
-    let project = f.objects[0][0];
     let (_, made) = super::folders::create(f, other, &other.1, project, "Too much").await;
     let folder: Uuid = made["id"].as_str().unwrap().parse().unwrap();
     let one: &[u8] = b"Write-Output 1\r\n";
@@ -238,21 +286,9 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
         (&json!("failed"), &json!(false))
     );
     // One file by itself gets an answer that nobody goes on asking after, with a code for programs.
-    let one = Request::builder()
-        .method("POST")
-        .uri(format!(
-            "/v1/orgs/{org}/projects/{project}/scripts?name=Get-One.ps1"
-        ))
-        .header("origin", "https://brigalow.test")
-        .header("cookie", &other.0)
-        .header("x-csrf-token", &other.1)
-        .header("content-type", "application/octet-stream")
-        .body(Body::from("Write-Output 1\r\n"))
-        .unwrap();
-    let one = f.router.clone().oneshot(one).await.unwrap();
-    assert_eq!(one.status(), 422);
-    let one = one.into_body().collect().await.unwrap().to_bytes();
-    let one: Value = serde_json::from_slice(&one).unwrap();
+    let path = format!("/v1/orgs/{org}/projects/{project}/scripts?name=Get-One.ps1");
+    let one = send_one(f, other, &path, one).await;
+    assert_eq!(one["status"], 422);
     assert_eq!(one["code"], "daily_limit");
     let fine = send(f, author, "Get-One.ps1", b"Write-Output 1\r\n").await;
     assert_eq!(settle(f, author, fine).await["status"], "signed");
