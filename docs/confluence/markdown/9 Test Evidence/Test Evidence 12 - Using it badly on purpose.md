@@ -311,4 +311,15 @@ The eighteenth time, we started with what the last version changed. Then we repl
 
 The key vault, threat list, sign-in and email were stand-ins on our own computer.
 
+After that, we set up a new site as somebody who has never dealt with a certificate.
+
+| What we tried | What happened |
+|----|----|
+| Finding out where a certificate comes from, with only our guides | **They said to send the request to your certificate authority, and not who that is, how to choose one or what to ask for.** Fixed: there’s a guide, a Help page and a list on **Keys** that shows what’s next |
+| Getting a certificate from Microsoft’s own authority on Windows Server, with a request from Brigalow | It issued one. **Its files aren’t always text, and people had to turn them into text and paste them in the right order.** Fixed: choose the files as they are |
+| Loading each file that Windows made, and files with mistakes: a certificate for websites, only the root, one with a private key in it, and one from an authority the server didn’t know | The right ones loaded. Each of the others was refused, with the reason and what to do |
+| Doing everything else in the browser, up to the first signed script | It was signed, and `brig verify` accepted it with Microsoft’s root. **Two things would have stopped a beginner:** nothing said that Brigalow needs the root first, and the Windows team had no files to send out. Both fixed |
+
+We couldn’t try a certificate template, which needs a Windows domain, or a commercial authority.
+
 We ran these ourselves, with AI tools, against a copy on our own computer. For the installation we used a stand-in for Azure, and for sign-in a stand-in for Entra ID. They don’t replace an independent security test.

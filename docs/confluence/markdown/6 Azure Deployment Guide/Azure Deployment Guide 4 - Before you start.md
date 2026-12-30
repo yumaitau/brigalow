@@ -4,7 +4,7 @@ You need:
 
 - **Owner** on an Azure subscription. The templates assign roles, which Contributor can’t do
 - permission in Microsoft Entra ID to create an app registration and groups
-- a certificate authority that can issue a code-signing certificate, or you can use a throwaway one for a test site
+- a certificate authority that can issue a code-signing certificate, or you can use a throwaway one for a test site. **Get its root certificate now,** because section 6.1 needs it. If you don’t know who that is, start with the *Administrator Guide*, guide 4
 - a computer with the Azure CLI, Python 3.10 or later, OpenSSL, Git and `curl`
 - a copy of the repository. [Install the Entire command](https://docs.entire.com/installation), sign in with `entire login`, then run `entire repo clone et/jusso-dev/brigalow`
 

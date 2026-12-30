@@ -1,6 +1,10 @@
 # Azure Deployment Guide 9 - Give the key a certificate
 
-Sign in as a custodian. This makes two files, `session.txt` and `session.json`, that work like a password for up to an hour.
+Get a signing certificate explains what this is, where to get it and what to ask for.
+
+**You can do most of this in the browser instead.** Sign in as a custodian, open **Keys** and follow **Set up signing**. When it asks for the key’s ID, enter what `echo "$KEY"` shows. Check your authority first, as below. Whichever you choose, run the next block, because section 9 needs it.
+
+Sign in as a custodian here too. This makes two files, `session.txt` and `session.json`, that work like a password for up to an hour.
 
 ``` bash
 az account get-access-token --subscription "$S" --scope "api://$APP/cli" --query accessToken -o tsv \
@@ -23,12 +27,12 @@ Register the key and ask for a certificate request:
 api "$B/v1/orgs/$ORG/projects/$PROJECT/keys" \
   --data "{\"remote_key\":\"$KEY\",\"algorithm\":\"rsa3072\",\"purpose\":\"intake\",\"offline\":false}"
 api "$B/v1/orgs/$ORG/keys/$KEY/csr" --data '{"subject":"CN=Example Department Script Signing,O=Example Department"}' \
-  | python3 -c 'import json,sys; print(json.load(sys.stdin)["csr"])' > script-signing.csr
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["csr"])' > code-signing-request.csr
 ```
 
 **Keep a copy of `$W` where your Azure operators keep such things now**, before you wait for the certificate. Leave out `session.txt` and `session.json`, and `root.key` if it’s there.
 
-Send `script-signing.csr` to your certificate authority. Ask for a **code signing** certificate. The name you put in the subject is what people see as the publisher.
+Send `code-signing-request.csr` to your certificate authority. Ask for a **code signing** certificate, with the words in What to ask for. The name you put in the subject is what people see as the publisher.
 
 **Check your authority can be used, ideally before you order.** Brigalow can’t check everything a certificate can say, and refuses a chain it can’t check. Some government authorities say things it can’t. Run these on each of your authority’s issuing certificates, on its root, and later on your new certificate:
 
@@ -53,7 +57,7 @@ If not, Brigalow can’t use that authority today. Stop here and ask whoever run
 
 ``` bash
 printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=codeSigning\n' > "$W/leaf.ext"
-openssl x509 -req -in script-signing.csr -CA "$W/root.pem" -CAkey "$W/root.key" -days 365 \
+openssl x509 -req -in code-signing-request.csr -CA "$W/root.pem" -CAkey "$W/root.key" -days 365 \
   -extfile "$W/leaf.ext" -outform DER -out script-signing.der
 ```
 
