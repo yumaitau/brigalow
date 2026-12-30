@@ -221,6 +221,10 @@ Check the status every 15 seconds or so, until it’s one of the results below. 
 | `blocked`, `rejected`, `expired` | Stop, and show a link to the file’s page. `rejected` means a person said no |
 | `failed` | Stop, and show `failure`, a short code for what went wrong, such as `key_off` when a signing key has been turned off, `certificate_expired`, or `timestamp_unavailable`. Send the file again once that’s fixed. If it’s `record_changed`, tell your administrator straight away |
 
+**If you go back to an earlier version,** and send it again after a newer one was signed, a reviewer has to approve it. So keep the signed files with each release, and deploy those. `Send-ForSigning.ps1` collects the earlier signed copies by itself.
+
+**If an upload gets status 422 with `"code": "daily_limit"`,** you’ve sent as much as one person or build can in 24 hours. Nothing is wrong with the file. Stop, and send it again the next day. Status 429 is different: it means you have too many files being checked, so wait a minute and try again.
+
 ## 11.7 If the answer has a warning
 
 The answer to an upload always has a list called `warnings`. It’s usually empty. A warning doesn’t stop the file being signed, so show its `message` in the pipeline’s log and carry on.

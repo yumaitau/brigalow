@@ -15,12 +15,20 @@ For a Word, Excel or PowerPoint file, read guide 8 as well. For a program or ins
 1.  Choose **Approvals**. The orange number is how many are waiting for you.
 2.  Under **Waiting for you**, choose a file. The most urgent is first, and **Review the next file** opens it.
     - **Changed since it was last signed** means there’s an earlier signed version, and the file’s page shows what’s different.
+
     - **Changed since it was rejected** means a reviewer said no to the last one. Its page says why.
+
+    - **A build sent this** means Brigalow doesn’t know who wrote it. If you wrote it, or changed it last, ask somebody else to decide.
+
+      ![When a build sent the script](images/from-a-build.png)
+
+      *Figure 2. When a build sent the script*
+
     - **API token made by** someone means a script or a build system sent it, using a token that person made. They can’t approve it.
 
 ![The Approvals page](images/approvals.png)
 
-*Figure 2. The Approvals page*
+*Figure 3. The Approvals page*
 
 Some requests come from a build system that sends only a file’s fingerprint. Brigalow doesn’t have the file, so you can’t see inside it, and the checks haven’t looked at it.
 
@@ -30,13 +38,13 @@ Some requests come from a build system that sends only a file’s fingerprint. B
 
 ![A file from a build system. It shows where the file came from, and what nobody has checked](images/build-request.png)
 
-*Figure 3. A file from a build system. It shows where the file came from, and what nobody has checked*
+*Figure 4. A file from a build system. It shows where the file came from, and what nobody has checked*
 
 ## 5.3 Read the script
 
 ![A script waiting for a decision](images/review.png)
 
-*Figure 4. A script waiting for a decision*
+*Figure 5. A script waiting for a decision*
 
 1.  Look at **What the checks found**. Choose a line number to jump to that line.
 2.  If there’s **What it ran on Windows**, look at that too. It lists each command with what it was really given, which helps when a script hides something. It can’t show everything, and a script can add made-up lines to it, so don’t stop there.
@@ -58,7 +66,7 @@ Brigalow compares the new script with the last version that was signed. The two 
 
 ![What changed, and which finding is new](images/review-changes.png)
 
-*Figure 5. What changed, and which finding is new*
+*Figure 6. What changed, and which finding is new*
 
 - **What changed since it was last signed** shows every line that was added or removed. The part of a line that’s different is underlined, even if it’s only a space or a letter that looks the same.
 - **Nobody has read that version** means it was signed automatically. Read the whole script, not only what changed.
@@ -70,11 +78,11 @@ Brigalow compares the new script with the last version that was signed. The two 
 
 ![A file that’s exactly the same as one approved before](images/review-same.png)
 
-*Figure 6. A file that’s exactly the same as one approved before*
+*Figure 7. A file that’s exactly the same as one approved before*
 
 ![An earlier version was rejected, and why](images/review-refused.png)
 
-*Figure 7. An earlier version was rejected, and why*
+*Figure 8. An earlier version was rejected, and why*
 
 > **Warning:** **A small change can use something that was already there.** A new line that deletes `$folder` looks harmless until you see what `$folder` is. The whole script is always further down the page.
 
@@ -104,7 +112,7 @@ You’re asked about each exact file once. After you approve one, sending the sa
 
 ![A file with all the code of one that was stopped](images/like-stopped.png)
 
-*Figure 8. A file with all the code of one that was stopped*
+*Figure 9. A file with all the code of one that was stopped*
 
 These only look for the same code. **Someone who rewrites a harmful line won’t set them off,** so read the script as usual.
 
@@ -136,7 +144,9 @@ Characters nobody can see are marked in **Source** itself. Text in quotes and co
 
 ![You can reject a file you’ve already approved, until it’s signed](images/changed-mind.png)
 
-*Figure 9. You can reject a file you’ve already approved, until it’s signed*
+*Figure 10. You can reject a file you’ve already approved, until it’s signed*
+
+**If you’ve been away,** the ones that close soonest are at the top. The list shows the ticket or change number the uploader typed, so an incident number stands out. Those are their words, so check anything that sounds urgent. After each decision, the button at the top takes you on to what’s left. Requests that were withdrawn, or that nobody decided in time, are gone from the list.
 
 **If the list says *They’ve sent a newer one since*,** the same person has sent another file with that name. Open both before you decide. The newer one may replace it.
 
@@ -167,7 +177,7 @@ Brigalow checks signed files again each day. When its rules change, a script it 
 
 ![A signed script that needs a reviewer](images/needs-a-reviewer.png)
 
-*Figure 10. A signed script that needs a reviewer*
+*Figure 11. A signed script that needs a reviewer*
 
 1.  Open **Scripts**, choose **Signed files**, then **Needs a reviewer**.
 2.  Open one and read all of it. **What we found** links to the line. You can’t do this for your own.
@@ -186,7 +196,7 @@ Copies already on computers still run, so tell your IT security team as well.
 ## 5.12 If you can’t see the buttons
 
 - It’s your own script. The page says who can decide.
-- The page says it **can’t be signed**, because your organisation has turned off the key or its certificate has expired. Reject it to take it off your list.
+- The page says it **can’t be signed**, because your organisation has turned off the key or its certificate has expired. It comes off your list by itself within a few minutes. Whoever sent it can send it again once there’s a new key. **Don’t reject it to clear your list,** because a build that sent it would take that as a no to the file itself.
 - Your organisation has named particular reviewers, and you aren’t one of them.
 - It was blocked. Nobody can approve a blocked script.
 - You’re a key custodian. Custodians can’t approve anything.

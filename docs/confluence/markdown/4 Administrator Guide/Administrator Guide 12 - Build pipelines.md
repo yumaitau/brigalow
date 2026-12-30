@@ -13,6 +13,8 @@ There are two ways for a pipeline to sign in:
 
 **Use a short-lived identity if you can.** There’s nothing to steal, renew or forget about.
 
+**A developer who’s also an approver could approve a script they wrote themselves,** if a build sent it. Brigalow knows which build that was, not who wrote what’s in it. The page reminds them, but doesn’t stop them. Have the branch need a second person’s approval before a merge, or name reviewers in the policy who can’t change the repository. `docs/guides/pipelines.md` says more, and covers going back to an earlier release.
+
 ## 12.1 Trust a GitHub pipeline
 
 GitHub signs identities for everyone who uses it, so Brigalow has to know exactly which pipeline is yours.

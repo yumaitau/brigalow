@@ -55,7 +55,7 @@
 
     *Figure 2. What people see once the key is off*
 
-    Files still waiting for a reviewer can’t be signed either. Brigalow says how many there are before you confirm. Their pages say so too, and a reviewer can only reject them. Ask people to upload them again once there’s a new key. Until then, **Scripts** and **Folders** ask people to wait.
+    Files still waiting for a reviewer can’t be signed either. Brigalow says how many there are before you confirm. Brigalow then closes them by itself within a few minutes, and tells whoever sent them. **Ask reviewers not to reject them,** because a build would take that as a no to the file. Ask people to upload them again once there’s a new key. Builds that use `Send-ForSigning.ps1` send them again by themselves. Until then, **Scripts** and **Folders** ask people to wait.
 
 3.  If you did step 1 and the key turns out to be fine, connect the vault again with the `approve` command in step 1. If the key isn’t fine, reconnect once the server is safe, then do step 2 straight away.
 

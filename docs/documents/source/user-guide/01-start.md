@@ -603,7 +603,7 @@ Copies already on computers still run, so tell your IT security team as well.
 ## If you can't see the buttons
 
 - It's your own script. The page says who can decide.
-- The page says it **can't be signed**, because your organisation has turned off the key or its certificate has expired. It comes off your list by itself within a minute. Whoever sent it can send it again once there's a new key. **Don't reject it to clear your list,** because a build that sent it would take that as a no to the file itself.
+- The page says it **can't be signed**, because your organisation has turned off the key or its certificate has expired. It comes off your list by itself within a few minutes. Whoever sent it can send it again once there's a new key. **Don't reject it to clear your list,** because a build that sent it would take that as a no to the file itself.
 - Your organisation has named particular reviewers, and you aren't one of them.
 - It was blocked. Nobody can approve a blocked script.
 - You're a key custodian. Custodians can't approve anything.

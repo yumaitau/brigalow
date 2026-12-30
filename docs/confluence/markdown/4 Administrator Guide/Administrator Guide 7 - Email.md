@@ -18,6 +18,7 @@ Brigalow can email people from a Microsoft 365 mailbox when something needs them
 | Whoever uploaded it | A reviewer approves or rejects it, or nobody decides in time |
 | Administrators | Someone is waiting for access |
 | Every administrator, including the one who did it | Someone is made an approver or administrator on the **Users** page. It says who by. Roles from groups are in Entra ID’s log, not here |
+| Every administrator, including whoever did it and the one it happened to | An administrator is blocked, or their role is taken away on the **Users** page. They hear even though they can’t sign in any more. It’s there because someone who has taken over an account may lock the others out first |
 | Administrators | Nobody can approve a file |
 | Administrators | A signed file turns up on a threat list |
 | Administrators | Someone chooses when old files will be deleted |

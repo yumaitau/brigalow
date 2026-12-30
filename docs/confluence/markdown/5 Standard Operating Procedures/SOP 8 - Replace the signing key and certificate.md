@@ -9,6 +9,12 @@
 
 Both keys are connected during the change. Everything is signed with the old one until you switch, so it doesn’t matter how long your certificate authority takes.
 
+> **Warning:** **If the certificate has already ended,** nothing new can be signed until step 10. The same steps work, so start at step 3 and ask your certificate authority to hurry.
+>
+> - **Files signed before still run** and can still be downloaded, if they have a timestamp.
+> - **Files that were waiting for a reviewer are closed** within a few minutes, and whoever sent them is told. They have to be sent again after step 10. Builds that use `Send-ForSigning.ps1` do that by themselves on their next run.
+> - **New uploads say *The signing certificate has expired*,** and builds fail with that reason. Tell the people who upload files.
+
 > **Note:** We rehearsed these steps on a test site in Azure, with a throwaway certificate authority. Scripts were uploaded the whole time and none was refused. The new key took over within minutes of step 10. `docs/proof/key-change` has the results. We haven’t rehearsed going back to the old key.
 
 **Set up the new key**
@@ -48,7 +54,7 @@ Both keys are connected during the change. Everything is signed with the old one
 
 **A week later**
 
-12. Files that were already waiting for a reviewer still use the old key. Open its page from **Keys** and look at **Still to sign**. When it says **Nothing**, disconnect the key from the vault:
+12. Files that were already waiting for a reviewer still use the old key, and close by themselves if its certificate ends first. Open its page from **Keys** and look at **Still to sign**. When it says **Nothing**, disconnect the key from the vault:
 
     ``` bash
     deploy --stage finish-key

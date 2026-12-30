@@ -44,13 +44,26 @@ You’re the new administrator, and nobody’s left to ask. In about an hour, th
 
 | Record | Where | How long |
 |----|----|----|
-| Uploaded files | Database | For good, until you choose a period on the **Retention** page. One person or build can send up to 5 GB in 24 hours, so a build that keeps sending the same installer takes about a week to fill 32 GB, not hours. Watch the storage, as below |
+| Uploaded files | Database | For good, until you choose a period on the **Retention** page. One person or build can send up to 5 GB in 24 hours unless you change that (see below), so a build that keeps sending the same installer takes about a week to fill 32 GB, not hours. Watch the storage, as below |
 | Results, reasons and decisions | Database | Kept, even after the file is deleted |
 | Audit log | Database, and your SIEM | Kept in the database. Your SIEM follows its own settings |
 | Names and sign-ins | Database | Kept, so old records still make sense |
 | Database backups | Azure | 7 days with our template. You can set up to 35 |
 
-## 13.4 Delete old files
+## 13.4 Change how much one person or build can send in a day
+
+It’s 5 GB in 24 hours. Whoever runs the server can choose from 1 to 1,000:
+
+| Where Brigalow runs | Setting | Then |
+|----|----|----|
+| Azure | Add `--gb-a-day 20` to your app command (*Azure Deployment Guide*, section 12), and keep it there. The tool stops if a later run leaves it out | Run the command. Files being checked start again by themselves |
+| Your own server | `gb_a_day = 20` under `[intake]` in the settings file | Restart Brigalow |
+
+**Make sure the database has room first.** Our template gives it 32 GB.
+
+Someone who reaches the limit is told so, and that nothing is wrong with the file. In a folder, the rest of the files are listed as **Left out** with that reason, and sending the folder again the next day sends them. A build stops with an error for each one. The limit looks at the last 24 hours, not at the calendar day, and files sent with an API token count towards whoever made it.
+
+## 13.5 Delete old files
 
 The **Retention** page shows how many files Brigalow is storing. You can choose how many days to keep signed files, and files that weren’t signed. SOP 21 has the steps.
 
@@ -68,7 +81,7 @@ Agree on how long to keep uploads with your records team before you start. Uploa
 
 **Watch how full the database gets, especially if you sign programs.** Our template gives it 32 GB, and each program can take up 50 MB. Deleting old files keeps it steady. In the Azure portal, look at the database’s **Storage percent**.
 
-## 13.5 Keep one file for an investigation
+## 13.6 Keep one file for an investigation
 
 A file on hold is never deleted, however old it is. Only administrators and auditors can see the hold. The person who uploaded the file isn’t told, because they may be the one you’re looking into.
 
@@ -90,7 +103,7 @@ Ending a hold takes 24 hours, and every administrator gets an email. If you didn
 
 The **Retention** page lists every file on hold. **Do this early.** A hold can’t bring back a file that’s already been deleted.
 
-## 13.6 Show people where to get help
+## 13.7 Show people where to get help
 
 Your help desk’s name, phone, email and web address can appear on every page. On Azure, add `--support-name` and the others when you deploy.
 
