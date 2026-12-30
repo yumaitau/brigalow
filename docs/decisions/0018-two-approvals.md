@@ -34,6 +34,12 @@ A command-line sign-in counts from when its token was made, not from when it's u
 
 If someone is only removed in Entra ID and hasn't tried to sign in since, an approval they've already given can count for up to 12 hours after their last sign-in. Blocking them in Brigalow ends that at once.
 
+## After a wait (added in 1.95)
+
+Since 1.93, an approved upload can wait up to a day for the timestamp or signing service. The 12 hours were only looked at when the last approval came, so a leaver's approval could count for much longer.
+
+Now the same three questions are asked again before a file that waited is signed, for one approval as well as two. If too few are left, it goes back to the reviewers, with the reason in the log and as long to decide as they had the first time. Any checks by other systems are asked again too. We didn't hold it until the approver signs in again, because they may have left. We didn't fail it either, because the author did nothing wrong. After an outage that lasts the night, reviewers have to approve some files again. That's the price of never signing on the word of somebody Brigalow can't vouch for.
+
 ## Changing your mind (added in 1.85)
 
 At first, someone whose approval had stopped counting could only approve again or leave it. If they'd seen a problem, they had to find another approver to reject it, and sometimes there wasn't one. The same went for someone who approved a file and noticed something a minute later.

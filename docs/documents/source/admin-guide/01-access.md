@@ -58,16 +58,18 @@ The new approval is still saved. The file goes on waiting, and any approver who 
 
 The first two are checked once more just before the file is signed. If someone has been blocked or has lost the role by then, it isn't signed, and the author uploads it again.
 
+**If an approved file had to wait for the timestamp or signing service,** all three are checked again before it's signed, however many approvals your policy needs. If too few are left, it goes back to the reviewers by itself, and nobody has to upload it again. After an outage that lasts the night, expect to approve some files a second time.
+
 ![Someone asked to approve a file again. The page says how many approvals it has, and why they're needed again](images/asked-again.png){.part}
 
 | | |
 |---|---|
-| Who it's for | Organisations whose review policy needs two or more approvals. Nothing changes if yours needs one |
+| Who it's for | Organisations whose review policy needs two or more approvals. With one, it only matters for files that had to wait for a service |
 | Settings | None. It's always on, and the 12 hours can't be changed |
 | Where you see it | On the file's page, beside **No longer counts**. In the audit log, as **Stopped counting an approval**, with the reason |
 
 ::: warning
-**What it doesn't guarantee.** If someone is only taken out of the group in Entra ID, and hasn't tried to sign in since, an approval they've already given can count for up to 12 hours after they last signed in. If an approved file then has to wait for a service, that adds up to 24 hours more. **Block them in Brigalow and it stops counting straight away.** SOP 3 has the steps.
+**What it doesn't guarantee.** If someone is only taken out of the group in Entra ID, and hasn't tried to sign in since, an approval they've already given can count for up to 12 hours after they last signed in. **Block them in Brigalow and it stops counting straight away.** SOP 3 has the steps.
 :::
 
 **Anyone who approved it can still reject it,** until the last approval comes. That's true whether they've just noticed something or they've been asked to approve it again. They open the file, choose **Reject this script** and say why.
@@ -338,7 +340,9 @@ Assessors often ask for this first. **Signed files** lists every file Brigalow h
 3. To look at a period, set **From** and **To** before you search. You can also search for a file's name, a ticket number, the person who uploaded it, or a pipeline's repository. If you have a copy from a computer, search for its SHA-256 from `Get-FileHash`. That finds the original or the signed copy, unless someone has changed the file since. Files signed for a build system aren't on this list.
 4. Choose **Download for Excel** for everything the search found. It has the approvers' full names, the ticket number, what the checks found, when it was last checked again, and the fingerprint of each original.
 
-**An older version still says `Valid` in Windows,** because its signature is still good. If a newer file with the same name has been signed for the same project, the older one's page says so and links to it. **The newest is the one that was approved last,** or whose checks ended last if nobody had to approve it. A file that had to wait for a service can be signed after the one that corrects it, and it's still the older one. In the spreadsheet, look at the last two columns: **SHA-256 of the signed copy**, which is empty until somebody downloads it, and **A newer file with this name was signed**. To check every file on a server at once, see *Find out which files are current*, next.
+**An older version still says `Valid` in Windows,** because its signature is still good. If a newer file with the same name has been signed for the same project, the older one's page says so and links to it. **The newest is the one that was sent last,** whatever order they were approved or signed in. Sending an old one again doesn't make it the newest, unless a newer one had been signed by then and somebody approved going back.
+
+**A file marked Key turned off** was signed with a key that somebody has stopped since. That only happens in an emergency (SOP 9), so ask your security team before anyone uses it. When you replace a key as planned (SOP 8), the old one stays active and nothing is marked. In the spreadsheet, look at the last two columns: **SHA-256 of the signed copy**, which is empty until somebody downloads it, and **A newer file with this name was signed**. To check every file on a server at once, see *Find out which files are current*, next.
 
 ![An older version's page](images/replaced.png)
 
@@ -376,10 +380,13 @@ For whoever looks after a module or a shared folder of scripts, and needs to kno
    | It says | What it means | What to do |
    |---|---|---|
    | **Current** | It's the newest signed copy with that name | Nothing |
-   | **Replaced by a newer one** | It's a real signed copy, and **About that** says when a newer one was signed. That can be the earlier of the two times, if this one had to wait for a service | Download the newer one and copy it over |
+   | **Replaced by a newer one** | It's a real signed copy, and **About that** says when a newer one was signed. That can be the earlier of the two times, if this one was approved later | Download the newer one and copy it over |
    | **Blocked since it was signed** | Someone stopped it, or something harmful was found. **About that** says why | Delete it, and follow SOP 4 |
+   | **Signed with a key that was turned off** | Your organisation stopped the key in an emergency | Don't run it. Ask your security team what was wrong, then get it signed with the new key |
    | **Needs a reviewer** | Nobody read it before it was signed, and today a person would have to. It still works | Ask a reviewer to read it (*User Guide*, guide 5) |
    | **Not a signed copy from Brigalow** | It isn't signed, somebody else signed it, or it's changed since. **Result** says which | See the first column |
+
+**To account for a pile of scripts at once,** put them in one folder and run the same command there. The report also has **Uploaded by**, **Approved by**, **Ticket or change number** and a **Link** to each file's page, where you can read what the checks found and any reason that was given. **Automatic checks only** means that no person approved it. A file that says **Not a signed copy from Brigalow** may have been changed since: search **Signed files** for its name, and compare it with that copy.
 
 It goes by names. Two different files with the same name in one project look like versions of each other, unless they came in folders and were in different places there. An Office file counts as changed as soon as someone saves it.
 
@@ -1426,6 +1433,8 @@ For the help desk. You need the computer, or someone at it, and the script's pat
    | Valid | "running scripts is disabled on this system" | No script runs on this computer. **`Get-ExecutionPolicy -List` shows `Restricted`,** or `Undefined` on every line | Windows team: set `AllSigned` with Group Policy (guide 9). Downloading the script again won't help |
    | Valid | It asks whether to trust the publisher. In a scheduled task or a remote session nobody can answer, so it stops | The certificate isn't in *Trusted Publishers* on this computer | Windows team: add it with Group Policy (guide 9). Check that the policy reaches this computer: `gpresult /r` |
    | Valid, but **Subject** isn't your organisation's | It asks about a publisher nobody knows | **Somebody else signed it.** Compare **SerialNumber** with the key's page in Brigalow, which puts colons in it | Don't run it. Security team |
+   | Valid | "is not digitally signed", but **it names another file** | The script loads a second file, which isn't signed. The path in the message is the one to check | The author: get that file signed too, and keep both together. Then run the three lines on it |
+   | UnknownError | "not within its validity period" | The certificate has ended, and the script has no timestamp. It worked until that day | The author: upload the original again. Whoever runs Brigalow: turn timestamps on (*Azure Deployment Guide*), or it happens again with the next certificate |
    | UnknownError | "terminated in a root certificate which is not trusted by the trust provider" | This computer doesn't trust the authority that issued the certificate | Windows team: add the root certificate with Group Policy (guide 9) |
    | HashMismatch | "might have been changed by an unauthorized user or process" | It changed after it was signed. Usually an editor, Git or a chat did it. It could also be tampering | Get a new copy from Brigalow. If nobody can say what changed it, tell the security team |
    | NotSigned | "is not digitally signed" | It's the original, or something took the signature off | Get the signed copy from Brigalow |

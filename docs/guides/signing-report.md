@@ -72,17 +72,18 @@ An older signed version still says **Signed**, because its signature is still go
    .\Get-SigningReport.ps1 -Path \\files\scripts -SignedFiles .\brigalow-signed-files.csv
    ```
 
-The report gets two more columns, and a count of each at the end:
+The report gets six more columns, and a count of each result at the end. **Uploaded by**, **Approved by**, **Ticket or change number** and **Link** come straight from Brigalow's list. **In Brigalow** and **About that** say whether the file is still the one to use:
 
 | In Brigalow | What it means | What to do |
 | --- | --- | --- |
 | **Current** | It's the newest signed copy with that name | Nothing |
-| **Replaced by a newer one** | A real signed copy, but a newer file with that name has been signed since. **About that** says when | Copy the newer one over it |
+| **Replaced by a newer one** | A real signed copy, but a newer file with that name has been signed. **About that** says when | Copy the newer one over it |
 | **Blocked since it was signed** | Someone stopped it, or something harmful was found. **About that** says why | Delete it, and tell your security team |
+| **Signed with a key that was turned off** | Your organisation stopped the key in an emergency | Don't run it, and ask your security team |
 | **Needs a reviewer** | Nobody read it before it was signed, and today a person would have to. It still works | Ask a reviewer to read it |
 | **Not a signed copy from Brigalow** | It isn't signed, somebody else signed it, or it's changed since | See **Result** |
 
-Nothing is sent anywhere. The script compares fingerprints on your computer. It's `Get-SigningReport.ps1` from version 1.87 or later, and the spreadsheet has to be from 1.87 or later too.
+Nothing is sent anywhere. The script compares fingerprints on your computer. You need `Get-SigningReport.ps1` and a spreadsheet from version 1.87 or later. The columns about people, and files whose key was turned off, need 1.95.
 
 - **It goes by names.** Two different files with the same name in one project look like versions of each other, unless they were sent in folders and were in different places there.
 - **A copy counts only if someone has downloaded it from Brigalow,** because that's when Brigalow notes its fingerprint. All real copies were.
