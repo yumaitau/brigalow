@@ -593,6 +593,88 @@ async fn at_mail_03_a_late_email_only_says_what_still_matters_to_who_may_know() 
     let who: Vec<_> = sent.iter().map(|m| m.0.as_str()).collect();
     assert_eq!(who, ["priya@example.test", "drew@example.test"]);
     assert!(sent[1].2.contains("Kept for 50 days"));
+
+    // A threat list names something in a signed file. Whoever sent it or downloaded it hears too, and that a list can be
+    // wrong. Nobody else does, and nobody twice.
+    let config = outside.feed(org);
+    let feeds = tokio::task::spawn_blocking(move || threats::build(&[config]).unwrap());
+    state.portal.threats = feeds.await.unwrap();
+    for who in ["kim", "robin", "drew"] {
+        let login = format!("{who}@example.test");
+        let role = [Role::Submitter];
+        let roles = if who == "drew" {
+            &[Role::OrgAdmin][..]
+        } else {
+            &role
+        };
+        tenant
+            .remember_person(who, &who.to_uppercase(), Some(&login), roles)
+            .await
+            .unwrap();
+    }
+    tenant
+        .record("robin", "script.downloaded", &file.to_string(), json!({}))
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO brigalow.sign_requests (org_id,id,project_id,policy_id,state,record,closed_at)
+                 VALUES ($1,$2,$3,$4,'signed','{}',clock_timestamp())",
+    )
+    .bind(org)
+    .bind(file)
+    .bind(f.objects[0][0])
+    .bind(f.objects[0][2])
+    .execute(&f.admin)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO brigalow.late_matches (org_id,intake_id,match) VALUES ($1,$2,$3)")
+        .bind(org)
+        .bind(file)
+        .bind(json!({"feed":"Example CERT","indicator":"i","name":"","kind":"domain","listed":"bad.example","found":"bad.example","line":1}))
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    let already = outside.sent().len();
+    for _ in 0..2 {
+        mailer.plan(&state, &tenant).await.unwrap();
+        mailer.deliver(&state, &tenant, 0).await.unwrap();
+    }
+    let sent = outside.sent()[already..].to_vec();
+    let about = |who: &str| {
+        sent.iter()
+            .filter(|m| m.0.starts_with(who) && m.2.contains("Example CERT"))
+            .count()
+    };
+    assert_eq!(
+        ["priya", "drew", "kim", "robin"].map(about),
+        [1, 1, 1, 1],
+        "{sent:?}"
+    );
+    let all = sent.iter().filter(|m| m.2.contains("Example CERT"));
+    assert_eq!(all.count(), 4);
+    // A new administrator hears about it. That doesn't make it news for a colleague who's had the file for months.
+    tenant
+        .remember_person("nia", "NIA", Some("nia@example.test"), &[Role::OrgAdmin])
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM brigalow.outbox WHERE org_id=$1 AND kind='threat' AND actor='robin'")
+        .bind(org)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    let before = outside.sent().len();
+    mailer.plan(&state, &tenant).await.unwrap();
+    mailer.deliver(&state, &tenant, 0).await.unwrap();
+    let later = outside.sent()[before..].to_vec();
+    let heard: Vec<_> = later
+        .iter()
+        .filter(|m| m.2.contains("Example CERT"))
+        .map(|m| m.0.as_str())
+        .collect();
+    assert_eq!(heard, ["nia@example.test"]);
+    let robin = sent.iter().find(|m| m.0.starts_with("robin")).unwrap();
+    assert!(robin.2.contains("run it for now") && robin.2.contains("A list can be wrong"));
+    assert!(!robin.2.contains("bad.example"));
     f.store.close().await;
     f.admin.close().await;
 }
@@ -1261,6 +1343,10 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
     let already = outside.sent().len();
     sqlx::query("INSERT INTO brigalow.approval_decisions (org_id,request_id,actor,decision) VALUES ($1,$2,'lee','approve')")
         .bind(org).bind(first).execute(&f.admin).await.unwrap();
+    // One that Alex has never seen comes first, though it was sent last.
+    let third = Uuid::new_v4();
+    mailer.plan(&state, &tenant).await.unwrap();
+    put(third, "Three.ps1", week - 60).await;
     for _ in 0..2 {
         mailer.plan(&state, &tenant).await.unwrap();
         mailer.deliver(&state, &tenant, 0).await.unwrap();
@@ -1269,8 +1355,14 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
     assert_eq!(again.len(), 1, "{again:?}");
     assert_eq!(
         (again[0].0.as_str(), again[0].1.as_str()),
-        ("alex@example.test", "Needs your review: One.ps1")
+        ("alex@example.test", "2 files need your review")
     );
+    assert!(again[0].2.contains("Three") && again[0].2.find("Three") < again[0].2.find("One"));
+    sqlx::query("DELETE FROM brigalow.sign_requests WHERE id=$1")
+        .bind(third)
+        .execute(&f.admin)
+        .await
+        .unwrap();
     assert!(again[0].2.contains("Lee approved it before") && again[0].2.contains("changed"));
     sqlx::query("DELETE FROM brigalow.approval_decisions WHERE request_id=$1")
         .bind(first)

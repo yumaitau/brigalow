@@ -3,6 +3,7 @@
 use crate::{outcome::When, portal::Support, web::WebError, AppState};
 use askama::Template;
 use base64::{engine::general_purpose::STANDARD, Engine};
+use brigalow_core::policy::MISTAKEN;
 use brigalow_core::{
     again::Concern,
     keys::KeyState,
@@ -301,6 +302,8 @@ pub(crate) struct Item {
     pub title: String,
     pub link: String,
     pub lines: Vec<(&'static str, String)>,
+    /// What whoever sent it gave as the ticket or change number. Their words, so the message says so.
+    pub ticket: Option<String>,
 }
 pub(crate) struct Section {
     pub heading: &'static str,
@@ -427,6 +430,7 @@ fn certificate_item(
         .into(),
         link,
         lines,
+        ticket: None,
     }
 }
 /// The signing key bound to a request, or `None` if missing or inconsistent.
@@ -648,19 +652,50 @@ impl Mailer {
                 }
             }
         }
-        for late in crate::threats::late_among(&threats, tenant, None, 10_000).await? {
-            // A second match on the same script is news too.
-            let which = if late.again {
-                format!("threat:{}:{}", late.intake, late.found_at)
-            } else {
-                format!("threat:{}", late.intake)
-            };
+        let lates = crate::threats::late_among(&threats, tenant, None, 10_000).await?;
+        // A second match on the same script is news too.
+        let which = |late: &brigalow_store::intel::LateMatch| match late.again {
+            true => format!("threat:{}:{}", late.intake, late.found_at),
+            false => format!("threat:{}", late.intake),
+        };
+        for late in &lates {
             alerts.push((
-                which,
+                which(late),
                 "threat",
                 late.intake.to_string(),
                 json!({"script":late.script,"feed":late.found.feed,"found":late.found.found}),
             ));
+        }
+        // Whoever has a copy hears too, once: when the administrators haven't been told yet. A list can be wrong, so they're
+        // asked to wait, not to delete anything.
+        let first = |late: &&brigalow_store::intel::LateMatch| -> Vec<String> {
+            admins
+                .iter()
+                .map(|to| format!("{}:{to}", which(late)))
+                .collect()
+        };
+        let all: Vec<String> = lates.iter().flat_map(|l| first(&l)).collect();
+        let known = tenant.mail_known(&all).await?;
+        let new: Vec<_> = lates
+            .iter()
+            // Not only new to somebody who's just become an administrator, or everybody would hear about old ones again.
+            .filter(|l| l.found_at > now - 24 * HOUR && !first(l).iter().any(|r| known.contains(r)))
+            .collect();
+        let had = tenant
+            .held_by(&new.iter().map(|l| l.intake).collect::<Vec<_>>())
+            .await?;
+        for late in new {
+            let id = late.intake.to_string();
+            let details = json!({"script":late.script,"feed":late.found.feed,"found":late.found.found,"holder":true});
+            for (user, _) in &people {
+                let theirs = had.contains(&(late.intake, user.actor.clone()));
+                if theirs && !admins.contains(&user.actor.as_str()) {
+                    let reason = format!("{}:{}", which(late), user.actor);
+                    tenant
+                        .queue_mail(&reason, &user.actor, "threat", &id, &details)
+                        .await?;
+                }
+            }
         }
         let blocked = tenant.found_later(Which::Blocked).await?;
         let mut told: Vec<(&brigalow_store::again::LaterFile, Vec<&str>)> = vec![];
@@ -829,7 +864,7 @@ impl Mailer {
                 let file = mail.subject.parse().unwrap_or_default();
                 let late = crate::threats::late(&feeds, tenant, Some(file)).await?;
                 let said = |key: &str| mail.details[key].as_str();
-                admin
+                (admin || mail.details["holder"] == true)
                     && late.iter().any(|l| {
                         said("feed") == Some(l.found.feed.as_str())
                             && said("found") == Some(l.found.found.as_str())
@@ -901,6 +936,7 @@ impl Mailer {
                 title,
                 link: self.page(path),
                 lines,
+                ticket: None,
             })
         };
         Ok(match mail.kind.as_str() {
@@ -916,6 +952,7 @@ impl Mailer {
                     title: request.submission.artifact_name.clone(),
                     link: format!("{}{link}", self.site),
                     lines: vec![],
+                    ticket: None,
                 };
                 let now = crate::auth::now();
                 if mail.kind == "outcome" {
@@ -936,6 +973,8 @@ impl Mailer {
                         return Ok(None);
                     }
                     item.lines.push(("Asked for by", name(&request.requester)));
+                    let tickets = tenant.tickets(&[id]).await?;
+                    item.ticket = tickets.into_values().next();
                     if let Some(approval) = &request.approval {
                         let by = self.time(tenant, approval.expires_at).await;
                         item.lines.push(("Decide by", by));
@@ -1111,14 +1150,25 @@ impl Mailer {
             "threat" => item(
                 text("script"),
                 &format!("scripts/{}", mail.subject),
-                vec![
-                    ("Now on", format!("the {} threat list", text("feed"))),
-                    ("Because it mentions", text("found")),
-                    (
-                        "What to do",
-                        "Tell your security team. Copies already on computers still run.".into(),
-                    ),
-                ],
+                if mail.details["holder"] == true {
+                    vec![
+                        ("Now on", format!("the {} threat list", text("feed"))),
+                        ("Why you\u{2019}re told", "You uploaded or downloaded it.".into()),
+                        (
+                            "What to do",
+                            "Don\u{2019}t run it for now, and don\u{2019}t delete it. If it has run lately, tell your security team where. A list can be wrong, and Brigalow\u{2019}s administrators have been told. If it turns out to be fine, its page offers the download again.".into(),
+                        ),
+                    ]
+                } else {
+                    vec![
+                        ("Now on", format!("the {} threat list", text("feed"))),
+                        ("Because it mentions", text("found")),
+                        (
+                            "What to do",
+                            "Tell your security team. Copies already on computers still run. People who uploaded or downloaded it are asked not to run it, if Brigalow has an address for them.".into(),
+                        ),
+                    ]
+                },
             ),
             "blocked" => {
                 let file = mail.subject.parse().unwrap_or_default();
@@ -1315,6 +1365,8 @@ impl Mailer {
                     }
                 }
                 if !items.is_empty() {
+                    // One that nobody has seen yet isn't left out because hundreds have come back.
+                    items.sort_by_key(|i| i.lines.iter().any(|(label, _)| *label == "Why again"));
                     let more = items.len().saturating_sub(MOST_LISTED);
                     items.truncate(MOST_LISTED);
                     let all = match kind {
@@ -1602,6 +1654,13 @@ fn result_lines(
             (
                 "What to do next",
                 "Upload it again, and let a reviewer know.".into(),
+            ),
+        ],
+        RequestState::Rejected if progress.failure.as_deref() == Some(MISTAKEN) => vec![
+            ("Result", "Rejected by mistake".into()),
+            (
+                "What to do next",
+                "Upload it again, unchanged. Nothing is wrong with it. A reviewer has to decide again. A build sends it again by itself the next time it runs.".into(),
             ),
         ],
         RequestState::Rejected | RequestState::Failed => vec![
@@ -1895,6 +1954,7 @@ mod tests {
                     title: (*t).into(),
                     link: "https://x".into(),
                     lines: vec![("Result", "Rejected".into())],
+                    ticket: None,
                 })
                 .collect(),
             more: 0,

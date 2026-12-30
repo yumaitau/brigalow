@@ -87,6 +87,30 @@ impl Tenant {
         tx.commit().await?;
         Ok(rows.into_iter().map(|r| r.0).collect())
     }
+    /// Who may have a copy of each of these uploads: whoever downloaded it, sent it, or made the token that did.
+    pub async fn held_by(
+        &self,
+        files: &[Uuid],
+    ) -> Result<std::collections::HashSet<(Uuid, String)>, Error> {
+        let mut had = self.downloaded_by(files).await?;
+        if files.is_empty() {
+            return Ok(had);
+        }
+        let mut tx = self.begin().await?;
+        let sent: Vec<(Uuid, String, Option<String>)> = sqlx::query_as(
+            "SELECT id, submitter, record->'principal'->>'credential_owner' FROM brigalow.script_intakes
+             WHERE org_id=$1 AND id=ANY($2)",
+        )
+        .bind(self.org_id)
+        .bind(files)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        for (id, by, owner) in sent {
+            had.extend([Some(by), owner].into_iter().flatten().map(|who| (id, who)));
+        }
+        Ok(had)
+    }
     /// Who downloaded each of these uploads. Not other uploads of the same file.
     pub async fn downloaded_by(
         &self,
