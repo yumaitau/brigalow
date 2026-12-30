@@ -526,6 +526,19 @@ Brigalow can email people from a Microsoft 365 mailbox when something needs them
 
 Several things for one person go in one email. If something is dealt with before the email goes, it's left out.
 
+## What nobody hears about
+
+**Without email, nobody is told any of this.** That includes an administrator who locks out the others. Until it's set up:
+
+1. Open the **Overview** each day. It shows certificates that are ending, and files that need someone.
+2. In the **Audit log**, choose **Sign-ins and access** each week. It shows every change to someone's access, and who made it.
+
+If Brigalow sends its log to your SIEM, an alert there does the second one for you (guide 6).
+
+**With or without email, Brigalow can't see a change to an Entra ID group.** Someone who's added to the administrators' group gets that role when they next sign in, and Brigalow neither sends an email nor adds an entry to its log. Set up an alert in Entra ID for changes to those groups. The **Email** page says both of these too.
+
+![The Email page before it's set up](images/email-none.png)
+
 ![An email to a reviewer](images/message.png)
 
 ## Check it's working
@@ -1317,7 +1330,7 @@ For the help desk. You need the computer, or someone at it, and the script's pat
    | Valid | "Access is denied", or an error from inside the script | The signature isn't the problem | The script's author, or whoever manages the server |
 
 4. **If it came by email or chat,** start again with a copy from Brigalow. Email systems often block `.ps1` files, people rename them to get round that, and a chat can change quotes, dashes and line endings. Renaming a file doesn't break its signature, but pasting its text into a new file does.
-5. **To find out whether Brigalow really signed this exact file,** work out its fingerprint with `Get-FileHash`, and have an auditor or administrator search for it in **Signed files**. *Prove who approved one file*, in guide 5, has the steps.
+5. **To find out whether Brigalow really signed this exact file,** work out its fingerprint with `Get-FileHash`, and have an auditor or administrator search for it in **Signed files**. *Prove who approved one file*, in guide 5, has the steps. **It also shows whether the computer has an old version:** the file's page then says **A newer file with this name has been signed**. Windows can't tell you that, because the old one's signature is still good.
 
 **It works in one PowerShell and not the other?** Windows PowerShell 5.1 and PowerShell 7 each have a setting of their own (guide 9). PowerShell 7.7 also has a fault that says "AuthorizationManager check failed".
 

@@ -54,7 +54,7 @@ Both keys are connected during the change. Everything is signed with the old one
 
 **A week later**
 
-12. Files that were already waiting for a reviewer still use the old key, and close by themselves if its certificate ends first. Open its page from **Keys** and look at **Still to sign**. When it says **Nothing**, disconnect the key from the vault:
+12. Files that were already waiting for a reviewer still use the old key, and close by themselves if its certificate ends first. Whoever sent them gets an email if email is set up, and the file’s page says that there’s a working key now and to upload it again. Open its page from **Keys** and look at **Still to sign**. When it says **Nothing**, disconnect the key from the vault:
 
     ``` bash
     deploy --stage finish-key

@@ -29,7 +29,7 @@ For the help desk. You need the computer, or someone at it, and the script’s p
 
 4.  **If it came by email or chat,** start again with a copy from Brigalow. Email systems often block `.ps1` files, people rename them to get round that, and a chat can change quotes, dashes and line endings. Renaming a file doesn’t break its signature, but pasting its text into a new file does.
 
-5.  **To find out whether Brigalow really signed this exact file,** work out its fingerprint with `Get-FileHash`, and have an auditor or administrator search for it in **Signed files**. *Prove who approved one file*, in guide 5, has the steps.
+5.  **To find out whether Brigalow really signed this exact file,** work out its fingerprint with `Get-FileHash`, and have an auditor or administrator search for it in **Signed files**. *Prove who approved one file*, in guide 5, has the steps. **It also shows whether the computer has an old version:** the file’s page then says **A newer file with this name has been signed**. Windows can’t tell you that, because the old one’s signature is still good.
 
 **It works in one PowerShell and not the other?** Windows PowerShell 5.1 and PowerShell 7 each have a setting of their own (guide 9). PowerShell 7.7 also has a fault that says “AuthorizationManager check failed”.
 

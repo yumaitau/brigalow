@@ -290,7 +290,7 @@ Scripts that only read files, calculate or print, in ways Brigalow recognises. T
 - a password, key or token written in the script, even in a comment
 - the same file as an older version, when a newer one has been signed since. Signing it would bring the old one back
 - all the code of a file that someone stopped after it was signed, even with changes around it
-- a name in the code with a letter that only looks like an ordinary one, or a character nobody can see. Text in quotes and comments can be in any language
+- a name in the code with a letter that only looks like an ordinary one, or, anywhere in the file, a character nobody can see or a space that isn't an ordinary one. Text in quotes and comments can be in any language
 - calling a function of your own that has no dash in its name
 
 So does every Office file, program and installer, whatever the checks find.
@@ -540,7 +540,11 @@ The part in angle brackets is the odd character's code. Here, it's standing in f
 3. Reject the script, and ask for the name to be typed again with ordinary letters. Accents, such as é, are fine.
 4. If they can't explain it, tell your security team.
 
-Characters nobody can see are marked in **Source** itself. Text in quotes and comments can be in any language, so only invisible characters are pointed out there.
+Characters nobody can see, and spaces that aren't ordinary ones, are marked in **Source** and in what the checks found. Each is shown by its code, such as `⟨U+200B⟩`. One may be an accident, often from a web page or a document. **A long row of them can be a hidden message** that other code reads, in text that would otherwise look empty. Ask what it's for, and reject the script if nobody can say.
+
+![The last line looks empty in most editors. Here, each hidden character is shown](images/hidden-text.png){.part}
+
+Most emoji aren't marked. One that's made by joining others, such as a family, is, because the joiner can't be seen. Text in quotes and comments can be in any language, so only invisible characters are pointed out there. **Source** always shows code in the order PowerShell reads it, so Hebrew and Arabic run from left to right on this page.
 
 ## Approve a script
 
@@ -1327,6 +1331,10 @@ Each run of `Send-ForSigning.ps1` in a pipeline sends one folder, named after it
 - **From a file:** open **Signed files** and search for the file's name or fingerprint, or for the build. Each file says which build it came from, and so does **Folder or build**, the last column of the spreadsheet.
 
 **Two pipelines in one repository can have the same build number,** because Azure DevOps counts for each pipeline by itself. **Sent by** on the folder's page says which pipeline it was.
+
+**To see which runs collected a copy,** an administrator or auditor can choose **See who downloaded it** on the file's page. It gives the number of each run, which is also in that run's web address in Azure DevOps and GitHub. If nothing has changed since the last build, a run collects the copies it already had signed and sends nothing. So only this page and the audit log show that the run has them, and neither has its ticket number. Look for that in the run itself.
+
+![Two runs that collected the same signed copy](images/downloads-build.png){.part}
 
 **If the same script is in two builds,** it's signed once for each. The original has the same fingerprint both times, and the signed copies don't.
 

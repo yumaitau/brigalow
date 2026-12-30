@@ -56,6 +56,7 @@
 4. Ask them to sign in again.
 5. Open their page once more. If a role you took out of a group now has a tick box, it was given in Brigalow as well. Untick it and save.
 6. If they're no longer an administrator and their page says that API tokens they made still work, find out what uses each one: ask them, or choose **See what it did** beside it on **Users**. If one is still needed, make a new one from your own account and put it in place. Then turn the old one off (*Administrator Guide*, "Turn a token off").
+7. **If they should never have had the role,** check what they did with it. On their page, choose **See their signed files**. It lists files they sent and files they approved, and **Approved by** says which is which. Have another approver read each one they approved, and stop any that isn't fine (SOP 4). If they were an administrator, choose **See their activity** too, and look at **Sign-ins and access** and **Keys and settings**.
 
 **Check it worked.** Their page shows only the roles they should have.
 
@@ -314,7 +315,7 @@ We rehearsed these steps on a test site in Azure, with a throwaway certificate a
 
 **A week later**
 
-12. Files that were already waiting for a reviewer still use the old key, and close by themselves if its certificate ends first. Open its page from **Keys** and look at **Still to sign**. When it says **Nothing**, disconnect the key from the vault:
+12. Files that were already waiting for a reviewer still use the old key, and close by themselves if its certificate ends first. Whoever sent them gets an email if email is set up, and the file's page says that there's a working key now and to upload it again. Open its page from **Keys** and look at **Still to sign**. When it says **Nothing**, disconnect the key from the vault:
 
     ```bash
     deploy --stage finish-key
@@ -625,7 +626,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    ```bash
    git fetch --tags
    git tag --sort=version:refname
-   git checkout v1.88
+   git checkout v1.89
    ```
 
 4. Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**.

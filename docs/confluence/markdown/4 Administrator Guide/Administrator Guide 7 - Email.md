@@ -31,11 +31,26 @@ Brigalow can email people from a Microsoft 365 mailbox when something needs them
 
 Several things for one person go in one email. If something is dealt with before the email goes, it’s left out.
 
+## 7.2 What nobody hears about
+
+**Without email, nobody is told any of this.** That includes an administrator who locks out the others. Until it’s set up:
+
+1.  Open the **Overview** each day. It shows certificates that are ending, and files that need someone.
+2.  In the **Audit log**, choose **Sign-ins and access** each week. It shows every change to someone’s access, and who made it.
+
+If Brigalow sends its log to your SIEM, an alert there does the second one for you (guide 6).
+
+**With or without email, Brigalow can’t see a change to an Entra ID group.** Someone who’s added to the administrators’ group gets that role when they next sign in, and Brigalow neither sends an email nor adds an entry to its log. Set up an alert in Entra ID for changes to those groups. The **Email** page says both of these too.
+
+![The Email page before it’s set up](images/email-none.png)
+
+*Figure 3. The Email page before it’s set up*
+
 ![An email to a reviewer](images/message.png)
 
-*Figure 3. An email to a reviewer*
+*Figure 4. An email to a reviewer*
 
-## 7.2 Check it’s working
+## 7.3 Check it’s working
 
 1.  Choose **Email** in the menu.
 2.  Choose **Send me a test email**. It should arrive within two minutes.
@@ -45,8 +60,8 @@ If the page says **Not getting through**, follow SOP 16.
 
 ![The Email page when something’s wrong](images/email-failing.png)
 
-*Figure 4. The Email page when something’s wrong*
+*Figure 5. The Email page when something’s wrong*
 
-## 7.3 Why nobody can approve from an email
+## 7.4 Why nobody can approve from an email
 
 A reviewer has to look at the file, and an email doesn’t show it. Mail systems also open links on their own to check them, so a link that approved something could be “clicked” by a machine.

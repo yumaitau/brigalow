@@ -38,4 +38,4 @@ Where we haven’t rehearsed a procedure on Azure, it says so. Rehearse those on
 | [SOP 24 - Look into a request that was changed](SOP%2024%20-%20Look%20into%20a%20request%20that%20was%20changed.md) |
 | [SOP 25 - Hand over or hold one person’s records](SOP%2025%20-%20Hand%20over%20or%20hold%20one%20person%27s%20records.md) |
 
-Version 1.88, 30 December 2026. Describes Brigalow 0.0.1, as at 30 December 2026.
+Version 1.89, 30 December 2026. Describes Brigalow 0.0.1, as at 30 December 2026.

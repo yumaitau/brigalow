@@ -274,7 +274,7 @@ In Brigalow, the pipeline shows up as **example-org/scripts on GitHub**, **platf
 
 ### Going back to an earlier release
 
-**`Send-ForSigning.ps1` just works.** It asks Brigalow for what this pipeline has had signed before. If the files haven't changed since, it collects the same signed copies again, even with a newer version signed in between. Nobody has to approve anything, so it works at night too.
+**`Send-ForSigning.ps1` just works.** It asks Brigalow for what this pipeline has had signed before. If the files haven't changed since, it collects the same signed copies again, even with a newer version signed in between. Nobody has to approve anything, so it works at night too. The audit log says which run collected each copy, by its number. A run that sends nothing doesn't give Brigalow its ticket, so look for that in the run itself.
 
 It's different if Brigalow has deleted its copies, if the files were signed with a key that's been turned off, or if another pipeline sent them. Then they're new uploads. An older version sent after a newer one goes to a reviewer, and the build stops with **needs a reviewer** (exit code 2). It doesn't wait or hang.
 

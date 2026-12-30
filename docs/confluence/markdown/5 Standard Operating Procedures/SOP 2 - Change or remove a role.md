@@ -23,6 +23,8 @@
 
 6.  If they’re no longer an administrator and their page says that API tokens they made still work, find out what uses each one: ask them, or choose **See what it did** beside it on **Users**. If one is still needed, make a new one from your own account and put it in place. Then turn the old one off (*Administrator Guide*, “Turn a token off”).
 
+7.  **If they should never have had the role,** check what they did with it. On their page, choose **See their signed files**. It lists files they sent and files they approved, and **Approved by** says which is which. Have another approver read each one they approved, and stop any that isn’t fine (SOP 4). If they were an administrator, choose **See their activity** too, and look at **Sign-ins and access** and **Keys and settings**.
+
 **Check it worked.** Their page shows only the roles they should have.
 
 **Record.** The ticket number.

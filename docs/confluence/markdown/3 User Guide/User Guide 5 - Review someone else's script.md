@@ -129,7 +129,13 @@ The part in angle brackets is the odd character’s code. Here, it’s standing 
 3.  Reject the script, and ask for the name to be typed again with ordinary letters. Accents, such as é, are fine.
 4.  If they can’t explain it, tell your security team.
 
-Characters nobody can see are marked in **Source** itself. Text in quotes and comments can be in any language, so only invisible characters are pointed out there.
+Characters nobody can see, and spaces that aren’t ordinary ones, are marked in **Source** and in what the checks found. Each is shown by its code, such as `⟨U+200B⟩`. One may be an accident, often from a web page or a document. **A long row of them can be a hidden message** that other code reads, in text that would otherwise look empty. Ask what it’s for, and reject the script if nobody can say.
+
+![The last line looks empty in most editors. Here, each hidden character is shown](images/hidden-text.png)
+
+*Figure 10. The last line looks empty in most editors. Here, each hidden character is shown*
+
+Most emoji aren’t marked. One that’s made by joining others, such as a family, is, because the joiner can’t be seen. Text in quotes and comments can be in any language, so only invisible characters are pointed out there. **Source** always shows code in the order PowerShell reads it, so Hebrew and Arabic run from left to right on this page.
 
 ## 5.8 Approve a script
 
@@ -144,7 +150,7 @@ Characters nobody can see are marked in **Source** itself. Text in quotes and co
 
 ![You can reject a file you’ve already approved, until it’s signed](images/changed-mind.png)
 
-*Figure 10. You can reject a file you’ve already approved, until it’s signed*
+*Figure 11. You can reject a file you’ve already approved, until it’s signed*
 
 **If you’ve been away,** the ones that close soonest are at the top. The list shows the ticket or change number the uploader typed, so an incident number stands out. Those are their words, so check anything that sounds urgent. After each decision, the button at the top takes you on to what’s left. Requests that were withdrawn, or that nobody decided in time, are gone from the list.
 
@@ -177,7 +183,7 @@ Brigalow checks signed files again each day. When its rules change, a script it 
 
 ![A signed script that needs a reviewer](images/needs-a-reviewer.png)
 
-*Figure 11. A signed script that needs a reviewer*
+*Figure 12. A signed script that needs a reviewer*
 
 1.  Open **Scripts**, choose **Signed files**, then **Needs a reviewer**.
 2.  Open one and read all of it. **What we found** links to the line. You can’t do this for your own.

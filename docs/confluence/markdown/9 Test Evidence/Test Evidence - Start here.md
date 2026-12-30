@@ -26,4 +26,4 @@ Section 1 has the answers most people want. The rest shows how we got them. We r
 | [Test Evidence 14 - What we haven’t tested](Test%20Evidence%2014%20-%20What%20we%20haven%27t%20tested.md) |
 | [Test Evidence 15 - Check it yourself](Test%20Evidence%2015%20-%20Check%20it%20yourself.md) |
 
-Version 1.88, 30 December 2026. Describes Brigalow 0.0.1, as at 30 December 2026.
+Version 1.89, 30 December 2026. Describes Brigalow 0.0.1, as at 30 December 2026.
