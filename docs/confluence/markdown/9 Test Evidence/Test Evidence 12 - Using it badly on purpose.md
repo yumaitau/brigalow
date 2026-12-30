@@ -246,4 +246,20 @@ The fourteenth time, we looked at what version 1.93 does to people already at wo
 
 The outage, sign-in and email were stand-ins on our own computer. We moved some waiting times forward in the database instead of waiting for hours.
 
+The fifteenth time, we asked what the last two versions left open. Then we were a new author whose harmless scripts are refused, a service desk, and an auditor with scripts taken from computers. We also tried to get past a reviewer who’s in a hurry.
+
+| What we tried | What happened |
+|----|----|
+| Approving the corrected version first, and the file it corrects after it | **The wrong one counted as the newest.** Fixed: the one that was uploaded last does |
+| Taking an approver out of the Entra ID group only, while a file they’d approved waited overnight for a service | **It would have been signed.** Fixed: it goes back to the reviewers, and another approver finished it |
+| Hiding one harmful line in a tidy-up that indents 4,000 others | A person had to read it. **But the page said only that almost nothing matched the last version.** Fixed: it shows that one line, and counts the rest |
+| 22 scripts that get their orders from somewhere else when they run: other scripts, modules, programs, a share, a text file, an alias | 21 went to a person. The other only lists the lines of a text file. **For some, the page didn’t say that another file was involved.** Fixed: it says that the file isn’t part of this one, and can change later |
+| Pushing a harmful command 4,000 characters to the right in a small change | The page showed the command, and marked the finding as new |
+| Being an auditor with scripts from computers: current, replaced, stopped, changed, an original and one approved by a person | Each was answered correctly by its fingerprint. **For a pile of them, the report didn’t say who was behind each one.** Fixed: it does now |
+| The same, after the signing key was turned off in an emergency | **Each file’s own page said not to use it. The list, the spreadsheet and the Windows report said that it was fine.** Fixed in all three |
+| A service desk with a good script that loads an unsigned one, and with a script whose certificate had ended without a timestamp, on real Windows | **The guide led to the wrong cause for both.** Both are in its table now, with the words Windows uses |
+| A new author with a harmless script that’s blocked, one with a typing mistake, an empty one and one saved the wrong way | Each page or message said why, and how to fix it. **Nothing said whom to ask if a rule was wrong.** The guide and **Help** do now |
+
+The Windows messages come from a temporary Windows computer that GitHub lends our tests. The rest ran on our own copy, with made-up people and files.
+
 We ran these ourselves, with AI tools, against a copy on our own computer. For the installation we used a stand-in for Azure, and for sign-in a stand-in for Entra ID. They don’t replace an independent security test.

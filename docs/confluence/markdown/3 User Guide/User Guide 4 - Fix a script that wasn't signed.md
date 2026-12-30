@@ -36,7 +36,17 @@ For an Office file, see guide 7. For a program or installer, see guide 9.
 | This same file was signed before, and then someone stopped it | Read the reason they gave. Fix what’s wrong, then upload the changed file. Brigalow won’t sign the old one again |
 | Mentions an address which is on a threat list | Don’t open the address. If you didn’t write that part, don’t run the script, and tell your IT security team. If you know the address is safe, ask them to have it left out, then upload the script again |
 
-## 4.3 If it has a password or key in it
+## 4.3 If it’s harmless and was blocked all the same
+
+The rules go by what the code says, so they sometimes stop something innocent, such as a script that looks for a tool attackers use. **Nobody can let one through,** not even an administrator. An address on a threat list is different: your security team can have it left out.
+
+1.  Do what **To fix it** says, even if it feels unnecessary. Writing it another way usually takes a minute.
+2.  If there’s no other way to write it, ask your administrator or IT service desk. Give them a link to the file’s page. They can read it, and may know another way to do the job.
+3.  If the rule is wrong for everyone, whoever runs Brigalow can report it to its developers. The change comes with a new version.
+
+Don’t split up words or hide them to get past the check. That’s what attackers do, so it’s stopped too, and a reviewer will ask why.
+
+## 4.4 If it has a password or key in it
 
 The page says **Looks like it has a password or key written in it**, and which line it’s on. A reviewer has to look, because everyone who can open the script can read it.
 
@@ -48,7 +58,7 @@ If it’s a real one, don’t wait for the reviewer:
 
 Brigalow looks for names such as `Password` and `ApiKey`, logins in database connections, and keys with a well-known format. It can miss others.
 
-## 4.4 If a reviewer rejected it
+## 4.5 If a reviewer rejected it
 
 ![A rejected script, with the reviewer’s reason, name and time](images/rejected.png)
 
@@ -58,7 +68,7 @@ Brigalow looks for names such as `Password` and `ApiKey`, logins in database con
 2.  If it isn’t clear, contact the reviewer. Their name and sign-in are beside **Rejected by**.
 3.  Make the change and choose **Upload again**.
 
-## 4.5 If the upload wasn’t accepted
+## 4.6 If the upload wasn’t accepted
 
 **Brigalow isn’t available.** This is usually over in a minute. If you’d just sent something, it may not have been saved, so look under **Scripts** before you send it again. If you were signing out, you may still be signed in, so try again.
 
@@ -76,7 +86,7 @@ Brigalow looks for names such as `Password` and `ApiKey`, logins in database con
 
 **Signing Office macros, or programs and installers, isn’t turned on.** Ask your administrator.
 
-## 4.6 If it’s waiting to sign
+## 4.7 If it’s waiting to sign
 
 ![It’s approved, and it’s signed by itself once the service is back](images/waiting-service.png)
 
@@ -86,7 +96,7 @@ The file has passed or been approved, and a service that Brigalow needs is away.
 
 **If it shouldn’t be signed after all,** open its page and choose **Stop this file**, then say why. Whoever uploaded it can do that, and so can a reviewer or an administrator. It works until the moment it’s signed.
 
-## 4.7 If it couldn’t finish
+## 4.8 If it couldn’t finish
 
 ![The checks couldn’t finish. This is a fault with Brigalow, not the script](images/failed.png)
 

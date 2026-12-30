@@ -73,6 +73,7 @@ Brigalow compares the new script with the last version that was signed. The two 
 - **This exact file was approved before** means nothing in it has changed since a reviewer approved it. Brigalow can still tell after it’s deleted its copy. Check that it’s still needed, and that you still agree.
 - If Brigalow has **deleted its copy** of the last version and this file is different, it can’t show what changed. Read it as new.
 - **New** beside a finding means the last version didn’t have it. Read the other findings too, because the code they’re about may have changed.
+- **The page compares it with the last version that was signed.** If somebody tidied up the whole file, it says how many lines differ only in the spaces at their start or end, and shows the others. In PowerShell, spaces like that only matter inside text that goes over several lines.
 - **The same uploader has since sent another file with this name** means this one may be out of date. Read the newer one too, before you decide. If it replaces this one, reject this one and say so. Files that came in two different folders have to have been in the same place.
 - **A reviewer rejected an earlier version** says who and why. Check that it’s been fixed. If it hasn’t, reject this one too.
 
@@ -94,6 +95,7 @@ For an Office file, only the code and forms are compared. Cells, text and pictur
 |----|----|----|
 | Names of servers, or `*` | It may touch more than the author meant | Which computers should this run on? |
 | Deleting or overwriting | It may not be reversible | What’s the backup? Does it list what it will delete first? |
+| Another file that it runs or loads. The page says **It isn’t part of this one** | You’re approving only this file. Whoever can change the other one decides what runs | Is the other file signed too? `AllSigned` checks scripts and modules, but not `.exe`, `.cmd`, `.dll` or text files. Who can change that folder? |
 | Web addresses | What’s there can change after you approve | Can the content go in the script instead? |
 | Passwords or keys. Brigalow points out ones it recognises | Everyone who can read the script can read them. If one is real, reject the script | Has it been changed? Can it use a managed identity or a vault instead? |
 | Services stopping or restarting | People may be using them | When will it run? |
@@ -154,7 +156,7 @@ Most emoji aren’t marked. One that’s made by joining others, such as a famil
 
 **If it needs two approvals,** the page says how many it has and who gave them. When the last one comes, Brigalow checks that everyone who approved it earlier is still an approver. If it can’t tell, that approval no longer counts, and the page says whose it was. The file waits for one more.
 
-**If you’re asked to approve the same file again,** your sign-in hadn’t confirmed you for 12 hours when the last approval came. Read it again, and approve it if you still agree. If you’ve seen a problem since, reject it and say why.
+**If you’re asked to approve the same file again,** your sign-in hadn’t confirmed you for 12 hours when Brigalow checked again. It does that when the last approval comes, and before it signs a file that had to wait for a service. Read it again, and approve it if you still agree. If you’ve seen a problem since, reject it and say why.
 
 **If you approved a file and then notice something wrong,** open it again. While it’s waiting for someone else, it says **Changed your mind?** and you can still reject it. That stops it at once, whoever else has approved it. Once it’s signed, choose **Stop this file** instead.
 

@@ -60,17 +60,19 @@ The new approval is still saved. The file goes on waiting, and any approver who 
 
 The first two are checked once more just before the file is signed. If someone has been blocked or has lost the role by then, it isn’t signed, and the author uploads it again.
 
+**If an approved file had to wait for the timestamp or signing service,** all three are checked again before it’s signed, however many approvals your policy needs. If too few are left, it goes back to the reviewers by itself, and nobody has to upload it again. After an outage that lasts the night, expect to approve some files a second time.
+
 ![Someone asked to approve a file again. The page says how many approvals it has, and why they’re needed again](images/asked-again.png)
 
 *Figure 2. Someone asked to approve a file again. The page says how many approvals it has, and why they’re needed again*
 
 |  |  |
 |----|----|
-| Who it’s for | Organisations whose review policy needs two or more approvals. Nothing changes if yours needs one |
+| Who it’s for | Organisations whose review policy needs two or more approvals. With one, it only matters for files that had to wait for a service |
 | Settings | None. It’s always on, and the 12 hours can’t be changed |
 | Where you see it | On the file’s page, beside **No longer counts**. In the audit log, as **Stopped counting an approval**, with the reason |
 
-> **Warning:** **What it doesn’t guarantee.** If someone is only taken out of the group in Entra ID, and hasn’t tried to sign in since, an approval they’ve already given can count for up to 12 hours after they last signed in. If an approved file then has to wait for a service, that adds up to 24 hours more. **Block them in Brigalow and it stops counting straight away.** SOP 3 has the steps.
+> **Warning:** **What it doesn’t guarantee.** If someone is only taken out of the group in Entra ID, and hasn’t tried to sign in since, an approval they’ve already given can count for up to 12 hours after they last signed in. **Block them in Brigalow and it stops counting straight away.** SOP 3 has the steps.
 
 **Anyone who approved it can still reject it,** until the last approval comes. That’s true whether they’ve just noticed something or they’ve been asked to approve it again. They open the file, choose **Reject this script** and say why.
 

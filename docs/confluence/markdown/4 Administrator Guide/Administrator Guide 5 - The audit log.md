@@ -34,7 +34,9 @@ Assessors often ask for this first. **Signed files** lists every file Brigalow h
 3.  To look at a period, set **From** and **To** before you search. You can also search for a file’s name, a ticket number, the person who uploaded it, or a pipeline’s repository. If you have a copy from a computer, search for its SHA-256 from `Get-FileHash`. That finds the original or the signed copy, unless someone has changed the file since. Files signed for a build system aren’t on this list.
 4.  Choose **Download for Excel** for everything the search found. It has the approvers’ full names, the ticket number, what the checks found, when it was last checked again, and the fingerprint of each original.
 
-**An older version still says `Valid` in Windows,** because its signature is still good. If a newer file with the same name has been signed for the same project, the older one’s page says so and links to it. **The newest is the one that was approved last,** or whose checks ended last if nobody had to approve it. A file that had to wait for a service can be signed after the one that corrects it, and it’s still the older one. In the spreadsheet, look at the last two columns: **SHA-256 of the signed copy**, which is empty until somebody downloads it, and **A newer file with this name was signed**. To check every file on a server at once, see *Find out which files are current*, next.
+**An older version still says `Valid` in Windows,** because its signature is still good. If a newer file with the same name has been signed for the same project, the older one’s page says so and links to it. **The newest is the one that was sent last,** whatever order they were approved or signed in. Sending an old one again doesn’t make it the newest, unless a newer one had been signed by then and somebody approved going back.
+
+**A file marked Key turned off** was signed with a key that somebody has stopped since. That only happens in an emergency (SOP 9), so ask your security team before anyone uses it. When you replace a key as planned (SOP 8), the old one stays active and nothing is marked. In the spreadsheet, look at the last two columns: **SHA-256 of the signed copy**, which is empty until somebody downloads it, and **A newer file with this name was signed**. To check every file on a server at once, see *Find out which files are current*, next.
 
 ![An older version’s page](images/replaced.png)
 
@@ -78,10 +80,13 @@ For whoever looks after a module or a shared folder of scripts, and needs to kno
     | It says | What it means | What to do |
     |----|----|----|
     | **Current** | It’s the newest signed copy with that name | Nothing |
-    | **Replaced by a newer one** | It’s a real signed copy, and **About that** says when a newer one was signed. That can be the earlier of the two times, if this one had to wait for a service | Download the newer one and copy it over |
+    | **Replaced by a newer one** | It’s a real signed copy, and **About that** says when a newer one was signed. That can be the earlier of the two times, if this one was approved later | Download the newer one and copy it over |
     | **Blocked since it was signed** | Someone stopped it, or something harmful was found. **About that** says why | Delete it, and follow SOP 4 |
+    | **Signed with a key that was turned off** | Your organisation stopped the key in an emergency | Don’t run it. Ask your security team what was wrong, then get it signed with the new key |
     | **Needs a reviewer** | Nobody read it before it was signed, and today a person would have to. It still works | Ask a reviewer to read it (*User Guide*, guide 5) |
     | **Not a signed copy from Brigalow** | It isn’t signed, somebody else signed it, or it’s changed since. **Result** says which | See the first column |
+
+**To account for a pile of scripts at once,** put them in one folder and run the same command there. The report also has **Uploaded by**, **Approved by**, **Ticket or change number** and a **Link** to each file’s page, where you can read what the checks found and any reason that was given. **Automatic checks only** means that no person approved it. A file that says **Not a signed copy from Brigalow** may have been changed since: search **Signed files** for its name, and compare it with that copy.
 
 It goes by names. Two different files with the same name in one project look like versions of each other, unless they came in folders and were in different places there. An Office file counts as changed as soon as someone saves it.
 
