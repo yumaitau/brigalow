@@ -24,8 +24,11 @@
     ``` bash
     git fetch --tags
     git tag --sort=version:refname
-    git checkout v1.89
+    git checkout v1.92
+    git rev-parse HEAD   # compare it with the code from whoever supplies Brigalow
     ```
+
+    Get that code by another route, such as a phone call. If it’s different, stop: the copy isn’t the one that was tested.
 
 4.  Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**.
 

@@ -2,7 +2,7 @@
 
 > **Danger:** This deletes the uploaded files, decisions and audit log. Download the audit log as evidence first, and check with your records team.
 
-1.  If you’re stopping for good, remove the certificate from *Trusted Publishers* on your computers, and from your App Control policy if you have one. Scripts will stop running under `AllSigned`, and App Control will block the programs you signed.
+1.  If you’re stopping for good, change your Windows computers first, in the order that *Take signing away again* gives in the *Administrator Guide*, guide 9. **Don’t start with the certificate.** While `AllSigned` or App Control is on, taking it away stops every script and program you signed.
 
 2.  Delete both resource groups:
 

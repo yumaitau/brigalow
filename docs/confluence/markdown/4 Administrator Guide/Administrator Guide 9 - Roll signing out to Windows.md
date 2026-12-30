@@ -83,7 +83,7 @@ It should say `Valid`, which means the root arrived:
 
 *Figure 6. A signed script on Windows 11, with the root sent by Group Policy*
 
-Now run the script. If Windows asks whether to trust the publisher, the signing certificate isn’t under *Trusted Publishers* on that computer yet.
+Now run the script. If Windows asks whether to trust the publisher, the signing certificate isn’t under *Trusted Publishers* on that computer yet. To check many computers at once, see *Find the computers that were missed*, below.
 
 ## 9.3 Step 2. Sign what you already use
 
@@ -181,7 +181,64 @@ This is what happened in our test:
 
 ## 9.6 Step 5. Widen it
 
-Go group by group. Move on only when nothing that people need has been stopped. Keep a way back: know how to remove the policy from one computer quickly.
+Go group by group. Move on only when nothing that people need has been stopped.
+
+**Keep a way back for one computer.** Before you widen it, try this on a pilot computer:
+
+1.  In Active Directory, move the computer to an OU that the policies aren’t linked to.
+2.  On the computer, run `gpupdate /force`, then open a new PowerShell window.
+3.  Run `Get-ExecutionPolicy -List`. **MachinePolicy** should say `Undefined`.
+
+App Control needs more than that. See *Take signing away again*.
+
+### Find the computers that were missed
+
+A computer that was off, or away from your network, may not have the policy yet. `Get-SigningReadiness.ps1` asks each one and lists what’s missing. It’s in the repository, in `scripts/windows`. It only reads settings, and changes nothing.
+
+You need PowerShell remoting on the computers, and to be an administrator on them.
+
+1.  Get the script signed in Brigalow, if your own computer only runs signed scripts.
+
+2.  Put the computers’ names in a text file, one on each line.
+
+3.  Find the signing certificate’s thumbprint, on its **Details** tab.
+
+4.  Run it with your own thumbprint:
+
+    ``` powershell
+    .\Get-SigningReadiness.ps1 -Thumbprint 0123456789ABCDEF0123456789ABCDEF01234567 `
+      -ComputerName (Get-Content .\computers.txt) -Csv .\readiness.csv
+    ```
+
+5.  Open `readiness.csv` in Excel and sort it by **Ready**.
+
+| Ready | What it means |
+|----|----|
+| **Yes** | It trusts the certificate and its root, and runs only signed scripts, in PowerShell 7 too if that’s installed |
+| **No** | **WhatToDo** says what’s missing |
+| **Unknown** | It didn’t answer. Ask it again when it’s on. **Don’t count it as done** |
+
+- **AppControl** says whether App Control is on, watching only or off. It doesn’t decide whether a computer is ready, because scripts don’t need it. For programs, it has to be **On**.
+- **Without `-ComputerName`,** it looks at the computer it’s on. That’s for one you’re standing at, or one without remoting.
+- **The exit code** is 0 if every computer is ready, and 1 if any isn’t or didn’t answer.
+- **It finds PowerShell 7 where its own installer puts it.** A copy from the Microsoft Store, or one that somebody unpacked, says `Not found`. So send PowerShell 7’s policy to every computer, whatever the list says.
+- **Where App Control is on,** Windows restricts what the script may do. It then follows the certificates by name only.
+- It looks at policies that arrive as Group Policy does. We haven’t tried it on computers that Intune looks after.
+
+### Take signing away again
+
+Do this if you stop using Brigalow, or need to go back. **The order matters.** While Windows and Office run only what’s signed, taking the certificate away first stops all of yours, including login scripts, scheduled tasks and macros.
+
+1.  **Turn Office’s settings back, if you changed them for this** (guide 10). Otherwise signed macros and add-ins stop as well.
+2.  **Turn off App Control, if you use it.** Stop sending the policy, then remove it from each computer. Removing it from Group Policy or Intune isn’t enough by itself, and some versions of Windows need a restart. **If the policy itself is signed, replace it before you remove it, or the computer may not start.** Follow [Microsoft’s steps](https://learn.microsoft.com/windows/security/application-security/application-control/app-control-for-business/deployment/disable-appcontrol-policies).
+3.  **Set Turn on Script Execution back** to what you had before, for Windows PowerShell and for PowerShell 7. If you had nothing, choose **Not Configured**. Windows then uses each computer’s own setting, which may not run scripts at all, so try one computer first.
+4.  **Wait until every computer has all of that.** Run `Get-SigningReadiness.ps1` again. **WindowsPowerShell** and **PowerShell7** should no longer say `AllSigned` anywhere, and **AppControl** shouldn’t say `On`, unless you use it for something else. Chase up the ones that say **Unknown**. The script doesn’t look at Office, so check its settings on a few computers.
+5.  **Then take the signing certificate out of Trusted Publishers.** Take out the root and issuing certificates only if nothing else needs them. Your certificate authority’s root usually has other uses.
+6.  Run the script once more. **Certificate** should say `Missing`.
+
+Signed scripts go on working as ordinary scripts after that.
+
+If you’re doing this because something bad was signed, use SOP 9. That distrusts the certificate straight away, and stops your scripts on purpose.
 
 ## 9.7 Share signed files
 
