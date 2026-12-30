@@ -25,6 +25,7 @@ Signing keys stay in a hardware security module (HSM), and every step goes into 
 
 - **See it.** Read the [guides](#guides) below, or the [demo playbook](docs/documents/Brigalow-Demo-Playbook.pdf).
 - **Set up the portal in Azure.** [The Azure guide](docs/guides/azure-setup.md) goes from an empty subscription to a working site: the resources, Microsoft Entra ID, a certificate for the signing key, and who approves what.
+- **Get a signing certificate.** [What it is, who gives you one and what to ask for](docs/guides/signing-certificate.md). Start here if signing is new to you
 - **Try one signature on your own computer.** A throwaway lab signs a test file, then checks it with OpenSSL. [First-signature guide](docs/getting-started.md)
 - **Connect a build.** [First client request](docs/getting-started.md#sign-your-own-artifact) · [GitHub Actions](docs/integrations/github-actions.md) · [osslsigncode, jsign, cosign and GPG](docs/integrations/pkcs11.md)
 - **Find out what isn't signed yet.** [A report on a folder or file share](docs/guides/signing-report.md)

@@ -49,7 +49,7 @@ Never let production computers trust the test certificate. Anyone who can get a 
 | Who can reach the site | List your office and VPN ranges. Nobody else can connect | Network team |
 | Whether it's on the internet at all | On, but closed to everyone except the ranges you list. If your rules need it off the internet, choose that now, because it can't be changed later (section 5.3) | Network and security teams |
 | Network range | Brigalow's own network uses `10.60.0.0/16`. If you'll connect it to a network that already uses that, choose another now with `--network` (section 5.3) | Network team |
-| Certificate authority | Your organisation's own. Brigalow can't use every kind, so do the checks in section 9 before you install. A throwaway one is fine for a test site | Security team |
+| Certificate authority | Your organisation's own, often Microsoft's Active Directory Certificate Services. The *Administrator Guide*, guide 4, helps you choose and says what to ask for. Brigalow can't use every kind, so do the checks in section 9 before you install. A throwaway one is fine for a test site | Security team |
 | Name on the certificate | What people will recognise, such as *Example Department Script Signing*. Windows also shows it when someone installs a signed program, so choose one that suits both | Security team |
 | Timestamps | On. They keep signatures valid after the certificate expires. The service sees fingerprints only, but may be overseas | Security team |
 | How many approvals | 1 to start | System owner |
@@ -149,7 +149,7 @@ You need:
 
 - **Owner** on an Azure subscription. The templates assign roles, which Contributor can't do
 - permission in Microsoft Entra ID to create an app registration and groups
-- a certificate authority that can issue a code-signing certificate, or you can use a throwaway one for a test site
+- a certificate authority that can issue a code-signing certificate, or you can use a throwaway one for a test site. **Get its root certificate now,** because section 6.1 needs it. If you don't know who that is, start with the *Administrator Guide*, guide 4
 - a computer with the Azure CLI, Python 3.10 or later, OpenSSL, Git and `curl`
 - a copy of the repository. [Install the Entire command](https://docs.entire.com/installation), sign in with `entire login`, then run `entire repo clone et/jusso-dev/brigalow`
 

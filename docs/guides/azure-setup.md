@@ -10,7 +10,7 @@ You need:
 
 - **Owner** on an Azure subscription
 - permission in Microsoft Entra ID to create an app registration and groups
-- a certificate authority that can issue a code-signing certificate. For a trial, Brigalow can make a throwaway one
+- a certificate authority that can issue a code-signing certificate, and its root certificate as a file. **If you don't know who that is, read [Get a signing certificate](signing-certificate.md) first.** For a trial, Brigalow can make a throwaway one
 - the Azure CLI, Python 3.10 or later, OpenSSL and a copy of this repository
 
 Run every command from the top folder of the repository, in one terminal window.
@@ -18,7 +18,7 @@ Run every command from the top folder of the repository, in one terminal window.
 **Use a released version, and check that it's the real one.** Everything you install comes from this folder, so a changed copy would be trusted with your signing key. Clone the repository yourself, into a new folder. Don't use a folder or a ZIP file that somebody sent you, because changes can be hidden in one.
 
 ```bash
-git fetch --tags && git checkout v1.98
+git fetch --tags && git checkout v1.99
 git rev-parse HEAD     # a code of 40 letters and digits
 ```
 
@@ -166,7 +166,11 @@ Brigalow checks 6 files at once, which is about as fast as Azure allows. [The sc
 
 ## 7. Give the script key a certificate
 
-Sign in as a custodian. This makes two files, `session.txt` and `session.json`, that work like a password for up to an hour.
+[Get a signing certificate](signing-certificate.md) explains what this is, where to get it and what to ask for.
+
+**You can do most of this in the browser instead.** Sign in as a custodian, open **Keys** and follow **Set up signing**. When it asks for the key's ID, enter what `echo "$KEY"` shows. Check your authority first, as below. Whichever you choose, run the next block, because step 8 needs it.
+
+Sign in as a custodian here too. This makes two files, `session.txt` and `session.json`, that work like a password for up to an hour.
 
 ```bash
 az account get-access-token --subscription "$S" --scope "api://$APP/cli" --query accessToken -o tsv \
@@ -189,12 +193,12 @@ Register the key and ask for a certificate request:
 api "$B/v1/orgs/$ORG/projects/$PROJECT/keys" \
   --data "{\"remote_key\":\"$KEY\",\"algorithm\":\"rsa3072\",\"purpose\":\"intake\",\"offline\":false}"
 api "$B/v1/orgs/$ORG/keys/$KEY/csr" --data '{"subject":"CN=Example Department Script Signing,O=Example Department"}' \
-  | python3 -c 'import json,sys; print(json.load(sys.stdin)["csr"])' > script-signing.csr
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["csr"])' > code-signing-request.csr
 ```
 
 **Keep a copy of `$W` where your Azure operators keep such things now**, before you wait for the certificate. Leave out `session.txt` and `session.json`, and `root.key` if it's there.
 
-Send `script-signing.csr` to your certificate authority. Ask for a **code signing** certificate. The name you put in the subject is what people see as the publisher.
+Send `code-signing-request.csr` to your certificate authority. Ask for a **code signing** certificate, with the words in [What to ask for](signing-certificate.md#what-to-ask-for). The name you put in the subject is what people see as the publisher.
 
 **Check your authority can be used, ideally before you order.** Brigalow can't check everything a certificate can say, and refuses a chain it can't check. Some government authorities say things it can't. Run these on each of your authority's issuing certificates, on its root, and later on your new certificate:
 
@@ -219,7 +223,7 @@ If not, Brigalow can't use that authority today. Stop here and ask whoever runs 
 
 ```bash
 printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=codeSigning\n' > "$W/leaf.ext"
-openssl x509 -req -in script-signing.csr -CA "$W/root.pem" -CAkey "$W/root.key" -days 365 \
+openssl x509 -req -in code-signing-request.csr -CA "$W/root.pem" -CAkey "$W/root.key" -days 365 \
   -extfile "$W/leaf.ext" -outform DER -out script-signing.der
 ```
 
@@ -328,7 +332,7 @@ When you finish, delete `session.txt` and `session.json`. If anything else in th
 
 ## Upgrading
 
-Note the time and the version you have now (`git describe --tags --always`), in case you need to go back. Read [what each version changes](../changes.md). Get the new one with `git fetch --tags` and `git checkout v1.98`, open a working session, and check that nothing is **Checking**. Build both images as in step 3, then apply database changes before starting the new version:
+Note the time and the version you have now (`git describe --tags --always`), in case you need to go back. Read [what each version changes](../changes.md). Get the new one with `git fetch --tags` and `git checkout v1.99`, open a working session, and check that nothing is **Checking**. Build both images as in step 3, then apply database changes before starting the new version:
 
 ```bash
 deploy --stage migrate && source "$W/app-command"

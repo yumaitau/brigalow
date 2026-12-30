@@ -290,6 +290,40 @@ Only a key custodian can move a key from one stage to the next:
 
 Administrators and auditors can open **Keys** too, but can't change anything there. From 60 days before a certificate ends, a number appears next to **Keys** in the menu. It goes once uploads use a new key.
 
+On a new site, **Set up signing** at the top of **Keys** shows what's done and what's next, until files can be signed:
+
+![What's left to do on a new site](images/setup-signing.png)
+
+## What a signing certificate is, and who gives you one
+
+{{signing-certificate: How it works}}
+
+## Choose where the certificate comes from
+
+{{signing-certificate: Choose where it comes from}}
+
+## Give Brigalow the root first
+
+{{signing-certificate: Give Brigalow the root first}}
+
+## What to ask your authority for
+
+{{signing-certificate: What to ask for}}
+
+![The request, and what to say](images/certificate-request.png)
+
+## If you run Microsoft's certificate authority
+
+{{signing-certificate: If you run Microsoft's certificate authority}}
+
+## If you buy a certificate
+
+{{signing-certificate: If you buy one}}
+
+## If the certificate doesn't load
+
+{{signing-certificate: If something goes wrong}}
+
 ## Add a key
 
 You need the Key custodian role.
@@ -298,13 +332,17 @@ You need the Key custodian role.
 2. Open **Keys** and choose **Add a key**. Choose the project. On Azure, enter the key's ID from the settings. Otherwise, choose what the key is for and leave the algorithm on RSA-3072.
 3. Choose **Add key**. The key's own page opens.
 
-4. Enter the name for the certificate, such as `CN=Example Code Signing, O=Example`, and choose **Create certificate request**. Send the result to your certificate authority.
-5. When the certificate comes back, paste it into **Certificate you were sent** and choose **Import certificate**.
+4. Enter the name for the certificate, such as `CN=Example Code Signing, O=Example`, and choose **Create certificate request**. Choose **Download the request**, and send it to your certificate authority with the words on the page.
+5. When the certificate comes back, choose the files under **Certificate files you were sent**, then **Load certificate**.
 6. Check who it was issued to and when it ends. **You can't change it after the next step.** Then choose **Activate key**.
 
    ![A key that's ready to activate, with its certificate below](images/key-next.png)
 
-7. Ask an administrator to create a policy that uses the key.
+7. Give your Windows team the certificates under **For your computers**, on the same page. Guide 9 says how to send them out.
+
+   ![The certificates that every computer needs](images/for-computers.png)
+
+8. Ask an administrator to create a policy that uses the key.
 
 A key for Azure Artifact Signing has no request to send. Choose **Get the certificate from Artifact Signing** instead of steps 4 and 5.
 
