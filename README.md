@@ -2,6 +2,10 @@
 
 Brigalow checks files, asks a person when it matters, and signs them with a key nobody can copy. With the right settings, Windows then refuses scripts, macros and programs that aren't signed. It's open source, and you run it yourself.
 
+[![What script signing should have been: play the film, 50 seconds](docs/film/cover.png)](docs/film/brigalow.mp4)
+
+[About the film](docs/film/README.md): what's real in it, what to know before you rely on it, and who made the music.
+
 | What it signs | How | Default |
 | --- | --- | --- |
 | **PowerShell scripts** | People upload them in a browser. Harmless ones are signed straight away, risky ones go to a reviewer, and dangerous ones are blocked | On when you set up the portal |
