@@ -8,8 +8,8 @@ Date: 2026-12-23. Status: accepted.
 2. Microsoft replaces the certificate about once a day, so Brigalow pins what doesn't change: the profile's own EKU and a root certificate the operator configured. A key custodian accepts both at registration, and they are checked again on every signature.
 3. Each signing request records the certificate that made its signature.
 4. One profile serves one purpose. Two Brigalow keys can't share a profile, because a direct digest request could then produce the same publisher signature that scanned scripts get.
-5. A signing request is submitted once. If the answer is lost, the request fails and nobody gets a signature.
-6. If Artifact Signing is down, requests that use it fail. Brigalow stays up and Key Vault keys keep working.
+5. Each try submits a signing request once. If the answer is lost, nobody gets that signature. A fingerprint sent to be signed then fails. An uploaded file waits, and Brigalow tries again for up to 24 hours (changed on 2026-12-31). Every try signs the same approved file, so nothing else can come of it. The service's log can show more signatures than Brigalow's.
+6. If Artifact Signing is down, uploaded files that use it wait in the same way, and fingerprints fail. Brigalow stays up and Key Vault keys keep working.
 7. The timestamp service must still use HTTPS and a pinned signer. SHA-384 and SHA-512 timestamps are now accepted, because public services use them.
 
 ## Why

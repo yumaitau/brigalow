@@ -18,7 +18,7 @@ Run every command from the top folder of the repository, in one terminal window.
 **Use a released version, and check that it's the real one.** Everything you install comes from this folder, so a changed copy would be trusted with your signing key. Clone the repository yourself, into a new folder. Don't use a folder or a ZIP file that somebody sent you, because changes can be hidden in one.
 
 ```bash
-git fetch --tags && git checkout v1.92
+git fetch --tags && git checkout v1.93
 git rev-parse HEAD     # a code of 40 letters and digits
 ```
 
@@ -270,7 +270,7 @@ Group changes reach a browser at the next sign-in. The Azure CLI can take about 
 | --- | --- |
 | "Nobody is an administrator here yet", or `403` in step 7 | Run the commands under this table. They compare the groups in Entra ID with the ones Brigalow was given, and say whether you're in them |
 | "Brigalow can't find the signing policy that uploads need" | Open **Policies**. It names the policy that's missing. Either it was never created (step 8), or its name is different from the one in `--policies`. Names have to match exactly, including capitals |
-| "The timestamp service isn't available" on every file | The address in the `url` file you gave `--tsa` is wrong, or Brigalow can't reach it. The log in the *Azure Deployment Guide*, section 13, names the server it tried |
+| **Waiting to sign**, or "The timestamp service isn't available", on every file | The address in the `url` file you gave `--tsa` is wrong, or Brigalow can't reach it. The log in the *Azure Deployment Guide*, section 13, names the server it tried |
 | The page doesn't load, or says access is denied | Your address isn't in `--allow`. Run the `app` stage again with every range you need |
 | Microsoft says the reply address doesn't match | Compare the app registration's redirect address with `$B/auth/$ORG/entra/callback` |
 | "You're in so many groups that your organisation's sign-in didn't list them" | Give them a role on the **Users** page. To fix it for everyone, see *If people are in many groups* in the *Azure Deployment Guide*, section 6 |
@@ -328,7 +328,7 @@ When you finish, delete `session.txt` and `session.json`. If anything else in th
 
 ## Upgrading
 
-Note the time and the version you have now (`git describe --tags --always`), in case you need to go back. Read [what each version changes](../changes.md). Get the new one with `git fetch --tags` and `git checkout v1.92`, open a working session, and check that nothing is **Checking**. Build both images as in step 3, then apply database changes before starting the new version:
+Note the time and the version you have now (`git describe --tags --always`), in case you need to go back. Read [what each version changes](../changes.md). Get the new one with `git fetch --tags` and `git checkout v1.93`, open a working session, and check that nothing is **Checking**. Build both images as in step 3, then apply database changes before starting the new version:
 
 ```bash
 deploy --stage migrate && source "$W/app-command"

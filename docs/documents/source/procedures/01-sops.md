@@ -86,6 +86,8 @@ You can't change your own access. Ask another administrator.
 
 ![A blocked person's page](images/user-blocked.png){.part}
 
+**If they were an administrator, or looked after the server,** blocking them isn't enough. Do SOP 26 as well, the same day.
+
 **If their account was compromised,** also:
 
 1. Open **Audit log**, search for their name, and set **From** to the last time you're sure it was really them.
@@ -393,6 +395,10 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
 
    In our rehearsal, the site was back in half a minute, without a restart.
 
+   ::: warning
+   **Files that were approved in the meantime are waiting, and Brigalow signs them as soon as the vault answers.** They can also be harmless files that nobody had to approve. If the key isn't fine, do step 3 before you connect it again.
+   :::
+
 2. **To keep the site running, disable the key in Brigalow instead.** Do this if you trust the server and the problem is a person or a file. Sign in as a key custodian, open **Keys**, choose the key, then choose **Disable key** and confirm.
 
    ![Brigalow asks before it disables a key](images/key-disable.png)
@@ -405,7 +411,9 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
 
    Files still waiting for a reviewer can't be signed either. Brigalow says how many there are before you confirm. Brigalow then closes them by itself within a few minutes, and tells whoever sent them. **Ask reviewers not to reject them,** because a build would take that as a no to the file. Ask people to upload them again once there's a new key. Builds that use `Send-ForSigning.ps1` send them again by themselves. Until then, **Scripts** and **Folders** ask people to wait.
 
-3. If you did step 1 and the key turns out to be fine, connect the vault again with the `approve` command in step 1. If the key isn't fine, reconnect once the server is safe, then do step 2 straight away.
+3. If you did step 1 and the key turns out to be fine, connect the vault again with the `approve` command in step 1. If the key isn't fine, try step 2 while the vault is still cut off, because turning the key off doesn't need the vault. Then reconnect it once the server is safe.
+
+   Azure may not open the site without the vault. In that case, reconnect it once the server is safe and do step 2 in the same minute. Brigalow goes back to each waiting file within ten minutes, so it can sign some of them first. Step 4 finds those.
 
 **Find out what was signed**
 
@@ -416,7 +424,7 @@ If you can still open Brigalow and you trust the server, start with **Keys**, ch
    ```kusto
    let names = Brigalow_CL | where Action == "script.uploaded" | project Subject, Script = tostring(Details.name);
    Brigalow_CL
-   | where Action in ("request.signed", "request.failed", "key.csr")
+   | where Action in ("request.signed", "request.failed", "request.waiting", "key.csr")
    | join kind=leftouter names on Subject
    | project TimeGenerated, Action, Script, Subject
    | order by TimeGenerated desc
@@ -430,7 +438,7 @@ If you can still open Brigalow and you trust the server, start with **Keys**, ch
    | summarize Signatures = count() by bin(TimeGenerated, 1h), CallerIpAddress
    ```
 
-   A signature in the vault's list with nothing in Brigalow's at that time is the one to worry about.
+   A signature in the vault's list with nothing in Brigalow's at that time is the one to worry about. `request.waiting` means that Brigalow used the key, but a service didn't answer, so nobody got that signature and the file is signed again later. If it was the signing service that didn't answer, there can be more of those than entries.
 
 **Decide about computers**
 
@@ -487,6 +495,7 @@ If you can still open Brigalow and you trust the server, start with **Keys**, ch
 | **A clock is wrong** | Tell the person who runs the server today. On Azure, both clocks are Microsoft's, so raise it with them. On your own servers, check the time service on each. It shows from one minute apart. **If this server is more than 30 seconds slow, builds that need no token are refused,** and the audit log says their identity isn't valid yet. Sign-ins may fail too. From five minutes, no request is closed for its certificate until the clock is right. Then everything carries on by itself. Run the builds that were refused again |
 | Requests that close soon | Remind the reviewers. **Approvals** says who can decide |
 | Files still checking after 15 minutes | Programs and installers are checked one at a time, so scripts can wait for one or two of them. Scripts being tried on Windows aren't listed until 45 minutes have gone. If nothing moves, see the *Administrator Guide*, "When something goes wrong" |
+| **Files waiting for a service that doesn't answer** | Open one to see which. Brigalow keeps trying for 24 hours, and signs them by itself. If it lasts more than an hour, tell the person who runs the server. After 24 hours, files have to be uploaded and approved again |
 | Files that couldn't be finished | Ask for them to be uploaded again. If it keeps happening, see the *Administrator Guide*, "When something goes wrong" |
 | A file that "no longer matched what was uploaded and approved" | SOP 24, straight away |
 | Certificates that end soon | SOP 8 |
@@ -641,7 +650,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    ```bash
    git fetch --tags
    git tag --sort=version:refname
-   git checkout v1.92
+   git checkout v1.93
    git rev-parse HEAD   # compare it with the code from whoever supplies Brigalow
    ```
 
@@ -1307,3 +1316,79 @@ Do this before you change how long files are kept, and before the person's files
 **If it goes wrong.** If a file was deleted before you put it on hold, its record is still there. The file itself may be in a database backup for 7 days with our template (SOP 15), or with whoever uploaded it.
 
 **Record.** Who asked, what you gave them, when, and the holds. The log records each download and what you searched for.
+
+# When an administrator leaves
+
+::: card
+| Procedure | |
+|---|---|
+| Purpose | Make sure that someone who could change everything can't get back in |
+| Who | Another administrator, with whoever looks after Azure and Entra ID |
+| When | The same day. Before they're told, if they're leaving on bad terms |
+| Time | 1 hour |
+:::
+
+An administrator can leave a way back without breaking a rule: a role for a second account, or a build that still sends files. Brigalow records what's done inside it. It can't see Azure, Entra ID or your repositories, so check those too.
+
+**Before you start.** Make sure that another person is an administrator, and that they've signed in this week.
+
+**In Brigalow**
+
+1. Block them, as in SOP 3. Their sessions and the API tokens they made stop straight away.
+2. Open **Audit log**, choose **Sign-ins and access**, and search for their name. Set **From** to at least three months ago. Look at every **Changed access** entry, and ask of each person:
+   - Do they really work here, and did somebody ask for that role?
+   - Is it a second account of the person who's leaving?
+
+   Take the role away if you can't tell (SOP 2). **Block an account that nobody can explain.** Any administrator can unblock the person again, so do this straight after step 1.
+3. Choose **Keys and settings** in the same log, and search for their name again. Look for policies, how long files are kept, and release windows you didn't expect.
+4. Open **Users**. Turn off API tokens nobody can explain, whoever made them. Under **Builds that need no token**, check that each build is still wanted.
+5. On their page, choose **See their signed files**. If they left on bad terms, look at what they approved in the last weeks, and stop anything that's wrong (SOP 4).
+
+**Outside Brigalow**
+
+6. In Entra ID, take them out of the four Brigalow groups. Then check who **owns** those groups and the **Brigalow** app registration, because an owner can add people. Check that the app registration has no client secrets or certificates: Brigalow doesn't use any.
+7. In Azure, remove their roles on both resource groups and on the subscription. **Owner** and **Contributor** can change what the site runs.
+8. Find the private folder (`app-command`, `state.json`, `entra.json` and the rest), and change who can open it. They may have a copy. It has no passwords in it, and it's no use without a role in Azure.
+9. Check `app-command` and `pipelines.json` for networks and builds that nobody can explain, then run `app-command` once. If the rules that run are different from the last time, the audit log says **Started with different rules**, and which ones.
+10. For each trusted build, check who can change its branch, and remove the person who's leaving (*Administrator Guide*, guide 12).
+11. If they could read the vault or run set-up jobs, replace the passwords (SOP 18). They could never copy the signing key.
+
+**Check it worked.** Nobody but the people on your list has a role in **Users**. Nothing in the audit log is from their account after the time you blocked it, except refused attempts.
+
+**In the next week,** look at **Sign-ins and access** each day. An attempt from a blocked account is recorded.
+
+**Record.** The ticket, the date and time, each account you changed, and who checked Azure and Entra ID.
+
+# Cut off a build that someone else may be using
+
+::: card
+| Procedure | |
+|---|---|
+| Purpose | Stop a build's token or identity that has been stolen, and find what was sent with it |
+| Who | Administrator, and whoever runs the server if the build needs no token |
+| When | Straight away |
+| Time | 10 minutes, then as long as it takes to look through the files |
+:::
+
+Whoever has it can send files as that build. They can't approve anything, see other people's files, or get past the checks. **A plain, harmless script is signed without a person, unless you've chosen that a person reads every one,** so start with those.
+
+**Stop it**
+
+1. **If the build uses an API token,** find it on the **Users** page. Choose **See what it did** beside it first, and keep that page open: the link goes when the token does. Then turn the token off (*Administrator Guide*, "Turn a token off"). It stops at once. If you can't, block the person who made it (SOP 3). That stops it too.
+2. **If the build needs no token,** first stop it where it comes from: turn off the pipeline in Azure DevOps, GitHub or GitLab, and lock its branch. Nobody can get a new identity then. One that's already out works until it ends, which is never more than an hour.
+3. To stop that one as well, take the build out of `pipelines.json` and run `app-command`. That takes a minute or two.
+4. **If you can't do either,** and files are being signed that shouldn't be, stop the signing key (SOP 9). That stops signing for everyone.
+
+**Find what was sent**
+
+5. **For a build that needs no token,** open **Scripts**, choose **All**, and search for the pipeline's name. **For a token,** use the page you kept open in step 1. If you didn't, open **Audit log** and search for the name of the person who made it. Either way, you see everything it sent, signed or not. Compare the times and tickets with the runs in your build system. **A file with no run behind it is the one to worry about.** Brigalow records which build and run an identity names. It doesn't record the address it came from.
+6. **Reject the ones that are waiting for a reviewer.** Cutting off the build doesn't take them away, and a reviewer could still approve one. If a file says **Waiting to sign**, open it and choose **Stop this file**. Otherwise it's signed as soon as the service it needs is back.
+7. Stop any signed file that shouldn't have been (SOP 4).
+
+**Start again**
+
+8. Find out how it got out. For a token, make a new one and put it straight into the build system's secret store. For a build with no token, check who can change the branch and the pipeline's file, then trust it again.
+
+**Check it worked.** The build's next attempt is refused. The audit log says **Tried to use Brigalow, but was refused**, and why.
+
+**Record.** The time you found out, the time it stopped, and the list of files.

@@ -70,7 +70,7 @@ Signed copies are in the same places under `-SignedFolder`. `Signing results.csv
 | **Not reviewed in time** | Nobody decided before the time limit | Run it again to ask again |
 | **Can't be signed** | It's already signed, too big, or a kind that can't have a signature, such as `.bat` | Read the details. If it's your own script and already signed, use `-RemoveSignatures` |
 
-`$LASTEXITCODE` is 0 if everything that can be signed is, 2 if some are waiting for a reviewer, 3 if some weren't signed, and 1 if it had to stop.
+`$LASTEXITCODE` is 0 if everything that can be signed is, 2 if some are waiting for a reviewer or for a service that Brigalow can't reach, 3 if some weren't signed, and 1 if it had to stop.
 
 ## If your scripts are already signed
 

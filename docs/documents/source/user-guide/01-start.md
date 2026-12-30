@@ -221,7 +221,7 @@ The audit log keeps your name, the script's name, the ticket number, the result 
 | Status | What it means | What to do |
 |---|---|---|
 | **Checking** | The malware scan, code check and sandbox are running | Nothing. It usually takes a few minutes |
-| **Signing** | It passed, and the signature is being made | Nothing. It takes a few seconds |
+| **Signing** | It passed, and the signature is being made | Nothing. It usually takes a few seconds. If a service that Brigalow needs is away, the page says **Waiting to sign**. Brigalow keeps trying for 24 hours, and nobody has to approve the file again |
 | **Needs review** | It could change something, or it's an Office file, program or installer. A person has to decide | If you uploaded it, nothing |
 | **Signed** | It passed every check, or a reviewer approved it | Download the signed copy and use that one |
 | **Rejected** | A reviewer said no, and gave a reason | Make the change they asked for and upload it again |
@@ -417,6 +417,14 @@ Brigalow looks for names such as `Password` and `ApiKey`, logins in database con
 **You aren't allowed to upload that type of file.** Your administrator chooses which types each person can upload. Ask them if you need another.
 
 **Signing Office macros, or programs and installers, isn't turned on.** Ask your administrator.
+
+## If it's waiting to sign
+
+![It's approved, and it's signed by itself once the service is back](images/waiting-service.png)
+
+The file has passed or been approved, and a service that Brigalow needs is away. You don't have to do anything, and nobody has to approve it again. Brigalow keeps trying for 24 hours. If the service is still away then, the page says **Couldn't finish**.
+
+**If it shouldn't be signed after all,** open its page and choose **Stop this file**, then say why. Whoever uploaded it can do that, and so can a reviewer or an administrator. It works until the moment it's signed.
 
 ## If it couldn't finish
 
@@ -1282,7 +1290,8 @@ After that:
 When everything's signed, the copies are in an artifact called **signed**. Deploy those, not the files in the repository. If the pipeline fails, there's no artifact, so nothing unsigned goes out by accident.
 
 - **It stops trying once a build passes,** until something changes. If you can't wait half an hour, run it yourself.
-- **To pass while files are waiting,** add `-AllowWaiting` after `-Pipeline`. Those files are left out of the artifact, and the run shows a warning.
+- **To pass while files are waiting** for a reviewer, or for a service that Brigalow can't reach, add `-AllowWaiting` after `-Pipeline`. Those files are left out of the artifact, and the run shows a warning.
+- **If it says that Brigalow can't reach a service,** nothing is wrong with your files. Approvals still count. Run the build again later, and it collects what was signed in the meantime.
 - **To leave files out on purpose,** such as another company's scripts, add `-Exclude 'vendor/*'`. Every other PowerShell and Office file has to be signed, or the pipeline fails.
 - **Azure DevOps Server,** the one you run yourself, can't prove which pipeline is running. Ask your administrator for an API token, and keep it in a secret variable called `BRIGALOW_TOKEN`. Then put `BRIGALOW_TOKEN: $(BRIGALOW_TOKEN)` under `env`, in place of the line above.
 

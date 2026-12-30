@@ -484,6 +484,7 @@ For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment to
 | A signed file turned up on a threat list | `threat.found_later` | It may already be on computers |
 | A signed file is now blocked | `script.found_later`, with `Details.concern` equal to `harmful`, or `script.stopped` | It may already be on computers |
 | An approval stopped counting | `approval.lapsed` | `Details.reason` says why: `blocked`, `no_role` or `not_confirmed`. The first two mean that someone who's lost their role had approved a file |
+| An approved file has to wait, because the timestamp or signing service is away | `request.waiting` | It's recorded once for each file. Several within a few minutes mean that nothing is being signed |
 | An author withdrew a request | `request.withdrawn` | Usually a typing mistake. Several from one person in a day are worth a look, because they may be testing what gets through |
 | The rules set on the server changed | `settings.changed`, with `Details.was` that isn't empty | Someone loosened what's signed without a person, changed which groups give roles or who's trusted to sign people in, or trusted another pipeline. Match it with a change you know about, even if it was put back a minute later |
 | Brigalow moved to another copy of its database | `database.moved` | Only after a restore you know about. Everything after the entry in `Details.last_entry` is missing from Brigalow, and only the SIEM has it |
@@ -1181,7 +1182,7 @@ All five lines under `trust` are needed. Brigalow won't start with fewer.
 
 ## Stop trusting a pipeline
 
-Take its block out of `pipelines.json` and run `source "$W/app-command"`. If it was the only one, put `--turn-off pipelines` in `app-command` in place of `--pipelines` and its file, run it, then take that out again. The pipeline can't sign in once the new version of the site has started, which takes a minute or two. The **Users** page doesn't list these pipelines.
+Take its block out of `pipelines.json` and run `source "$W/app-command"`. If it was the only one, put `--turn-off pipelines` in `app-command` in place of `--pipelines` and its file, run it, then take that out again. The pipeline can't sign in once the new version of the site has started, which takes a minute or two. **Users** then no longer lists it under **Builds that need no token**. Files it had already sent stay where they were. If somebody else may have been using it, follow SOP 27.
 
 ## See which pipelines were refused
 
@@ -1252,7 +1253,7 @@ To run it every night, use a scheduled task with its own service account and a t
 |---|---|
 | 0 | Everything that can be signed is signed |
 | 1 | It had to stop. The message says why, and running it again carries on |
-| 2 | Some files are waiting for a reviewer |
+| 2 | Some files are waiting for a reviewer, or for a service that Brigalow can't reach |
 | 3 | Some files were blocked or rejected, or couldn't be finished |
 
 ## Let developers sign from Visual Studio Code
@@ -1432,7 +1433,7 @@ For the help desk. You need the computer, or someone at it, and the script's pat
 | **Couldn't finish**, every time | Sandboxes can't start. The registry, network or Azure quota may have changed | Look at the sandbox resource group, whose name ends in `-sandbox`. On Azure, search the workspace's `ContainerAppConsoleLogs` for "checks couldn't finish". Each entry has a short code that says which part failed |
 | **What was waiting to be signed no longer matched what was uploaded and approved** | Someone may have changed Brigalow's database. Nothing was signed | SOP 24, straight away |
 | **The timestamp service sent an answer that couldn't be trusted**, every time | The service now signs with another certificate, or the one Brigalow was given has expired | Check with the service that the change is real. Then replace `signer.pem`, and `root.pem` if that changed too, and run `app-command` again (*Azure Deployment Guide*, **Add timestamps**) |
-| **The timestamp service isn't available** | It's busy, or the site can't reach it. Brigalow has already asked up to four times. Or someone turned timestamps off with `--turn-off tsa` | Upload the file again later. If it keeps happening, check the service, the network and `app-command` |
+| **The timestamp service isn't available**, or **The signing service didn't respond** | The service is busy, or the site can't reach it. Or someone turned timestamps off with `--turn-off tsa` | If the page says **Waiting to sign**, nothing. Brigalow keeps trying for 24 hours, and signs the file by itself. If this lasts more than an hour, check the service, the network and `app-command`. If the page says **Couldn't finish**, 24 hours have gone. Upload the file again once the service is back, and it needs approving again |
 | Everything needs review | That's normal for scripts that change things, and for all Office files, programs and installers | Read guide 3 in the *User Guide* |
 | Uploads stay on **Checking** longer than usual | A program or installer is being checked, and each one is checked alone | Wait. The others start when it's finished |
 | Every Office file or program **couldn't finish**, but scripts are fine | The sandbox image is too old to know about them | Rebuild it with SOP 12 |
@@ -1467,6 +1468,6 @@ curl https://<your Brigalow address>/healthz
 
 Common causes are a stopped database, a key turned off in the vault, or a change to the managed identity's permissions.
 
-**If the signing key can't be used,** this address says so in under a minute, so have your monitoring watch it. Nothing is signed meanwhile. People can still sign in, upload and read. A file that's approved in that time says **The signing service didn't respond**, and has to be uploaded and approved again, so ask reviewers to wait.
+**If the signing key can't be used,** this address says so in under a minute, so have your monitoring watch it. Nothing is signed meanwhile. If the site still opens, people can sign in, upload and read. A file that's approved in that time says **Waiting to sign**, and Brigalow signs it by itself once the key works again. After 24 hours it says **Couldn't finish**, and then it has to be uploaded and approved again. It's the same if someone turned the key off in the vault: the file is signed if they turn it back on within 24 hours. To stop that, turn the key off in Brigalow too.
 
 If someone removed Brigalow's permission to the key, `deploy --stage azure` puts it back (*Azure Deployment Guide*, section 5). If the database has stopped or is damaged, see SOP 15.
