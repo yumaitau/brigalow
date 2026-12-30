@@ -25,7 +25,7 @@ You’re the new administrator, and nobody’s left to ask. In about an hour, th
 | What needs a person, and how many | **Policies**. The two that say **In use for uploads** | **Who approves**, and how many approvals |
 | Which certificate signs, and when it ends | **Keys**, then the key those policies use | The name it’s issued to, the authority that issued it, and the day it ends. Put that day in your calendar, two months early |
 | Whether anything’s wrong now | **Overview**. Then **SIEM**, **Email** and **Threat lists** | Anything that isn’t **Up to date** |
-| Which pipelines and tokens use it | **Users**, under **API tokens**. Then **Folders**, for what’s been sent lately | Who made each token, and when it stops |
+| Which pipelines and tokens use it | **Users**, under **API tokens** and **Builds that need no token**. Then **Folders**, for what’s been sent lately | Who made each token, and when it stops. For the other builds, whether each is still wanted and who can change its branch |
 | What’s backed up | The Azure portal: the database, then **Backup and restore**. It holds everything except the signing key, which stays in Key Vault, and the private folder | How many days are kept, and the last time anyone practised a restore (SOP 15) |
 | Where the private folder is | Your Azure team. It has `app-command`, `state.json` and `entra.json`, and you can’t upgrade or change settings without it | Where it’s kept, and who can open it |
 

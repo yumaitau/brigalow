@@ -30,7 +30,7 @@
 
 | If you see | Do this |
 |----|----|
-| **A clock is wrong** | Tell the person who runs the server today. On Azure, both clocks are Microsoft’s, so raise it with them. On your own servers, check the time service on each. Until it’s fixed, sign-ins may fail, and no request is closed for its certificate |
+| **A clock is wrong** | Tell the person who runs the server today. On Azure, both clocks are Microsoft’s, so raise it with them. On your own servers, check the time service on each. It shows from one minute apart. **If this server is more than 30 seconds slow, builds that need no token are refused,** and the audit log says their identity isn’t valid yet. Sign-ins may fail too. From five minutes, no request is closed for its certificate until the clock is right. Then everything carries on by itself. Run the builds that were refused again |
 | Requests that close soon | Remind the reviewers. **Approvals** says who can decide |
 | Files still checking after 15 minutes | Programs and installers are checked one at a time, so scripts can wait for one or two of them. Scripts being tried on Windows aren’t listed until 45 minutes have gone. If nothing moves, see the *Administrator Guide*, “When something goes wrong” |
 | Files that couldn’t be finished | Ask for them to be uploaded again. If it keeps happening, see the *Administrator Guide*, “When something goes wrong” |

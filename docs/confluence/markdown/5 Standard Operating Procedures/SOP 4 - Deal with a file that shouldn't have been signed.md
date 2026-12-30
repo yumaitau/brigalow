@@ -31,17 +31,23 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
 
     *Figure 2. Every signed file with the same code, under any name*
 
+    **If only a few of its lines are harmful, search for those too.** Someone may have put them in a script whose other code is different, and the first list leaves that out. Note the lines’ numbers on the stopped file’s page. Then, on the list, type them under **Only these lines**, such as `12` or `3, 12-14`, and choose **Search**. It finds every signed file that has all of those lines, whatever else is in it. Choose the lines that do the harm, and as few as you can: every line you add has to be there too. If it says **Brigalow didn’t look**, the numbers aren’t in that file, or the lines are comments or in most scripts. For an Office file, you can only search for all of its code. That isn’t a clean result, so choose others.
+
+    ![Every signed file with one harmful line, whatever else is in it](images/same-lines.png)
+
+    *Figure 3. Every signed file with one harmful line, whatever else is in it*
+
     If the list says there wasn’t time to look inside every file, or the spreadsheet can’t be made, search by name and ticket for the older ones. It can’t find a script that was rewritten, is bigger than 256 KB, or that Brigalow has deleted. It doesn’t look inside programs. So search **Signed files** for the ticket number and the author too.
 
     ![Other versions are still signed](images/other-versions.png)
 
-    *Figure 3. Other versions are still signed*
+    *Figure 4. Other versions are still signed*
 
 2.  On the file’s page, choose **See who downloaded it**. It lists each person and when, and has the fingerprint of the signed copy, which is the one on people’s computers. The one on the file’s page belongs to the unsigned original.
 
     ![Who downloaded a file, and the fingerprint to look for](images/downloads.png)
 
-    *Figure 4. Who downloaded a file, and the fingerprint to look for*
+    *Figure 5. Who downloaded a file, and the fingerprint to look for*
 
 3.  Tell your security team. Ask them to look for that fingerprint on computers. For a shared folder, `Get-SigningReport.ps1` with `-SignedFiles` finds every copy that’s been blocked (*Administrator Guide*, guide 5). **For an Office file, look for its name as well,** because the fingerprint changes as soon as someone saves the file. **For an installer, look for what it installed too.** Its page lists the files, services and settings.
 
@@ -81,11 +87,11 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
 
         ![A program on the list doesn’t run](images/block-list-program-refused.png)
 
-        *Figure 5. A program on the list doesn’t run*
+        *Figure 6. A program on the list doesn’t run*
 
         ![An installer on the list doesn’t install](images/block-list-installer-refused.png)
 
-        *Figure 6. An installer on the list doesn’t install*
+        *Figure 7. An installer on the list doesn’t install*
 
     4.  Send the `.cip` file to the rest with Intune, or the tool you use for App Control. Group Policy can’t send a second policy.
 

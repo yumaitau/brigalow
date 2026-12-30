@@ -190,7 +190,27 @@ A token can upload the same types of file as the person who made it. For a progr
 
 **Before it runs out,** the **Overview** warns administrators from 5 days before, and they get an email then and again a day before. Make a new token, put it where the old one was, then turn the old one off. The warning goes when you do. Tokens made to last less than a week don’t have a warning.
 
-## 12.8 Let someone send thousands of files
+## 12.8 See which builds are trusted
+
+**Users** lists every build that can send files, in two parts. You need the **Administrator** role.
+
+| Part | What’s in it | How to stop one |
+|----|----|----|
+| **API tokens** | Who made each token, where it sends, when it was last used and when it stops working | Turn the token off, as below |
+| **Builds that need no token** | Each build in the server’s settings: its build system, what its identity has to say, its branch, and the project and policy it sends to | Whoever runs the server takes it out of the `--pipelines` file and runs the `app` stage again |
+
+![Builds that need no token, on the Users page](images/trusted-builds.png)
+
+*Figure 3. Builds that need no token, on the Users page*
+
+**For each build that needs no token, check two things:**
+
+1.  **It’s still wanted.** Ask whoever looks after that repository. Someone who has left may have added it.
+2.  **Its branch is protected,** as in “Before you trust any pipeline”. Nothing in a build’s identity says so, so Brigalow can’t tell you. The deployment tool names every branch each time you run it with `--pipelines`, as a reminder.
+
+**Any branch** means the rule doesn’t name one, so anyone who can push to that repository can send files as that build. The deployment tool doesn’t accept that for GitHub, GitLab or Azure DevOps. If the list says that uploads don’t use a build’s policy now, nothing it sends gets signed: change `policy` in the file. The list is what the server started with, so a change shows after the next `app` stage.
+
+## 12.9 Let someone send thousands of files
 
 `Send-ForSigning.ps1` sends a folder of any size from PowerShell, and saves the signed copies. Give the person who runs it:
 
@@ -208,7 +228,7 @@ To run it every night, use a scheduled task with its own service account and a t
 | 2 | Some files are waiting for a reviewer |
 | 3 | Some files were blocked or rejected, or couldn’t be finished |
 
-## 12.9 Let developers sign from Visual Studio Code
+## 12.10 Let developers sign from Visual Studio Code
 
 The same script lets people get one script signed while they’re writing it. **Help** in Brigalow has the steps for them, under **Get a script signed from Visual Studio Code**. It shows only if people can sign in with the Azure CLI, which the *Azure Deployment Guide* sets up.
 
@@ -220,7 +240,7 @@ You can save each of them some work:
 
 Do this again when a new version of Brigalow comes with a new script.
 
-## 12.10 Turn a token off
+## 12.11 Turn a token off
 
 Find its ID on the **Users** page, under **API tokens**. Then, signed in as an administrator:
 
