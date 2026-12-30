@@ -68,7 +68,7 @@ If your organisation has turned on email, Brigalow writes to you when something 
 | Review files | A file needs your decision, then a reminder if it's still waiting and another before it closes. You also get one if somebody else's approval stops counting |
 | Upload files | A reviewer approves or rejects your file, or nobody decided in time |
 | Send or review a folder | Files in it are waiting for you, once a day. Or your folder is finished |
-| Uploaded or downloaded a file that's now blocked | The daily check found something harmful in it, somebody stopped it, or a threat list names something in it. For a threat list, the email asks you not to run it for now, and not to delete it. A list can be wrong. If it turns out to be fine, the file's page offers the download again |
+| Uploaded or downloaded a file that's now blocked | The daily check found something harmful in it, somebody stopped it, or a threat list names something in it. For a threat list, the email asks you not to run it for now, and not to delete it. A list can be wrong. If it turns out to be fine, you get another email |
 
 Scripts that are signed automatically don't send an email, because they only take a few minutes.
 
@@ -404,7 +404,7 @@ Brigalow looks for names such as `Password` and `ApiKey`, logins in database con
 
 ## If a reviewer rejected it
 
-**If the page says that it was a mistake,** nothing is wrong with your script. Upload it again as it is.
+**If the page says that it was a mistake,** the reviewer has taken it back, and says why. Upload your script again as it is, and a reviewer decides again.
 
 ![A rejected script, with the reviewer's reason, name and time](images/rejected.png)
 
@@ -647,7 +647,7 @@ Copies already on computers still run, so tell your IT security team as well.
 ## If you make a mistake
 
 - **You approved it, and it's still waiting for someone else.** Open it again and reject it.
-- **You rejected the wrong script.** Open it again and choose **It was a mistake**. Only you can do that. The script isn't opened again: whoever sent it gets an email, and can upload it again unchanged. A build sends it again by itself the next time it runs. Then a reviewer has to decide, and that can be you. Your rejection, its reason and the correction all stay in the audit log.
+- **You rejected the wrong script.** Open it again, choose **It was a mistake** and say why, such as which script you meant. One word isn't enough, because the next reviewer goes by it. Only you can do that. The script isn't opened again: whoever sent it gets an email, and can upload it again unchanged. A build sends it again by itself the next time it runs. Then a reviewer has to decide, and that can be you. Your rejection, its reason and the correction all stay in the audit log.
 
   ![The box on a script you rejected](images/mistake.png)
 

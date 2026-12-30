@@ -388,6 +388,7 @@ For whoever looks after a module or a shared folder of scripts, and needs to kno
    | It says | What it means | What to do |
    |---|---|---|
    | **Current** | It's the newest signed copy with that name | Nothing |
+   | **Signed under another name** | It's a real signed copy of a file with a different name, which **About that** gives. Someone may have renamed it for convenience. They may also have had an old version signed again as something else, and given it the current one's name | Open its page with the **Link**, and check that it's what its name says |
    | **Replaced by a newer one** | It's a real signed copy, and **About that** says when a newer one was signed. That can be the earlier of the two times, if this one was approved later | Download the newer one and copy it over |
    | **Blocked since it was signed** | Someone stopped it, or something harmful was found. **About that** says why | Delete it, and follow SOP 4 |
    | **Signed with a key that was turned off** | Your organisation stopped the key in an emergency | Don't run it. Ask your security team what was wrong, then get it signed with the new key |
@@ -523,6 +524,7 @@ For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment to
 | A signed file is now blocked | `script.found_later`, with `Details.concern` equal to `harmful`, or `script.stopped` | It may already be on computers |
 | An approval stopped counting | `approval.lapsed` | `Details.reason` says why: `blocked`, `no_role` or `not_confirmed`. The first two mean that someone who's lost their role had approved a file |
 | An approved file has to wait, because the timestamp or signing service is away | `request.waiting` | It's recorded once for each file. Several within a few minutes mean that nothing is being signed |
+| An administrator let people use files again after a threat list took an entry out | `threat.cleared` | It has the list, the entry and the reason. Check with whoever runs the list |
 | A reviewer took back a rejection | `approval.mistaken` | The file can be sent again unchanged, and somebody has to decide again. Usually the wrong file. Look closer if the same person approves it afterwards |
 | An author withdrew a request | `request.withdrawn` | Usually a typing mistake. Several from one person in a day are worth a look, because they may be testing what gets through |
 | The rules set on the server changed | `settings.changed`, with `Details.was` that isn't empty | Someone loosened what's signed without a person, changed which groups give roles or who's trusted to sign people in, or trusted another pipeline. Match it with a change you know about, even if it was put back a minute later |
@@ -561,7 +563,8 @@ Brigalow can email people from a Microsoft 365 mailbox when something needs them
 | Administrators | Someone chooses when old files will be deleted |
 | Administrators | The audit log hasn't reached your SIEM for an hour, or a threat list hasn't updated for a day |
 | Administrators, whoever uploaded it, and everybody who downloaded it | Somebody stops a signed file, or the daily check finds something harmful in it. Builds aren't people, so look at **See who downloaded it** for those. |
-| Whoever uploaded or downloaded it | A signed file turns up on a threat list. They're asked not to run it for now, nor to delete it, because a list can be wrong. Nobody writes to them again if it's cleared, so tell them |
+| Whoever uploaded or downloaded it | A signed file turns up on a threat list. They're asked not to run it for now, nor to delete it, because a list can be wrong. They get another email when the file can be used again |
+| Administrators | A threat list takes out an entry that still blocks signed files. Somebody has to decide (SOP 17) |
 | Administrators, and reviewers who can read it | A signed file that nobody read needs a reviewer. One message a day, however many there are |
 | Administrators | Someone ends a hold on a file |
 | Administrators | An API token stops working in 5 days, and again a day before. Ones made to last less than a week are left out |
@@ -644,10 +647,18 @@ In a program or installer, Brigalow compares only full web addresses, such as `h
 | **Loading for the first time** | It hasn't finished yet. Until it does, files can be signed without it, and their pages say so | Wait a few minutes |
 | A red box that says a list **can't update** | Brigalow is using its last copy | Read **What's wrong** and follow SOP 16 |
 | **Signed files now on a threat list** | A list has named something in a file you've already signed | Follow SOP 17 straight away |
+| **… has taken an entry out** | A list has withdrawn something it named before. The signed files it blocked stay blocked | Find out whether it was a mistake, then decide here (SOP 17) |
 
 ## When a list is wrong
 
-Lists sometimes name something everyone uses. Nobody can override a block, so your Azure operator adds that domain or address to the feed's `ignore` setting. SOP 17 has the steps.
+Lists sometimes name something everyone uses. What to do depends on whether the list has noticed:
+
+- **It has taken the entry out again.** New files are fine from then on. Signed files that it blocked stay blocked until an administrator decides, because an entry can also go when an attacker stops using an address. The **Threat lists** page has a box for each one, with a button.
+- **It still has the entry.** Nobody can override that on the site. Your Azure operator adds the domain or address to the feed's `ignore` setting.
+
+SOP 17 has the steps for both.
+
+![An entry that a list has taken out](images/taken-out.png)
 
 Comparing happens inside Brigalow. Nothing about your files is sent to whoever runs the list.
 
@@ -1495,7 +1506,7 @@ For the help desk. You need the computer, or someone at it, and the script's pat
 | **Not getting through** on the SIEM page | An expired token, a changed address or an untrusted certificate | SOP 11 |
 | **Not getting through** on the Email page, or **Can't update** on Threat lists | A changed permission, password or address | SOP 16 |
 | Several warnings in the log within seconds, each with **the database didn't answer** | The database restarted, often because Azure was updating it. People see **Brigalow isn't available just now** meanwhile | Nothing, if it stops within a few minutes. Brigalow carries on by itself. If it doesn't, look at the database in the Azure portal |
-| The whole site is unavailable | Look at `/healthz`. It checks the database and the vault | See below |
+| The whole site is unavailable | Look at `/healthz`. It checks the database and the vault. From version 1.98, the vault alone doesn't close the site unless it also restarts | See below |
 
 ## Check the site's health
 
@@ -1510,6 +1521,6 @@ curl https://<your Brigalow address>/healthz
 
 Common causes are a stopped database, a key turned off in the vault, or a change to the managed identity's permissions. Another is a database password that was changed in only one place: the log then says **database startup failed** and **it refused**. Run `deploy --stage passwords && source "$W/app-command"`, which sets it in both (SOP 18).
 
-**If the signing key can't be used,** this address says so in under a minute, so have your monitoring watch it. Nothing is signed meanwhile. If the site still opens, people can sign in, upload and read. A file that's approved in that time says **Waiting to sign**, and Brigalow signs it by itself once the key works again. After 24 hours it says **Couldn't finish**, and then it has to be uploaded and approved again. It's the same if someone turned the key off in the vault: the file is signed if they turn it back on within 24 hours. To stop that, turn the key off in Brigalow too.
+**If the signing key can't be used,** this address says so in under a minute, so have your monitoring watch it. Nothing is signed meanwhile. The site stays open, so people can sign in, upload, read, stop files and turn the key off. **It can't start without the vault, though.** If Azure restarts it in that time, the site is away until the vault answers, and then starts by itself. We've tried this with a stand-in for the vault, not by taking a real one away. A file that's approved in that time says **Waiting to sign**, and Brigalow signs it by itself once the key works again. After 24 hours it says **Couldn't finish**, and then it has to be uploaded and approved again. It's the same if someone turned the key off in the vault: the file is signed if they turn it back on within 24 hours. To stop that, turn the key off in Brigalow too.
 
 If someone removed Brigalow's permission to the key, `deploy --stage azure` puts it back (*Azure Deployment Guide*, section 5). If the database has stopped or is damaged, see SOP 15.

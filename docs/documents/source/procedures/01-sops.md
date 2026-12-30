@@ -326,7 +326,7 @@ We rehearsed these steps on a test site in Azure, with a throwaway certificate a
 
 5. As a key custodian, open **Keys**, add the new key with that ID, and create a certificate request (*Administrator Guide*, guide 4). Use the same name as last time, so App Control rules that go by name keep working.
 6. Send the request to your certificate authority.
-7. When the certificate comes back, have the Windows team add it to *Trusted Publishers*. **Leave the old one there**, because files signed with it still need it. Wait until it's on every computer.
+7. When the certificate comes back, have the Windows team add it to *Trusted Publishers*. **Leave the old one there**, because files signed with it still need it. Wait until it's on every computer. `Get-SigningReadiness.ps1` asks each one and lists those without it (*Administrator Guide*, guide 9). Give it the new certificate's thumbprint, which Windows shows on the certificate's **Details** tab. **A computer that doesn't have it yet refuses every script signed after step 10,** and goes on running the old ones.
 
    ![Where the certificates go in Group Policy. You should see both, the old one and the new one](../proof/group-policy/gp-trusted-publishers.png)
 
@@ -396,7 +396,7 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
      --vault-name "$V" -n "${C##*/}"
    ```
 
-   We rehearsed this on Azure on 23 December 2026. The site couldn't sign from that moment and showed as unavailable, and the vault refused everything within a minute. Your SIEM still has the audit log.
+   We rehearsed this on Azure on 23 December 2026. The site couldn't sign from that moment, and the vault refused everything within a minute. The site itself also closed. From version 1.98 it should stay open unless it restarts, so you can do step 2 straight away. We haven't tried that on Azure. Your SIEM still has the audit log.
 
    **To connect it again,** once your security team agrees, use the same window. If you've closed it, run the commands above again first, all but the last one. If Azure says the connection is `Updating`, wait a minute and run it again:
 
@@ -425,7 +425,7 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
 
 3. If you did step 1 and the key turns out to be fine, connect the vault again with the `approve` command in step 1. If the key isn't fine, try step 2 while the vault is still cut off, because turning the key off doesn't need the vault. Then reconnect it once the server is safe.
 
-   Azure may not open the site without the vault. In that case, reconnect it once the server is safe and do step 2 in the same minute. Brigalow goes back to each waiting file within ten minutes, so it can sign some of them first. Step 4 finds those.
+   If the site restarts, it can't open without the vault. In that case, reconnect it once the server is safe and do step 2 in the same minute. Brigalow goes back to each waiting file within ten minutes, so it can sign some of them first. Step 4 finds those.
 
 **Find out what was signed**
 
@@ -673,7 +673,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    ```bash
    git fetch --tags
    git tag --sort=version:refname
-   git checkout v1.97
+   git checkout v1.98
    git rev-parse HEAD   # compare it with the code from whoever supplies Brigalow
    ```
 
@@ -813,6 +813,36 @@ The old server isn't touched, so keep it until you're sure. To go back to it, ru
 We did this on Azure on 29 December 2026. The copy was ready in 7 minutes, and moving to it took another 5 and a half. A file that was stopped before the backup was still stopped, and a new one was signed.
 :::
 
+## If the whole environment is gone
+
+This is for when the resource group was deleted, or its Azure region is away for a long time. We've tried the parts we could on our own computer, not on Azure.
+
+**What goes on working:** every file that's already signed, on every computer that trusts the certificate, as long as it has a timestamp. Nobody needs Brigalow to run them.
+
+**What you'd have left**
+
+| Where | What |
+|---|---|
+| Your SIEM | The audit log: who sent, approved and rejected what, and why |
+| Your own repositories and file shares | The originals and the signed copies |
+| The private folder, if you keep a copy outside Azure | The settings of this site |
+| The database's backups | **Nothing, unless you chose otherwise.** They're in the same region as the server, for 7 days, and go when the server does. If only the server was deleted, see the start of *Move Brigalow to a restored copy* |
+| The signing key | It stays in its vault. A deleted vault can be recovered for 90 days. If a region fails, Microsoft may move the vault to the paired region, which can take hours |
+
+**Get signing again**
+
+1. Install Brigalow again with the *Azure Deployment Guide*, in a resource group with a new name. It starts empty, with a key of its own.
+2. Have your certificate authority sign a certificate for the new key, and get it onto every computer **beside the old one** (SOP 8, steps 5 to 11).
+3. Give people their roles again (SOP 1), and set up the builds, email, SIEM and threat lists.
+4. Send only what has to change. Files that are already signed don't have to be signed again.
+5. Keep the old audit log from your SIEM. The new site's log starts at 1.
+
+If you do have a copy of the database, a new site can use it with the new key. In our test, everything was there and the old signed files could still be downloaded. Until there was a new key and new policies (SOP 8), every new file and every approved one failed, with *The signing service didn't respond*.
+
+::: warning
+**Decide before you install whether you need a copy in another region.** Azure can keep the backups in the paired region as well, but [only if that's chosen when the database server is created](https://learn.microsoft.com/azure/postgresql/backup-restore/concepts-backup-restore). Our template doesn't choose it: `geoRedundantBackup` in `deploy/azure/main.bicep` is `Disabled`. We haven't tried it with `Enabled`. Ask your records team too, because it puts uploaded files in a second region.
+:::
+
 # Get email or a threat list working again
 
 ::: card
@@ -881,15 +911,27 @@ Brigalow has stopped anyone downloading it, but copies on computers still run.
 2. Ask whoever uploaded it why the address is there. If they don't know, treat their computer as suspect.
 3. If it's a program someone else made, make sure nobody runs it, and ask the maker about it.
 
-**If the list is wrong**
+**If the list has taken the entry out again**
 
-Do this only when your security team agrees that the address is safe.
+Administrators get an email about it. New files with that address are signed as usual. The signed ones it blocked stay blocked until you decide.
+
+1. Ask whoever runs the list, or your security team, why it went. **It can be because it was wrong, or because an attacker has stopped using the address.** In the second case, leave the files blocked, and stop them yourself with SOP 4.
+2. If it was wrong, open **Threat lists** as an administrator. Find the box with that entry, and choose **Let people use them again**.
+3. Say how you know, then confirm. One word isn't enough. The audit log keeps it as `threat.cleared`, with one entry for each file.
+
+   ![An entry that a list has taken out](images/taken-out.png){.part}
+
+This covers every file that only this entry blocked. One that somebody stopped, or that's on a list for something else, stays blocked. Everyone who had an email that asked them to wait gets another, which says that they can use the file. If the list names the address again, the files are blocked again.
+
+**If the list is wrong and still has the entry**
+
+Do this only when your security team agrees that the address is safe. **It lasts until somebody takes it out of `ignore`,** so Brigalow won't notice if an attacker uses that address later.
 
 1. Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**.
 2. In `$W/threat-feeds.json`, add the domain or address to that feed's `ignore` list, such as `"ignore": ["github.com"]`. This covers every name under it too. A signed file that matches something else on a list stays blocked, and administrators get an email about that.
 3. Run `source "$W/app-command"`, then store the private folder again.
 4. Tell the feed's owner, so they can correct it.
-5. Tell the people who have the file that they can use it again. They had an email that asked them to wait. That's whoever uploaded it, and everybody under **See who downloaded it** on the file's page.
+5. Once the list has corrected it, take the address out of `ignore` again and run the command once more. Then follow the steps above, or the files are blocked again.
 
 **If the malware match is wrong**
 

@@ -21,7 +21,7 @@ Once a signing key is turned off, or its certificate expires, reviewers don't ge
 
 **A [folder](../decisions/0009-folders.md) counts as one thing.** Reviewers get one message a day about it while files are waiting for them, and another before the first one closes. Whoever sent it gets one at the end.
 
-Several things for one person go in one email, and nobody gets the same one twice. An email has the file's name, who uploaded it and any reviewer's reason. One about a threat list also says what matched. No email ever has the file itself.
+Several things for one person go in one email, and nobody gets the same one twice. An email has the file's name, who uploaded it and any reviewer's reason. One to an administrator about a threat list also says what matched. Whoever was asked to wait because of a threat list hears when the file can be used again. No email ever has the file itself.
 
 People are written to at their sign-in name, so that has to be their email address. The **Email** page lists anyone Brigalow can't reach.
 

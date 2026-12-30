@@ -211,7 +211,7 @@ The report must carry the random number Brigalow made for this scan and the file
 
 ![How threat lists are used](diagrams/threat-flow.png)
 
-Brigalow keeps a note of what each file mentions. When a threat list changes, it compares signed files again. A match stops downloads, adds an audit entry and emails administrators. It can't reach copies that are already on computers.
+Brigalow keeps a note of what each file mentions. When a threat list changes, it compares signed files again. A match stops downloads, adds an audit entry, and emails administrators and whoever has a copy. It can't reach copies that are already on computers. If the list takes the entry out again, the files stay blocked until an administrator says why it was wrong.
 
 Each day, Brigalow also checks the signed files it still keeps against its newest rules and list of malware. One sandbox scans up to 100 at once and reads the scripts. It never runs them. Brigalow reads the macros and programs itself.
 
@@ -337,7 +337,7 @@ Some names say *script* because scripts came first. Those tables hold every kind
 | Connects to | Why | How it signs in | What's sent | If it's down |
 |---|---|---|---|---|
 | Microsoft Entra ID | Sign-in | OpenID Connect with PKCE | Nothing about uploads | Nobody new can sign in |
-| Azure Key Vault | Signing, and its own passwords | Managed identity, over a private connection | A fingerprint | Nothing can be signed, and the site may be unavailable |
+| Azure Key Vault | Signing, and its own passwords | Managed identity, over a private connection | A fingerprint | Nothing can be signed, and approved files wait for up to 24 hours. The site stays open, but can't start |
 | Azure Container Instances | Sandboxes | Managed identity | The uploaded file, inside your network | Uploads can't be checked |
 | Azure Monitor, through a data collection endpoint and rule | Sentinel | Managed identity | Audit entries | Brigalow keeps its place and catches up |
 | Splunk, HTTPS, syslog | Other SIEMs | A token, or TLS | Audit entries | The same |
@@ -358,7 +358,7 @@ Some names say *script* because scripts came first. Those tables hold every kind
 | `POST /v1/orgs/{org}/projects/{project}/keys` | Registers a key |
 | `POST /v1/orgs/{org}/keys/{key}/csr`, `/certificate`, `/activate`, `/disable`, `/retire` | Moves a key through its life |
 | `POST /v1/orgs/{org}/tokens` | Creates an API token |
-| `GET /healthz`, `GET /livez` | Shows whether it's healthy |
+| `GET /healthz`, `GET /livez` | Shows whether it's healthy, or running |
 
 # Who can do what
 
@@ -451,7 +451,7 @@ The second picture is what we recommend for production. We haven't built it, and
 
 **One copy only.** Sign-ins that are partway through are kept in memory, so two copies would confuse them. An upgrade interrupts anyone who is signing in at that moment.
 
-**Health.** `/livez` says the program is running. `/healthz` also checks the database and the signing key.
+**Health.** `/livez` says the program is running. Azure sends people to the site while it does. `/healthz` also checks the database and the signing key, so watch that one. Brigalow doesn't answer at all until it has reached both.
 
 # Where information is kept
 

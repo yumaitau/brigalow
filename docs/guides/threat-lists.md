@@ -103,7 +103,9 @@ The Azure tool accepts the same names in the JSON file, with `password` instead 
 
 ## If a feed is wrong
 
-Feeds sometimes list something everyone uses. Nobody can override a block, so add the domain or address to `ignore` and run the app command. That covers names under it too. Then upload the file again. A signed file that was stopped can be downloaded again, unless it matches something else that's listed. Then it stays blocked, and administrators get an email about that instead.
+Feeds sometimes list something everyone uses. **If the feed takes the entry out again,** new files are fine, and an administrator can let people use the signed ones again on the **Threat lists** page, with a reason. Until then they stay blocked.
+
+**If the feed still has it,** nobody can override that on the site, so add the domain or address to `ignore` and run the app command. That covers names under it too. Then upload the file again. A signed file that was stopped can be downloaded again, unless it matches something else that's listed. Then it stays blocked, and administrators get an email about that instead.
 
 If a feed is often wrong, set `on_match` to `review`, or raise `min_confidence`.
 

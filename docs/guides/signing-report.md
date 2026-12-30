@@ -77,6 +77,7 @@ The report gets six more columns, and a count of each result at the end. **Uploa
 | In Brigalow | What it means | What to do |
 | --- | --- | --- |
 | **Current** | It's the newest signed copy with that name | Nothing |
+| **Signed under another name** | A real signed copy of a file with a different name, which **About that** gives. An old version can be signed again as something else, and then renamed. A number that a browser adds, such as `Get-Thing (1).ps1`, doesn't count | Open its page, and check that it's what its name says |
 | **Replaced by a newer one** | A real signed copy, but a newer file with that name has been signed. **About that** says when | Copy the newer one over it |
 | **Blocked since it was signed** | Someone stopped it, or something harmful was found. **About that** says why | Delete it, and tell your security team |
 | **Signed with a key that was turned off** | Your organisation stopped the key in an emergency | Don't run it, and ask your security team |
