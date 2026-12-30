@@ -173,7 +173,7 @@ fn refused(d: &Value) -> String {
             "Its identity was made for something else, or for another organisation".into()
         }
         "expired" => "Its identity had expired. It needs a new one for each request".into(),
-        "lifetime" => "Its identity isn\u{2019}t valid yet, or lasts more than an hour".into(),
+        "lifetime" => "Its identity isn\u{2019}t valid yet, or lasts more than an hour. If every build gets this, check this server\u{2019}s clock".into(),
         "token_revoked" => "Its API token has been turned off".into(),
         "token_expired" => "Its API token has expired".into(),
         "owner_blocked" => "Whoever made its API token is blocked".into(),

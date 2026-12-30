@@ -376,10 +376,12 @@ impl Identity {
         validation.set_issuer(&[&a.issuer]);
         validation.set_audience(&[audience]);
         validation.leeway = 0;
-        validation.validate_nbf = true;
+        // Checked below, with the same allowance as the time it was made. The library's own applies to its end as well.
+        validation.validate_nbf = false;
         validation.set_required_spec_claims(&["iss", "aud", "sub", "exp"]);
         let claims = self.decoded(a, token, &validation).await?;
         if !Self::exact_audience(&claims, audience)
+            || !begun(&claims["nbf"], now())
             || claims["sub"].as_str().is_none_or(str::is_empty)
             || claims["exp"].as_i64().is_none_or(|t| t <= now())
         {
@@ -387,6 +389,16 @@ impl Identity {
         }
         Ok(claims)
     }
+}
+/// How many seconds behind the sign-in service this server's clock may be. Without it, a server two seconds slow would
+/// refuse everybody, because a new identity starts at the moment it's made.
+pub(super) const CLOCK_ALLOWANCE: i64 = 30;
+/// Whether an identity's own start time has come. One that doesn't say has, and one that can't be read hasn't.
+pub(super) fn begun(start: &serde_json::Value, now: i64) -> bool {
+    start.is_null()
+        || start
+            .as_i64()
+            .is_some_and(|t| t <= now.saturating_add(CLOCK_ALLOWANCE))
 }
 /// What a pipeline's claims are recorded as once a rule has let it in. GitLab and Azure DevOps have their own names, and
 /// policies and build records use GitHub's. A claim in the token always wins. Never use this to decide who gets in.

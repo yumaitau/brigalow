@@ -141,6 +141,15 @@ async fn ended_by(
 pub(crate) fn clocks_apart(here: i64, there: i64) -> Option<u64> {
     Some(here.abs_diff(there)).filter(|&apart| apart > 300)
 }
+/// How far apart they are, from the first minute, for the person who can have it put right. A build's identity is refused
+/// when this server is more than half a minute slow, long before anything has to be held back.
+pub(crate) fn clocks_drift(here: i64, there: i64) -> Option<String> {
+    let apart = Some(here.abs_diff(there)).filter(|&apart| apart >= 60)?;
+    Some(match apart / 60 {
+        1 => "more than a minute".into(),
+        minutes => format!("{minutes} minutes"),
+    })
+}
 /// Closes what can never be signed any more, so nobody has to clear it from their list. Whoever sent it is told, and it
 /// can be sent again once there's a new key.
 ///
@@ -2137,6 +2146,12 @@ pub(crate) mod tests {
         }
         assert_eq!(clocks_apart(now, now + 301), Some(301));
         assert_eq!(clocks_apart(now, now - 86_400), Some(86_400));
+        // The administrator hears about it sooner.
+        for near in [now, now - 59, now + 59] {
+            assert_eq!(clocks_drift(now, near), None);
+        }
+        assert_eq!(clocks_drift(now, now + 60).unwrap(), "more than a minute");
+        assert_eq!(clocks_drift(now, now - 270).unwrap(), "4 minutes");
     }
     #[test]
     fn a_project_is_only_named_when_there_are_several() {

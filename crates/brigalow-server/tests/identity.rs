@@ -912,6 +912,22 @@ async fn at_id_02_workload_claims_and_at_id_03_expiry_rechecked() {
     let token = mint(&f, single, false, "RS256").await;
     assert!(f.identity.workload(org, &token, &scope).await.is_ok());
 
+    // A build's identity starts at the moment it's made. A server a little behind the build system still takes it, and
+    // one that's far behind says why.
+    for (behind, accepted) in [(5, true), (25, true), (120, false)] {
+        let made = auth::now() + behind;
+        let mut slow = claims.clone();
+        (slow["iat"], slow["nbf"], slow["exp"]) = (json!(made), json!(made), json!(made + 600));
+        let token = mint(&f, slow, false, "RS256").await;
+        let taken = f.identity.workload(org, &token, &scope).await.is_ok();
+        assert_eq!(taken, accepted, "{behind} seconds behind");
+    }
+    // One that can't be read as a time isn't taken for one that has passed.
+    let mut odd = claims.clone();
+    odd["nbf"] = json!("yesterday");
+    let token = mint(&f, odd, false, "RS256").await;
+    assert!(f.identity.workload(org, &token, &scope).await.is_err());
+
     // Signed but malformed dates must fail closed in debug and release builds.
     let now = auth::now();
     for (issued, expires) in [
@@ -3377,7 +3393,7 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
     assert_eq!(done.failure.as_deref(), Some("approver_blocked"));
     assert!(done.output.is_none());
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), before + 2);
-    // AT-APR-05. With two approvals needed, whoever gave the first has to be an approver still when the last one comes.
+    // AT-APR-06. With two approvals needed, whoever gave the first has to be an approver still when the last one comes.
     let mut pair = policy_input("pass");
     pair["name"] = json!("pair");
     pair["gates"] = json!([]);

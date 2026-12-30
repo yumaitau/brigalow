@@ -112,8 +112,8 @@ impl Identity {
         let expired = time("exp").is_none_or(|t| t <= now());
         let odd = time("iat").is_none_or(|t| {
             let lasts = time("exp").and_then(|exp| exp.checked_sub(t));
-            t < 0 || t > now() + 30 || !lasts.is_some_and(|l| (1..=3600).contains(&l))
-        }) || time("nbf").is_some_and(|t| t > now());
+            t < 0 || t > now() + CLOCK_ALLOWANCE || !lasts.is_some_and(|l| (1..=3600).contains(&l))
+        }) || !begun(&claims["nbf"], now());
         let reason = if !closest.is_empty() {
             "not_trusted"
         } else if !Self::exact_audience(&claims, &audience(a)) || !is_a_pipeline(a, &claims) {
@@ -180,7 +180,7 @@ impl Identity {
         let issued = claims["iat"].as_i64().ok_or(AuthError)?;
         let expires = claims["exp"].as_i64().ok_or(AuthError)?;
         let lifetime = expires.checked_sub(issued).ok_or(AuthError)?;
-        if issued < 0 || issued > now() + 30 || !(1..=3600).contains(&lifetime) {
+        if issued < 0 || issued > now() + CLOCK_ALLOWANCE || !(1..=3600).contains(&lifetime) {
             return Err(AuthError);
         }
         Ok((a, claims))
