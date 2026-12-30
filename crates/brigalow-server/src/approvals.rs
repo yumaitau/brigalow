@@ -891,6 +891,38 @@ pub async fn withdraw(
         Err(other) => Err(other.into()),
     }
 }
+#[derive(Deserialize)]
+pub struct MistakeForm {
+    csrf: String,
+}
+/// Whoever rejected a file says it was a mistake. Like withdrawing, it never waits for the sign-in service: nothing can be
+/// signed because of it. The file has to be sent again, and somebody has to decide then.
+pub async fn mistake(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    Form(input): Form<MistakeForm>,
+) -> Result<Response> {
+    web::check_origin(&state, &headers)?;
+    let session = web::session(&state, &headers, org).await?;
+    web::csrf(&session, Some(&input.csrf))?;
+    let p = &session.principal;
+    crate::intake::visible(&state, p, id).await?;
+    let tenant = state.store.tenant(org);
+    let request = tenant.rejected_by_mistake(&p.actor, id).await?;
+    // They've had an email that says it was rejected.
+    let id = id.to_string();
+    tenant
+        .queue_mail(
+            &format!("mistake:{id}"),
+            &request.requester,
+            "outcome",
+            &id,
+            &serde_json::json!({}),
+        )
+        .await?;
+    Ok(Redirect::to(&format!("/orgs/{org}/scripts/{id}")).into_response())
+}
 /// For someone who decided on a page that was out of date. Says how it ended, and that their choice wasn't used.
 async fn too_late(state: &AppState, p: &Principal, id: Uuid) -> Result<Response> {
     let tenant = state.store.tenant(p.org_id);

@@ -7,6 +7,7 @@ use crate::{
 use brigalow_core::{
     approvals::{Approval, Decision, WhyNot},
     intake::{self, kind, Kind, Severity, State},
+    policy::MISTAKEN,
     rbac::Principal,
 };
 use brigalow_store::{
@@ -263,7 +264,11 @@ fn fault(code: &str) -> (&'static str, bool) {
         | "store_unavailable"
         | "signing_request_failed"
         | "signing_or_timestamp_failed" => ("The signing service didn\u{2019}t respond.", true),
-        "signing_outcome_unknown" | "gate_interrupted" => ("Signing was interrupted.", true),
+        MISTAKEN => (
+            "A reviewer rejected it by mistake, and has said so. Nothing is wrong with it.",
+            true,
+        ),
+        "signing_interrupted" | "signing_outcome_unknown" | "gate_interrupted" => ("Signing was interrupted.", true),
         "macros_unreadable" => ("The macros couldn\u{2019}t be read.", true),
         "program_unreadable" => ("The file couldn\u{2019}t be read.", true),
         "threat_check_failed" => ("The threat list check didn\u{2019}t finish.", true),
@@ -430,6 +435,15 @@ fn ended(
             format!("This {noun} wasn\u{2019}t reviewed in time")
         }
         "rejected" | "failed" => {
+            if let Some(d) =
+                denial(progress).filter(|_| progress.failure.as_deref() == Some(MISTAKEN))
+            {
+                rows.push(("Rejected by", text(people.full(&d.actor))));
+                rows.push((
+                    "They said then",
+                    Value::Quote(d.reason.clone().unwrap_or_default()),
+                ));
+            }
             retry = failure(
                 &mut rows,
                 progress.failure.as_deref(),
@@ -459,7 +473,9 @@ fn failure(
     rows.extend(time(at));
     rows.push((
         NEXT,
-        text(if retry {
+        text(if code == Some(MISTAKEN) {
+            format!("Please {again}, unchanged. A reviewer has to decide again. A build sends it again by itself the next time it runs.")
+        } else if retry {
             format!("Please {again}. If it happens twice, tell your administrator.")
         } else {
             "Tell your administrator. Trying again won\u{2019}t help until they\u{2019}ve fixed it."
@@ -505,8 +521,12 @@ pub(crate) fn script(
             wait(
                 &format!("Waiting to sign this {}", words.0),
                 &format!(
-                    "{} Brigalow keeps trying by itself for 24 hours. {}",
+                    "{} {} {}",
                     fault(progress.failure.as_deref().unwrap_or_default()).0,
+                    match progress.failure.as_deref() {
+                        Some("signing_interrupted") => "Brigalow is trying once more.",
+                        _ => "Brigalow keeps trying by itself for 24 hours.",
+                    },
                     if approved {
                         "Nobody has to approve it again."
                     } else {

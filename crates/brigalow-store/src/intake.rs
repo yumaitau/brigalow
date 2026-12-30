@@ -351,7 +351,7 @@ impl Tenant {
              JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
              WHERE n.org_id=$1 AND n.id=$2 AND ($3::text IS NULL OR i.submitter=$3)
                AND CASE WHEN $4::uuid IS NOT NULL THEN i.id=$4
-                   ELSE r.state='rejected' AND r.record->>'failure'='approval_denied' END
+                   ELSE r.state='rejected' AND r.record->>'failure' IN ('approval_denied','rejected_by_mistake') END
                AND lower(coalesce(i.folder_path,n.folder_path,''))=lower(coalesce(n.folder_path,i.folder_path,''))
              ORDER BY lower(coalesce(i.folder_path,''))=lower(coalesce(n.folder_path,'')) DESC,
                  r.closed_at DESC, i.id
@@ -451,7 +451,7 @@ impl Tenant {
              LEFT JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
              WHERE i.org_id=$1 AND i.created_at > clock_timestamp()-interval '3 days'
                AND (i.state='failed' OR r.state='failed'
-                    OR (r.state='rejected' AND coalesce(r.record->>'failure','') NOT IN ('approval_denied','withdrawn')))
+                    OR (r.state='rejected' AND coalesce(r.record->>'failure','') NOT IN ('approval_denied','withdrawn','rejected_by_mistake')))
                AND NOT EXISTS (SELECT 1 FROM brigalow.script_intakes n
                                WHERE n.org_id=i.org_id AND n.project_id=i.project_id AND n.created_at>i.created_at
                                  AND lower(n.record->>'name')=lower(i.record->>'name'))

@@ -190,6 +190,9 @@ pub struct SignRequest {
 }
 /// Why a request ended, if whoever sent it took it back.
 pub const WITHDRAWN: &str = "withdrawn";
+/// Why a request ended, if whoever rejected it says that was a mistake. It isn't opened again. It only stops counting as a
+/// person's no to the file, so the same file can be sent again, and a reviewer decides then.
+pub const MISTAKEN: &str = "rejected_by_mistake";
 impl SignRequest {
     /// Whether this is the person who sent it. An API token or a build pipeline is used by more than one person or run, so
     /// neither can take a request back. A reviewer can still reject it.

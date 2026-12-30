@@ -48,6 +48,8 @@ pub(crate) struct TurnedDown {
     pub who: String,
     pub at: When,
     pub reason: Option<String>,
+    /// They said later that it was a mistake.
+    pub mistaken: bool,
 }
 #[derive(Debug, PartialEq)]
 pub(crate) enum Found {
@@ -442,6 +444,10 @@ pub(crate) async fn before(
         let people = People::load(&tenant, &p.actor, actors).await?;
         let denial = old.request.as_ref().and_then(outcome::denial);
         out.refused = denial.filter(|d| d.at >= decided_at).map(|d| TurnedDown {
+            mistaken: old
+                .request
+                .as_ref()
+                .is_some_and(|r| r.failure.as_deref() == Some(brigalow_core::policy::MISTAKEN)),
             id: old.intake.id,
             who: people.mention(&d.actor),
             at: When(d.at),

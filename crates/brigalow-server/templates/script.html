@@ -49,7 +49,7 @@
 {% endif %}
 {% if let Some(r) = &refused %}
 <section class="panel" data-tone="warn" aria-labelledby="refused-heading">
-<div class="panel-header"><h2 id="refused-heading">A reviewer rejected an earlier version</h2><p>Check that what was wrong has been fixed. <a href="/orgs/{{ shell.org }}/scripts?show=all&q={{ name|urlencode_strict }}#recent">See every time it was sent</a></p></div>
+<div class="panel-header"><h2 id="refused-heading">A reviewer rejected an earlier version{% if r.mistaken %} by mistake{% endif %}</h2><p>{% if r.mistaken %}They said later that nothing was wrong with it. Decide for yourself.{% else %}Check that what was wrong has been fixed.{% endif %} <a href="/orgs/{{ shell.org }}/scripts?show=all&q={{ name|urlencode_strict }}#recent">See every time it was sent</a></p></div>
 <dl class="details"><dt>Rejected by</dt><dd>{{ r.who }}, {{ r.at }}</dd>{% if let Some(reason) = &r.reason %}<dt>Reason</dt><dd><blockquote class="quote">{{ reason }}</blockquote></dd>{% endif %}<dt>That version</dt><dd><a href="/orgs/{{ shell.org }}/scripts/{{ r.id }}">See what was rejected</a></dd></dl>
 </section>
 {% endif %}
@@ -139,6 +139,9 @@
 <div class="actions">{% if self.on_hold() %}<button data-slot="button" data-variant="destructive" name="do" value="end" type="submit">End the hold</button>{% else %}<button data-slot="button" name="do" value="hold" type="submit">Put on hold</button>{% endif %}<button data-slot="button" type="button" popovertarget="hold" popovertargetaction="hide">Cancel</button></div>
 </form>
 </div>{% endif %}
+{% if can_take_back %}<section class="panel" aria-labelledby="mistake-heading">
+<div class="panel-header panel-header-row"><div><h2 id="mistake-heading">Rejected the wrong file?</h2><p>If it was a mistake, say so. {{ who }} can then send it again unchanged, and a reviewer has to decide again. Your rejection stays in the audit log.</p></div><form method="post" action="/orgs/{{ shell.org }}/scripts/{{ id }}/mistake"><input type="hidden" name="csrf" value="{{ shell.csrf }}"><button data-slot="button" type="submit">It was a mistake</button></form></div>
+</section>{% endif %}
 {% if can_withdraw %}{% let kind = "scripts" %}{% include "_withdraw.html" %}{% endif %}
 {% if can_decide || changed_mind %}{% let asker = &who %}{% let kind = "scripts" %}{% include "_decide.html" %}{% endif %}
 {% if let Some(News { can_stop: true, can_read, found_at, .. }) = &news %}<section class="panel decide" aria-labelledby="read-heading">

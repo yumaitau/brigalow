@@ -27,6 +27,10 @@ async fn send_one(f: &Fixture, who: &Who, path: &str, content: &[u8]) -> Value {
     body["status"] = json!(status);
     body
 }
+async fn tenant_sha(f: &Fixture, id: Uuid) -> String {
+    let file = f.store.tenant(f.orgs[0]).intake(id).await.unwrap();
+    file.unwrap().0.intake.sha256
+}
 /// Takes a request out of the reviewers' list, for the tests that come after.
 async fn withdraw_waiting(f: &Fixture, id: Uuid) {
     let late = "UPDATE brigalow.sign_requests SET state='expired', closed_at=clock_timestamp(),
@@ -289,6 +293,73 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
         "{compared}"
     );
     withdraw_waiting(f, next).await;
+
+    // The wrong file is rejected. Only whoever did it can say so. Then the very same file can be sent again, by a build too,
+    // and somebody has to decide again. The rejection stays where it was.
+    let content: &[u8] = b"RISKY but fine\r\n";
+    let wrong = send(f, author, "Get-Mistake.ps1", content).await;
+    assert_eq!(
+        settle(f, author, wrong).await["status"],
+        "awaiting_approval"
+    );
+    let form = |who: &Who, path: String, fields: &str| {
+        let request = Request::builder()
+            .method("POST")
+            .uri(path)
+            .header("origin", "https://brigalow.test")
+            .header("cookie", &who.0)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(format!("csrf={}{fields}", who.1)))
+            .unwrap();
+        let router = f.router.clone();
+        async move { router.oneshot(request).await.unwrap().status().as_u16() }
+    };
+    let mistake = format!("/orgs/{org}/scripts/{wrong}/mistake");
+    assert_eq!(form(reviewer, mistake.clone(), "").await, 409);
+    let deny = "&decision=deny&reason=Meant+for+another+script";
+    let decide = format!("/orgs/{org}/requests/{wrong}/decisions");
+    assert_eq!(form(reviewer, decide.clone(), deny).await, 303);
+    let known = format!("/v1/orgs/{org}/projects/{}/scripts/known", f.objects[0][0]);
+    let sha256 = tenant_sha(f, wrong).await;
+    let ask = || json!({"files":[{"name":"Get-Mistake.ps1","sha256":sha256}]});
+    let sent = |body: String| {
+        serde_json::from_str::<Value>(&body).unwrap()["files"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    assert_eq!(sent(json_as(f, &known, author, ask()).await.2), 1);
+    assert!(page(reviewer, wrong).await.contains("It was a mistake"));
+    for (who, status) in [
+        (other, 404),
+        (author, 409),
+        (admin, 409),
+        (reviewer, 303),
+        (reviewer, 409),
+    ] {
+        assert_eq!(form(who, mistake.clone(), "").await, status);
+    }
+    assert_eq!(sent(json_as(f, &known, author, ask()).await.2), 0);
+    let after = page(author, wrong).await;
+    assert!(after.contains("rejected it by mistake") && !after.contains("It was a mistake"));
+    assert!(after.contains("Meant for another script"));
+    let status = settle(f, author, wrong).await;
+    assert_eq!(
+        (&status["status"], &status["failure"]),
+        (&json!("failed"), &json!("rejected_by_mistake"))
+    );
+    assert_eq!(status["decisions"][0]["reason"], "Meant for another script");
+    assert_eq!(form(reviewer, decide, "&decision=approve").await, 409);
+    let again = send(f, author, "Get-Mistake.ps1", content).await;
+    assert_eq!(
+        settle(f, author, again).await["status"],
+        "awaiting_approval"
+    );
+    // Whoever decides next sees what was said, and that it was taken back.
+    let next = page(reviewer, again).await;
+    assert!(next.contains("rejected an earlier version by mistake"));
+    assert!(next.contains("Meant for another script"));
+    withdraw_waiting(f, again).await;
 
     // A reviewer who approves the correction first, and the file it corrects after that, doesn't make the wrong one the newest.
     let mut sent = vec![];

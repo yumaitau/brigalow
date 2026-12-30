@@ -512,6 +512,46 @@ impl Tenant {
         tx.commit().await?;
         Ok(request)
     }
+    /// Whoever rejected an upload says it was a mistake. Their rejection and its reason stay, and so does the end of the
+    /// request: nothing here can lead to a signature. `Conflict` if they didn't reject it, or it ended some other way.
+    pub async fn rejected_by_mistake(&self, actor: &str, id: Uuid) -> Result<SignRequest, Error> {
+        let mut tx = self.begin().await?;
+        self.lock_audit(&mut tx).await?;
+        let row: Option<Json<SignRequest>> = sqlx::query_scalar(
+            "SELECT r.record FROM brigalow.sign_requests r
+             JOIN brigalow.script_intakes i ON i.org_id=r.org_id AND i.id=r.id
+             WHERE r.org_id=$1 AND r.id=$2 AND r.state='rejected' AND r.record->>'failure'='approval_denied'
+               AND (EXISTS (SELECT 1 FROM brigalow.approval_decisions d
+                            WHERE d.org_id=r.org_id AND d.request_id=r.id AND d.actor=$3 AND d.decision='deny')
+                 OR EXISTS (SELECT 1 FROM brigalow.changed_minds c
+                            WHERE c.org_id=r.org_id AND c.request_id=r.id AND c.actor=$3))
+             FOR UPDATE OF r",
+        )
+        .bind(self.org_id)
+        .bind(id)
+        .bind(actor)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Json(mut request) = row.ok_or(Error::Conflict)?;
+        request.failure = Some(brigalow_core::policy::MISTAKEN.into());
+        sqlx::query("UPDATE brigalow.sign_requests SET record=$3 WHERE org_id=$1 AND id=$2")
+            .bind(self.org_id)
+            .bind(id)
+            .bind(Json(&request))
+            .execute(&mut *tx)
+            .await?;
+        let details = serde_json::json!({});
+        self.append(
+            &mut tx,
+            actor,
+            "approval.mistaken",
+            &id.to_string(),
+            details,
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(request)
+    }
     /// Closes an approved upload that's waiting for a service, for someone the caller has checked. Its approval counts for a
     /// day, so there has to be a way to take it back. What they said is kept with the decisions, like a rejection. If a
     /// server is trying it again at this moment, that try can't be saved any more. `Conflict` if it isn't waiting.

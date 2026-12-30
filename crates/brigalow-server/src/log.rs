@@ -85,6 +85,8 @@ const GROUPS: [(&str, &str, &[&str]); 5] = [
         &[
             "key.",
             "policy.",
+            "settings.",
+            "database.",
             "project.",
             "window.",
             "organisation.",
@@ -301,6 +303,7 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
                 }
             ),
         ),
+        "approval.mistaken" => said("said that they\u{2019}d rejected a file by mistake"),
         "approval.decided" => {
             let reason = match text("reason") {
                 reason if reason.is_empty() => reason,

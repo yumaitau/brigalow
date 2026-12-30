@@ -1873,6 +1873,8 @@ pub(crate) struct PageTemplate {
     pub changed_mind: bool,
     /// They sent it, and it's still waiting.
     pub can_withdraw: bool,
+    /// They rejected it, and can say that was a mistake.
+    pub can_take_back: bool,
     /// The uploader can fix this by uploading again.
     pub can_retry: bool,
     /// It has Mac or Linux line endings, and this person may save the signed copy or fix the original.
@@ -2547,6 +2549,11 @@ pub(crate) fn view(
         has_techniques: false,
         can_download: shown == "signed" && listed.deleted_at.is_none(),
         key_off: false,
+        can_take_back: p.human
+            && shown == "rejected"
+            && listed.request.as_ref().is_some_and(|r| {
+                outcome::by_a_person(r) && outcome::denial(r).is_some_and(|d| d.actor == p.actor)
+            }),
         can_withdraw: shown == "awaiting_approval"
             && listed.intake.principal.actor == p.actor
             && p.human

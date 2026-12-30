@@ -596,6 +596,9 @@ fn message() -> MailTemplate {
         title: title.into(),
         link: "https://brigalow.example.gov.au/orgs/x/scripts/y".into(),
         lines: lines.iter().map(|(a, b)| (*a, (*b).into())).collect(),
+        ticket: title
+            .starts_with("Restart")
+            .then(|| "INC-2041, before 5 pm".into()),
     };
     MailTemplate {
         subject: "2 scripts need your review".into(),
@@ -2275,6 +2278,7 @@ fn pages() -> Vec<(&'static str, String)> {
             page.remember(crate::changes::Before {
                 changes: Some(crate::changes::sample(&old, &new, false)),
                 refused: Some(crate::changes::TurnedDown {
+                    mistaken: false,
                     id: Uuid::from_u128(8),
                     who: "Priya Nair (priya.nair@example.gov.au)".into(),
                     at: When(NOW - 86_400),
@@ -2426,6 +2430,10 @@ fn pages() -> Vec<(&'static str, String)> {
         (
             "script-failed",
             render(script(Sample::Failed, "alex").render()),
+        ),
+        (
+            "script-rejected-by-you",
+            render(script(Sample::Rejected, "alex").render()),
         ),
         (
             "script-unsignable",
