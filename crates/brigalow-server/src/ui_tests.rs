@@ -290,6 +290,23 @@ fn the_version_people_see_is_the_one_in_the_documents() {
     let changes = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/changes.md");
     let changes = std::fs::read_to_string(changes).unwrap();
     assert!(changes.contains(&format!("\n| {} |", crate::VERSION)));
+    // Whoever follows these gets the version they're reading about.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
+    for guide in [
+        "guides/azure-setup.md",
+        "documents/source/procedures/01-sops.md",
+    ] {
+        let text = std::fs::read_to_string(root.join(guide)).unwrap();
+        let told: Vec<_> = text
+            .split("git checkout v")
+            .skip(1)
+            .map(|t| t.split(['`', '\n', ' ']).next().unwrap())
+            .collect();
+        assert!(
+            !told.is_empty() && told.iter().all(|v| *v == crate::VERSION),
+            "{guide}: {told:?}"
+        );
+    }
 }
 #[test]
 fn a_token_is_warned_about_before_it_ends_but_not_if_it_was_only_for_a_few_days() {

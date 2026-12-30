@@ -138,6 +138,14 @@ jobs:
         if: always()
         shell: pwsh
         run: scripts/windows/test_report.ps1
+      - name: Which computers are ready, in Windows PowerShell 5.1
+        if: always()
+        shell: powershell
+        run: scripts/windows/test_readiness.ps1
+      - name: Which computers are ready, in PowerShell 7
+        if: always()
+        shell: pwsh
+        run: scripts/windows/test_readiness.ps1
       - name: Read-only commands, against real Windows
         if: always()
         shell: powershell

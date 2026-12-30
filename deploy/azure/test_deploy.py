@@ -39,7 +39,7 @@ class DeployHelpersTest(unittest.TestCase):
         limit = int((pathlib.Path(deploy.__file__).parent / "job.bicep").read_text().split("replicaTimeout: ")[1].split()[0])
         self.assertGreater(deploy.JOB_CHECKS * deploy.JOB_PAUSE, limit)
 
-    def run_stage(self, *statuses, stage="migrate", log="", start=True, runs=(None, []), delete=True, state=True, more=(), keep=None):
+    def run_stage(self, *statuses, stage="migrate", log="", start=True, runs=(None, []), delete=True, state=True, more=(), keep=None, tools=True):
         """A whole stage, with a pretend Azure. Returns what was printed, how it ended and what was asked."""
         asked, waiting, known = [], iter(statuses), iter(runs)
         outputs = {name: {"value": name} for name in ("identityPrincipalId", "setupPrincipalId", "registryServer", "registryName", "vaultName", "workspaceName")} | {"databaseHost": {"value": "first-server.postgres.database.azure.com"}}
@@ -72,7 +72,7 @@ class DeployHelpersTest(unittest.TestCase):
             elif "/query" in said:
                 answer = {"tables": [{"rows": [[log]]}]}
             elif "acr repository show" in said:
-                answer = "sha256:0"
+                answer, code = "sha256:0", 0 if tools or "postgres" not in said else 1
             return types.SimpleNamespace(returncode=code, stdout=json.dumps(answer) if "job delete" not in said else "", stderr="no answer")
         with tempfile.TemporaryDirectory() as work, mock.patch.object(deploy.subprocess, "run", az), mock.patch.object(deploy.time, "sleep"), mock.patch.object(deploy.os, "umask"), \
                 mock.patch.object(sys, "argv", ["deploy.py", "--subscription", "s", "--group", "g", "--work", work, "--entra", "e", "--stage", stage, *more]), \
@@ -121,6 +121,23 @@ class DeployHelpersTest(unittest.TestCase):
         _, ended, _, asked = self.run_stage(stage="use-restored", more=("--server", "mistyped"))
         self.assertIn("no database server called mistyped", ended)
         self.assertFalse([said for said in asked if " show " not in said])
+
+    def test_the_database_tools_are_one_exact_image(self):
+        # AT-DEP-01.
+        # A job with the owner's password never runs whatever a name happens to lead to.
+        _, ended, _, asked = self.run_stage("Succeeded", "Succeeded", stage="use-restored", runs=(None, None), more=("--server", "restored"))
+        self.assertIsNone(ended)
+        self.assertRegex(deploy.POSTGRES, r"^sha256:[0-9a-f]{64}$")
+        source = pathlib.Path(deploy.__file__).read_text()
+        self.assertNotIn('"/postgres:', source)
+        guide = (pathlib.Path(deploy.__file__).parents[2] / "docs/guides/azure-setup.md").read_text()
+        self.assertIn("docker.io/library/postgres@" + deploy.POSTGRES, guide)
+        # Without it, nothing is changed, and it says how to fetch it.
+        for stage, more in (("use-restored", ("--server", "restored")), ("check-restore", ("--server", "restored")), ("passwords", ()), ("database", ("--organisation", "Example"))):
+            _, ended, _, asked = self.run_stage(stage=stage, more=more, tools=False)
+            self.assertIn("az acr import", str(ended), stage)
+            self.assertIn(deploy.POSTGRES, ended)
+            self.assertFalse([said for said in asked if " show " not in said and " list " not in said], stage)
 
     def test_a_lost_private_folder_stops_it_before_anything_changes(self):
         for stage in ("app", "database", "migrate"):

@@ -131,6 +131,9 @@ def render_threat_feed(org: str, feed: dict, secret_url: str | None = None, clie
 
 
 # What our first test site called its vault. Keys remember the name they were made with, so a site keeps its own.
+# The database's own tools, version 16. Jobs that use them get the database owner's password, so it's this exact image and
+# not whatever its name leads to on the day. Docker Hub's name for it was postgres:16-alpine on 30 December 2026.
+POSTGRES = "sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93"
 FIRST_LABEL = "yumait-au-key-vault"
 EVENTS = ("approval.requested", "approval.decided", "request.signed", "request.rejected", "request.failed", "request.expired")
 
@@ -466,8 +469,15 @@ def main():
         return out["registryServer"] + "/" + repository + "@" + az("acr", "repository", "show", "-n", out["registryName"], "--image", f"{repository}:{tag}", "--query", "digest")
 
 
+    def postgres():
+        if not az("acr", "repository", "show", "-n", out["registryName"], "--image", "postgres@" + POSTGRES, quiet=True):
+            raise SystemExit("Nothing was changed. Your registry doesn't have the exact database tools that this version of Brigalow uses. Fetch them, then run this again:\n"
+                             f"az acr import --subscription {a.subscription} -n {out['registryName']} --source docker.io/library/postgres@{POSTGRES} -t postgres:16-alpine --force")
+        return out["registryServer"] + "/postgres@" + POSTGRES
+
+
     def psql(name, sql):
-        job(name, out["registryServer"] + "/postgres:16-alpine",
+        job(name, postgres(),
             ["sh", "-c", f'psql "host=$BRIGALOW_DB_HOST user=$BRIGALOW_DB_USER dbname=brigalow sslmode=require" -v ON_ERROR_STOP=1 -v app="$APP_PASSWORD" <<\'SQL\'\n{sql}\nSQL'], database)
 
 
@@ -548,6 +558,9 @@ def main():
 
 
     database = [{"name": "BRIGALOW_DB_HOST", "value": out["databaseHost"]}, {"name": "BRIGALOW_DB_USER", "value": "brigalow_owner"}, {"name": "BRIGALOW_BACKEND", "value": "disabled"}]
+    if a.stage in ("passwords", "check-restore", "use-restored", "database"):
+        # First, because some of these change a password before they need it.
+        postgres()
     if a.stage == "prepare":
         az("group", "create", "-n", sandbox_group, "-l", location, "--tags", "app=brigalow", "purpose=signing-test")
         az("role", "assignment", "create", "--assignee-object-id", website, "--assignee-principal-type", "ServicePrincipal",
@@ -600,7 +613,7 @@ def main():
         server = validate_server_name(a.server, out["databaseHost"])
         sql = (f"BEGIN; SELECT set_config('brigalow.org_id','{state['org']}',true); "
                "SELECT 'Audit entries: '||count(*)||', last: '||max(seq) FROM brigalow.audit_entries; SELECT 'Scripts: '||count(*) FROM brigalow.script_intakes; COMMIT;")
-        job("db-check", out["registryServer"] + "/postgres:16-alpine", ["sh", "-c", f'PGPASSWORD="$APP_PASSWORD" psql "host=$DB user=brigalow_runtime dbname=brigalow sslmode=require" -v ON_ERROR_STOP=1 -At -c "{sql}"'],
+        job("db-check", postgres(), ["sh", "-c", f'PGPASSWORD="$APP_PASSWORD" psql "host=$DB user=brigalow_runtime dbname=brigalow sslmode=require" -v ON_ERROR_STOP=1 -At -c "{sql}"'],
             [{"name": "DB", "value": server + ".postgres.database.azure.com"}])
         print("The counts are in Log Analytics. See SOP 15 in docs/documents.")
     elif a.stage == "use-restored":
