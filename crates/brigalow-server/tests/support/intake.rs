@@ -1828,6 +1828,21 @@ async fn a_file_waits_while_a_service_is_away(
     let done = finished(f, org, id).await;
     assert_eq!(done.state, brigalow_core::policy::RequestState::Signed);
 
+    // Nor does one that stopped during the first try, once. A second time, somebody has to look: it may be this file.
+    for (failure, state) in [("null", "signed"), ("\"signing_interrupted\"", "failed")] {
+        let id = approved("Wait-First-Try.ps1", "1 minute").await;
+        sqlx::query("UPDATE brigalow.sign_requests SET record=jsonb_set(record,'{failure}',$3::text::jsonb),
+                         dispatched=true, claim=gen_random_uuid(), dispatch_at=clock_timestamp() WHERE org_id=$1 AND id=$2")
+            .bind(org).bind(id).bind(failure).execute(&f.admin).await.unwrap();
+        brigalow_server::signing::recover_jobs(&back, org)
+            .await
+            .unwrap();
+        let done = finished(f, org, id).await;
+        assert_eq!(done.state.as_str(), state);
+        let why = (state == "failed").then_some("signing_outcome_unknown");
+        assert_eq!(done.failure.as_deref(), why);
+    }
+
     // While it waits, it can still be stopped, even in the middle of another try. Then nothing signs it.
     for (who, name, why) in [
         (reviewer, "Wait-Stopped.ps1", "approval_denied"),

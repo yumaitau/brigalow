@@ -4,6 +4,8 @@ use brigalow_core::{
     policy::{Policy, RequestState, SignRequest, Submission},
     rbac::Principal,
 };
+/// Why an upload is tried a second time: the server stopped during the first.
+const INTERRUPTED: &str = "signing_interrupted";
 impl Tenant {
     /// What can be signed now. New work first: after a long outage, hundreds of files can become due together, and an urgent
     /// one shouldn't have to wait for them.
@@ -20,8 +22,9 @@ impl Tenant {
         Ok(ids)
     }
     /// Commit exclusive dispatch before external I/O. An expired dispatch is never replayed: it comes back failed. The one
-    /// exception is an upload that was waiting for a service. It's tried again anyway, so a restart in the middle of that
-    /// changes nothing: every try signs the same approved file, and only one can be saved.
+    /// exception is an upload. Every try signs the same approved file, and only one can be saved, so a restart in the middle
+    /// doesn't cost anybody another approval. One that was waiting for a service is tried again as often as it takes. Any
+    /// other gets one more try, in case it's what stopped the server.
     /// One whose key was turned off while it waited comes back rejected. `mark` is new each time, for `hand_back`.
     pub async fn claim_signing_job(
         &self,
@@ -43,7 +46,29 @@ impl Tenant {
             tx.commit().await?;
             return Ok(None);
         };
-        let waited = request.state == RequestState::Signing && request.failure.is_some();
+        let signing = request.state == RequestState::Signing;
+        let mut waited = signing && request.failure.as_deref().is_some_and(|f| f != INTERRUPTED);
+        if dispatched && signing && request.failure.is_none() {
+            let upload: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM brigalow.script_intakes WHERE org_id=$1 AND id=$2)",
+            )
+            .bind(self.org_id)
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if upload {
+                request.failure = Some(INTERRUPTED.into());
+                sqlx::query(
+                    "UPDATE brigalow.sign_requests SET record=$3 WHERE org_id=$1 AND id=$2",
+                )
+                .bind(self.org_id)
+                .bind(id)
+                .bind(Json(&request))
+                .execute(&mut *tx)
+                .await?;
+                waited = true;
+            }
+        }
         if dispatched && !waited {
             request.failure = Some(
                 if request.state == RequestState::Signing {
