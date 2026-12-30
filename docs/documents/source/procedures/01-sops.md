@@ -118,7 +118,13 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
 
    ![A signed script's page](images/signed.png){.part}
 
-   **Then deal with its other versions.** Stopping a file doesn't stop an earlier or later version of it. If there are any, the page says **other files with this name are still signed**. Choose **See every version**, open each one, and stop those with the same problem. Search **Signed files** for the ticket number and the author too, in case it was signed under another name.
+   **Then deal with its other versions.** Stopping a file doesn't stop an earlier or later version of it. If there are any, the page says **other files with this name are still signed**. Choose **See every version**, open each one, and stop those with the same problem. 
+
+   **Then look for its code under other names.** On the stopped file's page, choose **Find files with this code**. It lists every signed file that has all of this one's code, or nothing but some of it, whatever it's called and whoever sent it. Comments and spacing don't count. **Now blocked** beside a name means that one's already stopped. Open each of the others, and stop it if it has the same problem. **Download for Excel** has who uploaded and approved each one, for your report.
+
+   ![Every signed file with the same code, under any name](images/same-code.png){.part}
+
+   If the list says there wasn't time to look inside every file, or the spreadsheet can't be made, search by name and ticket for the older ones. It can't find a script that was rewritten, is bigger than 256 KB, or that Brigalow has deleted. It doesn't look inside programs. So search **Signed files** for the ticket number and the author too.
 
    ![Other versions are still signed](images/other-versions.png){.part}
 
@@ -197,6 +203,7 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
    - Does **Users** say **Check who has these roles**? It shows if anyone is both an administrator and a key custodian, or if there's only one administrator or approver. Put those right.
 4. Change or block people with SOPs 2 and 3.
 5. Look for API tokens nobody needs. **Users** lists the ones that still work under **API tokens**, with who made each one, when it was last used and when it stops working. **See what it did** shows the files it sent, which usually tells you what uses it. If **Last used** says **Not since the last update**, Brigalow doesn't know about earlier use, so always look there first. To turn one off, see the *Administrator Guide*, guide 12.
+6. If pipelines use Brigalow, check that each one's branch is still protected, and that nobody can bypass that (*Administrator Guide*, guide 12). Brigalow can't see it.
 
 **Check it worked.** The list matches what the system owner agreed to.
 
@@ -310,8 +317,10 @@ We rehearsed these steps on a test site in Azure, with a throwaway certificate a
 **Switch to it**
 
 9. As an administrator, open **Policies** and create two policies with the new key, such as `scripts-auto-2027-02` and `scripts-review-2027-02`. Copy the other settings from the ones you use now, which say **In use for uploads**.
+
+    **If builds use API tokens, make their new ones now,** with the new automatic policy's ID (*Administrator Guide*, guide 12). They get nothing signed until step 10, so keep them ready, and don't put them in place yet. **Users** lists the tokens that work now, with who made each one.
 10. Put the new names in `--policies` in `$W/app-command`. If pipelines use Brigalow, put the new automatic policy's ID in `pipelines.json` too. Then run `source "$W/app-command"`. New uploads now use the new key.
-11. Upload a harmless script and check that it's signed with the new certificate. Replace any API tokens, because the old ones stop working.
+11. **Straight away, put the new API tokens in place.** Until then, whatever those builds send ends as **Couldn't finish**, and says that they're set up for a policy that uploads don't use now. Nothing is lost: `Send-ForSigning.ps1` sends the same files again on its next run. On **Users**, an old token says that nothing it sends gets signed. Turn each one off once nothing uses it. Then upload a harmless script, and check that it's signed with the new certificate.
 
 **A week later**
 
@@ -462,6 +471,7 @@ If you can still open Brigalow and you trust the server, start with **Keys**, ch
    - a list of known malware that's more than a week old
    - the Windows sandbox not working, if you use it
    - your SIEM, email or threat lists not working
+   - the website's clock and the database's disagreeing
 
    ![The Overview page with several things to look at](images/overview-alerts.png)
 
@@ -470,6 +480,7 @@ If you can still open Brigalow and you trust the server, start with **Keys**, ch
 
 | If you see | Do this |
 |---|---|
+| **A clock is wrong** | Tell the person who runs the server today. On Azure, both clocks are Microsoft's, so raise it with them. On your own servers, check the time service on each. Until it's fixed, sign-ins may fail, and no request is closed for its certificate |
 | Requests that close soon | Remind the reviewers. **Approvals** says who can decide |
 | Files still checking after 15 minutes | Programs and installers are checked one at a time, so scripts can wait for one or two of them. Scripts being tried on Windows aren't listed until 45 minutes have gone. If nothing moves, see the *Administrator Guide*, "When something goes wrong" |
 | Files that couldn't be finished | Ask for them to be uploaded again. If it keeps happening, see the *Administrator Guide*, "When something goes wrong" |
@@ -619,7 +630,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
 
 **Steps**
 
-1. Note the time, and the version you have now. It's at the bottom of Brigalow's **Help** page, from version 1.83 on. In the folder you installed from, `git describe --tags --always` shows it too. If you had to go back, you'd build that version, and restore the database to this moment if the upgrade had changed it.
+1. Note the time, and the version you have now. It's at the bottom of Brigalow's **Help** page, from version 1.83 on. In the folder you installed from, `git describe --tags --always` shows it too. Versions before 1.81 have no tag, so it shows a short code instead. Use that wherever these steps say `v1.82`. If you had to go back, you'd build that version, and restore the database to this moment if the upgrade had changed it.
 2. Download the audit log as evidence (SOP 13).
 3. Get the version you tested. This lists them, then moves to one:
 
@@ -665,8 +676,10 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    git worktree add ../brigalow-earlier v1.82 && cd ../brigalow-earlier   # the version you had
    ```
 
-2. Go back to the first folder and run `source "$W/app-command"`. If the upgrade didn't change the database, that's all.
-3. If the old version doesn't start and its messages say the database was updated by a newer version, go back to a copy of the database from before the upgrade. Restore it to the time from step 1 and move to it, as in SOP 15. **Anything uploaded, decided or signed since then is lost from Brigalow,** so download the audit log first.
+2. **Take out any option that the version you're going back to doesn't have.** It won't start with a setting it doesn't know. The only one so far is `--gb-a-day`, which came with 1.88. If you use it and you're going back to 1.87 or earlier, take it out of `app-command`, and add `--turn-off gb-a-day` for this one run.
+3. Look at the column *Changes the database?* in `docs/changes.md`, for every version after the one you're going back to.
+   - **If they all say No,** go back to the first folder and run `source "$W/app-command"`. That's all.
+   - **If one says Yes,** the old version can't start on this database, so don't try. Go back to a copy of the database from before the upgrade. Restore it to the time you noted before you upgraded and move to it, as in SOP 15. Before 1.83, Brigalow can't mark the move in its own audit log, so write it in your change record. **Anything uploaded, decided or signed since then is lost from Brigalow,** so download the audit log first.
 
 ::: good
 We did both on Azure on 29 December 2026. The upgrade took 3 minutes, and the site answered every check while it ran. Going back to the earlier version, on another copy of the database, took 6.

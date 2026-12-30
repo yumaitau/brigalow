@@ -26,6 +26,8 @@
 
 5.  Look for API tokens nobody needs. **Users** lists the ones that still work under **API tokens**, with who made each one, when it was last used and when it stops working. **See what it did** shows the files it sent, which usually tells you what uses it. If **Last used** says **Not since the last update**, Brigalow doesn’t know about earlier use, so always look there first. To turn one off, see the *Administrator Guide*, guide 12.
 
+6.  If pipelines use Brigalow, check that each one’s branch is still protected, and that nobody can bypass that (*Administrator Guide*, guide 12). Brigalow can’t see it.
+
 **Check it worked.** The list matches what the system owner agreed to.
 
 **Record.** The spreadsheet with its date, who reviewed it, and what changed. The audit log shows who downloaded it and when.

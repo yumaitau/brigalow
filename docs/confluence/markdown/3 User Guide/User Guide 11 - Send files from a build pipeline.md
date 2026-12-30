@@ -263,7 +263,7 @@ Each run of `Send-ForSigning.ps1` in a pipeline sends one folder, named after it
 
 **Two pipelines in one repository can have the same build number,** because Azure DevOps counts for each pipeline by itself. **Sent by** on the folder’s page says which pipeline it was.
 
-**To see which runs collected a copy,** an administrator or auditor can choose **See who downloaded it** on the file’s page. It gives the number of each run, which is also in that run’s web address in Azure DevOps and GitHub. If nothing has changed since the last build, a run collects the copies it already had signed and sends nothing. So only this page and the audit log show that the run has them, and neither has its ticket number. Look for that in the run itself.
+**To see which runs collected a copy,** an administrator or auditor can choose **See who downloaded it** on the file’s page. It gives the number of each run, which is also in that run’s web address in Azure DevOps and GitHub. If nothing has changed since the last build, a run collects the copies it already had signed and sends nothing. So only this page and the audit log show that the run has them. Both have its ticket number too, if it used `-Ticket` with `Send-ForSigning.ps1` from version 1.90 or later. With an older copy of that script, look for the ticket in the run itself.
 
 ![Two runs that collected the same signed copy](images/downloads-build.png)
 

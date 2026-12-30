@@ -542,6 +542,16 @@ The part in angle brackets is the odd character's code. Here, it's standing in f
 
 Characters nobody can see, and spaces that aren't ordinary ones, are marked in **Source** and in what the checks found. Each is shown by its code, such as `⟨U+200B⟩`. One may be an accident, often from a web page or a document. **A long row of them can be a hidden message** that other code reads, in text that would otherwise look empty. Ask what it's for, and reject the script if nobody can say.
 
+**To take one out of your own script:**
+
+1. On the script's page, read what the checks found. It names the character and its first line, such as *Has a character nobody can see: U+200B, a zero-width space*, on line 12.
+2. Open your original in Visual Studio Code, and press **Ctrl+H**.
+3. Turn on **Use Regular Expression**, the button that looks like `.*`. In **Find**, type a backslash, then `u`, then the code after `U+`: `\u200B`. If the code has five characters, put it in braces: `\u{E0100}`.
+4. For a space that isn't ordinary, type an ordinary space in **Replace**. For anything else, leave **Replace** empty.
+5. Choose **Replace All**, save the file and upload it again. If nothing else needed a reviewer, it's signed straight away.
+
+Some languages need these characters. Persian and several Indian languages use a joiner inside words, and so do some emoji. Those scripts are fine, but a reviewer reads them first. Arabic, Hebrew and Hindi text that doesn't use one is signed as usual.
+
 ![The last line looks empty in most editors. Here, each hidden character is shown](images/hidden-text.png){.part}
 
 Most emoji aren't marked. One that's made by joining others, such as a family, is, because the joiner can't be seen. Text in quotes and comments can be in any language, so only invisible characters are pointed out there. **Source** always shows code in the order PowerShell reads it, so Hebrew and Arabic run from left to right on this page.
@@ -1332,7 +1342,7 @@ Each run of `Send-ForSigning.ps1` in a pipeline sends one folder, named after it
 
 **Two pipelines in one repository can have the same build number,** because Azure DevOps counts for each pipeline by itself. **Sent by** on the folder's page says which pipeline it was.
 
-**To see which runs collected a copy,** an administrator or auditor can choose **See who downloaded it** on the file's page. It gives the number of each run, which is also in that run's web address in Azure DevOps and GitHub. If nothing has changed since the last build, a run collects the copies it already had signed and sends nothing. So only this page and the audit log show that the run has them, and neither has its ticket number. Look for that in the run itself.
+**To see which runs collected a copy,** an administrator or auditor can choose **See who downloaded it** on the file's page. It gives the number of each run, which is also in that run's web address in Azure DevOps and GitHub. If nothing has changed since the last build, a run collects the copies it already had signed and sends nothing. So only this page and the audit log show that the run has them. Both have its ticket number too, if it used `-Ticket` with `Send-ForSigning.ps1` from version 1.90 or later. With an older copy of that script, look for the ticket in the run itself.
 
 ![Two runs that collected the same signed copy](images/downloads-build.png){.part}
 

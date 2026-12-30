@@ -18,6 +18,7 @@
     - a list of known malware that’s more than a week old
     - the Windows sandbox not working, if you use it
     - your SIEM, email or threat lists not working
+    - the website’s clock and the database’s disagreeing
 
     ![The Overview page with several things to look at](images/overview-alerts.png)
 
@@ -29,6 +30,7 @@
 
 | If you see | Do this |
 |----|----|
+| **A clock is wrong** | Tell the person who runs the server today. On Azure, both clocks are Microsoft’s, so raise it with them. On your own servers, check the time service on each. Until it’s fixed, sign-ins may fail, and no request is closed for its certificate |
 | Requests that close soon | Remind the reviewers. **Approvals** says who can decide |
 | Files still checking after 15 minutes | Programs and installers are checked one at a time, so scripts can wait for one or two of them. Scripts being tried on Windows aren’t listed until 45 minutes have gone. If nothing moves, see the *Administrator Guide*, “When something goes wrong” |
 | Files that couldn’t be finished | Ask for them to be uploaded again. If it keeps happening, see the *Administrator Guide*, “When something goes wrong” |

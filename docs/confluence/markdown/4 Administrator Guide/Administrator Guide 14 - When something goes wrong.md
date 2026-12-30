@@ -43,6 +43,7 @@ For the help desk. You need the computer, or someone at it, and the script’s p
 | Microsoft says the reply address doesn’t match | The app registration’s address is wrong | Compare it with the *Azure Deployment Guide*, section 6 |
 | **You don’t have access yet** | No role | Give them one, or add them to a group |
 | Someone in the right group has no roles | They joined after signing in. Or they’re in more than about 200 groups, and Entra ID didn’t list them. Their page on **Users** says if that’s why | Ask them to sign in again. If that doesn’t help, give the role on the **Users** page |
+| Every build stops, and says it’s **set up for a signing policy that uploads don’t use now** | The signing key was replaced, and the build still has its old API token, or its old policy in `pipelines.json` | Steps 10 and 11 of SOP 8 |
 | **Couldn’t finish**, once | A sandbox didn’t start | Ask them to upload it again |
 | **Couldn’t finish**, every time | Sandboxes can’t start. The registry, network or Azure quota may have changed | Look at the sandbox resource group, whose name ends in `-sandbox`. On Azure, search the workspace’s `ContainerAppConsoleLogs` for “checks couldn’t finish”. Each entry has a short code that says which part failed |
 | **What was waiting to be signed no longer matched what was uploaded and approved** | Someone may have changed Brigalow’s database. Nothing was signed | SOP 24, straight away |

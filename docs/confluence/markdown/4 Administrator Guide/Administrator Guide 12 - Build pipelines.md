@@ -13,9 +13,21 @@ There are two ways for a pipeline to sign in:
 
 **Use a short-lived identity if you can.** There’s nothing to steal, renew or forget about.
 
-**A developer who’s also an approver could approve a script they wrote themselves,** if a build sent it. Brigalow knows which build that was, not who wrote what’s in it. The page reminds them, but doesn’t stop them. Have the branch need a second person’s approval before a merge, or name reviewers in the policy who can’t change the repository. `docs/guides/pipelines.md` says more, and covers going back to an earlier release.
+**A developer who’s also an approver could approve a script they wrote themselves,** if a build sent it. Brigalow knows which build that was, not who wrote what’s in it. The page reminds them, but doesn’t stop them. So protect the branch first, as below, or name reviewers in the policy who can’t change the repository. `docs/guides/pipelines.md` says more, and covers going back to an earlier release.
 
-## 12.1 Trust a GitHub pipeline
+## 12.1 Before you trust any pipeline: protect its branch
+
+**Anyone who can change the branch can send files as its pipeline.** A developer who’s also an approver could then approve their own script, because Brigalow only knows which build sent it. Brigalow can’t see how your branches are set up, so check this yourself, before the first build is trusted.
+
+|  | Where | What to choose |
+|----|----|----|
+| Azure DevOps | **Repos**, **Branches**, the three dots beside the branch, **Branch policies** | Turn on **Require a minimum number of reviewers**, with at least 1. Leave **Allow requestors to approve their own changes** off, and turn on **Prohibit the most recent pusher from approving their own changes**. Under **When new changes are pushed**, choose **Reset all code reviewer votes**, or somebody could get a harmless change approved and then add to it. Then look at the branch’s security: nobody should have **Bypass policies when pushing** or **Bypass policies when completing pull requests** |
+| GitHub | The repository’s **Settings**, **Rules**, **Rulesets** | A rule for the branch that needs a pull request, at least 1 approval, and **Require approval of the most recent reviewable push**. Turn on **Dismiss stale pull request approvals when new commits are pushed** too. Leave the bypass list empty |
+| GitLab | **Settings**, **Repository** for the branch, and **Merge requests** for approvals | Protect the branch, let nobody push to it directly, and need an approval from someone other than the author. Some of GitLab’s plans don’t have approvals |
+
+**Then try it.** Have a developer change one line on that branch without anyone’s approval. It should be refused. Then have them get one approved, and push another line before it’s merged. It should need approving again. Keep a picture of the settings with your change record, and look at them again when you review who has access (SOP 5).
+
+## 12.2 Trust a GitHub pipeline
 
 GitHub signs identities for everyone who uses it, so Brigalow has to know exactly which pipeline is yours.
 
@@ -58,15 +70,11 @@ GitHub signs identities for everyone who uses it, so Brigalow has to know exactl
 
 5.  Add `--pipelines "$W/pipelines.json"` to `$W/app-command`, then run it. Leave it there. A later run without it stops and changes nothing.
 
-6.  On GitHub, protect the branch, so changes to it need a review.
-
-> **Warning:** Anyone who can change that branch can send files as this pipeline.
-
 The *User Guide* has the pipeline itself. In Brigalow, its files show as uploaded by **example-org/scripts on GitHub**. The audit log also has its full identity, with the branch.
 
 **If you change your signing policies, change `policy` in this file too.** Otherwise, everything the pipeline sends is rejected.
 
-## 12.2 Trust a GitLab pipeline
+## 12.3 Trust a GitLab pipeline
 
 Follow the steps for GitHub, with this block in `pipelines.json` instead. If you use both, put both in the list. It works with your own GitLab server or gitlab.com, as long as Brigalow can reach it.
 
@@ -96,13 +104,13 @@ All six lines under `trust` are needed, and each has to match exactly. Every one
 - **`ref_protected`** stops people who can push, but can’t change protected branches.
 - **`pipeline_source`** keeps out merge requests, which anyone who can open one could use.
 
-In GitLab, protect the branch under **Settings**, **Repository**. We tested this with a real GitLab server:
+We tested this with a real GitLab server:
 
 ![A push to the trusted branch was signed. A push to another branch, a merge request and a tag were refused. Those show as Passed because our test expected the refusal](images/gitlab-pipelines.png)
 
 *Figure 1. A push to the trusted branch was signed. A push to another branch, a merge request and a tag were refused. Those show as Passed because our test expected the refusal*
 
-## 12.3 Trust an Azure DevOps pipeline
+## 12.4 Trust an Azure DevOps pipeline
 
 It’s for Azure DevOps Services, not Azure DevOps Server. Follow the steps for GitHub, with this block instead:
 
@@ -126,7 +134,7 @@ It’s for Azure DevOps Services, not Azure DevOps Server. Follow the steps for 
 
 **You don’t have to look these up.** The person setting up the pipeline runs it once before you trust it. It stops, and its log has all five values and the address for `issuer`. None of them are secret. Before you add them, check two things with that person:
 
-- `rpo_ref` is the branch you mean, and it’s protected, so changes to it need a review
+- `rpo_ref` is the branch you mean, and you’ve protected it
 - `def_id` is the number after `definitionId=` in the pipeline’s address
 
 All five lines under `trust` are needed. Brigalow won’t start with fewer.
@@ -137,11 +145,11 @@ All five lines under `trust` are needed. Brigalow won’t start with fewer.
 - Limit who can edit the pipeline and push to its branch. The identity doesn’t say which YAML file ran.
 - Use each pipeline with one Brigalow organisation only.
 
-## 12.4 Stop trusting a pipeline
+## 12.5 Stop trusting a pipeline
 
 Take its block out of `pipelines.json` and run `source "$W/app-command"`. If it was the only one, put `--turn-off pipelines` in `app-command` in place of `--pipelines` and its file, run it, then take that out again. The pipeline can’t sign in once the new version of the site has started, which takes a minute or two. The **Users** page doesn’t list these pipelines.
 
-## 12.5 See which pipelines were refused
+## 12.6 See which pipelines were refused
 
 ![A refused pipeline in the audit log](images/audit-refused.png)
 
@@ -162,7 +170,7 @@ The entry also has the run number, so you can find it in the build system.
 
 **Some refusals aren’t recorded.** Nobody can clear the audit log, and anyone on GitHub can get a real identity, so Brigalow limits them. It records the same pipeline and reason once an hour. After 50 in an hour, one entry says there were more. Made-up tokens are refused without an entry, because they could be from anyone.
 
-## 12.6 Create an API token
+## 12.7 Create an API token
 
 A token can upload the same types of file as the person who made it. For a program or installer, the pipeline also has to say where it came from. The *User Guide* shows how.
 
@@ -182,7 +190,7 @@ A token can upload the same types of file as the person who made it. For a progr
 
 **Before it runs out,** the **Overview** warns administrators from 5 days before, and they get an email then and again a day before. Make a new token, put it where the old one was, then turn the old one off. The warning goes when you do. Tokens made to last less than a week don’t have a warning.
 
-## 12.7 Let someone send thousands of files
+## 12.8 Let someone send thousands of files
 
 `Send-ForSigning.ps1` sends a folder of any size from PowerShell, and saves the signed copies. Give the person who runs it:
 
@@ -200,7 +208,7 @@ To run it every night, use a scheduled task with its own service account and a t
 | 2 | Some files are waiting for a reviewer |
 | 3 | Some files were blocked or rejected, or couldn’t be finished |
 
-## 12.8 Let developers sign from Visual Studio Code
+## 12.9 Let developers sign from Visual Studio Code
 
 The same script lets people get one script signed while they’re writing it. **Help** in Brigalow has the steps for them, under **Get a script signed from Visual Studio Code**. It shows only if people can sign in with the Azure CLI, which the *Azure Deployment Guide* sets up.
 
@@ -212,7 +220,7 @@ You can save each of them some work:
 
 Do this again when a new version of Brigalow comes with a new script.
 
-## 12.9 Turn a token off
+## 12.10 Turn a token off
 
 Find its ID on the **Users** page, under **API tokens**. Then, signed in as an administrator:
 

@@ -15,7 +15,7 @@
 
 **Steps**
 
-1.  Note the time, and the version you have now. It’s at the bottom of Brigalow’s **Help** page, from version 1.83 on. In the folder you installed from, `git describe --tags --always` shows it too. If you had to go back, you’d build that version, and restore the database to this moment if the upgrade had changed it.
+1.  Note the time, and the version you have now. It’s at the bottom of Brigalow’s **Help** page, from version 1.83 on. In the folder you installed from, `git describe --tags --always` shows it too. Versions before 1.81 have no tag, so it shows a short code instead. Use that wherever these steps say `v1.82`. If you had to go back, you’d build that version, and restore the database to this moment if the upgrade had changed it.
 
 2.  Download the audit log as evidence (SOP 13).
 
@@ -64,9 +64,12 @@
     git worktree add ../brigalow-earlier v1.82 && cd ../brigalow-earlier   # the version you had
     ```
 
-2.  Go back to the first folder and run `source "$W/app-command"`. If the upgrade didn’t change the database, that’s all.
+2.  **Take out any option that the version you’re going back to doesn’t have.** It won’t start with a setting it doesn’t know. The only one so far is `--gb-a-day`, which came with 1.88. If you use it and you’re going back to 1.87 or earlier, take it out of `app-command`, and add `--turn-off gb-a-day` for this one run.
 
-3.  If the old version doesn’t start and its messages say the database was updated by a newer version, go back to a copy of the database from before the upgrade. Restore it to the time from step 1 and move to it, as in SOP 15. **Anything uploaded, decided or signed since then is lost from Brigalow,** so download the audit log first.
+3.  Look at the column *Changes the database?* in `docs/changes.md`, for every version after the one you’re going back to.
+
+    - **If they all say No,** go back to the first folder and run `source "$W/app-command"`. That’s all.
+    - **If one says Yes,** the old version can’t start on this database, so don’t try. Go back to a copy of the database from before the upgrade. Restore it to the time you noted before you upgraded and move to it, as in SOP 15. Before 1.83, Brigalow can’t mark the move in its own audit log, so write it in your change record. **Anything uploaded, decided or signed since then is lost from Brigalow,** so download the audit log first.
 
 > **Good:** We did both on Azure on 29 December 2026. The upgrade took 3 minutes, and the site answered every check while it ran. Going back to the earlier version, on another copy of the database, took 6.
 

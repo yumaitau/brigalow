@@ -14,6 +14,18 @@ A pipeline can send files to Brigalow and download the signed copies. There are 
 
 Either way, the pipeline can only upload, see its own files and download them once they're signed. It can never approve anything, and risky files still wait for a person.
 
+## Before you trust any pipeline: protect its branch
+
+**Anyone who can change the branch can send files as its pipeline.** A developer who's also an approver could then approve their own script, because Brigalow only knows which build sent it. Brigalow can't see how your branches are set up, so check this yourself, before the first build is trusted.
+
+| | Where | What to choose |
+| --- | --- | --- |
+| Azure DevOps | **Repos**, **Branches**, the three dots beside the branch, **Branch policies** | Turn on **Require a minimum number of reviewers**, with at least 1. Leave **Allow requestors to approve their own changes** off, and turn on **Prohibit the most recent pusher from approving their own changes**. Under **When new changes are pushed**, choose **Reset all code reviewer votes**, or somebody could get a harmless change approved and then add to it. Then look at the branch's security: nobody should have **Bypass policies when pushing** or **Bypass policies when completing pull requests** |
+| GitHub | The repository's **Settings**, **Rules**, **Rulesets** | A rule for the branch that needs a pull request, at least 1 approval, and **Require approval of the most recent reviewable push**. Turn on **Dismiss stale pull request approvals when new commits are pushed** too. Leave the bypass list empty |
+| GitLab | **Settings**, **Repository** for the branch, and **Merge requests** for approvals | Protect the branch, let nobody push to it directly, and need an approval from someone other than the author. Some of GitLab's plans don't have approvals |
+
+**Then try it.** Have a developer change one line on that branch without anyone's approval. It should be refused. Then have them get one approved, and push another line before it's merged. It should need approving again. Keep a picture of the settings with your change record, and look at them again when you review who has access (SOP 5).
+
 ## Trust a GitHub pipeline
 
 GitHub signs identities for everyone who uses it, so Brigalow has to know exactly which pipeline is yours.
@@ -55,8 +67,6 @@ GitHub signs identities for everyone who uses it, so Brigalow has to know exactl
 
 4. Add `--pipelines "$W/pipelines.json"` to `$W/app-command`, then run it. Leave it there. A later run without it stops and changes nothing.
 
-5. On GitHub, protect the branch, so changes to it need a review. **Anyone who can change that branch can send files as this pipeline.**
-
 If you ever change your signing policies, change `policy` in this file too.
 
 ## Trust a GitLab pipeline
@@ -91,7 +101,7 @@ All six lines under `trust` are needed, and each has to match exactly. Every one
 - **`ref_protected`** stops people who can push, but can't change protected branches.
 - **`pipeline_source`** keeps out merge requests, which anyone who can open one could use.
 
-Then follow steps 4 and 5 above. In GitLab, branches are protected under **Settings**, **Repository**.
+Then follow step 4 above.
 
 ## Trust an Azure DevOps pipeline
 
@@ -125,7 +135,7 @@ All five lines under `trust` are needed. Brigalow won't start with fewer.
 - Limit who can edit the pipeline and push to its branch. The identity doesn't say which YAML file ran.
 - Use each pipeline with one Brigalow organisation only.
 
-Then follow step 4 above, and add a branch policy so changes to the branch need a review.
+Then follow step 4 above.
 
 ## Set up the pipeline
 
@@ -274,7 +284,7 @@ In Brigalow, the pipeline shows up as **example-org/scripts on GitHub**, **platf
 
 ### Going back to an earlier release
 
-**`Send-ForSigning.ps1` just works.** It asks Brigalow for what this pipeline has had signed before. If the files haven't changed since, it collects the same signed copies again, even with a newer version signed in between. Nobody has to approve anything, so it works at night too. The audit log says which run collected each copy, by its number. A run that sends nothing doesn't give Brigalow its ticket, so look for that in the run itself.
+**`Send-ForSigning.ps1` just works.** It asks Brigalow for what this pipeline has had signed before. If the files haven't changed since, it collects the same signed copies again, even with a newer version signed in between. Nobody has to approve anything, so it works at night too. The audit log says which run collected each copy, by its number. It has the run's ticket too, if you use `-Ticket` and have `Send-ForSigning.ps1` from version 1.90 or later.
 
 It's different if Brigalow has deleted its copies, if the files were signed with a key that's been turned off, or if another pipeline sent them. Then they're new uploads. An older version sent after a newer one goes to a reviewer, and the build stops with **needs a reviewer** (exit code 2). It doesn't wait or hang.
 
@@ -288,7 +298,7 @@ Two jobs that start together can both send the same file, because neither has be
 
 **Brigalow knows which build sent a file, not who wrote it.** So a developer who's also an approver could approve their own script this way. The approval page says that a build sent it, and asks them not to. To make sure of it:
 
-- have the branch need a second person's approval in GitHub, GitLab or Azure DevOps before anything is merged
+- protect the branch, as in the first section of this guide
 - or name reviewers in the policy who can't change that repository.
 
 ### Keep the pipeline itself safe

@@ -49,8 +49,12 @@ Both keys are connected during the change. Everything is signed with the old one
 **Switch to it**
 
 9.  As an administrator, open **Policies** and create two policies with the new key, such as `scripts-auto-2027-02` and `scripts-review-2027-02`. Copy the other settings from the ones you use now, which say **In use for uploads**.
+
+    **If builds use API tokens, make their new ones now,** with the new automatic policy’s ID (*Administrator Guide*, guide 12). They get nothing signed until step 10, so keep them ready, and don’t put them in place yet. **Users** lists the tokens that work now, with who made each one.
+
 10. Put the new names in `--policies` in `$W/app-command`. If pipelines use Brigalow, put the new automatic policy’s ID in `pipelines.json` too. Then run `source "$W/app-command"`. New uploads now use the new key.
-11. Upload a harmless script and check that it’s signed with the new certificate. Replace any API tokens, because the old ones stop working.
+
+11. **Straight away, put the new API tokens in place.** Until then, whatever those builds send ends as **Couldn’t finish**, and says that they’re set up for a policy that uploads don’t use now. Nothing is lost: `Send-ForSigning.ps1` sends the same files again on its next run. On **Users**, an old token says that nothing it sends gets signed. Turn each one off once nothing uses it. Then upload a harmless script, and check that it’s signed with the new certificate.
 
 **A week later**
 

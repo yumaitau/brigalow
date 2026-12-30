@@ -112,6 +112,8 @@ For an auditor who has a file from a server and has to show who let it be signed
 
 6.  To show that the log hasn’t been changed, get the evidence file and check it, as in the next section.
 
+**If you start from a ticket number instead,** search **Signed files** for it. That finds every file sent with it. If there’s nothing, or something’s missing, search the **Audit log** for it as well: a build that only collected copies that were already signed is there, as **Downloaded a signed file**, with its ticket and run number. Builds that use `Send-ForSigning.ps1` from before version 1.90 don’t give the ticket when they collect. For those, look at the run in the build system.
+
 **If the search finds nothing,** the file was changed after it was signed, or something else signed it. It could also have been signed before Brigalow’s database was restored from a backup. Your SIEM still has that:
 
 ```kusto

@@ -23,17 +23,25 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
 
     *Figure 1. A signed script’s page*
 
-    **Then deal with its other versions.** Stopping a file doesn’t stop an earlier or later version of it. If there are any, the page says **other files with this name are still signed**. Choose **See every version**, open each one, and stop those with the same problem. Search **Signed files** for the ticket number and the author too, in case it was signed under another name.
+    **Then deal with its other versions.** Stopping a file doesn’t stop an earlier or later version of it. If there are any, the page says **other files with this name are still signed**. Choose **See every version**, open each one, and stop those with the same problem.
+
+    **Then look for its code under other names.** On the stopped file’s page, choose **Find files with this code**. It lists every signed file that has all of this one’s code, or nothing but some of it, whatever it’s called and whoever sent it. Comments and spacing don’t count. **Now blocked** beside a name means that one’s already stopped. Open each of the others, and stop it if it has the same problem. **Download for Excel** has who uploaded and approved each one, for your report.
+
+    ![Every signed file with the same code, under any name](images/same-code.png)
+
+    *Figure 2. Every signed file with the same code, under any name*
+
+    If the list says there wasn’t time to look inside every file, or the spreadsheet can’t be made, search by name and ticket for the older ones. It can’t find a script that was rewritten, is bigger than 256 KB, or that Brigalow has deleted. It doesn’t look inside programs. So search **Signed files** for the ticket number and the author too.
 
     ![Other versions are still signed](images/other-versions.png)
 
-    *Figure 2. Other versions are still signed*
+    *Figure 3. Other versions are still signed*
 
 2.  On the file’s page, choose **See who downloaded it**. It lists each person and when, and has the fingerprint of the signed copy, which is the one on people’s computers. The one on the file’s page belongs to the unsigned original.
 
     ![Who downloaded a file, and the fingerprint to look for](images/downloads.png)
 
-    *Figure 3. Who downloaded a file, and the fingerprint to look for*
+    *Figure 4. Who downloaded a file, and the fingerprint to look for*
 
 3.  Tell your security team. Ask them to look for that fingerprint on computers. For a shared folder, `Get-SigningReport.ps1` with `-SignedFiles` finds every copy that’s been blocked (*Administrator Guide*, guide 5). **For an Office file, look for its name as well,** because the fingerprint changes as soon as someone saves the file. **For an installer, look for what it installed too.** Its page lists the files, services and settings.
 
@@ -73,11 +81,11 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
 
         ![A program on the list doesn’t run](images/block-list-program-refused.png)
 
-        *Figure 4. A program on the list doesn’t run*
+        *Figure 5. A program on the list doesn’t run*
 
         ![An installer on the list doesn’t install](images/block-list-installer-refused.png)
 
-        *Figure 5. An installer on the list doesn’t install*
+        *Figure 6. An installer on the list doesn’t install*
 
     4.  Send the `.cip` file to the rest with Intune, or the tool you use for App Control. Group Policy can’t send a second policy.
 

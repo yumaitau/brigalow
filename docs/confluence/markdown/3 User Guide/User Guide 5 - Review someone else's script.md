@@ -131,6 +131,16 @@ The part in angle brackets is the odd character’s code. Here, it’s standing 
 
 Characters nobody can see, and spaces that aren’t ordinary ones, are marked in **Source** and in what the checks found. Each is shown by its code, such as `⟨U+200B⟩`. One may be an accident, often from a web page or a document. **A long row of them can be a hidden message** that other code reads, in text that would otherwise look empty. Ask what it’s for, and reject the script if nobody can say.
 
+**To take one out of your own script:**
+
+1.  On the script’s page, read what the checks found. It names the character and its first line, such as *Has a character nobody can see: U+200B, a zero-width space*, on line 12.
+2.  Open your original in Visual Studio Code, and press **Ctrl+H**.
+3.  Turn on **Use Regular Expression**, the button that looks like `.*`. In **Find**, type a backslash, then `u`, then the code after `U+`: `\u200B`. If the code has five characters, put it in braces: `\u{E0100}`.
+4.  For a space that isn’t ordinary, type an ordinary space in **Replace**. For anything else, leave **Replace** empty.
+5.  Choose **Replace All**, save the file and upload it again. If nothing else needed a reviewer, it’s signed straight away.
+
+Some languages need these characters. Persian and several Indian languages use a joiner inside words, and so do some emoji. Those scripts are fine, but a reviewer reads them first. Arabic, Hebrew and Hindi text that doesn’t use one is signed as usual.
+
 ![The last line looks empty in most editors. Here, each hidden character is shown](images/hidden-text.png)
 
 *Figure 10. The last line looks empty in most editors. Here, each hidden character is shown*

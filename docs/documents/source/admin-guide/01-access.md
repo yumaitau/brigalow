@@ -385,6 +385,8 @@ For an auditor who has a file from a server and has to show who let it be signed
 5. Open **Audit log** and search for the file's name. Choose **Entry** beside the approval to see it exactly as it was stored.
 6. To show that the log hasn't been changed, get the evidence file and check it, as in the next section.
 
+**If you start from a ticket number instead,** search **Signed files** for it. That finds every file sent with it. If there's nothing, or something's missing, search the **Audit log** for it as well: a build that only collected copies that were already signed is there, as **Downloaded a signed file**, with its ticket and run number. Builds that use `Send-ForSigning.ps1` from before version 1.90 don't give the ticket when they collect. For those, look at the run in the build system.
+
 **If the search finds nothing,** the file was changed after it was signed, or something else signed it. It could also have been signed before Brigalow's database was restored from a backup. Your SIEM still has that:
 
 ```kusto
@@ -994,7 +996,19 @@ There are two ways for a pipeline to sign in:
 
 **Use a short-lived identity if you can.** There's nothing to steal, renew or forget about.
 
-**A developer who's also an approver could approve a script they wrote themselves,** if a build sent it. Brigalow knows which build that was, not who wrote what's in it. The page reminds them, but doesn't stop them. Have the branch need a second person's approval before a merge, or name reviewers in the policy who can't change the repository. `docs/guides/pipelines.md` says more, and covers going back to an earlier release.
+**A developer who's also an approver could approve a script they wrote themselves,** if a build sent it. Brigalow knows which build that was, not who wrote what's in it. The page reminds them, but doesn't stop them. So protect the branch first, as below, or name reviewers in the policy who can't change the repository. `docs/guides/pipelines.md` says more, and covers going back to an earlier release.
+
+## Before you trust any pipeline: protect its branch
+
+**Anyone who can change the branch can send files as its pipeline.** A developer who's also an approver could then approve their own script, because Brigalow only knows which build sent it. Brigalow can't see how your branches are set up, so check this yourself, before the first build is trusted.
+
+| | Where | What to choose |
+|---|---|---|
+| Azure DevOps | **Repos**, **Branches**, the three dots beside the branch, **Branch policies** | Turn on **Require a minimum number of reviewers**, with at least 1. Leave **Allow requestors to approve their own changes** off, and turn on **Prohibit the most recent pusher from approving their own changes**. Under **When new changes are pushed**, choose **Reset all code reviewer votes**, or somebody could get a harmless change approved and then add to it. Then look at the branch's security: nobody should have **Bypass policies when pushing** or **Bypass policies when completing pull requests** |
+| GitHub | The repository's **Settings**, **Rules**, **Rulesets** | A rule for the branch that needs a pull request, at least 1 approval, and **Require approval of the most recent reviewable push**. Turn on **Dismiss stale pull request approvals when new commits are pushed** too. Leave the bypass list empty |
+| GitLab | **Settings**, **Repository** for the branch, and **Merge requests** for approvals | Protect the branch, let nobody push to it directly, and need an approval from someone other than the author. Some of GitLab's plans don't have approvals |
+
+**Then try it.** Have a developer change one line on that branch without anyone's approval. It should be refused. Then have them get one approved, and push another line before it's merged. It should need approving again. Keep a picture of the settings with your change record, and look at them again when you review who has access (SOP 5).
 
 ## Trust a GitHub pipeline
 
@@ -1037,11 +1051,6 @@ GitHub signs identities for everyone who uses it, so Brigalow has to know exactl
    All four lines under `trust` are needed, and each has to match exactly. For another pipeline, add another block to `trust`.
 
 5. Add `--pipelines "$W/pipelines.json"` to `$W/app-command`, then run it. Leave it there. A later run without it stops and changes nothing.
-6. On GitHub, protect the branch, so changes to it need a review.
-
-::: warning
-Anyone who can change that branch can send files as this pipeline.
-:::
 
 The *User Guide* has the pipeline itself. In Brigalow, its files show as uploaded by **example-org/scripts on GitHub**. The audit log also has its full identity, with the branch.
 
@@ -1077,7 +1086,7 @@ All six lines under `trust` are needed, and each has to match exactly. Every one
 - **`ref_protected`** stops people who can push, but can't change protected branches.
 - **`pipeline_source`** keeps out merge requests, which anyone who can open one could use.
 
-In GitLab, protect the branch under **Settings**, **Repository**. We tested this with a real GitLab server:
+We tested this with a real GitLab server:
 
 ![A push to the trusted branch was signed. A push to another branch, a merge request and a tag were refused. Those show as Passed because our test expected the refusal](../proof/gitlab/pipelines.png)
 
@@ -1105,7 +1114,7 @@ It's for Azure DevOps Services, not Azure DevOps Server. Follow the steps for Gi
 
 **You don't have to look these up.** The person setting up the pipeline runs it once before you trust it. It stops, and its log has all five values and the address for `issuer`. None of them are secret. Before you add them, check two things with that person:
 
-- `rpo_ref` is the branch you mean, and it's protected, so changes to it need a review
+- `rpo_ref` is the branch you mean, and you've protected it
 - `def_id` is the number after `definitionId=` in the pipeline's address
 
 All five lines under `trust` are needed. Brigalow won't start with fewer.
@@ -1346,6 +1355,7 @@ For the help desk. You need the computer, or someone at it, and the script's pat
 | Microsoft says the reply address doesn't match | The app registration's address is wrong | Compare it with the *Azure Deployment Guide*, section 6 |
 | **You don't have access yet** | No role | Give them one, or add them to a group |
 | Someone in the right group has no roles | They joined after signing in. Or they're in more than about 200 groups, and Entra ID didn't list them. Their page on **Users** says if that's why | Ask them to sign in again. If that doesn't help, give the role on the **Users** page |
+| Every build stops, and says it's **set up for a signing policy that uploads don't use now** | The signing key was replaced, and the build still has its old API token, or its old policy in `pipelines.json` | Steps 10 and 11 of SOP 8 |
 | **Couldn't finish**, once | A sandbox didn't start | Ask them to upload it again |
 | **Couldn't finish**, every time | Sandboxes can't start. The registry, network or Azure quota may have changed | Look at the sandbox resource group, whose name ends in `-sandbox`. On Azure, search the workspace's `ContainerAppConsoleLogs` for "checks couldn't finish". Each entry has a short code that says which part failed |
 | **What was waiting to be signed no longer matched what was uploaded and approved** | Someone may have changed Brigalow's database. Nothing was signed | SOP 24, straight away |
