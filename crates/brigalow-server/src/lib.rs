@@ -1,5 +1,5 @@
 /// The version, as people know it. The documents and the tag have the same number.
-pub const VERSION: &str = "1.99";
+pub const VERSION: &str = "1.100";
 pub mod again;
 pub mod approvals;
 pub mod auth;
@@ -142,6 +142,7 @@ pub fn application(state: AppState) -> Router {
         .route("/orgs/{org}/audit", get(log::page))
         .route("/orgs/{org}/audit/export", get(log::export))
         .route("/orgs/{org}/signed", get(register::page))
+        .route("/orgs/{org}/signed/reviewers", get(register::pairs))
         .route("/orgs/{org}/signed/export", get(register::export))
         .route("/orgs/{org}/signed/block-list", get(again::block_list))
         .route("/orgs/{org}/help", get(help::index_page))

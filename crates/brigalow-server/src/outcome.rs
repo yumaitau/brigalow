@@ -1138,6 +1138,7 @@ mod tests {
             deleted_at: None,
             blocked_since: false,
             request: Some(Progress {
+                policy: Some("scripts-review".into()),
                 state: "rejected".into(),
                 failure: Some("policy_changed".into()),
                 approval: Some(approval),

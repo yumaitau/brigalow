@@ -248,6 +248,98 @@ pub fn mistake(chain: &[Vec<u8>], at: u64) -> Option<String> {
     }
     None
 }
+/// What makes a whole chain unusable, for authorities that were set up long ago: SHA-1, a short key, or an issuer that has
+/// ended. Like `mistake`, it only explains a refusal, and says what to ask for.
+pub fn outdated(chain: &[Vec<u8>], anchors: &[Vec<u8>], at: u64) -> Option<String> {
+    let read = |der: &Vec<u8>| Certificate::from_der(der).ok();
+    let path: Vec<Certificate> = chain.iter().filter_map(read).collect();
+    let top = &path.last()?.tbs_certificate.issuer;
+    let root = anchors
+        .iter()
+        .filter_map(read)
+        .find(|a| a.tbs_certificate.subject == *top);
+    for c in &path {
+        // MD5, SHA-1 with RSA in two spellings, DSA and ECDSA. A root's own signature is never checked.
+        let old = match c.signature_algorithm.oid.to_string().as_str() {
+            "1.2.840.113549.1.1.4" => "MD5",
+            "1.2.840.113549.1.1.5"
+            | "1.3.14.3.2.29"
+            | "1.2.840.10040.4.3"
+            | "1.2.840.10045.4.1" => "SHA-1",
+            _ => continue,
+        };
+        return Some(format!(
+            "The certificate \u{201c}{}\u{201d} is signed with {old}, which can be forged, so Brigalow can\u{2019}t use it. Ask your certificate authority to issue it again with SHA-256. If their server can only do {old}, they have to change that first.",
+            subject(c)
+        ));
+    }
+    for c in path.iter().skip(1).chain(&root) {
+        let info = c.tbs_certificate.subject_public_key_info.to_der().ok()?;
+        let bits = <rsa::PublicKey as rsa::pkcs8::DecodePublicKey>::from_public_key_der(&info)
+            .map(|k| rsa::traits::PublicKeyParts::n(&k).bit_width());
+        if let Ok(bits) = bits.map(|b| b as usize) {
+            if bits < 2048 {
+                return Some(format!(
+                    "Your authority\u{2019}s own certificate \u{201c}{}\u{201d} has a key of only {bits} bits, which can be broken. Brigalow needs 2,048 or more. Ask your certificate authority for one from an issuer with a longer key.",
+                    subject(c)
+                ));
+            }
+        }
+        if at
+            > c.tbs_certificate
+                .validity
+                .not_after
+                .to_unix_duration()
+                .as_secs()
+        {
+            return Some(format!(
+                "Your authority\u{2019}s own certificate \u{201c}{}\u{201d} has ended, so nothing it issued counts any more. Ask your certificate authority for one from an issuer that\u{2019}s still valid.",
+                subject(c)
+            ));
+        }
+    }
+    None
+}
+/// Only the certificates that lead from this one to a root the server knows. Somebody can add others with the right names,
+/// and what's kept goes into every signature and to every computer.
+pub fn leading_to_a_root(chain: &[Vec<u8>], anchors: &[Vec<u8>], at: u64) -> Option<Vec<Vec<u8>>> {
+    let der = |c: &Vec<u8>| rustls_pki_types::CertificateDer::from(c.clone());
+    let (leaf, all) = (
+        der(chain.first()?),
+        anchors.iter().map(der).collect::<Vec<_>>(),
+    );
+    let end = webpki::EndEntityCert::try_from(&leaf).ok()?;
+    let between: Vec<_> = chain.iter().skip(1).map(der).collect();
+    let roots: Vec<_> = all
+        .iter()
+        .filter_map(|c| webpki::anchor_from_trusted_cert(c).ok())
+        .collect();
+    let time = rustls_pki_types::UnixTime::since_unix_epoch(std::time::Duration::from_secs(at));
+    let usage = webpki::KeyUsage::required_if_present(&[0x2b, 6, 1, 5, 5, 7, 3, 3]);
+    let path = end
+        .verify_for_usage(
+            webpki::ALL_VERIFICATION_ALGS,
+            &roots,
+            &between,
+            time,
+            usage,
+            None,
+            None,
+        )
+        .ok()?;
+    let mut kept = vec![chain[0].clone()];
+    kept.extend(path.intermediate_certificates().map(|c| c.der().to_vec()));
+    Some(kept)
+}
+/// The part of a certificate's name that Windows shows as the publisher.
+pub fn publisher(name: &str) -> Option<String> {
+    let name = parse_subject(name).ok()?;
+    let cn: der::asn1::ObjectIdentifier = "2.5.4.3".parse().ok()?;
+    let parts = name.0.iter().flat_map(|r| r.0.iter());
+    let mut all = parts.filter(|a| a.oid == cn).map(|a| a.to_string());
+    let one = all.next_back()?;
+    Some(one.split_once('=').map_or(one.clone(), |(_, v)| v.into()))
+}
 /// Whoever issued the last certificate in an ordered chain. That's what's missing if the server doesn't know who issued it.
 pub fn unknown_issuer(chain: &[Vec<u8>]) -> Option<String> {
     let last = Certificate::from_der(chain.last()?).ok()?;

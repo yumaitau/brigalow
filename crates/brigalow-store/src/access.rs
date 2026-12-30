@@ -319,6 +319,19 @@ impl Tenant {
         tx.commit().await?;
         Ok(at)
     }
+    /// The rules the server has run with, oldest first, each with when it started with them.
+    pub async fn rules(&self) -> Result<Vec<(i64, serde_json::Value)>, Error> {
+        let mut tx = self.begin().await?;
+        let rows = sqlx::query_as(
+            "SELECT (entry->>'at')::bigint/1000, (entry->'details'->'now')::jsonb FROM brigalow.audit_entries
+             WHERE org_id=$1 AND entry->>'action'='settings.changed' ORDER BY seq",
+        )
+        .bind(self.org_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows)
+    }
     /// Records the rules the server is running with, if they aren't the ones it last recorded. They're set outside
     /// Brigalow, so without this somebody could loosen one for a minute and nothing here would say so. True if it did.
     pub async fn note_rules(&self, now: &serde_json::Value) -> Result<bool, Error> {

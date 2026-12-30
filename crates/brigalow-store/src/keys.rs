@@ -1,5 +1,13 @@
 use crate::*;
 use brigalow_core::keys::KeyRecord;
+/// Something somebody did with a key, from the audit log.
+#[derive(Debug, Clone)]
+pub struct KeyEvent {
+    pub actor: String,
+    pub action: String,
+    pub at: i64,
+    pub details: serde_json::Value,
+}
 impl Tenant {
     pub async fn key(&self, id: Uuid) -> Result<Option<KeyRecord>, Error> {
         let mut tx = self.begin().await?;
@@ -103,11 +111,43 @@ impl Tenant {
         tx.commit().await?;
         Ok(())
     }
+    /// What people have done with one key, oldest first: when it was made, and each request and certificate for it.
+    pub async fn key_events(&self, id: Uuid) -> Result<Vec<KeyEvent>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<(String, String, i64, serde_json::Value)> = sqlx::query_as(
+            "SELECT entry->>'actor', entry->>'action', (entry->>'at')::bigint/1000, (entry->'details')::jsonb
+             FROM brigalow.audit_entries
+             WHERE org_id=$1 AND entry->>'subject'=$2 AND entry->>'action' LIKE 'key.%' ORDER BY seq",
+        )
+        .bind(self.org_id)
+        .bind(id.to_string())
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let event = |(actor, action, at, details)| KeyEvent {
+            actor,
+            action,
+            at,
+            details,
+        };
+        Ok(rows.into_iter().map(event).collect())
+    }
     pub async fn update_key(
         &self,
         actor: &str,
         action: &str,
         key: &KeyRecord,
+    ) -> Result<(), Error> {
+        self.update_key_with(actor, action, key, serde_json::Value::Null)
+            .await
+    }
+    /// The same, with the certificate it's about, for the audit log.
+    pub async fn update_key_with(
+        &self,
+        actor: &str,
+        action: &str,
+        key: &KeyRecord,
+        certificate: serde_json::Value,
     ) -> Result<(), Error> {
         let mut tx = self.begin().await?;
         self.lock_audit(&mut tx).await?;
@@ -118,14 +158,13 @@ impl Tenant {
         if changed.rows_affected() != 1 {
             return Err(Error::Conflict);
         }
-        self.append(
-            &mut tx,
-            actor,
-            action,
-            &key.key.id.to_string(),
-            serde_json::json!({"state":key.state,"trust":key.trust,"revision":next.revision}),
-        )
-        .await?;
+        let mut details =
+            serde_json::json!({"state":key.state,"trust":key.trust,"revision":next.revision});
+        if !certificate.is_null() {
+            details["certificate"] = certificate;
+        }
+        self.append(&mut tx, actor, action, &key.key.id.to_string(), details)
+            .await?;
         tx.commit().await?;
         Ok(())
     }

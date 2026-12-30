@@ -39,12 +39,16 @@ pub struct Progress {
     pub approval: Option<Approval>,
     pub closed_at: Option<i64>,
     pub decisions: Vec<Decided>,
+    /// The name of the policy it was made under.
+    #[serde(default)]
+    pub policy: Option<String>,
 }
 /// `Progress` for the row `r` of `sign_requests`, or NULL when there is no such row.
 macro_rules! progress {
     () => {
         "CASE WHEN r.id IS NOT NULL THEN jsonb_build_object(
              'state', r.state, 'failure', r.record->>'failure', 'approval', r.record->'approval',
+             'policy', r.record->'policy'->>'name',
              'closed_at', floor(extract(epoch FROM r.closed_at))::bigint,
              'decisions', coalesce((
                  SELECT jsonb_agg(jsonb_build_object('actor', d.actor, 'decision', d.decision,

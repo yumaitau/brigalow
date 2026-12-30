@@ -358,6 +358,74 @@ pub async fn page(
         .map(Html)
         .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))
 }
+/// How far back **Who approves whom** looks.
+const PAIR_DAYS: i32 = 90;
+pub(crate) struct PairRow {
+    /// Their name, and how they sign in.
+    pub author: (String, String),
+    pub reviewer: (String, String),
+    pub files: i64,
+    /// How many of the reviewer's own files the author approved.
+    pub back: i64,
+    pub quick: i64,
+}
+#[derive(Template)]
+#[template(path = "pairs.html")]
+pub(crate) struct PairsTemplate {
+    pub shell: Shell,
+    pub days: i32,
+    pub rows: Vec<PairRow>,
+}
+/// Each pair, with how often it goes the other way.
+pub(crate) fn pair_rows(pairs: &[brigalow_store::register::Pair], people: &People) -> Vec<PairRow> {
+    let back = |author: &str, reviewer: &str| {
+        let other =
+            |p: &&brigalow_store::register::Pair| p.author == reviewer && p.reviewer == author;
+        pairs.iter().find(other).map_or(0, |p| p.files)
+    };
+    let apart = |actor: &str| {
+        let full = people.full(actor);
+        match full.rsplit_once(" (") {
+            Some((name, login)) => (name.into(), login.trim_end_matches(')').into()),
+            None => (full, String::new()),
+        }
+    };
+    let row = |p: &brigalow_store::register::Pair| PairRow {
+        author: apart(&p.author),
+        reviewer: apart(&p.reviewer),
+        files: p.files,
+        back: back(&p.author, &p.reviewer),
+        quick: p.quick,
+    };
+    pairs.iter().map(row).collect()
+}
+/// Who approves whom, for the people who watch over that. It's numbers only: Brigalow can't know what anybody read, and in a
+/// small team it's normal for two people to approve each other's work.
+pub async fn pairs(
+    State(state): State<AppState>,
+    Path(org): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Html<String>> {
+    let session = reader(&state, org, &headers).await?;
+    let p = &session.principal;
+    if !p.allows(Action::Audit) {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    let tenant = state.store.tenant(org);
+    let pairs = tenant.pairs(PAIR_DAYS).await?;
+    let actors = pairs
+        .iter()
+        .flat_map(|p| [p.author.as_str(), p.reviewer.as_str()]);
+    // Nobody is "you" here, so that it reads the same for whoever looks at it.
+    let people = People::load(&tenant, "", actors).await?;
+    let page = PairsTemplate {
+        shell: Shell::load(&state, org, &session, "scripts").await?,
+        days: PAIR_DAYS,
+        rows: pair_rows(&pairs, &people),
+    };
+    let page = page.render().map(Html);
+    page.map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))
+}
 async fn reader(
     state: &AppState,
     org: Uuid,
@@ -372,13 +440,15 @@ async fn reader(
     }
     Ok(session)
 }
-const HEADINGS: &str = "\u{feff}\"File\",\"Where it was in its folder\",\"Signed (UTC)\",\"Approved by\",\"Uploaded by\",\"Uploaded (UTC)\",\"Ticket or change number\",\"Where it came from\",\"What the checks found\",\"Now\",\"Found since\",\"Last checked again (UTC)\",\"Read since by\",\"Stopped by\",\"SHA-256 of the original\",\"Key\",\"Link\",\"Folder or build\",\"SHA-256 of the signed copy\",\"A newer file with this name was signed (UTC)\"\r\n";
+const HEADINGS: &str = "\u{feff}\"File\",\"Where it was in its folder\",\"Signed (UTC)\",\"Approved by\",\"Uploaded by\",\"Uploaded (UTC)\",\"Ticket or change number\",\"Where it came from\",\"What the checks found\",\"Now\",\"Found since\",\"Last checked again (UTC)\",\"Read since by\",\"Stopped by\",\"SHA-256 of the original\",\"Key\",\"Link\",\"Folder or build\",\"SHA-256 of the signed copy\",\"A newer file with this name was signed (UTC)\",\"Policy\",\"Approvals needed\",\"What was signed without a person then\"\r\n";
 /// One file for a spreadsheet. It names people in full, because whoever reads it may not know them.
 fn row(
     file: &SignedFile,
     versions: Option<&Versions>,
     copies: Option<&Vec<String>>,
     people: &People,
+    // For the people who can see everybody's files. The others only need to know how their own went.
+    rules: Option<&[(i64, serde_json::Value)]>,
     org: Uuid,
     site: &str,
 ) -> String {
@@ -447,6 +517,18 @@ fn row(
         // Nothing until somebody downloads it. Until then, there are no copies.
         copies.map(|c| c.join("; ")).unwrap_or_default(),
         at(versions.and_then(|v| v.newest).map(|(_, at)| at)),
+        rules
+            .and(request.and_then(|r| r.policy.clone()))
+            .unwrap_or_default(),
+        rules
+            .map(|_| request.and_then(|r| r.approval.as_ref()))
+            .map(|a| crate::settings::approvals_needed(a, people))
+            .unwrap_or_default(),
+        rules
+            .zip(file.listed.checked_at)
+            .and_then(|(all, at)| crate::settings::without_a_person(all, intake.project, at))
+            .unwrap_or_default()
+            .into(),
     ];
     let mut line = cells.map(|c| cell(&c)).join(",");
     line += "\r\n";
@@ -483,10 +565,11 @@ pub async fn export(
         Ok::<_, std::io::Error>(Bytes::from_static(HEADINGS.as_bytes()))
     });
     let copies = state.store.tenant(org).signed_copies().await?;
-    let start = (None, state, p, find, site, copies);
+    let rules = std::sync::Arc::new(state.store.tenant(org).rules().await?);
+    let start = (None, state, p, find, site, copies, rules);
     let rest = futures_util::stream::try_unfold(
         start,
-        move |(after, state, p, find, site, copies)| async move {
+        move |(after, state, p, find, site, copies, rules)| async move {
             let failed = || std::io::Error::other("the register is unavailable");
             let tenant = state.store.tenant(org);
             let files = tenant
@@ -506,12 +589,13 @@ pub async fn export(
             let row = |f: &SignedFile| {
                 let versions = versions.get(&f.listed.intake.id);
                 let copies = copies.get(&f.listed.intake.id);
-                row(f, versions, copies, &people, org, &site)
+                let rules = sees_all(&p).then_some(rules.as_slice());
+                row(f, versions, copies, &people, rules, org, &site)
             };
             let text: String = files.iter().map(row).collect();
             Ok(Some((
                 Bytes::from(text),
-                (Some(last), state, p, find, site, copies),
+                (Some(last), state, p, find, site, copies, rules),
             )))
         },
     );

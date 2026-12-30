@@ -356,9 +356,12 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
         "policy.created" => said("created a signing policy"),
         "key.generated" => ("generated a signing key".into(), text("backend")),
         "key.remote_registered" => ("registered a remote signing key".into(), text("backend")),
-        "key.csr" => said("created a certificate signing request"),
-        "key.certificate_imported" => said("imported a certificate chain"),
-        "key.activated" => said("activated a signing key"),
+        "key.csr" => (
+            "created a certificate signing request".into(),
+            text("subject"),
+        ),
+        "key.certificate_imported" => ("loaded a certificate".into(), certificate(d)),
+        "key.activated" => ("activated a signing key".into(), certificate(d)),
         "key.disabled" => said("disabled a signing key"),
         "key.retired" => said("retired a signing key"),
         "organisation.created" => said("set up the organisation"),
@@ -450,7 +453,9 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
             },
         ),
         "threat.cleared" => (
-            "let people use a file again, because a threat list withdrew its entry".into(),
+            // Something else may still block it.
+            "decided that an entry a threat list withdrew doesn\u{2019}t block a file any more"
+                .into(),
             format!(
                 "{}, on the {} list. Reason: \u{201c}{}\u{201d}",
                 text("listed"),
@@ -459,6 +464,21 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
             ),
         ),
         other => said(&other.replace(['.', '_'], " ")),
+    }
+}
+/// Which certificate an entry is about. Nothing for one from before 1.100, or for a key without one.
+fn certificate(d: &serde_json::Value) -> String {
+    let c = &d["certificate"];
+    let text = |key: &str| c[key].as_str().unwrap_or_default();
+    match c["ends"].as_i64() {
+        Some(ends) => format!(
+            "Issued to {} by {}. Ends {}. SHA-256 {}",
+            text("issued_to"),
+            text("issued_by"),
+            When(ends).plain(),
+            text("sha256")
+        ),
+        None => String::new(),
     }
 }
 pub(crate) fn line(

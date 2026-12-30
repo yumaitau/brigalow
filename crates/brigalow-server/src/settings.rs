@@ -83,6 +83,67 @@ pub async fn note(state: AppState) {
         }
     }
 }
+type Remembered = std::collections::HashMap<Uuid, (i64, std::sync::Arc<Vec<(i64, Value)>>)>;
+static REMEMBERED: std::sync::LazyLock<tokio::sync::Mutex<Remembered>> =
+    std::sync::LazyLock::new(Default::default);
+/// Every rule until then. Finding them means reading the whole audit log, and what's in it never changes, so it's only read
+/// again for a file that was checked after the last time.
+pub(crate) async fn rules_until(
+    tenant: &brigalow_store::Tenant,
+    org: Uuid,
+    at: i64,
+) -> Result<std::sync::Arc<Vec<(i64, Value)>>, brigalow_store::Error> {
+    let mut all = REMEMBERED.lock().await;
+    // Two minutes, because new rules are written down just after the server starts with them.
+    if let Some((_, rules)) = all.get(&org).filter(|(read, _)| at + 120 < *read) {
+        return Ok(rules.clone());
+    }
+    let now = crate::auth::now();
+    let rules = std::sync::Arc::new(tenant.rules().await?);
+    all.insert(org, (now, rules.clone()));
+    Ok(rules)
+}
+/// What could be signed in this project without a person reading it, at some time in the past. `None` if that was before
+/// Brigalow wrote it down, which it has since 1.85.
+pub(crate) fn without_a_person(
+    rules: &[(i64, Value)],
+    project: Uuid,
+    at: i64,
+) -> Option<&'static str> {
+    // The first ones are written down just after the server starts, so a file checked in that moment had the same.
+    let then = rules.iter().rev().find(|(from, _)| *from <= at);
+    let (_, then) = then.or_else(|| rules.first().filter(|(from, _)| from - at < 120))?;
+    match then["uploads"][project.to_string()]["without_review"].as_str()? {
+        "nothing" => Some("Nothing. A person had to read every file"),
+        "plain" => Some("Scripts with nothing risky in them"),
+        "reports" => {
+            Some("Scripts with nothing risky in them, and ones that only read about a computer")
+        }
+        _ => None,
+    }
+}
+/// How many people had to approve it, in plain words.
+pub(crate) fn approvals_needed(
+    approval: Option<&brigalow_core::approvals::Approval>,
+    people: &crate::people::People,
+) -> String {
+    let Some(a) = approval else {
+        return "None. The automatic checks were enough".into();
+    };
+    let rule = &a.rule;
+    let count = rule.required;
+    let anyone = rule
+        .approvers
+        .iter()
+        .any(|a| a == brigalow_core::approvals::ANY_REVIEWER);
+    match anyone {
+        true => format!("{count}, from anyone with the Approver role"),
+        false => {
+            let names: Vec<_> = rule.approvers.iter().map(|a| people.full(a)).collect();
+            format!("{count}, from {}", names.join(" or "))
+        }
+    }
+}
 /// What's different, in plain words, for the audit log.
 pub(crate) fn differences(was: &Value, now: &Value) -> Vec<String> {
     let mut said = vec![];
@@ -145,6 +206,27 @@ pub(crate) fn differences(was: &Value, now: &Value) -> Vec<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn at_aud_05_a_file_goes_by_the_rules_of_its_day() {
+        let project = Uuid::from_u128(7);
+        let rules =
+            |without: &str| json!({"uploads":{project.to_string():{"without_review":without}}});
+        let all = [
+            (1_000, rules("nothing")),
+            (2_000, rules("plain")),
+            (3_000, rules("reports")),
+        ];
+        let then = |at| without_a_person(&all, project, at);
+        assert_eq!(
+            then(1_999),
+            Some("Nothing. A person had to read every file")
+        );
+        assert_eq!(then(2_000), Some("Scripts with nothing risky in them"));
+        assert!(then(9_000).unwrap().contains("only read about a computer"));
+        // Just before the first entry is the same start of the server. Long before, nobody wrote it down.
+        assert!(then(950).is_some() && then(500).is_none());
+        assert_eq!(without_a_person(&all, Uuid::from_u128(8), 2_500), None);
+    }
     #[test]
     fn each_rule_that_changed_is_named() {
         let rules = |without: &str, group: &str| {

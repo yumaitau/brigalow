@@ -29,7 +29,7 @@ pub struct Anchor {
     pub tier: TrustTier,
     pub der: Vec<u8>,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Operation {
     Csr,
     Import,
@@ -58,6 +58,8 @@ pub struct Generate {
 pub struct Input {
     pub subject: Option<String>,
     pub chain: Option<Vec<Vec<u8>>>,
+    /// For `activate`: the SHA-256 of the certificate that whoever asks has looked at.
+    pub seen: Option<String>,
 }
 fn service(state: &AppState) -> Result<&KeyService> {
     state
@@ -230,6 +232,7 @@ pub async fn mutate(
             }
             let backend = service.backend.clone();
             let key = record.key.clone();
+            let asked = serde_json::json!({ "subject": subject });
             let csr = tokio::task::spawn_blocking(move || {
                 certificates::csr(backend.as_ref(), &key, &subject)
             })
@@ -237,7 +240,7 @@ pub async fn mutate(
             .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?
             .map_err(crypto)?;
             tenant
-                .record(&p.actor, "key.csr", &id.to_string(), serde_json::json!({}))
+                .record(&p.actor, "key.csr", &id.to_string(), asked)
                 .await?;
             return Ok((StatusCode::OK, Json(serde_json::json!({"csr":csr}))));
         }
@@ -266,7 +269,10 @@ pub async fn mutate(
                     Ok(trust) => trust,
                     Err(error) => {
                         // The status alone would leave whoever is installing with nothing to go on.
-                        let Some(why) = certificates::unsupported(&chain, &all_roots) else {
+                        let why = certificates::mistake(&chain, at)
+                            .or_else(|| certificates::outdated(&chain, &all_roots, at))
+                            .or_else(|| certificates::unsupported(&chain, &all_roots));
+                        let Some(why) = why else {
                             return Err(crypto(error));
                         };
                         let status = StatusCode::UNPROCESSABLE_ENTITY;
@@ -301,11 +307,27 @@ pub async fn mutate(
             } else {
                 trust
             };
-            record.chain = chain;
+            record.chain = crate::manage::kept(service, record.anchor.as_deref(), chain, at);
             record.state = KeyState::Certified;
             "key.certificate_imported"
         }
         Operation::Activate => {
+            // Somebody else may have loaded another certificate since, and it can't be changed after this. Commands from before
+            // 1.100 don't say which one they mean, so then it has to be the one that the same person loaded.
+            let right = match &input.seen {
+                Some(seen) => crate::manage::same_print(seen, &record.chain),
+                None => crate::manage::loaded_by(&tenant, id, &p.actor).await?,
+            };
+            let ended = crate::manage::has_ended(&record, crate::auth::now());
+            if !record.chain.is_empty() && (!right || ended) {
+                let status = StatusCode::CONFLICT;
+                let mut body = crate::web::refusal(status);
+                body["message"] = match ended {
+                    true => "The certificate has ended. Load a new one.".into(),
+                    false => "Somebody else loaded the certificate that this key has now. Look at it on the key\u{2019}s page. If it\u{2019}s right, activate the key there, or send its SHA-256 as \"seen\".".into(),
+                };
+                return Ok((status, Json(body)));
+            }
             if !record.activate() {
                 return Err(WebError(StatusCode::CONFLICT));
             }
@@ -342,7 +364,18 @@ pub async fn mutate(
             "key.retired"
         }
     };
-    tenant.update_key(&p.actor, action, &record).await?;
+    let certificate = match operation {
+        Operation::Import | Operation::Activate => {
+            crate::manage::certificate_details(&record.chain)
+        }
+        _ => serde_json::Value::Null,
+    };
+    tenant
+        .update_key_with(&p.actor, action, &record, certificate)
+        .await?;
+    if operation == Operation::Activate {
+        crate::manage::tell_of_activation(&tenant, &p.actor, &record).await?;
+    }
     // DB authority is revoked first. A backend error cannot leave signing enabled in Brigalow.
     if matches!(operation, Operation::Disable | Operation::Retire) {
         let backend = service.backend.clone();

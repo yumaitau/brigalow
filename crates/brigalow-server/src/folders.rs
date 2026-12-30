@@ -1295,6 +1295,7 @@ mod tests {
                     created_at: now - 60,
                     checked_at: Some(now - 30),
                     request: Some(Progress {
+                        policy: Some("scripts-review".into()),
                         state: state.into(),
                         failure: None,
                         closed_at: (state == "signed").then_some(now),

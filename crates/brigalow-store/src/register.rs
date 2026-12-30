@@ -217,6 +217,16 @@ pub struct Versions {
     /// How many different files there are besides this one that people can still use.
     pub others: usize,
 }
+/// How often one person approved another's files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pair {
+    /// Whoever uploaded them. For a file sent with an API token, whoever made the token.
+    pub author: String,
+    pub reviewer: String,
+    pub files: i64,
+    /// How many of those were approved within a minute of being ready to read.
+    pub quick: i64,
+}
 impl Tenant {
     /// What else was signed under the names of these signed files. `submitter` limits it to one person's own uploads.
     pub async fn versions(
@@ -320,6 +330,32 @@ impl Tenant {
             }
         }
         Ok(out)
+    }
+    /// Who approved whose files in the last `days` days, counting signed ones, most first.
+    pub async fn pairs(&self, days: i32) -> Result<Vec<Pair>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<(String, String, i64, i64)> = sqlx::query_as(
+            "SELECT coalesce(i.record->'principal'->>'credential_owner', i.submitter), d.actor, count(*),
+                    count(*) FILTER (WHERE d.decided_at < greatest(i.checked_at, i.created_at) + interval '1 minute')
+             FROM brigalow.approval_decisions d
+             JOIN brigalow.sign_requests r ON r.org_id=d.org_id AND r.id=d.request_id AND r.state='signed'
+             JOIN brigalow.script_intakes i ON i.org_id=r.org_id AND i.id=r.id
+             WHERE d.org_id=$1 AND d.decision='approve' AND d.decided_at > clock_timestamp()-make_interval(days=>$2)
+               AND coalesce(r.record->'approval'->'decisions' ? d.actor, true)
+             GROUP BY 1, 2 ORDER BY 3 DESC, 1, 2 LIMIT 1000",
+        )
+        .bind(self.org_id)
+        .bind(days)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let pair = |(author, reviewer, files, quick)| Pair {
+            author,
+            reviewer,
+            files,
+            quick,
+        };
+        Ok(rows.into_iter().map(pair).collect())
     }
     /// The most recently signed first. `after` is the last one already seen.
     pub async fn signed(

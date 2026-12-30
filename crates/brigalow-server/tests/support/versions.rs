@@ -115,6 +115,23 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
     assert_eq!(find(old)[prints], format!("{:x}", Sha256::digest(&copy)));
     assert!(!find(old)[newer].is_empty() && find(new)[newer].is_empty());
     assert_eq!(find(new)[prints], "", "nobody has a copy of it yet");
+    // An auditor also needs the rules it was signed under. Whoever only uploads doesn't get them: they'd say what isn't read.
+    let ours = [
+        "Policy",
+        "Approvals needed",
+        "What was signed without a person then",
+    ];
+    assert!(ours.iter().all(|c| find(old)[*c].is_empty()));
+    let all = rows(
+        &read(
+            admin.clone(),
+            format!("/orgs/{org}/signed/export?q=versions"),
+        )
+        .await,
+    );
+    let one = all.iter().find(|r| r["Link"].ends_with(&old.to_string()));
+    let one = one.unwrap();
+    assert!(!one["Policy"].is_empty() && one["Approvals needed"].starts_with("None."));
 
     // Sending the old one again needs a person, even though nothing in it is risky, and they're told what it would do.
     let back = send(f, other, "Get-Versions.ps1", first).await;
@@ -381,6 +398,20 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
     assert!(next.contains("Opens the payroll share") && !next.contains("by mistake"));
     withdraw_waiting(f, last).await;
 
+    // Who approves whom is for the people who watch over that, and it says who, not only how often.
+    let pairs = format!("/orgs/{org}/signed/reviewers");
+    for (who, status) in [(author, 403), (reviewer, 403), (admin, 200)] {
+        assert_eq!(fetch(f, who, &pairs).await.0, status);
+    }
+    let counted = tenant_pairs(f, org).await;
+    let shown = page_of(f, admin, &pairs).await;
+    for pair in &counted {
+        assert!(shown.contains(&format!("data-number>{}</td>", pair.files)));
+    }
+    assert!(counted
+        .iter()
+        .any(|p| p.author.contains("script-author") && p.files > 0 && p.quick > 0));
+
     // A reviewer who approves the correction first, and the file it corrects after that, doesn't make the wrong one the newest.
     let mut sent = vec![];
     for content in [&b"RISKY wrong\r\n"[..], b"RISKY right\r\n"] {
@@ -589,4 +620,10 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
     .execute(&f.admin)
     .await
     .unwrap();
+}
+async fn tenant_pairs(f: &Fixture, org: Uuid) -> Vec<brigalow_store::register::Pair> {
+    f.store.tenant(org).pairs(90).await.unwrap()
+}
+async fn page_of(f: &Fixture, who: &Who, path: &str) -> String {
+    String::from_utf8(fetch(f, who, path).await.2).unwrap()
 }

@@ -4200,7 +4200,7 @@ async fn at_ops_02_per_credential_rate_limits_and_audit() {
 }
 
 #[tokio::test]
-async fn keys_and_policies_web_ui_enforces_custodian_and_admin_roles() {
+async fn at_key_04_10_keys_and_policies_web_ui() {
     let f = fixture().await;
     let org = f.orgs[0];
     let project = f.objects[0][0];
@@ -4323,6 +4323,125 @@ async fn keys_and_policies_web_ui_enforces_custodian_and_admin_roles() {
         form_post(f.router.clone(), key_url.clone(), &custodian.0, act_body).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("Key activated"));
+
+    // Two people work on one key. Whoever activates it gets the certificate they looked at, or nothing. The log says which
+    // one it was, and everybody who looks after keys hears.
+    let ask = |fields: Vec<(&'static str, String)>, url: String| {
+        let mut all = vec![("csrf", custodian.1.clone())];
+        all.extend(fields);
+        let form = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(all)
+            .finish();
+        form_post(f.router.clone(), url, &custodian.0, form)
+    };
+    for (who, role) in [
+        ("drew-key", Role::OrgAdmin),
+        ("cam-key", Role::KeyCustodian),
+        ("sam-key", Role::Submitter),
+    ] {
+        f.store
+            .tenant(org)
+            .remember_person(who, who, Some(&format!("{who}@example.test")), &[role])
+            .await
+            .unwrap();
+    }
+    let new = vec![
+        ("project", project.to_string()),
+        ("algorithm", "p256".into()),
+        ("purpose", "test".into()),
+    ];
+    let (_, location, _) = ask(new, format!("/orgs/{org}/keys")).await;
+    let shared = location.unwrap().replace("?done=key", "");
+    let asked = vec![
+        ("do", "csr".into()),
+        ("subject", "CN=Shared Key, O=Brigalow".into()),
+    ];
+    let (_, _, html) = ask(asked, shared.clone()).await;
+    let begin = html.find("-----BEGIN CERTIFICATE REQUEST-----").unwrap();
+    let end = html[begin..]
+        .find("-----END CERTIFICATE REQUEST-----")
+        .unwrap()
+        + 33;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.csr"), &html[begin..begin + end]).unwrap();
+    std::fs::write(dir.path().join("a.ext"), "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=codeSigning\n").unwrap();
+    let openssl = |args: &str| {
+        let done = std::process::Command::new("openssl")
+            .args(args.split(' '))
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{args}: {done:?}");
+    };
+    openssl(
+        "req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 30 -subj /CN=Anyone",
+    );
+    let mut seen = vec![];
+    for days in [100, 200] {
+        openssl(&format!("x509 -req -in a.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days {days} -extfile a.ext -out {days}.pem"));
+        let pem = std::fs::read_to_string(dir.path().join(format!("{days}.pem"))).unwrap();
+        let (status, _, html) = ask(
+            vec![("do", "import".into()), ("chain_pem", pem)],
+            shared.clone(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let (_, rest) = html.split_once("name=\"seen\" value=\"").unwrap();
+        seen.push(rest.split('"').next().unwrap().to_string());
+    }
+    assert_ne!(seen[0], seen[1]);
+    // Nor through the API, for somebody who didn't load it. Whoever did can say which one they mean, or leave it out.
+    let second = role_session(&f, "custodian-two", vec![Role::KeyCustodian]).await;
+    let api = format!(
+        "/v1/orgs/{org}/keys/{}/activate",
+        shared.rsplit('/').next().unwrap()
+    );
+    for body in [json!({}), json!({ "seen": seen[0] })] {
+        let (status, _, said) = json_as(&f, &api, &second, body).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{said}");
+        assert!(
+            said.contains("Somebody else loaded the certificate"),
+            "{said}"
+        );
+    }
+    for (print, status) in [(&seen[0], 409), (&String::new(), 409), (&seen[1], 200)] {
+        let fields = vec![("do", "activate".into()), ("seen", print.clone())];
+        let (answer, _, html) = ask(fields, shared.clone()).await;
+        assert_eq!(answer, status, "{html}");
+        assert_eq!(
+            html.contains("Somebody has loaded another certificate"),
+            status == 409
+        );
+    }
+    let shared_id = shared.rsplit('/').next().unwrap();
+    let logged: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT entry->>'action', entry->'details'->'certificate'->>'sha256' FROM brigalow.audit_entries
+         WHERE org_id=$1 AND entry->>'subject'=$2 ORDER BY seq",
+    )
+    .bind(org)
+    .bind(shared_id)
+    .fetch_all(&f.admin)
+    .await
+    .unwrap();
+    let print = |s: &String| Some(s.replace(':', "").to_lowercase());
+    let of = |action: &str| -> Vec<_> {
+        let ours = logged.iter().filter(|(a, _)| a == action);
+        ours.map(|(_, p)| p.clone()).collect()
+    };
+    assert_eq!(
+        of("key.certificate_imported"),
+        [print(&seen[0]), print(&seen[1])]
+    );
+    assert_eq!(of("key.activated"), [print(&seen[1])]);
+    let told: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM brigalow.outbox WHERE org_id=$1 AND kind='key-active' AND subject=$2 AND actor LIKE '%-key'",
+    )
+    .bind(org)
+    .bind(shared_id)
+    .fetch_one(&f.admin)
+    .await
+    .unwrap();
+    assert_eq!(told, 2);
 
     // Submitter cannot create a policy via the web UI.
     let pol_body = url::form_urlencoded::Serializer::new(String::new())

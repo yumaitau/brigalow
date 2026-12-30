@@ -139,6 +139,8 @@
 <div class="actions">{% if self.on_hold() %}<button data-slot="button" data-variant="destructive" name="do" value="end" type="submit">End the hold</button>{% else %}<button data-slot="button" name="do" value="hold" type="submit">Put on hold</button>{% endif %}<button data-slot="button" type="button" popovertarget="hold" popovertargetaction="hide">Cancel</button></div>
 </form>
 </div>{% endif %}
+{% if let Some((policy, needed, without)) = &rules %}<section class="panel" aria-labelledby="rules-heading"><div class="panel-header"><h2 id="rules-heading">The rules it was signed under</h2><p>As they were then, whatever they are now.{% if shell.can_audit %} <a href="/orgs/{{ shell.org }}/audit?group=settings">See every change to them</a>{% endif %}</p></div>
+<dl class="details"><dt>Policy</dt><dd><code>{{ policy }}</code></dd><dt>Approvals needed</dt><dd>{{ needed }}</dd><dt>Signed without a person</dt><dd>{% if let Some(w) = without %}{{ w }}{% else %}Not known. Brigalow didn’t keep that yet{% endif %}</dd></dl></section>{% endif %}
 {% if can_take_back %}<section class="panel" aria-labelledby="mistake-heading">
 <div class="panel-header panel-header-row"><div><h2 id="mistake-heading">Rejected the wrong file?</h2><p>If it was a mistake, say so. {{ who }} can then send it again unchanged, and a reviewer has to decide again. Your rejection stays in the audit log.</p></div><button data-slot="button" type="button" popovertarget="mistake">It was a mistake</button></div>
 </section>

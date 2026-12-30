@@ -21,7 +21,10 @@
       }
       const bytes = new Uint8Array(await file.arrayBuffer());
       const text = new TextDecoder().decode(bytes);
-      if (text.includes("PRIVATE KEY-----")) return secret(file.name);
+      // A .pfx file can have any name. It starts with a sequence and version 3, which no certificate does.
+      const start = bytes[1] < 0x80 ? 2 : 2 + (bytes[1] & 0x7f);
+      const pfx = bytes[0] === 0x30 && bytes[start] === 2 && bytes[start + 1] === 1 && bytes[start + 2] === 3;
+      if (pfx || text.includes("PRIVATE KEY-----")) return secret(file.name);
       if (text.includes("-----BEGIN ")) {
         parts.push(text.trim());
       } else {

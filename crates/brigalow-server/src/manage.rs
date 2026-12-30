@@ -222,7 +222,7 @@ pub(crate) async fn to_replace(state: &AppState, org: Uuid) -> Result<usize> {
     Ok(ending.len())
 }
 
-fn short_id(id: Uuid) -> String {
+pub(crate) fn short_id(id: Uuid) -> String {
     let s = id.to_string();
     s[..8].to_string()
 }
@@ -303,6 +303,12 @@ pub(crate) struct CertView {
     pub ekus: String,
 }
 
+/// A certificate request that somebody has made. It isn't kept, but another one for the same key is just as good.
+pub(crate) struct Asked {
+    pub who: String,
+    pub at: When,
+    pub subject: Option<String>,
+}
 /// A public certificate that every computer needs, as a file.
 pub(crate) struct ForComputers {
     pub name: String,
@@ -412,6 +418,14 @@ pub(crate) struct KeyTemplate {
     pub can_import: bool,
     pub can_activate: bool,
     pub activate_hint: Option<String>,
+    /// The certificate this page shows, for `KeyActionForm::seen`.
+    pub seen: String,
+    /// Who asked for a certificate last, when and for which name, until there's one that's in use.
+    pub asked: Option<Asked>,
+    /// Who loaded the certificate, and when.
+    pub loaded: Option<(String, When)>,
+    /// What to look at before activating it.
+    pub doubts: Vec<String>,
     pub can_disable: bool,
     pub can_retire: bool,
     pub csr_pem: Option<String>,
@@ -698,6 +712,25 @@ impl KeyTemplate {
     async fn counted(mut self, state: &AppState, p: &Principal) -> Result<Self> {
         let tenant = state.store.tenant(p.org_id);
         self.lists_files = crate::intake::sees_all(p);
+        if self.can_import && !self.managed {
+            let events = tenant.key_events(self.id).await?;
+            let last = |action: &str| events.iter().rev().find(|e| e.action == action);
+            let actors = events.iter().map(|e| e.actor.as_str());
+            let people = crate::people::People::load(&tenant, &p.actor, actors).await?;
+            let asked = last("key.csr");
+            let subject = asked.and_then(|e| e.details["subject"].as_str());
+            if let Some(record) = tenant.key(self.id).await? {
+                self.doubts = doubts(&record.chain, subject, auth::now());
+            }
+            self.asked = asked.map(|e| Asked {
+                who: crate::people::starting(&people.mention(&e.actor)),
+                at: When(e.at),
+                subject: subject.map(Into::into),
+            });
+            self.loaded = last("key.certificate_imported")
+                .filter(|_| !self.certs.is_empty())
+                .map(|e| (people.mention(&e.actor), When(e.at)));
+        }
         if self.active && !self.renews && !self.attests {
             let record = tenant.key(self.id).await?;
             let anchors = state.keys.iter().flat_map(|s| &s.anchors);
@@ -877,6 +910,10 @@ pub(crate) fn key_detail_view(
         can_import: can_certify,
         can_activate,
         activate_hint,
+        seen: certificate_print(&record.chain),
+        asked: None,
+        loaded: None,
+        doubts: vec![],
         can_disable: record.state != KeyState::Retired,
         can_retire: record.state == KeyState::Disabled,
         csr_pem,
@@ -1502,17 +1539,31 @@ pub struct KeyActionForm {
     subject: String,
     #[serde(default)]
     chain_pem: String,
+    /// The fingerprint of the certificate they were looking at.
+    #[serde(default)]
+    seen: String,
 }
 
+/// Whether this is a PKCS #12 file, `.pfx` or `.p12`, whatever it's called. It starts with a sequence and version 3, which no
+/// certificate does.
+fn is_a_key_file(der: &[u8]) -> bool {
+    let header = match der.get(1) {
+        Some(n) if *n < 0x80 => 2,
+        Some(n) => 2 + usize::from(n & 0x7f),
+        None => return false,
+    };
+    der[0] == 0x30 && der.get(header..header + 3) == Some(&[2, 1, 3])
+}
 /// The certificates in what someone pasted, or in the files they chose. It takes what authorities really send: one or more
 /// certificates, or a whole chain in one block. Windows calls both of those CERTIFICATE.
 pub(crate) fn parse_pem_chain(pem: &str) -> std::result::Result<Vec<Vec<u8>>, &'static str> {
     use base64::{engine::general_purpose::STANDARD, Engine};
     use der::{Decode, Encode};
-    const UNREADABLE: &str = "One of those certificates can\u{2019}t be read. Copy it again.";
+    const UNREADABLE: &str = "That isn\u{2019}t a certificate, or part of it is missing. If you chose a file, check that it\u{2019}s the one your authority sent, and not an email or a web page. If you pasted text, copy all of it, from BEGIN to END.";
+    const SECRET: &str = "That has a private key in it. Brigalow didn\u{2019}t keep it, and never needs one: its own key stays in the vault. Paste only the certificate that your authority issued from the request on this page.";
     // Whoever has that key can sign as them, so they need to hear it wasn't kept here, and that it isn't needed.
     if pem.contains("PRIVATE KEY-----") {
-        return Err("That has a private key in it. Brigalow didn\u{2019}t keep it, and never needs one: its own key stays in the vault. Paste only the certificate that your authority issued from the request on this page.");
+        return Err(SECRET);
     }
     let mut chain = Vec::new();
     let mut rest = pem;
@@ -1538,6 +1589,9 @@ pub(crate) fn parse_pem_chain(pem: &str) -> std::result::Result<Vec<Vec<u8>>, &'
             return Err("One of those certificates is too big.");
         }
         let bytes = STANDARD.decode(body).map_err(|_| UNREADABLE)?;
+        if is_a_key_file(&bytes) {
+            return Err(SECRET);
+        }
         let found = match x509_cert::Certificate::from_der(&bytes) {
             Ok(one) => vec![one.to_der().map_err(|_| UNREADABLE)?],
             Err(_) => certificates::bundled(&bytes).ok_or(UNREADABLE)?,
@@ -1562,6 +1616,126 @@ pub(crate) fn parse_pem_chain(pem: &str) -> std::result::Result<Vec<Vec<u8>>, &'
     Ok(chain)
 }
 
+/// What a key keeps of a chain: only what leads to the root it's trusted by. With another root in the settings, the way to
+/// that one could be shorter, and computers that only have this one would miss a step.
+pub(crate) fn kept(
+    service: &KeyService,
+    anchor: Option<&str>,
+    chain: Vec<Vec<u8>>,
+    at: u64,
+) -> Vec<Vec<u8>> {
+    let root = service
+        .anchors
+        .iter()
+        .find(|a| Some(a.name.as_str()) == anchor);
+    root.and_then(|a| certificates::leading_to_a_root(&chain, std::slice::from_ref(&a.der), at))
+        .unwrap_or(chain)
+}
+/// Whether this is the fingerprint of a key's certificate, however somebody wrote it.
+pub(crate) fn same_print(seen: &str, chain: &[Vec<u8>]) -> bool {
+    let plain = |s: &str| -> String {
+        let digits = s.chars().filter(char::is_ascii_hexdigit);
+        digits.map(|c| c.to_ascii_lowercase()).collect()
+    };
+    plain(seen).len() == 64 && plain(seen) == plain(&certificate_print(chain))
+}
+/// Whether this person loaded the certificate that a key has now.
+pub(crate) async fn loaded_by(
+    tenant: &brigalow_store::Tenant,
+    key: Uuid,
+    actor: &str,
+) -> Result<bool> {
+    let events = tenant.key_events(key).await?;
+    let mut loaded = events
+        .iter()
+        .rev()
+        .filter(|e| e.action == "key.certificate_imported");
+    Ok(loaded.next().is_some_and(|e| e.actor == actor))
+}
+/// The key here that one of these certificates is for, if there is one, and whether it's still waiting for it. Two people can
+/// each have started with a key, and somebody replacing a certificate can choose last year's file.
+async fn elsewhere(tenant: &brigalow_store::Tenant, sent: &str) -> Result<Option<(Uuid, bool)>> {
+    use der::{Decode, Encode};
+    let public = |der: &Vec<u8>| {
+        let c = x509_cert::Certificate::from_der(der).ok()?;
+        c.tbs_certificate.subject_public_key_info.to_der().ok()
+    };
+    let sent: Vec<_> = parse_pem_chain(sent)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(public)
+        .collect();
+    let mut keys = tenant.keys().await?.into_iter();
+    Ok(keys.find(|k| sent.contains(&k.public_key)).map(|k| {
+        let waits = matches!(k.state, KeyState::Generated | KeyState::Certified);
+        (k.key.id, waits)
+    }))
+}
+/// What the audit log says about a certificate, so that nobody can swap one without leaving a trace.
+pub(crate) fn certificate_details(chain: &[Vec<u8>]) -> serde_json::Value {
+    let Some(c) = certificates::inspect_chain(chain).into_iter().next() else {
+        return serde_json::Value::Null;
+    };
+    serde_json::json!({"issued_to":c.subject,"issued_by":c.issuer,"serial":c.serial_hex,"sha256":c.sha256_hex.replace(':', "").to_lowercase(),
+        "starts":c.not_before,"ends":c.not_after})
+}
+/// The fingerprint of a key's certificate, for making sure that the one somebody activates is the one they looked at.
+fn certificate_print(chain: &[Vec<u8>]) -> String {
+    let read = certificates::inspect_chain(chain).into_iter().next();
+    read.map(|c| c.sha256_hex).unwrap_or_default()
+}
+/// What to look at before activating a key, because the certificate can't be changed afterwards.
+pub(crate) fn doubts(chain: &[Vec<u8>], asked: Option<&str>, now: i64) -> Vec<String> {
+    let Some(c) = certificates::inspect_chain(chain).into_iter().next() else {
+        return vec![];
+    };
+    let mut all = vec![];
+    let (got, asked) = (
+        certificates::publisher(&c.subject),
+        asked.and_then(certificates::publisher),
+    );
+    if let (Some(got), Some(asked)) = (&got, &asked) {
+        if !got.eq_ignore_ascii_case(asked) {
+            all.push(format!("It\u{2019}s issued to \u{201c}{got}\u{201d}, and you asked for \u{201c}{asked}\u{201d}. Windows shows people that name as the publisher. If it\u{2019}s wrong, ask your authority to issue it again from the same request, and to keep the name that\u{2019}s in it. Microsoft\u{2019}s authority does that when its template says \u{201c}Supply in the request\u{201d}."));
+        }
+    }
+    let left = (c.not_after - now) / 86_400;
+    if c.not_after <= now {
+        all.push("It has ended, so the key can\u{2019}t sign with it. Ask your authority for a new one, from the same request, and load that.".into());
+    } else if left < 60 {
+        let days = if left == 1 {
+            "1 day".into()
+        } else {
+            format!("{left} days")
+        };
+        all.push(format!("It ends in {days}. Then you\u{2019}d need a new key and a new certificate. Ask your authority for one that lasts a year, or as long as their rules allow."));
+    }
+    all
+}
+/// Tells every administrator and key custodian that a key can sign now, and with which certificate. If somebody has taken over
+/// one of their accounts, the others hear.
+pub(crate) async fn tell_of_activation(
+    tenant: &brigalow_store::Tenant,
+    by: &str,
+    record: &KeyRecord,
+) -> Result<()> {
+    let mut details = certificate_details(&record.chain);
+    if details.is_null() {
+        return Ok(());
+    }
+    details["by"] = by.into();
+    let id = record.key.id.to_string();
+    for user in tenant.users().await? {
+        let looks_after = [Role::OrgAdmin, Role::KeyCustodian];
+        if !user.access.blocked && user.roles().iter().any(|r| looks_after.contains(r)) {
+            let reason = format!("key-active:{id}:{}", user.actor);
+            tenant
+                .queue_mail(&reason, &user.actor, "key-active", &id, &details)
+                .await?;
+        }
+    }
+    Ok(())
+}
 /// Brigalow has already stopped using the key. This stops it in the HSM too, and says so if that didn't work.
 async fn stopped(
     service: &KeyService,
@@ -1684,6 +1858,7 @@ pub async fn mutate_key_form(
             }
             let backend = service.backend.clone();
             let key = record.key.clone();
+            let asked = subject.clone();
             let csr = tokio::task::spawn_blocking(move || {
                 certificates::csr(backend.as_ref(), &key, &subject)
             })
@@ -1696,7 +1871,7 @@ pub async fn mutate_key_form(
                             &credential.principal.actor,
                             "key.csr",
                             &id.to_string(),
-                            serde_json::json!({}),
+                            serde_json::json!({ "subject": asked }),
                         )
                         .await?;
                     render_page(
@@ -1780,6 +1955,11 @@ pub async fn mutate_key_form(
                 match sent.and_then(|all| certificates::arrange(&record.public_key, &all, at)) {
                     Ok(chain) => chain,
                     Err(msg) => {
+                        let msg = match elsewhere(&tenant, &input.chain_pem).await? {
+                            Some((other, false)) => format!("That\u{2019}s the certificate of an older key here, {}. This key needs a new one, issued from its own request.", short_id(other)),
+                            Some((other, true)) => format!("That\u{2019}s for another key here, {}. Open that one under Keys and load it there. This key needs the certificate that was issued from its own request.", short_id(other)),
+                            None => msg,
+                        };
                         return render_page(
                             StatusCode::UNPROCESSABLE_ENTITY,
                             &record,
@@ -1798,6 +1978,7 @@ pub async fn mutate_key_form(
                 certificates::validate_chain(&record.public_key, &chain, &all_roots, at)
             else {
                 let why = certificates::mistake(&chain, at)
+                    .or_else(|| certificates::outdated(&chain, &all_roots, at))
                     .or_else(|| certificates::unsupported(&chain, &all_roots))
                     .unwrap_or_else(|| {
                         "That certificate can\u{2019}t be used. One of its issuers may have ended, or may not be allowed to issue certificates for signing code. Ask your certificate authority to check it.".into()
@@ -1850,13 +2031,15 @@ pub async fn mutate_key_form(
             let unknown = (record.trust == TrustTier::Untrusted)
                 .then(|| certificates::unknown_issuer(&chain))
                 .flatten();
-            record.chain = chain;
+            record.chain = kept(service, record.anchor.as_deref(), chain, at);
             record.state = KeyState::Certified;
+            let details = certificate_details(&record.chain);
             tenant
-                .update_key(
+                .update_key_with(
                     &credential.principal.actor,
                     "key.certificate_imported",
                     &record,
+                    details,
                 )
                 .await?;
             record.revision = record.revision.saturating_add(1);
@@ -1866,7 +2049,7 @@ pub async fn mutate_key_form(
                     &record,
                     None,
                     None,
-                    Some(format!("The certificate is for this key, but this server doesn\u{2019}t know who issued it: \u{201c}{issuer}\u{201d}. If you were sent more certificates, load them all together. If you weren\u{2019}t, ask whoever runs the server to add your authority\u{2019}s root certificate to its settings. Then load yours again.")),
+                    Some(format!("The certificate is for this key, but this server doesn\u{2019}t know who issued it: \u{201c}{issuer}\u{201d}. If you were sent more certificates, load them all together. If that\u{2019}s all of them, the server needs your authority\u{2019}s root certificate. Whoever runs it adds that to the settings: the Administrator Guide has the steps, in guide 4, \u{201c}Give Brigalow the root first\u{201d}. Then load yours again.")),
                 )
                 .await;
             }
@@ -1883,6 +2066,27 @@ pub async fn mutate_key_form(
             .await
         }
         "activate" => {
+            // Somebody else may have loaded another one since, and it can't be changed after this.
+            if has_ended(&record, auth::now()) {
+                return render_page(
+                    StatusCode::CONFLICT,
+                    &record,
+                    None,
+                    None,
+                    Some("Nothing was activated, because this certificate has ended. Ask your authority for a new one, from the same request, and load that.".into()),
+                )
+                .await;
+            }
+            if !record.chain.is_empty() && !same_print(&input.seen, &record.chain) {
+                return render_page(
+                    StatusCode::CONFLICT,
+                    &record,
+                    None,
+                    None,
+                    Some("Nothing was activated. Somebody has loaded another certificate since you opened this page. It\u{2019}s below now. Check who it\u{2019}s issued to, and who loaded it, before you activate the key.".into()),
+                )
+                .await;
+            }
             let mut activated = record.clone();
             if !activated.activate() {
                 return render_page(
@@ -1923,8 +2127,14 @@ pub async fn mutate_key_form(
                 .await;
             }
             tenant
-                .update_key(&credential.principal.actor, "key.activated", &activated)
+                .update_key_with(
+                    &credential.principal.actor,
+                    "key.activated",
+                    &activated,
+                    certificate_details(&activated.chain),
+                )
                 .await?;
+            tell_of_activation(&tenant, &credential.principal.actor, &activated).await?;
             record = activated;
             record.revision = record.revision.saturating_add(1);
             render_page(
@@ -2542,6 +2752,78 @@ pub(crate) mod tests {
                 ("signing.cer", "Trusted Publishers"),
             ]
         );
+        // Somebody adds one that only has the right name. It isn't kept, or it would be in every signature and on every computer.
+        run("req -new -x509 -key other.key -subj /CN=issuing -days 30 -out x.pem");
+        run("req -new -key other.key -subj /CN=issuing -out fake.csr");
+        run("x509 -req -in fake.csr -CA other.pem -CAkey other.key -CAcreateserial -days 30 -extfile ca.ext -out fake.pem");
+        let mixed = load(&(text("leaf.pem") + &text("fake.pem") + &text("issuing.pem"))).unwrap();
+        assert_eq!(mixed.len(), 3);
+        let kept = certificates::leading_to_a_root(&mixed, &[read("root.der")], at);
+        assert_eq!(kept.unwrap(), right);
+        // Authorities that were set up long ago, each with what to ask for.
+        let root = [read("root.der")];
+        assert!(certificates::outdated(&right, &root, at).is_none());
+        run("x509 -req -in leaf.csr -CA issuing.pem -CAkey issuing.key -sha1 -days 30 -extfile leaf.ext -out sha1.pem");
+        run("genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:1024 -out short.key");
+        run("req -new -key short.key -subj /CN=short -out short.csr");
+        run("x509 -req -in short.csr -CA root.pem -CAkey root.key -CAcreateserial -days 30 -extfile ca.ext -out short.pem");
+        run("x509 -req -in leaf.csr -CA short.pem -CAkey short.key -CAcreateserial -days 30 -extfile leaf.ext -out byshort.pem");
+        for (sent, says, at) in [
+            (
+                text("sha1.pem") + &text("issuing.pem"),
+                "again with SHA-256",
+                at,
+            ),
+            (
+                text("byshort.pem") + &text("short.pem"),
+                "only 1024 bits",
+                at,
+            ),
+            (
+                text("leaf.pem") + &text("issuing.pem"),
+                "has ended, so nothing it issued",
+                at + 40 * 86_400,
+            ),
+        ] {
+            let chain = load(&sent).unwrap();
+            assert!(
+                certificates::validate_chain(&key, &chain, &root, at).is_err(),
+                "{says}"
+            );
+            let why = certificates::outdated(&chain, &root, at).unwrap_or_default();
+            assert!(why.contains(says), "{why}");
+        }
+        // Right, but not what anybody wants for a year.
+        let now = i64::try_from(at).unwrap();
+        let said = doubts(&right, Some("CN=Example Signing, O=Example"), now);
+        assert!(
+            said.len() == 2
+                && said[0].contains(
+                    "\u{201c}leaf\u{201d}, and you asked for \u{201c}Example Signing\u{201d}"
+                )
+        );
+        assert!(said[1].contains("It ends in "), "{said:?}");
+        assert_eq!(doubts(&right, Some("O=Example, CN=LEAF"), now).len(), 1);
+        assert!(doubts(&right, None, now + 40 * 86_400)[0].contains("It has ended"));
+        let print = certificate_print(&right);
+        assert!(
+            same_print(&print, &right)
+                && same_print(&print.replace(':', "").to_lowercase(), &right)
+        );
+        assert!(
+            !same_print("", &right) && !same_print("", &[]) && !same_print(&print[..20], &right)
+        );
+        // A key file with another name, and a file that's something else.
+        run("pkcs12 -export -inkey leaf.key -in leaf.pem -passout pass:x -out answer.pfx");
+        assert!(load(&wrapped("answer.pfx"))
+            .unwrap_err()
+            .contains("private key"));
+        write("mail.txt", "Hello, your certificate is ready.");
+        assert!(load(&wrapped("mail.txt"))
+            .unwrap_err()
+            .contains("not an email"));
+        let log = certificate_details(&right);
+        assert!(log["issued_to"] == "CN=leaf" && log["sha256"].as_str().unwrap().len() == 64);
         // The mistakes people and authorities make, each with what to do about it.
         let wrong = load(&(text("other.pem") + &text("issuing.pem"))).unwrap_err();
         assert!(wrong.contains("None of these is for this key") && wrong.contains("CN=other"));

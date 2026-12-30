@@ -1127,6 +1127,26 @@ impl Mailer {
                 }
                 item(folder.name, &format!("{path}?show=review"), lines)
             }
+            "key-active" => {
+                if !(person.allows(Action::ManageIdentity) || person.allows(Action::ManageKey)) {
+                    return Ok(None);
+                }
+                let ends = mail.details["ends"].as_i64().unwrap_or_default();
+                item(
+                    crate::manage::short_id(mail.subject.parse().unwrap_or_default()),
+                    &format!("keys/{}", mail.subject),
+                    vec![
+                        ("Activated by", name(mail.details["by"].as_str().unwrap_or_default())),
+                        ("Its certificate is for", text("issued_to")),
+                        ("Issued by", text("issued_by")),
+                        ("Ends", self.time(tenant, ends).await),
+                        (
+                            "What to do",
+                            "If you know about this, nothing. If you don\u{2019}t, ask whoever did it. If they didn\u{2019}t, turn the key off and tell your security team.".into(),
+                        ),
+                    ],
+                )
+            }
             "certificate" => {
                 if !(person.allows(Action::ManageIdentity) || person.allows(Action::ManageKey)) {
                     return Ok(None);
@@ -1589,7 +1609,7 @@ impl Mailer {
     }
 }
 /// Every kind of message, in the order they appear, with its heading and button.
-const KINDS: [(&str, &str, &str); 21] = [
+const KINDS: [(&str, &str, &str); 22] = [
     (
         "blocked",
         "Signed files that are now blocked",
@@ -1625,6 +1645,7 @@ const KINDS: [(&str, &str, &str); 21] = [
     ("nobody", "Nobody can approve this", "Open the request"),
     ("outcome", "Your upload", "See the details"),
     ("folder-done", "Your folder", "Open the folder"),
+    ("key-active", "A key that can sign now", "Open the key"),
     ("certificate", "Signing certificate", "Open the key"),
     ("token", "API token", "Open Users"),
     ("siem", "Audit log", "Open the page"),
@@ -1691,6 +1712,7 @@ fn subject(sections: &[Section]) -> String {
         "Signed files now on a threat list" => {
             format!("Now on a threat list: {}", item.title)
         }
+        "A key that can sign now" => format!("A signing key was activated: {}", item.title),
         "Waiting for access" => format!("{} is waiting for access to Brigalow", item.title),
         "Nobody can approve this" => format!("Nobody can approve this: {}", item.title),
         "Test message" => "Test message from Brigalow".into(),
@@ -2154,6 +2176,7 @@ mod tests {
         use brigalow_core::approvals::Decision;
         use brigalow_store::approvals::{Decided, Progress};
         let progress = Progress {
+            policy: Some("scripts-review".into()),
             state: "rejected".into(),
             failure: Some("approval_denied".into()),
             approval: None,

@@ -942,6 +942,7 @@ fn sample(kind: Sample) -> (Listed, String) {
         counts: true,
     };
     let request = checked.then(|| Progress {
+        policy: Some("scripts-review".into()),
         state: match kind {
             Waiting => "awaiting_approval",
             Rejected | Unexplained | Unsignable => "rejected",
@@ -2959,6 +2960,40 @@ fn pages() -> Vec<(&'static str, String)> {
             page.certs.clear();
             let line = "MIIEFjCCAn4CAQAwRTEoMCYGA1UEAwwfRXhhbXBsZSBEZXBhcnRtZW50IFNjcmlw\n";
             page.csr_pem = Some(format!("-----BEGIN CERTIFICATE REQUEST-----\n{}-----END CERTIFICATE REQUEST-----\n", line.repeat(6)));
+            render(page.render())
+        }),
+        ("key-doubts", {
+            let mut page = key_page(&signing_key(101, KeyState::Certified, Purpose::Intake), false);
+            page.asked = Some(crate::manage::Asked {
+                who: "Cam Lee".into(),
+                at: When(NOW - 14 * 86_400),
+                subject: Some("CN=Example Department Script Signing, O=Example Department".into()),
+            });
+            page.loaded = Some(("Jo Nguyen".into(), When(NOW - 3600)));
+            page.certs[0].subject = "CN=Jo Nguyen,OU=Staff,DC=example".into();
+            page.doubts = vec!["It\u{2019}s issued to \u{201c}Jo Nguyen\u{201d}, and you asked for \u{201c}Example Department Script Signing\u{201d}. Windows shows people that name as the publisher. If it\u{2019}s wrong, ask your authority to issue it again from the same request, and to keep the name that\u{2019}s in it.".into()];
+            render(page.render())
+        }),
+        ("pairs", {
+            let pair = |author: &str, reviewer: &str, files, quick| brigalow_store::register::Pair {
+                author: author.into(),
+                reviewer: reviewer.into(),
+                files,
+                quick,
+            };
+            let all = [pair("sam", "alex", 41, 3), pair("jo", "alex", 12, 0), pair("alex", "sam", 9, 7)];
+            let people = people("");
+            let rows = crate::register::pair_rows(&all, &people);
+            assert_eq!(rows.iter().map(|r| r.back).collect::<Vec<_>>(), [9, 0, 41]);
+            render(crate::register::PairsTemplate { shell: administrator("scripts"), days: 90, rows }.render())
+        }),
+        ("script-rules", {
+            let mut page = script(Sample::Signed, "drew");
+            page.rules = Some((
+                "scripts-review".into(),
+                "1, from anyone with the Approver role".into(),
+                Some("Nothing. A person had to read every file"),
+            ));
             render(page.render())
         }),
         ("key-detail", {

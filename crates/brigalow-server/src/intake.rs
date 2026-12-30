@@ -1881,6 +1881,9 @@ pub(crate) struct PageTemplate {
     pub can_withdraw: bool,
     /// They rejected it, and can say that was a mistake.
     pub can_take_back: bool,
+    /// The policy it was signed under, how many had to approve it, and what was signed without a person at the time. Only for
+    /// people who can see everybody's files.
+    pub rules: Option<(String, String, Option<&'static str>)>,
     /// Why whoever rejected it says that was a mistake.
     pub why_mistaken: Option<String>,
     /// The uploader can fix this by uploading again.
@@ -2237,6 +2240,23 @@ async fn page(
         });
         page.stop();
     }
+    if signed && sees_all(p) {
+        if let Some((request, name)) = listed
+            .request
+            .as_ref()
+            .and_then(|r| Some((r, r.policy.clone()?)))
+        {
+            let approvers = request.approval.iter().flat_map(|a| &a.rule.approvers);
+            let people = People::load(&tenant, &p.actor, approvers.map(String::as_str)).await?;
+            let at = listed.checked_at.unwrap_or(listed.created_at);
+            let rules = crate::settings::rules_until(&tenant, org, at).await?;
+            page.rules = Some((
+                name,
+                crate::settings::approvals_needed(request.approval.as_ref(), &people),
+                crate::settings::without_a_person(&rules, listed.intake.project, at),
+            ));
+        }
+    }
     let mistaken = |r: &brigalow_store::approvals::Progress| {
         r.failure.as_deref() == Some(brigalow_core::policy::MISTAKEN)
     };
@@ -2567,6 +2587,7 @@ pub(crate) fn view(
         has_techniques: false,
         can_download: shown == "signed" && listed.deleted_at.is_none(),
         key_off: false,
+        rules: None,
         why_mistaken: None,
         can_take_back: p.human
             && shown == "rejected"
