@@ -138,6 +138,13 @@ impl Tenant {
                 .await?,
         )
     }
+    /// The time by the database's clock, in seconds.
+    pub async fn clock(&self) -> Result<i64, Error> {
+        let mut tx = self.begin().await?;
+        let now = Self::now(&mut tx).await?;
+        tx.commit().await?;
+        Ok(now)
+    }
     pub async fn window(&self, id: Uuid) -> Result<Option<ReleaseWindow>, Error> {
         let mut tx = self.begin().await?;
         let row: Option<(Json<ReleaseWindow>, i64, bool)> = sqlx::query_as(

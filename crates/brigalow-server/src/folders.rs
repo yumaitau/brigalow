@@ -1110,7 +1110,8 @@ async fn signed(
             let mut missing = vec![];
             for file in files {
                 // This carries on when the browser has gone, and only a few can run at once.
-                let signed = tokio::time::timeout(STALLED, intake::signed(&state, &p, file.id));
+                let signed =
+                    tokio::time::timeout(STALLED, intake::signed(&state, &p, file.id, None));
                 match signed
                     .await
                     .unwrap_or(Err(WebError(StatusCode::SERVICE_UNAVAILABLE)))

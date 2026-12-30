@@ -37,6 +37,11 @@
 <div class="panel-header panel-header-row"><div><h2 id="others-heading">{% if others == 1 %}Another file with this name is{% else %}{{ others }} other files with this name are{% endif %} still signed</h2><p>They may be other versions with the same problem. Stopping this one didn’t stop them, so check each one.</p></div><a data-slot="button" href="/orgs/{{ shell.org }}/signed?q={{ name|urlencode_strict }}">See every version</a></div>
 </section>
 {% endif %}
+{% if same_code && now_blocked() %}
+<section class="panel" data-tone="warn" aria-labelledby="same-code-heading">
+<div class="panel-header panel-header-row"><div><h2 id="same-code-heading">Its code may be signed under another name</h2><p>Stopping this one stopped every exact copy of it. It didn’t stop a file with the same code and a small change, whatever that’s called.</p></div><a data-slot="button" href="/orgs/{{ shell.org }}/signed?code={{ id }}">Find files with this code</a></div>
+</section>
+{% endif %}
 {% if let Some((other, at)) = &newer %}
 <section class="panel" data-tone="warn" aria-labelledby="newer-heading">
 <div class="panel-header panel-header-row"><div><h2 id="newer-heading">{% if mine %}You’ve{% else %}The same uploader has{% endif %} since sent another file with this name</h2><p>It came on {{ at }}, and may replace this one. {% if can_decide %}Read it too, before you decide. If it does, reject this one and say so.{% else if mine %}If this one shouldn’t be signed any more, {% if can_withdraw %}withdraw it below{% else %}ask a reviewer to reject it{% endif %}.{% endif %}</p></div><a data-slot="button" href="/orgs/{{ shell.org }}/scripts/{{ other }}">See the newer file</a></div>
@@ -119,7 +124,7 @@
 {% let pages_label = "Lines, below the source" %}{% include "_pages.html" %}
 </section>
 {% endif %}
-{% if can_stop || can_hold || downloads %}<div class="actions">{% if downloads %}<a data-slot="button" href="/orgs/{{ shell.org }}/scripts/{{ id }}/downloads">See who downloaded it</a>{% endif %}{% if can_stop %}<button data-slot="button" data-variant="destructive" type="button" popovertarget="stop-it">Stop this file</button>{% endif %}{% if can_hold %}<button data-slot="button" type="button" popovertarget="hold">{% if self.on_hold() %}End the hold{% else %}Put on hold{% endif %}</button>{% endif %}</div>{% endif %}
+{% if can_stop || can_hold || downloads || same_code %}<div class="actions">{% if same_code && !now_blocked() %}<a data-slot="button" href="/orgs/{{ shell.org }}/signed?code={{ id }}">Find files with this code</a>{% endif %}{% if downloads %}<a data-slot="button" href="/orgs/{{ shell.org }}/scripts/{{ id }}/downloads">See who downloaded it</a>{% endif %}{% if can_stop %}<button data-slot="button" data-variant="destructive" type="button" popovertarget="stop-it">Stop this file</button>{% endif %}{% if can_hold %}<button data-slot="button" type="button" popovertarget="hold">{% if self.on_hold() %}End the hold{% else %}Put on hold{% endif %}</button>{% endif %}</div>{% endif %}
 {% if can_stop %}<div class="dialog" id="stop-it" popover role="dialog" aria-labelledby="stop-it-heading">
 <form class="form" method="post" action="/orgs/{{ shell.org }}/scripts/{{ id }}/stop"><input type="hidden" name="csrf" value="{{ shell.csrf }}">
 <h2 id="stop-it-heading">Why shouldn’t anyone use this {{ noun }}?</h2>

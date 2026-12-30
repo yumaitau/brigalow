@@ -915,7 +915,7 @@ async fn at_fld_key_off_hides_zip_and_explains_stopped_downloads() {
             .any(|x| x.path == "Needs-Review.ps1" && x.settled)
     };
     assert!(settled(tenant.folder_files(folder).await.unwrap()));
-    brigalow_server::manage::close_unsignable(&state, &tenant)
+    brigalow_server::manage::close_unsignable(&state, &tenant, auth::now())
         .await
         .unwrap();
     let closed = tenant.sign_request(risky_id).await.unwrap().unwrap();

@@ -124,20 +124,42 @@ pub(crate) fn has_ended(key: &KeyRecord, now: i64) -> bool {
 pub(crate) async fn ended_keys(
     tenant: &brigalow_store::Tenant,
 ) -> std::result::Result<Vec<Uuid>, brigalow_store::Error> {
-    let now = crate::auth::now();
+    ended_by(tenant, crate::auth::now()).await
+}
+async fn ended_by(
+    tenant: &brigalow_store::Tenant,
+    now: i64,
+) -> std::result::Result<Vec<Uuid>, brigalow_store::Error> {
     let keys = tenant.active_keys().await?.into_iter();
     Ok(keys
         .filter(|k| has_ended(k, now))
         .map(|k| k.key.id)
         .collect())
 }
+/// How many seconds apart the server's clock and the database's are, if that's more than two good clocks ever would be.
+/// One of them is wrong then, and Brigalow can't tell which.
+pub(crate) fn clocks_apart(here: i64, there: i64) -> Option<u64> {
+    Some(here.abs_diff(there)).filter(|&apart| apart > 300)
+}
 /// Closes what can never be signed any more, so nobody has to clear it from their list. Whoever sent it is told, and it
 /// can be sent again once there's a new key.
+///
+/// It can't be undone, so nothing is closed for its certificate while the clocks disagree. `now` is the server's.
 pub async fn close_unsignable(
     state: &AppState,
     tenant: &brigalow_store::Tenant,
+    now: i64,
 ) -> std::result::Result<(), brigalow_store::Error> {
-    let ended = ended_keys(tenant).await?;
+    let ended = match clocks_apart(now, tenant.clock().await?) {
+        None => ended_by(tenant, now).await?,
+        Some(apart) => {
+            // It's asked every 20 seconds. Once in ten minutes is enough to say so.
+            if now % 600 < 20 {
+                tracing::warn!(apart, "this server's clock and the database's are too far apart, so no request is closed for its certificate; correct the one that's wrong");
+            }
+            vec![]
+        }
+    };
     for request in &tenant.close_unsignable(&ended).await? {
         state.notifications.finished(tenant, request);
     }
@@ -2107,6 +2129,15 @@ pub async fn close_window_form(
 pub(crate) mod tests {
     use super::*;
 
+    #[test]
+    fn two_good_clocks_are_never_called_wrong() {
+        let now = 1_800_000_000;
+        for near in [now, now - 300, now + 300] {
+            assert_eq!(clocks_apart(now, near), None);
+        }
+        assert_eq!(clocks_apart(now, now + 301), Some(301));
+        assert_eq!(clocks_apart(now, now - 86_400), Some(86_400));
+    }
     #[test]
     fn a_project_is_only_named_when_there_are_several() {
         let several = |names: &[&str]| {

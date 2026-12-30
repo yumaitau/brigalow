@@ -1220,6 +1220,8 @@ pub(crate) struct HomeTemplate {
     pub old_list: Option<i64>,
     /// API tokens that stop working soon.
     pub ending_tokens: usize,
+    /// How many minutes apart the server's clock and the database's are, if one must be wrong.
+    pub clocks_apart: Option<u64>,
 }
 pub async fn home(
     State(state): State<AppState>,
@@ -1254,6 +1256,10 @@ pub async fn home(
             ),
             false => Default::default(),
         };
+    let clocks_apart = match credential.principal.allows(Action::ManageIdentity) {
+        true => crate::manage::clocks_apart(auth::now(), tenant.clock().await?),
+        false => None,
+    };
     // Turning it off isn't a fault.
     let intake = state.intake.as_ref();
     daily.windows_down &= intake.is_some_and(|s| s.scanner.has_windows());
@@ -1267,6 +1273,7 @@ pub async fn home(
             daily,
             old_list,
             ending_tokens,
+            clocks_apart: clocks_apart.map(|s| s / 60),
         }
         .render()
         .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?,

@@ -9,6 +9,8 @@ use crate::{
 use brigalow_core::{again::Later, intake::Intake};
 use std::collections::HashMap;
 
+/// The most files to look inside for one file's code.
+pub const MOST_CODE: usize = 50_000;
 /// Which signed files to find. Anything left out isn't limited.
 #[derive(Debug, Clone, Default)]
 pub struct Find {
@@ -28,6 +30,8 @@ pub struct Find {
     /// When it was signed, in seconds. `to` isn't included.
     pub from: Option<i64>,
     pub to: Option<i64>,
+    /// Only these.
+    pub only: Option<Vec<Uuid>>,
 }
 /// What can happen to a file after it's signed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,7 +98,8 @@ macro_rules! found {
            AND ($6::bigint IS NULL OR r.closed_at >= to_timestamp($6))
            AND ($7::bigint IS NULL OR r.closed_at < to_timestamp($7))
            AND ($8::text IS NULL OR s.since=$8)
-           AND (NOT $10::boolean OR r.record->>'timestamp' IS NULL)"
+           AND (NOT $10::boolean OR r.record->>'timestamp' IS NULL)
+           AND ($11::uuid[] IS NULL OR r.id=ANY($11))"
         )
     };
 }
@@ -213,8 +218,8 @@ impl Tenant {
             last_look!(),
             ", f.id, f.name",
             found!(),
-            " AND ($11::uuid IS NULL OR (r.closed_at, r.id) < (SELECT b.closed_at, b.id FROM brigalow.sign_requests b WHERE b.org_id=$1 AND b.id=$11))
-             ORDER BY r.closed_at DESC, r.id DESC LIMIT $12"
+            " AND ($12::uuid IS NULL OR (r.closed_at, r.id) < (SELECT b.closed_at, b.id FROM brigalow.sign_requests b WHERE b.org_id=$1 AND b.id=$12))
+             ORDER BY r.closed_at DESC, r.id DESC LIMIT $13"
         ))
         .bind(self.org_id)
         .bind(&find.submitter)
@@ -226,6 +231,7 @@ impl Tenant {
         .bind(find.since.map(Since::as_str))
         .bind(&find.listed)
         .bind(find.unstamped)
+        .bind(&find.only)
         .bind(after)
         .bind(limit)
         .fetch_all(&mut *tx)
@@ -270,6 +276,37 @@ impl Tenant {
         };
         Ok(rows.into_iter().map(file).collect())
     }
+    /// Signed files whose code can be compared, the last signed first, with their names. Big ones and ones that Brigalow has
+    /// deleted are left out.
+    pub async fn signed_code(&self) -> Result<Vec<(Uuid, String)>, Error> {
+        let mut tx = self.begin().await?;
+        let rows = sqlx::query_as(
+            "SELECT i.id, i.record->>'name' FROM brigalow.sign_requests r
+             JOIN brigalow.script_intakes i ON i.org_id=r.org_id AND i.id=r.id
+             WHERE r.org_id=$1 AND r.state='signed' AND r.closed_at IS NOT NULL AND i.deleted_at IS NULL
+               AND octet_length(i.content) <= 262144
+             ORDER BY r.closed_at DESC, r.id DESC LIMIT $2",
+        )
+        .bind(self.org_id)
+        .bind(MOST_CODE as i64)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows)
+    }
+    /// What's in these files.
+    pub async fn contents(&self, of: &[Uuid]) -> Result<Vec<(Uuid, Vec<u8>)>, Error> {
+        let mut tx = self.begin().await?;
+        let rows = sqlx::query_as(
+            "SELECT id, content FROM brigalow.script_intakes WHERE org_id=$1 AND id=ANY($2) AND content IS NOT NULL",
+        )
+        .bind(self.org_id)
+        .bind(of)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows)
+    }
     /// How many there are, and how many of those nobody read.
     pub async fn count_signed(&self, find: &Find) -> Result<(i64, i64), Error> {
         let mut tx = self.begin().await?;
@@ -287,6 +324,7 @@ impl Tenant {
         .bind(find.since.map(Since::as_str))
         .bind(&find.listed)
         .bind(find.unstamped)
+        .bind(&find.only)
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;

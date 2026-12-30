@@ -78,6 +78,8 @@ try {
     $all = & $results
     Check 'the first run ends with files waiting' ($first.Code -eq 2 -and $first.Said -like '*1 needs a reviewer*')
     Check 'one folder, with its name, number of files and ticket' (@($did | Where-Object { $_.What -eq 'folder' }).Count -eq 1 -and $did[0].Name -eq 'To sign' -and $did[0].More -eq '9 CHG0031338')
+    $taken = @($did | Where-Object { $_.What -eq 'download' })
+    Check 'each copy is collected with the ticket' ($taken.Count -gt 0 -and -not ($taken | Where-Object { $_.More -ne 'CHG0031338' }))
     Check 'harmless files come back signed, in the same folders' ((& $copy 'Get-Total.ps1') -like "Get-Date*# SIG # Begin*" -and (& $copy "Odd [names]/$odd") -like 'Get-Host*# SIG*')
     Check 'risky, blocked and unlucky files don''t' (-not (& $copy 'Finance/Month end/Restart.ps1') -and -not (& $copy 'Finance/Virus.ps1') -and -not (& $copy 'Odd [names]/Unlucky.ps1'))
     Check 'the report says why' ($all['Finance/Month end/Restart.ps1'].Result -eq 'Needs review' -and $all['Finance/Virus.ps1'].Result -eq 'Blocked' -and $all['Odd [names]/Unlucky.ps1'].Result -eq 'Couldn''t finish')

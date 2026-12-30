@@ -996,17 +996,10 @@ async fn like_a_stopped_one(
         return Ok(None);
     }
     let (name, content) = (record.name.clone(), content.to_vec());
-    let code = |name: &str, content: &[u8]| {
-        let text = artifact::source(name, content)?;
-        Some(match intake::kind(name) {
-            Kind::Macros => Code::of_macros(&text),
-            _ => Code::of_script(&text),
-        })
-    };
     let compare = move || {
-        let new = code(&name, &content)?;
+        let new = code_in(&name, &content)?;
         let has = |s: &brigalow_store::again::StoppedFile| {
-            code(&s.name, &s.content).is_some_and(|old| new.has_all_of(&old))
+            code_in(&s.name, &s.content).is_some_and(|old| new.has_all_of(&old))
         };
         let s = stopped.into_iter().find(has)?;
         Some(Stopped {
@@ -1020,6 +1013,82 @@ async fn like_a_stopped_one(
     tokio::task::spawn_blocking(compare)
         .await
         .map_err(|_| brigalow_store::Error::Invalid)
+}
+/// The code in a script or an Office file, to compare with another's.
+fn code_in(name: &str, content: &[u8]) -> Option<Code> {
+    let text = artifact::source(name, content)?;
+    match intake::kind(name) {
+        Kind::Macros => Some(Code::of_macros(&text)),
+        Kind::Script => Some(Code::of_script(&text)),
+        Kind::Program => None,
+    }
+}
+/// Signed files that have a file's code.
+pub(crate) struct SameCode {
+    pub id: Uuid,
+    pub name: String,
+    pub files: Vec<Uuid>,
+    /// There wasn't time to look inside every one. The last signed were first.
+    pub cut: bool,
+}
+/// It reads every signed script, so one person at a time, and not for long.
+static LOOKING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+/// How long a page waits for that, and how long a spreadsheet does.
+pub(crate) const A_LOOK: std::time::Duration = std::time::Duration::from_secs(20);
+pub(crate) const A_LONG_LOOK: std::time::Duration = std::time::Duration::from_secs(110);
+/// Finds every signed file with all of this one's code in it, or with nothing but some of this one's, whatever it's called.
+/// For when this one turns out to be harmful, so only for people who deal with that: it reads a lot.
+pub(crate) async fn same_code(
+    state: &AppState,
+    p: &Principal,
+    id: Uuid,
+    longest: std::time::Duration,
+) -> Result<SameCode> {
+    if !sees_all(p) {
+        return Err(WebError(StatusCode::NOT_FOUND));
+    }
+    let listed = visible(state, p, id).await?;
+    let name = listed.intake.name.clone();
+    let content = content(state, p, id).await?;
+    let one = name.clone();
+    let this = tokio::task::spawn_blocking(move || code_in(&one, &content)).await;
+    let Some(this) = this.ok().flatten().map(Arc::new) else {
+        return Err(WebError(StatusCode::NOT_FOUND));
+    };
+    let _alone = tokio::time::timeout(A_LOOK, LOOKING.acquire())
+        .await
+        .map_err(|_| WebError(StatusCode::TOO_MANY_REQUESTS))?;
+    let until = tokio::time::Instant::now() + longest;
+    let tenant = state.store.tenant(p.org_id);
+    let all = tenant.signed_code().await?;
+    let (mut files, mut cut) = (vec![], all.len() >= brigalow_store::register::MOST_CODE);
+    for some in all.chunks(200) {
+        if tokio::time::Instant::now() >= until {
+            cut = true;
+            break;
+        }
+        let ids: Vec<Uuid> = some.iter().map(|(id, _)| *id).collect();
+        let names: std::collections::HashMap<Uuid, String> = some.iter().cloned().collect();
+        let (contents, this) = (tenant.contents(&ids).await?, this.clone());
+        let found = tokio::task::spawn_blocking(move || {
+            let same = |(id, content): &(Uuid, Vec<u8>)| {
+                let other = names.get(id).and_then(|name| code_in(name, content))?;
+                other.may_carry(&this).then_some(*id)
+            };
+            contents.iter().filter_map(same).collect::<Vec<_>>()
+        });
+        files.extend(
+            found
+                .await
+                .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?,
+        );
+    }
+    Ok(SameCode {
+        id,
+        name,
+        files,
+        cut,
+    })
 }
 /// What stands out in an Office file or a program, and what to show of a program later. Nothing for a script:
 /// the sandbox reads those.
@@ -1156,7 +1225,13 @@ pub(crate) async fn never_signed(
         Some(_) => None,
     })
 }
-pub(crate) async fn signed(state: &AppState, p: &Principal, id: Uuid) -> Result<(String, Vec<u8>)> {
+/// `ticket` is what a build says it's collecting this for. It's only written down, so one that's no use is left out.
+pub(crate) async fn signed(
+    state: &AppState,
+    p: &Principal,
+    id: Uuid,
+    ticket: Option<&str>,
+) -> Result<(String, Vec<u8>)> {
     if !p.allows(Action::Read) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
@@ -1195,6 +1270,9 @@ pub(crate) async fn signed(state: &AppState, p: &Principal, id: Uuid) -> Result<
     // A build collects a copy that's already signed without sending anything, so this is all that says which run has it.
     if let Some(run) = p.claims.get("run_id").filter(|_| !p.human) {
         details["run_id"] = run.as_str().into();
+    }
+    if let Some(ticket) = Said::new(ticket, None).reference {
+        details["reference"] = ticket.into();
     }
     tenant
         .record(&p.actor, "script.downloaded", &id.to_string(), details)
@@ -1703,6 +1781,8 @@ pub(crate) struct PageTemplate {
     pub can_stop: bool,
     /// It's signed, and this person can see who downloaded it.
     pub downloads: bool,
+    /// Whether to offer a list of every signed file with this one's code.
+    pub same_code: bool,
     /// Only for administrators and auditors. Whoever uploaded it may be the one being investigated.
     pub hold: Option<crate::retention::HoldRow>,
     pub can_hold: bool,
@@ -2074,6 +2154,7 @@ async fn page(
         page.newer = tenant.newer(id).await?.map(|(id, at)| (id, When(at)));
     }
     let signed = outcome::state(&listed) == "signed";
+    page.same_code = signed && sees_all(p) && page.kind != Kind::Program && page.deleted.is_none();
     let feeds = crate::threats::of(&state.portal.threats, org);
     if let Some(verdict) = &listed.intake.verdict {
         let known = crate::threats::explain(&feeds, &tenant, &verdict.reasons).await?;
@@ -2366,6 +2447,7 @@ pub(crate) fn view(
         news: None,
         can_stop: false,
         downloads: false,
+        same_code: false,
         hold: None,
         can_hold: false,
         folder: None,
@@ -2597,7 +2679,9 @@ async fn download_page(
 ) -> Result<Response> {
     service(&state)?;
     let session = web::session(&state, &headers, org).await?;
-    signed(&state, &session.principal, id).await.map(attachment)
+    signed(&state, &session.principal, id, None)
+        .await
+        .map(attachment)
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2806,13 +2890,21 @@ async fn status_api(
         "deleted_at": listed.deleted_at,
     })))
 }
+#[derive(Deserialize)]
+struct CollectQuery {
+    /// Ticket or change number. A build that finds every file already signed sends nothing else that has it.
+    reference: Option<String>,
+}
 async fn download_api(
     State(state): State<AppState>,
     Path((org, id)): Path<(Uuid, Uuid)>,
+    Query(query): Query<CollectQuery>,
     headers: HeaderMap,
 ) -> Result<Response> {
     let p = api_principal(&state, &headers, org, id).await?;
-    signed(&state, &p, id).await.map(attachment)
+    signed(&state, &p, id, query.reference.as_deref())
+        .await
+        .map(attachment)
 }
 #[cfg(test)]
 mod tests {

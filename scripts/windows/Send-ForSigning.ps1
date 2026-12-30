@@ -152,6 +152,8 @@ $biggest = 20MB
 $reminders = 'macro-review', 'program-review', 'script-review', 'format-review'
 $busy = 'scanning', 'signing', 'gating'
 $waiting = $busy + 'awaiting_approval'
+# A run that finds everything already signed sends nothing, so it says what it's for when it collects the copies.
+$forTicket = if ($Ticket) { "?reference=$([uri]::EscapeDataString($Ticket))" } else { '' }
 
 class StopSending : Exception { StopSending([string] $why) : base($why) {} }
 
@@ -246,7 +248,8 @@ function Get-FailureText {
         'timestamp_unavailable' { return 'The timestamp service isn''t available.' }
         'timestamp_untrusted' { return 'The timestamp service sent an answer that couldn''t be trusted.' }
         { $_ -in 'intake_not_configured', 'intake_policy_invalid', 'key_binding', 'algorithm', 'unknown_policy_or_project' } { return 'The signing key or policy isn''t set up correctly.' }
-        { $_ -in 'role', 'scope' } { return 'This account isn''t allowed to use the signing policy.' }
+        'role' { return 'This account isn''t allowed to use the signing policy.' }
+        'scope' { return 'This build is set up for a signing policy that uploads don''t use now. That happens when the signing key is replaced. An administrator has to give it a new API token, or put the new policy in pipelines.json.' }
         { $_ -like 'claim:*' -or $_ -like '*_required' } { return 'This account isn''t allowed to use the signing policy.' }
         { $_ -like 'sandbox*' } { return 'The sandbox didn''t start, or stopped early.' }
         default { return 'Something went wrong before it could be signed.' }
@@ -480,7 +483,7 @@ function Update-Batch {
         $file.Answer = $one
         if ($one.status -ne 'signed' -or $file.Saved -or $one.sha256 -ne $file.Sha256) { continue }
         $place = Get-Place $file.Path
-        $copy = Invoke-Brigalow GET "scripts/$($one.id)/signed" -Expect 404, 409, 410
+        $copy = Invoke-Brigalow GET "scripts/$($one.id)/signed$forTicket" -Expect 404, 409, 410
         if ($copy.Status -ne 200) { continue }
         Test-SignedCopy $file.Path $copy.Bytes $file.Sha256
         [void] [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($place))
@@ -503,7 +506,7 @@ function Update-Known {
             $file.Answer = $known["$([IO.Path]::GetFileName($file.FullName))|$($file.Sha256)"]
             if (-not $file.Answer -or $file.Answer.status -ne 'signed' -or $file.Saved) { continue }
             $place = Get-Place $file.Path
-            $copy = Invoke-Brigalow GET "scripts/$([guid] $file.Answer.id)/signed" -Expect 404, 409, 410
+            $copy = Invoke-Brigalow GET "scripts/$([guid] $file.Answer.id)/signed$forTicket" -Expect 404, 409, 410
             if ($copy.Status -ne 200) {
                 if ($copy.Status -eq 409) {
                     $check = Invoke-Brigalow GET "scripts/$([guid] $file.Answer.id)" -Expect 400, 403, 404
@@ -710,7 +713,7 @@ function Send-OneFile {
             $said = ConvertFrom-Answer (Invoke-Brigalow GET "scripts/$id")
         }
         if ($said.status -eq 'signed' -and -not ((Get-Field $said 'blocked_since_signed') -eq $true)) {
-            $copy = Invoke-Brigalow GET "scripts/$id/signed" -Expect 409, 410
+            $copy = Invoke-Brigalow GET "scripts/$id/signed$forTicket" -Expect 409, 410
             if ($copy.Status -eq 200) { break }
             # A 409 can mean the key that signed this copy was turned off, or that the file was blocked since.
             if ($copy.Status -eq 409) {

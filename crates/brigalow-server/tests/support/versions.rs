@@ -115,6 +115,10 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
         "{shown}"
     );
 
+    // Signed under another name before anyone knew, with a comment and a line of its own.
+    let more = [b"# Harmless\r\n", first, b"Get-Date\r\n"].concat();
+    let elsewhere = send(f, other, "Get-Elsewhere.ps1", &more).await;
+    assert_eq!(settle(f, other, elsewhere).await["status"], "signed");
     // Once one is stopped, its other versions are pointed out, because stopping it doesn't stop them.
     let stop = Request::builder()
         .method("POST")
@@ -133,6 +137,29 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
         shown.contains("Another file with this name is still signed"),
         "{shown}"
     );
+    // So is the same code under any other name, for whoever has to find every copy.
+    let alike = format!("/orgs/{org}/signed?code={old}");
+    assert!(shown.contains("Find files with this code") && shown.contains(&alike));
+    for who in [admin, reviewer] {
+        let list = read(who.clone(), alike.clone()).await;
+        for name in ["Get-Elsewhere.ps1", "Get-Versions.ps1", "get-versions.PS1"] {
+            assert!(list.contains(&format!(">{name}<")), "{name}");
+        }
+        assert!(
+            list.contains("<h2 id=\"signed-heading\">3 files<"),
+            "{list}"
+        );
+        assert!(list.contains("whatever they") && !list.contains("wasn\u{2019}t time"));
+    }
+    let sheet = read(admin.clone(), alike.replace("signed?", "signed/export?")).await;
+    assert_eq!(rows(&sheet).len(), 3);
+    // It's not for people who only upload, even for their own.
+    assert!(!page(author, old)
+        .await
+        .contains("Find files with this code"));
+    for who in [author, other] {
+        assert_eq!(fetch(f, who, &alike).await.0, 404);
+    }
     // The copy that was already waiting gets the same warning.
     let shown = page(reviewer, back).await;
     assert!(shown.contains("Someone stopped a file with this code"));
@@ -254,6 +281,26 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
         .await
         .unwrap()
         .is_empty());
+    // By a clock that's ten years fast, every certificate has ended. Nothing is closed for that, because it can't be undone.
+    let state = AppState {
+        intake: None,
+        portal: Default::default(),
+        workers: Default::default(),
+        rate_limit: Default::default(),
+        gates: Default::default(),
+        notifications: Default::default(),
+        tsa: None,
+        keys: Some(f.keys.clone()),
+        store: f.store.clone(),
+        mode: Mode::Lab,
+        identity: Some(f.identity.clone()),
+    };
+    let wrong = auth::now() + 10 * 365 * 86_400;
+    brigalow_server::manage::close_unsignable(&state, &tenant, wrong)
+        .await
+        .unwrap();
+    let still = settle(f, author, urgent).await;
+    assert_eq!(still["status"], "awaiting_approval");
     let closed = tenant.close_unsignable(&[key]).await.unwrap();
     assert!(closed.iter().any(|r| r.submission.request_id == urgent));
     assert!(closed

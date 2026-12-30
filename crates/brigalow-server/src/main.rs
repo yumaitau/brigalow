@@ -247,7 +247,7 @@ async fn run() -> Result<(), &'static str> {
                         }
                     }
                     if saying {
-                        if let Err(why) = within(PATIENCE, brigalow_server::manage::close_unsignable(&state, &tenant)).await {
+                        if let Err(why) = within(PATIENCE, brigalow_server::manage::close_unsignable(&state, &tenant, brigalow_server::auth::now())).await {
                             tracing::warn!(%why, "couldn't close requests whose key has ended; will retry");
                         }
                     }

@@ -755,17 +755,30 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
             let mut later = ours.clone();
             later["run_id"] = json!("4343");
             let later = mint(&f, later, false, "RS256").await;
-            let again = bearer(&later, "GET", copy(), b"").await.unwrap();
-            assert_eq!(again.status(), 200);
+            // It says what it's for, and nothing it says there can stop it. An older server ignores that.
+            for ticket in ["CHG%2042%0A%E2%80%8B", "%0A", "x&more=1"] {
+                let path = format!("{}?reference={ticket}", copy());
+                let again = bearer(&later, "GET", path, b"").await.unwrap();
+                assert_eq!(again.status(), 200, "{ticket}");
+            }
             let log = f.store.tenant(org).audit_page(0, 1000).await.unwrap();
             let runs: Vec<_> = log
                 .iter()
                 .filter(|e| e.action == "script.downloaded" && e.subject == id.to_string())
                 .map(|e| e.details["run_id"].as_str().unwrap_or("none"))
                 .collect();
-            assert_eq!(runs, ["4242", "4343"]);
+            assert_eq!(runs, ["4242", "4343", "4343", "4343"]);
+            let tickets: Vec<_> = log
+                .iter()
+                .filter(|e| e.action == "script.downloaded" && e.subject == id.to_string())
+                .map(|e| e.details["reference"].as_str().unwrap_or("none"))
+                .collect();
+            assert_eq!(tickets, ["none", "CHG 42", "none", "x"]);
+            // Somebody who starts from the ticket finds it.
+            let found = html(&admin, format!("/orgs/{org}/audit?q=CHG%2042")).await;
+            assert!(found.contains("Ticket CHG 42. Run 4343"));
             let page = html(&admin, format!("/orgs/{org}/scripts/{id}/downloads")).await;
-            assert!(page.contains(", run 4343</td>"));
+            assert!(page.contains(", run 4343, for ticket CHG 42</td>"));
         }
         // Another trusted pipeline can't see it.
         let other = claims(

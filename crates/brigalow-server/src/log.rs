@@ -239,12 +239,12 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
         "script.resumed" => {
             said("started checking a file again, because the checks were interrupted")
         }
-        "script.downloaded" => (
-            "downloaded a signed file".into(),
-            d["run_id"]
-                .as_str()
-                .map_or(String::new(), |r| format!("Run {r}")),
-        ),
+        "script.downloaded" => {
+            let ticket = d["reference"].as_str().map(|r| format!("Ticket {r}"));
+            let run = d["run_id"].as_str().map(|r| format!("Run {r}"));
+            let more: Vec<_> = ticket.into_iter().chain(run).collect();
+            ("downloaded a signed file".into(), more.join(". "))
+        }
         "script.read" => said("downloaded a file\u{2019}s code to read"),
         "script.deleted" => (
             "deleted a file at the end of its retention period".into(),

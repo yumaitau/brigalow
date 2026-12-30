@@ -284,8 +284,13 @@ fn fault(code: &str) -> (&'static str, bool) {
             "The signing key or policy isn\u{2019}t set up correctly.",
             false,
         ),
-        "role" | "scope" => (
+        "role" => (
             "This account isn\u{2019}t allowed to use the signing policy.",
+            false,
+        ),
+        // Only an API token or a trusted pipeline is for one policy. Every one stops at once when the key is replaced.
+        "scope" => (
+            "The build that sent it is set up for a signing policy that uploads don\u{2019}t use now. That happens when the signing key is replaced. An administrator has to give it a new API token, or put the new policy in pipelines.json.",
             false,
         ),
         c if c.starts_with("claim:") || c.ends_with("_required") => (

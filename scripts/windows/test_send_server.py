@@ -222,7 +222,7 @@ class Handler(BaseHTTPRequestHandler):
                 upload["blocked_since"] = True
             if upload["status"] != "signed" or upload["blocked_since"] or upload["key"] in key_state["disabled"]:
                 return self.answer(409, {})
-            note("download", upload["path"])
+            note("download", upload["path"], query.get("reference", ""))
             content = upload["content"]
             if swap["now"]:
                 # Something standing in for Brigalow. What it sends really could have been signed, for another reason.

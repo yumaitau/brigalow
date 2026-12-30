@@ -5,6 +5,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,10 @@ from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import deploy
+
+
+KNOWN_TO_1_80 = set("""auto_policy backend backend_id bind checks_at_once client_id db_host db_user file id image key_name key_version kind location
+    macros mode name org programs project purpose registry_server registry_username resource_group review_policy subnet_id subscription tier url""".split())
 
 
 class DeployHelpersTest(unittest.TestCase):
@@ -361,6 +366,33 @@ class DeployHelpersTest(unittest.TestCase):
         printed, ended, removed, asked = self.run_stage("Succeeded", stage="rename", more=("--organisation", "Example Department"))
         self.assertIsNone(ended, printed)
         self.assertTrue(any("create -g g -n db-rename" in said for said in asked))
+
+    def test_an_earlier_version_can_start_with_these_settings(self):
+        chosen = lambda **more: types.SimpleNamespace(checks_at_once=3, gb_a_day=None, **more)
+        self.assertEqual(deploy.limits(chosen()), "checks_at_once = 3")
+        some = chosen()
+        some.gb_a_day = 20
+        self.assertEqual(tomllib.loads(deploy.limits(some)), {"checks_at_once": 3, "gb_a_day": 20})
+        # What every installation gets. Version 1.80 knows all of these, and it refuses to start with one it doesn't.
+        source = pathlib.Path(deploy.__file__).read_text()
+        always = source[source.index('config = f"""mode = "production"'):source.index('without_review = {q(state["without_review"])}')]
+        names = set(re.findall(r'(?m)^(?:config = f""")?([a-z_]+) = ', always))
+        self.assertEqual(names - KNOWN_TO_1_80, set(), "an older server won't start with this, so write it only when it's chosen")
+
+    def test_a_move_to_a_restored_copy_works_with_an_earlier_version(self):
+        with tempfile.TemporaryDirectory() as folder:
+            tool = pathlib.Path(folder) / "brigalow-admin"
+            for knows, expected in (("migrate|database-moved", ["migrate", "database-moved --help", "database-moved --org 7"]), ("migrate", ["migrate", "database-moved --help"])):
+                log = pathlib.Path(folder) / "log"
+                log.write_text("")
+                tool.write_text(f'#!/bin/sh\necho "$*" >> "{log}"\ncase "$1" in {knows}) exit 0;; *) exit 2;; esac\n')
+                tool.chmod(0o755)
+                done = subprocess.run(["sh", "-ec", deploy.MOVED], env={"PATH": f"{folder}:/usr/bin:/bin", "ORG": "7"}, capture_output=True, text=True)
+                self.assertEqual((done.returncode, log.read_text().splitlines()), (0, expected))
+                self.assertEqual("cannot mark" in done.stdout, knows == "migrate")
+            # An update that fails still stops it.
+            tool.write_text("#!/bin/sh\nexit 1\n")
+            self.assertEqual(subprocess.run(["sh", "-ec", deploy.MOVED], env={"PATH": f"{folder}:/usr/bin:/bin", "ORG": "7"}).returncode, 1)
 
     def test_every_option_that_turns_something_on_is_remembered(self):
         source = pathlib.Path(deploy.__file__).read_text()

@@ -244,6 +244,18 @@ def check_nothing_is_lost(state, options):
     return now
 
 
+# The image can be an earlier version, when an upgrade didn't work out. Before 1.83, it can't mark the move in the audit log.
+MOVED = ("brigalow-admin migrate; if brigalow-admin database-moved --help >/dev/null 2>&1; then brigalow-admin database-moved --org $ORG; "
+         "else echo 'This version cannot mark the move in the audit log.'; fi")
+
+
+def limits(options):
+    """How much is checked at once and sent in a day. SOP 14 goes back to an earlier version with this tool, and a server that
+    doesn't know a setting won't start. So one that came later is only written if someone chose it."""
+    daily = f"\ngb_a_day = {options.gb_a_day}" if options.gb_a_day else ""
+    return f"checks_at_once = {options.checks_at_once}{daily}"
+
+
 def key_bindings(state):
     """The keys Brigalow can use: its ID for each, what it's for, and its name in the vault."""
     keys = [(state["script_key"], "intake", state.get("script_key_name", "script-signing"))]
@@ -607,7 +619,7 @@ def main():
         # A copy from before an upgrade has an older layout. Its audit log goes on from an earlier entry than the SIEM's, so it
         # says so. Not if it's the one that's in use, which has nothing missing.
         moving = host != out["databaseHost"]
-        job("db-migrate", digest("brigalow"), ["sh", "-ec", "brigalow-admin migrate; brigalow-admin database-moved --org $ORG"] if moving else ["brigalow-admin", "migrate"],
+        job("db-migrate", digest("brigalow"), ["sh", "-ec", MOVED] if moving else ["brigalow-admin", "migrate"],
             [*database, {"name": "ORG", "value": state["org"]}])
         state = {name: value for name, value in state.items() if name != "database_server"} if host == first_host else {**state, "database_server": server}
         state_file.write_text(json.dumps(state))
@@ -744,8 +756,7 @@ key_name = {q(vault_key)}
 key_version = {q(version(vault_key))}
 """ for key, purpose, vault_key in key_bindings(state)) + f"""
 [intake]
-checks_at_once = {a.checks_at_once}
-gb_a_day = {a.gb_a_day or 5}
+{limits(a)}
 
 [intake.scanner]
 kind = "azure_container_instances"

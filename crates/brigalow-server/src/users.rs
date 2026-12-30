@@ -60,6 +60,8 @@ pub(crate) struct TokenRow {
     pub owner: String,
     pub project: String,
     pub policy: String,
+    /// Uploads are signed under another one now, so nothing it sends can be.
+    pub old_policy: bool,
     pub ends: When,
     pub used: Option<When>,
     pub use_recorded: bool,
@@ -67,13 +69,15 @@ pub(crate) struct TokenRow {
     pub actor: String,
 }
 impl TokenRow {
-    pub(crate) fn new(token: &Token, people: &People) -> Self {
+    /// `in_use` has the policies that uploads are signed under now.
+    pub(crate) fn new(token: &Token, people: &People, in_use: &[String]) -> Self {
         let owner = token.owner.as_deref().map(|o| people.short(o));
         Self {
             id: token.id,
             owner: owner.unwrap_or_else(|| "Not recorded".into()),
             project: token.project.clone(),
             policy: token.policy.clone(),
+            old_policy: !in_use.is_empty() && !in_use.contains(&token.policy),
             ends: When(token.ends),
             used: token.used.map(When),
             use_recorded: token.use_recorded,
@@ -340,6 +344,10 @@ pub async fn list(
     let owners = tokens.iter().filter_map(|t| t.owner.as_deref());
     let viewer = &session.principal.actor;
     let named = People::load(&state.store.tenant(org), viewer, owners).await?;
+    let in_use: Vec<String> = crate::intake::policies_in_use(&state, org)
+        .into_iter()
+        .map(|(_, name, _)| name)
+        .collect();
     html(
         ListTemplate {
             shell: Shell::load(&state, org, &session, "users").await?,
@@ -348,7 +356,10 @@ pub async fn list(
             people,
             gaps,
             cut_short,
-            tokens: tokens.iter().map(|t| TokenRow::new(t, &named)).collect(),
+            tokens: tokens
+                .iter()
+                .map(|t| TokenRow::new(t, &named, &in_use))
+                .collect(),
         }
         .render(),
     )

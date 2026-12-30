@@ -152,6 +152,12 @@ fn token(id: u128, owner: &str, days: i64) -> brigalow_store::identity::Token {
     }
 }
 #[test]
+fn a_token_left_behind_by_a_new_key_is_pointed_out() {
+    let page = pages().into_iter().find(|(n, _)| *n == "users").unwrap().1;
+    let said = "Uploads don\u{2019}t use this policy now, so nothing it sends gets signed";
+    assert_eq!(page.matches(said).count(), 1);
+}
+#[test]
 fn the_version_people_see_is_the_one_in_the_documents() {
     let documents = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -1553,6 +1559,7 @@ fn overview(viewer: &str) -> HomeTemplate {
         daily: Default::default(),
         old_list: None,
         ending_tokens: 0,
+        clocks_apart: None,
     }
 }
 fn waiting(name: &str, who: &str, who_can: Option<&str>) -> Pending {
@@ -1701,6 +1708,7 @@ fn pages() -> Vec<(&'static str, String)> {
                     },
                     old_list: Some(12),
                     ending_tokens: 1,
+                    clocks_apart: Some(74),
                     ..overview("alex")
                 }
                 .render(),
@@ -1819,6 +1827,30 @@ fn pages() -> Vec<(&'static str, String)> {
                 ..shell("scripts")
             };
             render(crate::register::sample(shell, entries, "all").render())
+        }),
+        ("signed-same-code", {
+            let entry = |n: u128, name: &str, who: &str, stopped: bool| crate::register::Entry {
+                id: Uuid::from_u128(n),
+                name: name.into(),
+                path: None,
+                source: None,
+                signed: Some(When(NOW - 500_000 * n as i64)),
+                approved_by: Some("Alex Chen".into()),
+                who: who.into(),
+                reference: Some(format!("CHG003133{n}")),
+                deleted: false,
+                since: stopped.then_some(crate::intake::NOW_BLOCKED),
+                later: None,
+            };
+            let entries = vec![
+                entry(1, "Clear-OldLogs.ps1", "Jo Nguyen", false),
+                entry(2, "Clean-Temp.ps1", "Sam Riley", true),
+            ];
+            let mut page = crate::register::sample(administrator("scripts"), entries, "all");
+            page.code = Some((Uuid::from_u128(7), "Clean-Temp.ps1".into(), false));
+            page.carry = "code=00000000-0000-0000-0000-000000000007".into();
+            (page.total, page.older) = (2, None);
+            render(page.render())
         }),
         ("signed-blocked", {
             let entry = |n: u128, name: &str, by: Option<&str>| crate::register::Entry {
@@ -2295,9 +2327,9 @@ fn pages() -> Vec<(&'static str, String)> {
                     gaps: vec![],
                     cut_short: false,
                     tokens: vec![
-                        users::TokenRow::new(&token(1, "priya", 3), &people("priya")),
-                        users::TokenRow::new(&token(2, "alex", 26), &people("priya")),
-                        users::TokenRow::new(&token(3, "alex", 9), &people("priya")),
+                        users::TokenRow::new(&token(1, "priya", 3), &people("priya"), &["uploads".into()]),
+                        users::TokenRow::new(&token(2, "alex", 26), &people("priya"), &["uploads".into()]),
+                        users::TokenRow::new(&token(3, "alex", 9), &people("priya"), &["uploads-2027".into()]),
                     ],
                 }
                 .render(),
@@ -2720,7 +2752,7 @@ fn downloads(name: &str, who: &[&str]) -> crate::downloads::DownloadsTemplate {
                     action: "script.downloaded".into(),
                     subject: Uuid::from_u128(7).to_string(),
                     details: match *actor {
-                        PIPELINE => serde_json::json!({ "signed_sha256": "c4".repeat(32), "run_id": (4343 - n).to_string() }),
+                        PIPELINE => serde_json::json!({ "signed_sha256": "c4".repeat(32), "run_id": (4343 - n).to_string(), "reference": format!("CHG003134{n}") }),
                         _ => serde_json::json!({ "signed_sha256": "c4".repeat(32) }),
                     },
                 },
@@ -4536,6 +4568,8 @@ fn overview_shows_key_email_and_threat_alerts_and_hides_empty_state() {
     assert!(quiet.contains("Nothing needs you right now."));
 
     let alerts = page("overview-alerts");
+    assert!(alerts.contains("A clock is wrong") && alerts.contains("are 74 minutes apart"));
+    assert!(!page("overview-administrator").contains("A clock is wrong"));
     assert!(alerts.contains("2 signing certificates are ending soon or expired"));
     assert!(alerts.contains("/keys\">See keys</a>"));
     assert!(alerts.contains("Emails aren\u{2019}t getting through"));

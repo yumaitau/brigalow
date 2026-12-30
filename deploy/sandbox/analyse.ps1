@@ -294,7 +294,9 @@ function Add-Finding($Rule, $Severity, $Detail, $Line, [switch]$Placed) {
 }
 foreach ($one in $early) { Add-Finding $one[0] $one[1] $one[2] $one[3] -Placed }
 foreach ($p in $problems | Select-Object -First 5) {
-    Add-Finding 'syntax-error' 'high' "PowerShell can't read this line: $($p.Message)" $p.Extent.StartLineNumber
+    # The usual cause after copying from a document. An editor shows it as a quote like any other.
+    $curly = if ("$($ast.Extent.Text)".Split("`n")[$p.Extent.StartLineNumber - 1] -match '[\u2018-\u201F]') { ' It has a curly quote, such as Word makes, and PowerShell counts it as an ordinary one.' }
+    Add-Finding 'syntax-error' 'high' "PowerShell can't read this line: $($p.Message)$curly" $p.Extent.StartLineNumber
 }
 $aliases = @{}
 Get-Alias | ForEach-Object { $aliases[$_.Name] = $_.Definition }
@@ -1643,7 +1645,8 @@ $patterns = @(
     @('control-codes', 'medium', '(?i)\[char\]\s*["''(]*(27|0x0*1b|0x0*9[0-9a-f]|14[4-9]|15[0-9])\b', 'Sends control codes to the window, which can do more than change colours'),
     @('control-codes', 'medium', '(?i)(%|\\x|\\u\{?0*|&#x0*)(07|1b|9b)(?![0-9a-z])|&#0*(7|27|155);|\\(e\]|e\[|033)', 'Has a code for a character that gives the window an order'),
     # `text.rs` has the same list. The last part leaves out the mark that most emoji have.
-    @('hidden-characters', 'medium', '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\xA0\u00AD\u034F\u061C\u115F\u1160\u1680\u17B4\u17B5\u180B-\u180F\u2000-\u200F\u2028-\u202F\u205F-\u206F\u2800\u3000\u3164\uFE00-\uFE0D\uFEFF\uFFA0\uFFF0-\uFFFB\uDB40-\uDB43]|\uD80D[\uDC30-\uDC55]|\uD81B\uDFE4|\uD82F[\uDCA0-\uDCA3]|\uD834[\uDD59\uDD73-\uDD7A]|(?<![\u00A9\u00AE\u203C\u2049\u2122\u2139\u2190-\u21FF\u2300-\u23FF\u2460-\u24FF\u25A0-\u27BF\u2900-\u297F\u2B00-\u2BFF\u3030\u303D\u3297\u3299]|[\uD83C-\uD83E][\uDC00-\uDFFF]|[0-9#*](?=\uFE0F\u20E3))[\uFE0E\uFE0F]', 'Has characters nobody can see, or spaces that aren''t ordinary ones. They can hide text, or make code look like something else'),
+    # Add-Hidden says which one it is.
+    @('hidden-characters', 'medium', '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\xA0\u00AD\u034F\u061C\u115F\u1160\u1680\u17B4\u17B5\u180B-\u180F\u2000-\u200F\u2028-\u202F\u205F-\u206F\u2800\u3000\u3164\uFE00-\uFE0D\uFEFF\uFFA0\uFFF0-\uFFFB\uDB40-\uDB43]|\uD80D[\uDC30-\uDC55]|\uD81B\uDFE4|\uD82F[\uDCA0-\uDCA3]|\uD834[\uDD59\uDD73-\uDD7A]|(?<![\u00A9\u00AE\u203C\u2049\u2122\u2139\u2190-\u21FF\u2300-\u23FF\u2460-\u24FF\u25A0-\u27BF\u2900-\u297F\u2B00-\u2BFF\u3030\u303D\u3297\u3299]|[\uD83C-\uD83E][\uDC00-\uDFFF]|[0-9#*](?=\uFE0F\u20E3))[\uFE0E\uFE0F]', ''),
     @('dynamic-code', 'medium', '(?i)\.(EXTERNALHELP|FORWARDHELP|REMOTEHELPRUNSPACE)', 'Gets its help from another file or command'),
     @('dynamic-code', 'medium', '`(e|u\{)', 'Uses a backtick code that Windows PowerShell reads as something else'),
     @('drive-variable', 'medium', '(?i)\s-(ov|ev|wv|iv|pv|(Out|Error|Warning|Information|Pipeline)V\w*)[:\s]+["''(]*\+?(?!(script|local|private):\w+\b(?!:))[^\s;|)]*[:\\$(]', 'Saves output to something other than an ordinary variable'),
@@ -1679,9 +1682,35 @@ foreach ($t in $seen.Texts) {
     $why = if ($where -match '^(.*?::)?\\\\[^\\\s]') { Test-Start (Get-Starts $t 0 @()) } elseif ($where -match '^[\w.\\]+::' -or $where -match '^(?!(https?|ftps?|mailto|urn):)\w{2,}:\\' -or $where -match '^(AD|WSMan|Function|Variable|Alias):') { Test-Start (Get-Starts $t 0 @()) }
     if ($why -is [string]) { Add-Finding 'network-command' 'medium' "$why`: $($t.Value)" $t.Extent.StartLineNumber }
 }
+# Which character it is and where, so whoever wrote the script can find it. Most come from a web page or a document.
+$hiddenNames = @{
+    0xA0 = 'a no-break space'; 0xAD = 'a soft hyphen'; 0x2003 = 'a wide space'; 0x2009 = 'a thin space'; 0x200B = 'a zero-width space'; 0x200C = 'a zero-width non-joiner'; 0x200D = 'a zero-width joiner'
+    0x200E = 'a left-to-right mark'; 0x200F = 'a right-to-left mark'; 0x2028 = 'a line separator'; 0x2029 = 'a paragraph separator'; 0x202F = 'a narrow no-break space'; 0x2060 = 'a word joiner'
+    0x3000 = 'a wide space'; 0xFEFF = 'a byte order mark, which only belongs at the start of a file'
+}
+function Add-Hidden($Text, $Pattern) {
+    $line = 1; $from1 = 0; $most = 5000; $first = ''; $kinds = [Collections.Generic.HashSet[string]]::new()
+    for ($m = [regex]::Match($Text, $Pattern); $m.Success -and $most -gt 0; $m = $m.NextMatch()) {
+        $line += [regex]::Matches($Text.Substring($from1, $m.Index - $from1), "`n").Count; $from1 = $m.Index; $most--
+        $point = if ([char]::IsHighSurrogate($Text[$m.Index]) -and $m.Index + 1 -lt $Text.Length -and [char]::IsLowSurrogate($Text[$m.Index + 1])) { [char]::ConvertToUtf32($Text[$m.Index], $Text[$m.Index + 1]) } else { [int]$Text[$m.Index] }
+        $code = 'U+{0:X4}' -f $point
+        $said = if ($point -ge 0xE0000 -or ($point -ge 0xFE00 -and $point -le 0xFE0F)) {
+            if (-not $first) { $first = $code }
+            "Has characters nobody can see, of a kind that can hold a hidden message. The first is $first"
+        }
+        elseif ($point -in 0xA0, 0x1680, 0x202F, 0x205F, 0x3000 -or ($point -ge 0x2000 -and $point -le 0x200A)) { "Has a space that isn't an ordinary one: $code" }
+        elseif ($point -lt 0x20 -or ($point -ge 0x7F -and $point -lt 0xA0)) { "Has a control character: $code" }
+        else { "Has a character nobody can see: $code" }
+        # Dozens of kinds are one thing to look at, and mustn't push something else off the list.
+        if ($kinds.Contains($said)) { } elseif ($kinds.Count -lt 6) { [void]$kinds.Add($said) } else { $said = 'Has more kinds of character that nobody can see'; $point = 0 }
+        if ($hiddenNames[$point]) { $said += ", $($hiddenNames[$point])" }
+        Add-Finding 'hidden-characters' 'medium' $said $line
+    }
+}
 foreach ($p in $patterns) {
     # A backtick can come between a symbol and the mark after it, so this one needs them too.
     $where = if ($p[2][0] -eq '`' -or $p[0] -eq 'hidden-characters') { $body } else { $scanBody }
+    if ($p[0] -eq 'hidden-characters') { Add-Hidden $where $p[2]; continue }
     $m = [regex]::Match($where, $p[2])
     if ($m.Success) { Add-Finding $p[0] $p[1] $p[3] ($where.Substring(0, $m.Index).Split("`n").Count) }
 }

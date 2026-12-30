@@ -77,6 +77,8 @@ pub struct RegisterQuery {
     q: String,
     key: Option<Uuid>,
     timestamp: Option<Timestamp>,
+    /// Only files with the code of this one.
+    code: Option<Uuid>,
     after: Option<Uuid>,
     #[serde(flatten)]
     period: Period,
@@ -95,7 +97,23 @@ impl RegisterQuery {
             listed: crate::again::listed(state, p.org_id).await?,
             from: self.period.from(),
             to: self.period.to(),
+            only: None,
         })
+    }
+    /// The same, and only the files with one file's code, if that's what they asked for.
+    async fn find_code(
+        &self,
+        state: &AppState,
+        p: &Principal,
+        longest: std::time::Duration,
+    ) -> Result<(Find, Option<intake::SameCode>)> {
+        let mut find = self.find(state, p).await?;
+        let same = match self.code {
+            Some(id) => Some(intake::same_code(state, p, id, longest).await?),
+            None => None,
+        };
+        find.only = same.as_ref().map(|s| s.files.clone());
+        Ok((find, same))
     }
     /// The search, without which group is showing or which page, to carry into a link.
     fn carry(&self) -> String {
@@ -108,6 +126,9 @@ impl RegisterQuery {
         }
         if self.timestamp.is_some() {
             query.append_pair("timestamp", "no");
+        }
+        if let Some(code) = self.code {
+            query.append_pair("code", &code.to_string());
         }
         query.finish()
     }
@@ -197,6 +218,8 @@ pub(crate) struct RegisterTemplate {
     pub key: Option<Uuid>,
     /// Whether only files with no timestamp are showing.
     pub unstamped: bool,
+    /// The file whose code these have: its ID and name, and whether there wasn't time to look at them all.
+    pub code: Option<(Uuid, String, bool)>,
     /// Whether the person looking is a reviewer.
     pub reviews: bool,
     pub carry: String,
@@ -226,6 +249,7 @@ impl RegisterTemplate {
         self.read != "all"
             || self.key.is_some()
             || self.unstamped
+            || self.code.is_some()
             || !self.from.is_empty()
             || !self.to.is_empty()
     }
@@ -255,7 +279,7 @@ pub async fn page(
 ) -> Result<Html<String>> {
     let session = reader(&state, org, &headers).await?;
     let p = &session.principal;
-    let find = query.find(&state, p).await?;
+    let (find, same) = query.find_code(&state, p, intake::A_LOOK).await?;
     let tenant = state.store.tenant(org);
     let mut files = tenant.signed(&find, query.after, PAGE + 1).await?;
     let (total, _) = tenant.count_signed(&find).await?;
@@ -276,6 +300,7 @@ pub async fn page(
         groups: Read::EVERY.map(group).into(),
         key: query.key,
         unstamped: find.unstamped,
+        code: same.map(|s| (s.id, s.name, s.cut)),
         reviews: match state.intake.as_ref() {
             Some(service) => crate::again::reviews_any(&state, p, service.projects(org)).await?,
             None => false,
@@ -411,7 +436,11 @@ pub async fn export(
 ) -> Result<Response> {
     let session = reader(&state, org, &headers).await?;
     let p = session.principal;
-    let find = query.find(&state, &p).await?;
+    let (find, same) = query.find_code(&state, &p, intake::A_LONG_LOOK).await?;
+    // A spreadsheet can't say that some are missing, and somebody may be counting on it.
+    if same.is_some_and(|s| s.cut) {
+        return Err(WebError(StatusCode::SERVICE_UNAVAILABLE));
+    }
     let site = web::site(&state)?.to_string();
     state
         .store
@@ -484,6 +513,7 @@ pub(crate) fn sample(shell: Shell, entries: Vec<Entry>, read: &'static str) -> R
         groups: Read::EVERY.map(group).into(),
         key: None,
         unstamped: false,
+        code: None,
         reviews: true,
         carry: String::new(),
         total: 312,

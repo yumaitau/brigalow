@@ -508,6 +508,25 @@ foreach ($text in "$([char]0x26A0)$mark Full", "$([char]::ConvertFromUtf32(0x1F5
     $said = @((& "$PSScriptRoot/analyse.ps1" $path | ConvertFrom-Json).findings)
     if ($said.Count) { $failed++; Write-Output "WRONG (emoji): $text -> $($said.detail -join ',')" }
 }
+# Whoever wrote it is told which one, and where. A row of them is one thing to read, not hundreds.
+$places = [ordered]@{
+    "1`r`n'a$([char]0x200B)b'`r`n'c$([char]0x200B)d'" = '2 Has a character nobody can see: U+200B, a zero-width space (2 times)'
+    "'a'`r`n1$([char]0xA0)+ 1" = "2 Has a space that isn't an ordinary one: U+00A0, a no-break space"
+    "'x$((0xE0112, 0xE0113, 0xE0114).ForEach({ [char]::ConvertFromUtf32($_) }) -join '')'" = '1 Has characters nobody can see, of a kind that can hold a hidden message. The first is U+E0112 (3 times)'
+    "'x$([char]0x85)'" = '1 Has a control character: U+0085'
+}
+foreach ($text in $places.Keys) {
+    [IO.File]::WriteAllText($path, $text, [Text.UTF8Encoding]::new($true))
+    $said = @((& "$PSScriptRoot/analyse.ps1" $path | ConvertFrom-Json).findings | Where-Object rule -eq 'hidden-characters' | ForEach-Object { "$($_.line) $($_.detail)" })
+    if ("$said" -ne $places[$text]) { $failed++; Write-Output "WRONG (which one): $said" }
+}
+# Every kind there is, to push something else off the list.
+$every = -join ((0x80..0xA0) + (0x2000..0x200F) + (0x2028..0x202F) + (0x205F..0x206F) | ForEach-Object { [char]$_ })
+[IO.File]::WriteAllText($path, "Restart-Service a`r`n'$every'", [Text.UTF8Encoding]::new($true))
+$said = (& "$PSScriptRoot/analyse.ps1" $path | ConvertFrom-Json).findings
+if (@($said | Where-Object rule -eq 'hidden-characters').Count -ne 7 -or 'can-change-things' -notin $said.rule -and 'not-plain' -notin $said.rule) { $failed++; Write-Output "WRONG (every kind): $($said.detail -join ' | ')" }
+[IO.File]::WriteAllText($path, "Write-Output 'it$([char]0x2019)s'", [Text.UTF8Encoding]::new($true))
+if (-not ((& "$PSScriptRoot/analyse.ps1" $path | ConvertFrom-Json).findings.detail -like '*It has a curly quote*')) { $failed++; Write-Output 'WRONG (curly quote)' }
 # The sandbox starts the rules by themselves for each upload, which isn't quite the same as calling them from here.
 $path = Join-Path ([IO.Path]::GetTempPath()) 'alone.ps1xml'
 [IO.File]::WriteAllText($path, '<Types><Type><Name>x; Remove-Item C:\a #</Name></Type></Types>')
