@@ -119,7 +119,8 @@ try {
         @{ File = 'wide.ps1'; Now = 'Now blocked'; Copy = (& $hash 'wide.ps1'); Newer = '2026-12-30 01:02' }
         @{ File = 'macros.xlsm'; Now = 'Needs a reviewer'; Copy = (& $hash 'macros.xlsm'); Newer = '' }
         @{ File = 'never-downloaded.ps1'; Now = ''; Copy = ''; Newer = '' }
-    ) | ForEach-Object { [pscustomobject] [ordered] @{ File = $_.File; 'Signed (UTC)' = '2026-03-01 09:00'; Now = $_.Now; 'Found since' = 'Deletes backups'; 'SHA-256 of the signed copy' = $_.Copy; 'A newer file with this name was signed (UTC)' = $_.Newer } }
+        @{ File = 'older.xlsm'; Now = 'Key turned off'; Copy = (& $hash 'older.xlsm'); Newer = '2026-12-30 01:02' }
+    ) | ForEach-Object { [pscustomobject] [ordered] @{ File = $_.File; 'Signed (UTC)' = '2026-03-01 09:00'; Now = $_.Now; 'Found since' = 'Deletes backups'; 'SHA-256 of the signed copy' = $_.Copy; 'A newer file with this name was signed (UTC)' = $_.Newer; 'Uploaded by' = 'Sam Riley'; 'Approved by' = "Alex Chen for $($_.File)"; 'Ticket or change number' = 'CHG-7'; Link = 'https://brigalow.example/1' } }
     $rows | Export-Csv -LiteralPath "$work\brigalow.csv" -NoTypeInformation -Encoding UTF8
     $said = & $tool -Path $share -Report "$work\current.csv" -SignedFiles "$work\brigalow.csv" | Out-String
     $rows = Import-Csv -LiteralPath "$work\current.csv"
@@ -129,6 +130,10 @@ try {
     Check 'one that was blocked, whatever else is said about it' ((& $here 'wide.ps1') -eq 'Blocked since it was signed' -and ($rows | Where-Object File -eq 'wide.ps1').'About that' -eq 'Deletes backups')
     Check 'one that nobody read, and now a reviewer should' ((& $here 'macros.xlsm') -eq 'Needs a reviewer')
     Check 'one that Brigalow didn''t sign like this' ((& $here 'plain.ps1') -eq 'Not a signed copy from Brigalow' -and (& $here 'changed.ps1') -eq 'Not a signed copy from Brigalow')
+    Check 'one whose key was turned off' ((& $here 'older.xlsm') -eq 'Signed with a key that was turned off')
+    $one = $rows | Where-Object { $_.File -eq 'signed.ps1' -and $_.Folder -eq $share }
+    Check 'who was behind each one' ($one.'Uploaded by' -eq 'Sam Riley' -and $one.'Approved by' -eq 'Alex Chen for signed.ps1' -and $one.'Ticket or change number' -eq 'CHG-7' -and $one.Link -eq 'https://brigalow.example/1')
+    Check 'nobody is behind one that Brigalow didn''t sign' (-not ($rows | Where-Object File -eq 'plain.ps1' | Select-Object -First 1).'Approved by')
     Check 'the summary counts them' ($said -match '(?m)^\s+1\s+Current' -and $said -match '(?m)^\s+1\s+Blocked since')
     Check 'any other spreadsheet is refused' (& $refused @{ Path = $share; Report = "$work\e.csv"; SignedFiles = $report })
 
