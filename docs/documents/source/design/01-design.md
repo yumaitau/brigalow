@@ -356,7 +356,7 @@ Some names say *script* because scripts came first. Those tables hold every kind
 | `GET /v1/orgs/{org}/scripts/{id}/signed` | Downloads the signed copy |
 | `POST /v1/orgs/{org}/projects/{project}/policies` | Creates a policy |
 | `POST /v1/orgs/{org}/projects/{project}/keys` | Registers a key |
-| `POST /v1/orgs/{org}/keys/{key}/csr`, `/certificate`, `/activate`, `/disable`, `/retire` | Moves a key through its life |
+| `POST /v1/orgs/{org}/keys/{key}/csr`, `/certificate`, `/activate`, `/disable`, `/retire` | Moves a key through its life. `/activate` takes `seen`, the SHA-256 of the certificate you've looked at. Without it, you must have loaded that certificate yourself |
 | `POST /v1/orgs/{org}/tokens` | Creates an API token |
 | `GET /healthz`, `GET /livez` | Shows whether it's healthy, or running |
 

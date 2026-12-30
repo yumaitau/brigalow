@@ -334,7 +334,9 @@ You need the Key custodian role.
 
 4. Enter the name for the certificate, such as `CN=Example Code Signing, O=Example`, and choose **Create certificate request**. Choose **Download the request**, and send it to your certificate authority with the words on the page.
 5. When the certificate comes back, choose the files under **Certificate files you were sent**, then **Load certificate**.
-6. Check who it was issued to and when it ends. **You can't change it after the next step.** Then choose **Activate key**.
+6. Check who it was issued to and when it ends. **You can't change it after the next step.** Then choose **Activate key**. If something looks odd, a yellow box says what:
+
+   ![A certificate with another name than the one asked for](images/key-doubts.png)
 
    ![A key that's ready to activate, with its certificate below](images/key-next.png)
 
@@ -384,11 +386,15 @@ Assessors often ask for this first. **Signed files** lists every file Brigalow h
 1. Open **Scripts** and choose **Signed files** at the top.
 2. Choose **Automatic checks only** for files nobody read before they were signed, or **Approved by a person** for the rest.
 3. To look at a period, set **From** and **To** before you search. You can also search for a file's name, a ticket number, the person who uploaded it, or a pipeline's repository. If you have a copy from a computer, search for its SHA-256 from `Get-FileHash`. That finds the original or the signed copy, unless someone has changed the file since. Files signed for a build system aren't on this list.
-4. Choose **Download for Excel** for everything the search found. It has the approvers' full names, the ticket number, what the checks found, when it was last checked again, and the fingerprint of each original.
+4. Choose **Download for Excel** for everything the search found. It has the approvers' full names, the ticket number, what the checks found, when it was last checked again, and the fingerprint of each original. The last three columns are the rules each file was signed under: **Policy**, **Approvals needed**, and **What was signed without a person then**. They're empty for people who only upload.
+
+**To check a few files at random,** open each one from the **Link** column. Its page says who uploaded it and who approved it, when, and what the checks found. **The rules it was signed under** has the policy, how many approvals that needed, and what Brigalow signed without a person on that day, even if the rules have changed since. You see that as an auditor, administrator or reviewer. Brigalow knows who uploaded a file, not who wrote it. For that, ask them, or look at the ticket.
+
+![The rules a file was signed under](images/rules-then.png)
 
 **An older version still says `Valid` in Windows,** because its signature is still good. If a newer file with the same name has been signed for the same project, the older one's page says so and links to it. **The newest is the one that was sent last,** whatever order they were approved or signed in. Sending an old one again doesn't make it the newest, unless a newer one had been signed by then and somebody approved going back.
 
-**A file marked Key turned off** was signed with a key that somebody has stopped since. That only happens in an emergency (SOP 9), so ask your security team before anyone uses it. When you replace a key as planned (SOP 8), the old one stays active and nothing is marked. In the spreadsheet, look at the last two columns: **SHA-256 of the signed copy**, which is empty until somebody downloads it, and **A newer file with this name was signed**. To check every file on a server at once, see *Find out which files are current*, next.
+**A file marked Key turned off** was signed with a key that somebody has stopped since. That only happens in an emergency (SOP 9), so ask your security team before anyone uses it. When you replace a key as planned (SOP 8), the old one stays active and nothing is marked. In the spreadsheet, look at two columns near the end: **SHA-256 of the signed copy**, which is empty until somebody downloads it, and **A newer file with this name was signed**. To check every file on a server at once, see *Find out which files are current*, next.
 
 ![An older version's page](images/replaced.png)
 
@@ -408,6 +414,24 @@ Files stay on the list after Brigalow deletes its copies. People who only upload
 New malware signatures arrive only when you rebuild the sandbox image (SOP 12). `docs/decisions/0011-checking-again.md` explains how it works.
 
 To see what one key signed, open **Keys**, choose the key, then **See the files it signed**. The list covers files people upload. Signatures your build system asked for are in **Approvals** and the audit log.
+
+## See who approves whom
+
+For auditors and administrators who want to know whether approvals mean something. Open **Scripts**, **Signed files**, then **Who approves whom**. It counts the files that were signed after a person approved them, in the last 90 days.
+
+![Who approves whom](images/who-approves.png)
+
+| Column | What it means |
+|---|---|
+| **Files** | How many of this author's files this reviewer approved |
+| **And back** | How many of the reviewer's own files the author approved |
+| **Quick** | How many were approved less than a minute after the checks had finished |
+
+**These are numbers, not a verdict.** Two people in a small team approve each other's files because there's nobody else, and a three-line script takes seconds to read. Brigalow doesn't mark anybody, tell anybody or stop anything because of this. It's a reason to ask, when two people in a large team only ever approve each other, or when long files are approved quickly.
+
+It has limits. **Quick** can't show somebody who approved in seconds a file that had waited for an hour. Files sent with an API token count for whoever made the token. A build's files are under the build, because Brigalow doesn't know who wrote them.
+
+**If one approval isn't enough,** make a review policy that needs two, or that names who may approve (*Create a policy*, in guide 3).
 
 ## Find out which files are current
 
@@ -562,7 +586,8 @@ For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment to
 | A signed file is now blocked | `script.found_later`, with `Details.concern` equal to `harmful`, or `script.stopped` | It may already be on computers |
 | An approval stopped counting | `approval.lapsed` | `Details.reason` says why: `blocked`, `no_role` or `not_confirmed`. The first two mean that someone who's lost their role had approved a file |
 | An approved file has to wait, because the timestamp or signing service is away | `request.waiting` | It's recorded once for each file. Several within a few minutes mean that nothing is being signed |
-| An administrator let people use files again after a threat list took an entry out | `threat.cleared` | It has the list, the entry and the reason. Check with whoever runs the list |
+| A certificate was loaded, or a key can sign now | `key.certificate_imported`, `key.activated` | `Details.certificate` has the name, the issuer, the end date and the fingerprint. Nobody should do this without a ticket |
+| An administrator decided that an entry a threat list took out doesn't block a file any more | `threat.cleared` | It has the list, the entry and the reason. Check with whoever runs the list |
 | A reviewer took back a rejection | `approval.mistaken` | The file can be sent again unchanged, and somebody has to decide again. Usually the wrong file. Look closer if the same person approves it afterwards |
 | An author withdrew a request | `request.withdrawn` | Usually a typing mistake. Several from one person in a day are worth a look, because they may be testing what gets through |
 | The rules set on the server changed | `settings.changed`, with `Details.was` that isn't empty | Someone loosened what's signed without a person, changed which groups give roles or who's trusted to sign people in, or trusted another pipeline. Match it with a change you know about, even if it was put back a minute later |
@@ -606,6 +631,7 @@ Brigalow can email people from a Microsoft 365 mailbox when something needs them
 | Administrators, and reviewers who can read it | A signed file that nobody read needs a reviewer. One message a day, however many there are |
 | Administrators | Someone ends a hold on a file |
 | Administrators | An API token stops working in 5 days, and again a day before. Ones made to last less than a week are left out |
+| Administrators and key custodians, including whoever did it | A key is activated, so it can sign. It says who did it, and which certificate it has. If nobody knows about it, turn the key off (SOP 9) |
 | Administrators and key custodians | A signing certificate expires in 60, 30, 14, 7 or 1 days, or has expired. Certificates that renew themselves are left out |
 
 Several things for one person go in one email. It lists up to 30 of each kind, and says how many more there are. If something is dealt with before the email goes, it's left out.

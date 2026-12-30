@@ -209,16 +209,13 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
    - Does each submitter still need every type of file they can upload? Look hardest at programs and installers.
    - Does **Users** say **Check who has these roles**? It shows if anyone is both an administrator and a key custodian, or if there's only one administrator or approver. It also shows if somebody else signs in with a leaver's address now. Put those right.
 4. Change or block people with SOPs 2 and 3.
-5. **See who approves whom.** Open **Scripts**, choose **Signed files**, clear the search and choose **Download for Excel**. In PowerShell, in the folder with that spreadsheet:
+5. **See who approves whom.** Open **Scripts**, **Signed files**, then **Who approves whom**. It shows how often each reviewer approved each author in the last 90 days, how often it went the other way, and how many were approved within a minute of being ready.
 
-   ```powershell
-   $signed = Import-Csv .\brigalow-signed-files.csv | Where-Object 'Approved by' -notlike 'Automatic checks only*'
-   $signed | Group-Object 'Uploaded by', 'Approved by' | Sort-Object Count -Descending | Format-Table Count, Name -AutoSize
-   $signed | Where-Object { ([datetime] $_.'Signed (UTC)') - ([datetime] $_.'Uploaded (UTC)') -lt '00:05' } |
-     Format-List File, 'Uploaded by', 'Approved by', Link
-   ```
+   ![Who approves whom](images/who-approves.png){.part}
 
-   The first list counts each pair of author and approver. Two people who nearly always approve each other's files may be fine in a small team, but ask. The second shows files that were signed within five minutes of being uploaded, checks included. Open a few of the long ones: could anybody have read them in that time? **Brigalow can't tell whether a reviewer really read something,** or that two accounts belong to one person. If that worries you, make a review policy that needs two approvals (SOP 7).
+   Two people who nearly always approve each other's files may be fine in a small team, but ask. Then open a few of their longer files. Could anybody have read them in that time? **Brigalow can't tell whether a reviewer really read something,** or that two accounts belong to one person. If that worries you, make a review policy that needs two approvals (SOP 7).
+
+   For another period, or to count something else, use **Download for Excel** on **Signed files**.
 6. **See whether a rule was loosened for a while.** Open **Audit log**, choose **Keys and settings**, and set **From** to the last review. Ask about every new policy, and every **Started with different rules** you can't match with a change. Somebody who loosens a rule and puts it back leaves two of those. If you find that, look in **Signed files** at what was signed in between.
 7. Look for API tokens nobody needs. **Users** lists the ones that still work under **API tokens**, with who made each one, when it was last used and when it stops working. **See what it did** shows the files it sent, which usually tells you what uses it. If **Last used** says **Not since the last update**, Brigalow doesn't know about earlier use, so always look there first. To turn one off, see the *Administrator Guide*, guide 12.
 8. If pipelines use Brigalow, check that each one's branch is still protected, and that nobody can bypass that (*Administrator Guide*, guide 12). Brigalow can't see it.
@@ -330,7 +327,7 @@ We rehearsed these steps on a test site in Azure, with a throwaway certificate a
 
    ![Where the certificates go in Group Policy. You should see both, the old one and the new one](../proof/group-policy/gp-trusted-publishers.png)
 
-8. As a key custodian, import the certificate on the key's page. Check who it's issued to and when it ends, then activate the key. Nothing uses it yet.
+8. As a key custodian, load the certificate on the key's page. Check who it's issued to and when it ends, then activate the key. Nothing uses it yet. Every administrator and key custodian gets an email about it.
 
 **Switch to it**
 
@@ -673,7 +670,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    ```bash
    git fetch --tags
    git tag --sort=version:refname
-   git checkout v1.99
+   git checkout v1.100
    git rev-parse HEAD   # compare it with the code from whoever supplies Brigalow
    ```
 
