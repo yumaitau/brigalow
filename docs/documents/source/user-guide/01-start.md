@@ -68,7 +68,7 @@ If your organisation has turned on email, Brigalow writes to you when something 
 | Review files | A file needs your decision, then a reminder if it's still waiting and another before it closes. You also get one if somebody else's approval stops counting |
 | Upload files | A reviewer approves or rejects your file, or nobody decided in time |
 | Send or review a folder | Files in it are waiting for you, once a day. Or your folder is finished |
-| Uploaded or downloaded a file that's now blocked | The daily check found something harmful in it, or somebody stopped it |
+| Uploaded or downloaded a file that's now blocked | The daily check found something harmful in it, somebody stopped it, or a threat list names something in it. For a threat list, the email asks you not to run it for now, and not to delete it. A list can be wrong. If it turns out to be fine, the file's page offers the download again |
 
 Scripts that are signed automatically don't send an email, because they only take a few minutes.
 
@@ -404,6 +404,8 @@ Brigalow looks for names such as `Password` and `ApiKey`, logins in database con
 
 ## If a reviewer rejected it
 
+**If the page says that it was a mistake,** nothing is wrong with your script. Upload it again as it is.
+
 ![A rejected script, with the reviewer's reason, name and time](images/rejected.png)
 
 1. Read the reason beside **Why**.
@@ -645,7 +647,10 @@ Copies already on computers still run, so tell your IT security team as well.
 ## If you make a mistake
 
 - **You approved it, and it's still waiting for someone else.** Open it again and reject it.
-- **You rejected the wrong script.** You can't undo that. Ask for it to be uploaded again.
+- **You rejected the wrong script.** Open it again and choose **It was a mistake**. Only you can do that. The script isn't opened again: whoever sent it gets an email, and can upload it again unchanged. A build sends it again by itself the next time it runs. Then a reviewer has to decide, and that can be you. Your rejection, its reason and the correction all stay in the audit log.
+
+  ![The box on a script you rejected](images/mistake.png)
+
 - **You approved the wrong script, and it's signed.** Open it and choose **Stop this file**, then tell your IT security team straight away. The signed copy keeps working wherever it's been saved.
 
 If a file moves from your list to **Recently decided**, its author may have withdrawn it. It says so there and on its page, with their reason if they gave one. If you had it open and chose something, your choice isn't used, and the page tells you. You don't have to do anything.

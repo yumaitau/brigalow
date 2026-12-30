@@ -523,6 +523,7 @@ For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment to
 | A signed file is now blocked | `script.found_later`, with `Details.concern` equal to `harmful`, or `script.stopped` | It may already be on computers |
 | An approval stopped counting | `approval.lapsed` | `Details.reason` says why: `blocked`, `no_role` or `not_confirmed`. The first two mean that someone who's lost their role had approved a file |
 | An approved file has to wait, because the timestamp or signing service is away | `request.waiting` | It's recorded once for each file. Several within a few minutes mean that nothing is being signed |
+| A reviewer took back a rejection | `approval.mistaken` | The file can be sent again unchanged, and somebody has to decide again. Usually the wrong file. Look closer if the same person approves it afterwards |
 | An author withdrew a request | `request.withdrawn` | Usually a typing mistake. Several from one person in a day are worth a look, because they may be testing what gets through |
 | The rules set on the server changed | `settings.changed`, with `Details.was` that isn't empty | Someone loosened what's signed without a person, changed which groups give roles or who's trusted to sign people in, or trusted another pipeline. Match it with a change you know about, even if it was put back a minute later |
 | Brigalow moved to another copy of its database | `database.moved` | Only after a restore you know about. Everything after the entry in `Details.last_entry` is missing from Brigalow, and only the SIEM has it |
@@ -559,7 +560,8 @@ Brigalow can email people from a Microsoft 365 mailbox when something needs them
 | Administrators | A signed file turns up on a threat list |
 | Administrators | Someone chooses when old files will be deleted |
 | Administrators | The audit log hasn't reached your SIEM for an hour, or a threat list hasn't updated for a day |
-| Administrators, whoever uploaded it, and everybody who downloaded it | Somebody stops a signed file, or the daily check finds something harmful in it. Builds aren't people, so look at **See who downloaded it** for those. If a threat list names a file, only administrators hear, because it can be a mistake in the list |
+| Administrators, whoever uploaded it, and everybody who downloaded it | Somebody stops a signed file, or the daily check finds something harmful in it. Builds aren't people, so look at **See who downloaded it** for those. |
+| Whoever uploaded or downloaded it | A signed file turns up on a threat list. They're asked not to run it for now, nor to delete it, because a list can be wrong. Nobody writes to them again if it's cleared, so tell them |
 | Administrators, and reviewers who can read it | A signed file that nobody read needs a reviewer. One message a day, however many there are |
 | Administrators | Someone ends a hold on a file |
 | Administrators | An API token stops working in 5 days, and again a day before. Ones made to last less than a week are left out |
@@ -630,7 +632,7 @@ Connect at least one list of indicators. With only ATT&CK, each file's page says
 | The file itself is listed | Blocked |
 | A listed domain, address or link in the file | Blocked, or sent to a reviewer if you choose that |
 | A name under a listed domain | Sent to a reviewer |
-| Something in a file that's already signed | Nobody can download it any more, and administrators are told |
+| Something in a file that's already signed | Nobody can download it any more. Administrators are told, and so is whoever uploaded or downloaded it |
 
 In a program or installer, Brigalow compares only full web addresses, such as `https://bad.example/file`. It can miss a domain or IP address on its own.
 

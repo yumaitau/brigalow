@@ -632,6 +632,20 @@ The sixteenth time, we lived through the Monday after an outage, with 200 files 
 
 This ran on our own copy, with made-up people and files. We moved some times in the database instead of waiting overnight.
 
+The seventeenth time, we upgraded from 1.93 in the middle of an outage, went back and went forward again. We reviewed files from emails on a phone, and handed one team's scripts over to another.
+
+| What we tried | What happened |
+|---|---|
+| Upgrading from 1.93 to 1.96, back and forward again, with files waiting, one sent back to the reviewers and one just approved | Nothing that was waiting got lost, and pages opened in every version. **A file on its first try to be signed when Brigalow stopped ended as "Signing was interrupted", and needed another upload and approval.** Fixed: it's tried once more |
+| Rejecting the wrong file from a phone | **It couldn't be put right. The build that had sent it never sent that exact file again, and nobody was told what to do.** Fixed: the reviewer can say that it was a mistake |
+| Opening links from emails on a phone: signed out, for a file somebody else had decided, and the same file in two tabs | After signing in, the right file opened. A decided one said so, and the second tab said that the choice wasn't used. Nothing was wider than the screen |
+| The mail service being away while a file was stopped, one was about to close and others arrived | Everything came in one email once it was back, the most urgent first. **It didn't have the ticket numbers, so nobody could tell which request was urgent.** Fixed |
+| A threat list naming a signed file that people had downloaded | Only administrators were told. Fixed: whoever has it is asked to wait |
+| Looking for a rule that was loosened on the server and put back, as the access review does | The log had both changes. **They weren't under *Keys and settings*, where anybody would look.** Fixed, and the access review has a step for it |
+| One team closing down and another taking over its scripts | Everything could be found, with who approved it. The new team could send the same originals, and heard about problems from then on. **No guide said how.** There's a procedure now, SOP 28 |
+
+This ran on our own copy, with made-up people and files, and with stand-ins for sign-in, email and the timestamp service.
+
 We ran these ourselves, with AI tools, against a copy on our own computer. For the installation we used a stand-in for Azure, and for sign-in a stand-in for Entra ID. They don't replace an independent security test.
 
 # What we found and fixed
