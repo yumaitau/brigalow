@@ -60,6 +60,14 @@ The first two are checked once more just before the file is signed. If someone h
 
 **If an approved file had to wait for the timestamp or signing service,** all three are checked again before it's signed, however many approvals your policy needs. If too few are left, it goes back to the reviewers by itself, and nobody has to upload it again. After an outage that lasts the night, expect to approve some files a second time.
 
+**The morning after, reviewers see this:**
+
+- One email for each of them, or a few if there are hundreds of files. It lists the first 30 and counts the rest. Files from a folder are one line for the whole folder.
+- On **Approvals**, **Approved before by**, with the name, and **The file hasn't changed**. Read what you haven't read yourself all the same. The approval that counts will be yours.
+- **They've sent a newer one since,** if the author sent a correction meanwhile. Approve the correction and reject the old one.
+
+Builds that were waiting end with **needs a reviewer**, and collect the file on their next run once it's approved.
+
 ![Someone asked to approve a file again. The page says how many approvals it has, and why they're needed again](images/asked-again.png){.part}
 
 | | |
@@ -388,6 +396,8 @@ For whoever looks after a module or a shared folder of scripts, and needs to kno
 
 **To account for a pile of scripts at once,** put them in one folder and run the same command there. The report also has **Uploaded by**, **Approved by**, **Ticket or change number** and a **Link** to each file's page, where you can read what the checks found and any reason that was given. **Automatic checks only** means that no person approved it. A file that says **Not a signed copy from Brigalow** may have been changed since: search **Signed files** for its name, and compare it with that copy.
 
+**A spreadsheet or report can be changed by anyone who has the file.** If somebody hands you one as proof, download your own from Brigalow and compare. For evidence that can't be changed without it showing, use the audit log (*Give an assessor evidence*, below).
+
 It goes by names. Two different files with the same name in one project look like versions of each other, unless they came in folders and were in different places there. An Office file counts as changed as soon as someone saves it.
 
 ## Hand over one person's records
@@ -540,7 +550,7 @@ Brigalow can email people from a Microsoft 365 mailbox when something needs them
 
 | Who | When |
 |---|---|
-| Reviewers | A file needs their decision. Again after 24 hours, and 24 hours before it closes |
+| Reviewers | A file needs their decision. Again after 24 hours, and 24 hours before it closes. Also if an approval stops counting, with who gave it |
 | Whoever uploaded it | A reviewer approves or rejects it, or nobody decides in time |
 | Administrators | Someone is waiting for access |
 | Every administrator, including the one who did it | Someone is made an approver or administrator on the **Users** page. It says who by. Roles from groups are in Entra ID's log, not here |
@@ -549,13 +559,13 @@ Brigalow can email people from a Microsoft 365 mailbox when something needs them
 | Administrators | A signed file turns up on a threat list |
 | Administrators | Someone chooses when old files will be deleted |
 | Administrators | The audit log hasn't reached your SIEM for an hour, or a threat list hasn't updated for a day |
-| Administrators and whoever uploaded it | A signed file is blocked afterwards, because of something found later or because a reviewer stopped it |
+| Administrators, whoever uploaded it, and everybody who downloaded it | Somebody stops a signed file, or the daily check finds something harmful in it. Builds aren't people, so look at **See who downloaded it** for those. If a threat list names a file, only administrators hear, because it can be a mistake in the list |
 | Administrators, and reviewers who can read it | A signed file that nobody read needs a reviewer. One message a day, however many there are |
 | Administrators | Someone ends a hold on a file |
 | Administrators | An API token stops working in 5 days, and again a day before. Ones made to last less than a week are left out |
 | Administrators and key custodians | A signing certificate expires in 60, 30, 14, 7 or 1 days, or has expired. Certificates that renew themselves are left out |
 
-Several things for one person go in one email. If something is dealt with before the email goes, it's left out.
+Several things for one person go in one email. It lists up to 30 of each kind, and says how many more there are. If something is dealt with before the email goes, it's left out.
 
 ## What nobody hears about
 

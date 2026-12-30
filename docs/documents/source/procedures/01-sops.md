@@ -116,7 +116,7 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
 
    It finds the original or the signed copy, unless someone has changed the file since. **Finding nothing doesn't prove that Brigalow didn't sign it.** Search for its name as well.
 
-   At the bottom of the file's page, choose **Stop this file** and say why. Nobody can download it after that, and administrators and whoever uploaded it get an email. You can't undo this, and Brigalow won't sign the same file again. Note the file's name, who uploaded it, who approved it and when. For a program or installer, note what **The uploader says** too.
+   At the bottom of the file's page, choose **Stop this file** and say why. Nobody can download it after that. Administrators, whoever uploaded it and everybody who downloaded it get an email that says not to run it, with your reason. You can't undo this, and Brigalow won't sign the same file again. **If you stop the wrong one,** tell its author. They change something in it, such as a comment, upload it again and replace the old copies. Write to the people who got the email, because nothing takes it back. Note the file's name, who uploaded it, who approved it and when. For a program or installer, note what **The uploader says** too.
 
    ![A signed script's page](images/signed.png){.part}
 
@@ -138,6 +138,7 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
 
    ![Who downloaded a file, and the fingerprint to look for](images/downloads.png)
 
+   Everybody on that list has had an email, if email is set up and they still have access. **Tell the others yourself,** and whoever looks after a build that's on it.
 3. Tell your security team. Ask them to look for that fingerprint on computers. For a shared folder, `Get-SigningReport.ps1` with `-SignedFiles` finds every copy that's been blocked (*Administrator Guide*, guide 5). **For an Office file, look for its name as well,** because the fingerprint changes as soon as someone saves the file. **For an installer, look for what it installed too.** Its page lists the files, services and settings.
 4. Look everywhere a signed copy might be:
    - shared folders and people's **Downloads** folders
@@ -208,8 +209,18 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
    - Does each submitter still need every type of file they can upload? Look hardest at programs and installers.
    - Does **Users** say **Check who has these roles**? It shows if anyone is both an administrator and a key custodian, or if there's only one administrator or approver. It also shows if somebody else signs in with a leaver's address now. Put those right.
 4. Change or block people with SOPs 2 and 3.
-5. Look for API tokens nobody needs. **Users** lists the ones that still work under **API tokens**, with who made each one, when it was last used and when it stops working. **See what it did** shows the files it sent, which usually tells you what uses it. If **Last used** says **Not since the last update**, Brigalow doesn't know about earlier use, so always look there first. To turn one off, see the *Administrator Guide*, guide 12.
-6. If pipelines use Brigalow, check that each one's branch is still protected, and that nobody can bypass that (*Administrator Guide*, guide 12). Brigalow can't see it.
+5. **See who approves whom.** Open **Scripts**, choose **Signed files**, clear the search and choose **Download for Excel**. In PowerShell, in the folder with that spreadsheet:
+
+   ```powershell
+   $signed = Import-Csv .\brigalow-signed-files.csv | Where-Object 'Approved by' -notlike 'Automatic checks only*'
+   $signed | Group-Object 'Uploaded by', 'Approved by' | Sort-Object Count -Descending | Format-Table Count, Name -AutoSize
+   $signed | Where-Object { ([datetime] $_.'Signed (UTC)') - ([datetime] $_.'Uploaded (UTC)') -lt '00:05' } |
+     Format-List File, 'Uploaded by', 'Approved by', Link
+   ```
+
+   The first list counts each pair of author and approver. Two people who nearly always approve each other's files may be fine in a small team, but ask. The second shows files that were signed within five minutes of being uploaded, checks included. Open a few of the long ones: could anybody have read them in that time? **Brigalow can't tell whether a reviewer really read something,** or that two accounts belong to one person. If that worries you, make a review policy that needs two approvals (SOP 7).
+6. Look for API tokens nobody needs. **Users** lists the ones that still work under **API tokens**, with who made each one, when it was last used and when it stops working. **See what it did** shows the files it sent, which usually tells you what uses it. If **Last used** says **Not since the last update**, Brigalow doesn't know about earlier use, so always look there first. To turn one off, see the *Administrator Guide*, guide 12.
+7. If pipelines use Brigalow, check that each one's branch is still protected, and that nobody can bypass that (*Administrator Guide*, guide 12). Brigalow can't see it.
 
 **Check it worked.** The list matches what the system owner agreed to.
 
@@ -644,13 +655,24 @@ The sandbox has no network, so it can't update itself. Its malware list is built
 **Steps**
 
 1. Note the time, and the version you have now. It's at the bottom of Brigalow's **Help** page, from version 1.83 on. In the folder you installed from, `git describe --tags --always` shows it too. Versions before 1.81 have no tag, so it shows a short code instead. Use that wherever these steps say `v1.82`. If you had to go back, you'd build that version, and restore the database to this moment if the upgrade had changed it.
-2. Download the audit log as evidence (SOP 13).
+2. Download the audit log as evidence (SOP 13). Then open **Scripts**, choose **Signed files**, clear the search and choose **Download for Excel**. Keep it as `before.csv`. Once in a while, a version changes which file counts as the newest, or is marked for a reviewer. When you've finished, download the list again as `after.csv`, and see which ones changed in PowerShell:
+
+   ```powershell
+   $newer = 'A newer file with this name was signed (UTC)'
+   $was = @{}
+   Import-Csv .\before.csv | ForEach-Object { $was[$_.Link] = "$([bool] $_.$newer) $($_.Now)" }
+   Import-Csv .\after.csv |
+     Where-Object { $was.ContainsKey($_.Link) -and $was[$_.Link] -ne "$([bool] $_.$newer) $($_.Now)" } |
+     Select-Object File, Now, @{ n = 'Newest'; e = { -not $_.$newer } }, Link | Format-List
+   ```
+
+   No answer means that nothing changed. **For each file it lists, look at where it's used.** If it isn't the newest any more, put the newest one there.
 3. Get the version you tested. This lists them, then moves to one:
 
    ```bash
    git fetch --tags
    git tag --sort=version:refname
-   git checkout v1.95
+   git checkout v1.96
    git rev-parse HEAD   # compare it with the code from whoever supplies Brigalow
    ```
 

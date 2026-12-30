@@ -65,10 +65,10 @@ If your organisation has turned on email, Brigalow writes to you when something 
 
 | If you | You get an email when |
 |---|---|
-| Review files | A file needs your decision, then a reminder if it's still waiting and another before it closes |
+| Review files | A file needs your decision, then a reminder if it's still waiting and another before it closes. You also get one if somebody else's approval stops counting |
 | Upload files | A reviewer approves or rejects your file, or nobody decided in time |
 | Send or review a folder | Files in it are waiting for you, once a day. Or your folder is finished |
-| Uploaded a file that's now blocked | Something harmful was found after it was signed, or a reviewer stopped it |
+| Uploaded or downloaded a file that's now blocked | The daily check found something harmful in it, or somebody stopped it |
 
 Scripts that are signed automatically don't send an email, because they only take a few minutes.
 
@@ -158,7 +158,7 @@ A module is usually several files, and Windows checks each one. With `AllSigned`
 
 **Leave out what you don't ship,** such as Pester tests. They nearly always need a reviewer, because Brigalow can't tell what `Describe` and `It` will run.
 
-**When you release a new version,** send the folder again. Only what changed is checked. Old copies on servers still say `Valid`, so use guide 5 of the *Administrator Guide*, *Find out which files are current*, to find them.
+**When you release a new version,** open the folder's page and use **Send this folder again**. Only what changed is checked. If you start a new folder instead, every file is checked again, and a `.ps1xml` needs approving again. Old copies on servers still say `Valid`, so use guide 5 of the *Administrator Guide*, *Find out which files are current*, to find them.
 
 If you miss a `.ps1xml` file, PowerShell says it "is not digitally signed", and none of the module's commands work. Send the whole folder (guide 12), and none get left behind.
 
@@ -1445,7 +1445,7 @@ If two files have the same name and are exactly the same inside, Brigalow checks
 
 ## Use the signed copies
 
-1. On the folder's page, download the signed copies. They come as a `.zip` file with the same folders inside. A big folder has several.
+1. On the folder's page, download the signed copies. They come as a `.zip` file with the same folders inside. A big folder has several. **If some files aren't signed, the name says so,** such as `Contoso.Tools - only 3 of 5 signed.zip`. Files that somebody else had signed already aren't counted. Don't give that one to anybody as the finished module: with `AllSigned` on, Windows won't load it.
 2. In File Explorer, right-click the `.zip` file and choose **Properties**. If there's an **Unblock** box, tick it, then choose **OK**.
 
    ![Tick Unblock before you extract](../proof/folders/zip-unblock.png){.part width=7cm}
