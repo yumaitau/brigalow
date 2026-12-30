@@ -70,7 +70,7 @@ For the help desk. You need the computer, or someone at it, and the script’s p
 | **Not getting through** on the SIEM page | An expired token, a changed address or an untrusted certificate | SOP 11 |
 | **Not getting through** on the Email page, or **Can’t update** on Threat lists | A changed permission, password or address | SOP 16 |
 | Several warnings in the log within seconds, each with **the database didn’t answer** | The database restarted, often because Azure was updating it. People see **Brigalow isn’t available just now** meanwhile | Nothing, if it stops within a few minutes. Brigalow carries on by itself. If it doesn’t, look at the database in the Azure portal |
-| The whole site is unavailable | Look at `/healthz`. It checks the database and the vault | See below |
+| The whole site is unavailable | Look at `/healthz`. It checks the database and the vault. From version 1.98, the vault alone doesn’t close the site unless it also restarts | See below |
 
 ## 14.3 Check the site’s health
 
@@ -85,6 +85,6 @@ curl https://<your Brigalow address>/healthz
 
 Common causes are a stopped database, a key turned off in the vault, or a change to the managed identity’s permissions. Another is a database password that was changed in only one place: the log then says **database startup failed** and **it refused**. Run `deploy --stage passwords && source "$W/app-command"`, which sets it in both (SOP 18).
 
-**If the signing key can’t be used,** this address says so in under a minute, so have your monitoring watch it. Nothing is signed meanwhile. If the site still opens, people can sign in, upload and read. A file that’s approved in that time says **Waiting to sign**, and Brigalow signs it by itself once the key works again. After 24 hours it says **Couldn’t finish**, and then it has to be uploaded and approved again. It’s the same if someone turned the key off in the vault: the file is signed if they turn it back on within 24 hours. To stop that, turn the key off in Brigalow too.
+**If the signing key can’t be used,** this address says so in under a minute, so have your monitoring watch it. Nothing is signed meanwhile. The site stays open, so people can sign in, upload, read, stop files and turn the key off. **It can’t start without the vault, though.** If Azure restarts it in that time, the site is away until the vault answers, and then starts by itself. We’ve tried this with a stand-in for the vault, not by taking a real one away. A file that’s approved in that time says **Waiting to sign**, and Brigalow signs it by itself once the key works again. After 24 hours it says **Couldn’t finish**, and then it has to be uploaded and approved again. It’s the same if someone turned the key off in the vault: the file is signed if they turn it back on within 24 hours. To stop that, turn the key off in Brigalow too.
 
 If someone removed Brigalow’s permission to the key, `deploy --stage azure` puts it back (*Azure Deployment Guide*, section 5). If the database has stopped or is damaged, see SOP 15.

@@ -16,4 +16,4 @@
 
 **One copy only.** Sign-ins that are partway through are kept in memory, so two copies would confuse them. An upgrade interrupts anyone who is signing in at that moment.
 
-**Health.** `/livez` says the program is running. `/healthz` also checks the database and the signing key.
+**Health.** `/livez` says the program is running. Azure sends people to the site while it does. `/healthz` also checks the database and the signing key, so watch that one. Brigalow doesn’t answer at all until it has reached both.

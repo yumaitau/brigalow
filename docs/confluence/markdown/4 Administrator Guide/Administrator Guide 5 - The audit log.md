@@ -80,6 +80,7 @@ For whoever looks after a module or a shared folder of scripts, and needs to kno
     | It says | What it means | What to do |
     |----|----|----|
     | **Current** | It’s the newest signed copy with that name | Nothing |
+    | **Signed under another name** | It’s a real signed copy of a file with a different name, which **About that** gives. Someone may have renamed it for convenience. They may also have had an old version signed again as something else, and given it the current one’s name | Open its page with the **Link**, and check that it’s what its name says |
     | **Replaced by a newer one** | It’s a real signed copy, and **About that** says when a newer one was signed. That can be the earlier of the two times, if this one was approved later | Download the newer one and copy it over |
     | **Blocked since it was signed** | Someone stopped it, or something harmful was found. **About that** says why | Delete it, and follow SOP 4 |
     | **Signed with a key that was turned off** | Your organisation stopped the key in an emergency | Don’t run it. Ask your security team what was wrong, then get it signed with the new key |

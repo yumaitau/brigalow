@@ -292,4 +292,23 @@ The seventeenth time, we upgraded from 1.93 in the middle of an outage, went bac
 
 This ran on our own copy, with made-up people and files, and with stand-ins for sign-in, email and the timestamp service.
 
+The eighteenth time, we started with what the last version changed. Then we replaced the certificate, moved a backup to an empty site, and connected Brigalow to a stand-in for the key vault that misbehaved.
+
+| What we tried | What happened |
+|----|----|
+| Rejecting a file that a colleague had already rejected, then calling that a mistake | **The next reviewer saw only “by mistake”, and not the colleague’s reason. The log didn’t say why it was taken back.** Fixed: the rejection that stands is shown, and a reason is needed |
+| Killing Brigalow in the middle of signing, then blocking the person who’d approved the file | It went back to the reviewers and wasn’t signed |
+| Trying to stop a file in the ten minutes after such a restart | **Nobody could, and its page said that signing takes a few seconds.** Fixed |
+| A threat list naming an address in 200 signed files, then taking it back | All 200 were blocked within 20 seconds, and each person got one email. **Its subject was only “100 updates from Brigalow”. Afterwards the files stayed blocked, still said that they were on the list, and nobody was told.** Fixed: an administrator decides, and everyone hears |
+| A key vault that signs with the wrong key, repeats an old signature, sends half an answer, a web page, nothing or a cut-off signature, refuses, is too busy or fails | All nine were refused, and the files waited. Each was signed once the vault was well |
+| A vault that takes 4 seconds, or longer than Brigalow waits | 12 files were signed in 17 seconds. With the slower one, they waited. The site stayed quick |
+| A vault with a different key than before | Nothing was signed |
+| The health check while the vault is away | **It fails, so Azure would close the whole site, although files are kept waiting for exactly this.** Fixed: Azure now only asks whether Brigalow is running. We haven’t seen that on Azure |
+| Replacing the certificate by the guide | Old and new files worked. **The guide said to wait until every computer had the new certificate, and not how to find out.** It does now |
+| A backup on a new site with an empty key store | Everything was there, and old signed files still downloaded. Nothing could be signed until it had a new key. **No guide covered losing the whole environment.** One does now |
+| 16 more scripts that people, the checks and PowerShell might read differently: other encodings, broken characters, lines of 600,000 characters, odd line breaks, and endings that run into the signature | Five weren’t accepted and three were blocked. Seven went to a reviewer, with the hidden command on the page. The other was harmless, and was signed. PowerShell itself found no command that the page didn’t show |
+| Having an old version signed again under another name, and giving that copy the current one’s name | Under its own name, it went to a reviewer. Under another it was signed, because nothing in it was risky. **`Get-SigningReport.ps1` then called the renamed copy current.** Fixed: it says which name it was signed under |
+
+The key vault, threat list, sign-in and email were stand-ins on our own computer.
+
 We ran these ourselves, with AI tools, against a copy on our own computer. For the installation we used a stand-in for Azure, and for sign-in a stand-in for Entra ID. They don’t replace an independent security test.

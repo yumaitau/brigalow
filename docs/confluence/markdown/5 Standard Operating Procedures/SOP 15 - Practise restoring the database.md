@@ -87,3 +87,31 @@ Everything since the time you restore to is lost from Brigalow: uploads, decisio
 The old server isn’t touched, so keep it until you’re sure. To go back to it, run step 5 with its name. If you delete it, running `deploy --stage azure` one day makes it again, empty. The site doesn’t use that one, so you can delete it again.
 
 > **Good:** We did this on Azure on 29 December 2026. The copy was ready in 7 minutes, and moving to it took another 5 and a half. A file that was stopped before the backup was still stopped, and a new one was signed.
+
+## If the whole environment is gone
+
+This is for when the resource group was deleted, or its Azure region is away for a long time. We’ve tried the parts we could on our own computer, not on Azure.
+
+**What goes on working:** every file that’s already signed, on every computer that trusts the certificate, as long as it has a timestamp. Nobody needs Brigalow to run them.
+
+**What you’d have left**
+
+| Where | What |
+|----|----|
+| Your SIEM | The audit log: who sent, approved and rejected what, and why |
+| Your own repositories and file shares | The originals and the signed copies |
+| The private folder, if you keep a copy outside Azure | The settings of this site |
+| The database’s backups | **Nothing, unless you chose otherwise.** They’re in the same region as the server, for 7 days, and go when the server does. If only the server was deleted, see the start of *Move Brigalow to a restored copy* |
+| The signing key | It stays in its vault. A deleted vault can be recovered for 90 days. If a region fails, Microsoft may move the vault to the paired region, which can take hours |
+
+**Get signing again**
+
+1.  Install Brigalow again with the *Azure Deployment Guide*, in a resource group with a new name. It starts empty, with a key of its own.
+2.  Have your certificate authority sign a certificate for the new key, and get it onto every computer **beside the old one** (SOP 8, steps 5 to 11).
+3.  Give people their roles again (SOP 1), and set up the builds, email, SIEM and threat lists.
+4.  Send only what has to change. Files that are already signed don’t have to be signed again.
+5.  Keep the old audit log from your SIEM. The new site’s log starts at 1.
+
+If you do have a copy of the database, a new site can use it with the new key. In our test, everything was there and the old signed files could still be downloaded. Until there was a new key and new policies (SOP 8), every new file and every approved one failed, with *The signing service didn’t respond*.
+
+> **Warning:** **Decide before you install whether you need a copy in another region.** Azure can keep the backups in the paired region as well, but [only if that’s chosen when the database server is created](https://learn.microsoft.com/azure/postgresql/backup-restore/concepts-backup-restore). Our template doesn’t choose it: `geoRedundantBackup` in `deploy/azure/main.bicep` is `Disabled`. We haven’t tried it with `Enabled`. Ask your records team too, because it puts uploaded files in a second region.

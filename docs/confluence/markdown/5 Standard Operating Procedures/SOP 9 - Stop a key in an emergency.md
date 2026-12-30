@@ -30,7 +30,7 @@
       --vault-name "$V" -n "${C##*/}"
     ```
 
-    We rehearsed this on Azure on 23 December 2026. The site couldn’t sign from that moment and showed as unavailable, and the vault refused everything within a minute. Your SIEM still has the audit log.
+    We rehearsed this on Azure on 23 December 2026. The site couldn’t sign from that moment, and the vault refused everything within a minute. The site itself also closed. From version 1.98 it should stay open unless it restarts, so you can do step 2 straight away. We haven’t tried that on Azure. Your SIEM still has the audit log.
 
     **To connect it again,** once your security team agrees, use the same window. If you’ve closed it, run the commands above again first, all but the last one. If Azure says the connection is `Updating`, wait a minute and run it again:
 
@@ -61,7 +61,7 @@
 
 3.  If you did step 1 and the key turns out to be fine, connect the vault again with the `approve` command in step 1. If the key isn’t fine, try step 2 while the vault is still cut off, because turning the key off doesn’t need the vault. Then reconnect it once the server is safe.
 
-    Azure may not open the site without the vault. In that case, reconnect it once the server is safe and do step 2 in the same minute. Brigalow goes back to each waiting file within ten minutes, so it can sign some of them first. Step 4 finds those.
+    If the site restarts, it can’t open without the vault. In that case, reconnect it once the server is safe and do step 2 in the same minute. Brigalow goes back to each waiting file within ten minutes, so it can sign some of them first. Step 4 finds those.
 
 **Find out what was signed**
 

@@ -108,7 +108,7 @@ The report must carry the random number Brigalow made for this scan and the file
 
 *Figure 3. How threat lists are used*
 
-Brigalow keeps a note of what each file mentions. When a threat list changes, it compares signed files again. A match stops downloads, adds an audit entry and emails administrators. It can’t reach copies that are already on computers.
+Brigalow keeps a note of what each file mentions. When a threat list changes, it compares signed files again. A match stops downloads, adds an audit entry, and emails administrators and whoever has a copy. It can’t reach copies that are already on computers. If the list takes the entry out again, the files stay blocked until an administrator says why it was wrong.
 
 Each day, Brigalow also checks the signed files it still keeps against its newest rules and list of malware. One sandbox scans up to 100 at once and reads the scripts. It never runs them. Brigalow reads the macros and programs itself.
 

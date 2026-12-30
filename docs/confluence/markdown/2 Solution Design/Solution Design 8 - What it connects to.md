@@ -3,7 +3,7 @@
 | Connects to | Why | How it signs in | What’s sent | If it’s down |
 |----|----|----|----|----|
 | Microsoft Entra ID | Sign-in | OpenID Connect with PKCE | Nothing about uploads | Nobody new can sign in |
-| Azure Key Vault | Signing, and its own passwords | Managed identity, over a private connection | A fingerprint | Nothing can be signed, and the site may be unavailable |
+| Azure Key Vault | Signing, and its own passwords | Managed identity, over a private connection | A fingerprint | Nothing can be signed, and approved files wait for up to 24 hours. The site stays open, but can’t start |
 | Azure Container Instances | Sandboxes | Managed identity | The uploaded file, inside your network | Uploads can’t be checked |
 | Azure Monitor, through a data collection endpoint and rule | Sentinel | Managed identity | Audit entries | Brigalow keeps its place and catches up |
 | Splunk, HTTPS, syslog | Other SIEMs | A token, or TLS | Audit entries | The same |
@@ -24,4 +24,4 @@
 | `POST /v1/orgs/{org}/projects/{project}/keys` | Registers a key |
 | `POST /v1/orgs/{org}/keys/{key}/csr`, `/certificate`, `/activate`, `/disable`, `/retire` | Moves a key through its life |
 | `POST /v1/orgs/{org}/tokens` | Creates an API token |
-| `GET /healthz`, `GET /livez` | Shows whether it’s healthy |
+| `GET /healthz`, `GET /livez` | Shows whether it’s healthy, or running |

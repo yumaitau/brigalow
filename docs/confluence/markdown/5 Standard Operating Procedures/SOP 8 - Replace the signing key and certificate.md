@@ -38,7 +38,7 @@ Both keys are connected during the change. Everything is signed with the old one
 
 6.  Send the request to your certificate authority.
 
-7.  When the certificate comes back, have the Windows team add it to *Trusted Publishers*. **Leave the old one there**, because files signed with it still need it. Wait until it’s on every computer.
+7.  When the certificate comes back, have the Windows team add it to *Trusted Publishers*. **Leave the old one there**, because files signed with it still need it. Wait until it’s on every computer. `Get-SigningReadiness.ps1` asks each one and lists those without it (*Administrator Guide*, guide 9). Give it the new certificate’s thumbprint, which Windows shows on the certificate’s **Details** tab. **A computer that doesn’t have it yet refuses every script signed after step 10,** and goes on running the old ones.
 
     ![Where the certificates go in Group Policy. You should see both, the old one and the new one](images/group-policy-gp-trusted-publishers.png)
 
