@@ -207,7 +207,14 @@ async fn at_usr_01_administrators_decide_who_gets_in() {
     let tokens = format!("/v1/orgs/{org}/tokens");
     let (project, policy) = (f.objects[0][0], f.objects[0][2]);
     let none = "None are working right now";
-    assert!(get(&f, &admin, &users).await.1.contains(none));
+    let page = get(&f, &admin, &users).await.1;
+    assert!(page.contains(none));
+    // So are the builds that need none, with what Brigalow can't know about them.
+    assert!(
+        page.contains("Builds that need no token") && page.contains("repository: acme/app"),
+        "{page}"
+    );
+    assert!(page.contains("see whether a branch is protected"));
     let mut made = vec![];
     for _ in 0..2 {
         let ends = auth::now() + 3600;

@@ -138,6 +138,47 @@ fn user(name: &str, groups: &[Role], given: &[Role], blocked: bool) -> User {
         changed_at: (!given.is_empty() || blocked).then_some(NOW - 86400),
     }
 }
+/// One build from each kind of build system, and one whose rule names no branch.
+fn trusted_builds() -> Vec<users::BuildRow> {
+    let (project, policy) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    let rule = |claims: &[(&str, &str)]| crate::auth::WorkloadRule {
+        project,
+        policy,
+        claims: claims
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+    };
+    let azure = rule(&[
+        ("def_id", "12"),
+        ("org_id", "0ca3ddd9-f0b0-4635-a98c-5866526961b6"),
+        ("rpo_ref", "refs/heads/main"),
+    ]);
+    let github = rule(&[
+        ("repository", "example-org/scripts"),
+        ("ref", "refs/tags/v1"),
+    ]);
+    let own = rule(&[("project_path", "tools/printers")]);
+    let names = [(project, "Uploaded files".to_string())];
+    let policies = [(policy, "uploads".to_string())];
+    let row = |system: &str, rule, in_use: &str| {
+        users::BuildRow::new(system, rule, &names, &policies, &[in_use.into()])
+    };
+    vec![
+        row("azure-devops", &azure, "uploads"),
+        row("github", &github, "uploads"),
+        row("our-gitlab", &own, "uploads-2027"),
+    ]
+}
+#[test]
+fn an_administrator_sees_which_builds_are_trusted() {
+    let builds = trusted_builds();
+    assert_eq!(builds[0].branch.as_deref(), Some("main"));
+    assert_eq!(builds[1].branch.as_deref(), Some("tag v1"));
+    assert!(builds[2].branch.is_none() && builds[2].old_policy);
+    assert_eq!(builds[0].rest[0], ("pipeline number".into(), "12".into()));
+    assert!(builds[0].project == "Uploaded files" && builds[0].policy == "uploads");
+}
 fn token(id: u128, owner: &str, days: i64) -> brigalow_store::identity::Token {
     brigalow_store::identity::Token {
         id: Uuid::from_u128(0x3f1c_2a90_0000_4000_8000_0000_0000_0000 + id),
@@ -155,7 +196,87 @@ fn token(id: u128, owner: &str, days: i64) -> brigalow_store::identity::Token {
 fn a_token_left_behind_by_a_new_key_is_pointed_out() {
     let page = pages().into_iter().find(|(n, _)| *n == "users").unwrap().1;
     let said = "Uploads don\u{2019}t use this policy now, so nothing it sends gets signed";
-    assert_eq!(page.matches(said).count(), 1);
+    let tokens = page.split("id=\"builds-heading\"").next().unwrap();
+    assert_eq!(tokens.matches(said).count(), 1);
+    // A build with a rule for the old policy is pointed out in the same way.
+    assert_eq!(page.matches(said).count(), 2);
+}
+/// Every file with a test in it that the *Security* document could mean, as one text.
+fn everything_tested(folder: &std::path::Path, all: &mut String) {
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if path.is_dir() {
+            if !["target", "node_modules", "templates"].contains(&name.as_str()) {
+                everything_tested(&path, all);
+            }
+        } else if name != "ui_tests.rs"
+            && [".rs", ".ps1", ".py", ".sh"]
+                .iter()
+                .any(|e| name.ends_with(e))
+        {
+            all.push_str(&std::fs::read_to_string(&path).unwrap_or_default());
+        }
+    }
+}
+/// AT-DOC-01. A security team that looks for a test by its number has to find something. Whether that tests what it says is
+/// for whoever reviews the change.
+#[test]
+fn every_test_the_security_document_names_exists() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |path: &str| std::fs::read_to_string(root.join(path)).unwrap();
+    let mut tests = String::new();
+    for folder in ["crates", "scripts", "deploy"] {
+        everything_tested(&root.join(folder), &mut tests);
+    }
+    let numbered = all_numbers(&tests);
+    let (said, list) = (
+        read("docs/documents/source/security/01-security.md"),
+        read("docs/acceptance-tests.md"),
+    );
+    let mut named: Vec<(String, u32)> = numbers(&said);
+    named.sort();
+    named.dedup();
+    assert!(named.len() > 40, "{named:?}");
+    let missing: Vec<_> = named
+        .iter()
+        .filter(|n| !numbered.contains(n) || !list.contains(&format!("AT-{}-{:02}", n.0, n.1)))
+        .collect();
+    assert!(missing.is_empty(), "no test says it is {missing:?}");
+}
+/// The tests a text names as `AT-APR-01`, and as `AT-RET-01 to 03`.
+fn numbers(text: &str) -> Vec<(String, u32)> {
+    let mut found = vec![];
+    for part in text.split("AT-").skip(1) {
+        let Some((group, rest)) = part.split_once('-') else {
+            continue;
+        };
+        let digits = |t: &str| t.get(..2).and_then(|d| d.parse::<u32>().ok());
+        let Some(first) = digits(rest).filter(|_| group.chars().all(|c| c.is_ascii_uppercase()))
+        else {
+            continue;
+        };
+        let last = rest[2..].strip_prefix(" to ").and_then(digits);
+        found.extend((first..=last.unwrap_or(first)).map(|n| (group.to_string(), n)));
+    }
+    found
+}
+/// The same, and those in a test's name, which can have several, such as `at_apr_01_02_03_and_ret_01_expiry`.
+fn all_numbers(text: &str) -> std::collections::HashSet<(String, u32)> {
+    let mut found: std::collections::HashSet<_> = numbers(text).into_iter().collect();
+    for part in text.split("fn at_").skip(1) {
+        let name = part.split('(').next().unwrap_or_default();
+        let mut group = "";
+        for word in name.split('_') {
+            match word.parse::<u32>() {
+                Ok(n) if word.len() == 2 => {
+                    found.insert((group.to_uppercase(), n));
+                }
+                _ => group = word,
+            }
+        }
+    }
+    found
 }
 #[test]
 fn the_version_people_see_is_the_one_in_the_documents() {
@@ -1708,7 +1829,7 @@ fn pages() -> Vec<(&'static str, String)> {
                     },
                     old_list: Some(12),
                     ending_tokens: 1,
-                    clocks_apart: Some(74),
+                    clocks_apart: Some("74 minutes".into()),
                     ..overview("alex")
                 }
                 .render(),
@@ -1847,9 +1968,61 @@ fn pages() -> Vec<(&'static str, String)> {
                 entry(2, "Clean-Temp.ps1", "Sam Riley", true),
             ];
             let mut page = crate::register::sample(administrator("scripts"), entries, "all");
-            page.code = Some((Uuid::from_u128(7), "Clean-Temp.ps1".into(), false));
+            page.code = Some(crate::intake::SameCode {
+                id: Uuid::from_u128(7),
+                name: "Clean-Temp.ps1".into(),
+                files: vec![],
+                cut: false,
+                lines: String::new(),
+                refused: None,
+            });
             page.carry = "code=00000000-0000-0000-0000-000000000007".into();
             (page.total, page.older) = (2, None);
+            render(page.render())
+        }),
+        ("signed-same-lines", {
+            let entry = |n: u128, name: &str, who: &str| crate::register::Entry {
+                id: Uuid::from_u128(n),
+                name: name.into(),
+                path: None,
+                source: None,
+                signed: Some(crate::outcome::When(NOW - 86_400)),
+                approved_by: Some("Alex Chen".into()),
+                who: who.into(),
+                reference: None,
+                deleted: false,
+                since: None,
+                later: None,
+            };
+            let entries = vec![
+                entry(1, "Clear-OldLogs.ps1", "Jo Nguyen"),
+                entry(3, "New-Starter.ps1", "Lee Park"),
+            ];
+            let mut page = crate::register::sample(administrator("scripts"), entries, "all");
+            page.code = Some(crate::intake::SameCode {
+                id: Uuid::from_u128(7),
+                name: "Clean-Temp.ps1".into(),
+                files: vec![],
+                cut: false,
+                lines: "4".into(),
+                refused: None,
+            });
+            page.carry = "code=00000000-0000-0000-0000-000000000007&lines=4".into();
+            (page.total, page.older) = (2, None);
+            render(page.render())
+        }),
+        ("signed-not-looked", {
+            let mut page = crate::register::sample(administrator("scripts"), vec![], "all");
+            page.code = Some(crate::intake::SameCode {
+                id: Uuid::from_u128(7),
+                name: "Clean-Temp.ps1".into(),
+                files: vec![],
+                cut: false,
+                lines: "400".into(),
+                refused: Some("unreadable"),
+            });
+            page.carry = "code=00000000-0000-0000-0000-000000000007&lines=400".into();
+            (page.total, page.older) = (0, None);
             render(page.render())
         }),
         ("signed-blocked", {
@@ -2008,6 +2181,7 @@ fn pages() -> Vec<(&'static str, String)> {
         ("script-can-stop", {
             let mut page = script(Sample::Approved, "alex");
             page.can_stop = true;
+            page.same_code = true;
             render(page.render())
         }),
         ("script-news-harmful", render(later(Concern::Harmful, "sam", None, None).render())),
@@ -2331,6 +2505,7 @@ fn pages() -> Vec<(&'static str, String)> {
                         users::TokenRow::new(&token(2, "alex", 26), &people("priya"), &["uploads".into()]),
                         users::TokenRow::new(&token(3, "alex", 9), &people("priya"), &["uploads-2027".into()]),
                     ],
+                    builds: trusted_builds(),
                 }
                 .render(),
             ),
@@ -2349,6 +2524,7 @@ fn pages() -> Vec<(&'static str, String)> {
                 gaps: users::gaps(&users),
                 cut_short: false,
                 tokens: vec![],
+                builds: vec![],
             };
             render(page.render())
         }),

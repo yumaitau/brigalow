@@ -24,5 +24,12 @@
 <thead><tr><th scope="col">Made by</th><th scope="col">For</th><th scope="col">Last used</th><th scope="col">Stops working</th><th scope="col">ID</th></tr></thead>
 <tbody>{% for t in tokens %}<tr><td data-label="Made by">{{ t.owner }}</td><td data-label="For"><span class="note">{{ t.project }}{% if !t.policy.is_empty() %}<small>{{ t.policy }}{% if t.old_policy %}. Uploads don’t use this policy now, so nothing it sends gets signed{% endif %}</small>{% endif %}</span></td><td data-label="Last used"><span class="note">{% if let Some(at) = t.used %}{{ at }}{% else if t.use_recorded %}Never{% else %}Not since the last update{% endif %}<a href="/orgs/{{ shell.org }}/audit?q={{ t.actor|urlencode }}" aria-label="See what it did: token {{ t.id }}">See what it did</a></span></td><td data-label="Stops working">{{ t.ends }}</td><td data-label="ID"><code>{{ t.id }}</code></td></tr>{% endfor %}</tbody>
 </table>{% endif %}
+</section>
+<section class="panel" aria-labelledby="builds-heading">
+<div class="panel-header"><h2 id="builds-heading">Builds that need no token</h2><p>Their build system says who they are each time, and Brigalow takes files from exactly these. Whoever runs the server changes this list. The <i>Administrator Guide</i>, guide 12, says how.</p>{% if !builds.is_empty() %}<p><strong>Brigalow can’t see whether a branch is protected.</strong> Anyone who can change one can send files as its build, so check that each needs a second person’s approval.</p>{% endif %}</div>
+{% if builds.is_empty() %}<p class="empty">None are trusted.</p>{% else %}<table class="table" data-even>
+<thead><tr><th scope="col">Build system</th><th scope="col">Build</th><th scope="col">Branch or tag</th><th scope="col">For</th></tr></thead>
+<tbody>{% for b in builds %}<tr><td data-label="Build system">{{ b.system }}</td><td data-label="Build"><span class="note">{% for (what, value) in &b.rest %}<small>{{ what }}: {{ value }}</small>{% endfor %}</span></td><td data-label="Branch or tag">{% if let Some(branch) = &b.branch %}{{ branch }}{% else %}<strong>Any branch</strong>{% endif %}</td><td data-label="For"><span class="note">{{ b.project }}<small>{{ b.policy }}{% if b.old_policy %}. Uploads don’t use this policy now, so nothing it sends gets signed{% endif %}</small></span></td></tr>{% endfor %}</tbody>
+</table>{% endif %}
 </section>{% endif %}
 {% endblock %}

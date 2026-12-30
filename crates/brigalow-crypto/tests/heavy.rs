@@ -1,4 +1,4 @@
-//! Installers made to take as long as possible to read, inside every limit on their size. Each would keep a processor
+//! AT-PRG-05. Installers made to take as long as possible to read, inside every limit on their size. Each would keep a processor
 //! busy for that long, every time it was read.
 #![cfg(feature = "samples")]
 use brigalow_crypto::program::{self, ProgramError};

@@ -18,6 +18,14 @@ pub fn reason(decision: Decision, text: Option<&str>) -> Result<Option<String>, 
     }
     Ok((!kept.is_empty()).then(|| kept.into()))
 }
+/// Whether a reason could tell somebody what to change. A single word, such as "no", can't. Some languages don't put
+/// spaces between words, so there a few characters are enough.
+pub fn explains(reason: &str) -> bool {
+    let word = |w: &&str| w.chars().any(char::is_alphanumeric);
+    let unspaced = |c: &char| matches!(c, '\u{0e00}'..='\u{0eff}' | '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}');
+    reason.split_whitespace().filter(word).count() > 1
+        || reason.chars().filter(unspaced).count() > 4
+}
 /// How long an approval counts for after the sign-in service last confirmed whoever gave it, in hours, when a file needs
 /// someone else's approval too. Signing in again starts it afresh.
 pub const COUNTS_FOR_HOURS: i32 = 12;
@@ -199,6 +207,19 @@ impl Approval {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn one_word_explains_nothing() {
+        for no in ["no", " no. ", "- no !", "NOPE\n", "", "\u{4e0d}\u{884c}"] {
+            assert!(!explains(no), "{no}");
+        }
+        for yes in [
+            "Too risky",
+            "Name the servers",
+            "\u{8bf7}\u{8bf4}\u{660e}\u{54ea}\u{53f0}\u{670d}\u{52a1}\u{5668}",
+        ] {
+            assert!(explains(yes), "{yes}");
+        }
+    }
     use crate::rbac::Role;
     use uuid::Uuid;
     fn p(actor: &str, roles: Vec<Role>) -> Principal {

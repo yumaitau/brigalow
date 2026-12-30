@@ -4,6 +4,6 @@
 <li>In Azure DevOps, open <b>Pipelines</b> and choose <b>New pipeline</b>. Choose <b>Azure Repos Git</b>, your repository, then <b>Existing Azure Pipelines YAML file</b>. Choose <b>Run</b>.</li>
 <li>The first run stops, because Brigalow doesn’t trust the pipeline yet. Its log says so, with a few lines of details. Send those to whoever runs Brigalow. None of them are secret.</li>
 <li>Once they’ve added it, run the pipeline again.</li></ol>
-<p class="panel-body"><b>Protect the branch,</b> so changes to it need a review. Anyone who can change it can send files as this pipeline.{% if let Some(first) = &b.first %} This one sends to {{ first }}. For another project, ask whoever runs Brigalow for its ID.{% endif %}</p></section>
+<p class="panel-body"><b>Protect the branch,</b> so changes to it need a review. Anyone who can change it can send files as this pipeline, and Brigalow can’t see whether it’s protected.{% if let Some(first) = &b.first %} This one sends to {{ first }}. For another project, ask whoever runs Brigalow for its ID.{% endif %}</p></section>
 {% include "help/build.html" %}
 {% else %}<section class="panel"><p class="panel-body">There’s no project here to send scripts to yet. Ask your administrator.</p></section><section class="panel"><p class="panel-body"><a href="/orgs/{{ shell.org }}/help">See the other guides</a></p></section>{% endif %}

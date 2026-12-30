@@ -49,7 +49,7 @@
 {% endif %}
 {% if let Some(r) = &refused %}
 <section class="panel" data-tone="warn" aria-labelledby="refused-heading">
-<div class="panel-header"><h2 id="refused-heading">A reviewer rejected an earlier version</h2><p>Check that what was wrong has been fixed.</p></div>
+<div class="panel-header"><h2 id="refused-heading">A reviewer rejected an earlier version</h2><p>Check that what was wrong has been fixed. <a href="/orgs/{{ shell.org }}/scripts?show=all&q={{ name|urlencode_strict }}#recent">See every time it was sent</a></p></div>
 <dl class="details"><dt>Rejected by</dt><dd>{{ r.who }}, {{ r.at }}</dd>{% if let Some(reason) = &r.reason %}<dt>Reason</dt><dd><blockquote class="quote">{{ reason }}</blockquote></dd>{% endif %}<dt>That version</dt><dd><a href="/orgs/{{ shell.org }}/scripts/{{ r.id }}">See what was rejected</a></dd></dl>
 </section>
 {% endif %}

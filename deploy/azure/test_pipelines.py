@@ -1,7 +1,7 @@
 """Which build systems deploy.py lets an operator trust. Never contacts Azure or a build system."""
 import copy
 import unittest
-from pipelines import authorities
+from pipelines import authorities, to_protect
 
 ORG, PROJECT, POLICY = ("%s0000000-0000-4000-8000-000000000000" % n for n in "123")
 GITHUB = {"name": "github", "issuer": "https://token.actions.githubusercontent.com",
@@ -106,6 +106,11 @@ class Pipelines(unittest.TestCase):
             bad["trust"][0][claim] = value
             with self.assertRaises(SystemExit):
                 authorities([bad], ORG, PROJECT)
+        # Nothing in an identity says whether the branch is protected, so the operator is told to look.
+        said = to_protect(authorities([azure], ORG, PROJECT))
+        for part in ("azure-devops: pipeline 12, refs/heads/main", "can't see whether", "second person"):
+            self.assertIn(part, said)
+        self.assertEqual(to_protect([]), "")
 
 
 if __name__ == "__main__":

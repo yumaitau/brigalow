@@ -153,6 +153,49 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
     }
     let sheet = read(admin.clone(), alike.replace("signed?", "signed/export?")).await;
     assert_eq!(rows(&sheet).len(), 3);
+    // Its harmful line can be beside other code, which only a search for that line finds.
+    let line = 1 + first
+        .split(|b| *b == b'\n')
+        .position(|l| l.starts_with(b"Write-Output"))
+        .unwrap();
+    let harm = first.split(|b| *b == b'\n').nth(line - 1).unwrap();
+    let beside = [b"$ready = 'yes'\r\nWrite-Output $ready\r\n  ", harm, b"\n"].concat();
+    let beside = send(f, other, "Get-Beside.ps1", &beside).await;
+    let state = settle(f, other, beside).await["status"].clone();
+    if state != "signed" {
+        assert_eq!(approve_in_browser(f, reviewer, beside).await.0, 303);
+        assert_eq!(settle(f, other, beside).await["status"], "signed");
+    }
+    let list = read(admin.clone(), alike.clone()).await;
+    assert!(!list.contains(">Get-Beside.ps1<") && list.contains("Only these lines"));
+    let some = format!("{alike}&lines={line}");
+    let list = read(admin.clone(), some.clone()).await;
+    for name in ["Get-Beside.ps1", "Get-Elsewhere.ps1", "Get-Versions.ps1"] {
+        assert!(list.contains(&format!(">{name}<")), "{name}: {list}");
+    }
+    // The spreadsheet and the other groups are about the same lines.
+    assert!(
+        list.contains(&format!("code={old}&#38;lines={line}"))
+            || list.contains(&format!("code={old}&amp;lines={line}")),
+        "{list}"
+    );
+    let sheet = read(admin.clone(), some.replace("signed?", "signed/export?")).await;
+    assert!(sheet.contains("Get-Beside.ps1"));
+    // Lines that can't be looked for never look like good news.
+    for odd in ["999", "x", "3-2", &"1,".repeat(60)] {
+        let odd = format!("{alike}&lines={odd}");
+        let list = read(admin.clone(), odd.clone()).await;
+        assert!(
+            list.contains("didn\u{2019}t look") && !list.contains("Nothing matches"),
+            "{list}"
+        );
+        assert_eq!(
+            fetch(f, admin, &odd.replace("signed?", "signed/export?"))
+                .await
+                .0,
+            400
+        );
+    }
     // It's not for people who only upload, even for their own.
     assert!(!page(author, old)
         .await
@@ -217,16 +260,22 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
         .remember_person("script-other", "Vera Leaver", None, &[])
         .await
         .unwrap();
-    let deny = format!("csrf={}&decision=deny&reason=An+old+one", reviewer.1);
-    let deny = Request::builder()
-        .method("POST")
-        .uri(format!("/orgs/{org}/requests/{back}/decisions"))
-        .header("origin", "https://brigalow.test")
-        .header("cookie", &reviewer.0)
-        .header("content-type", "application/x-www-form-urlencoded")
-        .body(Body::from(deny))
-        .unwrap();
-    assert_eq!(f.router.clone().oneshot(deny).await.unwrap().status(), 303);
+    // One word tells nobody what to change, so it isn't taken, and nothing is decided.
+    for (reason, status) in [("no", 422), ("-+no+!", 422), ("An+old+one", 303)] {
+        let deny = Request::builder()
+            .method("POST")
+            .uri(format!("/orgs/{org}/requests/{back}/decisions"))
+            .header("origin", "https://brigalow.test")
+            .header("cookie", &reviewer.0)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(format!(
+                "csrf={}&decision=deny&reason={reason}",
+                reviewer.1
+            )))
+            .unwrap();
+        let answer = f.router.clone().oneshot(deny).await.unwrap().status();
+        assert_eq!(answer, status, "{reason}");
+    }
     let export = |query: &str| read(admin.clone(), format!("/orgs/{org}/audit/export?{query}"));
     let theirs = export("format=csv&q=vera+leaver").await;
     assert!(

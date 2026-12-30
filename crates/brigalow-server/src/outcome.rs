@@ -343,7 +343,10 @@ fn ended(
                     "Nothing. {} can fix it and {again}.",
                     people.short(requester)
                 )
-            } else if reason.is_some() {
+            } else if reason
+                .as_deref()
+                .is_some_and(brigalow_core::approvals::explains)
+            {
                 format!("Make that change, then {again}. If anything isn\u{2019}t clear, ask {reviewer}.")
             } else {
                 format!("Ask {reviewer} what needs to change, then {again}.")

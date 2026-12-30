@@ -1483,6 +1483,9 @@ fn result_lines(
                 .iter()
                 .find(|d| d.decision == Decision::Deny)
                 .and_then(|d| d.reason.clone());
+            let explained = reason
+                .as_deref()
+                .is_some_and(brigalow_core::approvals::explains);
             vec![
                 ("Result", "Rejected".into()),
                 ("Rejected by", by(Decision::Deny)),
@@ -1492,7 +1495,11 @@ fn result_lines(
                 ),
                 (
                     "What to do next",
-                    "Make that change, then upload it again.".into(),
+                    if explained {
+                        "Make that change, then upload it again.".into()
+                    } else {
+                        "Ask them what needs to change, then upload it again.".into()
+                    },
                 ),
             ]
         }

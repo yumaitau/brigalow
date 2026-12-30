@@ -54,6 +54,57 @@ pub(crate) struct ListTemplate {
     pub cut_short: bool,
     /// API tokens that still work. Left out of a search, which is for people.
     pub tokens: Vec<TokenRow>,
+    /// Builds that need no token, because their build system says who they are. Also left out of a search.
+    pub builds: Vec<BuildRow>,
+}
+/// A build that the settings file trusts.
+pub(crate) struct BuildRow {
+    /// What the settings call the build system.
+    pub system: String,
+    /// The branch or tag it has to run from. None if the rule doesn't say, so any would do.
+    pub branch: Option<String>,
+    /// Everything else its identity has to say, in words.
+    pub rest: Vec<(String, String)>,
+    pub project: String,
+    pub policy: String,
+    /// Uploads are signed under another one now, so nothing it sends can be.
+    pub old_policy: bool,
+}
+impl BuildRow {
+    pub(crate) fn new(
+        system: &str,
+        rule: &crate::auth::WorkloadRule,
+        projects: &[(Uuid, String)],
+        policies: &[(Uuid, String)],
+        in_use: &[String],
+    ) -> Self {
+        let named = |all: &[(Uuid, String)], id: Uuid| {
+            let found = all.iter().find(|(i, _)| *i == id);
+            found.map_or_else(|| id.to_string(), |(_, name)| name.clone())
+        };
+        let is_branch = |claim: &str| matches!(claim, "ref" | "rpo_ref");
+        let policy = named(policies, rule.policy);
+        Self {
+            system: system.into(),
+            branch: rule
+                .claims
+                .iter()
+                .find(|(claim, _)| is_branch(claim))
+                .map(|(_, value)| match value.strip_prefix("refs/tags/") {
+                    Some(tag) => format!("tag {tag}"),
+                    None => value.strip_prefix("refs/heads/").unwrap_or(value).into(),
+                }),
+            rest: rule
+                .claims
+                .iter()
+                .filter(|(claim, _)| !is_branch(claim))
+                .map(|(claim, value)| (crate::log::claim_name(claim).into(), value.clone()))
+                .collect(),
+            project: named(projects, rule.project),
+            old_policy: !in_use.is_empty() && !in_use.contains(&policy),
+            policy,
+        }
+    }
 }
 pub(crate) struct TokenRow {
     pub id: Uuid,
@@ -348,6 +399,24 @@ pub async fn list(
         .into_iter()
         .map(|(_, name, _)| name)
         .collect();
+    let trusted: Vec<_> = state
+        .identity
+        .iter()
+        .flat_map(|identity| &identity.config.authorities)
+        .filter(|a| a.org_id == org && wanted.is_empty())
+        .flat_map(|a| a.workloads.iter().map(|rule| (a.name.as_str(), rule)))
+        .collect();
+    let (projects, policies) = match trusted.is_empty() {
+        true => (vec![], vec![]),
+        false => {
+            let tenant = state.store.tenant(org);
+            let policies = tenant.policies().await?.into_iter();
+            (
+                tenant.projects().await?,
+                policies.map(|p| (p.id, p.name)).collect(),
+            )
+        }
+    };
     html(
         ListTemplate {
             shell: Shell::load(&state, org, &session, "users").await?,
@@ -359,6 +428,10 @@ pub async fn list(
             tokens: tokens
                 .iter()
                 .map(|t| TokenRow::new(t, &named, &in_use))
+                .collect(),
+            builds: trusted
+                .iter()
+                .map(|(system, rule)| BuildRow::new(system, rule, &projects, &policies, &in_use))
                 .collect(),
         }
         .render(),

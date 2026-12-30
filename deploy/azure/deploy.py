@@ -640,6 +640,8 @@ def main():
         features = check_nothing_is_lost(state, a)
         # Before anything changes, so a mistake in the file leaves the site as it was.
         trusted = pipelines.authorities(json.loads(pathlib.Path(a.pipelines).read_text()), state["org"], state["project"]) if a.pipelines else []
+        if trusted:
+            print(pipelines.to_protect(trusted), flush=True)
         tenant = az("account", "show")["tenantId"]
         version = lambda key: in_vault("keys", key)["keyUriWithVersion"].rsplit("/", 1)[1]
         q = json.dumps

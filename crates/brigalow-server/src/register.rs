@@ -79,11 +79,17 @@ pub struct RegisterQuery {
     timestamp: Option<Timestamp>,
     /// Only files with the code of this one.
     code: Option<Uuid>,
+    /// And only with these lines of it, such as `3, 12-14`.
+    #[serde(default)]
+    lines: String,
     after: Option<Uuid>,
     #[serde(flatten)]
     period: Period,
 }
 impl RegisterQuery {
+    fn lines(&self) -> String {
+        self.lines.trim().into()
+    }
     async fn find(&self, state: &AppState, p: &Principal) -> Result<Find> {
         let text: String = self.q.trim().chars().take(200).collect();
         Ok(Find {
@@ -109,7 +115,7 @@ impl RegisterQuery {
     ) -> Result<(Find, Option<intake::SameCode>)> {
         let mut find = self.find(state, p).await?;
         let same = match self.code {
-            Some(id) => Some(intake::same_code(state, p, id, longest).await?),
+            Some(id) => Some(intake::same_code(state, p, id, &self.lines(), longest).await?),
             None => None,
         };
         find.only = same.as_ref().map(|s| s.files.clone());
@@ -129,6 +135,9 @@ impl RegisterQuery {
         }
         if let Some(code) = self.code {
             query.append_pair("code", &code.to_string());
+            if !self.lines().is_empty() {
+                query.append_pair("lines", &self.lines());
+            }
         }
         query.finish()
     }
@@ -218,8 +227,8 @@ pub(crate) struct RegisterTemplate {
     pub key: Option<Uuid>,
     /// Whether only files with no timestamp are showing.
     pub unstamped: bool,
-    /// The file whose code these have: its ID and name, and whether there wasn't time to look at them all.
-    pub code: Option<(Uuid, String, bool)>,
+    /// The file whose code these have.
+    pub code: Option<intake::SameCode>,
     /// Whether the person looking is a reviewer.
     pub reviews: bool,
     pub carry: String,
@@ -252,6 +261,10 @@ impl RegisterTemplate {
             || self.code.is_some()
             || !self.from.is_empty()
             || !self.to.is_empty()
+    }
+    /// Whether they asked for lines that Brigalow can't look for. The list is empty then, and that mustn't look like good news.
+    fn not_looked(&self) -> bool {
+        self.code.as_ref().is_some_and(|c| c.refused.is_some())
     }
     /// Whether anything narrows the list down.
     fn narrowed(&self) -> bool {
@@ -300,7 +313,7 @@ pub async fn page(
         groups: Read::EVERY.map(group).into(),
         key: query.key,
         unstamped: find.unstamped,
-        code: same.map(|s| (s.id, s.name, s.cut)),
+        code: same,
         reviews: match state.intake.as_ref() {
             Some(service) => crate::again::reviews_any(&state, p, service.projects(org)).await?,
             None => false,
@@ -438,8 +451,10 @@ pub async fn export(
     let p = session.principal;
     let (find, same) = query.find_code(&state, &p, intake::A_LONG_LOOK).await?;
     // A spreadsheet can't say that some are missing, and somebody may be counting on it.
-    if same.is_some_and(|s| s.cut) {
-        return Err(WebError(StatusCode::SERVICE_UNAVAILABLE));
+    match same {
+        Some(s) if s.refused.is_some() => return Err(WebError(StatusCode::BAD_REQUEST)),
+        Some(s) if s.cut => return Err(WebError(StatusCode::SERVICE_UNAVAILABLE)),
+        _ => {}
     }
     let site = web::site(&state)?.to_string();
     state

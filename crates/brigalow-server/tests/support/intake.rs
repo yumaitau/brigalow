@@ -1395,7 +1395,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     f.admin.close().await;
 }
 
-/// Someone who can write to the database gives a waiting upload an approval and another file's fingerprint. It isn't
+/// AT-SCR-25. Someone who can write to the database gives a waiting upload an approval and another file's fingerprint. It isn't
 /// signed: the upload can't be changed, so its fingerprint no longer matches.
 async fn a_swapped_fingerprint_is_not_signed(
     f: &Fixture,

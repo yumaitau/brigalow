@@ -1,5 +1,5 @@
 <#
-Tests Send-ForSigning.ps1 against a stand-in for Brigalow. It changes nothing outside a temporary folder. Needs Python.
+AT-FLD-08. Tests Send-ForSigning.ps1 against a stand-in for Brigalow. It changes nothing outside a temporary folder. Needs Python.
 #>
 Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'

@@ -109,3 +109,18 @@ def authorities(systems, org, project):
         made.append({"org_id": org, "name": name, "issuer": system["issuer"], "jwks_url": system["jwks_url"], "human": None,
                      "workloads": [{"project": project, "policy": policy, "claims": claims} for claims in system["trust"]]})
     return made
+
+
+def to_protect(made):
+    """What the operator has to check for themselves, because nothing in an identity says it."""
+    branches = []
+    for system in made:
+        for work in system["workloads"]:
+            claims = work["claims"]
+            where = claims.get("repository") or claims.get("project_path") or (f"pipeline {claims['def_id']}" if "def_id" in claims else system["name"])
+            branches.append(f"  {system['name']}: {where}, {claims.get('ref') or claims.get('rpo_ref') or 'any branch'}")
+    if not branches:
+        return ""
+    return "\n".join(["Builds that can send files without a password:", *branches,
+                      "Brigalow can't see whether those branches are protected. Whoever can change one can send files as its build,",
+                      "so check that each needs a second person's approval. docs/guides/pipelines.md says where."])

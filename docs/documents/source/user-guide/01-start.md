@@ -577,7 +577,7 @@ Most emoji aren't marked. One that's made by joining others, such as a family, i
 
 1. Choose **Reject this script**.
 2. Type your **Reason**. Say what's wrong and what would fix it.
-3. Choose **Reject this script** again.
+3. Choose **Reject this script** again. Brigalow doesn't take a single word, such as "no". The author has only your reason to go by, and so does anyone who asks later why it took so long.
 
 The author sees your reason, your name and the time. Everyone else who can open the script can too, so don't put anything private in it.
 

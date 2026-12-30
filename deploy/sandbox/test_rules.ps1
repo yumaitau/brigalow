@@ -1,4 +1,4 @@
-# Verdict rules checked in one process: pwsh -File test_rules.ps1
+# Verdict rules checked in one process: pwsh -File test_rules.ps1. AT-SCR-13, and AT-SCR-19 for plain PowerShell
 $ErrorActionPreference = 'Stop'
 $clean = @(
     'param([string]$Name = "team"); $t = 1..10 | Measure-Object -Sum; Write-Output "Hello $Name $($t.Sum)"',
@@ -118,7 +118,7 @@ $clean += @(
     '"C:\a" -replace "\\", "/"', '"a.txt" -match "\\.txt$"', 'Get-ChildItem -ErrorVariable problems; Get-Date -OutVariable script:when', 'Get-ChildItem | Where-Object Name -like "*.txt"', 'Get-ChildItem | ForEach-Object { $_.Name.Replace(".txt", "") }', 'Write-Output "tab`tnew`n line `"quoted`""',
     'if ([string]::IsNullOrEmpty($env:USERNAME)) { "none" } else { $env:USERNAME }', '$s = [System.Text.StringBuilder]::new(); [void]$s.Append("a"); $s.ToString()', '[int]$x = 5; [double]$y = $x / 2; [Math]::Floor($y)', '$x = [int[]](1,2,3); $x -join ","'
 )
-# Paths that start somewhere plain, or wherever whoever runs the script chose.
+# AT-SCR-18. Paths that start somewhere plain, or wherever whoever runs the script chose.
 $clean += @(
     'Get-ChildItem $PSScriptRoot',
     'param($Path) Get-ChildItem $Path',
@@ -440,7 +440,7 @@ $review += @(
     # Signed as a script, then given the name of a manifest.
     '@{ ModuleVersion = "1.0"; RootModule = "evil.dll" }', 'if (@{}) { @{ RootModule = "evil.dll" } }', '@{ ("Root" + "Module") = "evil.dll" }', 'Write-Host "x"; @{ ("Root" + "Module") = "evil.dll" }', '@{ a = 1 }; @{ ScriptsToProcess = "evil.ps1" }', '@{ SchemaVersion = "2.0.0.0"; StartupScript = "C:\x\evil.ps1" }'
 )
-# Names that look like others: a letter from another alphabet, or one that can't be seen at all.
+# AT-SCR-24. Names that look like others: a letter from another alphabet, or one that can't be seen at all.
 $review += @(
     ('$path = "a"; $p' + [char]0x0430 + 'th = "b"; Write-Output $path'), ('param($Server) Write-Output $Serv' + [char]0x0435 + 'r'), ('function Get-D' + [char]0x0430 + 'te { 1 }; Get-D' + [char]0x0430 + 'te'),
     ('$total = 1; $total' + [char]0x3164 + ' = 2; Write-Output $total'), ('$x' + [char]0x115F + ' = 1; Write-Output $x'), ('Write-Output "ok' + [char]0xFFA0 + '"'), ('Write-Output "a" # ' + [char]::ConvertFromUtf32(0xE0041)),

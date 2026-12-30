@@ -532,6 +532,19 @@ The tenth time, we started with what the last version does to ordinary scripts. 
 | 24 nearly identical versions of one script, with a harmful line in one of them | 23 were marked as replaced by a newer one. The harmful line was a finding of its own, with its line number |
 | Reading the database as its owner | The scripts can be read there, and names and sign-in names. API tokens and sessions can't be used. **The *Security* document didn't say that the scripts can.** It does now |
 
+The eleventh time, we checked the last version's own changes among thousands of scripts. Then we were a security team checking our *Security* document, an author whose script was rejected three times, and an administrator with no handover. We also tried to get something signed that nobody would notice.
+
+| What we tried | What happened |
+|---|---|
+| A build, with the server's clock 5 and 25 seconds slow | **Azure DevOps builds were refused, with a message about the token.** Fixed: up to 30 seconds is allowed, as it already was for the time an identity was made. 90 seconds is still refused, and the audit log says to check the clock |
+| Tracing a harmful script among 3,000 signed ones that share its header and functions | It took 0.2 seconds, and none of the 3,000 were listed by mistake. **Two files with its harmful line beside other code weren't listed.** Fixed: you can search for only the harmful lines, and that found both |
+| Checking each number in the *Security* document against the code | The limits, browser protections and database rights were as it says. **Some of its automated tests couldn't be found by the number it gives.** Fixed, and every build checks it now |
+| Rejecting a script three times with only "no" | It was accepted. **The author was told to "make that change", and nobody had named one.** Fixed: the website asks for more than one word. An earlier rejection has a link to every time the file was sent |
+| Taking over as administrator with no handover, again | The guide led us to everything but one thing. **Nothing in Brigalow listed the builds that need no token.** Fixed: **Users** does, and says that it can't see whether a branch is protected |
+| An administrator who makes a second account a reviewer, signs with it, and puts everything back within half a minute | They couldn't change their own access. The second account couldn't approve a file it had sent. The email about its new role still went out, and both changes were in the audit log |
+| Hiding code from a reviewer: 4,000 spaces to the right, 30,000 empty lines down, after a lone carriage return, and after line breaks that only some programs know | All of it was on the page, and long lines wrap. The command was named with its line, or the odd character was. Text in an older encoding, a zero byte and code after a signature were refused when uploaded |
+| A build's identity, stolen and used for another project, organisation, branch or pipeline, or to read files, approve or make a token | Refused every time |
+
 We ran these ourselves, with AI tools, against a copy on our own computer. For the installation we used a stand-in for Azure, and for sign-in a stand-in for Entra ID. They don't replace an independent security test.
 
 # What we found and fixed

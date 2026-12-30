@@ -23,7 +23,7 @@ use brigalow_core::{
     keys::{DigestAlgorithm, KeyState},
     policy::{Format, Policy, RequestState, Submission},
     rbac::{Action, Principal, Role, Scope},
-    similar::Code,
+    similar::{self, Code},
     Purpose,
 };
 use brigalow_crypto::{artifact, office, program};
@@ -1016,10 +1016,12 @@ async fn like_a_stopped_one(
 }
 /// The code in a script or an Office file, to compare with another's.
 fn code_in(name: &str, content: &[u8]) -> Option<Code> {
-    let text = artifact::source(name, content)?;
+    code_of(name, &artifact::source(name, content)?)
+}
+fn code_of(name: &str, text: &str) -> Option<Code> {
     match intake::kind(name) {
-        Kind::Macros => Some(Code::of_macros(&text)),
-        Kind::Script => Some(Code::of_script(&text)),
+        Kind::Macros => Some(Code::of_macros(text)),
+        Kind::Script => Some(Code::of_script(text)),
         Kind::Program => None,
     }
 }
@@ -1030,6 +1032,16 @@ pub(crate) struct SameCode {
     pub files: Vec<Uuid>,
     /// There wasn't time to look inside every one. The last signed were first.
     pub cut: bool,
+    /// The lines of it they asked for, as they wrote them. All of it if that's empty.
+    pub lines: String,
+    /// Why those lines weren't looked for.
+    pub refused: Option<&'static str>,
+}
+impl SameCode {
+    /// Whether some of its lines can be chosen by number.
+    pub fn script(&self) -> bool {
+        intake::kind(&self.name) == Kind::Script
+    }
 }
 /// It reads every signed script, so one person at a time, and not for long.
 static LOOKING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
@@ -1037,11 +1049,13 @@ static LOOKING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 pub(crate) const A_LOOK: std::time::Duration = std::time::Duration::from_secs(20);
 pub(crate) const A_LONG_LOOK: std::time::Duration = std::time::Duration::from_secs(110);
 /// Finds every signed file with all of this one's code in it, or with nothing but some of this one's, whatever it's called.
+/// If they chose some of its lines, it finds every one with those, whatever else is in it.
 /// For when this one turns out to be harmful, so only for people who deal with that: it reads a lot.
 pub(crate) async fn same_code(
     state: &AppState,
     p: &Principal,
     id: Uuid,
+    lines: &str,
     longest: std::time::Duration,
 ) -> Result<SameCode> {
     if !sees_all(p) {
@@ -1050,14 +1064,44 @@ pub(crate) async fn same_code(
     let listed = visible(state, p, id).await?;
     let name = listed.intake.name.clone();
     let content = content(state, p, id).await?;
-    let one = name.clone();
-    let this = tokio::task::spawn_blocking(move || code_in(&one, &content)).await;
-    let Some(this) = this.ok().flatten().map(Arc::new) else {
-        return Err(WebError(StatusCode::NOT_FOUND));
-    };
     let _alone = tokio::time::timeout(A_LOOK, LOOKING.acquire())
         .await
         .map_err(|_| WebError(StatusCode::TOO_MANY_REQUESTS))?;
+    let (one, chosen) = (name.clone(), lines.to_string());
+    let this = tokio::task::spawn_blocking(move || {
+        let text = artifact::source(&one, &content)?;
+        if chosen.is_empty() {
+            return Some(Ok(code_of(&one, &text)?));
+        }
+        // An Office file's page counts each module's lines from 1, so a number would mean another line here.
+        if intake::kind(&one) != Kind::Script {
+            return Some(Err("office"));
+        }
+        let Some(some) = similar::chosen_lines(&text, &chosen) else {
+            return Some(Err("unreadable"));
+        };
+        let code = code_of(&one, &some)?;
+        // A line in the middle of a comment only looks like code on its own.
+        if !code_of(&one, &text)?.carries(&code) {
+            return Some(Err("ordinary"));
+        }
+        Some(Ok(code))
+    });
+    let this = match this.await.ok().flatten() {
+        Some(Ok(code)) => Arc::new(code),
+        Some(Err(why)) => {
+            return Ok(SameCode {
+                id,
+                name,
+                files: vec![],
+                cut: false,
+                lines: lines.to_string(),
+                refused: Some(why),
+            })
+        }
+        None => return Err(WebError(StatusCode::NOT_FOUND)),
+    };
+    let some_lines = !lines.is_empty();
     let until = tokio::time::Instant::now() + longest;
     let tenant = state.store.tenant(p.org_id);
     let all = tenant.signed_code().await?;
@@ -1073,7 +1117,12 @@ pub(crate) async fn same_code(
         let found = tokio::task::spawn_blocking(move || {
             let same = |(id, content): &(Uuid, Vec<u8>)| {
                 let other = names.get(id).and_then(|name| code_in(name, content))?;
-                other.may_carry(&this).then_some(*id)
+                let found = if some_lines {
+                    other.carries(&this)
+                } else {
+                    other.may_carry(&this)
+                };
+                found.then_some(*id)
             };
             contents.iter().filter_map(same).collect::<Vec<_>>()
         });
@@ -1088,6 +1137,8 @@ pub(crate) async fn same_code(
         name,
         files,
         cut,
+        lines: lines.to_string(),
+        refused: None,
     })
 }
 /// What stands out in an Office file or a program, and what to show of a program later. Nothing for a script:

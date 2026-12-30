@@ -788,6 +788,18 @@ pub async fn form(
         .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
         return Ok((StatusCode::UNPROCESSABLE_ENTITY, Html(page)).into_response());
     }
+    let deny = input.decision == Decision::Deny;
+    if deny && !reason.is_some_and(brigalow_core::approvals::explains) {
+        let page = web::ErrorTemplate {
+            heading: "One word doesn\u{2019}t say what to change",
+            support: None,
+            advice: "Nothing was decided. Whoever uploaded it only has your reason to go by, and so does anyone who asks later why it took so long. Go back and say what\u{2019}s wrong, and what would fix it.".into(),
+            actions: vec![(crate::intake::page_for(&state, &session.principal, id).await, "Go back")],
+        }
+        .render()
+        .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
+        return Ok((StatusCode::UNPROCESSABLE_ENTITY, Html(page)).into_response());
+    }
     crate::confirm::needed(&session)?;
     let request = match decide_as(&state, &session.principal, id, input.decision, reason).await {
         Err(WebError(StatusCode::CONFLICT)) => {

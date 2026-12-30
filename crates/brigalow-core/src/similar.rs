@@ -170,13 +170,76 @@ impl Code {
     /// Whether somebody tracing `harmful` should look at this one: it has every line of that, or is nothing but some of it.
     /// A file too many costs them a moment. One that's missed stays signed.
     pub fn may_carry(&self, harmful: &Self) -> bool {
-        (harmful.does_something() && harmful.0.is_subset(&self.0)) || harmful.has_all_of(self)
+        self.carries(harmful) || harmful.has_all_of(self)
     }
+    /// Whether every one of these lines is in it. Lines that do nothing by themselves are in most scripts, so they're in none.
+    pub fn carries(&self, lines: &Self) -> bool {
+        lines.does_something() && lines.0.is_subset(&self.0)
+    }
+}
+
+/// How many lines somebody can choose. Whoever wants more can look for all of the code.
+const MOST_LINES: usize = 1000;
+/// The lines of a text that somebody chose by number, such as `12` or `3, 12-14`. None if it isn't written like that, names
+/// a line that isn't there, or is too much to be a few lines.
+pub fn chosen_lines(text: &str, chosen: &str) -> Option<String> {
+    if chosen.split(',').count() > 50 {
+        return None;
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    let mut wanted = std::collections::BTreeSet::new();
+    for part in chosen.split(',') {
+        let mut ends = part
+            .split(['-', '\u{2013}'])
+            .map(|n| n.trim().parse::<usize>());
+        let first = ends.next()?.ok()?;
+        let last = ends.next().unwrap_or(Ok(first)).ok()?;
+        if ends.next().is_some()
+            || first == 0
+            || first > last
+            || last > lines.len()
+            || last - first >= MOST_LINES
+        {
+            return None;
+        }
+        wanted.extend(first..=last);
+    }
+    let wanted: Vec<&str> = wanted.iter().map(|n| lines[n - 1]).collect();
+    Some(wanted.join("\n"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn chosen_lines_are_found_among_other_code() {
+        let bad = "function Write-Log($m) { $m }\nWrite-Log 'Tidy'\nRemove-Item C:\\Data -Recurse -Force\nexit 0\n";
+        let other = "function Get-Stamp { Get-Date }\n  remove-item c:\\data -recurse  -force # tidy\nGet-Stamp\n";
+        let code = |t: &str| Code::of_script(t);
+        assert!(!code(other).may_carry(&code(bad)));
+        let pick = |c: &str| chosen_lines(bad, c).map(|t| code(&t));
+        assert!(code(other).carries(&pick("3").unwrap()));
+        assert!(!code(other).carries(&pick("2-3").unwrap()));
+        assert!(code(bad).carries(&pick("3, 1 - 2").unwrap()));
+        // A line that's in every script would find every script.
+        assert!(!code(bad).carries(&pick("4").unwrap()));
+        for odd in [
+            "",
+            "0",
+            "5",
+            "3-2",
+            "2-",
+            "-2",
+            "1-2-3",
+            "two",
+            "1,,2",
+            "1;2",
+            "99999999999999999999",
+            "1-18446744073709551615",
+        ] {
+            assert_eq!(chosen_lines(bad, odd), None, "{odd}");
+        }
+    }
     fn has_all_of(new: &str, old: &str) -> bool {
         Code::of_script(new).has_all_of(&Code::of_script(old))
     }

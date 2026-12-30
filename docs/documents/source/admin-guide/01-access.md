@@ -1165,6 +1165,24 @@ A token can upload the same types of file as the person who made it. For a progr
 
 **Before it runs out,** the **Overview** warns administrators from 5 days before, and they get an email then and again a day before. Make a new token, put it where the old one was, then turn the old one off. The warning goes when you do. Tokens made to last less than a week don't have a warning.
 
+## See which builds are trusted
+
+**Users** lists every build that can send files, in two parts. You need the **Administrator** role.
+
+| Part | What's in it | How to stop one |
+|---|---|---|
+| **API tokens** | Who made each token, where it sends, when it was last used and when it stops working | Turn the token off, as below |
+| **Builds that need no token** | Each build in the server's settings: its build system, what its identity has to say, its branch, and the project and policy it sends to | Whoever runs the server takes it out of the `--pipelines` file and runs the `app` stage again |
+
+![Builds that need no token, on the Users page](images/trusted-builds.png){.part}
+
+**For each build that needs no token, check two things:**
+
+1. **It's still wanted.** Ask whoever looks after that repository. Someone who has left may have added it.
+2. **Its branch is protected,** as in "Before you trust any pipeline". Nothing in a build's identity says so, so Brigalow can't tell you. The deployment tool names every branch each time you run it with `--pipelines`, as a reminder.
+
+**Any branch** means the rule doesn't name one, so anyone who can push to that repository can send files as that build. The deployment tool doesn't accept that for GitHub, GitLab or Azure DevOps. If the list says that uploads don't use a build's policy now, nothing it sends gets signed: change `policy` in the file. The list is what the server started with, so a change shows after the next `app` stage.
+
 ## Let someone send thousands of files
 
 `Send-ForSigning.ps1` sends a folder of any size from PowerShell, and saves the signed copies. Give the person who runs it:
@@ -1232,7 +1250,7 @@ You're the new administrator, and nobody's left to ask. In about an hour, this t
 | What needs a person, and how many | **Policies**. The two that say **In use for uploads** | **Who approves**, and how many approvals |
 | Which certificate signs, and when it ends | **Keys**, then the key those policies use | The name it's issued to, the authority that issued it, and the day it ends. Put that day in your calendar, two months early |
 | Whether anything's wrong now | **Overview**. Then **SIEM**, **Email** and **Threat lists** | Anything that isn't **Up to date** |
-| Which pipelines and tokens use it | **Users**, under **API tokens**. Then **Folders**, for what's been sent lately | Who made each token, and when it stops |
+| Which pipelines and tokens use it | **Users**, under **API tokens** and **Builds that need no token**. Then **Folders**, for what's been sent lately | Who made each token, and when it stops. For the other builds, whether each is still wanted and who can change its branch |
 | What's backed up | The Azure portal: the database, then **Backup and restore**. It holds everything except the signing key, which stays in Key Vault, and the private folder | How many days are kept, and the last time anyone practised a restore (SOP 15) |
 | Where the private folder is | Your Azure team. It has `app-command`, `state.json` and `entra.json`, and you can't upgrade or change settings without it | Where it's kept, and who can open it |
 

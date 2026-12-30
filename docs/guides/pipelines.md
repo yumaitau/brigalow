@@ -16,7 +16,7 @@ Either way, the pipeline can only upload, see its own files and download them on
 
 ## Before you trust any pipeline: protect its branch
 
-**Anyone who can change the branch can send files as its pipeline.** A developer who's also an approver could then approve their own script, because Brigalow only knows which build sent it. Brigalow can't see how your branches are set up, so check this yourself, before the first build is trusted.
+**Anyone who can change the branch can send files as its pipeline.** A developer who's also an approver could then approve their own script, because Brigalow only knows which build sent it. Brigalow can't see how your branches are set up, so check this yourself, before the first build is trusted. `deploy.py --pipelines` names every branch it trusts, and **Users** in Brigalow lists them for administrators.
 
 | | Where | What to choose |
 | --- | --- | --- |
@@ -346,7 +346,7 @@ Open **Audit log** in Brigalow and choose **Sign-ins and access**. The entry say
 | 404 | The organisation or project ID is wrong, or another pipeline uploaded that file |
 | The file ends as **Rejected** straight away | `policy` isn't the ID of your automatic policy |
 | GitHub says `ACTIONS_ID_TOKEN_REQUEST_URL` isn't set | The job is missing `id-token: write` |
-| The audit log says the identity lasts more than an hour | On GitLab, set `timeout` on the job |
+| The audit log says the identity isn't valid yet, or lasts more than an hour | On GitLab, set `timeout` on the job. **If every build gets this,** Brigalow's own clock is more than 30 seconds slow. Check the time service on its server |
 | Azure DevOps answers 401 to its own request | `SYSTEM_ACCESSTOKEN` is missing from the step's `env` |
 
 **Not every refusal is in the audit log.** Nobody can clear the log, and anyone on GitHub can get a real identity, so Brigalow limits what it records:
