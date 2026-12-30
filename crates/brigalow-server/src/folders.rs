@@ -409,6 +409,11 @@ async fn put(
         true => Err(Refused::Because("Its name, or a folder\u{2019}s name, has something in it that Windows doesn\u{2019}t allow. It\u{2019}s shown here with _ instead. Rename it, then choose the folder again.".into())),
         false => one(state, p, folder, place, skipped, content).await,
     };
+    // It's listed with the reason, and sent again next time, like anything else that was left out.
+    let sent = sent.map_err(|e| match e {
+        Refused::Spent => Refused::Because(intake::SPENT.into()),
+        e => e,
+    });
     match sent {
         Ok(true) => answer("sent", ""),
         Ok(false) => answer("same", ""),
@@ -427,7 +432,7 @@ async fn put(
             }
         }
         Err(Refused::Undecided) => answer("kept", "The version you sent before is still being checked or reviewed. Send this one once that\u{2019}s decided."),
-        Err(Refused::Full) => Err(WebError(StatusCode::TOO_MANY_REQUESTS)),
+        Err(Refused::Full | Refused::Spent) => Err(WebError(StatusCode::TOO_MANY_REQUESTS)),
         Err(Refused::Broken) => Err(WebError(StatusCode::SERVICE_UNAVAILABLE)),
     }
 }

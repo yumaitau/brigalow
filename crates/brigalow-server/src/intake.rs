@@ -538,13 +538,15 @@ pub(crate) struct Accepted {
 }
 /// Why a file in a folder wasn't taken, when Windows couldn't tell its name from another one's.
 pub(crate) const TWIN: &str = "Another file in this folder has the same name, apart from capital letters. Windows can keep only one of them. If you have both, rename one. Then send them as a new folder.";
-const SPENT: &str = "You\u{2019}ve sent 5 GB in the last 24 hours, which is the most one person or build can. Send this one tomorrow. If a build did it, check that it isn\u{2019}t sending the same big file again and again.";
+pub(crate) const SPENT: &str = "You\u{2019}ve sent 5 GB in the last 24 hours, which is the most one person or build can. Send this one tomorrow. If a build did it, check that it isn\u{2019}t sending the same big file again and again.";
 /// Why a file wasn't taken.
 pub(crate) enum Refused {
     /// Something about the file, in words for whoever sent it.
     Because(String),
     /// They have too many waiting. The same file will be fine later.
     Full,
+    /// They've sent as much as anyone can in a day.
+    Spent,
     /// The last version of it in this folder is still being checked or reviewed.
     Undecided,
     /// It isn't their fault, and trying again might work.
@@ -560,6 +562,7 @@ impl Refused {
         match self {
             Self::Because(why) => why,
             Self::Full => "You have 50 files waiting. Try again when some have finished.".into(),
+            Self::Spent => SPENT.into(),
             Self::Broken | Self::Undecided => "The upload could not be saved. Try again.".into(),
         }
     }
@@ -645,7 +648,7 @@ pub(crate) async fn accept(
             brigalow_store::Error::Conflict => Refused::Full,
             brigalow_store::Error::Kept => Refused::Undecided,
             brigalow_store::Error::Twin => Refused::Because(TWIN.into()),
-            brigalow_store::Error::Spent => Refused::Because(SPENT.into()),
+            brigalow_store::Error::Spent => Refused::Spent,
             _ => Refused::Broken,
         })?;
     let (id, folder) = (record.id, place.is_some());
@@ -909,69 +912,97 @@ async fn stopped_before(
         return Ok(vec![found]);
     }
     // Neither of these proves anything, so a person decides. They have to be told, because nothing else about the file does.
+    // Whoever sent it reads these too, so they never say whose the other file was, what it was called or why it was stopped.
+    // Reviewers get that beside them.
+    let person = |rule: &str, detail: &str| intake::Finding {
+        rule: rule.into(),
+        severity: intake::Severity::Medium,
+        detail: detail.into(),
+        line: None,
+    };
     let mut found = vec![];
-    if intake::kind(&record.name) != Kind::Program {
-        let stopped = tenant.stopped_files(record.id).await.map_err(&failed)?;
-        found.extend(nearly_stopped(record, content, stopped).await);
+    if let Some(like) = like_a_stopped_one(tenant, record, content)
+        .await
+        .map_err(&failed)?
+    {
+        let approved = tenant
+            .approved_like_stopped(record.id)
+            .await
+            .map_err(&failed)?;
+        // Someone who knew that it had been stopped has already said that this very file is fine.
+        if approved.is_none_or(|at| at < like.at) {
+            found.push(person(
+                "like-a-stopped-one",
+                "Has all the code of a file that someone stopped after it was signed",
+            ));
+        }
     }
-    if let Some((old, new)) = tenant.replaced(record.id).await.map_err(failed)? {
-        found.push(intake::Finding {
-            rule: "older-version".into(),
-            severity: intake::Severity::Medium,
-            detail: format!(
-                "This is exactly the version signed {}. A newer one replaced it {} (UTC). Signing this one again would bring the old one back",
-                When(old).plain(),
-                When(new).plain()
-            ),
-            line: None,
-        });
+    if tenant.replaced(record.id).await.map_err(failed)? {
+        found.push(person(
+            "older-version",
+            "This is exactly a version that was signed before, and a newer one has been signed since. Signing this would bring the old one back",
+        ));
     }
     Ok(found)
 }
-/// Whether a file has all the code of one that somebody stopped, or an earlier one with its name was stopped.
-async fn nearly_stopped(
+/// A file somebody stopped, which all the code in another one is in. `why` is for reviewers only.
+pub(crate) struct Stopped {
+    pub id: Uuid,
+    pub name: String,
+    pub why: String,
+    at: i64,
+}
+impl Stopped {
+    #[cfg(test)]
+    pub fn sample() -> Self {
+        Self {
+            id: Uuid::from_u128(78),
+            name: "Restart-Spooler.ps1".into(),
+            why: "It restarts the spooler on every server".into(),
+            at: 1_797_990_000,
+        }
+    }
+    pub fn when(&self) -> When {
+        When(self.at)
+    }
+}
+async fn like_a_stopped_one(
+    tenant: &brigalow_store::Tenant,
     record: &Intake,
     content: &[u8],
-    stopped: Vec<brigalow_store::again::StoppedFile>,
-) -> Option<intake::Finding> {
-    if stopped.is_empty() {
-        return None;
+) -> std::result::Result<Option<Stopped>, brigalow_store::Error> {
+    if intake::kind(&record.name) == Kind::Program {
+        return Ok(None);
     }
-    let (name, content, project) = (record.name.clone(), content.to_vec(), record.project);
-    let compare = move || {
-        let new = Code::of(&artifact::source(&name, &content)?);
-        let same = stopped.iter().find(|s| {
-            artifact::source(&s.name, &s.content).is_some_and(|old| new.has_all_of(&Code::of(&old)))
-        });
-        let named = |s: &&brigalow_store::again::StoppedFile| {
-            s.project == project && s.name.eq_ignore_ascii_case(&name)
-        };
-        let (severity, what, s) = match (same, stopped.iter().find(named)) {
-            (Some(s), _) => (
-                intake::Severity::Medium,
-                match s.project == project {
-                    true => format!("Has all the code of {}, which someone stopped after it was signed", s.name),
-                    // Whoever sent this may not know about files in other projects.
-                    false => "Has all the code of a file in another project, which someone stopped after it was signed".into(),
-                },
-                s,
-            ),
-            // The new one may well be the fix.
-            (None, Some(s)) => (
-                intake::Severity::Low,
-                "Someone stopped an earlier version of this file after it was signed. Check that what was wrong has been fixed".into(),
-                s,
-            ),
-            _ => return None,
-        };
-        Some(intake::Finding {
-            rule: "like-a-stopped-one".into(),
-            severity,
-            detail: format!("{what}. They said: {}", s.reason),
-            line: None,
+    let stopped = tenant.stopped_files(record.id).await?;
+    if stopped.is_empty() {
+        return Ok(None);
+    }
+    let (name, content) = (record.name.clone(), content.to_vec());
+    let code = |name: &str, content: &[u8]| {
+        let text = artifact::source(name, content)?;
+        Some(match intake::kind(name) {
+            Kind::Macros => Code::of_macros(&text),
+            _ => Code::of_script(&text),
         })
     };
-    tokio::task::spawn_blocking(compare).await.ok().flatten()
+    let compare = move || {
+        let new = code(&name, &content)?;
+        let has = |s: &brigalow_store::again::StoppedFile| {
+            code(&s.name, &s.content).is_some_and(|old| new.has_all_of(&old))
+        };
+        let s = stopped.into_iter().find(has)?;
+        Some(Stopped {
+            id: s.id,
+            name: s.name,
+            why: s.reason,
+            at: s.at,
+        })
+    };
+    // If this can't be worked out, the checks didn't finish. It's never the same as finding nothing.
+    tokio::task::spawn_blocking(compare)
+        .await
+        .map_err(|_| brigalow_store::Error::Invalid)
 }
 /// What stands out in an Office file or a program, and what to show of a program later. Nothing for a script:
 /// the sandbox reads those.
@@ -1717,7 +1748,9 @@ pub(crate) struct PageTemplate {
     /// A signed file with the same name that's newer than this one, which is signed too.
     pub replaced_by: Option<(Uuid, When)>,
     /// Once this one shouldn't be used: how many other files with its name are signed and still can be.
-    pub others: i64,
+    pub others: usize,
+    /// For a reviewer: the stopped file that has the same code as this one.
+    pub like: Option<Stopped>,
 }
 pub(crate) struct ModuleRow {
     pub name: String,
@@ -2001,6 +2034,12 @@ async fn page(
         let before = crate::changes::before(&state, p, &listed, reading, query.page.max(1));
         page.remember(before.await?);
     }
+    // Worked out again each time, because the other one may have been stopped while this one was waiting.
+    if sees_all(p) && outcome::state(&listed) == "awaiting_approval" {
+        if let Ok(bytes) = content(&state, p, id).await {
+            page.like = like_a_stopped_one(&tenant, &listed.intake, &bytes).await?;
+        }
+    }
     if outcome::state(&listed) == "awaiting_approval" {
         // Whoever may see this one may see that one: it's from the same person, for the same project.
         page.newer = tenant.newer(id).await?.map(|(id, at)| (id, When(at)));
@@ -2278,6 +2317,7 @@ pub(crate) fn view(
         newer: None,
         replaced_by: None,
         others: 0,
+        like: None,
         // Withdrawing your own isn't deciding on somebody's.
         decided: listed.intake.principal.actor != p.actor
             && listed
@@ -2574,7 +2614,7 @@ async fn upload_api(
                 // A pipeline has to tell "not this file" from "not yet".
                 let status = match refused {
                     Refused::Because(_) => StatusCode::UNPROCESSABLE_ENTITY,
-                    Refused::Full => StatusCode::TOO_MANY_REQUESTS,
+                    Refused::Full | Refused::Spent => StatusCode::TOO_MANY_REQUESTS,
                     Refused::Broken | Refused::Undecided => StatusCode::SERVICE_UNAVAILABLE,
                 };
                 // Programs that were written before `message` read `error`.

@@ -109,7 +109,7 @@ pub struct Looked {
 
 /// One that someone has said nobody should use.
 pub struct StoppedFile {
-    pub project: Uuid,
+    pub id: Uuid,
     pub name: String,
     pub reason: String,
     pub at: i64,
@@ -432,7 +432,7 @@ impl Tenant {
     pub async fn stopped_files(&self, but: Uuid) -> Result<Vec<StoppedFile>, Error> {
         let mut tx = self.begin().await?;
         let rows: Vec<(Uuid, String, String, i64, Vec<u8>)> = sqlx::query_as(
-            "SELECT i.project_id, i.record->>'name', c.stopped_reason, floor(extract(epoch FROM c.read_at))::bigint, i.content
+            "SELECT i.id, i.record->>'name', c.stopped_reason, floor(extract(epoch FROM c.read_at))::bigint, i.content
              FROM brigalow.rechecks c JOIN brigalow.script_intakes i ON i.org_id=c.org_id AND i.id=c.intake_id
              WHERE c.org_id=$1 AND c.stopped_reason IS NOT NULL AND i.id<>$2 AND octet_length(i.content) <= 262144
              -- Someone could stop many of their own, to push the ones a reviewer stopped off the end.
@@ -443,8 +443,8 @@ impl Tenant {
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
-        let file = |(project, name, reason, at, content)| StoppedFile {
-            project,
+        let file = |(id, name, reason, at, content)| StoppedFile {
+            id,
             name,
             reason,
             at,
@@ -452,36 +452,52 @@ impl Tenant {
         };
         Ok(rows.into_iter().map(file).collect())
     }
-    /// If this is exactly a version that was signed before, and the same person or build has had a different one signed since
-    /// under that name: when each was signed. Approving this would bring the old one back.
-    pub async fn replaced(&self, id: Uuid) -> Result<Option<(i64, i64)>, Error> {
+    /// Whether this is exactly a version that was signed before, and a different one has been signed since under its name.
+    /// Signing this would bring the old one back. A person is asked about each file only once: after they've said yes, only
+    /// a version that's new since then counts. Nor is a build asked about its own file, which it may send every time, just
+    /// because somebody else has one with the same name.
+    pub async fn replaced(&self, id: Uuid) -> Result<bool, Error> {
         let mut tx = self.begin().await?;
-        let found = sqlx::query_as(
-            "SELECT floor(extract(epoch FROM old.at))::bigint, floor(extract(epoch FROM new.at))::bigint
-             FROM brigalow.script_intakes n
-             CROSS JOIN LATERAL (
-                 SELECT i.submitter, i.folder_path, r.closed_at AS at FROM brigalow.script_intakes i
-                 JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id AND r.state='signed'
-                 WHERE i.org_id=n.org_id AND i.project_id=n.project_id AND i.id<>n.id
-                   AND lower(i.record->>'name')=lower(n.record->>'name') AND i.record->>'sha256'=n.record->>'sha256'
-                   AND lower(coalesce(i.folder_path,n.folder_path,''))=lower(coalesce(n.folder_path,i.folder_path,''))
-                 ORDER BY r.closed_at DESC, i.id LIMIT 1) old
-             CROSS JOIN LATERAL (
-                 SELECT r.closed_at AS at FROM brigalow.script_intakes i
-                 JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id AND r.state='signed'
-                 WHERE i.org_id=n.org_id AND i.project_id=n.project_id AND i.submitter=old.submitter
-                   AND lower(i.record->>'name')=lower(n.record->>'name') AND i.record->>'sha256'<>n.record->>'sha256'
-                   AND lower(coalesce(i.folder_path,old.folder_path,''))=lower(coalesce(old.folder_path,i.folder_path,''))
-                   AND r.closed_at > old.at
-                 ORDER BY r.closed_at DESC, i.id LIMIT 1) new
-             WHERE n.org_id=$1 AND n.id=$2",
+        let found = sqlx::query_scalar(
+            "WITH named AS (
+                 SELECT i.submitter, i.record->>'sha256' AS sha256, r.closed_at AS at, r.by_a_person
+                        AND i.record->'verdict'->'reasons' @> '[{\"rule\":\"older-version\"}]' AS asked,
+                        n.submitter AS sender, n.record->>'sha256' AS sent, (n.record->'principal'->>'human')::boolean AS human
+                 FROM brigalow.script_intakes n
+                 JOIN brigalow.script_intakes i ON i.org_id=n.org_id AND i.project_id=n.project_id AND i.id<>n.id
+                      AND lower(i.record->>'name')=lower(n.record->>'name')
+                      AND lower(coalesce(i.folder_path,n.folder_path,''))=lower(coalesce(n.folder_path,i.folder_path,''))
+                 JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id AND r.state='signed' AND r.closed_at IS NOT NULL
+                 WHERE n.org_id=$1 AND n.id=$2),
+             before AS (SELECT max(at) AS at, max(at) FILTER (WHERE asked) AS asked,
+                               coalesce(bool_or(submitter=sender AND NOT human), false) AS own FROM named WHERE sha256=sent),
+             since AS (SELECT min(at) AS first, max(at) AS last, bool_or(submitter=sender) AS own FROM named WHERE sha256<>sent GROUP BY sha256)
+             SELECT EXISTS (SELECT 1 FROM before b, since s WHERE s.last > b.at AND (b.asked IS NULL OR s.first > b.asked)
+                 AND (s.own OR NOT b.own))",
         )
         .bind(self.org_id)
         .bind(id)
-        .fetch_optional(&mut *tx)
+        .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;
         Ok(found)
+    }
+    /// When a person last approved a file that's exactly this one, after being told it was like one that had been stopped.
+    pub async fn approved_like_stopped(&self, id: Uuid) -> Result<Option<i64>, Error> {
+        let mut tx = self.begin().await?;
+        let at = sqlx::query_scalar(
+            "SELECT floor(extract(epoch FROM max(r.closed_at)))::bigint FROM brigalow.script_intakes n
+             JOIN brigalow.script_intakes i ON i.org_id=n.org_id AND i.project_id=n.project_id AND i.id<>n.id
+                  AND i.record->>'sha256'=n.record->>'sha256' AND lower(i.record->>'name')=lower(n.record->>'name')
+             JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id AND r.state='signed' AND r.by_a_person
+             WHERE n.org_id=$1 AND n.id=$2 AND i.record->'verdict'->'reasons' @> '[{\"rule\":\"like-a-stopped-one\"}]'",
+        )
+        .bind(self.org_id)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(at)
     }
     /// The project, uploader and token's owner of this file, and of every other one that's the same and is signed, or
     /// still could be.

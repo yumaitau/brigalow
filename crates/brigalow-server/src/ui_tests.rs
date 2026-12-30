@@ -957,10 +957,12 @@ fn like_a_stopped_one() -> PageTemplate {
     listed.intake.verdict = Some(verdict.with(vec![brigalow_core::intake::Finding {
         rule: "like-a-stopped-one".into(),
         severity: brigalow_core::intake::Severity::Medium,
-        detail: "Has all the code of Restart-Spooler.ps1, which someone stopped after it was signed. They said: It restarts the spooler on every server".into(),
+        detail: "Has all the code of a file that someone stopped after it was signed".into(),
         line: None,
     }]));
-    shown(&listed, &content, "alex")
+    let mut page = shown(&listed, &content, "alex");
+    page.like = Some(crate::intake::Stopped::sample());
+    page
 }
 #[test]
 fn a_page_points_out_other_versions_only_when_there_are_some() {

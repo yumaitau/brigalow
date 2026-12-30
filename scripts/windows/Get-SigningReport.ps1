@@ -79,6 +79,7 @@ $unreadable = 'Couldn''t be read'
 $current = 'Current'
 $replaced = 'Replaced by a newer one'
 $blocked = 'Blocked since it was signed'
+$questioned = 'Needs a reviewer'
 $unknown = 'Not a signed copy from Brigalow'
 
 function Get-SignatureState {
@@ -147,7 +148,8 @@ function Read-SignedFiles {
     }
     $known = @{}
     foreach ($row in $rows) {
-        $said = if ($row.Now -eq 'Now blocked') { @(3, $blocked, $row.'Found since') }
+        $said = if ($row.Now -eq 'Now blocked') { @(4, $blocked, $row.'Found since') }
+            elseif ($row.Now) { @(3, $questioned, $row.'Found since') }
             elseif ($row.$newer) { @(2, $replaced, "Signed $($row.'Signed (UTC)'). A newer one was signed $($row.$newer) (UTC)") }
             else { @(1, $current, "Signed $($row.'Signed (UTC)') (UTC)") }
         foreach ($hash in $row.$print -split '; ') {
@@ -203,7 +205,7 @@ if ($Programs) { foreach ($type in $programTypes) { $wanted[$type] = 'Program' }
 
 $known = if ($SignedFiles) { Read-SignedFiles $SignedFiles }
 $inBrigalow = [ordered] @{}
-foreach ($state in $blocked, $replaced, $current, $unknown) { $inBrigalow[$state] = 0 }
+foreach ($state in $blocked, $questioned, $replaced, $current, $unknown) { $inBrigalow[$state] = 0 }
 $counts = [ordered] @{}
 foreach ($state in $unsigned, $changed, $untrusted, $outdated, $signed, $macroSigned, $noMacros, $cannotSign, $unreadable) { $counts[$state] = 0 }
 $perFolder = @{}

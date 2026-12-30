@@ -7,7 +7,7 @@ use crate::{
     *,
 };
 use brigalow_core::{again::Later, intake::Intake};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// Which signed files to find. Anything left out isn't limited.
 #[derive(Debug, Clone, Default)]
@@ -104,10 +104,7 @@ pub struct Versions {
     /// The newest one and when it was signed, if this file isn't exactly the same as it. It may well replace this one.
     pub newest: Option<(Uuid, i64)>,
     /// How many different files there are besides this one that people can still use.
-    pub others: i64,
-    /// The signed copy's own fingerprint, for each copy that's been downloaded. There's more than one only if a newer
-    /// version of Brigalow puts the copy together differently.
-    pub copies: Vec<String>,
+    pub others: usize,
 }
 impl Tenant {
     /// What else was signed under the names of these signed files. `submitter` limits it to one person's own uploads.
@@ -118,9 +115,10 @@ impl Tenant {
         listed: &[Uuid],
     ) -> Result<HashMap<Uuid, Versions>, Error> {
         let mut tx = self.begin().await?;
-        let rows: Vec<(Uuid, Uuid, i64, bool, String, bool)> = sqlx::query_as(
-            "SELECT n.id, i.id, floor(extract(epoch FROM r.closed_at))::bigint,
-                    i.record->>'sha256' = n.record->>'sha256', i.record->>'sha256',
+        // One row for each different file, however many times it was signed. Stopping one stops them all.
+        let rows: Vec<(Uuid, Uuid, i64, bool, bool)> = sqlx::query_as(
+            "SELECT DISTINCT ON (n.id, i.record->>'sha256') n.id, i.id, (extract(epoch FROM r.closed_at)*1000000)::bigint,
+                    i.record->>'sha256' = n.record->>'sha256',
                     coalesce(c.found->>'concern'='harmful', false) OR c.stopped_reason IS NOT NULL OR i.id=ANY($4)
              FROM brigalow.script_intakes n
              JOIN brigalow.script_intakes i ON i.org_id=n.org_id AND i.project_id=n.project_id
@@ -129,7 +127,7 @@ impl Tenant {
              LEFT JOIN brigalow.rechecks c ON c.org_id=i.org_id AND c.intake_id=i.id
              WHERE n.org_id=$1 AND n.id=ANY($2) AND ($3::text IS NULL OR i.submitter=$3)
                AND lower(coalesce(i.folder_path,n.folder_path,''))=lower(coalesce(n.folder_path,i.folder_path,''))
-             ORDER BY n.id, r.closed_at DESC, i.id",
+             ORDER BY n.id, i.record->>'sha256', r.closed_at DESC, i.id",
         )
         .bind(self.org_id)
         .bind(of)
@@ -137,34 +135,47 @@ impl Tenant {
         .bind(listed)
         .fetch_all(&mut *tx)
         .await?;
+        tx.commit().await?;
+        let mut out: HashMap<Uuid, Versions> = HashMap::new();
+        let mut own: HashMap<Uuid, i64> = HashMap::new();
+        // One that's been stopped doesn't replace anything.
+        for (file, other, at, same, _) in rows.into_iter().filter(|r| !r.4) {
+            if same {
+                own.insert(file, at);
+                continue;
+            }
+            let found = out.entry(file).or_default();
+            found.others += 1;
+            if found.newest.is_none_or(|(_, last)| at > last) {
+                found.newest = Some((other, at));
+            }
+        }
+        for (file, found) in &mut out {
+            // If this very file was the last to be signed, nothing has replaced it. Two can be signed in the same second.
+            let newer = found
+                .newest
+                .filter(|(_, at)| own.get(file).is_none_or(|own| at > own));
+            found.newest = newer.map(|(id, at)| (id, at.div_euclid(1_000_000)));
+        }
+        Ok(out)
+    }
+    /// Each signed copy's own fingerprint, for the ones that have been downloaded. There's more than one for a file only if a
+    /// newer version of Brigalow puts the copy together differently. This reads the whole audit log, so ask only once.
+    pub async fn signed_copies(&self) -> Result<HashMap<Uuid, Vec<String>>, Error> {
+        let mut tx = self.begin().await?;
         let copies: Vec<(String, String)> = sqlx::query_as(
             "SELECT DISTINCT entry->>'subject', entry->'details'->>'signed_sha256' FROM brigalow.audit_entries
-             WHERE org_id=$1 AND entry->>'action'='script.downloaded' AND entry->>'subject'=ANY($2)
+             WHERE org_id=$1 AND entry->>'action'='script.downloaded' AND entry->>'subject' IS NOT NULL
                AND entry->'details'->>'signed_sha256' IS NOT NULL ORDER BY 1, 2",
         )
         .bind(self.org_id)
-        .bind(of.iter().map(Uuid::to_string).collect::<Vec<_>>())
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
-        let mut out: HashMap<Uuid, Versions> = HashMap::new();
-        let mut different: HashMap<Uuid, HashSet<String>> = HashMap::new();
-        let mut seen: HashSet<Uuid> = HashSet::new();
-        // Newest first. One that's been stopped doesn't replace anything.
-        for (file, other, at, same, sha256, _) in rows.into_iter().filter(|r| !r.5) {
-            if seen.insert(file) && !same {
-                out.entry(file).or_default().newest = Some((other, at));
-            }
-            if !same {
-                different.entry(file).or_default().insert(sha256);
-            }
-        }
-        for (file, others) in different {
-            out.entry(file).or_default().others = others.len() as i64;
-        }
+        let mut out: HashMap<Uuid, Vec<String>> = HashMap::new();
         for (file, sha256) in copies {
             if let Ok(file) = file.parse::<Uuid>() {
-                out.entry(file).or_default().copies.push(sha256);
+                out.entry(file).or_default().push(sha256);
             }
         }
         Ok(out)

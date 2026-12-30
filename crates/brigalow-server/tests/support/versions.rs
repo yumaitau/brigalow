@@ -63,10 +63,14 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
     .await;
     let sheet = rows(&sheet);
     let find = |id: Uuid| {
+        let ours = |r: &&BTreeMap<String, String>| {
+            let link = r.get("Link");
+            link.is_some_and(|l| l.ends_with(&id.to_string()))
+        };
         sheet
             .iter()
-            .find(|r| r["Link"].ends_with(&id.to_string()))
-            .unwrap()
+            .find(ours)
+            .unwrap_or_else(|| panic!("{sheet:?}"))
     };
     let (prints, newer) = (
         "SHA-256 of the signed copy",
@@ -81,7 +85,7 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
     assert_eq!(settle(f, other, back).await["status"], "awaiting_approval");
     let shown = page(reviewer, back).await;
     assert!(
-        shown.contains("This is exactly the version signed"),
+        shown.contains("This is exactly a version that was signed before"),
         "{shown}"
     );
 
@@ -103,25 +107,56 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
         shown.contains("Another file with this name is still signed"),
         "{shown}"
     );
+    // The copy that was already waiting gets the same warning.
+    let shown = page(reviewer, back).await;
+    assert!(shown.contains("Someone stopped a file with this code"));
     // The same code with a comment, under another name, isn't let through by itself either.
     let near = [b"# Nothing to see here\r\n", first, b"\r\n"].concat();
     let near = send(f, other, "Get-Innocent.ps1", &near).await;
     assert_eq!(settle(f, other, near).await["status"], "awaiting_approval");
     let shown = page(reviewer, near).await;
     assert!(
-        shown.contains("Has all the code of Get-Versions.ps1") && shown.contains("Deletes backups"),
+        shown.contains("Get-Versions.ps1") && shown.contains("Deletes backups"),
         "{shown}"
     );
-    // A fixed version is still signed by itself, with a reminder.
-    let fixed = send(f, author, "Get-Versions.ps1", b"Write-Output 'fixed'\r\n").await;
-    let said = settle(f, author, fixed).await;
-    assert_eq!(said["status"], "signed");
+    // Whoever sent it may not see that file, so they aren't told what it was called, or why it was stopped.
+    let theirs = page(other, near).await;
+    assert!(theirs.contains("Has all the code of a file that someone stopped"));
     assert!(
-        said["verdict"]
-            .to_string()
-            .contains("stopped an earlier version"),
-        "{said}"
+        !theirs.contains("Get-Versions.ps1") && !theirs.contains("Deletes backups"),
+        "{theirs}"
     );
+    // A reviewer who knows that says it's fine, so the very same file isn't asked about again.
+    assert_eq!(approve_in_browser(f, reviewer, near).await.0, 303);
+    assert_eq!(settle(f, other, near).await["status"], "signed");
+    let again = [b"# Nothing to see here\r\n", first, b"\r\n"].concat();
+    let again = send(f, other, "Get-Innocent.ps1", &again).await;
+    assert_eq!(settle(f, other, again).await["status"], "signed");
+    // A fixed version is still signed by itself.
+    let fixed = send(f, author, "Get-Versions.ps1", b"Write-Output 'fixed'\r\n").await;
+    assert_eq!(settle(f, author, fixed).await["status"], "signed");
+
+    // Bringing back a version that nobody stopped is asked about once. After that, only a newer version makes it old again.
+    let (a, b): (&[u8], &[u8]) = (b"Write-Output 'a'\r\n", b"Write-Output 'b'\r\n");
+    for (content, status) in [
+        (a, "signed"),
+        (b, "signed"),
+        (a, "awaiting_approval"),
+        (b, "awaiting_approval"),
+        (a, "signed"),
+        (b, "signed"),
+    ] {
+        let id = send(f, author, "Get-Turns.ps1", content).await;
+        assert_eq!(settle(f, author, id).await["status"], status);
+        if status != "signed" {
+            assert_eq!(approve_in_browser(f, reviewer, id).await.0, 303);
+            assert_eq!(settle(f, author, id).await["status"], "signed");
+        }
+    }
+    let id = send(f, author, "Get-Turns.ps1", b"Write-Output 'c'\r\n").await;
+    assert_eq!(settle(f, author, id).await["status"], "signed");
+    let id = send(f, author, "Get-Turns.ps1", a).await;
+    assert_eq!(settle(f, author, id).await["status"], "awaiting_approval");
 
     // AT-AUD-04: everything about one person, including what others did with their files, and nobody else's.
     let tenant = f.store.tenant(org);

@@ -117,6 +117,7 @@ try {
         @{ File = 'theirs.ps1'; Now = ''; Copy = 'aa; ' + (& $hash 'theirs.ps1'); Newer = '2026-12-30 01:02' }
         @{ File = 'wide.ps1'; Now = ''; Copy = (& $hash 'wide.ps1'); Newer = '' }
         @{ File = 'wide.ps1'; Now = 'Now blocked'; Copy = (& $hash 'wide.ps1'); Newer = '2026-12-30 01:02' }
+        @{ File = 'module.psm1'; Now = 'Needs a reviewer'; Copy = (& $hash 'module.psm1'); Newer = '' }
         @{ File = 'never-downloaded.ps1'; Now = ''; Copy = ''; Newer = '' }
     ) | ForEach-Object { [pscustomobject] [ordered] @{ File = $_.File; 'Signed (UTC)' = '2026-03-01 09:00'; Now = $_.Now; 'Found since' = 'Deletes backups'; 'SHA-256 of the signed copy' = $_.Copy; 'A newer file with this name was signed (UTC)' = $_.Newer } }
     $rows | Export-Csv -LiteralPath "$work\brigalow.csv" -NoTypeInformation -Encoding UTF8
@@ -126,6 +127,7 @@ try {
     Check 'the current version' ((& $here 'signed.ps1') -eq 'Current')
     Check 'one that a newer one replaced, and when' ((& $here 'theirs.ps1') -eq 'Replaced by a newer one' -and ($rows | Where-Object File -eq 'theirs.ps1').'About that' -like '*2026-12-30 01:02*')
     Check 'one that was blocked, whatever else is said about it' ((& $here 'wide.ps1') -eq 'Blocked since it was signed' -and ($rows | Where-Object File -eq 'wide.ps1').'About that' -eq 'Deletes backups')
+    Check 'one that nobody read, and now a reviewer should' ((& $here 'module.psm1') -eq 'Needs a reviewer')
     Check 'one that Brigalow didn''t sign like this' ((& $here 'plain.ps1') -eq 'Not a signed copy from Brigalow' -and (& $here 'changed.ps1') -eq 'Not a signed copy from Brigalow')
     Check 'the summary counts them' ($said -match '(?m)^\s+1\s+Current' -and $said -match '(?m)^\s+1\s+Blocked since')
     Check 'any other spreadsheet is refused' (& $refused @{ Path = $share; Report = "$work\e.csv"; SignedFiles = $report })

@@ -1048,6 +1048,29 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
         RequestState::Signing
     );
 
+    // Somebody who sends a lot can't bury everyone else's. After their first 20, the rest come last.
+    let quiet = brigalow_core::rbac::Principal {
+        actor: "sends-one".into(),
+        ..submitter.clone()
+    };
+    let mut sent = vec![];
+    for n in 0..23 {
+        let (who, id) = (if n == 22 { &quiet } else { &submitter }, Uuid::new_v4());
+        let asked = submission(quorum1_policy.id, id);
+        tenant
+            .prepare_sign(who, project, asked, true)
+            .await
+            .unwrap();
+        sent.push(id);
+    }
+    let list = tenant.pending_requests().await.unwrap();
+    let place = |id: &Uuid| {
+        let at = list.iter().position(|r| r.submission.request_id == *id);
+        at.unwrap()
+    };
+    let ahead = sent[..22].iter().filter(|id| place(id) < place(&sent[22]));
+    assert!(ahead.count() <= 20 && place(&sent[21]) > place(&sent[22]));
+
     // 4c. Racing Approve vs Deny on 1-of-2: exactly 1 succeeds, 1 gets Conflict.
     let req_race = Uuid::new_v4();
     tenant

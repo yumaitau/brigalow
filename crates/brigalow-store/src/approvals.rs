@@ -101,7 +101,7 @@ impl Tenant {
         let rows: Vec<(Json<SignRequest>, bool)> = sqlx::query_as("SELECT record, extra FROM (
                  SELECT r.record || '{\"key\":null,\"output\":null,\"timestamp\":null}' AS record, r.id, i.folder_id IS NOT NULL AS folder,
                      (r.record->'approval'->>'expires_at')::bigint AS ends,
-                     i.folder_id IS NULL AND row_number() OVER (PARTITION BY r.record->>'requester', i.folder_id IS NULL
+                     i.folder_id IS NULL AND row_number() OVER (PARTITION BY coalesce(r.record->'principal'->>'credential_owner', r.record->>'requester'), i.folder_id IS NULL
                          ORDER BY (r.record->'approval'->>'expires_at')::bigint, r.id) > 20 AS extra
                  FROM brigalow.sign_requests r LEFT JOIN brigalow.script_intakes i ON i.org_id=r.org_id AND i.id=r.id
                  WHERE r.org_id=$1 AND r.state='awaiting_approval'

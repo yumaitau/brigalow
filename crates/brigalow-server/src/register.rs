@@ -334,6 +334,7 @@ const HEADINGS: &str = "\u{feff}\"File\",\"Where it was in its folder\",\"Signed
 fn row(
     file: &SignedFile,
     versions: Option<&Versions>,
+    copies: Option<&Vec<String>>,
     people: &People,
     org: Uuid,
     site: &str,
@@ -390,7 +391,7 @@ fn row(
             .map(|f| f.1.clone())
             .unwrap_or_default(),
         // Nothing until somebody downloads it. Until then, there are no copies.
-        versions.map(|v| v.copies.join("; ")).unwrap_or_default(),
+        copies.map(|c| c.join("; ")).unwrap_or_default(),
         at(versions.and_then(|v| v.newest).map(|(_, at)| at)),
     ];
     let mut line = cells.map(|c| cell(&c)).join(",");
@@ -421,9 +422,11 @@ pub async fn export(
     let first = futures_util::stream::once(async {
         Ok::<_, std::io::Error>(Bytes::from_static(HEADINGS.as_bytes()))
     });
-    let start = (None, state, p, find, site);
-    let rest =
-        futures_util::stream::try_unfold(start, move |(after, state, p, find, site)| async move {
+    let copies = state.store.tenant(org).signed_copies().await?;
+    let start = (None, state, p, find, site, copies);
+    let rest = futures_util::stream::try_unfold(
+        start,
+        move |(after, state, p, find, site, copies)| async move {
             let failed = || std::io::Error::other("the register is unavailable");
             let tenant = state.store.tenant(org);
             let files = tenant
@@ -442,14 +445,16 @@ pub async fn export(
                 .map_err(|_| failed())?;
             let row = |f: &SignedFile| {
                 let versions = versions.get(&f.listed.intake.id);
-                row(f, versions, &people, org, &site)
+                let copies = copies.get(&f.listed.intake.id);
+                row(f, versions, copies, &people, org, &site)
             };
             let text: String = files.iter().map(row).collect();
             Ok(Some((
                 Bytes::from(text),
-                (Some(last), state, p, find, site),
+                (Some(last), state, p, find, site, copies),
             )))
-        });
+        },
+    );
     let body = Body::from_stream(futures_util::StreamExt::chain(first, rest));
     let name = "attachment; filename=\"brigalow-signed-files.csv\"";
     let headers = [
