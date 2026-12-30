@@ -54,7 +54,7 @@ If Brigalow sends its log to your SIEM, an alert there does the second one for y
 
 1.  Choose **Email** in the menu.
 2.  Choose **Send me a test email**. It should arrive within two minutes.
-3.  Look for **Brigalow can’t email everyone**. It lists people whose sign-in name isn’t an email address.
+3.  Look for **Brigalow can’t email everyone**. It lists people whose sign-in name isn’t an email address, or belongs to somebody else now.
 
 If the page says **Not getting through**, follow SOP 16.
 

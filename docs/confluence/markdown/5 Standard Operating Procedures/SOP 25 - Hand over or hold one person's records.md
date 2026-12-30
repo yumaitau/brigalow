@@ -15,7 +15,7 @@ Do this before you change how long files are kept, and before the person’s fil
 
 2.  Open **Retention**. Check that **Files on hold** lists all of them.
 
-3.  Open **Audit log** and search for the person’s name. Choose **Download for Excel**. It has what they did, what other people did with the files they sent, and every reason that was given.
+3.  Open **Audit log** and search for the person’s name. An old name works here too, but not in steps 1 and 4, so use the one on their page in **Users** there. Choose **Download for Excel**. It has what they did, what other people did with the files they sent, and every reason that was given.
 
     > **Warning:** **Two people can have the same name,** and the search finds part of a name too. Check the **Login or ID** column. Searching for the person’s sign-in name is safer.
 

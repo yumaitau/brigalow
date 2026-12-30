@@ -81,7 +81,7 @@ curl https://<your Brigalow address>/healthz
 | `"status":"ok"` | The database and the signing key both answer |
 | `"status":"unavailable"` | One of them doesn’t. If `/livez` still answers, Brigalow itself is running |
 
-Common causes are a stopped database, a key turned off in the vault, or a change to the managed identity’s permissions.
+Common causes are a stopped database, a key turned off in the vault, or a change to the managed identity’s permissions. Another is a database password that was changed in only one place: the log then says **database startup failed** and **it refused**. Run `deploy --stage passwords && source "$W/app-command"`, which sets it in both (SOP 18).
 
 **If the signing key can’t be used,** this address says so in under a minute, so have your monitoring watch it. Nothing is signed meanwhile. If the site still opens, people can sign in, upload and read. A file that’s approved in that time says **Waiting to sign**, and Brigalow signs it by itself once the key works again. After 24 hours it says **Couldn’t finish**, and then it has to be uploaded and approved again. It’s the same if someone turned the key off in the vault: the file is signed if they turn it back on within 24 hours. To stop that, turn the key off in Brigalow too.
 

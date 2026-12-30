@@ -44,6 +44,7 @@ For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment to
 | A file matched malware, or was blocked | `script.scanned`, with `Details.route` equal to `block` | Someone may have an infected file, or be testing the limits |
 | Someone uploaded a program or installer | `script.uploaded`, where `Details.origin` isn’t empty | Someone wants new software trusted. `Details.origin` is where they say it came from |
 | Someone’s access changed in Brigalow | starts with `access.` | New approvers and administrators matter |
+| Someone signed in with a new name or address | `person.renamed` | Usually a marriage or a new address. Look closely if the new name is like an approver’s or an administrator’s. `Details.was` has the old one |
 | Someone joined a Brigalow group | In Entra ID’s own audit log, not Brigalow’s | It gives them the same power, and Brigalow can’t see it happen |
 | A key changed | starts with `key.` | This should only happen when you’ve planned it |
 | A policy was created | `policy.created` | It could lower the number of approvals |

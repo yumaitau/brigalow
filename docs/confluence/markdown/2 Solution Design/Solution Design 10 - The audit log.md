@@ -8,7 +8,7 @@
 |----|----|
 | `seq` | Its number, starting at 1 with no gaps |
 | `at` | When, in UTC |
-| `actor` | Who, by permanent ID |
+| `actor` | Who, by permanent ID. Their name can change, and `person.renamed` records that |
 | `action` | What they did, such as `script.uploaded` |
 | `subject` | What they did it to |
 | `details` | More about it, such as where a program came from. Never a file’s contents |

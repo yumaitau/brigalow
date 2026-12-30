@@ -228,4 +228,22 @@ The thirteenth time, we ran builds through a bad week, and took the timestamp se
 
 Our timestamp service, sign-in and build system were stand-ins. We couldn’t take a real key vault away. An automatic test uses a signing service that never answers, and the file waits, then is signed once it does.
 
+The fourteenth time, we looked at what version 1.93 does to people already at work, because it lets an approved file wait for a day. Then we changed people’s names and addresses, sent files over a line that drops, and changed people’s rights while files were waiting.
+
+| What we tried | What happened |
+|----|----|
+| Two versions of a script waiting for the timestamp service, the wrong one first and then the one that corrects it | **The corrected one was signed first, and then the wrong one counted as the newest. The corrected one’s page said that a newer file existed.** Fixed: versions go by when they were approved or checked |
+| 300 files waiting, and an urgent one sent as the service came back | All were signed within 100 seconds, each once, and pages opened as fast as ever. **The urgent one waited 55 seconds behind them.** Fixed: new work goes first, and it took 1 second |
+| Choosing **Stop this file** at the moment it’s signed, 12 times | Each ended one way: never signed, or signed and then stopped. The page, the API, the download and the audit log agreed every time |
+| While files waited: blocking one’s approver, taking another’s role away, and blocking an author | The first two weren’t signed, and their pages said why. The third had been approved by somebody who still could, so it was signed |
+| Upgrading from 1.92 in the middle of an outage, with files that had failed and an older copy of the sending script | Files that had failed stayed failed and could be sent again. The older script stopped in half a minute, and said to run it again |
+| Going back to 1.92 while files were waiting | **They failed there, and nothing had warned about it.** The upgrade procedure does now |
+| An approver who marries and gets a new name and address | Their roles and approvals stayed. **Searching for the old name found nothing, and nothing recorded the change.** Fixed: the audit log has it, and finds what they did by either name |
+| Giving a leaver’s address to somebody new, when the leaver had only been taken out of the Entra ID group | The new person got none of the leaver’s access. **But they got the leaver’s emails about files to review.** Fixed: nothing is sent, and **Users** tells administrators to block the leaver |
+| Changing the database password in only one place | The site stopped within seconds, the log said why, and it worked again after one restart with everyone still signed in. **The guide didn’t list that cause.** It does now |
+| A 3 MB script over a line that drops half way, the same one twice at once, and one that takes 44 seconds | Nothing was kept of the half. The two became two requests, and the slow one arrived whole |
+| Stopping the server for an upgrade after those broken uploads | **One connection that had gone quiet kept it from stopping, for as long as we waited.** Azure would have killed it after 30 seconds, before it handed over the files it was checking. Fixed: it waits 8 seconds for requests that are under way |
+
+The outage, sign-in and email were stand-ins on our own computer. We moved some waiting times forward in the database instead of waiting for hours.
+
 We ran these ourselves, with AI tools, against a copy on our own computer. For the installation we used a stand-in for Azure, and for sign-in a stand-in for Entra ID. They don’t replace an independent security test.

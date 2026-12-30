@@ -24,7 +24,7 @@
     ``` bash
     git fetch --tags
     git tag --sort=version:refname
-    git checkout v1.93
+    git checkout v1.94
     git rev-parse HEAD   # compare it with the code from whoever supplies Brigalow
     ```
 
@@ -59,7 +59,7 @@
 
 **If the new version doesn’t start,** the command says so after five minutes. Azure keeps the old one running, with its old settings. **Don’t leave it like that if the upgrade changed the database,** because the old version can’t start again once it stops. Look at the messages in Log Analytics, fix the setting and run `app-command` again.
 
-**If it runs but isn’t right, go back:**
+**If it runs but isn’t right, go back.** If **Overview** says that files are waiting for a service, wait until they’re signed if you can. Versions before 1.93 don’t know about waiting, so those files would fail there and need another upload and approval.
 
 1.  Keep the new version’s folder for every `deploy` command, because the older tool may not know which database this site has. Get the version you had before in a second folder, and build both images from there (step 5):
 

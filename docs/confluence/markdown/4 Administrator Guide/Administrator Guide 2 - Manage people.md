@@ -46,10 +46,32 @@ They’re signed out straight away and can’t get back in, even if a group stil
 
 To let them back in, choose **Unblock**. Tokens they made before stay off, so they’ll need new ones.
 
-## 2.4 Why you can’t change your own page
+## 2.4 When someone’s name or address changes
+
+Brigalow knows people by their permanent ID in your sign-in service. So when somebody marries, or gets a new address, nothing they’ve done is lost, and neither are their roles. Nobody has to do anything.
+
+|  |  |
+|----|----|
+| What people see | The new name everywhere, from their next sign-in. That includes files they approved years ago |
+| Where the old name is | In the **Audit log**, as **Signed in with a new name or address**, with what it was before |
+| Finding what they did | Search the audit log for either name. **Signed files**, **Scripts** and **Users** know only the new one |
+| Settings | None. It’s always on. Changes from before version 1.94 aren’t recorded |
+
+**If a leaver’s address is given to somebody new,** the new person gets none of the leaver’s roles, files or approvals, because their ID is different. Brigalow doesn’t send the leaver’s emails any more either, or the new person would read about files that aren’t theirs. If that was a mistake, and the first person signs in again within a week, they get the ones that still matter. If the leaver still has a role, **Users** says so. Block them (SOP 3):
+
+![Users, when something about the roles needs attention](images/users-check.png)
+
+*Figure 5. Users, when something about the roles needs attention*
+
+**If somebody comes back,** look at their page in **Users**:
+
+- **Your sign-in service still had their old account.** They’re the same person here. If you blocked them, choose **Unblock**. Then check their roles, because any that were given in Brigalow are still there.
+- **They have a new account.** They’re a new person here, with only the roles their groups give them, and they can’t see what they uploaded before. An auditor or administrator still can. Their old account stays on the list, so block it.
+
+## 2.5 Why you can’t change your own page
 
 ![An administrator’s own page](images/user-yourself.png)
 
-*Figure 5. An administrator’s own page*
+*Figure 6. An administrator’s own page*
 
 This stops an administrator giving themselves more power, or locking themselves out by mistake. Ask another administrator.
