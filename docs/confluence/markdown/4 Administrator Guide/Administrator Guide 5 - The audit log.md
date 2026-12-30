@@ -88,6 +88,8 @@ For whoever looks after a module or a shared folder of scripts, and needs to kno
 
 **To account for a pile of scripts at once,** put them in one folder and run the same command there. The report also has **Uploaded by**, **Approved by**, **Ticket or change number** and a **Link** to each file’s page, where you can read what the checks found and any reason that was given. **Automatic checks only** means that no person approved it. A file that says **Not a signed copy from Brigalow** may have been changed since: search **Signed files** for its name, and compare it with that copy.
 
+**A spreadsheet or report can be changed by anyone who has the file.** If somebody hands you one as proof, download your own from Brigalow and compare. For evidence that can’t be changed without it showing, use the audit log (*Give an assessor evidence*, below).
+
 It goes by names. Two different files with the same name in one project look like versions of each other, unless they came in folders and were in different places there. An Office file counts as changed as soon as someone saves it.
 
 ## 5.4 Hand over one person’s records

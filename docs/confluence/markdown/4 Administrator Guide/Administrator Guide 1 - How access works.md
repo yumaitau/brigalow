@@ -62,6 +62,14 @@ The first two are checked once more just before the file is signed. If someone h
 
 **If an approved file had to wait for the timestamp or signing service,** all three are checked again before it’s signed, however many approvals your policy needs. If too few are left, it goes back to the reviewers by itself, and nobody has to upload it again. After an outage that lasts the night, expect to approve some files a second time.
 
+**The morning after, reviewers see this:**
+
+- One email for each of them, or a few if there are hundreds of files. It lists the first 30 and counts the rest. Files from a folder are one line for the whole folder.
+- On **Approvals**, **Approved before by**, with the name, and **The file hasn’t changed**. Read what you haven’t read yourself all the same. The approval that counts will be yours.
+- **They’ve sent a newer one since,** if the author sent a correction meanwhile. Approve the correction and reject the old one.
+
+Builds that were waiting end with **needs a reviewer**, and collect the file on their next run once it’s approved.
+
 ![Someone asked to approve a file again. The page says how many approvals it has, and why they’re needed again](images/asked-again.png)
 
 *Figure 2. Someone asked to approve a file again. The page says how many approvals it has, and why they’re needed again*

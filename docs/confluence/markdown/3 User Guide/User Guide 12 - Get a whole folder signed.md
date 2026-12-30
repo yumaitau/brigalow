@@ -46,9 +46,9 @@ If it stops, open the folder in Brigalow and choose the same folder again. It ca
 
 Once everything is sent, you can close the page. If your organisation has turned on email, you get one message at the end.
 
-![Five files signed, one waiting for a reviewer and three left out](images/folders-finished.png)
+![A finished folder. Three of four files are signed, and one that Brigalow can’t sign was left out. The vendor’s own signed file doesn’t count](images/folder-result.png)
 
-*Figure 2. Five files signed, one waiting for a reviewer and three left out*
+*Figure 2. A finished folder. Three of four files are signed, and one that Brigalow can’t sign was left out. The vendor’s own signed file doesn’t count*
 
 | Group | What it means | What to do |
 |----|----|----|
@@ -66,7 +66,7 @@ If two files have the same name and are exactly the same inside, Brigalow checks
 
 ## 12.5 Use the signed copies
 
-1.  On the folder’s page, download the signed copies. They come as a `.zip` file with the same folders inside. A big folder has several.
+1.  On the folder’s page, download the signed copies. They come as a `.zip` file with the same folders inside. A big folder has several. **If some files aren’t signed, the name says so,** such as `Contoso.Tools - only 3 of 5 signed.zip`. Files that somebody else had signed already aren’t counted. Don’t give that one to anybody as the finished module: with `AllSigned` on, Windows won’t load it.
 
 2.  In File Explorer, right-click the `.zip` file and choose **Properties**. If there’s an **Unblock** box, tick it, then choose **OK**.
 

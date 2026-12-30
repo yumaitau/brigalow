@@ -91,7 +91,7 @@ A module is usually several files, and Windows checks each one. With `AllSigned`
 
 **Leave out what you don’t ship,** such as Pester tests. They nearly always need a reviewer, because Brigalow can’t tell what `Describe` and `It` will run.
 
-**When you release a new version,** send the folder again. Only what changed is checked. Old copies on servers still say `Valid`, so use guide 5 of the *Administrator Guide*, *Find out which files are current*, to find them.
+**When you release a new version,** open the folder’s page and use **Send this folder again**. Only what changed is checked. If you start a new folder instead, every file is checked again, and a `.ps1xml` needs approving again. Old copies on servers still say `Valid`, so use guide 5 of the *Administrator Guide*, *Find out which files are current*, to find them.
 
 If you miss a `.ps1xml` file, PowerShell says it “is not digitally signed”, and none of the module’s commands work. Send the whole folder (guide 12), and none get left behind.
 

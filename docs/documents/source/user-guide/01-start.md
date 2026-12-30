@@ -1425,7 +1425,7 @@ If it stops, open the folder in Brigalow and choose the same folder again. It ca
 
 Once everything is sent, you can close the page. If your organisation has turned on email, you get one message at the end.
 
-![Five files signed, one waiting for a reviewer and three left out](../proof/folders/finished.png)
+![A finished folder. Three of four files are signed, and one that Brigalow can't sign was left out. The vendor's own signed file doesn't count](images/folder-result.png)
 
 | Group | What it means | What to do |
 |---|---|---|

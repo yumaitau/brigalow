@@ -24,9 +24,20 @@
 
 4.  Change or block people with SOPs 2 and 3.
 
-5.  Look for API tokens nobody needs. **Users** lists the ones that still work under **API tokens**, with who made each one, when it was last used and when it stops working. **See what it did** shows the files it sent, which usually tells you what uses it. If **Last used** says **Not since the last update**, Brigalow doesn’t know about earlier use, so always look there first. To turn one off, see the *Administrator Guide*, guide 12.
+5.  **See who approves whom.** Open **Scripts**, choose **Signed files**, clear the search and choose **Download for Excel**. In PowerShell, in the folder with that spreadsheet:
 
-6.  If pipelines use Brigalow, check that each one’s branch is still protected, and that nobody can bypass that (*Administrator Guide*, guide 12). Brigalow can’t see it.
+    ``` powershell
+    $signed = Import-Csv .\brigalow-signed-files.csv | Where-Object 'Approved by' -notlike 'Automatic checks only*'
+    $signed | Group-Object 'Uploaded by', 'Approved by' | Sort-Object Count -Descending | Format-Table Count, Name -AutoSize
+    $signed | Where-Object { ([datetime] $_.'Signed (UTC)') - ([datetime] $_.'Uploaded (UTC)') -lt '00:05' } |
+      Format-List File, 'Uploaded by', 'Approved by', Link
+    ```
+
+    The first list counts each pair of author and approver. Two people who nearly always approve each other’s files may be fine in a small team, but ask. The second shows files that were signed within five minutes of being uploaded, checks included. Open a few of the long ones: could anybody have read them in that time? **Brigalow can’t tell whether a reviewer really read something,** or that two accounts belong to one person. If that worries you, make a review policy that needs two approvals (SOP 7).
+
+6.  Look for API tokens nobody needs. **Users** lists the ones that still work under **API tokens**, with who made each one, when it was last used and when it stops working. **See what it did** shows the files it sent, which usually tells you what uses it. If **Last used** says **Not since the last update**, Brigalow doesn’t know about earlier use, so always look there first. To turn one off, see the *Administrator Guide*, guide 12.
+
+7.  If pipelines use Brigalow, check that each one’s branch is still protected, and that nobody can bypass that (*Administrator Guide*, guide 12). Brigalow can’t see it.
 
 **Check it worked.** The list matches what the system owner agreed to.
 

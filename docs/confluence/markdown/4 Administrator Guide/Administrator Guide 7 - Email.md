@@ -14,7 +14,7 @@ Brigalow can email people from a Microsoft 365 mailbox when something needs them
 
 | Who | When |
 |----|----|
-| Reviewers | A file needs their decision. Again after 24 hours, and 24 hours before it closes |
+| Reviewers | A file needs their decision. Again after 24 hours, and 24 hours before it closes. Also if an approval stops counting, with who gave it |
 | Whoever uploaded it | A reviewer approves or rejects it, or nobody decides in time |
 | Administrators | Someone is waiting for access |
 | Every administrator, including the one who did it | Someone is made an approver or administrator on the **Users** page. It says who by. Roles from groups are in Entra ID’s log, not here |
@@ -23,13 +23,13 @@ Brigalow can email people from a Microsoft 365 mailbox when something needs them
 | Administrators | A signed file turns up on a threat list |
 | Administrators | Someone chooses when old files will be deleted |
 | Administrators | The audit log hasn’t reached your SIEM for an hour, or a threat list hasn’t updated for a day |
-| Administrators and whoever uploaded it | A signed file is blocked afterwards, because of something found later or because a reviewer stopped it |
+| Administrators, whoever uploaded it, and everybody who downloaded it | Somebody stops a signed file, or the daily check finds something harmful in it. Builds aren’t people, so look at **See who downloaded it** for those. If a threat list names a file, only administrators hear, because it can be a mistake in the list |
 | Administrators, and reviewers who can read it | A signed file that nobody read needs a reviewer. One message a day, however many there are |
 | Administrators | Someone ends a hold on a file |
 | Administrators | An API token stops working in 5 days, and again a day before. Ones made to last less than a week are left out |
 | Administrators and key custodians | A signing certificate expires in 60, 30, 14, 7 or 1 days, or has expired. Certificates that renew themselves are left out |
 
-Several things for one person go in one email. If something is dealt with before the email goes, it’s left out.
+Several things for one person go in one email. It lists up to 30 of each kind, and says how many more there are. If something is dealt with before the email goes, it’s left out.
 
 ## 7.2 What nobody hears about
 

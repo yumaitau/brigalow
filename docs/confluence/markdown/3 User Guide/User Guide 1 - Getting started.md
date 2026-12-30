@@ -69,10 +69,10 @@ If your organisation has turned on email, Brigalow writes to you when something 
 
 | If you | You get an email when |
 |----|----|
-| Review files | A file needs your decision, then a reminder if it’s still waiting and another before it closes |
+| Review files | A file needs your decision, then a reminder if it’s still waiting and another before it closes. You also get one if somebody else’s approval stops counting |
 | Upload files | A reviewer approves or rejects your file, or nobody decided in time |
 | Send or review a folder | Files in it are waiting for you, once a day. Or your folder is finished |
-| Uploaded a file that’s now blocked | Something harmful was found after it was signed, or a reviewer stopped it |
+| Uploaded or downloaded a file that’s now blocked | The daily check found something harmful in it, or somebody stopped it |
 
 Scripts that are signed automatically don’t send an email, because they only take a few minutes.
 

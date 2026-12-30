@@ -17,14 +17,25 @@
 
 1.  Note the time, and the version you have now. It’s at the bottom of Brigalow’s **Help** page, from version 1.83 on. In the folder you installed from, `git describe --tags --always` shows it too. Versions before 1.81 have no tag, so it shows a short code instead. Use that wherever these steps say `v1.82`. If you had to go back, you’d build that version, and restore the database to this moment if the upgrade had changed it.
 
-2.  Download the audit log as evidence (SOP 13).
+2.  Download the audit log as evidence (SOP 13). Then open **Scripts**, choose **Signed files**, clear the search and choose **Download for Excel**. Keep it as `before.csv`. Once in a while, a version changes which file counts as the newest, or is marked for a reviewer. When you’ve finished, download the list again as `after.csv`, and see which ones changed in PowerShell:
+
+    ``` powershell
+    $newer = 'A newer file with this name was signed (UTC)'
+    $was = @{}
+    Import-Csv .\before.csv | ForEach-Object { $was[$_.Link] = "$([bool] $_.$newer) $($_.Now)" }
+    Import-Csv .\after.csv |
+      Where-Object { $was.ContainsKey($_.Link) -and $was[$_.Link] -ne "$([bool] $_.$newer) $($_.Now)" } |
+      Select-Object File, Now, @{ n = 'Newest'; e = { -not $_.$newer } }, Link | Format-List
+    ```
+
+    No answer means that nothing changed. **For each file it lists, look at where it’s used.** If it isn’t the newest any more, put the newest one there.
 
 3.  Get the version you tested. This lists them, then moves to one:
 
     ``` bash
     git fetch --tags
     git tag --sort=version:refname
-    git checkout v1.95
+    git checkout v1.96
     git rev-parse HEAD   # compare it with the code from whoever supplies Brigalow
     ```
 

@@ -262,4 +262,20 @@ The fifteenth time, we asked what the last two versions left open. Then we were 
 
 The Windows messages come from a temporary Windows computer that GitHub lends our tests. The rest ran on our own copy, with made-up people and files.
 
+The sixteenth time, we lived through the Monday after an outage, with 200 files that had waited over the weekend. We upgraded a copy with a history, dealt with a harmful script that was already in use, sent a module with two bad files in it, and came back from three weeks away.
+
+| What we tried | What happened |
+|----|----|
+| 200 approved files that waited overnight, when the person who had approved them has left | All went back to the reviewers within half a minute. **Only the person who had left was told, and nothing said that the files had been approved before.** One reviewer would have had eight emails. Fixed: everyone who can approve them gets the reason in an email that covers them all, and the list says who approved each file and that it hasn’t changed |
+| An author who sends a correction while the first version waits overnight | **In the morning, the reviewers’ list called the correction out of date, and not the first version.** Our own last version caused that. Fixed |
+| Upgrading from 1.94 with files that had been approved in the wrong order | The two files that should change did, and no others. **Nothing listed them.** The upgrade procedure now has a comparison that does |
+| Finding a harmful script from a copy, its other versions and the same code under another name, then stopping all three | Everything was found by the procedure in minutes, and searching the log for the incident number shows each step. **Two people who had downloaded it weren’t told.** Fixed: they get an email that says so |
+| Stopping the wrong file by mistake | It can’t be undone, and the page says so beforehand. **The procedure didn’t say what to do next.** It does now |
+| A module of five files, with one blocked and one rejected | The page said that two weren’t signed. **The download was called *signed* all the same, so somebody who was only given that wouldn’t know.** Fixed: its name says “only 3 of 5 signed” |
+| Coming back after three weeks, with a stand-in | What was approved, rejected and not reviewed in time was all there, with who decided and why |
+| Two colleagues who approve each other’s scripts | Nothing prevents it, and no document said so. The records showed it at once. **The access review didn’t say how to look.** It does now, with a list that takes a minute |
+| Old copies of `Get-SigningReport.ps1` with a list from version 1.95 | Its answers were right. For a key that was turned off, it says **Needs a reviewer**, and gives the real reason beside it |
+
+This ran on our own copy, with made-up people and files. We moved some times in the database instead of waiting overnight.
+
 We ran these ourselves, with AI tools, against a copy on our own computer. For the installation we used a stand-in for Azure, and for sign-in a stand-in for Entra ID. They don’t replace an independent security test.

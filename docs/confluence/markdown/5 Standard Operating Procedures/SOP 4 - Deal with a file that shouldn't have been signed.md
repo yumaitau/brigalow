@@ -17,7 +17,7 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
 
     It finds the original or the signed copy, unless someone has changed the file since. **Finding nothing doesn’t prove that Brigalow didn’t sign it.** Search for its name as well.
 
-    At the bottom of the file’s page, choose **Stop this file** and say why. Nobody can download it after that, and administrators and whoever uploaded it get an email. You can’t undo this, and Brigalow won’t sign the same file again. Note the file’s name, who uploaded it, who approved it and when. For a program or installer, note what **The uploader says** too.
+    At the bottom of the file’s page, choose **Stop this file** and say why. Nobody can download it after that. Administrators, whoever uploaded it and everybody who downloaded it get an email that says not to run it, with your reason. You can’t undo this, and Brigalow won’t sign the same file again. **If you stop the wrong one,** tell its author. They change something in it, such as a comment, upload it again and replace the old copies. Write to the people who got the email, because nothing takes it back. Note the file’s name, who uploaded it, who approved it and when. For a program or installer, note what **The uploader says** too.
 
     ![A signed script’s page](images/signed.png)
 
@@ -48,6 +48,8 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
     ![Who downloaded a file, and the fingerprint to look for](images/downloads.png)
 
     *Figure 5. Who downloaded a file, and the fingerprint to look for*
+
+    Everybody on that list has had an email, if email is set up and they still have access. **Tell the others yourself,** and whoever looks after a build that’s on it.
 
 3.  Tell your security team. Ask them to look for that fingerprint on computers. For a shared folder, `Get-SigningReport.ps1` with `-SignedFiles` finds every copy that’s been blocked (*Administrator Guide*, guide 5). **For an Office file, look for its name as well,** because the fingerprint changes as soon as someone saves the file. **For an installer, look for what it installed too.** Its page lists the files, services and settings.
 
