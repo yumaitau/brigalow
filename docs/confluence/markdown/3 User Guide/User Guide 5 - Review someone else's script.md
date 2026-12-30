@@ -93,7 +93,22 @@ For an Office file, only the code and forms are compared. Cells, text and pictur
 | A name with a look-alike letter, or a character nobody can see | Two names can look the same and be different things | Why isn’t this an ordinary letter? |
 | Something the ticket doesn’t mention | It may have been slipped in | Why is this here? |
 
-## 5.6 If a name has a look-alike letter
+## 5.6 If it’s an older version, or like one that was stopped
+
+The checks tell you about these, because the code alone doesn’t look wrong.
+
+- **This is exactly a version that was signed before, and a newer one has been signed since.** Someone may be putting back a version with a known problem, or going back to one that worked. Ask which, and what was wrong with the newer one. **What changed since it was last signed** compares the two. Approve it only if you’d want the old version back.
+- **Has all the code of a file that someone stopped after it was signed.** The box **Someone stopped a file with this code** has the reason they gave, and links to that file. Approve it only if what was wrong has gone. Whoever sent it can’t see the box, because it may not be their file. The box also shows if the other file was stopped while this one was already waiting.
+
+You’re asked about each exact file once. After you approve one, sending the same file again doesn’t come back to you, unless something newer has been signed or stopped since.
+
+![A file with all the code of one that was stopped](images/like-stopped.png)
+
+*Figure 8. A file with all the code of one that was stopped*
+
+These only look for the same code. **Someone who rewrites a harmful line won’t set them off,** so read the script as usual.
+
+## 5.7 If a name has a look-alike letter
 
 Some letters from other alphabets look exactly like ours. A script can use one to have two variables that both look like `$path`, and use the one you don’t expect. **What the checks found** says:
 
@@ -108,7 +123,7 @@ The part in angle brackets is the odd character’s code. Here, it’s standing 
 
 Characters nobody can see are marked in **Source** itself. Text in quotes and comments can be in any language, so only invisible characters are pointed out there.
 
-## 5.7 Approve a script
+## 5.8 Approve a script
 
 1.  Choose **Approve this script** at the bottom of the screen.
 2.  It’s signed in a few seconds, unless your organisation needs a second approval.
@@ -121,11 +136,11 @@ Characters nobody can see are marked in **Source** itself. Text in quotes and co
 
 ![You can reject a file you’ve already approved, until it’s signed](images/changed-mind.png)
 
-*Figure 8. You can reject a file you’ve already approved, until it’s signed*
+*Figure 9. You can reject a file you’ve already approved, until it’s signed*
 
 **If the list says *They’ve sent a newer one since*,** the same person has sent another file with that name. Open both before you decide. The newer one may replace it.
 
-## 5.8 Reject a script
+## 5.9 Reject a script
 
 1.  Choose **Reject this script**.
 2.  Type your **Reason**. Say what’s wrong and what would fix it.
@@ -146,13 +161,13 @@ One rejection stops the request, even if someone else has approved it.
 
 **If someone decides before you do,** your page can be out of date. When you choose a button, it says **This was already decided**, who decided and what they said. Your choice isn’t used. If they approved something you’d have rejected, open the file and choose **Stop this file**.
 
-## 5.9 If a signed file needs a reviewer
+## 5.10 If a signed file needs a reviewer
 
 Brigalow checks signed files again each day. When its rules change, a script it signed by itself may be one that would now go to a person. It asks you to read those.
 
 ![A signed script that needs a reviewer](images/needs-a-reviewer.png)
 
-*Figure 9. A signed script that needs a reviewer*
+*Figure 10. A signed script that needs a reviewer*
 
 1.  Open **Scripts**, choose **Signed files**, then **Needs a reviewer**.
 2.  Open one and read all of it. **What we found** links to the line. You can’t do this for your own.
@@ -162,13 +177,13 @@ Brigalow checks signed files again each day. When its rules change, a script it 
 
 Nobody can download a file you’ve stopped, and you can’t undo it. Brigalow won’t sign the same file again either, so check that you have the right one.
 
-## 5.10 If you find something wrong later
+## 5.11 If you find something wrong later
 
 You can stop a signed file even if you or someone else approved it. Open its page and choose **Stop this file** at the bottom. You need to be a reviewer, an administrator, or the person who uploaded it. Say why. Nobody can download it after that, and you can’t undo it. It stops every signed copy of the same file, and Brigalow won’t sign that file again. If someone else has uploaded the same file, ask an administrator to stop it.
 
 Copies already on computers still run, so tell your IT security team as well.
 
-## 5.11 If you can’t see the buttons
+## 5.12 If you can’t see the buttons
 
 - It’s your own script. The page says who can decide.
 - The page says it **can’t be signed**, because your organisation has turned off the key or its certificate has expired. Reject it to take it off your list.
@@ -176,7 +191,7 @@ Copies already on computers still run, so tell your IT security team as well.
 - It was blocked. Nobody can approve a blocked script.
 - You’re a key custodian. Custodians can’t approve anything.
 
-## 5.12 If you make a mistake
+## 5.13 If you make a mistake
 
 - **You approved it, and it’s still waiting for someone else.** Open it again and reject it.
 - **You rejected the wrong script.** You can’t undo that. Ask for it to be uploaded again.

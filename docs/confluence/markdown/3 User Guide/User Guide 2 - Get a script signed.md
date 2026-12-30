@@ -87,6 +87,12 @@ A module is usually several files, and Windows checks each one. With `AllSigned`
 | `.psd1` | Its list of contents | The same. A reviewer reads it if it loads anything besides its own code |
 | `.ps1xml` | How its results look, and extra properties | Always a reviewer, because it can have code in it that runs when people use the module |
 
+**A catalogue file (`.cat`) isn’t checked, listed or signed.** It holds the fingerprints of the module’s files, and signing changes every one of them. So if your module has one, delete it, or make a new one from the signed copies with `New-FileCatalog`. Brigalow can’t sign catalogues.
+
+**Leave out what you don’t ship,** such as Pester tests. They nearly always need a reviewer, because Brigalow can’t tell what `Describe` and `It` will run.
+
+**When you release a new version,** send the folder again. Only what changed is checked. Old copies on servers still say `Valid`, so use guide 5 of the *Administrator Guide*, *Find out which files are current*, to find them.
+
 If you miss a `.ps1xml` file, PowerShell says it “is not digitally signed”, and none of the module’s commands work. Send the whole folder (guide 12), and none get left behind.
 
 ## 2.7 Use the signed copy

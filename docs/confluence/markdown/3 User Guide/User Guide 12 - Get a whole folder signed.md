@@ -108,6 +108,8 @@ If two files have the same name and are exactly the same inside, Brigalow checks
 
 Files that haven’t changed aren’t sent again, unless they were left out, couldn’t be finished or nobody reviewed them in time. Signed copies you’ve put back are skipped.
 
+**If the page that was sending them closed,** open the folder and choose **Send this folder again**. It carries on with the rest, and nothing is sent twice.
+
 You can’t replace a file while someone is still reviewing it. Open the old one and choose **Withdraw this script** first, or wait for their decision.
 
 ## 12.7 Without a browser

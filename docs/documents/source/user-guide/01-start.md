@@ -515,9 +515,10 @@ For an Office file, only the code and forms are compared. Cells, text and pictur
 
 The checks tell you about these, because the code alone doesn't look wrong.
 
-- **This is exactly the version signed …, a newer one replaced it.** Someone may be putting back a version with a known problem, or going back to one that worked. Ask which, and what was wrong with the newer one. Approve it only if you'd want the old version back.
-- **Has all the code of …, which someone stopped.** The reason they gave is there. Compare the two. Approve it only if what was wrong has gone.
-- **Someone stopped an earlier version of this file.** This may be the fix. Check that it is.
+- **This is exactly a version that was signed before, and a newer one has been signed since.** Someone may be putting back a version with a known problem, or going back to one that worked. Ask which, and what was wrong with the newer one. **What changed since it was last signed** compares the two. Approve it only if you'd want the old version back.
+- **Has all the code of a file that someone stopped after it was signed.** The box **Someone stopped a file with this code** has the reason they gave, and links to that file. Approve it only if what was wrong has gone. Whoever sent it can't see the box, because it may not be their file. The box also shows if the other file was stopped while this one was already waiting.
+
+You're asked about each exact file once. After you approve one, sending the same file again doesn't come back to you, unless something newer has been signed or stopped since.
 
 ![A file with all the code of one that was stopped](images/like-stopped.png)
 

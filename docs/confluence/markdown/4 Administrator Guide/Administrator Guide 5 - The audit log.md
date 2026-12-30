@@ -17,6 +17,9 @@ Every important action adds an entry: sign-ins, uploads, results, decisions, dow
 3.  To look at a period, set **From** and **To** before you search.
 4.  Choose **Decisions**, **Sign-ins and access** or another filter to narrow it down.
 5.  Choose **Entry** and its number to see everything that was stored.
+6.  To keep or hand over what you found, choose **Download for Excel**. It has every entry that matches your search, the dates and the filter, oldest first, not only the ones on the page. **Download as evidence** is always the whole log, because part of it can’t be checked.
+
+**Searching for a person finds more than what they did.** It also finds what happened to the files they sent, such as who approved or rejected each one, and changes to their access. The log records each download, and what was searched for.
 
 ## 5.2 List what’s been signed
 
@@ -31,6 +34,12 @@ Assessors often ask for this first. **Signed files** lists every file Brigalow h
 3.  To look at a period, set **From** and **To** before you search. You can also search for a file’s name, a ticket number, the person who uploaded it, or a pipeline’s repository. If you have a copy from a computer, search for its SHA-256 from `Get-FileHash`. That finds the original or the signed copy, unless someone has changed the file since. Files signed for a build system aren’t on this list.
 4.  Choose **Download for Excel** for everything the search found. It has the approvers’ full names, the ticket number, what the checks found, when it was last checked again, and the fingerprint of each original.
 
+**An older version still says `Valid` in Windows,** because its signature is still good. If a newer file with the same name has been signed for the same project, the older one’s page says so and links to it. In the spreadsheet, look at the last two columns: **SHA-256 of the signed copy**, which is empty until somebody downloads it, and **A newer file with this name was signed**. To check every file on a server at once, see *Find out which files are current*, next.
+
+![An older version’s page](images/replaced.png)
+
+*Figure 4. An older version’s page*
+
 Files stay on the list after Brigalow deletes its copies. People who only upload see their own files here.
 
 **Brigalow checks these files again every day,** with its newest rules and list of malware. Each file’s page says when, beside **Checked**. If a check couldn’t finish, it says that instead, and Brigalow tries again within a day. Two labels can appear:
@@ -44,13 +53,43 @@ Files stay on the list after Brigalow deletes its copies. People who only upload
 
 ![Files that are now blocked, and the block list](images/signed-blocked.png)
 
-*Figure 4. Files that are now blocked, and the block list*
+*Figure 5. Files that are now blocked, and the block list*
 
 New malware signatures arrive only when you rebuild the sandbox image (SOP 12). `docs/decisions/0011-checking-again.md` explains how it works.
 
 To see what one key signed, open **Keys**, choose the key, then **See the files it signed**. The list covers files people upload. Signatures your build system asked for are in **Approvals** and the audit log.
 
-## 5.3 Prove who approved one file
+## 5.3 Find out which files are current
+
+For whoever looks after a module or a shared folder of scripts, and needs to know which copies on a server are the newest signed ones. **Ask an auditor, a reviewer or an administrator for the spreadsheet in step 1.** Someone who only uploads sees only their own files, so theirs can say **Current** when a colleague has had a newer one signed.
+
+1.  Open **Scripts**, then **Signed files**. Clear the search, and choose **Download for Excel**. The list has to be complete, or a file that’s fine looks like one Brigalow doesn’t know.
+
+2.  Copy the spreadsheet and `Get-SigningReport.ps1` to a Windows computer that can open the folder. `docs/guides/signing-report.md` says how to get the script.
+
+3.  Run it with `-SignedFiles`:
+
+    ``` powershell
+    .\Get-SigningReport.ps1 -Path \\files\scripts\Contoso.Tools -SignedFiles .\brigalow-signed-files.csv
+    ```
+
+4.  Open the report, and look at **In Brigalow**:
+
+    | It says | What it means | What to do |
+    |----|----|----|
+    | **Current** | It’s the newest signed copy with that name | Nothing |
+    | **Replaced by a newer one** | It’s a real signed copy, and **About that** says when a newer one was signed | Download the newer one and copy it over |
+    | **Blocked since it was signed** | Someone stopped it, or something harmful was found. **About that** says why | Delete it, and follow SOP 4 |
+    | **Needs a reviewer** | Nobody read it before it was signed, and today a person would have to. It still works | Ask a reviewer to read it (*User Guide*, guide 5) |
+    | **Not a signed copy from Brigalow** | It isn’t signed, somebody else signed it, or it’s changed since. **Result** says which | See the first column |
+
+It goes by names. Two different files with the same name in one project look like versions of each other, unless they came in folders and were in different places there. An Office file counts as changed as soon as someone saves it.
+
+## 5.4 Hand over one person’s records
+
+For a records request, a complaint, or someone who’s left. SOP 25 has the steps.
+
+## 5.5 Prove who approved one file
 
 For an auditor who has a file from a server and has to show who let it be signed. You need the **Auditor** role. This works after Brigalow has deleted its own copy, too.
 
@@ -86,14 +125,14 @@ If that finds nothing either, look at who the certificate belongs to. If it’s 
 
 Keep a picture of the file’s page, the evidence file and the last entry’s `EntryHash` from your SIEM together.
 
-## 5.4 Give an assessor evidence
+## 5.6 Give an assessor evidence
 
 ![Giving an assessor evidence](images/guide-audit.png)
 
-*Figure 5. Giving an assessor evidence*
+*Figure 6. Giving an assessor evidence*
 
 1.  Choose **Download as evidence**. This is the whole log, exactly as stored.
-2.  Choose **Download for Excel** for a copy that’s easy to read.
+2.  Clear the search, then choose **Download for Excel** for a copy that’s easy to read. With a search, it has only what the search found.
 3.  Ask your security team for the last entry in the SIEM: its number and its `EntryHash`.
 4.  Send all three to the assessor, with the `brig` tool. Whoever runs your server can give you that. It’s inside the Brigalow image.
 
@@ -105,7 +144,7 @@ brig audit verify brigalow-audit.jsonl
 
 It says how many entries it checked and when the file was made, then prints the last entry’s number and hash. **Check that the time is when you downloaded it.** Every download ends with an entry about itself, so the tool warns you if that’s missing. The entry with that number in the SIEM should have the same hash. If the SIEM has later entries from before the file was downloaded, some are missing from the end of the file.
 
-## 5.5 What that check proves, and what it doesn’t
+## 5.7 What that check proves, and what it doesn’t
 
 | Question | Does it answer it? |
 |----|----|

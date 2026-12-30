@@ -28,6 +28,8 @@ The picture shows scripts. An Office file, program or installer never goes strai
 | Upload size and count | 100 MB and 20 files. A folder can have 1,000 files, sent one at a time |
 | Uploads being received at the same time | 2\. Others wait their turn |
 | Files being checked, or waiting to be, for each person | 50 |
+| What one person or build can send | 5 GB in 24 hours. Files sent with an API token count towards whoever made it |
+| Reviewers’ list | 5,000 requests, soonest deadline first. After somebody’s first 20, the rest of theirs come after everyone else’s |
 | Files being checked at the same time | 6 on Azure, and 3 elsewhere, unless you change it. Folders use two thirds of the places. A program or installer uses them all, because checking one holds a few copies of it in memory |
 | Checks an hour | About 300. That’s how many containers Azure lets a subscription create, unless Microsoft raises it. After that, files wait |
 | Time a file can wait to be checked | No limit. If a restart interrupts its checks, they start again |

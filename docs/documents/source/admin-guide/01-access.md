@@ -341,7 +341,7 @@ To see what one key signed, open **Keys**, choose the key, then **See the files 
 
 ## Find out which files are current
 
-For whoever looks after a module or a shared folder of scripts, and needs to know which copies on a server are the newest signed ones. You need a role that can see **Signed files**. People who only upload see their own.
+For whoever looks after a module or a shared folder of scripts, and needs to know which copies on a server are the newest signed ones. **Ask an auditor, a reviewer or an administrator for the spreadsheet in step 1.** Someone who only uploads sees only their own files, so theirs can say **Current** when a colleague has had a newer one signed.
 
 1. Open **Scripts**, then **Signed files**. Clear the search, and choose **Download for Excel**. The list has to be complete, or a file that's fine looks like one Brigalow doesn't know.
 2. Copy the spreadsheet and `Get-SigningReport.ps1` to a Windows computer that can open the folder. `docs/guides/signing-report.md` says how to get the script.
@@ -358,6 +358,7 @@ For whoever looks after a module or a shared folder of scripts, and needs to kno
    | **Current** | It's the newest signed copy with that name | Nothing |
    | **Replaced by a newer one** | It's a real signed copy, and **About that** says when a newer one was signed | Download the newer one and copy it over |
    | **Blocked since it was signed** | Someone stopped it, or something harmful was found. **About that** says why | Delete it, and follow SOP 4 |
+   | **Needs a reviewer** | Nobody read it before it was signed, and today a person would have to. It still works | Ask a reviewer to read it (*User Guide*, guide 5) |
    | **Not a signed copy from Brigalow** | It isn't signed, somebody else signed it, or it's changed since. **Result** says which | See the first column |
 
 It goes by names. Two different files with the same name in one project look like versions of each other, unless they came in folders and were in different places there. An Office file counts as changed as soon as someone saves it.
@@ -1225,7 +1226,7 @@ You're the new administrator, and nobody's left to ask. In about an hour, this t
 
 | Record | Where | How long |
 |---|---|---|
-| Uploaded files | Database | For good, until you choose a period on the **Retention** page. One person or build can send up to 5 GB in 24 hours, so a build that keeps sending the same installer can't fill the database |
+| Uploaded files | Database | For good, until you choose a period on the **Retention** page. One person or build can send up to 5 GB in 24 hours, so a build that keeps sending the same installer takes about a week to fill 32 GB, not hours. Watch the storage, as below |
 | Results, reasons and decisions | Database | Kept, even after the file is deleted |
 | Audit log | Database, and your SIEM | Kept in the database. Your SIEM follows its own settings |
 | Names and sign-ins | Database | Kept, so old records still make sense |

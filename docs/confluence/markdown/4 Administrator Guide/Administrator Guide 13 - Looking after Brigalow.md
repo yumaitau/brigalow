@@ -44,7 +44,7 @@ You’re the new administrator, and nobody’s left to ask. In about an hour, th
 
 | Record | Where | How long |
 |----|----|----|
-| Uploaded files | Database | For good, until you choose a period on the **Retention** page |
+| Uploaded files | Database | For good, until you choose a period on the **Retention** page. One person or build can send up to 5 GB in 24 hours, so a build that keeps sending the same installer takes about a week to fill 32 GB, not hours. Watch the storage, as below |
 | Results, reasons and decisions | Database | Kept, even after the file is deleted |
 | Audit log | Database, and your SIEM | Kept in the database. Your SIEM follows its own settings |
 | Names and sign-ins | Database | Kept, so old records still make sense |
@@ -85,6 +85,8 @@ A file on hold is never deleted, however old it is. Only administrators and audi
 4.  When the investigation is over, open the file again, choose **End the hold** and say why.
 
 Ending a hold takes 24 hours, and every administrator gets an email. If you didn’t expect one, open the file, put it back on hold and tell your security team. Someone may be trying to get rid of evidence.
+
+**A hold covers one upload.** Each version of a script is an upload of its own, so search for the script’s name or its ticket number, choose **All**, and put every one on hold.
 
 The **Retention** page lists every file on hold. **Do this early.** A hold can’t bring back a file that’s already been deleted.
 

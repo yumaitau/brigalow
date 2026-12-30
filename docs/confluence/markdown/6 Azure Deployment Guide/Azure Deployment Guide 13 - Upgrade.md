@@ -2,7 +2,7 @@
 
 Always upgrade the test site first.
 
-Note the time and the version you have now (`git describe --tags --always`), in case you need to go back. Read what each version changes. Get the new one with `git fetch --tags` and `git checkout v1.86`, open a working session, and check that nothing is **Checking**. Build both images as in section 5.3, then apply database changes before starting the new version:
+Note the time and the version you have now (`git describe --tags --always`), in case you need to go back. Read what each version changes. Get the new one with `git fetch --tags` and `git checkout v1.87`, open a working session, and check that nothing is **Checking**. Build both images as in section 5.3, then apply database changes before starting the new version:
 
 ``` bash
 deploy --stage migrate && source "$W/app-command"

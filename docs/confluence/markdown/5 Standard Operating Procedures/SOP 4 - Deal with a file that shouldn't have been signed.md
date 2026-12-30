@@ -23,13 +23,19 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
 
     *Figure 1. A signed script’s page*
 
+    **Then deal with its other versions.** Stopping a file doesn’t stop an earlier or later version of it. If there are any, the page says **other files with this name are still signed**. Choose **See every version**, open each one, and stop those with the same problem. Search **Signed files** for the ticket number and the author too, in case it was signed under another name.
+
+    ![Other versions are still signed](images/other-versions.png)
+
+    *Figure 2. Other versions are still signed*
+
 2.  On the file’s page, choose **See who downloaded it**. It lists each person and when, and has the fingerprint of the signed copy, which is the one on people’s computers. The one on the file’s page belongs to the unsigned original.
 
     ![Who downloaded a file, and the fingerprint to look for](images/downloads.png)
 
-    *Figure 2. Who downloaded a file, and the fingerprint to look for*
+    *Figure 3. Who downloaded a file, and the fingerprint to look for*
 
-3.  Tell your security team. Ask them to look for that fingerprint on computers. **For an Office file, look for its name as well,** because the fingerprint changes as soon as someone saves the file. **For an installer, look for what it installed too.** Its page lists the files, services and settings.
+3.  Tell your security team. Ask them to look for that fingerprint on computers. For a shared folder, `Get-SigningReport.ps1` with `-SignedFiles` finds every copy that’s been blocked (*Administrator Guide*, guide 5). **For an Office file, look for its name as well,** because the fingerprint changes as soon as someone saves the file. **For an installer, look for what it installed too.** Its page lists the files, services and settings.
 
 4.  Look everywhere a signed copy might be:
 
@@ -67,11 +73,11 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
 
         ![A program on the list doesn’t run](images/block-list-program-refused.png)
 
-        *Figure 3. A program on the list doesn’t run*
+        *Figure 4. A program on the list doesn’t run*
 
         ![An installer on the list doesn’t install](images/block-list-installer-refused.png)
 
-        *Figure 4. An installer on the list doesn’t install*
+        *Figure 5. An installer on the list doesn’t install*
 
     4.  Send the `.cip` file to the rest with Intune, or the tool you use for App Control. Group Policy can’t send a second policy.
 
@@ -80,6 +86,8 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
 6.  If a malicious program or installer has already run on a computer, treat that computer as compromised. Stopping the file doesn’t undo what it did.
 
 7.  Work out how it got through. If a reviewer missed it, talk about what to look for. If the checks missed it, tell whoever supports Brigalow for you, without including anything sensitive.
+
+**What stops it being signed again.** Brigalow blocks the same file. A script or Office file with all of the stopped one’s code in it, whatever it’s called, goes to a reviewer, who’s told what was stopped and why. If a reviewer who’s been told approves it, that exact file isn’t asked about again. **Somebody who rewrites even one line gets past this,** so tell your reviewers what to look for.
 
 **Check it worked.** The file no longer runs on a test computer that has the change.
 

@@ -33,8 +33,9 @@ Each file is on the list by its own hash, which Windows works out without the si
 A block on one file's fingerprint ends when someone adds an empty line. The changed file then went through as if it were new. If the checks found nothing risky in it, no person saw it at all.
 
 - **All of a stopped file's code in a new one means a person decides.** Brigalow compares lines of code, without spaces, capitals or comments. One or two ordinary lines aren't enough, unless there's little else in the new file. It compares with the last 100 stopped scripts and Office files that it still has, up to 256 KB each.
-- **A file with a stopped one's name, but different code, gets a reminder.** It may well be the fix, so this alone doesn't send it to a person.
 - **An exact copy of an older version, sent after a newer one was signed, goes to a person too.** Otherwise anyone could quietly make the old version the newest again.
+- **A person is asked about each exact file once.** Builds often send files that haven't changed. After someone who's been told approves one, it's asked about again only if something newer has been signed, or stopped, since. A build also isn't asked about its own file just because somebody else has one with the same name.
+- **Whoever sent the file isn't told whose the other one was, what it was called or why it was stopped.** It may be somebody else's, in another project. Reviewers see all of that in a box of their own.
 - **A signed file's page points out its other versions,** because stopping one doesn't stop them.
 
 **We didn't block near copies.** A fixed version shares most of its code with the bad one, so a block would stop the fix. And rewriting one line gets past any comparison like this. It's there to remind a reviewer of what somebody already found out. It isn't a security boundary.

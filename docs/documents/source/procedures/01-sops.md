@@ -167,7 +167,7 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
 6. If a malicious program or installer has already run on a computer, treat that computer as compromised. Stopping the file doesn't undo what it did.
 7. Work out how it got through. If a reviewer missed it, talk about what to look for. If the checks missed it, tell whoever supports Brigalow for you, without including anything sensitive.
 
-**What stops it being signed again.** Brigalow blocks the same file. A script or Office file with all of the stopped one's code in it, whatever it's called, always goes to a reviewer, who's told what was stopped and why. **Somebody who rewrites even one line of it gets past that reminder,** so tell your reviewers what to look for.
+**What stops it being signed again.** Brigalow blocks the same file. A script or Office file with all of the stopped one's code in it, whatever it's called, goes to a reviewer, who's told what was stopped and why. If a reviewer who's been told approves it, that exact file isn't asked about again. **Somebody who rewrites even one line gets past this,** so tell your reviewers what to look for.
 
 **Check it worked.** The file no longer runs on a test computer that has the change.
 
