@@ -272,6 +272,25 @@ Brigalow answers only the networks you list with `--allow`, so the computers Git
 
 In Brigalow, the pipeline shows up as **example-org/scripts on GitHub**, **platform/scripts on GitLab**, or **Sign scripts in example/tools on Azure DevOps**. The audit log also has its full identity, with the branch.
 
+### Going back to an earlier release
+
+**`Send-ForSigning.ps1` just works.** It asks Brigalow for what this pipeline has had signed before. If the files haven't changed since, it collects the same signed copies again, even with a newer version signed in between. Nobody has to approve anything, so it works at night too.
+
+It's different if Brigalow has deleted its copies, if the files were signed with a key that's been turned off, or if another pipeline sent them. Then they're new uploads. An older version sent after a newer one goes to a reviewer, and the build stops with **needs a reviewer** (exit code 2). It doesn't wait or hang.
+
+**The surest way back is to keep the signed files with each release,** as a build artifact, and deploy those. They don't depend on Brigalow at all.
+
+### More than one job at once
+
+Two jobs that start together can both send the same file, because neither has been answered yet. Nothing goes wrong: each gets a signed copy. A file that needs a reviewer may then be on their list twice. **They only have to approve one.** The next run finds it, and the other closes when its time runs out. To avoid it, sign in one job and let the others use its files.
+
+### Who wrote it, and who approves it
+
+**Brigalow knows which build sent a file, not who wrote it.** So a developer who's also an approver could approve their own script this way. The approval page says that a build sent it, and asks them not to. To make sure of it:
+
+- have the branch need a second person's approval in GitHub, GitLab or Azure DevOps before anything is merged
+- or name reviewers in the policy who can't change that repository.
+
 ### Keep the pipeline itself safe
 
 Brigalow checks what a pipeline sends. It can't see what the pipeline does with the signed copies afterwards, or whether someone has changed the pipeline.

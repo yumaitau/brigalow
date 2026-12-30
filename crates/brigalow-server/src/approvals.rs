@@ -218,6 +218,8 @@ pub(crate) struct RequestTemplate<'a> {
     pub key_off: bool,
     /// They approved it before, and that no longer counts.
     pub asked_again: bool,
+    /// Whoever wrote it could be the person deciding. Brigalow knows only which build sent it.
+    pub from_a_build: bool,
     /// They've approved it, it still counts, and they can still reject it.
     pub changed_mind: bool,
     /// They sent it, and it's still waiting.
@@ -453,6 +455,7 @@ pub async fn page(
                 .approval
                 .as_ref()
                 .is_some_and(|a| a.may_change_mind(&session.principal, crate::auth::now())),
+        from_a_build: request.principal.as_ref().is_some_and(|p| !p.human),
         asked_again: progress
             .as_ref()
             .is_some_and(|r| outcome::asked_again(r, &session.principal)),
@@ -500,6 +503,8 @@ pub(crate) struct Pending {
     pub key_off: bool,
     /// What became of the version before it, if there was one.
     pub before: Option<&'static str>,
+    /// The ticket or change number whoever sent it gave. It's their words, so the page says so.
+    pub ticket: Option<String>,
 }
 /// Whether a pending request's signing key is no longer active.
 fn request_key_off(r: &SignRequest, active: &HashSet<Uuid>) -> bool {
@@ -687,6 +692,7 @@ pub async fn queue(
         true => state.store.tenant(org).new_versions(&ids).await?,
         false => HashMap::new(),
     };
+    let mut tickets = state.store.tenant(org).tickets(&ids).await?;
     let now = crate::auth::now();
     let active: HashSet<Uuid> = match requests.is_empty() {
         true => HashSet::new(),
@@ -730,6 +736,7 @@ pub async fn queue(
                 })
                 .filter(|_| !replaced)
                 .or(replaced.then_some("They\u{2019}ve sent a newer one since")),
+            ticket: tickets.remove(&r.submission.request_id),
         };
         if can_decide {
             mine.push((row, source));
@@ -957,6 +964,7 @@ mod tests {
             files: None,
             key_off,
             before: None,
+            ticket: None,
         }
     }
 

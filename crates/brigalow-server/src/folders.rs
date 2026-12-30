@@ -411,7 +411,7 @@ async fn put(
     };
     // It's listed with the reason, and sent again next time, like anything else that was left out.
     let sent = sent.map_err(|e| match e {
-        Refused::Spent => Refused::Because(intake::SPENT.into()),
+        Refused::Spent(gb) => Refused::Because(intake::spent(gb)),
         e => e,
     });
     match sent {
@@ -432,7 +432,7 @@ async fn put(
             }
         }
         Err(Refused::Undecided) => answer("kept", "The version you sent before is still being checked or reviewed. Send this one once that\u{2019}s decided."),
-        Err(Refused::Full | Refused::Spent) => Err(WebError(StatusCode::TOO_MANY_REQUESTS)),
+        Err(Refused::Full | Refused::Spent(_)) => Err(WebError(StatusCode::TOO_MANY_REQUESTS)),
         Err(Refused::Broken) => Err(WebError(StatusCode::SERVICE_UNAVAILABLE)),
     }
 }
@@ -524,6 +524,9 @@ async fn api_folder(
             // says that its author took it back.
             Some(l) if crate::outcome::state(l) == "withdrawn" => "rejected",
             Some(l) => crate::outcome::state(l),
+            // Nothing is wrong with the file, so whoever sent it shouldn't be told that it can't be signed. Copies of the
+            // sending script that are already out there fail the run for this one, and send it again next time.
+            None if file.file.as_ref().is_err_and(|e| intake::is_spent(e)) => "failed",
             None => LEFT_OUT,
         }
         .to_string();

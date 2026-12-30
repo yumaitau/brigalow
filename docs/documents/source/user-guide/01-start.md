@@ -444,6 +444,9 @@ For a Word, Excel or PowerPoint file, read guide 8 as well. For a program or ins
 2. Under **Waiting for you**, choose a file. The most urgent is first, and **Review the next file** opens it.
    - **Changed since it was last signed** means there's an earlier signed version, and the file's page shows what's different.
    - **Changed since it was rejected** means a reviewer said no to the last one. Its page says why.
+   - **A build sent this** means Brigalow doesn't know who wrote it. If you wrote it, or changed it last, ask somebody else to decide.
+
+     ![When a build sent the script](images/from-a-build.png){.part}
    - **API token made by** someone means a script or a build system sent it, using a token that person made. They can't approve it.
 
 ![The Approvals page](images/approvals.png)
@@ -552,6 +555,8 @@ Characters nobody can see are marked in **Source** itself. Text in quotes and co
 
 ![You can reject a file you've already approved, until it's signed](images/changed-mind.png){.part}
 
+**If you've been away,** the ones that close soonest are at the top. The list shows the ticket or change number the uploader typed, so an incident number stands out. Those are their words, so check anything that sounds urgent. After each decision, the button at the top takes you on to what's left. Requests that were withdrawn, or that nobody decided in time, are gone from the list.
+
 **If the list says *They've sent a newer one since*,** the same person has sent another file with that name. Open both before you decide. The newer one may replace it.
 
 ## Reject a script
@@ -598,7 +603,7 @@ Copies already on computers still run, so tell your IT security team as well.
 ## If you can't see the buttons
 
 - It's your own script. The page says who can decide.
-- The page says it **can't be signed**, because your organisation has turned off the key or its certificate has expired. Reject it to take it off your list.
+- The page says it **can't be signed**, because your organisation has turned off the key or its certificate has expired. It comes off your list by itself within a minute. Whoever sent it can send it again once there's a new key. **Don't reject it to clear your list,** because a build that sent it would take that as a no to the file itself.
 - Your organisation has named particular reviewers, and you aren't one of them.
 - It was blocked. Nobody can approve a blocked script.
 - You're a key custodian. Custodians can't approve anything.
@@ -1280,6 +1285,10 @@ Check the status every 15 seconds or so, until it's one of the results below. A 
 | `signed` | Download it |
 | `blocked`, `rejected`, `expired` | Stop, and show a link to the file's page. `rejected` means a person said no |
 | `failed` | Stop, and show `failure`, a short code for what went wrong, such as `key_off` when a signing key has been turned off, `certificate_expired`, or `timestamp_unavailable`. Send the file again once that's fixed. If it's `record_changed`, tell your administrator straight away |
+
+**If you go back to an earlier version,** and send it again after a newer one was signed, a reviewer has to approve it. So keep the signed files with each release, and deploy those. `Send-ForSigning.ps1` collects the earlier signed copies by itself.
+
+**If an upload gets status 422 with `"code": "daily_limit"`,** you've sent as much as one person or build can in 24 hours. Nothing is wrong with the file. Stop, and send it again the next day. Status 429 is different: it means you have too many files being checked, so wait a minute and try again.
 
 ## If the answer has a warning
 

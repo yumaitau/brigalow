@@ -246,6 +246,11 @@ async fn run() -> Result<(), &'static str> {
                             Err(why) => tracing::warn!(%why, "deleting old files failed; will retry"),
                         }
                     }
+                    if saying {
+                        if let Err(why) = within(PATIENCE, brigalow_server::manage::close_unsignable(&state, &tenant)).await {
+                            tracing::warn!(%why, "couldn't close requests whose key has ended; will retry");
+                        }
+                    }
                     match within(PATIENCE, tenant.expire_requests()).await {
                         Ok(expired) => {
                             for request in &expired {

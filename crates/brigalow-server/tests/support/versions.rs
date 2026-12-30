@@ -222,7 +222,38 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
         .await
         .unwrap();
     let (_, _, full) = upload(f, other, &[("Get-One.ps1", b"Write-Output 1\r\n")]).await;
-    assert!(full.contains("5 GB in the last 24 hours"), "{full}");
+    assert!(full.contains("in 24 hours, which is 5 GB"), "{full}");
+    // In a folder, nothing is wrong with the file, so nobody is told that it can't be signed. It goes again next time.
+    let project = f.objects[0][0];
+    let (_, made) = super::folders::create(f, other, &other.1, project, "Too much").await;
+    let folder: Uuid = made["id"].as_str().unwrap().parse().unwrap();
+    let one: &[u8] = b"Write-Output 1\r\n";
+    let (_, left) = super::folders::add(f, other, folder, "Get-One.ps1", Ok(one)).await;
+    assert_eq!(left["result"], "left_out");
+    let all = read(other.clone(), format!("/v1/orgs/{org}/folders/{folder}")).await;
+    let all: Value = serde_json::from_str(&all).unwrap();
+    let file = &all["files"][0];
+    assert_eq!(
+        (&file["status"], &file["settled"]),
+        (&json!("failed"), &json!(false))
+    );
+    // One file by itself gets an answer that nobody goes on asking after, with a code for programs.
+    let one = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/v1/orgs/{org}/projects/{project}/scripts?name=Get-One.ps1"
+        ))
+        .header("origin", "https://brigalow.test")
+        .header("cookie", &other.0)
+        .header("x-csrf-token", &other.1)
+        .header("content-type", "application/octet-stream")
+        .body(Body::from("Write-Output 1\r\n"))
+        .unwrap();
+    let one = f.router.clone().oneshot(one).await.unwrap();
+    assert_eq!(one.status(), 422);
+    let one = one.into_body().collect().await.unwrap().to_bytes();
+    let one: Value = serde_json::from_slice(&one).unwrap();
+    assert_eq!(one["code"], "daily_limit");
     let fine = send(f, author, "Get-One.ps1", b"Write-Output 1\r\n").await;
     assert_eq!(settle(f, author, fine).await["status"], "signed");
     sqlx::query(

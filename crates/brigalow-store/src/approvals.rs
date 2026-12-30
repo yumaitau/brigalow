@@ -538,6 +538,51 @@ impl Tenant {
         tx.commit().await?;
         Ok(rows)
     }
+    /// Closes requests that can never be signed, because their key has been turned off or its certificate has ended, and
+    /// returns them. Neither can be undone. Left waiting, reviewers had to reject them to clear their lists, and a build
+    /// took that to mean that somebody had said no to the file, so it was never sent again with the new key.
+    pub async fn close_unsignable(&self, ended: &[Uuid]) -> Result<Vec<SignRequest>, Error> {
+        const DEAD: &str = "r.org_id=$1 AND r.state='awaiting_approval' AND EXISTS (SELECT 1 FROM brigalow.signing_keys k
+            WHERE k.org_id=r.org_id AND k.id=coalesce((r.record->'key'->'key'->>'id')::uuid, (r.record->'policy'->>'key')::uuid)
+              AND (k.record->>'state' IN ('disabled','retired') OR k.id=ANY($2)))";
+        let mut tx = self.begin().await?;
+        let any: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT EXISTS (SELECT 1 FROM brigalow.sign_requests r WHERE {DEAD})"
+        )))
+        .bind(self.org_id)
+        .bind(ended)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !any {
+            tx.commit().await?;
+            return Ok(vec![]);
+        }
+        self.lock_audit(&mut tx).await?;
+        let rows: Vec<Json<SignRequest>> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT r.record FROM brigalow.sign_requests r WHERE {DEAD} ORDER BY r.id LIMIT 100 FOR UPDATE OF r"
+        )))
+        .bind(self.org_id)
+        .bind(ended)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut closed = vec![];
+        for Json(mut request) in rows {
+            let key = request.key.as_ref().map(|k| k.key.id);
+            let key = key.or(request.policy.as_ref().map(|p| p.key));
+            let over = key.is_some_and(|k| ended.contains(&k));
+            let why = if over {
+                "certificate_expired"
+            } else {
+                "key_off"
+            };
+            (request.state, request.failure) = (RequestState::Failed, Some(why.into()));
+            self.persist_request(&mut tx, &request, "system", "request.failed")
+                .await?;
+            closed.push(request);
+        }
+        tx.commit().await?;
+        Ok(closed)
+    }
     /// Closes requests nobody decided in time, and returns them.
     pub async fn expire_requests(&self) -> Result<Vec<SignRequest>, Error> {
         let mut tx = self.begin().await?;

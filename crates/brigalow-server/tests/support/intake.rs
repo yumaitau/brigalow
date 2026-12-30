@@ -377,6 +377,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
         }],
         scanner,
         3,
+        5,
     )
     .unwrap();
     let mut trusted = f.identity.config.clone();
@@ -812,6 +813,27 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
             ]
         )
     );
+    // Two jobs of one build sent the same file at the same moment. Whichever a reviewer approves, the build has its copy.
+    let mut twins = vec![];
+    for _ in 0..2 {
+        let token = mint(&f, ours.clone(), false, "RS256").await;
+        let sent = bearer(&token, "POST", address("Twin.ps1"), b"RISKY in two jobs").await;
+        let sent = sent.unwrap().into_body().collect().await.unwrap();
+        let sent: Value = serde_json::from_slice(&sent.to_bytes()).unwrap();
+        twins.push(sent["id"].as_str().unwrap().parse::<Uuid>().unwrap());
+    }
+    for id in &twins {
+        let now = settle(&f, &reviewer, *id).await;
+        assert_eq!(now["status"], "awaiting_approval");
+    }
+    let twin = json!([one("Twin.ps1", b"RISKY in two jobs")]);
+    let answer = known(ours.clone(), project, twin.clone()).await;
+    assert_eq!(answer, (200, vec![found("Twin.ps1", "awaiting_approval")]));
+    // The older one, because the newest is the one that used to count.
+    assert_eq!(approve_in_browser(&f, &reviewer, twins[0]).await.0, 303);
+    settle(&f, &reviewer, twins[0]).await;
+    let answer = known(ours.clone(), project, twin).await;
+    assert_eq!(answer, (200, vec![found("Twin.ps1", "signed")]));
     // Another trusted pipeline isn't told about files that aren't its own. Nor is one that isn't trusted.
     let theirs = claims(
         "acme/scripts",

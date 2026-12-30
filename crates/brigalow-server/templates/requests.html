@@ -8,7 +8,7 @@
 {% if mine.is_empty() %}<p class="empty">Nothing needs your decision right now.</p>{% else %}
 <table class="table" data-even>
 <thead><tr><th scope="col">File</th><th scope="col">Requested by</th><th scope="col">Decide by</th></tr></thead>
-<tbody>{% for r in mine %}<tr><td data-label="File"><span class="note"><span><a class="cell-link" href="{{ r.href }}">{{ r.name }}</a>{% if r.key_off %} <span class="badge" data-tone="warn">Key off or expired</span>{% endif %}</span>{% if let Some(n) = r.files %}<small>folder, {{ n }} files</small>{% endif %}{% if let Some(before) = r.before %}<small>{{ before }}</small>{% endif %}</span></td><td data-label="Requested by">{{ r.who }}</td><td data-label="Decide by">{% if r.key_off %}Can’t be signed{% else if let Some(at) = r.closes %}{{ at }}{% endif %}</td></tr>{% endfor %}</tbody>
+<tbody>{% for r in mine %}<tr><td data-label="File"><span class="note"><span><a class="cell-link" href="{{ r.href }}">{{ r.name }}</a>{% if r.key_off %} <span class="badge" data-tone="warn">Key off or expired</span>{% endif %}</span>{% if let Some(n) = r.files %}<small>folder, {{ n }} files</small>{% endif %}{% if let Some(ticket) = &r.ticket %}<small>Ticket, from the uploader: {{ ticket }}</small>{% endif %}{% if let Some(before) = r.before %}<small>{{ before }}</small>{% endif %}</span></td><td data-label="Requested by">{{ r.who }}</td><td data-label="Decide by">{% if r.key_off %}Can’t be signed{% else if let Some(at) = r.closes %}{{ at }}{% endif %}</td></tr>{% endfor %}</tbody>
 </table>
 {% endif %}
 </section>{% endif %}

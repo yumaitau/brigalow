@@ -802,7 +802,8 @@ impl Mailer {
                         .and_then(|r| r.approval)
                         .is_some_and(|a| a.expires_at > now && !someone(&a))
             }
-            "retention" | "hold" | "token" | "power" => admin,
+            "power" => admin || locked_out(mail, &person.actor),
+            "retention" | "hold" | "token" => admin,
             "certificate" => admin || person.allows(Action::ManageKey),
             "blocked" if !admin => {
                 let id = mail.subject.parse().unwrap_or_default();
@@ -1138,6 +1139,14 @@ impl Mailer {
                 )
             }
             "access" => item(text("name"), "users", vec![("Sign-in name", text("login"))]),
+            "power" if mail.details["about"].is_string() => item(
+                format!("{} is no longer an administrator", text("name")),
+                "users",
+                vec![("Sign-in name", text("login")),
+                     ("What happened", text("how")),
+                     ("Done by", name(&mail.subject)),
+                     ("What to do", "Nothing, if you expected this. If you didn\u{2019}t, tell your security team straight away. Someone who has taken over an account may lock out the other administrators first.".into())],
+            ),
             "power" => item(
                 format!("{} was given more access", text("name")),
                 "users",
@@ -1174,7 +1183,12 @@ impl Mailer {
                 .iter()
                 .map(|u| (u.actor.clone(), u.name.clone()))
                 .collect();
-            let Some(user) = users.iter().find(|u| u.actor == actor && !u.access.blocked) else {
+            // An administrator who's been blocked still hears about that, and nothing else.
+            let last = due.iter().any(|m| locked_out(m, &actor));
+            let Some(user) = users
+                .iter()
+                .find(|u| u.actor == actor && (!u.access.blocked || last))
+            else {
                 // If they're let back in, what still matters is queued again. `plan` leaves out anyone who's blocked, except
                 // for finished folders and uploads, so forgetting those would queue them for ever. A test is only for now.
                 let (once, rest): (Vec<_>, Vec<_>) = due
@@ -1196,7 +1210,9 @@ impl Mailer {
             let (mut used, mut stale, mut over) = (vec![], vec![], vec![]);
             for (kind, heading, button) in KINDS {
                 let mut items: Vec<Item> = vec![];
-                for mail in due.iter().filter(|m| m.kind == kind) {
+                let blocked = user.access.blocked;
+                let theirs = |m: &&Mail| m.kind == kind && (!blocked || locked_out(m, &actor));
+                for mail in due.iter().filter(theirs) {
                     if !self.applies(state, tenant, mail, &person).await? {
                         over.push(mail.id);
                         continue;
@@ -1541,6 +1557,49 @@ pub(crate) async fn tell_of_powers(
                 .queue_mail(&reason, &user.actor, "power", by, &details)
                 .await?;
         }
+    }
+    Ok(())
+}
+/// Whether this tells somebody that they've just lost an administrator's access themselves.
+fn locked_out(mail: &Mail, actor: &str) -> bool {
+    mail.kind == "power" && mail.details["about"] == actor
+}
+/// Everyone who looks after the site now.
+pub(crate) async fn administrators(
+    state: &AppState,
+    org: Uuid,
+) -> Result<Vec<String>, brigalow_store::Error> {
+    let users = state.store.tenant(org).users().await?.into_iter();
+    let admins =
+        users.filter(|u| !u.access.blocked && principal(org, u).allows(Action::ManageIdentity));
+    Ok(admins.map(|u| u.actor).collect())
+}
+/// Tells everyone who was an administrator when one of them has stopped being one, and that person too. Without it,
+/// somebody could block the others first, and every later warning would go only to themselves.
+pub(crate) async fn tell_of_loss(
+    state: &AppState,
+    org: Uuid,
+    by: &str,
+    to: &User,
+    before: &[String],
+) -> Result<(), brigalow_store::Error> {
+    let lost = before.contains(&to.actor) && !administrators(state, org).await?.contains(&to.actor);
+    if !lost || of(state, org).is_none() {
+        return Ok(());
+    }
+    let tenant = state.store.tenant(org);
+    let now = tenant.users().await?;
+    let blocked = now.iter().any(|u| u.actor == to.actor && u.access.blocked);
+    let how = match blocked {
+        true => "They were blocked, so they can\u{2019}t sign in",
+        false => "Their Administrator role was taken away",
+    };
+    let details = json!({ "name": to.name, "login": to.login, "about": to.actor, "how": how });
+    let at = Uuid::new_v4();
+    for actor in before {
+        tenant
+            .queue_mail(&format!("power:{at}:{actor}"), actor, "power", by, &details)
+            .await?;
     }
     Ok(())
 }

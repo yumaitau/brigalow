@@ -554,6 +554,10 @@ textarea[data-slot="input"] {
   gap: var(--space-3);
 }
 
+.actions:empty {
+  display: none;
+}
+
 .form {
   display: grid;
   gap: var(--space-4);

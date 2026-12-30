@@ -266,6 +266,8 @@ impl ArtifactSigningConfig {
 pub struct IntakeConfig {
     /// How many files are checked at once, from 1 to 20.
     pub checks_at_once: Option<u32>,
+    /// How many GB one person or build can send in 24 hours, from 1 to 1,000. It's 5 if this is left out.
+    pub gb_a_day: Option<u32>,
     pub scanner: ScannerConfig,
     pub bindings: Vec<crate::intake::Binding>,
 }
@@ -760,6 +762,7 @@ impl Config {
             intake
                 .checks_at_once
                 .unwrap_or(crate::intake::CHECKS_AT_ONCE),
+            intake.gb_a_day.unwrap_or(brigalow_core::intake::GB_A_DAY),
         )
         .map(Some)
         .map_err(ConfigError)

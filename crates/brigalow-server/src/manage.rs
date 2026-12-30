@@ -131,6 +131,18 @@ pub(crate) async fn ended_keys(
         .map(|k| k.key.id)
         .collect())
 }
+/// Closes what can never be signed any more, so nobody has to clear it from their list. Whoever sent it is told, and it
+/// can be sent again once there's a new key.
+pub async fn close_unsignable(
+    state: &AppState,
+    tenant: &brigalow_store::Tenant,
+) -> std::result::Result<(), brigalow_store::Error> {
+    let ended = ended_keys(tenant).await?;
+    for request in &tenant.close_unsignable(&ended).await? {
+        state.notifications.finished(tenant, request);
+    }
+    Ok(())
+}
 pub(crate) fn expiry_status(key: &KeyRecord, now: i64) -> (&'static str, String, bool) {
     if renews_itself(key) {
         return ("ok", "Renews itself".into(), false);

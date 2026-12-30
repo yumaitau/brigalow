@@ -513,6 +513,7 @@ Brigalow can email people from a Microsoft 365 mailbox when something needs them
 | Whoever uploaded it | A reviewer approves or rejects it, or nobody decides in time |
 | Administrators | Someone is waiting for access |
 | Every administrator, including the one who did it | Someone is made an approver or administrator on the **Users** page. It says who by. Roles from groups are in Entra ID's log, not here |
+| Every administrator, including whoever did it and the one it happened to | An administrator is blocked, or their role is taken away on the **Users** page. They hear even though they can't sign in any more. It's there because someone who has taken over an account may lock the others out first |
 | Administrators | Nobody can approve a file |
 | Administrators | A signed file turns up on a threat list |
 | Administrators | Someone chooses when old files will be deleted |
@@ -980,6 +981,8 @@ There are two ways for a pipeline to sign in:
 
 **Use a short-lived identity if you can.** There's nothing to steal, renew or forget about.
 
+**A developer who's also an approver could approve a script they wrote themselves,** if a build sent it. Brigalow knows which build that was, not who wrote what's in it. The page reminds them, but doesn't stop them. Have the branch need a second person's approval before a merge, or name reviewers in the policy who can't change the repository. `docs/guides/pipelines.md` says more, and covers going back to an earlier release.
+
 ## Trust a GitHub pipeline
 
 GitHub signs identities for everyone who uses it, so Brigalow has to know exactly which pipeline is yours.
@@ -1226,11 +1229,24 @@ You're the new administrator, and nobody's left to ask. In about an hour, this t
 
 | Record | Where | How long |
 |---|---|---|
-| Uploaded files | Database | For good, until you choose a period on the **Retention** page. One person or build can send up to 5 GB in 24 hours, so a build that keeps sending the same installer takes about a week to fill 32 GB, not hours. Watch the storage, as below |
+| Uploaded files | Database | For good, until you choose a period on the **Retention** page. One person or build can send up to 5 GB in 24 hours unless you change that (see below), so a build that keeps sending the same installer takes about a week to fill 32 GB, not hours. Watch the storage, as below |
 | Results, reasons and decisions | Database | Kept, even after the file is deleted |
 | Audit log | Database, and your SIEM | Kept in the database. Your SIEM follows its own settings |
 | Names and sign-ins | Database | Kept, so old records still make sense |
 | Database backups | Azure | 7 days with our template. You can set up to 35 |
+
+## Change how much one person or build can send in a day
+
+It's 5 GB in 24 hours. Whoever runs the server can choose from 1 to 1,000:
+
+| Where Brigalow runs | Setting | Then |
+|---|---|---|
+| Azure | Add `--gb-a-day 20` to your app command (*Azure Deployment Guide*, section 12), and keep it there. The tool stops if a later run leaves it out | Run the command. Files being checked start again by themselves |
+| Your own server | `gb_a_day = 20` under `[intake]` in the settings file | Restart Brigalow |
+
+**Make sure the database has room first.** Our template gives it 32 GB.
+
+Someone who reaches the limit is told so, and that nothing is wrong with the file. In a folder, the rest of the files are listed as **Left out** with that reason, and sending the folder again the next day sends them. A build stops with an error for each one. The limit looks at the last 24 hours, not at the calendar day, and files sent with an API token count towards whoever made it.
 
 ## Delete old files
 

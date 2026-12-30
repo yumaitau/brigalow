@@ -681,7 +681,9 @@ pub async fn change(
                     .then_some(types),
                 ..access
             };
+            let before = crate::mail::administrators(&state, org).await?;
             tenant.set_access(by, &user.actor, &access).await?;
+            crate::mail::tell_of_loss(&state, org, by, &user, &before).await?;
             let given = crate::mail::powers(&user.access.roles, &access.roles);
             crate::mail::tell_of_powers(&state, org, by, &user, &given).await?;
         }
@@ -690,7 +692,9 @@ pub async fn change(
                 blocked: change == "block",
                 ..access
             };
+            let before = crate::mail::administrators(&state, org).await?;
             tenant.set_access(by, &user.actor, &access).await?;
+            crate::mail::tell_of_loss(&state, org, by, &user, &before).await?;
         }
         "sign_out" => tenant.sign_out_everywhere(by, &user.actor).await?,
         _ => return Err(WebError(StatusCode::BAD_REQUEST)),

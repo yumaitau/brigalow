@@ -5,7 +5,7 @@ use crate::{
     *,
 };
 use brigalow_core::{
-    intake::{Intake, Report, Route, State, Verdict, MAX_BYTES_A_DAY},
+    intake::{Intake, Report, Route, State, Verdict},
     intel::Compared,
     policy::RequestState,
 };
@@ -126,6 +126,7 @@ impl Tenant {
         intake: &Intake,
         content: &[u8],
         place: Option<Place<'_>>,
+        gb_a_day: u32,
     ) -> Result<(), Error> {
         if intake.state != State::Scanning
             || intake.principal.org_id != self.org_id
@@ -159,7 +160,7 @@ impl Tenant {
         .bind(who.unwrap_or(&intake.principal.actor))
         .fetch_one(&mut *tx)
         .await?;
-        if sent.saturating_add(intake.size as i64) > MAX_BYTES_A_DAY {
+        if sent.saturating_add(intake.size as i64) > i64::from(gb_a_day) * 1_073_741_824 {
             return Err(Error::Spent);
         }
         let inserted = sqlx::query("INSERT INTO brigalow.script_intakes (org_id,id,project_id,submitter,content,state,record,folder_id,folder_path) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (org_id,id) DO NOTHING")
@@ -270,6 +271,16 @@ impl Tenant {
                   AND i.record->>'name'=w.name AND i.record->>'sha256'=w.sha256 AND i.submitter=$3 AND i.deleted_at IS NULL
              LEFT JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
              WHERE i.state<>'failed' AND (r.state IS NULL OR r.state NOT IN ('failed','expired'))
+               -- Two jobs of one build can send the same file at the same moment. Once either is signed, the other has nothing
+               -- left to wait for.
+               AND NOT ((r.state IS NULL OR r.state='awaiting_approval') AND i.state IN ('scanning','submitted') AND EXISTS (
+                   SELECT 1 FROM brigalow.script_intakes twin
+                   JOIN brigalow.sign_requests done ON done.org_id=twin.org_id AND done.id=twin.id AND done.state='signed'
+                   WHERE twin.org_id=$1 AND twin.project_id=$2 AND lower(twin.record->>'name')=lower(w.name) AND twin.record->>'name'=w.name
+                     AND twin.record->>'sha256'=w.sha256 AND twin.submitter=$3 AND twin.deleted_at IS NULL
+                     -- Nobody can download it once its key is turned off.
+                     AND EXISTS (SELECT 1 FROM brigalow.signing_keys k WHERE k.org_id=$1
+                                 AND k.id=(done.record->'key'->'key'->>'id')::uuid AND k.record->>'state'='active')))
                -- A person said no. Otherwise it was rejected for some other reason, such as a key that was turned off.
                AND (r.state IS DISTINCT FROM 'rejected' OR r.record->>'failure'='approval_denied')
                AND NOT (i.state='blocked' AND coalesce(i.checked_at,i.created_at) < clock_timestamp() - interval '1 day')

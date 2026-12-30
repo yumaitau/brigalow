@@ -1025,7 +1025,7 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
         let binding =
             json!({"org":org,"project":project,"auto_policy":"auto","review_policy":"review"});
         let bindings = vec![serde_json::from_value(binding).unwrap()];
-        Some(Service::new(bindings, scanner, 3).unwrap())
+        Some(Service::new(bindings, scanner, 3, 5).unwrap())
     });
     for (who, name, login, roles) in [
         ("priya", "Priya", "priya@example.test", vec![Role::OrgAdmin]),
@@ -1836,6 +1836,99 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
         mailer.deliver(&state, &tenant, 0).await.unwrap();
     }
     assert_eq!(stuck(), 1);
+    f.store.close().await;
+    f.admin.close().await;
+}
+/// AT-MAIL-05: whoever locks out the other administrators can't do it quietly. They all hear, and so does whoever was
+/// locked out, who hears nothing else after that.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn at_mail_05_administrators_hear_when_one_of_them_is_locked_out() {
+    let mut f = fixture().await;
+    let org = f.orgs[0];
+    let tenant = f.store.tenant(org);
+    let outside = Outside::start();
+    let mailer = {
+        let outside = &outside;
+        tokio::task::block_in_place(|| outside.mailer(org))
+    };
+    let state = sending(&f, &mailer);
+    f.router = application(state.clone());
+    for (who, roles) in [
+        ("priya", vec![Role::OrgAdmin]),
+        ("drew", vec![Role::OrgAdmin]),
+        ("robin", vec![Role::Submitter]),
+    ] {
+        let login = format!("{who}@example.test");
+        tenant
+            .remember_person(who, &who.to_uppercase(), Some(&login), &roles)
+            .await
+            .unwrap();
+    }
+    let priya = role_session(&f, "priya", vec![Role::OrgAdmin]).await;
+    let see = |path: String| {
+        let request = Request::builder()
+            .uri(path)
+            .header("cookie", &priya.0)
+            .body(Body::empty())
+            .unwrap();
+        let answer = f.router.clone().oneshot(request);
+        async move {
+            let bytes = answer.await.unwrap().into_body().collect().await.unwrap();
+            String::from_utf8_lossy(&bytes.to_bytes()).into_owned()
+        }
+    };
+    let list = see(format!("/orgs/{org}/users")).await;
+    let start = format!("/orgs/{org}/users/");
+    let links = list.split(&start).skip(1);
+    let mut pages = BTreeMap::new();
+    for key in links.map(|l| l.split(['"', '?']).next().unwrap()) {
+        let page = format!("/orgs/{org}/users/{key}");
+        let shown = see(page.clone()).await;
+        for who in ["DREW", "ROBIN"] {
+            if shown.contains(&format!("<h1>{who}")) {
+                pages.insert(who, page.clone());
+            }
+        }
+    }
+    let block = |who: &str| {
+        let request = Request::builder()
+            .method("POST")
+            .uri(&pages[who])
+            .header("origin", "https://brigalow.test")
+            .header("cookie", &priya.0)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(format!("csrf={}&do=block", priya.1)))
+            .unwrap();
+        let answer = f.router.clone().oneshot(request);
+        async move { answer.await.unwrap().status() }
+    };
+    // Blocking somebody who isn't an administrator is everyday work.
+    assert_eq!(block("ROBIN").await, 303);
+    mailer.deliver(&state, &tenant, 0).await.unwrap();
+    assert!(outside.sent().is_empty());
+
+    assert_eq!(block("DREW").await, 303);
+    // What somebody who has taken over an account would do next.
+    tenant
+        .set_retention("priya", Some(7), Some(7))
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        mailer.plan(&state, &tenant).await.unwrap();
+        mailer.deliver(&state, &tenant, 0).await.unwrap();
+    }
+    let sent = outside.sent();
+    let to = |who: &str| -> Vec<String> {
+        let theirs = sent.iter().filter(|m| m.0 == format!("{who}@example.test"));
+        theirs.map(|m| m.2.clone()).collect()
+    };
+    let lost = "DREW is no longer an administrator";
+    assert!(to("priya").iter().any(|m| m.contains(lost)), "{sent:?}");
+    let drew = to("drew");
+    assert_eq!(drew.len(), 1, "{sent:?}");
+    assert!(drew[0].contains(lost) && drew[0].contains("PRIYA"));
+    assert!(!drew[0].contains("Old files will be deleted"));
+    assert!(to("robin").is_empty());
     f.store.close().await;
     f.admin.close().await;
 }

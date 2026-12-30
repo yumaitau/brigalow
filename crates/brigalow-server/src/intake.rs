@@ -119,6 +119,8 @@ pub struct Service {
     pub scanner: Arc<Scanner>,
     pub slots: Arc<Semaphore>,
     pub checks_at_once: u32,
+    /// How much one person or build can send in 24 hours.
+    pub gb_a_day: u32,
     /// Files from folders need one of these before they can wait for a slot.
     pub folder_slots: Arc<Semaphore>,
     /// A program needs this before it can wait for a slot. It takes every slot, so several in the queue would keep an
@@ -157,9 +159,13 @@ impl Service {
         bindings: Vec<Binding>,
         scanner: Scanner,
         checks_at_once: u32,
+        gb_a_day: u32,
     ) -> std::result::Result<Self, &'static str> {
         if !(1..=20).contains(&checks_at_once) {
             return Err("checks_at_once must be from 1 to 20");
+        }
+        if !(1..=1000).contains(&gb_a_day) {
+            return Err("gb_a_day must be from 1 to 1000");
         }
         let mut seen = std::collections::BTreeSet::new();
         if bindings.is_empty()
@@ -179,6 +185,7 @@ impl Service {
             scanner: Arc::new(scanner),
             slots: Arc::new(Semaphore::new(checks_at_once as usize)),
             checks_at_once,
+            gb_a_day,
             windows: Arc::new(Semaphore::new(WINDOWS_AT_ONCE)),
             windows_line: Arc::new(Semaphore::new(WINDOWS_LINE)),
             folder_slots: Arc::new(Semaphore::new(for_folders(checks_at_once) as usize)),
@@ -538,15 +545,23 @@ pub(crate) struct Accepted {
 }
 /// Why a file in a folder wasn't taken, when Windows couldn't tell its name from another one's.
 pub(crate) const TWIN: &str = "Another file in this folder has the same name, apart from capital letters. Windows can keep only one of them. If you have both, rename one. Then send them as a new folder.";
-pub(crate) const SPENT: &str = "You\u{2019}ve sent 5 GB in the last 24 hours, which is the most one person or build can. Send this one tomorrow. If a build did it, check that it isn\u{2019}t sending the same big file again and again.";
+/// How the reason starts when someone has sent as much as they can in a day. A folder keeps only the reason.
+const SPENT: &str = "You\u{2019}ve sent as much as one person or build can in 24 hours";
+pub(crate) fn spent(gb: u32) -> String {
+    format!("{SPENT}, which is {gb} GB. This file is fine, so send it again tomorrow. If you can\u{2019}t wait, ask your administrator to raise the limit. If a build did this, check that it isn\u{2019}t sending the same big file again and again.")
+}
+/// Whether that's why a file in a folder was left out. It isn't like the others, because nothing is wrong with the file.
+pub(crate) fn is_spent(reason: &str) -> bool {
+    reason.starts_with(SPENT)
+}
 /// Why a file wasn't taken.
 pub(crate) enum Refused {
     /// Something about the file, in words for whoever sent it.
     Because(String),
     /// They have too many waiting. The same file will be fine later.
     Full,
-    /// They've sent as much as anyone can in a day.
-    Spent,
+    /// They've sent as much as anyone can in a day: this many GB.
+    Spent(u32),
     /// The last version of it in this folder is still being checked or reviewed.
     Undecided,
     /// It isn't their fault, and trying again might work.
@@ -562,7 +577,7 @@ impl Refused {
         match self {
             Self::Because(why) => why,
             Self::Full => "You have 50 files waiting. Try again when some have finished.".into(),
-            Self::Spent => SPENT.into(),
+            Self::Spent(gb) => spent(gb),
             Self::Broken | Self::Undecided => "The upload could not be saved. Try again.".into(),
         }
     }
@@ -588,6 +603,8 @@ pub(crate) async fn accept(
     if let Some(reason) = refusal(name, takes_in(state, p.org_id, project)) {
         return Err(reason.into());
     }
+    let service = state.intake.as_ref();
+    let gb_a_day = service.map_or(intake::GB_A_DAY, |s| s.gb_a_day);
     let most = intake::most_bytes(name);
     if content.is_empty() || content.len() > most {
         return Err(format!(
@@ -642,13 +659,13 @@ pub(crate) async fn accept(
     state
         .store
         .tenant(p.org_id)
-        .create_intake(&record, &content, place)
+        .create_intake(&record, &content, place, gb_a_day)
         .await
         .map_err(|e| match e {
             brigalow_store::Error::Conflict => Refused::Full,
             brigalow_store::Error::Kept => Refused::Undecided,
             brigalow_store::Error::Twin => Refused::Because(TWIN.into()),
-            brigalow_store::Error::Spent => Refused::Spent,
+            brigalow_store::Error::Spent => Refused::Spent(gb_a_day),
             _ => Refused::Broken,
         })?;
     let (id, folder) = (record.id, place.is_some());
@@ -1717,6 +1734,8 @@ pub(crate) struct PageTemplate {
     pub key_off: bool,
     /// They approved it before, and that no longer counts.
     pub asked_again: bool,
+    /// Whoever wrote it could be the person deciding. Brigalow knows only which build sent it.
+    pub from_a_build: bool,
     /// They've approved it, it still counts, and they can still reject it.
     pub changed_mind: bool,
     /// They sent it, and it's still waiting.
@@ -2388,6 +2407,7 @@ pub(crate) fn view(
                 .as_ref()
                 .and_then(|r| r.approval.as_ref())
                 .is_some_and(|a| a.may_change_mind(p, now)),
+        from_a_build: !listed.intake.principal.human,
         asked_again: listed
             .request
             .as_ref()
@@ -2611,15 +2631,17 @@ async fn upload_api(
                 (StatusCode::ACCEPTED, Json(answer)).into_response()
             }
             Err(refused) => {
-                // A pipeline has to tell "not this file" from "not yet".
+                // A pipeline has to tell "not this file" from "not yet". It goes on asking after "too many requests", and a
+                // day is too long for that, so the daily limit isn't one of those. It has a code of its own instead.
+                let code = matches!(refused, Refused::Spent(_)).then_some("daily_limit");
                 let status = match refused {
-                    Refused::Because(_) => StatusCode::UNPROCESSABLE_ENTITY,
-                    Refused::Full | Refused::Spent => StatusCode::TOO_MANY_REQUESTS,
+                    Refused::Because(_) | Refused::Spent(_) => StatusCode::UNPROCESSABLE_ENTITY,
+                    Refused::Full => StatusCode::TOO_MANY_REQUESTS,
                     Refused::Broken | Refused::Undecided => StatusCode::SERVICE_UNAVAILABLE,
                 };
                 // Programs that were written before `message` read `error`.
                 let why = refused.message();
-                let answer = Json(serde_json::json!({"error": why, "message": why}));
+                let answer = Json(serde_json::json!({"error": why, "message": why, "code": code}));
                 (status, answer).into_response()
             }
         },
@@ -2807,7 +2829,7 @@ mod tests {
             programs: true,
             without_review: WithoutReview::Nothing,
         };
-        let service = Service::new(vec![binding], scanner.await.unwrap(), 3).unwrap();
+        let service = Service::new(vec![binding], scanner.await.unwrap(), 3, 5).unwrap();
         let first = service.turn(Kind::Program, 3, false).await.unwrap();
         let order = Arc::new(Mutex::new(vec![]));
         let mut waiting = vec![];

@@ -26,7 +26,13 @@ async fn post(
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
     (status, serde_json::from_slice(&bytes).unwrap_or_default())
 }
-async fn create(f: &Fixture, who: &Who, csrf: &str, project: Uuid, name: &str) -> (u16, Value) {
+pub(super) async fn create(
+    f: &Fixture,
+    who: &Who,
+    csrf: &str,
+    project: Uuid,
+    name: &str,
+) -> (u16, Value) {
     let body = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("csrf", csrf)
         .append_pair("project", &project.to_string())
@@ -39,7 +45,7 @@ async fn create(f: &Fixture, who: &Who, csrf: &str, project: Uuid, name: &str) -
     post(f, who, &path, "https://brigalow.test", kind, body.into()).await
 }
 /// What the browser sends for one file. `Err` is why it couldn't send the contents.
-async fn add(
+pub(super) async fn add(
     f: &Fixture,
     who: &Who,
     folder: Uuid,
@@ -769,6 +775,7 @@ async fn at_fld_key_off_hides_zip_and_explains_stopped_downloads() {
         }],
         scanner,
         3,
+        5,
     )
     .unwrap();
     f.router = application(AppState {
@@ -898,6 +905,25 @@ async fn at_fld_key_off_hides_zip_and_explains_stopped_downloads() {
         report.contains("\"Needs-Review.ps1\",\"Needs review\",\"Can\u{2019}t be signed: signing key off or expired\""),
         "{report}"
     );
+
+    // Nobody has to clear it from a list. It ends by itself, once, and not as if somebody had said no to the file. So
+    // sending the same folder again sends it again, with whatever key there is by then.
+    let settled = |files: Vec<brigalow_store::folders::FolderFile>| {
+        files
+            .iter()
+            .any(|x| x.path == "Needs-Review.ps1" && x.settled)
+    };
+    assert!(settled(tenant.folder_files(folder).await.unwrap()));
+    let closed = tenant.close_unsignable(&[]).await.unwrap();
+    assert_eq!(closed.len(), 1);
+    assert_eq!(closed[0].submission.request_id, risky_id);
+    assert_eq!(closed[0].failure.as_deref(), Some("key_off"));
+    assert!(tenant.close_unsignable(&[]).await.unwrap().is_empty());
+    assert!(!settled(tenant.folder_files(folder).await.unwrap()));
+    assert_eq!(settle(&f, &author, risky_id).await["status"], "failed");
+    let page = format!("/orgs/{org}/scripts/{risky_id}");
+    let (_, page) = text(&f, &author, &page).await;
+    assert!(page.contains("turned off the signing key") && !page.contains("ejected"));
     f.store.close().await;
     f.admin.close().await;
 }

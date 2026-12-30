@@ -944,6 +944,26 @@ fn only_the_author_can_withdraw_and_it_never_looks_like_a_fault() {
         assert!(!page.contains("Couldn\u{2019}t finish") && !page.contains("ejected"));
     }
 }
+/// A pipeline sent it, so whoever wrote it could be the one deciding.
+fn from_a_build() -> PageTemplate {
+    let (mut listed, content) = sample(Sample::Waiting);
+    listed.intake.principal.human = false;
+    shown(&listed, &content, "alex")
+}
+#[test]
+fn a_reviewer_is_told_when_nobody_knows_who_wrote_it() {
+    let said = "Brigalow doesn\u{2019}t know who wrote it";
+    assert!(from_a_build().render().unwrap().contains(said));
+    let person = script(Sample::Waiting, "alex").render().unwrap();
+    assert!(!person.contains(said));
+}
+#[test]
+fn a_reviewer_can_go_on_to_the_next_file_once_this_one_is_signed() {
+    let mut page = script(Sample::Signed, "alex");
+    (page.decided, page.can_download, page.shell.to_review) = (true, true, 7);
+    let html = page.render().unwrap();
+    assert!(html.contains("7 more waiting for you") && html.contains("Download signed script"));
+}
 /// Signed, and then a newer one with the same name was.
 fn replaced() -> PageTemplate {
     let mut page = script(Sample::Signed, "alex");
@@ -1513,6 +1533,7 @@ fn waiting(name: &str, who: &str, who_can: Option<&str>) -> Pending {
         files: None,
         key_off: false,
         before: None,
+        ticket: None,
     }
 }
 fn settled(name: &str, kind: Sample) -> Settled {
@@ -1593,6 +1614,7 @@ fn request(is_script: bool, rejected: bool) -> RequestTemplate<'static> {
         can_decide: !rejected,
         key_off: false,
         asked_again: false,
+        from_a_build: true,
         changed_mind: false,
         can_withdraw: false,
         why_not: None,
@@ -2021,6 +2043,7 @@ fn pages() -> Vec<(&'static str, String)> {
             render(page.render())
         }),
         ("script-like-a-stopped-one", render(like_a_stopped_one().render())),
+        ("script-from-a-build", render(from_a_build().render())),
         ("script-approved-once", render(approved_once("alex").render())),
         ("script-asked-again", render(asked_again("alex").render())),
         ("script-approval-lapsed", render(asked_again("sam").render())),
@@ -2108,6 +2131,7 @@ fn pages() -> Vec<(&'static str, String)> {
                     is_approver: true,
                     mine: vec![Pending {
                         before: Some("Changed since it was last signed"),
+                        ticket: Some("INC-2041, before 5 pm".into()),
                         ..waiting("Restart-PrintSpooler.ps1", "Sam Riley", None)
                     }],
                     others: vec![

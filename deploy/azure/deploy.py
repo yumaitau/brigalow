@@ -217,6 +217,7 @@ FEATURES = {
     "tsa": "timestamps, so new signatures would stop working when the certificate expires",
     "webhook": "telling your other system when something happens",
     "windows-sandbox": "trying scripts on Windows",
+    "gb-a-day": "a daily upload limit that isn't 5 GB",
 }
 
 
@@ -299,6 +300,7 @@ def main():
     p.add_argument("--programs", action="store_true", help="let people upload .exe, .dll and .msi files; a person approves every one")
     p.add_argument("--windows-sandbox", action="store_true", help="also try scripts on Windows, when they use commands the Linux sandbox doesn't have. Build its image first. Scripts that only read Windows details can then be signed with no person reading them, unless --without-review is nothing")
     p.add_argument("--checks-at-once", type=int, choices=range(1, 21), default=6, metavar="1-20", help="how many files to check at once. Azure allows about 300 checks an hour unless Microsoft raises your limit, and 6 is enough to reach that")
+    p.add_argument("--gb-a-day", type=int, choices=range(1, 1001), metavar="1-1000", help="how many GB one person or build can send in 24 hours; 5 unless you choose. Make sure the database has room before you raise it: the template gives it 32 GB")
     p.add_argument("--tsa", help="folder with url, signer.pem and root.pem for an HTTPS RFC 3161 service")
     p.add_argument("--artifact-signing", help="JSON: url, root (PEM file) and profiles [{id, purpose, account, profile}]")
     p.add_argument("--sentinel", action="store_true", help="send the audit log to a Log Analytics table that Microsoft Sentinel can use")
@@ -743,6 +745,7 @@ key_version = {q(version(vault_key))}
 """ for key, purpose, vault_key in key_bindings(state)) + f"""
 [intake]
 checks_at_once = {a.checks_at_once}
+gb_a_day = {a.gb_a_day or 5}
 
 [intake.scanner]
 kind = "azure_container_instances"

@@ -521,7 +521,7 @@ async fn at_ten_01_store_isolation_and_atomic_audit() {
         compared: None,
     };
     search_tenant
-        .create_intake(&intake, b"Get-Date", None)
+        .create_intake(&intake, b"Get-Date", None, 5)
         .await
         .unwrap();
     sqlx::query("INSERT INTO brigalow.signing_keys (org_id,id,project_id) VALUES ($1,$2,$3)")
@@ -1293,13 +1293,16 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
         compared: None,
     };
     assert!(matches!(
-        tenant.create_intake(&intake, b"hello", None).await,
+        tenant.create_intake(&intake, b"hello", None, 5).await,
         Err(brigalow_store::Error::Invalid)
     ));
     intake.size = 5;
-    tenant.create_intake(&intake, b"hello", None).await.unwrap();
+    tenant
+        .create_intake(&intake, b"hello", None, 5)
+        .await
+        .unwrap();
     assert!(matches!(
-        tenant.create_intake(&intake, b"hello", None).await,
+        tenant.create_intake(&intake, b"hello", None, 5).await,
         Err(brigalow_store::Error::Conflict)
     ));
 

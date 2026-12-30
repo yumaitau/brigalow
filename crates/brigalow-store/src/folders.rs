@@ -442,6 +442,20 @@ impl Tenant {
         tx.commit().await?;
         Ok(rows.into_iter().collect())
     }
+    /// The ticket or change number that came with each upload, for the ones that had one.
+    pub async fn tickets(&self, uploads: &[Uuid]) -> Result<HashMap<Uuid, String>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT id, record->>'reference' FROM brigalow.script_intakes
+             WHERE org_id=$1 AND id=ANY($2) AND record->>'reference' IS NOT NULL",
+        )
+        .bind(self.org_id)
+        .bind(uploads)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().collect())
+    }
     /// Which folder each upload came from, for the ones that came from one.
     pub async fn sources(&self, uploads: &[Uuid]) -> Result<HashMap<Uuid, Source>, Error> {
         let mut tx = self.begin().await?;

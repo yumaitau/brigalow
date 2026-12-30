@@ -41,11 +41,58 @@ impl Code {
         };
         Self(text.lines().filter_map(line).collect())
     }
+    /// Whether there's a line in it that isn't in half the scripts there are. One that only sets itself up, and does nothing,
+    /// would otherwise look like every other script that starts the same way.
+    fn does_something(&self) -> bool {
+        const STARTS: [&str; 8] = [
+            "[cmdletbinding(",
+            "set-strictmode",
+            "$erroractionpreference=",
+            "$progresspreference=",
+            "$verbosepreference=",
+            "usingnamespace",
+            "=====",
+            "attributevb_",
+        ];
+        const WHOLE: [&str; 22] = [
+            "param(",
+            "param()",
+            "begin{",
+            "process{",
+            "end{",
+            "try{",
+            "}catch{",
+            "catch{",
+            "}finally{",
+            "finally{",
+            "}else{",
+            "else{",
+            "return",
+            "exit",
+            "exit0",
+            "exit1",
+            "optionexplicit",
+            "endsub",
+            "endfunction",
+            "endif",
+            "else",
+            "exitsub",
+        ];
+        // More than one thing on a line is never just setting up.
+        let usual = |l: &String| {
+            WHOLE.contains(&&**l)
+                || (!l.contains([';', '|', '(']) || l.starts_with('['))
+                    && STARTS.iter().any(|s| l.starts_with(s))
+                    && !l.contains([';', '|'])
+        };
+        !self.0.iter().all(usual)
+    }
     /// Whether every line of code in `old` is in this too. One or two ordinary lines turn up in unrelated scripts, so then
     /// this can't have much else in it.
     pub fn has_all_of(&self, old: &Self) -> bool {
+        let does_something = old.does_something();
         let (new, old) = (&self.0, &old.0);
-        !old.is_empty() && old.is_subset(new) && (old.len() > 2 || new.len() <= old.len() * 2)
+        does_something && old.is_subset(new) && (old.len() > 2 || new.len() <= old.len() * 2)
     }
 }
 
@@ -88,6 +135,20 @@ mod tests {
         assert!(has_all_of("Get-Date\nGet-Host\n", "Get-Date\n"));
         // But three together are, however much is around them.
         assert!(has_all_of(&format!("{long}a\nb\nc\n"), "a\nb\nc\n"));
+    }
+    #[test]
+    fn a_file_that_does_nothing_isnt_like_the_others() {
+        let usual = "[CmdletBinding()]\nparam(\n)\nSet-StrictMode -Version Latest\n$ErrorActionPreference = 'Stop'\ntry {\n} catch {\n}\n";
+        assert!(!has_all_of(&format!("{usual}Get-Date\nGet-Host\n"), usual));
+        // With one line of its own, it is.
+        let bad = format!("{usual}Remove-Item C:\\Backups -Recurse\n");
+        assert!(has_all_of(
+            &format!("{bad}Get-Date\nGet-Host\nGet-Item x\n"),
+            &bad
+        ));
+        let empty = "===== ThisWorkbook =====\nAttribute VB_Name = \"ThisWorkbook\"\nOption Explicit\nEnd Sub\n";
+        let other = format!("{empty}Shell \"x\"\n");
+        assert!(!Code::of_macros(&other).has_all_of(&Code::of_macros(empty)));
     }
     #[test]
     fn macros_have_their_own_comments() {
