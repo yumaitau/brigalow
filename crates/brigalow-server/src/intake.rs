@@ -375,6 +375,12 @@ pub(crate) async fn no_key(
     {
         return Ok(None);
     }
+    if crate::manage::setup(state, org).await?.is_some() {
+        return Ok(Some(NoKey {
+            heading: "Signing isn\u{2019}t set up yet",
+            why: "Brigalow has no working key or signing policies, so nothing can be signed.",
+        }));
+    }
     let tenant = state.store.tenant(org);
     let ended = crate::manage::ended_keys(&tenant).await?;
     let without = tenant.policies_without_a_key(&ended).await?;

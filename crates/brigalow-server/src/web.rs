@@ -1216,6 +1216,8 @@ pub(crate) struct HomeTemplate {
     pub can_manage: bool,
     /// Nothing works until there's a project, so its form is open until there is one.
     pub no_projects: bool,
+    /// What's left to do before anything can be signed, for the people who can do it.
+    pub setup_next: Option<&'static str>,
     pub uploads: Option<crate::intake::Summary>,
     /// For administrators, who'd otherwise go looking for these.
     pub daily: brigalow_store::intake::Daily,
@@ -1259,6 +1261,14 @@ pub async fn home(
             ),
             false => Default::default(),
         };
+    let p = &credential.principal;
+    let setup_next = match p.allows(Action::ManageKey) || p.allows(Action::ManageIdentity) {
+        true => crate::manage::setup(&state, org).await?.and_then(|steps| {
+            let next = steps.into_iter().find(|s| s.now)?;
+            Some(next.next)
+        }),
+        false => None,
+    };
     let clocks_apart = match credential.principal.allows(Action::ManageIdentity) {
         true => crate::manage::clocks_drift(auth::now(), tenant.clock().await?),
         false => None,
@@ -1272,6 +1282,7 @@ pub async fn home(
             request_id: Uuid::new_v4(),
             can_manage,
             no_projects,
+            setup_next,
             uploads,
             daily,
             old_list,

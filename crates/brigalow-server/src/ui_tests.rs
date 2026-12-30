@@ -1737,6 +1737,7 @@ fn overview(viewer: &str) -> HomeTemplate {
         request_id: Uuid::nil(),
         can_manage: viewer != "sam",
         no_projects: false,
+        setup_next: None,
         uploads: Some(Summary {
             all: viewer != "sam",
             recent: rows(viewer).into_iter().take(5).collect(),
@@ -2919,6 +2920,47 @@ fn pages() -> Vec<(&'static str, String)> {
             page.expiring_count = 1;
             render(page.render())
         }),
+        (
+            "overview-setup",
+            render(
+                HomeTemplate {
+                    shell: Shell { to_review: 0, to_admit: 0, ..administrator("overview") },
+                    setup_next: Some("get the key a certificate"),
+                    uploads: Some(Summary { all: true, recent: vec![] }),
+                    ..overview("priya")
+                }
+                .render(),
+            ),
+        ),
+        ("keys-setup", {
+            let key = signing_key(101, KeyState::Generated, Purpose::Intake);
+            let project = (key.project, "Internal scripts".to_string());
+            let mut fresh = key.clone();
+            (fresh.trust, fresh.anchor) = (TrustTier::Untrusted, None);
+            let mut page = crate::manage::keys_view(
+                Shell { role: "Key custodian".into(), ..administrator("keys") },
+                &[fresh.clone()],
+                std::slice::from_ref(&project),
+                None,
+                &Default::default(),
+                true,
+                NOW,
+                Default::default(),
+                None,
+            );
+            let used = [(project.0, "scripts-auto".to_string(), false)];
+            page.setup = crate::manage::setup_steps(&[fresh], &[], &used, false, false);
+            render(page.render())
+        }),
+        ("key-request", {
+            let mut key = signing_key(101, KeyState::Generated, Purpose::Intake);
+            (key.trust, key.anchor) = (TrustTier::Untrusted, None);
+            let mut page = key_page(&key, false);
+            page.certs.clear();
+            let line = "MIIEFjCCAn4CAQAwRTEoMCYGA1UEAwwfRXhhbXBsZSBEZXBhcnRtZW50IFNjcmlw\n";
+            page.csr_pem = Some(format!("-----BEGIN CERTIFICATE REQUEST-----\n{}-----END CERTIFICATE REQUEST-----\n", line.repeat(6)));
+            render(page.render())
+        }),
         ("key-detail", {
             render(key_page(&signing_key(101, KeyState::Certified, Purpose::Release), false).render())
         }),
@@ -2941,7 +2983,7 @@ fn pages() -> Vec<(&'static str, String)> {
             let mut policies = used.map(|(name, _)| upload_policy(200, name, &key));
             policies[1].id = Uuid::from_u128(201);
             let used = used.map(|(name, reviewed)| (key.project, name.to_string(), reviewed));
-            render(key_page(&key, false).with_in_use(&policies, &key, &used, NOW).with_waiting(3).with_signed(312, 12).render())
+            render(key_page(&key, false).with_in_use(&policies, &key, &used, NOW).with_waiting(3).with_signed(312, 12).with_computers().render())
         }),
         (
             "siem",
@@ -3198,6 +3240,42 @@ fn policies_named(off: bool, automatic: &str) -> String {
     )
     .render()
     .unwrap()
+}
+impl crate::manage::KeyTemplate {
+    fn with_computers(mut self) -> Self {
+        let one = |what, store, file: &str, name: &str| crate::manage::ForComputers {
+            name: name.into(),
+            what,
+            store,
+            file: file.into(),
+            link: "data:application/pkix-cert;base64,MIIB".into(),
+        };
+        let (root, issuing) = (
+            "CN=Example Root,O=Example Department",
+            "CN=Example Issuing CA,O=Example Department",
+        );
+        self.for_computers = vec![
+            one(
+                "Your authority\u{2019}s root",
+                "Trusted Root Certification Authorities",
+                "root.cer",
+                root,
+            ),
+            one(
+                "Issuing certificate",
+                "Intermediate Certification Authorities",
+                "issuing-1.cer",
+                issuing,
+            ),
+            one(
+                "Signing certificate",
+                "Trusted Publishers",
+                "signing.cer",
+                "CN=Example Department Script Signing,O=Example Department",
+            ),
+        ];
+        self
+    }
 }
 fn key_page(record: &KeyRecord, managed: bool) -> crate::manage::KeyTemplate {
     let mut page = crate::manage::key_detail_view(
@@ -4297,6 +4375,7 @@ fn help_puts_your_own_guides_first() {
         [
             "review",
             "people",
+            "certificate",
             "keys",
             "policies",
             "audit",
@@ -4610,7 +4689,7 @@ fn keys_and_policies_pages_say_what_each_thing_does_before_someone_does_it() {
         "key-detail",
         &[
             ">Create certificate request<",
-            ">Import certificate<",
+            ">Load certificate<",
             ">Activate key<",
             ">Disable key<",
             "Disable this key for good?",
@@ -4709,6 +4788,62 @@ fn a_replaced_key_stops_asking_to_be_replaced() {
     let after = page(&[key.key.id]);
     assert_eq!((after.expiring_count, after.rows[0].expiry_tone), (0, ""));
     assert_eq!(after.rows[0].expiry_label, "Expires in 9 days");
+}
+/// Someone who's never done this sees what's next, and it's gone once files can be signed.
+#[test]
+fn at_key_09_a_new_site_says_what_is_left_before_anything_can_be_signed() {
+    let key = |state| signing_key(1, state, Purpose::Intake);
+    let used = [
+        (key(KeyState::Active).project, "uploads".to_string(), false),
+        (
+            key(KeyState::Active).project,
+            "uploads-reviewed".to_string(),
+            true,
+        ),
+    ];
+    let next = |keys: &[KeyRecord], policies: &[brigalow_core::policy::Policy]| {
+        crate::manage::setup_steps(keys, policies, &used, false, false)
+            .map(|steps| steps.iter().find(|s| s.now).unwrap().title)
+    };
+    assert_eq!(next(&[], &[]), Some("Add the key"));
+    let get = Some("Get it a certificate");
+    assert_eq!(next(&[key(KeyState::Generated)], &[]), get);
+    // Loaded, but from an authority that the server doesn't know.
+    let mut stranger = key(KeyState::Certified);
+    (stranger.trust, stranger.anchor) = (TrustTier::Untrusted, None);
+    stranger.chain = vec![vec![1]];
+    assert_eq!(next(&[stranger], &[]), get);
+    let active = key(KeyState::Active);
+    let made = |name| upload_policy(200, name, &active);
+    let mut both = [made("uploads"), made("uploads-reviewed")];
+    both[1].approval = Some(brigalow_core::approvals::Rule {
+        approvers: vec!["role:approver".into()],
+        required: 1,
+        ttl_seconds: 604_800,
+    });
+    // Both at once: nobody has to wait until every computer has the certificates.
+    let say = Some("Have your computers trust it");
+    let steps = crate::manage::setup_steps(std::slice::from_ref(&active), &[], &used, false, false);
+    let now = steps.unwrap().iter().filter(|s| s.now).count();
+    assert_eq!(now, 2);
+    assert_eq!(next(std::slice::from_ref(&active), &both[..1]), say);
+    assert_eq!(next(std::slice::from_ref(&active), &both), None);
+    // Somebody turned the wrong one off before anything was signed, and starts again.
+    let again = [
+        key(KeyState::Disabled),
+        signing_key(2, KeyState::Generated, Purpose::Intake),
+    ];
+    assert_eq!(next(&again, &[]), get);
+    // Once anything has been signed, a key that was turned off has a message of its own. So has a second project whose
+    // policies aren't there yet. A site where nobody uploads has nothing to set up.
+    let steps = crate::manage::setup_steps;
+    assert!(steps(&[key(KeyState::Disabled)], &both, &used, true, false).is_none());
+    let mut two = used.to_vec();
+    two.push((Uuid::from_u128(77), "uploads".into(), false));
+    assert!(steps(std::slice::from_ref(&active), &both, &two, false, false).is_none());
+    assert!(steps(&[], &[], &[], false, false).is_none());
+    let microsoft = steps(&[key(KeyState::Generated)], &[], &used, false, true).unwrap();
+    assert!(microsoft[1].detail.contains("nothing to send"));
 }
 #[test]
 fn a_certificate_that_renews_itself_never_asks_anyone_to_renew_it() {

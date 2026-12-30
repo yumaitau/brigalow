@@ -43,7 +43,7 @@
 <div class="actions"><button data-slot="button" type="submit">Open release window</button></div>
 </form>
 </details>{% else if !can_manage_keys %}<p class="hint">Only a key custodian can open or close release windows.</p>{% endif %}
-{% if can_manage_projects %}<details class="panel disclosure"{% if entered.any() || policies.is_empty() %} open{% endif %}>
+{% if can_manage_projects %}<details class="panel disclosure"{% if entered.any() || policies.is_empty() || !missing.is_empty() %} open{% endif %}>
 <summary><h2>Create a policy</h2></summary>
 {% if !active_keys.is_empty() %}<p class="panel-body">You can’t change or delete a policy, so check it before you create it.</p>{% endif %}
 {% if active_keys.is_empty() %}<p class="empty">You need an active key first. A key custodian can add one on <a href="/orgs/{{ shell.org }}/keys">Keys</a>.</p>{% else %}<form method="post" action="/orgs/{{ shell.org }}/policies" class="panel-body form"><input type="hidden" name="csrf" value="{{ shell.csrf }}">

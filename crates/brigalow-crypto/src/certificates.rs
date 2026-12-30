@@ -151,6 +151,109 @@ pub fn validate_chain(
         Err(_) => Err(Error::Certificate),
     }
 }
+/// The certificates in a PKCS #7 file (`.p7b`), which is how Microsoft's authority sends a whole chain. `None` if it isn't one.
+pub fn bundled(der: &[u8]) -> Option<Vec<Vec<u8>>> {
+    use ::cms::{cert::CertificateChoices, content_info::ContentInfo, signed_data::SignedData};
+    let info = ContentInfo::from_der(der).ok()?;
+    let signed: SignedData = info.content.decode_as().ok()?;
+    let all = signed.certificates?.0;
+    all.iter()
+        .map(|c| match c {
+            CertificateChoices::Certificate(c) => c.to_der().ok(),
+            _ => None,
+        })
+        .collect()
+}
+fn subject(c: &Certificate) -> String {
+    c.tbs_certificate
+        .subject
+        .to_string()
+        .chars()
+        .take(200)
+        .collect()
+}
+/// Puts what an authority sent in the order signing needs: the certificate for this key, then whoever issued it, and so on
+/// up. Of several for this key, it takes one that nothing is wrong with. Of several issuers with one name, it keeps them all,
+/// and `validate_chain` finds the right one. A root isn't kept, because every computer has its own copy. If none is for this
+/// key, it says so in plain words.
+pub fn arrange(
+    public_key: &[u8],
+    all: &[Vec<u8>],
+    at: u64,
+) -> std::result::Result<Vec<Vec<u8>>, String> {
+    let read: Vec<(&Vec<u8>, Certificate)> = all
+        .iter()
+        .filter_map(|der| Some((der, Certificate::from_der(der).ok()?)))
+        .collect();
+    let ours = |c: &Certificate| {
+        let key = c.tbs_certificate.subject_public_key_info.to_der();
+        key.is_ok_and(|k| k == public_key)
+    };
+    let mine: Vec<usize> = (0..read.len()).filter(|i| ours(&read[*i].1)).collect();
+    let good = |i: &&usize| mistake(std::slice::from_ref(read[**i].0), at).is_none();
+    let Some(leaf) = mine.iter().find(good).or(mine.first()) else {
+        let names: Vec<_> = read
+            .iter()
+            .take(3)
+            .map(|(_, c)| format!("\u{201c}{}\u{201d}", subject(c)))
+            .collect();
+        return Err(format!(
+            "None of these is for this key: {}. The one you need was issued from the certificate request made on this page. If you only have the issuer\u{2019}s certificates, ask for yours too.",
+            names.join(", ")
+        ));
+    };
+    let mut path = vec![*leaf];
+    let mut next = 0;
+    while next < path.len() {
+        let issuer = &read[path[next]].1.tbs_certificate.issuer;
+        for (i, (_, c)) in read.iter().enumerate() {
+            let c = &c.tbs_certificate;
+            if c.subject == *issuer && c.issuer != c.subject && !path.contains(&i) {
+                path.push(i);
+            }
+        }
+        next += 1;
+    }
+    Ok(path.into_iter().map(|i| read[i].0.clone()).collect())
+}
+/// What's wrong with the certificate itself, for the mistakes authorities and people make most. It only explains a refusal
+/// by `validate_chain`, and never makes anything acceptable.
+pub fn mistake(chain: &[Vec<u8>], at: u64) -> Option<String> {
+    let leaf = Certificate::from_der(chain.first()?).ok()?;
+    let tbs = &leaf.tbs_certificate;
+    if let Ok(Some((_, c))) = tbs.get::<x509_cert::ext::pkix::BasicConstraints>() {
+        if c.ca {
+            return Some("This is a certificate for an authority, not for signing files. Ask for a code signing certificate.".into());
+        }
+    }
+    let code: der::asn1::ObjectIdentifier = "1.3.6.1.5.5.7.3.3".parse().ok()?;
+    let usage = tbs.get::<x509_cert::ext::pkix::ExtendedKeyUsage>().ok()?;
+    if !usage.is_some_and(|(_, eku)| eku.0.contains(&code)) {
+        return Some("This certificate isn\u{2019}t for signing code. Your authority probably used the wrong kind, such as one for a website. Ask them to issue it again from the same request, as a code signing certificate.".into());
+    }
+    if let Ok(Some((_, usage))) = tbs.get::<x509_cert::ext::pkix::KeyUsage>() {
+        if !usage.digital_signature() {
+            return Some("This certificate doesn\u{2019}t allow digital signatures. Ask your authority to issue it again from the same request, with the key usage Digital Signature.".into());
+        }
+    }
+    let seconds = |t: &x509_cert::time::Time| t.to_unix_duration().as_secs();
+    if at > seconds(&tbs.validity.not_after) {
+        return Some(
+            "This certificate has ended. Ask your authority for a new one, from the same request."
+                .into(),
+        );
+    }
+    if at < seconds(&tbs.validity.not_before) {
+        return Some("This certificate isn\u{2019}t valid yet. Wait until the time it starts. If it should have started, check the server\u{2019}s clock.".into());
+    }
+    None
+}
+/// Whoever issued the last certificate in an ordered chain. That's what's missing if the server doesn't know who issued it.
+pub fn unknown_issuer(chain: &[Vec<u8>]) -> Option<String> {
+    let last = Certificate::from_der(chain.last()?).ok()?;
+    let name = last.tbs_certificate.issuer.to_string();
+    Some(name.chars().take(200).collect())
+}
 pub fn release_allowed(tier: TrustTier) -> bool {
     matches!(tier, TrustTier::Private | TrustTier::ExternalCa)
 }

@@ -33,7 +33,7 @@ impl Topic {
         }
     }
 }
-pub(crate) const TOPICS: [Topic; 20] = [
+pub(crate) const TOPICS: [Topic; 21] = [
     Topic {
         slug: "start",
         title: "How Brigalow works",
@@ -88,6 +88,11 @@ pub(crate) const TOPICS: [Topic; 20] = [
         slug: "people",
         title: "Manage people\u{2019}s access",
         needs: Action::ManageIdentity,
+    },
+    Topic {
+        slug: "certificate",
+        title: "Get a signing certificate",
+        needs: Action::ManageKey,
     },
     Topic {
         slug: "keys",
@@ -432,6 +437,12 @@ pub async fn copy_js() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("../static/copy.js"),
+    )
+}
+pub async fn certificate_js() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("../static/certificate.js"),
     )
 }
 const SENDER: &str = "Send-ForSigning.ps1";
