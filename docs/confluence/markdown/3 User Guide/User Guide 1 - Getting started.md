@@ -40,9 +40,9 @@ Your role is shown under your name, at the top right. You can have more than one
 | **Sign-in didn’t finish** | It took more than five minutes, or the browser used the wrong account | Choose **Use a different account** and try again |
 | The page won’t load | Your network may not be allowed to reach it | Connect to your work network or VPN, or ask your IT team |
 
-![What you see if nobody has given you a role. Your own account name shows in the gap](images/windows-lab-no-access-message.png)
+![What you see if nobody has given you a role. It names the account you used](images/no-access.png)
 
-*Figure 2. What you see if nobody has given you a role. Your own account name shows in the gap*
+*Figure 2. What you see if nobody has given you a role. It names the account you used*
 
 You stay signed in for up to an hour. If you’re on a shared computer, sign out of Brigalow and of your work account when you finish.
 

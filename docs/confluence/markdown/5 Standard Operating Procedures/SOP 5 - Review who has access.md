@@ -34,7 +34,7 @@
 
     For another period, or to count something else, use **Download for Excel** on **Signed files**.
 
-6.  **See whether a rule was loosened for a while.** Open **Audit log**, choose **Keys and settings**, and set **From** to the last review. Ask about every new policy, and every **Started with different rules** you can’t match with a change. Somebody who loosens a rule and puts it back leaves two of those. If you find that, look in **Signed files** at what was signed in between.
+6.  **See whether a rule was loosened for a while.** Open **Audit log**, choose **Keys and settings**, then **Filter**, set **From** to the last review, and choose **Show**. Ask about every new policy, and every **Started with different rules** you can’t match with a change. Somebody who loosens a rule and puts it back leaves two of those. If you find that, look in **Signed files** at what was signed in between.
 
     **Then look for approvers who only had the role for a moment.** In the spreadsheet from **Signed files**, filter the last column, **Approvers who got or lost the role within a week**, for anything that isn’t empty. Ask about each one you can’t match with somebody starting, leaving or covering. It doesn’t show roles from a group, so check who joined the approvers’ group in Entra ID’s audit log too.
 

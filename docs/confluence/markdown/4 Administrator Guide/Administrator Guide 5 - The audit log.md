@@ -14,7 +14,7 @@ Every important action adds an entry: sign-ins, uploads, results, decisions, dow
 
 1.  Open **Audit log**.
 2.  Type a person’s name, a file’s name or a ticket number, then choose **Search**.
-3.  To look at a period, set **From** and **To** before you search.
+3.  To look at a period, choose **Filter**, set **From** and **To**, then choose **Show**. To see every date again, choose the dates above the list.
 4.  Choose **Decisions**, **Sign-ins and access** or another filter to narrow it down.
 5.  Choose **Entry** and its number to see everything that was stored.
 6.  To keep or hand over what you found, choose **Download for Excel**. It has every entry that matches your search, the dates and the filter, oldest first, not only the ones on the page. **Download as evidence** is always the whole log, because part of it can’t be checked.
@@ -31,7 +31,7 @@ Assessors often ask for this first. **Signed files** lists every file Brigalow h
 
 1.  Open **Scripts** and choose **Signed files** at the top.
 2.  Choose **Automatic checks only** for files nobody read before they were signed, or **Approved by a person** for the rest.
-3.  To look at a period, set **From** and **To** before you search. You can also search for a file’s name, a ticket number, the person who uploaded it, or a pipeline’s repository. If you have a copy from a computer, search for its SHA-256 from `Get-FileHash`. That finds the original or the signed copy, unless someone has changed the file since. Files signed for a build system aren’t on this list.
+3.  To look at a period, choose **Filter**, set **From** and **To**, then choose **Show**. To see every date again, choose the dates above the list. You can also search for a file’s name, a ticket number, the person who uploaded it, or a pipeline’s repository. If you have a copy from a computer, search for its SHA-256 from `Get-FileHash`. That finds the original or the signed copy, unless someone has changed the file since. Files signed for a build system aren’t on this list.
 4.  Choose **Download for Excel** for everything the search found. It has the approvers’ full names, the ticket number, what the checks found, when it was last checked again, and the fingerprint of each original. Near the end are the rules each file was signed under: **Policy**, **Approvals needed**, and **What was signed without a person then**, which says **Not known** for files from before version 1.85. Then **Downloaded by** has everybody who has downloaded the signed copy, and each build that did. After it comes **Approvers who got or lost the role within a week**. These five are empty for people who only upload. The last column, **Checked by**, has the version of Brigalow that checked the file, and a short code for its rules. It says **Not known** for files from before version 1.103, because Brigalow didn’t keep that yet.
 
 **To check a few files at random,** open each one from the **Link** column. Its page says who uploaded it and who approved it, when, and what the checks found. **The rules it was signed under** has the policy, how many approvals that needed, and what Brigalow signed without a person on that day, even if the rules have changed since. You see that as an auditor, administrator or reviewer. Brigalow knows who uploaded a file, not who wrote it. For that, ask them, or look at the ticket.

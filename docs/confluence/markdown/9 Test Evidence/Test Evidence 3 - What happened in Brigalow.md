@@ -1,5 +1,7 @@
 # Test Evidence 3 - What happened in Brigalow
 
+The pictures here show Brigalow as it looked during these tests. It has looked different since version 1.105, and does the same.
+
 ## 3.1 Getting access
 
 Each person signed in with their own password and authenticator code. At first, Brigalow let nobody in except Priya.

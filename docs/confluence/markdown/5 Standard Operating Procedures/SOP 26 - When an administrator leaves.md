@@ -14,7 +14,7 @@ An administrator can leave a way back without breaking a rule: a role for a seco
 **In Brigalow**
 
 1.  Block them, as in SOP 3. Their sessions and the API tokens they made stop straight away.
-2.  Open **Audit log**, choose **Sign-ins and access**, and search for their name. Set **From** to at least three months ago. Look at every **Changed access** entry, and ask of each person:
+2.  Open **Audit log**, choose **Sign-ins and access**, and search for their name. Choose **Filter**, set **From** to at least three months ago, and choose **Show**. Look at every **Changed access** entry, and ask of each person:
     - Do they really work here, and did somebody ask for that role?
     - Is it a second account of the person who’s leaving?
 

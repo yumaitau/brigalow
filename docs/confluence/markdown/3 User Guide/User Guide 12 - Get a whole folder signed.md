@@ -28,7 +28,7 @@ If yours is bigger, send the folders inside it one at a time, or use a script (s
 
 2.  Choose **Choose a folder** and pick yours.
 
-    ![Brigalow counts what it can check before it sends anything](images/folders-choose.png)
+    ![Brigalow counts what it can check before it sends anything](images/folder-choose.png)
 
     *Figure 1. Brigalow counts what it can check before it sends anything*
 
