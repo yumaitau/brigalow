@@ -41,6 +41,8 @@ const MOST_BYTES: i64 = 8 * 1_048_576;
 static RULES: LazyLock<String> = LazyLock::new(|| {
     let mut hash = Sha256::new();
     hash.update(brigalow_core::macros::RULES);
+    // So that an upgrade has everything read again, if there's more to keep than before.
+    hash.update(crate::needs::STARTS.to_be_bytes());
     for part in office::RULES.iter().chain(&program::RULES) {
         hash.update(part);
     }
@@ -92,6 +94,14 @@ pub async fn run(state: AppState, org: Uuid) {
         // New rules arrive with a new sandbox image, and that restarts the server. So this is soon enough.
         let looked = tokio::time::timeout(LONGEST, look(&state, org)).await;
         let looked = looked.unwrap_or(Err("took_too_long"));
+        let service = state.intake.as_ref();
+        if let (Err(_), Some(service)) = (looked, service) {
+            // Whoever asked can ask again. If these stayed on the list, they'd be tried without a pause, ahead of all others.
+            let waiting = service.still_asked(org);
+            let mut asked = service.asked();
+            let failed = Asked::Failed(crate::auth::now());
+            asked.extend(waiting.into_iter().map(|id| ((org, id), failed)));
+        }
         let wait = match looked {
             Ok(Turn::Looked) => Duration::from_secs(5),
             Ok(Turn::Busy) => Duration::from_secs(60),
@@ -102,7 +112,6 @@ pub async fn run(state: AppState, org: Uuid) {
             }
         };
         // Somebody is waiting for the files that a reviewer has asked for.
-        let service = state.intake.as_ref();
         let asked = || service.is_some_and(|s| !s.still_asked(org).is_empty());
         let mut left = wait;
         while !left.is_zero() && (looked == Ok(Turn::Busy) || !asked()) {
@@ -120,6 +129,8 @@ pub(crate) struct Older {
     pub waiting: usize,
     /// When that was last tried, if it didn't work.
     pub failed: Option<When>,
+    /// The sandbox that read them again is older than this server, so it couldn't say either.
+    pub old_sandbox: bool,
     pub can_ask: bool,
     /// Where the button goes.
     pub link: String,
@@ -140,12 +151,13 @@ impl Older {
         let how: Vec<Asked> = how.flatten().copied().collect();
         let failed = how.iter().filter_map(|h| match h {
             Asked::Failed(at) => Some(*at),
-            Asked::Waiting => None,
+            Asked::Waiting | Asked::OldSandbox => None,
         });
         Ok(Self {
             gone: files.iter().filter(|(.., gone)| *gone).count(),
             waiting: how.iter().filter(|h| **h == Asked::Waiting).count(),
             failed: failed.max().map(When),
+            old_sandbox: how.contains(&Asked::OldSandbox),
             files: files.into_iter().map(|(id, name, _)| (id, name)).collect(),
             can_ask,
             link,
@@ -375,6 +387,10 @@ pub async fn look(state: &AppState, org: Uuid) -> std::result::Result<Turn, &'st
         }
     };
     let kit = format!("{}, Brigalow {}", answer.kit, *RULES);
+    // An older image reads them, but can't say more than the one before.
+    let enough = rules
+        .as_ref()
+        .is_some_and(|r| r.starts >= crate::needs::STARTS);
     let by = crate::intake::by_this(rules);
     let mut new = 0;
     for file in &due {
@@ -387,7 +403,8 @@ pub async fn look(state: &AppState, org: Uuid) -> std::result::Result<Turn, &'st
         let choice = takes_in(state, org, file.project).without_review;
         let ours = ours.map_or(&[][..], Vec::as_slice);
         let later = said.and_then(|s| s.later(&file.name, file.read, choice, &file.tried, ours));
-        let starts = said.filter(|_| older.contains(&file.id)).map(|said| {
+        let old = older.contains(&file.id);
+        let starts = said.filter(|_| old && enough).map(|said| {
             let found = said.findings.iter().map(|f| f.detail.clone());
             let found = found.filter(|f| crate::needs::matters(f)).collect();
             Starts {
@@ -398,7 +415,13 @@ pub async fn look(state: &AppState, org: Uuid) -> std::result::Result<Turn, &'st
         let finished = matches!(look, Look::Finished(_));
         let saved = tenant.save_again(file, look, later.as_ref(), starts.as_ref());
         new += usize::from(saved.await.map_err(|_| "database")?);
-        answered(file.id, finished);
+        if finished && old && !enough {
+            if let Some(how) = service.asked().get_mut(&(org, file.id)) {
+                *how = Asked::OldSandbox;
+            }
+        } else {
+            answered(file.id, finished);
+        }
     }
     if new > 0 {
         tracing::warn!(new, "signed files need another look");

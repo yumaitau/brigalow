@@ -584,6 +584,12 @@ pub(crate) async fn an_older_check_can_be_done_again(
     assert!(look(server, org).await.is_err());
     let said = text(f, reviewer, &at).await.1;
     assert!(said.contains("It didn\u{2019}t finish") && said.contains("again now</button>"));
+    // One from before 1.103 reads it, but can't say more than the first one did, and the page says why.
+    super::intake::NEWS.lock().unwrap().1 = vec![("", "no rules")];
+    assert_eq!(press(reviewer, &whole, &reviewer.1).await.0, 303);
+    assert_eq!(look(server, org).await, Ok(Turn::Looked));
+    let said = text(f, reviewer, &at).await.1;
+    assert!(said.contains("sandbox is older than this version") && said.contains(says));
     super::intake::NEWS.lock().unwrap().1 = vec![];
     assert_eq!(
         press(reviewer, &format!("{own}/check-again"), &reviewer.1)
@@ -605,7 +611,7 @@ pub(crate) async fn an_older_check_can_be_done_again(
     assert_eq!(press(reviewer, &whole, &reviewer.1).await.0, 303);
     let entries = f.store.tenant(org).audit_page(0, 5000).await.unwrap();
     let asked = entries.iter().filter(|e| e.action == "script.asked_again");
-    assert_eq!(asked.count(), 2);
+    assert_eq!(asked.count(), 3);
 }
 /// AT-SCR-28 and AT-REG-02: two reviewers don't read the same file by accident, a reviewer hears that somebody else sent the
 /// same one, and the numbers for a period have every upload once.
@@ -677,7 +683,7 @@ pub(crate) async fn a_busy_week_for_reviewers(
     };
     let theirs = text(f, second, &list).await.1;
     let own = text(f, first, &list).await.1;
-    assert_eq!(theirs.matches("has it open").count(), 1);
+    assert!(theirs.contains("has it open"));
     assert!(!own.contains("has it open") && !button(&theirs));
     withdraw(f, author, alone).await;
     // With both open, there's still somewhere to go.

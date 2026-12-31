@@ -356,7 +356,7 @@ A reviewer has a question, the script is urgent, and its author is on leave. Bri
 2. If you can't reach them, ask their team who else knows the script. **Don't approve it because it's urgent.** If nobody can explain a line, that's a reason to say no.
 3. Ask that person to upload the script themselves, from their own copy, with the same ticket number. Then they answer for it, and the audit log says so. They can take out the part that nobody can explain.
 4. Read theirs and decide. If it's the same file, the page says that somebody else has sent it too.
-5. Reject the first one, and write what happened, such as "Signed for Devi instead, INC-9001". The author reads that when they're back, and it's off everyone's list.
+5. Reject the first one, and say why, such as "Not needed any more. INC-9001 was dealt with while you were away. Ask your team for the signed copy". The author reads that when they're back, and it's off everyone's list.
 
 **If you're the colleague:** you can't open the author's upload, because people who only upload see their own files. Get the script from where your team keeps it, such as Git. If the only copy is in Brigalow, a reviewer can choose **Download the original** and give it to you.
 
@@ -617,7 +617,7 @@ Most emoji aren't marked. One that's made by joining others, such as a family, i
 
 ![Another reviewer has this file open](images/opened-by.png){.part}
 
-**If somebody else has sent the same file,** the page says so, and whether theirs has been signed since. That happens when a colleague steps in for somebody. Nothing in it is different, but each request needs its own decision. Approve this one if its author still needs a signed copy. If not, reject it and say that the other one is signed.
+**If somebody else has sent the same file,** the page says so, and whether theirs has been signed since. That happens when a colleague steps in for somebody. Nothing in it is different, but each request needs its own decision. Approve this one if its author still needs a signed copy. If not, reject it and say that it isn't needed any more. If a build sent it and still needs it, approve it: a file that a reviewer rejected stays rejected for that build.
 
 ![The same file has been signed since, for a colleague](images/same-file.png){.part}
 
@@ -1514,6 +1514,7 @@ Before version 1.102, the checks only noted **that** a script starts something w
 - **A reviewer can have it done now.** Choose **Check them again now** on the folder's page, or **Check it again now** on one script's page. It takes a few minutes, or longer if people's uploads are waiting. You need to be one of the project's reviewers.
 - **Nothing that was decided changes.** Brigalow only reads the files, and never runs them. The signature, the approval and what the first checks found stay as they are. It's the same look as every day, so if it finds something harmful, the file is blocked, as it would have been that night.
 - **If it says that the last try didn't finish,** the part that checks files was busy or broken. Choose the button again later. Brigalow also tries again by itself.
+- **If it says that the script sandbox is too old,** your administrator has to build its image again (SOP 12). Until then, no check can say more.
 - **If Brigalow has deleted its copy,** it can't read it again. Send the folder again if you still need those files.
 
 ## Use the signed copies

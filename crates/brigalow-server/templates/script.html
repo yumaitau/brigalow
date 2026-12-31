@@ -56,7 +56,7 @@
 {% endif %}
 {% if let Some((other, who, signed)) = &twin %}
 <section class="panel" data-tone="warn" aria-labelledby="twin-heading">
-<div class="panel-header panel-header-row"><div><h2 id="twin-heading">{% if signed.is_some() %}The same file has been signed since, for somebody else{% else %}Somebody else has sent the same file{% endif %}</h2><p>{% if let Some(at) = signed %}It came from {{ who }}, and was signed on {{ at }}. Nothing in it is different. If whoever sent this one still needs a signed copy, approve it. If not, reject it and say that the other one is signed, so that nobody waits for it.{% else %}It came from {{ who }}, and it’s waiting too. Nothing in it is different, but each one needs a decision of its own.{% endif %}</p></div><a data-slot="button" href="/orgs/{{ shell.org }}/scripts/{{ other }}">See the other one</a></div>
+<div class="panel-header panel-header-row"><div><h2 id="twin-heading">{% if signed.is_some() %}The same file has been signed since, for somebody else{% else %}Somebody else has sent the same file{% endif %}</h2><p>{% if let Some(at) = signed %}It came from {{ who }}, and was signed on {{ at }}. Nothing in it is different. If whoever sent this one still needs a signed copy, approve it. If not, reject it and say that it isn’t needed any more, so that nobody waits for it. A build that needs this file has to have it approved, because a rejected one stays rejected.{% else %}It came from {{ who }}, and it’s waiting too. Nothing in it is different, but each one needs a decision of its own.{% endif %}</p></div><a data-slot="button" href="/orgs/{{ shell.org }}/scripts/{{ other }}">See the other one</a></div>
 </section>
 {% endif %}
 {% if let Some((other, at)) = &newer %}

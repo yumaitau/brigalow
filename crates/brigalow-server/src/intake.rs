@@ -149,6 +149,8 @@ const READING_IT: i64 = 30 * 60;
 pub enum Asked {
     Waiting,
     Failed(i64),
+    /// It was read again, by a sandbox that's too old to say more.
+    OldSandbox,
 }
 /// How many scripts to try on Windows at a time, and how many in all can be waiting or running. A folder can have
 /// thousands, and a person can decide without this.

@@ -60,7 +60,7 @@ async fn look_again(headers: HeaderMap, Json(input): Json<Value>) -> (StatusCode
     let files: Vec<Value> = files.iter().map(look).collect();
     let mut answer =
         json!({"version":1,"nonce":input["nonce"],"kit":format!("rules {kit}"),"files":files});
-    if input["rules"] == true {
+    if input["rules"] == true && !news.contains(&("", "no rules")) {
         answer["rules"] = json!({"id":format!("later{kit}"),"starts":2});
     }
     (StatusCode::OK, Json(answer))

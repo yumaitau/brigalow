@@ -70,7 +70,9 @@ fn vague(said: &str) -> bool {
     let runs = said
         .strip_prefix("Runs ")
         .and_then(|s| s.split_once(BEFORE));
-    bare || runs.is_some_and(|(name, _)| STARTERS.contains(&name))
+    // As its author typed it, and PowerShell doesn't mind capitals.
+    let starter = |name: &str| STARTERS.iter().any(|s| s.eq_ignore_ascii_case(name));
+    bare || runs.is_some_and(|(name, _)| starter(name))
 }
 /// Whether an older check noticed that this starts something, and may not have kept what. A few things have only been said since
 /// 1.102, so they show which rules it was even where nobody kept that.
@@ -670,6 +672,8 @@ mod tests {
             process.clone(),
             format!("Runs Start-Process, {RUNS} (3 times)"),
             format!("Runs Start-Job, {RUNS}"),
+            format!("Runs start-process, {RUNS}"),
+            format!("Runs START-JOB, {RUNS}"),
             format!("Runs Start-ThreadJob, {RUNS}"),
             format!("Runs Invoke-Command, {RUNS}"),
             format!("Runs Import-Module, {RUNS}"),

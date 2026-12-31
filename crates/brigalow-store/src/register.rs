@@ -404,10 +404,11 @@ impl Tenant {
         // From the end of the checks to the last decision, whoever's it was. An author who takes a file back hasn't decided it.
         let (half, longest) = sqlx::query_as(
             "SELECT floor(percentile_cont(0.5) WITHIN GROUP (ORDER BY t.took))::bigint, floor(max(t.took))::bigint FROM (
-                 SELECT extract(epoch FROM max(d.decided_at) - greatest(i.checked_at, i.created_at)) AS took
+                 SELECT extract(epoch FROM greatest(max(d.decided_at), max(c.decided_at)) - greatest(i.checked_at, i.created_at)) AS took
                  FROM brigalow.script_intakes i
-                 JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id AND r.state<>'awaiting_approval'
+                 JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id AND r.state NOT IN ('awaiting_approval','expired')
                  JOIN brigalow.approval_decisions d ON d.org_id=r.org_id AND d.request_id=r.id AND d.actor<>i.submitter
+                 LEFT JOIN brigalow.changed_minds c ON c.org_id=d.org_id AND c.request_id=d.request_id AND c.actor=d.actor
                  WHERE i.org_id=$1 AND ($2::bigint IS NULL OR i.created_at >= to_timestamp($2))
                    AND ($3::bigint IS NULL OR i.created_at < to_timestamp($3))
                  GROUP BY i.id, i.checked_at, i.created_at) t",

@@ -1607,6 +1607,7 @@ fn older_check(files: usize, waiting: usize) -> crate::again::Older {
         gone: 0,
         waiting,
         failed: None,
+        old_sandbox: false,
         can_ask: true,
         link: "/check-again".into(),
     }
@@ -2522,7 +2523,7 @@ fn pages() -> Vec<(&'static str, String)> {
                 let mut page = folder("sam", &[Sample::Approved, Sample::Rejected, Sample::Signed], "all");
                 page.unmet = vec![];
                 let mut older = older_check(3, 2);
-                (older.can_ask, older.gone) = (false, 1);
+                (older.can_ask, older.gone, older.old_sandbox) = (false, 1, true);
                 page.older = Some(older);
                 page.render()
             }),
@@ -4540,6 +4541,7 @@ fn at_fld_10_a_folder_warns_about_signed_files_that_need_others() {
         let page = page_named(name);
         assert!(texts.iter().all(|t| page.contains(t)), "{name}");
     }
+    assert!(page_named("folder-older-waiting").contains("sandbox is older than this version"));
     assert!(!page_named("folder-older-waiting").contains("again now</button>"));
     assert!(
         page_named("script-older").contains("Not known. Brigalow keeps this since version 1.103")

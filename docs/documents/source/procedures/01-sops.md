@@ -706,7 +706,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
 
 **Check it worked.** `/healthz` says `ok`, a harmless script gets signed (after someone approves it, if a person reads every script), a risky one waits for review, and the SIEM page says **Up to date**. If you've turned on Office macros or programs, the **Scripts** page still accepts them.
 
-**A day after upgrading from a version before 1.102,** folders with files that aren't signed may still say that an older version checked some of the others. Brigalow reads signed files again within about a day, and that goes away by itself. A reviewer can have it done sooner (*User Guide*, guide 12). If it's still there after two days, look at when a file was last **Checked again** on its page, and see *When something goes wrong*.
+**For about a day after upgrading from 1.102 or earlier,** folders with files that aren't signed may say that an older version checked some of the others. Brigalow reads signed files again within about a day, and that goes away by itself. A reviewer can have it done sooner (*User Guide*, guide 12). If it's still there after two days, look at when a file was last **Checked again** on its page, and see *When something goes wrong*.
 
 **If the new version doesn't start,** the command says so after five minutes. Azure keeps the old one running, with its old settings. **Don't leave it like that if the upgrade changed the database,** because the old version can't start again once it stops. Look at the messages in Log Analytics, fix the setting and run `app-command` again.
 
