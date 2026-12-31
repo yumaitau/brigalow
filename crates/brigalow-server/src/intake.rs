@@ -113,6 +113,8 @@ fn places(kind: Kind, size: usize, all: u32) -> u32 {
 fn for_folders(all: u32) -> u32 {
     (all * 2 / 3).max(1)
 }
+/// Who opened each file, and when, the last one last.
+pub type Opened = HashMap<Uuid, Vec<(String, i64)>>;
 #[derive(Clone)]
 pub struct Service {
     pub bindings: Arc<Vec<Binding>>,
@@ -140,7 +142,7 @@ pub struct Service {
     pub asked: Arc<Mutex<HashMap<(Uuid, Uuid), Asked>>>,
     /// Who has a waiting file open, and since when, so two reviewers don't read the same one by accident. It decides nothing, and
     /// a restart may forget it.
-    pub opened: Arc<Mutex<HashMap<Uuid, Vec<(String, i64)>>>>,
+    pub opened: Arc<Mutex<Opened>>,
 }
 /// How long somebody is taken to be reading a file they've opened.
 const READING_IT: i64 = 30 * 60;
