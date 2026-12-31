@@ -64,7 +64,23 @@ If two files have the same name and are exactly the same inside, Brigalow checks
 
 **If two paths differ only in capital letters,** such as `Print/Get-Report.ps1` and `print/get-report.ps1`, Brigalow takes the first and leaves out the other. Linux and Git keep both, but Windows can’t, so one would replace the other when you extract the signed copies. Rename one, then send them as a new folder.
 
-## 12.5 Use the signed copies
+## 12.5 If a signed script needs one that wasn’t signed
+
+Scripts in a project often load each other. If one of them was rejected, blocked or left out, a signed script that loads it stops part way on a computer that only runs signed scripts. What it did until then stays done.
+
+Once every file has a result, the folder’s page lists the scripts you can’t roll out yet, and which file each one needs. So do the script’s own page and the report. It follows a chain, too: if `Deploy.ps1` loads `Step02.ps1`, and that loads a module that was rejected, both are listed.
+
+![Signed scripts that need a file that wasn’t signed](images/folder-unmet.png)
+
+*Figure 3. Signed scripts that need a file that wasn’t signed*
+
+1.  Open the file that isn’t signed, and read why.
+2.  Fix it and send the folder again, or take out the line that loads it.
+3.  Roll the project out when the warning is gone. The other signed files in the folder can go out before that, if they’re useful by themselves.
+
+**It can miss some.** Brigalow goes by the names it finds in the scripts. It can’t see a name that’s worked out as a script runs, a script that’s started another way, such as with `powershell -File` or `Start-Process`, or a file that isn’t in the folder. So try the whole project on one test computer first.
+
+## 12.6 Use the signed copies
 
 1.  On the folder’s page, download the signed copies. They come as a `.zip` file with the same folders inside. A big folder has several. **If some files aren’t signed, the name says so,** such as `Contoso.Tools - only 3 of 5 signed.zip`. Files that somebody else had signed already aren’t counted. Don’t give that one to anybody as the finished module: with `AllSigned` on, Windows won’t load it.
 
@@ -72,7 +88,7 @@ If two files have the same name and are exactly the same inside, Brigalow checks
 
     ![Tick Unblock before you extract](images/folders-zip-unblock.png)
 
-    *Figure 3. Tick Unblock before you extract*
+    *Figure 4. Tick Unblock before you extract*
 
     You can skip this for scripts. In our test they ran either way. But without it, Windows marks every file inside as coming from the internet, and Office opens files like that in Protected View.
 
@@ -80,7 +96,7 @@ If two files have the same name and are exactly the same inside, Brigalow checks
 
     ![Extract to a new folder](images/folders-zip-extract.png)
 
-    *Figure 4. Extract to a new folder*
+    *Figure 5. Extract to a new folder*
 
 4.  Open PowerShell in the new folder and try a few scripts. This lists the signature on every one:
 
@@ -90,7 +106,7 @@ If two files have the same name and are exactly the same inside, Brigalow checks
 
     ![Every signature is valid, and a signed script runs](images/folders-zip-check-and-run.png)
 
-    *Figure 5. Every signature is valid, and a signed script runs*
+    *Figure 6. Every signature is valid, and a signed script runs*
 
     If any says something other than `Valid`, see guide 6. When you’re happy, copy the signed files over the old ones.
 
@@ -100,7 +116,7 @@ If two files have the same name and are exactly the same inside, Brigalow checks
 
 **Download the report (.csv)** gives you a list of every file, what the checks found and what happened to it. It opens in Excel, and is useful evidence for an assessor.
 
-## 12.6 Fix some and send them again
+## 12.7 Fix some and send them again
 
 1.  Change the files in the same folder.
 2.  Open the folder in Brigalow, and choose **Send this folder again** at the bottom.
@@ -112,7 +128,7 @@ Files that haven’t changed aren’t sent again, unless they were left out, cou
 
 You can’t replace a file while someone is still reviewing it. Open the old one and choose **Withdraw this script** first, or wait for their decision.
 
-## 12.7 Without a browser
+## 12.8 Without a browser
 
 For thousands of files, or a folder that needs checking every week, use `Send-ForSigning.ps1`. It sends everything, splits a big folder into parts of 1,000, and saves each signed copy in the same place under a new folder. Your originals stay as they are.
 
@@ -134,7 +150,7 @@ For thousands of files, or a folder that needs checking every week, use `Send-Fo
 
     ![When it finishes. This one used a token, and we’ve covered our address and IDs](images/folders-send-console.png)
 
-    *Figure 6. When it finishes. This one used a token, and we’ve covered our address and IDs*
+    *Figure 7. When it finishes. This one used a token, and we’ve covered our address and IDs*
 
 5.  When the reviewers have decided, run the same command again. It collects what they approved, and sends anything new or changed.
 
@@ -142,7 +158,7 @@ For thousands of files, or a folder that needs checking every week, use `Send-Fo
 
 ![Windows says each signed copy is valid](images/folders-send-valid.png)
 
-*Figure 7. Windows says each signed copy is valid*
+*Figure 8. Windows says each signed copy is valid*
 
 You can also watch in Brigalow, under **Scripts**, then **Folders**.
 
@@ -150,7 +166,7 @@ If Brigalow isn’t available, it keeps trying for five minutes. If it stops par
 
 **If you can’t use the Azure CLI,** your administrator can give you an API token instead. Leave out `-Application`, and paste the token when it asks. Treat it like a password. A folder sent that way belongs to the token, so you can’t open it on the website.
 
-## 12.8 If you review them
+## 12.9 If you review them
 
 1.  Open **Approvals**. A folder with several files waiting shows once, with how many. Choose its name.
 2.  Choose **Review the next file**. Read it and decide, as in guide 5.

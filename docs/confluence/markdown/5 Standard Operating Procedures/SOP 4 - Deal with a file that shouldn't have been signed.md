@@ -49,6 +49,8 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
 
     *Figure 5. Who downloaded a file, and the fingerprint to look for*
 
+    **If several files are affected,** you don’t have to open each one. On the list from step 1, choose **Download for Excel**. The last column, **Downloaded by**, has everybody who has each file, with their addresses, and each build. For when they did, open the file’s page. It can’t show copies that people passed on to each other.
+
     Everybody on that list has had an email, if email is set up and they still have access. **Tell the others yourself,** and whoever looks after a build that’s on it.
 
 3.  Tell your security team. Ask them to look for that fingerprint on computers. For a shared folder, `Get-SigningReport.ps1` with `-SignedFiles` finds every copy that’s been blocked (*Administrator Guide*, guide 5). **For an Office file, look for its name as well,** because the fingerprint changes as soon as someone saves the file. **For an installer, look for what it installed too.** Its page lists the files, services and settings.

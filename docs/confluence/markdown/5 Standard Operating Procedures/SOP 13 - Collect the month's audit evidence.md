@@ -31,7 +31,7 @@
 
 4.  Get the month’s list of signed files. Open **Scripts** and choose **Signed files**. Set **From** and **To** to the month, choose **Search**, then **Download for Excel**. Look through **Automatic checks only** for anything you didn’t expect, and check that **Needs a reviewer** is empty.
 
-5.  Save both files, named with the date, where only auditors can change them.
+5.  Save both files, named with the date, where only auditors can change them. **If somebody else sends you a spreadsheet,** check that it’s the one Brigalow made (*Check a spreadsheet somebody gave you*, in the *Administrator Guide*, guide 5).
 
 **Check it worked.** The tool says how many entries it verified, and both hashes are the same. That number is higher than last month’s.
 

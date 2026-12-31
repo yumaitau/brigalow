@@ -32,7 +32,7 @@ Assessors often ask for this first. **Signed files** lists every file Brigalow h
 1.  Open **Scripts** and choose **Signed files** at the top.
 2.  Choose **Automatic checks only** for files nobody read before they were signed, or **Approved by a person** for the rest.
 3.  To look at a period, set **From** and **To** before you search. You can also search for a file’s name, a ticket number, the person who uploaded it, or a pipeline’s repository. If you have a copy from a computer, search for its SHA-256 from `Get-FileHash`. That finds the original or the signed copy, unless someone has changed the file since. Files signed for a build system aren’t on this list.
-4.  Choose **Download for Excel** for everything the search found. It has the approvers’ full names, the ticket number, what the checks found, when it was last checked again, and the fingerprint of each original. The last three columns are the rules each file was signed under: **Policy**, **Approvals needed**, and **What was signed without a person then**. They’re empty for people who only upload.
+4.  Choose **Download for Excel** for everything the search found. It has the approvers’ full names, the ticket number, what the checks found, when it was last checked again, and the fingerprint of each original. Near the end are the rules each file was signed under: **Policy**, **Approvals needed**, and **What was signed without a person then**, which says **Not known** for files from before version 1.85. The last column, **Downloaded by**, has everybody who has downloaded the signed copy, and each build that did. These four are empty for people who only upload.
 
 **To check a few files at random,** open each one from the **Link** column. Its page says who uploaded it and who approved it, when, and what the checks found. **The rules it was signed under** has the policy, how many approvals that needed, and what Brigalow signed without a person on that day, even if the rules have changed since. You see that as an auditor, administrator or reviewer. Brigalow knows who uploaded a file, not who wrote it. For that, ask them, or look at the ticket.
 
@@ -42,7 +42,7 @@ Assessors often ask for this first. **Signed files** lists every file Brigalow h
 
 **An older version still says `Valid` in Windows,** because its signature is still good. If a newer file with the same name has been signed for the same project, the older one’s page says so and links to it. **The newest is the one that was sent last,** whatever order they were approved or signed in. Sending an old one again doesn’t make it the newest, unless a newer one had been signed by then and somebody approved going back.
 
-**A file marked Key turned off** was signed with a key that somebody has stopped since. That only happens in an emergency (SOP 9), so ask your security team before anyone uses it. When you replace a key as planned (SOP 8), the old one stays active and nothing is marked. In the spreadsheet, look at two columns near the end: **SHA-256 of the signed copy**, which is empty until somebody downloads it, and **A newer file with this name was signed**. To check every file on a server at once, see *Find out which files are current*, next.
+**A file marked Key turned off** was signed with a key that somebody has stopped since. That only happens in an emergency (SOP 9), so ask your security team before anyone uses it. When you replace a key as planned (SOP 8), the old one stays active and nothing is marked. In the spreadsheet, look at two more columns: **SHA-256 of the signed copy**, which is empty until somebody downloads it, and **A newer file with this name was signed**. To check every file on a server at once, see *Find out which files are current*, next.
 
 ![An older version’s page](images/replaced.png)
 
@@ -115,15 +115,39 @@ For whoever looks after a module or a shared folder of scripts, and needs to kno
 
 **To account for a pile of scripts at once,** put them in one folder and run the same command there. The report also has **Uploaded by**, **Approved by**, **Ticket or change number** and a **Link** to each file’s page, where you can read what the checks found and any reason that was given. **Automatic checks only** means that no person approved it. A file that says **Not a signed copy from Brigalow** may have been changed since: search **Signed files** for its name, and compare it with that copy.
 
-**A spreadsheet or report can be changed by anyone who has the file.** If somebody hands you one as proof, download your own from Brigalow and compare. For evidence that can’t be changed without it showing, use the audit log (*Give an assessor evidence*, below).
+**A spreadsheet or report can be changed by anyone who has the file.** If somebody hands you one as proof, see *Check a spreadsheet somebody gave you*, below. The report from `Get-SigningReport.ps1` is made on a computer, not by Brigalow, so that way doesn’t work for it. Run the script yourself instead.
 
 It goes by names. Two different files with the same name in one project look like versions of each other, unless they came in folders and were in different places there. An Office file counts as changed as soon as someone saves it.
 
-## 5.5 Hand over one person’s records
+## 5.5 Check a spreadsheet somebody gave you
+
+For an auditor or administrator who’s handed a list as proof, and wants to know that nobody has taken a line out or changed a name. It works for every `.csv` file that Brigalow makes: signed files, the audit log, users, and a folder’s report.
+
+1.  Save the file as it was sent to you. **Don’t open it in Excel and save it,** because that changes it.
+
+2.  Work out its fingerprint in PowerShell:
+
+    ``` powershell
+    (Get-FileHash -Algorithm SHA256 -Path .\brigalow-signed-files.csv).Hash
+    ```
+
+3.  Open **Audit log**, and search for the result.
+
+![A spreadsheet that Brigalow made, found by its fingerprint](images/spreadsheet-made.png)
+
+*Figure 8. A spreadsheet that Brigalow made, found by its fingerprint*
+
+**If it finds “Made a spreadsheet”,** the file is exactly what Brigalow made. The entry says who downloaded it and when. Check that too, because an old list can be genuine and out of date. The list has only what that person searched for, so ask them, or compare the number of lines with your own.
+
+**If it finds nothing,** the file isn’t what Brigalow made. That doesn’t have to mean harm: somebody may have opened it in Excel and saved it, or it’s from before version 1.101. Ask for the original, or download your own.
+
+For a whole log that can be checked without Brigalow, use **Download as evidence** (*Give an assessor evidence*, below).
+
+## 5.6 Hand over one person’s records
 
 For a records request, a complaint, or someone who’s left. SOP 25 has the steps.
 
-## 5.6 Prove who approved one file
+## 5.7 Prove who approved one file
 
 For an auditor who has a file from a server and has to show who let it be signed. You need the **Auditor** role. This works after Brigalow has deleted its own copy, too.
 
@@ -161,11 +185,11 @@ If that finds nothing either, look at who the certificate belongs to. If it’s 
 
 Keep a picture of the file’s page, the evidence file and the last entry’s `EntryHash` from your SIEM together.
 
-## 5.7 Give an assessor evidence
+## 5.8 Give an assessor evidence
 
 ![Giving an assessor evidence](images/guide-audit.png)
 
-*Figure 8. Giving an assessor evidence*
+*Figure 9. Giving an assessor evidence*
 
 1.  Choose **Download as evidence**. This is the whole log, exactly as stored.
 2.  Clear the search, then choose **Download for Excel** for a copy that’s easy to read. With a search, it has only what the search found.
@@ -180,7 +204,7 @@ brig audit verify brigalow-audit.jsonl
 
 It says how many entries it checked and when the file was made, then prints the last entry’s number and hash. **Check that the time is when you downloaded it.** Every download ends with an entry about itself, so the tool warns you if that’s missing. The entry with that number in the SIEM should have the same hash. If the SIEM has later entries from before the file was downloaded, some are missing from the end of the file.
 
-## 5.8 What that check proves, and what it doesn’t
+## 5.9 What that check proves, and what it doesn’t
 
 | Question | Does it answer it? |
 |----|----|
