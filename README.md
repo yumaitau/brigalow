@@ -122,7 +122,7 @@ Anything that changes a computer, such as restarting a service or deleting a fil
 
 If any answer is no, choose **Reject this script** and say why. A reason is required: say what's wrong and what would fix it. The person who uploaded it sees your reason, your name and the time.
 
-![The box that asks why you're rejecting a script](docs/proof/windows-lab/reject-with-reason.png)
+![The box that asks why you're rejecting a script](docs/documents/images/reject.png)
 
 Approving lets this exact file be signed. The audit log records every decision, with its reason.
 
