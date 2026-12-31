@@ -3156,6 +3156,11 @@ fn pages() -> Vec<(&'static str, String)> {
             page.opened_by = Some(("Jo Nguyen (jo@example.gov.au)".into(), When(NOW - 240)));
             render(page.render())
         }),
+        ("script-twin-waiting", {
+            let mut page = script(Sample::Waiting, "alex");
+            page.twin = Some((Uuid::from_u128(12), "Jo Nguyen (jo@example.gov.au)".into(), None));
+            render(page.render())
+        }),
         ("script-twin", {
             let mut page = script(Sample::Waiting, "alex");
             page.twin = Some((Uuid::from_u128(12), "Jo Nguyen (jo@example.gov.au)".into(), Some(When(NOW - 3600))));
@@ -4054,6 +4059,7 @@ fn guides_name_only_buttons_links_and_messages_that_exist() {
                     "/scripts",
                     "/folders",
                     "/signed",
+                    "/signed/numbers",
                     "/requests",
                     "/keys",
                     "/policies",

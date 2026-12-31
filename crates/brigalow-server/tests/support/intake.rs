@@ -1248,6 +1248,10 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     let second = role_session(&f, "script-author", vec![Role::Approver]).await;
     let both = [&reader, &second];
     folders::a_busy_week_for_reviewers(&f, &colleague, &another, both, &admin).await;
+    // Signing in as a reviewer gave this one another name, and what comes later goes by the first.
+    let sam = Some("sam@example.test");
+    let named = tenant.remember_person("script-author", "Sam Riley", sam, &[]);
+    named.await.unwrap();
     folders::an_author_can_take_one_back(&f, &author, &other, &reviewer, &admin).await;
     formatting_files_need_a_person(&f, &author, &reviewer).await;
     macros::office_files_need_a_person(&mut f, &service, &author, &reviewer).await;
