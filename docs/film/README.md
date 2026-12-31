@@ -1,8 +1,8 @@
 # Would it pass today?
 
-[![A train carries Get-LargeFiles.ps1 past a green signal. Watch the film.](cover.png)](brigalow.mp4)
+[![A train carries Get-LargeFiles.ps1 past a green signal. Watch the film.](cover.png)](https://films.middler.io/brigalow)
 
-[Watch or download the MP4](brigalow.mp4) · [Rebuild the film](source/README.md)
+[Watch in your browser](https://films.middler.io/brigalow) · [Download the MP4](brigalow.mp4) · [Rebuild the film](source/README.md)
 
 In 50 seconds, follow one PowerShell script through signing and a later review. The film has music and no speech.
 
