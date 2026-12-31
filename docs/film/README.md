@@ -1,25 +1,27 @@
-# The film
+# Would it pass today?
 
-[![What script signing should have been: play the film](cover.png)](https://films.middler.io/brigalow)
+[![A train carries Get-LargeFiles.ps1 past a green signal. Watch the film.](cover.png)](brigalow.mp4)
 
-**[Play the film in your browser](https://films.middler.io/brigalow).** It's 50 seconds long, with music and no speech. It shows a harmless script being signed, a dangerous one blocked, a risky one read and approved by a person, invisible characters being pointed out, the audit log, what Windows does with a signed and a changed script, and how to find other files with a harmful script's code. The same film is here as a file, [brigalow.mp4](brigalow.mp4). Code hosts offer that as a download and don't play it.
+[Watch or download the MP4](brigalow.mp4) · [Rebuild the film](source/README.md)
 
-## What's real in it
+In 50 seconds, follow one PowerShell script through signing and a later review. The film has music and no speech.
 
-| Part | Where it comes from |
+| Time | What happens |
 | --- | --- |
-| Brigalow's pages | Pictures of the real program, version 1.90, running on our own computer. The film adds the pointer, the camera and the cuts between pictures, so it isn't a recording of a screen. 1.91 has the same pages, with one more search box on the last one |
-| Windows | Pictures of Windows 11 from [our own test](../proof/group-policy). Windows was set to run only signed scripts. Without that setting, it runs changed ones too |
-| The macro and the installer | Brigalow's own sample pages, which its automated tests use |
-| People, files and the department | Made up |
+| 0:00 | The script passed once. Would it pass today? |
+| 0:10 | Sam chooses a script. The checks flag nothing, so this site signs it automatically. |
+| 0:19 | A rule changes. Brigalow checks the signed script again. |
+| 0:27 | Line 3 now needs a second look. A command could get a file path from another command. |
+| 0:30 | A reviewer can clear the finding or stop the file. People can still download it during review. |
+| 0:34 | Stopping it prevents further downloads. Copies already on computers stay there. |
 
-## What to know before you rely on it
+## What the film shows
 
-- **"Harmless? Signed in seconds."** The one in the film took 20 seconds, on a site that signs the simplest scripts without a person. **A site set up with our guide sends every script to a person first,** and we recommend keeping it that way until someone outside your team has tested Brigalow. The [Azure guide](../guides/azure-setup.md) explains the setting, `--without-review`.
-- **"Dangerous? Nobody can override it."** That's true for what the checks recognise. Clean means that nothing bad was seen, not that a file is safe.
-- **"Trace its code."** Brigalow finds the same code under other names. It can't find a script that was rewritten, is bigger than 256 KB, or has been deleted.
-- **"Office macros and installers, too."** Both are off until you turn them on, and a person approves every one.
-- **No outside company has tested Brigalow's security yet,** and it isn't certified under any scheme.
+The close-ups come from the [user guide screenshots](../documents/images). The train, signals, pointer and highlights are illustrations. Sam and the file are fictional. The edit skips waiting time and shows the choice to stop a file. It leaves out the separate step of giving a reason.
+
+- **Automatic signing is a choice.** The [Azure setup guide](../guides/azure-setup.md) sends every script to a reviewer unless you opt in to signing some without review. Passing the checks means they found nothing risky. They can miss things.
+- **The daily check looks for changes to the rules and malware list.** When either changes, Brigalow [checks the signed files it still holds](../decisions/0011-checking-again.md). It reads them without running them. See [what happened on the test site](../proof/checking-again/README.md).
+- **A stop is permanent.** An authorised reviewer must give a reason. Brigalow refuses future downloads and won't sign the same file again. Copies already downloaded can still run. On managed Windows computers, [App Control can restrict a stopped script](../decisions/0012-stopping-one-file.md).
 
 ## Music
 
@@ -34,6 +36,6 @@ Licensed under CC BY 3.0, https://creativecommons.org/licenses/by/3.0/
 Shortened and edited
 ```
 
-The film was made with [Bloodshot](https://github.com/anomalyco/bloodshot).
+This cut uses Remotion and keeps the original film’s edited soundtrack.
 
 Brigalow isn't affiliated with Microsoft. PowerShell, Office and Windows are trademarks of Microsoft.

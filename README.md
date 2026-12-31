@@ -2,9 +2,9 @@
 
 Brigalow checks files, asks a person when it matters, and signs them with a key nobody can copy. With the right settings, Windows then refuses scripts, macros and programs that aren't signed. It's open source, and you run it yourself.
 
-[![What script signing should have been: play the film, 50 seconds](docs/film/cover.png)](https://films.middler.io/brigalow)
+[![A train carries a signed PowerShell script past a railway signal. Watch Brigalow in 50 seconds.](docs/film/cover.png)](docs/film/brigalow.mp4)
 
-**[Play the film](https://films.middler.io/brigalow)** (50 seconds, with music). [About the film](docs/film/README.md): what's real in it, what to know before you rely on it, and who made the music.
+**[Watch or download the film](docs/film/brigalow.mp4)** (50 seconds, with music). A script passed yesterday. Would it pass today? [See what changed and how the film was made](docs/film/README.md).
 
 | What it signs | How | Default |
 | --- | --- | --- |
