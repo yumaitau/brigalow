@@ -56,6 +56,10 @@ pub(crate) struct LogTemplate {
     pub carry: String,
 }
 impl LogTemplate {
+    /// Whether they searched for a fingerprint. Not finding one is easy to read too much into.
+    fn fingerprint(&self) -> bool {
+        crate::register::is_fingerprint(&self.search)
+    }
     /// Whether the spreadsheet has less than the whole log.
     fn narrowed(&self) -> bool {
         self.show != "all" || !self.carry.is_empty() && self.carry != "q="
@@ -656,13 +660,13 @@ fn wanted(show: &str, text: &str, period: &Period) -> Result<(&'static str, Sear
         .into_iter()
         .find(|(name, ..)| *name == show)
         .unwrap_or(GROUPS[0]);
-    let text = text.trim();
+    let text = crate::register::searched(text);
     if text.chars().count() > 200 {
         return Err(WebError(StatusCode::BAD_REQUEST));
     }
     let search = Search {
         actions: actions.iter().map(|a| a.to_string()).collect(),
-        text: (!text.is_empty()).then(|| text.into()),
+        text: (!text.is_empty()).then_some(text),
         from: period.from(),
         to: period.to(),
         ..Default::default()
@@ -684,10 +688,10 @@ pub async fn page(
         before: query.before,
         ..search
     };
-    let text = query.q.trim();
+    let text = search.text.clone().unwrap_or_default();
     let tenant = state.store.tenant(org);
     let carry = url::form_urlencoded::Serializer::new(query.period.query())
-        .append_pair("q", text)
+        .append_pair("q", &text)
         .finish();
     let mut entries = tenant.activity(&search, PAGE + 1).await?;
     let more = entries.len() as i64 > PAGE;
@@ -695,7 +699,7 @@ pub async fn page(
     let (people, files) = names(&state, org, &session.principal.actor, &entries).await?;
     LogTemplate {
         shell: Shell::load(&state, org, &session, "log").await?,
-        search: text.into(),
+        search: text,
         show,
         groups: GROUPS
             .into_iter()

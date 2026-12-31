@@ -88,6 +88,18 @@ type Row = (
     Option<String>,
     Option<i64>,
 );
+/// Whether somebody could approve with what they were given in Brigalow, before and after a change. They may have the role from
+/// a group as well.
+#[derive(Debug, Clone)]
+pub struct RoleChange {
+    pub actor: String,
+    pub at: i64,
+    pub by: String,
+    pub had: bool,
+    pub has: bool,
+    /// It's because they were blocked, or no longer are.
+    pub block: bool,
+}
 impl Tenant {
     pub async fn access(&self, actor: &str) -> Result<Access, Error> {
         let mut tx = self.begin().await?;
@@ -331,6 +343,40 @@ impl Tenant {
         .await?;
         tx.commit().await?;
         Ok(rows)
+    }
+    /// Each time somebody's access was changed in Brigalow, oldest first, and the last entry of the audit log it has read.
+    /// From the start, that's the whole log.
+    pub async fn role_changes(&self, after: i64) -> Result<(i64, Vec<RoleChange>), Error> {
+        let mut tx = self.begin().await?;
+        let end: i64 = sqlx::query_scalar(
+            "SELECT coalesce(max(seq),0) FROM brigalow.audit_entries WHERE org_id=$1",
+        )
+        .bind(self.org_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        let rows: Vec<(String, i64, String, serde_json::Value)> = sqlx::query_as(
+            "SELECT entry->>'subject', (entry->>'at')::bigint/1000, entry->>'actor', entry->'details' FROM brigalow.audit_entries
+             WHERE org_id=$1 AND seq>$2 AND seq<=$3 AND entry->>'action'='access.changed' ORDER BY seq",
+        )
+        .bind(self.org_id)
+        .bind(after)
+        .bind(end)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let approver = |d: &serde_json::Value| {
+            let roles = d["roles"].as_array();
+            d["blocked"] != true && roles.is_some_and(|r| r.iter().any(|r| r == "approver"))
+        };
+        let change = |(actor, at, by, d): (String, i64, String, serde_json::Value)| RoleChange {
+            actor,
+            at,
+            by,
+            had: approver(&d["was"]),
+            has: approver(&d),
+            block: (d["was"]["blocked"] == true) != (d["blocked"] == true),
+        };
+        Ok((end, rows.into_iter().map(change).collect()))
     }
     /// Records the rules the server is running with, if they aren't the ones it last recorded. They're set outside
     /// Brigalow, so without this somebody could loosen one for a minute and nothing here would say so. True if it did.

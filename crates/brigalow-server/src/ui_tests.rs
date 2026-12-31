@@ -2208,7 +2208,8 @@ fn pages() -> Vec<(&'static str, String)> {
             "script-needs-another",
             render({
                 let mut page = script(Sample::Approved, "sam");
-                page.need = Some("Loads Updates/Old/Common.psm1, which isn\u{2019}t signed (rejected)".into());
+                let why = "Loads Updates/Old/Common.psm1, which isn\u{2019}t signed (rejected)";
+                page.need = Some((true, why.into()));
                 page.render()
             }),
         ),
@@ -2446,6 +2447,51 @@ fn pages() -> Vec<(&'static str, String)> {
         (
             "script-rejected-by-you",
             render(script(Sample::Rejected, "alex").render()),
+        ),
+        (
+            "script-rejected-since",
+            render({
+                let mut page = script(Sample::Rejected, "sam");
+                page.sent_since = Some((Uuid::from_u128(12), When(NOW - 600)));
+                page.render()
+            }),
+        ),
+        (
+            "script-maybe-needs-another",
+            render({
+                let mut page = script(Sample::Approved, "sam");
+                page.need = Some((false, crate::needs::CANT_TELL.into()));
+                page.render()
+            }),
+        ),
+        (
+            "script-short-lived",
+            render({
+                let mut page = script(Sample::Approved, "drew");
+                page.shell = administrator("scripts");
+                page.rules = Some((
+                    "scripts-review".into(),
+                    "1, from anyone with the Approver role".into(),
+                    Some("Scripts with nothing risky in them, and ones that only read about a computer"),
+                ));
+                page.rules_now = Some("Scripts with nothing risky in them");
+                page.short_lived = vec!["Alex Chen (alex.chen@example.gov.au) was given the Approver role in Brigalow 1 minute before approving this, by Kim Tran (kim.tran@example.gov.au). It was taken away 9 minutes after, by Kim Tran (kim.tran@example.gov.au)".into()];
+                page.render()
+            }),
+        ),
+        ("audit-no-fingerprint", {
+            let mut page = audit();
+            page.lines = vec![];
+            page.search = "8B65DA40321A9DC1CE0961924C5E74D5067EEFBA5737C34BB5E531151C1AAE72".into();
+            render(page.render())
+        }),
+        (
+            "folder-hidden",
+            render({
+                let mut page = folder("sam", &[Sample::Approved, Sample::Rejected, Sample::Signed], "all");
+                page.hidden = vec![(Uuid::from_u128(11), "Updates/Install-Updates.ps1".into())];
+                page.render()
+            }),
         ),
         (
             "script-rejected-before",
@@ -4340,6 +4386,30 @@ fn programs_are_shown_for_what_they_are() {
         );
     }
 }
+/// AT-AUD-06, AT-AUD-07 and AT-SCR-27: what an auditor or a returning author reads, and what it mustn't suggest.
+#[test]
+fn at_aud_06_nothing_found_is_not_an_accusation() {
+    let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+    let none = page("audit-no-fingerprint");
+    assert!(none.contains("That doesn\u{2019}t show that anybody changed what it says."));
+    assert!(none.contains("Opening it in Excel and saving it is enough"));
+    let rules = page("script-short-lived");
+    assert!(rules.contains("was given the Approver role in Brigalow 1 minute before"));
+    assert!(rules.contains("That has changed since.") && rules.contains("/audit?show=settings"));
+    let mine = page("script-rejected-since");
+    assert!(mine.contains("since sent another file with this name"));
+    assert!(!page("script-rejected").contains("since-heading"));
+    // Every link to the log uses words that the log knows.
+    for (name, html) in pages() {
+        for link in html.split("/audit?").skip(1) {
+            let first = link.split(['=', '"', '&']).next().unwrap();
+            assert!(
+                ["show", "q", "from", "before"].contains(&first),
+                "{name}: {first}"
+            );
+        }
+    }
+}
 /// AT-FLD-10: a signed script that loads one that isn't signed would stop part way, so the folder says which.
 #[test]
 fn at_fld_10_a_folder_warns_about_signed_files_that_need_others() {
@@ -4354,6 +4424,9 @@ fn at_fld_10_a_folder_warns_about_signed_files_that_need_others() {
     }
     assert!(page_named("script-needs-another").contains("t roll this out yet"));
     assert!(page_named("audit-spreadsheet").contains("ade a spreadsheet"));
+    let hidden = page_named("folder-hidden");
+    assert!(hidden.contains("Brigalow can\u{2019}t tell about 1 signed file"));
+    assert!(page_named("script-maybe-needs-another").contains("Try this before you roll it out"));
     // Not when everything is fine, nor while something is still being checked.
     for name in ["folder", "folder-finished"] {
         assert!(!page_named(name).contains("unmet-heading"), "{name}");

@@ -1,6 +1,7 @@
 //! The rules that whoever runs the server sets, and that decide what gets signed. Brigalow can't stop them being changed,
 //! but it writes down what they are each time it starts with different ones, so a change can't go unnoticed.
 use crate::AppState;
+use brigalow_store::access::RoleChange;
 use serde_json::{json, Map, Value};
 use std::{collections::BTreeSet, time::Duration};
 use uuid::Uuid;
@@ -122,6 +123,78 @@ pub(crate) fn without_a_person(
         _ => None,
     }
 }
+/// Who approved something with a role they'd only just been given, or that was soon taken away again. An administrator can make a
+/// friend an approver for ten minutes, and otherwise nothing about the file would say so. It's a fact and not a verdict: new
+/// approvers have a first week too.
+pub(crate) fn short_lived(
+    changes: &[RoleChange],
+    approvals: &[(&str, i64)],
+    people: &crate::people::People,
+) -> Vec<String> {
+    const WEEK: i64 = 7 * 86_400;
+    let one = |(who, approved): &(&str, i64)| {
+        let theirs: Vec<_> = changes
+            .iter()
+            .filter(|c| c.actor == **who && c.had != c.has)
+            .collect();
+        // Times are whole seconds, so one in the same second as the approval counts for whichever side makes sense.
+        let from = theirs.iter().rposition(|c| c.has && c.at <= *approved);
+        let after = from.map_or(0, |n| n + 1);
+        let taken = theirs[after..].iter().find(|c| c.had);
+        let had_it = taken.is_none_or(|c| c.at >= *approved);
+        let given = from.map(|n| theirs[n]).filter(|_| had_it);
+        let given = given.filter(|c| approved - c.at < WEEK);
+        let taken = taken.filter(|c| had_it && c.at - approved < WEEK);
+        let name = people.full(who);
+        // Only what happened here. A group may give them the role as well.
+        let before = given.map(|c| {
+            let what = match c.block {
+                true => "was unblocked",
+                false => "was given the Approver role in Brigalow",
+            };
+            let (long, by) = (how_long(approved - c.at), people.full(&c.by));
+            format!("{name} {what} {long} before approving this, by {by}")
+        });
+        let after = taken.map(|c| {
+            let (long, by) = (how_long(c.at - approved), people.full(&c.by));
+            match (&before, c.block) {
+                (Some(_), true) => format!("They were blocked {long} after, by {by}"),
+                (Some(_), false) => format!("It was taken away {long} after, by {by}"),
+                (None, true) => format!("{name} was blocked {long} after approving this, by {by}"),
+                (None, false) => format!("{name} lost the Approver role in Brigalow {long} after approving this, by {by}"),
+            }
+        });
+        let both: Vec<_> = before.into_iter().chain(after).collect();
+        (!both.is_empty()).then(|| both.join(". "))
+    };
+    approvals.iter().filter_map(one).collect()
+}
+fn how_long(seconds: i64) -> String {
+    let (n, unit) = match seconds {
+        ..60 => return "less than a minute".into(),
+        60..3_600 => (seconds / 60, "minute"),
+        3_600..86_400 => (seconds / 3_600, "hour"),
+        _ => (seconds / 86_400, "day"),
+    };
+    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
+}
+type Changes = std::collections::HashMap<Uuid, (i64, std::sync::Arc<Vec<RoleChange>>)>;
+static CHANGES: std::sync::LazyLock<tokio::sync::Mutex<Changes>> =
+    std::sync::LazyLock::new(Default::default);
+/// Every change to somebody's access. What's in the log never changes, so only what's new since the last time is read.
+pub(crate) async fn role_changes(
+    tenant: &brigalow_store::Tenant,
+    org: Uuid,
+) -> Result<std::sync::Arc<Vec<RoleChange>>, brigalow_store::Error> {
+    let mut all = CHANGES.lock().await;
+    let (read, mut known) = all.get(&org).cloned().unwrap_or_default();
+    let (end, new) = tenant.role_changes(read).await?;
+    if !new.is_empty() {
+        known = std::sync::Arc::new(known.iter().cloned().chain(new).collect());
+    }
+    all.insert(org, (end.max(read), known.clone()));
+    Ok(known)
+}
 /// How many people had to approve it, in plain words.
 pub(crate) fn approvals_needed(
     approval: Option<&brigalow_core::approvals::Approval>,
@@ -226,6 +299,72 @@ mod tests {
         // Just before the first entry is the same start of the server. Long before, nobody wrote it down.
         assert!(then(950).is_some() && then(500).is_none());
         assert_eq!(without_a_person(&all, Uuid::from_u128(8), 2_500), None);
+    }
+    #[test]
+    fn at_aud_07_an_approver_for_ten_minutes_is_named() {
+        let people = crate::people::People::sample("priya", &[]);
+        let change = |actor: &str, at: i64, had: bool, has: bool| RoleChange {
+            actor: actor.into(),
+            at,
+            by: "kim".into(),
+            had,
+            has,
+            block: false,
+        };
+        let day = 86_400;
+        let t = 100 * day;
+        let all = [
+            change("alex", day, false, true),
+            change("fred", t - 60, false, true),
+            change("fred", t - 30, true, true),
+            change("fred", t + 600, true, false),
+            change("nora", t - 2 * day, false, true),
+            change("lee", 3 * day, false, true),
+            change("lee", t + 3 * 3_600, true, false),
+            change("back", t - 5 * day, false, true),
+            change("back", t - 4 * day, true, false),
+            change("late", t + 8 * day, true, false),
+        ];
+        let said = |who: &str| short_lived(&all, &[(who, t)], &people).pop();
+        let fred = said("fred").unwrap();
+        assert!(
+            fred.contains("1 minute before") && fred.contains("taken away 10 minutes after"),
+            "{fred}"
+        );
+        assert!(said("nora")
+            .unwrap()
+            .contains("given the Approver role in Brigalow 2 days before"));
+        assert!(said("lee")
+            .unwrap()
+            .contains("lost the Approver role in Brigalow 3 hours after"));
+        // All in one second, as a program would do it.
+        let quick = [change("bot", t, false, true), change("bot", t, true, false)];
+        let bot = short_lived(&quick, &[("bot", t)], &people).pop().unwrap();
+        assert!(
+            bot.contains("given the Approver role in Brigalow less than a minute before")
+                && bot.contains("taken away"),
+            "{bot}"
+        );
+        // Being blocked isn't losing a role.
+        let block = |at: i64, had: bool, has: bool| RoleChange {
+            block: true,
+            ..change("vic", at, had, has)
+        };
+        let blocked = [block(t - 60, false, true), block(t + 60, true, false)];
+        let vic = short_lived(&blocked, &[("vic", t)], &people).pop().unwrap();
+        assert!(
+            vic.contains("was unblocked 1 minute before")
+                && vic.contains("They were blocked 1 minute after"),
+            "{vic}"
+        );
+        // Somebody who's had it for long, has it from a group, or lost it much later.
+        for who in ["alex", "group", "back", "late"] {
+            assert_eq!(said(who), None, "{who}");
+        }
+        assert_eq!(
+            short_lived(&all, &[("fred", t), ("nora", t)], &people).len(),
+            2
+        );
     }
     #[test]
     fn each_rule_that_changed_is_named() {

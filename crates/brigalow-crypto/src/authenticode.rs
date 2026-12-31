@@ -58,6 +58,18 @@ impl Comments {
 }
 
 fn decode_text(script: &[u8]) -> std::result::Result<Text, ScriptError> {
+    // A renamed .docx or .zip, a program, an old Office file, a PDF or a picture. Advice about its encoding would lead nowhere.
+    const OTHERS: [&[u8]; 5] = [
+        b"PK\x03\x04",
+        b"MZ",
+        b"\xd0\xcf\x11\xe0",
+        b"%PDF-",
+        b"\x89PNG",
+    ];
+    let binary = !script.is_ascii() || script.contains(&0);
+    if binary && OTHERS.iter().any(|o| script.starts_with(o)) {
+        return Err(ScriptError::NotText);
+    }
     let text = if script.starts_with(&[0xef, 0xbb, 0xbf]) {
         Text::Bytes(String::from_utf8(script.to_vec()).map_err(|_| ScriptError::Encoding)?)
     } else if script.starts_with(&[0xff, 0xfe]) {
@@ -160,8 +172,10 @@ struct StatementType {
 pub enum ScriptError {
     #[error("The script is already signed. Remove its signature block and upload it again.")]
     AlreadySigned,
-    #[error("Save the script as UTF-8 with BOM. Windows PowerShell reads other encodings of non-English characters differently, which breaks signatures.")]
+    #[error("Save the script as UTF-8 with BOM, then upload it again. In Notepad, that\u{2019}s Encoding under Save as. Windows PowerShell reads other encodings of non-English characters differently, which breaks signatures.")]
     Encoding,
+    #[error("This isn\u{2019}t a script, whatever its name says. It\u{2019}s a program, a document or a compressed file. Upload the script itself.")]
+    NotText,
     #[error("PowerShell can\u{2019}t read this as a formatting file. It has to be complete XML, with everything inside <Types> or <Configuration>. Fix it, then upload it again.")]
     NotXml,
 }
@@ -423,6 +437,24 @@ pub fn embed(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn at_scr_27_a_renamed_document_is_not_told_to_change_its_encoding() {
+        for other in [
+            &b"PK\x03\x04\0\0"[..],
+            b"MZ\x90\0",
+            b"\xd0\xcf\x11\xe0",
+            b"%PDF-1.7\n\xe2\xe3",
+            b"\x89PNG\r\n",
+        ] {
+            assert_eq!(decode_text(other).err(), Some(ScriptError::NotText));
+        }
+        // Real scripts can begin with those letters.
+        assert!(decode_text(b"MZ-Tool.exe /list\r\n").is_ok());
+        assert_eq!(
+            decode_text("# Gr\u{f6}\u{df}e\r\n".as_bytes()).err(),
+            Some(ScriptError::Encoding)
+        );
+    }
     #[test]
     fn rejects_ambiguous_encodings_and_existing_signatures() {
         assert_eq!(check(Comments::Hash, b"Write-Output 1"), Ok(()));

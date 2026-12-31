@@ -486,6 +486,12 @@ pub(crate) fn refusal(name: &str, takes: Takes) -> Option<String> {
     if intake::valid_name(name) {
         return None;
     }
+    if intake::file_type(name).is_some() && name.len() > intake::LONGEST_NAME {
+        return Some(
+            "The name is too long. Rename the file, with at most 200 letters, and keep the ending."
+                .into(),
+        );
+    }
     if intake::file_type(name).is_some() {
         return Some("Rename the file using only letters, numbers, spaces, dots, dashes, underscores and brackets ( ).".into());
     }
@@ -1671,7 +1677,7 @@ async fn list(
 ) -> Result<Html<String>> {
     service(&state)?;
     let session = web::session(&state, &headers, org).await?;
-    let search: String = query.q.trim().chars().take(200).collect();
+    let search = crate::register::searched(&query.q);
     let endings: Vec<Uuid> = query
         .endings
         .split(',')
@@ -1882,7 +1888,11 @@ pub(crate) struct PageTemplate {
     /// They rejected it, and can say that was a mistake.
     pub can_take_back: bool,
     /// Why it shouldn't be rolled out yet, if it loads a file from its folder that isn't signed.
-    pub need: Option<String>,
+    pub need: Option<(bool, String)>,
+    /// What's signed without a person now, if that's different.
+    pub rules_now: Option<&'static str>,
+    /// Approvers who'd only just been given the role, or soon lost it.
+    pub short_lived: Vec<String>,
     /// The policy it was signed under, how many had to approve it, and what was signed without a person at the time. Only for
     /// people who can see everybody's files.
     pub rules: Option<(String, String, Option<&'static str>)>,
@@ -1912,6 +1922,8 @@ pub(crate) struct PageTemplate {
     pub refused: Option<TurnedDown>,
     /// What the same person has sent since, while this one waits.
     pub newer: Option<(Uuid, When)>,
+    /// The same, for one that wasn't signed.
+    pub sent_since: Option<(Uuid, When)>,
     /// A signed file with the same name that's newer than this one, which is signed too.
     /// The newer one, when it was signed, and whether this one was signed even later.
     pub replaced_by: Option<(Uuid, When, bool)>,
@@ -2222,6 +2234,11 @@ async fn page(
         // Whoever may see this one may see that one: it's from the same person, for the same project.
         page.newer = tenant.newer(id).await?.map(|(id, at)| (id, When(at)));
     }
+    // Somebody who comes back by an old email would do it all again.
+    let over = ["rejected", "blocked", "withdrawn", "expired", "failed"];
+    if over.contains(&outcome::state(&listed)) {
+        page.sent_since = tenant.newer(id).await?.map(|(id, at)| (id, When(at)));
+    }
     let signed = outcome::state(&listed) == "signed";
     page.same_code = signed && sees_all(p) && page.kind != Kind::Program && page.deleted.is_none();
     let feeds = crate::threats::of(&state.portal.threats, org);
@@ -2244,7 +2261,7 @@ async fn page(
     }
     if signed {
         let need = crate::folders::need(&state, org, &listed).await?;
-        page.need = need.map(|n| n.sentence());
+        page.need = need;
     }
     if signed && sees_all(p) {
         if let Some((request, name)) = listed
@@ -2256,11 +2273,24 @@ async fn page(
             let people = People::load(&tenant, &p.actor, approvers.map(String::as_str)).await?;
             let at = listed.checked_at.unwrap_or(listed.created_at);
             let rules = crate::settings::rules_until(&tenant, org, at).await?;
+            let without = crate::settings::without_a_person(&rules, listed.intake.project, at);
             page.rules = Some((
                 name,
                 crate::settings::approvals_needed(request.approval.as_ref(), &people),
-                crate::settings::without_a_person(&rules, listed.intake.project, at),
+                without,
             ));
+            let today = [(0, crate::settings::rules(&state, org))];
+            let today = crate::settings::without_a_person(&today, listed.intake.project, now);
+            page.rules_now = today.filter(|today| without.is_some_and(|then| then != *today));
+            let approvals = crate::register::approvals(&listed);
+            if !approvals.is_empty() {
+                let changes = crate::settings::role_changes(&tenant, org).await?;
+                let who = changes
+                    .iter()
+                    .flat_map(|c| [c.actor.as_str(), c.by.as_str()]);
+                let people = People::load(&tenant, &p.actor, who).await?;
+                page.short_lived = crate::settings::short_lived(&changes, &approvals, &people);
+            }
         }
     }
     let mistaken = |r: &brigalow_store::approvals::Progress| {
@@ -2528,6 +2558,7 @@ pub(crate) fn view(
         changes: None,
         refused: None,
         newer: None,
+        sent_since: None,
         replaced_by: None,
         others: 0,
         like: None,
@@ -2595,6 +2626,8 @@ pub(crate) fn view(
         key_off: false,
         need: None,
         rules: None,
+        rules_now: None,
+        short_lived: vec![],
         why_mistaken: None,
         can_take_back: p.human
             && shown == "rejected"

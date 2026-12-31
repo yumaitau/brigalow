@@ -91,7 +91,7 @@ impl RegisterQuery {
         self.lines.trim().into()
     }
     async fn find(&self, state: &AppState, p: &Principal) -> Result<Find> {
-        let text: String = self.q.trim().chars().take(200).collect();
+        let text = searched(&self.q);
         Ok(Find {
             // Someone who only uploads sees their own files, as everywhere else.
             submitter: (!sees_all(p)).then(|| p.actor.clone()),
@@ -167,11 +167,13 @@ impl Entry {
 }
 /// Everyone who approved it, oldest decision first.
 fn approvers(file: &SignedFile) -> impl Iterator<Item = &str> {
-    let request = file.listed.request.iter();
-    request
-        .flat_map(|r| &r.decisions)
-        .filter(|d| d.counts && d.decision == Decision::Approve)
-        .map(|d| d.actor.as_str())
+    approvals(&file.listed).into_iter().map(|(who, _)| who)
+}
+/// Who approved a file, and when.
+pub(crate) fn approvals(listed: &brigalow_store::intake::Listed) -> Vec<(&str, i64)> {
+    let decisions = listed.request.iter().flat_map(|r| &r.decisions);
+    let counts = decisions.filter(|d| d.counts && d.decision == Decision::Approve);
+    counts.map(|d| (d.actor.as_str(), d.at)).collect()
 }
 impl Entry {
     pub(crate) fn new(file: &SignedFile, people: &People) -> Self {
@@ -250,8 +252,25 @@ pub(crate) struct RegisterTemplate {
     pub moved: Option<When>,
 }
 /// Whether this is a SHA-256 fingerprint.
-fn is_fingerprint(text: &str) -> bool {
+pub(crate) fn is_fingerprint(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+/// What to search for. A fingerprint gets pasted in groups, with colons, or with the rest of the line from `Get-FileHash`. Then
+/// it has to find the same as by itself, because finding nothing looks as if somebody changed the file.
+pub(crate) fn searched(text: &str) -> String {
+    let text = text.trim();
+    if let Some(print) = text.split_whitespace().find(|w| is_fingerprint(w)) {
+        return print.into();
+    }
+    let lower = text.to_ascii_lowercase();
+    let rest = ["sha-256", "sha256"]
+        .iter()
+        .find_map(|l| lower.strip_prefix(l));
+    let whole = rest.unwrap_or(&lower).replace([' ', ':', '-', '='], "");
+    match is_fingerprint(&whole) {
+        true => whole,
+        false => text.chars().take(200).collect(),
+    }
 }
 impl RegisterTemplate {
     /// Whether they searched for a fingerprint. Not finding one is easy to read too much into.
@@ -450,13 +469,31 @@ async fn reader(
     }
     Ok(session)
 }
-const HEADINGS: &str = "\u{feff}\"File\",\"Where it was in its folder\",\"Signed (UTC)\",\"Approved by\",\"Uploaded by\",\"Uploaded (UTC)\",\"Ticket or change number\",\"Where it came from\",\"What the checks found\",\"Now\",\"Found since\",\"Last checked again (UTC)\",\"Read since by\",\"Stopped by\",\"SHA-256 of the original\",\"Key\",\"Link\",\"Folder or build\",\"SHA-256 of the signed copy\",\"A newer file with this name was signed (UTC)\",\"Policy\",\"Approvals needed\",\"What was signed without a person then\",\"Downloaded by\"\r\n";
+const HEADINGS: &str = "\u{feff}\"File\",\"Where it was in its folder\",\"Signed (UTC)\",\"Approved by\",\"Uploaded by\",\"Uploaded (UTC)\",\"Ticket or change number\",\"Where it came from\",\"What the checks found\",\"Now\",\"Found since\",\"Last checked again (UTC)\",\"Read since by\",\"Stopped by\",\"SHA-256 of the original\",\"Key\",\"Link\",\"Folder or build\",\"SHA-256 of the signed copy\",\"A newer file with this name was signed (UTC)\",\"Policy\",\"Approvals needed\",\"What was signed without a person then\",\"Downloaded by\",\"Approvers who got or lost the role within a week\"\r\n";
+/// Names for one cell. Excel cuts off what's past 32,767 characters without a word, so a longer list says that it goes on.
+fn everybody(names: Vec<String>) -> String {
+    const MOST: usize = 30_000;
+    let (mut out, mut left) = (String::new(), names.len());
+    for name in names {
+        if out.chars().count() + name.chars().count() > MOST {
+            return format!("{out}; and {left} more, who are on the file's page");
+        }
+        if !out.is_empty() {
+            out += "; ";
+        }
+        out += &name;
+        left -= 1;
+    }
+    out
+}
 /// What a spreadsheet only has for people who can see everybody's files.
 struct ForStaff<'a> {
     /// Each time the rules changed, and what they were from then on.
     rules: &'a [(i64, serde_json::Value)],
     /// Who has downloaded this file.
     had: Option<&'a Vec<String>>,
+    /// Each time somebody's access changed.
+    changes: &'a [brigalow_store::access::RoleChange],
 }
 /// One file for a spreadsheet. It names people in full, because whoever reads it may not know them.
 fn row(
@@ -549,10 +586,15 @@ fn row(
             .unwrap_or_default()
             .into(),
         staff
+            .as_ref()
             .and_then(|s| s.had)
-            .map(|had| had.iter().map(|a| people.full(a)).collect::<Vec<_>>())
+            .map(|had| everybody(had.iter().map(|a| people.full(a)).collect()))
+            .unwrap_or_default(),
+        staff
+            .as_ref()
+            .map(|s| crate::settings::short_lived(s.changes, &approvals(&file.listed), people))
             .unwrap_or_default()
-            .join("; "),
+            .join(". "),
     ];
     let mut line = cells.map(|c| cell(&c)).join(",");
     line += "\r\n";
@@ -591,11 +633,17 @@ pub async fn export(
     let copies = state.store.tenant(org).signed_copies().await?;
     let rules = state.store.tenant(org).rules().await?;
     // Whoever only sees their own files doesn't see who has them.
-    let had = match sees_all(&p) {
-        true => state.store.tenant(org).everyone_who_downloaded().await?,
+    let (had, changes) = match sees_all(&p) {
+        true => {
+            let tenant = state.store.tenant(org);
+            (
+                tenant.everyone_who_downloaded().await?,
+                crate::settings::role_changes(&tenant, org).await?,
+            )
+        }
         false => Default::default(),
     };
-    let known = std::sync::Arc::new((rules, had));
+    let known = std::sync::Arc::new((rules, had, changes));
     let (made_by, viewer) = (state.clone(), p.actor.clone());
     let start = (None, state, p, find, site, copies, known);
     let rest = futures_util::stream::try_unfold(
@@ -613,6 +661,12 @@ pub async fn export(
             // Nobody is "You" in a file that gets passed on.
             let had = |f: &SignedFile| known.1.get(&f.listed.intake.id);
             let who = files.iter().filter_map(had).flatten().map(String::as_str);
+            let who = who.chain(
+                known
+                    .2
+                    .iter()
+                    .flat_map(|c| [c.actor.as_str(), c.by.as_str()]),
+            );
             let people = people_and(&state, &p, "", &files, who).await;
             let people = people.map_err(|_| failed())?;
             let ids: Vec<Uuid> = files.iter().map(|f| f.listed.intake.id).collect();
@@ -626,6 +680,7 @@ pub async fn export(
                 let staff = sees_all(&p).then(|| ForStaff {
                     rules: &known.0,
                     had: had(f),
+                    changes: &known.2,
                 });
                 row(f, versions, copies, &people, staff, org, &site)
             };
@@ -674,5 +729,47 @@ pub(crate) fn sample(shell: Shell, entries: Vec<Entry>, read: &'static str) -> R
         overdue: false,
         left_out: 0,
         moved: None,
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn at_aud_06_a_fingerprint_is_found_however_it_was_pasted() {
+        let print = "8b65da40321a9dc1ce0961924c5e74d5067eefba5737c34bb5e531151c1aae72";
+        let groups = |n: usize, by: &str| {
+            let parts: Vec<_> = (0..64).step_by(n).map(|i| &print[i..i + n]).collect();
+            parts.join(by)
+        };
+        for pasted in [
+            print.to_string(),
+            print.to_uppercase(),
+            groups(2, ":"),
+            groups(2, "-").to_uppercase(),
+            groups(8, " "),
+            format!("SHA256 {print}"),
+            format!("SHA-256: {}", groups(4, " ")),
+            format!("SHA256          {print}       C:\\Audit\\brigalow-signed-files.csv"),
+        ] {
+            assert_eq!(searched(&pasted).to_lowercase(), print, "{pasted}");
+        }
+        // Anything else is what they typed.
+        for other in ["CHG-2041", "Get-Sha256: all", &print[..60], "sam riley"] {
+            assert_eq!(searched(&format!(" {other} ")), other);
+        }
+        assert_eq!(searched(&"\u{e9}".repeat(300)).chars().count(), 200);
+    }
+    #[test]
+    fn at_aud_06_a_list_too_long_for_excel_says_that_it_goes_on() {
+        let names = |n: usize| (0..n).map(|i| format!("Person {i} (person.{i}@example.test)"));
+        let short = everybody(names(40).collect());
+        assert!(short.ends_with("(person.39@example.test)") && !short.contains("more"));
+        let long = everybody(names(2_000).collect());
+        assert!(long.chars().count() < 32_767 && long.contains(" more, who are on"));
+        let listed = long.matches("; Person").count() + 1;
+        assert!(long.ends_with(&format!(
+            "and {} more, who are on the file's page",
+            2_000 - listed
+        )));
     }
 }

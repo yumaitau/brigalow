@@ -320,6 +320,10 @@ fn error_page(status: StatusCode, path: &str, changing: bool) -> Option<Response
     }
     let org = path.strip_prefix("/orgs/")?.split('/').next()?;
     let (heading, advice) = match status {
+        StatusCode::UNAUTHORIZED if changing => (
+            "You\u{2019}re signed out",
+            "Nothing was saved or changed. Sign in, then do it again.",
+        ),
         StatusCode::UNAUTHORIZED => (
             "You\u{2019}re signed out",
             "Sign in to continue.",
@@ -387,16 +391,27 @@ fn error_page(status: StatusCode, path: &str, changing: bool) -> Option<Response
     };
     Some((status, Html(view.render().ok()?)).into_response())
 }
-/// Where someone signs in after their session ended. If they were deciding on a file, that's where they come back to.
+/// Where someone signs in after their session ended. They come back to the page they were on.
 fn sign_in_again(org: Uuid, path: &str) -> String {
-    let page = path
-        .strip_prefix(&format!("/orgs/{org}/"))
-        .map(|rest| rest.split('/').collect::<Vec<_>>());
-    match page.as_deref() {
-        Some([kind @ ("scripts" | "requests"), id, _]) if id.parse::<Uuid>().is_ok() => {
-            format!("/orgs/{org}/sign-in?next=/orgs/{org}/{kind}/{id}")
+    let home = format!("/orgs/{org}");
+    let parts: Vec<_> = path
+        .strip_prefix(&format!("{home}/"))
+        .map(|rest| rest.split('/').collect())
+        .unwrap_or_default();
+    // A form is on the page it's sent to, or on the one above that, such as a file's `decisions`.
+    let page = match parts.as_slice() {
+        ["scripts" | "requests" | "folders" | "keys" | "users", _]
+        | ["scripts" | "folders" | "keys" | "policies" | "retention" | "threats" | "siem"
+        | "email"] => Some(path.to_string()),
+        [kind @ ("scripts" | "requests"), id, _] if id.parse::<Uuid>().is_ok() => {
+            Some(format!("{home}/{kind}/{id}"))
         }
-        _ => format!("/orgs/{org}/sign-in"),
+        [kind @ ("siem" | "email"), "test"] => Some(format!("{home}/{kind}")),
+        _ => None,
+    };
+    match page.and_then(|page| return_path(org, &page)) {
+        Some(next) => format!("{home}/sign-in?next={next}"),
+        None => format!("{home}/sign-in"),
     }
 }
 /// Where sign-in may return someone: a page of this organisation, never another site.
@@ -1437,7 +1452,7 @@ mod tests {
         assert!(refused.await.contains("different account"));
     }
     #[test]
-    fn someone_signed_out_while_deciding_comes_back_to_the_file() {
+    fn someone_signed_out_in_the_middle_comes_back_to_the_page() {
         let (org, id) = (Uuid::from_u128(1), Uuid::from_u128(2));
         let from = |path: &str| sign_in_again(org, &format!("/orgs/{org}/{path}"));
         let plain = format!("/orgs/{org}/sign-in");
@@ -1449,7 +1464,24 @@ mod tests {
             );
             assert_eq!(return_path(org, &back), Some(back.clone()));
         }
-        for path in ["keys", "requests/x/decisions", "users/y/block", ""] {
+        // Anybody else comes back to the page they were on, such as a key's.
+        let (key, user) = (format!("keys/{id}"), format!("users/{}", "a".repeat(64)));
+        for path in ["keys", "policies", "retention", "threats", &key, &user] {
+            let back = format!("/orgs/{org}/{path}");
+            assert_eq!(from(path), format!("{plain}?next={back}"));
+            assert_eq!(return_path(org, &back), Some(back.clone()));
+        }
+        for path in ["siem/test", "email/test"] {
+            let page = path.trim_end_matches("/test");
+            assert_eq!(from(path), format!("{plain}?next=/orgs/{org}/{page}"));
+        }
+        for path in [
+            "requests/x/decisions",
+            "users/y/block",
+            "logout",
+            "",
+            "scripts/<x>",
+        ] {
             assert_eq!(from(path), plain, "{path}");
         }
     }

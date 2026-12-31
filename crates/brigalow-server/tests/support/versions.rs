@@ -139,6 +139,65 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
     let newer = all.iter().find(|r| r["Link"].ends_with(&new.to_string()));
     assert_eq!(newer.unwrap()["Downloaded by"], "");
 
+    // AT-AUD-07: somebody is made an approver just for one file. Both places an auditor looks say so.
+    let tenant = f.store.tenant(org);
+    role_session(f, "friend", vec![]).await;
+    let person = tenant.remember_person("friend", "friend", None, &[]).await;
+    person.unwrap();
+    for roles in [vec![Role::Approver], vec![]] {
+        let access = brigalow_store::access::Access {
+            roles,
+            ..Default::default()
+        };
+        let set = tenant.set_access("script-admin", "friend", &access).await;
+        set.unwrap();
+    }
+    let (_, changes) = tenant.role_changes(0).await.unwrap();
+    let theirs = changes.iter().filter(|c| c.actor == "friend");
+    let theirs: Vec<_> = theirs.map(|c| (c.by.as_str(), c.had, c.has)).collect();
+    let expected = [("script-admin", false, true), ("script-admin", true, false)];
+    assert_eq!(theirs, expected);
+    // The policy here names its reviewer, so the same is written down for them.
+    let change = |was: &str, now: &str| {
+        let roles = |r: &str| -> Vec<String> { r.split_whitespace().map(String::from).collect() };
+        let details =
+            json!({"roles":roles(now),"blocked":false,"was":{"roles":roles(was),"blocked":false}});
+        let tenant = f.store.tenant(org);
+        async move {
+            let by = "script-admin";
+            let entry = tenant.record(by, "access.changed", "script-reviewer", details);
+            entry.await.unwrap();
+        }
+    };
+    change("", "approver").await;
+    let odd = send(f, author, "Copy-Everything.ps1", b"RISKY for a friend\r\n").await;
+    assert_eq!(settle(f, author, odd).await["status"], "awaiting_approval");
+    assert_eq!(approve_in_browser(f, reviewer, odd).await.0, 303);
+    assert_eq!(settle(f, author, odd).await["status"], "signed");
+    change("approver", "").await;
+    let shown = page(admin, odd).await;
+    assert!(
+        shown.contains("was given the Approver role in Brigalow less than a minute before")
+            && shown.contains("It was taken away"),
+        "{shown}"
+    );
+    assert!(!page(author, odd)
+        .await
+        .contains("was given the Approver role"));
+    assert!(!page(admin, old)
+        .await
+        .contains("was given the Approver role"));
+    let sheet = |who: &Who| {
+        read(
+            who.clone(),
+            format!("/orgs/{org}/signed/export?q=Copy-Everything"),
+        )
+    };
+    let said =
+        |sheet: &str| rows(sheet)[0]["Approvers who got or lost the role within a week"].clone();
+    assert!(said(&sheet(admin).await).contains("was given the Approver role"));
+    assert_eq!(said(&sheet(author).await), "");
+
     // AT-AUD-06: somebody who's handed a spreadsheet can check it against the audit log. A changed one isn't there.
     for path in [
         "signed/export?q=versions",
@@ -151,7 +210,18 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
         let look = |print: String| read(admin.clone(), format!("/orgs/{org}/audit?q={print}"));
         let found = look(print(&sheet)).await;
         assert!(found.contains("ade a spreadsheet"), "{path}: {found}");
+        // Pasted in groups, or with the rest of the line, it's the same one.
+        let whole = print(&sheet);
+        let groups: Vec<_> = (0..64).step_by(8).map(|i| &whole[i..i + 8]).collect();
+        for pasted in [groups.join("+"), format!("SHA256+{whole}")] {
+            let found = look(pasted.clone()).await;
+            assert!(found.contains("ade a spreadsheet"), "{path}: {pasted}");
+        }
         let altered = look(print(&sheet.replacen('a', "b", 1))).await;
+        assert!(
+            altered.contains("t show that anybody changed what it says"),
+            "{path}"
+        );
         assert!(!altered.contains("ade a spreadsheet"), "{path}");
     }
 

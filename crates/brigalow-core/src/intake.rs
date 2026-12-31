@@ -510,9 +510,10 @@ pub struct Intake {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compared: Option<crate::intel::Compared>,
 }
+pub const LONGEST_NAME: usize = 200;
 pub fn valid_name(name: &str) -> bool {
     let stem = name.rsplit_once('.').map(|(s, _)| s).unwrap_or("");
-    (5..=200).contains(&name.len())
+    (5..=LONGEST_NAME).contains(&name.len())
         && file_type(name).is_some()
         && !name.starts_with('.')
         && !name.starts_with(' ')
