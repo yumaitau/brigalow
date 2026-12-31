@@ -38,7 +38,7 @@ Your role is shown under your name, at the top right. You can have more than one
 | **Sign-in didn't finish** | It took more than five minutes, or the browser used the wrong account | Choose **Use a different account** and try again |
 | The page won't load | Your network may not be allowed to reach it | Connect to your work network or VPN, or ask your IT team |
 
-![What you see if nobody has given you a role. Your own account name shows in the gap](../proof/windows-lab/no-access-message.png){.part}
+![What you see if nobody has given you a role. It names the account you used](images/no-access.png){.part}
 
 You stay signed in for up to an hour. If you're on a shared computer, sign out of Brigalow and of your work account when you finish.
 
@@ -1470,7 +1470,7 @@ If yours is bigger, send the folders inside it one at a time, or use a script (s
 1. Choose **Scripts** in the menu, then **Folders**.
 2. Choose **Choose a folder** and pick yours.
 
-   ![Brigalow counts what it can check before it sends anything](../proof/folders/choose.png)
+   ![Brigalow counts what it can check before it sends anything](images/folder-choose.png)
 
 3. Your browser may ask if you want to upload every file. Agree. Only the kinds Brigalow can check are sent.
 4. Read how many files it found. If your team uses tickets, type the number.

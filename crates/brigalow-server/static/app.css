@@ -259,14 +259,12 @@ time {
 }
 
 /* Words without a box, for what isn't the main thing to do. */
-:is(.topbar, .page-header) [data-slot="button"]:not([data-variant]),
-.quiet[data-slot="button"] {
+:is(.topbar, .page-header) [data-slot="button"]:not([data-variant]) {
   border-color: transparent;
   background: none;
 }
 
-:is(.topbar, .page-header) [data-slot="button"]:not([data-variant]):hover,
-.quiet[data-slot="button"]:hover {
+:is(.topbar, .page-header) [data-slot="button"]:not([data-variant]):hover {
   background: var(--field);
 }
 
@@ -573,7 +571,7 @@ textarea[data-slot="input"] {
   min-width: 0;
 }
 
-.panel:is([data-tone], [data-unverified], [data-box], .disclosure) {
+.panel:is([data-tone], [data-unverified], .disclosure) {
   --edge: var(--s16);
   padding-block: var(--s12);
   border: 1px solid transparent;
@@ -581,9 +579,9 @@ textarea[data-slot="input"] {
 }
 
 /* A line between two sections, with the same space on each side. */
-.panel:not([data-tone], [data-unverified], [data-box], .disclosure, .decide)
-  + .panel:not([data-tone], [data-unverified], [data-box], .disclosure, .decide),
-.steps + .panel:not([data-tone], [data-unverified], [data-box], .disclosure, .decide) {
+.panel:not([data-tone], [data-unverified], .disclosure, .decide)
+  + .panel:not([data-tone], [data-unverified], .disclosure, .decide),
+:is(.steps, .dialog) + .panel:not([data-tone], [data-unverified], .disclosure, .decide) {
   padding-block-start: var(--s24);
   border-top: 1px solid var(--ui-border);
 }
@@ -835,7 +833,7 @@ textarea[data-slot="input"] {
   gap: var(--s24);
 }
 
-.columns > .panel + .panel:not([data-tone], [data-unverified], [data-box]) {
+.columns > .panel + .panel:not([data-tone], [data-unverified]) {
   padding-block-start: 0;
   border-top: 0;
 }
@@ -851,9 +849,9 @@ textarea[data-slot="input"] {
   gap: var(--s4);
 }
 
-/* The last word lines up with the edge of the page. */
+/* The words line up with the edge of the page, on the right, or on the left if they need a line of their own. */
 .page-header .actions:not(:has([data-variant])) {
-  margin-inline-end: calc(var(--s12) * -1);
+  margin-inline: calc(var(--s12) * -1 - 1px);
 }
 
 .actions:empty {
@@ -867,6 +865,12 @@ textarea[data-slot="input"] {
 
 .form > p {
   max-width: 80ch;
+}
+
+/* Two forms in one section are two jobs. */
+.panel > :is(.form, .actions):not(:empty) + .form,
+.panel > .form + .actions:not(:empty) {
+  margin-block-start: var(--s12);
 }
 
 .form [data-slot="field"]:not(:has(.file)) {
@@ -1062,6 +1066,7 @@ textarea[data-slot="input"] {
 
 .search {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--s8);
 }
@@ -1184,6 +1189,21 @@ textarea[data-slot="input"] {
 .date input {
   width: 100%;
   font-weight: var(--weight-regular);
+}
+
+/* Which lines of a script to look for. */
+.search > .date {
+  display: flex;
+  align-items: center;
+  gap: var(--s8);
+  color: var(--ui-muted-foreground);
+  white-space: nowrap;
+}
+
+.search > .date input {
+  width: 9rem;
+  height: var(--control);
+  color: var(--ui-foreground);
 }
 
 /* Dates that are the whole question sit in the open, in one row. */
@@ -1446,15 +1466,6 @@ summary {
   padding-block-start: 0;
 }
 
-.pem-block {
-  overflow-x: auto;
-  margin: 0;
-  font-family: var(--ui-font-mono);
-  font-size: var(--text-body);
-  line-height: 1.5;
-  white-space: pre;
-}
-
 .raw {
   margin: var(--s8) 0 0;
   white-space: pre-wrap;
@@ -1538,14 +1549,20 @@ summary {
   max-width: 40rem;
 }
 
+@media (min-width: 48.01rem) {
+  .table:not([data-log], [data-wide], [data-auto], [data-lead]):has(th:nth-child(3):last-child) :is(th, td):first-child {
+    width: 40%;
+  }
+
+  .table:has(th:nth-child(2):last-child) :is(th, td):first-child {
+    width: 50%;
+  }
+}
+
 /* Tables under each other have their columns in the same places. */
 @media (min-width: 64rem) {
   .table:not([data-log], [data-wide], [data-auto], [data-lead]):has(th:nth-child(3):last-child) {
     table-layout: fixed;
-  }
-
-  .table:not([data-log], [data-wide], [data-auto], [data-lead]):has(th:nth-child(3):last-child) :is(th, td):first-child {
-    width: 40%;
   }
 }
 
@@ -1615,8 +1632,8 @@ summary {
   line-height: 1.5rem;
 }
 
-.table .cell-link + .badge {
-  margin-inline-start: var(--s4);
+.table .cell-link:has(+ .badge) {
+  margin-inline-end: var(--s4);
 }
 
 .cell-link::after {
@@ -1836,6 +1853,22 @@ summary {
   padding: var(--s12) var(--s16);
   border-radius: var(--radius-field);
   background: var(--bad-bg);
+}
+
+input[type="file"][data-slot="input"] {
+  padding: 3px;
+}
+
+input[type="file"][data-slot="input"]::file-selector-button {
+  height: 100%;
+  margin-inline-end: var(--s12);
+  padding-inline: var(--s12);
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: var(--field);
+  color: var(--ui-foreground);
+  font: inherit;
+  font-weight: var(--weight-medium);
 }
 
 .file::file-selector-button {
@@ -2082,25 +2115,30 @@ body:has(.gate) {
     background: linear-gradient(90deg, var(--side), var(--side-end));
   }
 
-  /* The logo, then the menu in one row that scrolls by itself. Help and Sign out sit beside the logo. */
+  /* The logo, then the menu. Every count of waiting work stays in sight. Help and Sign out sit beside the logo. */
   .sidebar .brand {
     height: 3.25rem;
     padding-inline: var(--s16);
   }
 
   .nav {
-    position: relative;
     display: flex;
-    gap: var(--s4);
+    flex-wrap: wrap;
+    gap: 0 var(--s4);
     padding: 0 var(--s8) var(--s8);
-    overflow-x: auto;
-    scrollbar-width: none;
   }
 
   .nav a {
     height: 2.75rem;
+    position: relative;
     flex: none;
-    padding-inline: var(--s8) var(--s12);
+    gap: var(--s6);
+    padding-inline: var(--s8);
+  }
+
+  /* An administrator's menu has several rows. */
+  .nav:has(a:nth-child(6)) a {
+    height: 2.25rem;
   }
 
   .count {
@@ -2142,10 +2180,6 @@ body:has(.gate) {
 
   .page {
     padding: var(--s16) var(--s16) 3rem;
-  }
-
-  .page-header .actions {
-    margin-inline-start: calc(var(--s12) * -1 - 1px);
   }
 
   .panel[data-tone] {
@@ -2346,6 +2380,17 @@ body:has(.gate) {
   }
 }
 
+/* On paper, browsers leave out the fills. */
+@media print {
+  .panel[data-tone] {
+    border: 1px solid var(--line-strong);
+  }
+
+  .decide {
+    position: static;
+  }
+}
+
 /* Windows high contrast mode takes away the colours that show which one is chosen. */
 @media (forced-colors: active) {
   .logo-word {
@@ -2363,7 +2408,7 @@ body:has(.gate) {
   .seek,
   .file,
   .chips a,
-  .badge[data-tone],
+  .badge:is([data-tone="warn"], [data-tone="bad"], [data-tone="new"]),
   .panel[data-tone] {
     border: 1px solid CanvasText;
   }

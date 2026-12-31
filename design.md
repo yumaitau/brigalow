@@ -38,7 +38,7 @@ Tokens are in `app.css`. Each has a light and a dark value.
 - **Blue** marks links inside text, and keyboard focus. The name in a table row is a link too, but dark, because it's what people read first.
 - **Status colours** always come with a word: green signed, amber needs review, red stopped, grey in progress. A soft fill and darker text, with no border.
 - **The sidebar** has a very soft tint, so the content reads as the main surface.
-- All text has a contrast of at least 4.5 to 1, and the edge of a form field at least 3 to 1.
+- All text has a contrast of at least 4.5 to 1, and the edge of a form field at least 3 to 1. The search above a list is the exception: it has no edge, and its picture, its hint and the word **Search** show what it is.
 
 ## Logo
 
@@ -77,4 +77,4 @@ A shield with a leaf inside, amber on the left half and deeper orange on the rig
 - Work waiting for this person shows as a count in the sidebar and a prompt on the overview.
 - Lab mode must be impossible to miss.
 - No inline styles: the content security policy blocks them.
-- The page never scrolls sideways, down to 320px wide. On a phone, the menu and the groups above a list scroll by themselves in one row.
+- The page never scrolls sideways, down to 320px wide. On a phone, the groups above a list scroll by themselves in one row. The menu wraps, so that every count of waiting work stays in sight.

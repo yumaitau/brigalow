@@ -3291,6 +3291,18 @@ fn pages() -> Vec<(&'static str, String)> {
             ),
         ),
         (
+            "sign-in-no-access",
+            render(
+                ErrorTemplate {
+                    heading: "You don\u{2019}t have access yet",
+                    support: None,
+                    advice: "You signed in as kim.tran@example.gov.au. Ask a Brigalow administrator to give you access. They can already see your name in their list of users.".into(),
+                    actions: vec![("/a".into(), "Try again"), ("/b".into(), "Use a different account")],
+                }
+                .render(),
+            ),
+        ),
+        (
             "sign-in-failed",
             render(
                 ErrorTemplate {
@@ -5279,6 +5291,11 @@ fn dates_in_use_show_and_come_off() {
         assert!(form.contains(&format!("name=\"{name}\"")), "{name}");
     }
     assert!(form.contains("value=\"2026-12-01\"") && form.contains("<summary>"));
+    let mut log = audit();
+    log.dates = Some(("From 1 December 2026".into(), "q=Sam".into()));
+    let log = log.render().unwrap();
+    assert!(log.contains("/audit?show=all&q=Sam\">From 1 December 2026<span"));
+    assert!(log.contains(", 1 in use</span>"));
     let plain = page("signed-files");
     assert!(!plain.contains("in use</span>") && !plain.contains("class=\"chips\""));
 }

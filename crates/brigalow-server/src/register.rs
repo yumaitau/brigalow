@@ -842,6 +842,24 @@ pub(crate) fn sample(shell: Shell, entries: Vec<Entry>, read: &'static str) -> R
 mod tests {
     use super::*;
     #[test]
+    fn taking_the_dates_off_keeps_the_rest_of_the_search() {
+        let (key, code) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let query = RegisterQuery {
+            read: Read::default(),
+            q: " Sam & co ".into(),
+            key: Some(key),
+            timestamp: Some(Timestamp::No),
+            code: Some(code),
+            lines: "3, 12-14".into(),
+            after: Some(Uuid::from_u128(3)),
+            period: serde_json::from_str(r#"{"from":"2026-12-01","to":"2026-12-31"}"#).unwrap(),
+        };
+        let rest = format!("q=Sam+%26+co&key={key}&timestamp=no&code={code}&lines=3%2C+12-14");
+        assert_eq!(query.carry_with(String::new()), rest);
+        let all = query.carry();
+        assert!(all.starts_with("from=2026-12-01&from_at=") && all.ends_with(&rest));
+    }
+    #[test]
     fn at_aud_06_a_fingerprint_is_found_however_it_was_pasted() {
         let print = "8b65da40321a9dc1ce0961924c5e74d5067eefba5737c34bb5e531151c1aae72";
         let groups = |n: usize, by: &str| {

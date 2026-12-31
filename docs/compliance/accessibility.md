@@ -18,6 +18,8 @@ On 26 December 2026 we checked all 133 of Brigalow's sample pages, from signing 
 | Windows high contrast mode | Chrome's imitation of it, on six pages, light and dark | Everything can be read. You couldn't tell which menu item or filter was chosen, and now you can |
 | PDF documents | Made as tagged PDF/UA files | Not checked with a separate tool |
 
+**Version 1.105 changed how every page looks,** so on 31 December 2026 we checked again. All 204 sample pages pass the first and fourth checks. We pressed Tab through 68 of them, on a wide screen and a phone's: you can still reach everything, and always see where you are. We also looked at three pages in high contrast mode, light and dark.
+
 **The first and fourth checks run on every change,** so a new problem stops the build. [`scripts/accessibility.py`](../../scripts/accessibility.py) does it, and you can run it yourself.
 
 ## What we fixed
