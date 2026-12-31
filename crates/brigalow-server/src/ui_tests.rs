@@ -1792,6 +1792,7 @@ fn waiting(name: &str, who: &str, who_can: Option<&str>) -> Pending {
         before: None,
         ticket: None,
         again: None,
+        open_by: None,
     }
 }
 fn settled(name: &str, kind: Sample) -> Settled {
@@ -2569,6 +2570,7 @@ fn pages() -> Vec<(&'static str, String)> {
                     is_approver: true,
                     mine: vec![Pending {
                         before: Some("Changed since it was last signed"),
+                        open_by: Some("Jo Nguyen".into()),
                         ticket: Some("INC-2041, before 5 pm".into()),
                         ..waiting("Restart-PrintSpooler.ps1", "Sam Riley", None)
                     }, Pending {

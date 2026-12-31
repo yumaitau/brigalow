@@ -386,7 +386,7 @@ Assessors often ask for this first. **Signed files** lists every file Brigalow h
 1. Open **Scripts** and choose **Signed files** at the top.
 2. Choose **Automatic checks only** for files nobody read before they were signed, or **Approved by a person** for the rest.
 3. To look at a period, set **From** and **To** before you search. You can also search for a file's name, a ticket number, the person who uploaded it, or a pipeline's repository. If you have a copy from a computer, search for its SHA-256 from `Get-FileHash`. That finds the original or the signed copy, unless someone has changed the file since. Files signed for a build system aren't on this list.
-4. Choose **Download for Excel** for everything the search found. It has the approvers' full names, the ticket number, what the checks found, when it was last checked again, and the fingerprint of each original. Near the end are the rules each file was signed under: **Policy**, **Approvals needed**, and **What was signed without a person then**, which says **Not known** for files from before version 1.85. Then **Downloaded by** has everybody who has downloaded the signed copy, and each build that did. After it comes **Approvers who got or lost the role within a week**. These five are empty for people who only upload.
+4. Choose **Download for Excel** for everything the search found. It has the approvers' full names, the ticket number, what the checks found, when it was last checked again, and the fingerprint of each original. Near the end are the rules each file was signed under: **Policy**, **Approvals needed**, and **What was signed without a person then**, which says **Not known** for files from before version 1.85. Then **Downloaded by** has everybody who has downloaded the signed copy, and each build that did. After it comes **Approvers who got or lost the role within a week**. These five are empty for people who only upload. The last column, **Checked by**, has the version of Brigalow that checked the file, and a short code for its rules. It says **Not known** for files from before version 1.103, because Brigalow didn't keep that yet.
 
 **To check a few files at random,** open each one from the **Link** column. Its page says who uploaded it and who approved it, when, and what the checks found. **The rules it was signed under** has the policy, how many approvals that needed, and what Brigalow signed without a person on that day, even if the rules have changed since. You see that as an auditor, administrator or reviewer. Brigalow knows who uploaded a file, not who wrote it. For that, ask them, or look at the ticket.
 
@@ -420,6 +420,34 @@ Files stay on the list after Brigalow deletes its copies. People who only upload
 New malware signatures arrive only when you rebuild the sandbox image (SOP 12). `docs/decisions/0011-checking-again.md` explains how it works.
 
 To see what one key signed, open **Keys**, choose the key, then **See the files it signed**. The list covers files people upload. Signatures your build system asked for are in **Approvals** and the audit log.
+
+## Explain the numbers for a month
+
+A manager wants to know how signing is going, or whether there are enough reviewers. You need the **Administrator** or **Auditor** role.
+
+1. Open **Scripts**, choose **Signed files**, then **Numbers for a period**.
+2. Set **From** and **To** to the month, and choose **Show**. Without dates, it counts everything since the start.
+
+![What became of every upload in a month](images/numbers.png)
+
+Each upload is in exactly one row, so the rows add up to the number at the top. It goes by the day a file was **uploaded**. **Signed files** goes by the day it was **signed**, so the two can differ by a few at each end of a month.
+
+| Row | What to tell a manager |
+|---|---|
+| **Signed by the checks alone** | The checks found nothing risky, so nobody read them. That's the time you saved. Which files that goes for is your organisation's choice (SOP 22) |
+| **Signed after a person approved** | Somebody who didn't upload it said yes, and their name is kept |
+| **Rejected by a person** | A reviewer said no and why. A corrected one counts again, as a new upload |
+| **Blocked by the checks** | Something Brigalow never signs. It can be malware, or an old habit in a harmless script. **A high number doesn't prove an attack.** Look at a few before you say what it means |
+| **Taken back** | The author changed their mind |
+| **Not decided in time** | No reviewer answered before the request closed. More than a few means that you need more reviewers |
+| **Couldn't finish** | A service was away, or a key was turned off. If it isn't close to zero, see *When something goes wrong* |
+| **Waiting for a person now** and **Being checked or signed now** | Not finished. They move to another row later, so last month's numbers can still change a little |
+
+**The work for reviewers** has how long decisions took, from the end of the checks. Half were quicker than the first number. The longest can be one file over a holiday. Under it is how many uploads each reviewer decided. If one person decides nearly everything, make somebody else an approver too. These numbers can't show how carefully anybody read a file, so don't use them to judge people.
+
+**An example you can adapt:** "In December, people and builds uploaded 327 files. 212 had nothing risky in them, and were signed at once. A person read and approved 74, and turned down 11. The checks stopped 19. Half of the decisions took under three and a half hours. Two requests closed with no answer, and two people do all the reviewing."
+
+**What it leaves out:** files that Brigalow didn't accept at all, and hashes that a build system signs with a policy of its own. A file that was signed and stopped later still counts as signed. **Now blocked** on **Signed files** has those.
 
 ## See who approves whom
 
@@ -618,6 +646,7 @@ For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment to
 | A certificate was loaded, or a key can sign now | `key.certificate_imported`, `key.activated` | `Details.certificate` has the name, the issuer, the end date and the fingerprint. Nobody should do this without a ticket |
 | An administrator decided that an entry a threat list took out doesn't block a file any more | `threat.cleared` | It has the list, the entry and the reason. Check with whoever runs the list |
 | A reviewer took back a rejection | `approval.mistaken` | The file can be sent again unchanged, and somebody has to decide again. Usually the wrong file. Look closer if the same person approves it afterwards |
+| A reviewer had signed files checked again | `script.asked_again` | Nothing to worry about. `Details.files` is how many. It changes no signature and no decision |
 | An author withdrew a request | `request.withdrawn` | Usually a typing mistake. Several from one person in a day are worth a look, because they may be testing what gets through |
 | The rules set on the server changed | `settings.changed`, with `Details.was` that isn't empty | Someone loosened what's signed without a person, changed which groups give roles or who's trusted to sign people in, or trusted another pipeline. Match it with a change you know about, even if it was put back a minute later |
 | Brigalow moved to another copy of its database | `database.moved` | Only after a restore you know about. Everything after the entry in `Details.last_entry` is missing from Brigalow, and only the SIEM has it |
@@ -650,7 +679,7 @@ Brigalow can email people from a Microsoft 365 mailbox when something needs them
 | Administrators | Someone is waiting for access |
 | Every administrator, including the one who did it | Someone is made an approver or administrator on the **Users** page. It says who by. Roles from groups are in Entra ID's log, not here |
 | Every administrator, including whoever did it and the one it happened to | An administrator is blocked, or their role is taken away on the **Users** page. They hear even though they can't sign in any more. It's there because someone who has taken over an account may lock the others out first |
-| Administrators | Nobody can approve a file |
+| Administrators | Nobody can approve a file. It says how many files wait in the same folder, and what you can do: give somebody the Approver role, or change a policy that names people who've left |
 | Administrators | A signed file turns up on a threat list |
 | Administrators | Someone chooses when old files will be deleted |
 | Administrators | The audit log hasn't reached your SIEM for an hour, or a threat list hasn't updated for a day |

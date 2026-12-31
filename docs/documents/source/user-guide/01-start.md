@@ -346,6 +346,24 @@ You can take your own request back, so nobody spends time reading the wrong vers
 
 The next working day, upload the script if you didn't, so there's a signed copy for next time. If someone was given a role for the night, take it away again.
 
+## If only the author can answer, and they're away
+
+A reviewer has a question, the script is urgent, and its author is on leave. Brigalow has no messages of its own, and nobody else can answer in the author's place.
+
+**If you're the reviewer:**
+
+1. Write to or call the author. Their address is on the script's page, under **Uploaded**. The request goes on waiting until the time under **Decide by**.
+2. If you can't reach them, ask their team who else knows the script. **Don't approve it because it's urgent.** If nobody can explain a line, that's a reason to say no.
+3. Ask that person to upload the script themselves, from their own copy, with the same ticket number. Then they answer for it, and the audit log says so. They can take out the part that nobody can explain.
+4. Read theirs and decide. If it's the same file, the page says that somebody else has sent it too.
+5. Reject the first one, and write what happened, such as "Signed for Devi instead, INC-9001". The author reads that when they're back, and it's off everyone's list.
+
+**If you're the colleague:** you can't open the author's upload, because people who only upload see their own files. Get the script from where your team keeps it, such as Git. If the only copy is in Brigalow, a reviewer can choose **Download the original** and give it to you.
+
+**If you're going on leave** while something waits, tell your team what it's for. If nobody needs it before you're back, choose **Withdraw this script**, so no reviewer spends time on it. A request that nobody decides in time closes by itself, and you upload the script again.
+
+**If a build sent it,** ask whoever changed the script last. The build's repository knows who that was. Brigalow doesn't.
+
 # Fix a script that wasn't signed
 
 For an Office file, see guide 7. For a program or installer, see guide 9.
@@ -594,6 +612,14 @@ Most emoji aren't marked. One that's made by joining others, such as a family, i
 **If you approved a file and then notice something wrong,** open it again. While it's waiting for someone else, it says **Changed your mind?** and you can still reject it. That stops it at once, whoever else has approved it. Once it's signed, choose **Stop this file** instead.
 
 ![You can reject a file you've already approved, until it's signed](images/changed-mind.png){.part}
+
+**If somebody else may be reading it,** the page says who opened it and when. Where one approval is enough, that saves you both from reading the same file. **Review the next file** skips files that another reviewer opened in the last half hour, in a folder and on **Approvals**. The list on **Approvals** says who has a file open. It's only a hint: you can still decide, and Brigalow forgets it when it restarts.
+
+![Another reviewer has this file open](images/opened-by.png){.part}
+
+**If somebody else has sent the same file,** the page says so, and whether theirs has been signed since. That happens when a colleague steps in for somebody. Nothing in it is different, but each request needs its own decision. Approve this one if its author still needs a signed copy. If not, reject it and say that the other one is signed.
+
+![The same file has been signed since, for a colleague](images/same-file.png){.part}
 
 **If you've been away,** the ones that close soonest are at the top. The list shows the ticket or change number the uploader typed, so an incident number stands out. Those are their words, so check anything that sounds urgent. After each decision, the button at the top takes you on to what's left. Requests that were withdrawn, or that nobody decided in time, are gone from the list.
 
@@ -1318,6 +1344,10 @@ When everything's signed, the copies are in an artifact called **signed**. Deplo
 
 You don't need a service connection.
 
+**Who can open the links in the log:** reviewers, auditors and administrators. The build sent those files, not you, so if you only upload, Brigalow says **Page not found**. You don't need the page. The build's log and its summary name every file that isn't signed, with the line and how to fix it, and a reviewer's reason if they said no.
+
+**To see what's left of a big move,** look at the summary of the latest build. It counts the files in each state and lists every one that isn't signed. Files that haven't changed keep their result, so fixing one doesn't send the others to a reviewer again.
+
 ## Wait for the result
 
 Check the status every 15 seconds or so, until it's one of the results below. A file that needs review can wait for days, so give the pipeline a time limit.
@@ -1470,7 +1500,21 @@ It counts scripts that are loaded with a dot, started with `&`, `powershell -Fil
 
 ![Scripts that Brigalow can't tell about](images/folder-hidden.png)
 
-**Try the whole project on one test computer first, whatever the page says.** Brigalow doesn't know about a file that isn't in the folder, or one that a program starts. For files checked before version 1.102, it doesn't see `Start-Process` or jobs either.
+**Try the whole project on one test computer first, whatever the page says.** Brigalow doesn't know about a file that isn't in the folder, or one that a program starts.
+
+### If it says that an older version checked some files
+
+Before version 1.102, the checks only noted **that** a script starts something with `Start-Process`, as a job or in another copy of PowerShell. They didn't note **what**. So for those scripts, Brigalow can't say whether they need a file that isn't signed. While other files in the folder aren't signed, the folder's page names them, and so do the script's own page and the report.
+
+![An older version checked two of these files](images/folder-older.png)
+
+**It may be nothing.** Brigalow has only kept which version checked a file since 1.103, so it also names some that 1.102 checked properly.
+
+- **You can wait.** Brigalow reads signed files again every day. After an upgrade, it gets to them all within about a day, and the notice goes away or turns into a clear answer.
+- **A reviewer can have it done now.** Choose **Check them again now** on the folder's page, or **Check it again now** on one script's page. It takes a few minutes, or longer if people's uploads are waiting. You need to be one of the project's reviewers.
+- **Nothing that was decided changes.** Brigalow only reads the files, and never runs them. The signature, the approval and what the first checks found stay as they are. It's the same look as every day, so if it finds something harmful, the file is blocked, as it would have been that night.
+- **If it says that the last try didn't finish,** the part that checks files was busy or broken. Choose the button again later. Brigalow also tries again by itself.
+- **If Brigalow has deleted its copy,** it can't read it again. Send the folder again if you still need those files.
 
 ## Use the signed copies
 

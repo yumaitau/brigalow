@@ -603,7 +603,9 @@ pub(crate) async fn an_older_check_can_be_done_again(
     assert_eq!(kept(f, start).await, before);
     // There's nothing left to ask for.
     assert_eq!(press(reviewer, &whole, &reviewer.1).await.0, 303);
-    assert_eq!(look(server, org).await, Ok(Turn::Nothing));
+    let entries = f.store.tenant(org).audit_page(0, 5000).await.unwrap();
+    let asked = entries.iter().filter(|e| e.action == "script.asked_again");
+    assert_eq!(asked.count(), 2);
 }
 /// AT-SCR-28 and AT-REG-02: two reviewers don't read the same file by accident, a reviewer hears that somebody else sent the
 /// same one, and the numbers for a period have every upload once.
@@ -659,6 +661,25 @@ pub(crate) async fn a_busy_week_for_reviewers(
     // The second one can still open it, and decide.
     assert!(text(f, second, &page(a)).await.1.contains(reading));
     assert!(!text(f, second, &page(b)).await.1.contains(reading));
+    // The list says so for a file by itself, and its button goes to one that's free.
+    let (_, headers, _) = upload(f, author, &[("Alone.ps1", b"RISKY alone\r\n")]).await;
+    let alone = id_from(&headers);
+    assert_eq!(
+        settle(f, author, alone).await["status"],
+        "awaiting_approval"
+    );
+    let list = format!("/orgs/{org}/requests");
+    assert_eq!(text(f, first, &page(alone)).await.0, 200);
+    let button = |said: &str| {
+        let to = said.split("</a></header>").next().unwrap();
+        let to = to.rsplit_once("href=\"").unwrap().1;
+        to.contains(&alone.to_string())
+    };
+    let theirs = text(f, second, &list).await.1;
+    let own = text(f, first, &list).await.1;
+    assert_eq!(theirs.matches("has it open").count(), 1);
+    assert!(!own.contains("has it open") && !button(&theirs));
+    withdraw(f, author, alone).await;
     // With both open, there's still somewhere to go.
     assert!(text(f, first, &page(b)).await.1.contains(reading));
     assert_eq!(next(first).await, a);
@@ -696,7 +717,7 @@ pub(crate) async fn a_busy_week_for_reviewers(
     assert_eq!(super::approve_in_browser(f, second, a).await.0, 303);
     assert_eq!(settle(f, author, a).await["status"], "signed");
 
-    // Three more uploads: two signed after a person approved, and one that waits. Everything is counted once.
+    // Four more uploads: two signed after a person approved, one that waits, and one taken back. Everything is counted once.
     let now = tenant.numbers(None, None).await.unwrap();
     let more = |how: &str| {
         let of = |n: &brigalow_store::register::Numbers| n.ended.get(how).copied().unwrap_or(0);
@@ -706,7 +727,10 @@ pub(crate) async fn a_busy_week_for_reviewers(
         (more("approved"), more("waiting"), more("rejected")),
         (2, 1, 0)
     );
-    assert_eq!(now.different - before.different, 2);
+    assert_eq!(
+        (now.different - before.different, more("withdrawn")),
+        (3, 1)
+    );
     let all: i64 =
         sqlx::query_scalar("SELECT count(*) FROM brigalow.script_intakes WHERE org_id=$1")
             .bind(org)
@@ -738,7 +762,7 @@ pub(crate) async fn a_busy_week_for_reviewers(
     let after = tenant.numbers(None, None).await.unwrap();
     assert_eq!(
         after.ended["withdrawn"] - before.ended.get("withdrawn").copied().unwrap_or(0),
-        1
+        2
     );
 }
 /// The author takes a waiting file back.

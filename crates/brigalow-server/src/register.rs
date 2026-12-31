@@ -473,10 +473,10 @@ impl NumbersTemplate {
         let list = |read: &str| signed(read).filter(|_| carry.is_empty());
         let count = |name: &str| numbers.ended.get(name).copied().unwrap_or(0);
         let rows = [
-            ("automatic", "Signed by the checks alone", "Nothing in them could change anything, so nobody had to read them. Your organisation chooses which files that goes for", list("no")),
+            ("automatic", "Signed by the checks alone", "The checks found nothing risky, so nobody read them. Your organisation chooses which files that goes for", list("no")),
             ("approved", "Signed after a person approved", "The checks found something that a person has to judge, and a reviewer who didn\u{2019}t upload it said yes", list("yes")),
-            ("rejected", "Rejected by a person", "A reviewer said no, and why. Most come back corrected, and then they count again as a new upload", None),
-            ("blocked", "Blocked by the checks", "Something that Brigalow never signs, such as malware or a hidden command. Nobody can override that. Many are old habits in harmless scripts, so a high number isn\u{2019}t a sign of an attack by itself", None),
+            ("rejected", "Rejected by a person", "A reviewer said no, and why. A corrected one counts again, as a new upload", None),
+            ("blocked", "Blocked by the checks", "Something that Brigalow never signs, such as malware or a hidden command. Nobody can override that. It can be an old habit in a harmless script, so a high number doesn\u{2019}t prove an attack", None),
             ("withdrawn", "Taken back", "Whoever uploaded it changed their mind before it was signed", None),
             ("expired", "Not decided in time", "No reviewer answered before the request closed. More than a few means that there aren\u{2019}t enough reviewers", None),
             ("failed", "Couldn\u{2019}t finish", "Something else stopped it, such as a service that was away or a key that was turned off. The file may be fine", None),

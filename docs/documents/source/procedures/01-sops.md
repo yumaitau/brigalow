@@ -628,14 +628,14 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    ```
 
    If you run your own HSM instead of Azure Key Vault, use a signed checkpoint from `brigalow-audit checkpoint`.
-4. Get the month's list of signed files. Open **Scripts** and choose **Signed files**. Set **From** and **To** to the month, choose **Search**, then **Download for Excel**. Look through **Automatic checks only** for anything you didn't expect, and check that **Needs a reviewer** is empty.
+4. Get the month's list of signed files. Open **Scripts** and choose **Signed files**. Set **From** and **To** to the month, choose **Search**, then **Download for Excel**. Look through **Automatic checks only** for anything you didn't expect, and check that **Needs a reviewer** is empty. For what was rejected, blocked or never decided, choose **Numbers for a period** and set the same dates. *Explain the numbers for a month*, in the *Administrator Guide*, guide 5, says what each one means.
 5. Save both files, named with the date, where only auditors can change them. **If somebody else sends you a spreadsheet,** check that it's the one Brigalow made (*Check a spreadsheet somebody gave you*, in the *Administrator Guide*, guide 5).
 
 **Check it worked.** The tool says how many entries it verified, and both hashes are the same. That number is higher than last month's.
 
 **If it goes wrong.** If verification fails or the hashes differ, **treat it as a security incident**. Keep the file, don't change anything, and compare it with last month's copy to find where they first differ.
 
-**Record.** The files, the number of entries, the last hash, how many files were signed, and who checked them.
+**Record.** The files, the number of entries, the last hash, how many files were signed, rejected and blocked, and who checked them.
 
 # Upgrade Brigalow
 
@@ -674,7 +674,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    ```bash
    git fetch --tags
    git tag --sort=version:refname
-   git checkout v1.102
+   git checkout v1.103
    git rev-parse HEAD   # compare it with the code from whoever supplies Brigalow
    ```
 
@@ -705,6 +705,8 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    **Always run `app-command`, and don't type the command yourself.** Every run starts from nothing, so an option that's left out would turn that feature off. If one was there last time and isn't now, the command stops, says which, and changes nothing.
 
 **Check it worked.** `/healthz` says `ok`, a harmless script gets signed (after someone approves it, if a person reads every script), a risky one waits for review, and the SIEM page says **Up to date**. If you've turned on Office macros or programs, the **Scripts** page still accepts them.
+
+**A day after upgrading from a version before 1.102,** folders with files that aren't signed may still say that an older version checked some of the others. Brigalow reads signed files again within about a day, and that goes away by itself. A reviewer can have it done sooner (*User Guide*, guide 12). If it's still there after two days, look at when a file was last **Checked again** on its page, and see *When something goes wrong*.
 
 **If the new version doesn't start,** the command says so after five minutes. Azure keeps the old one running, with its old settings. **Don't leave it like that if the upgrade changed the database,** because the old version can't start again once it stops. Look at the messages in Log Analytics, fix the setting and run `app-command` again.
 

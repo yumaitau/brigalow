@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Unit tests for deploy/sandbox/supervisor.py (no container or ClamAV needed)."""
+import base64
+import hashlib
 import importlib.util
 import pathlib
 import tempfile
@@ -186,6 +188,16 @@ class SupervisorTests(unittest.TestCase):
         ]:
             with self.assertRaises((ValueError, KeyError)), mock.patch("os.makedirs"), mock.patch("shutil.rmtree"), mock.patch("builtins.open", mock.mock_open()):
                 supervisor.again(bad)
+
+    def test_it_says_which_rules_it_has_only_when_asked(self):
+        # A server from before 1.103 refuses an answer with anything it doesn't know.
+        rules = mock.patch("builtins.open", mock.mock_open(read_data=b"# rules"))
+        content = base64.b64encode(b"MZ").decode()
+        ask = {"version": 1, "name": "a.exe", "nonce": "n", "content": content}
+        with rules, mock.patch("os.makedirs"), mock.patch("shutil.rmtree"), mock.patch.object(supervisor, "antivirus", return_value={}):
+            self.assertNotIn("rules", supervisor.scan(ask))
+            said = supervisor.scan({**ask, "rules": True})["rules"]
+        self.assertEqual(said, {"id": hashlib.sha256(b"# rules").hexdigest()[:12], "starts": supervisor.STARTS})
 
 
 if __name__ == "__main__":

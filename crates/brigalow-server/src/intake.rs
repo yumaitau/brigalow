@@ -140,7 +140,7 @@ pub struct Service {
     pub asked: Arc<Mutex<HashMap<(Uuid, Uuid), Asked>>>,
     /// Who has a waiting file open, and since when, so two reviewers don't read the same one by accident. It decides nothing, and
     /// a restart may forget it.
-    opened: Arc<Mutex<HashMap<Uuid, Vec<(String, i64)>>>>,
+    pub opened: Arc<Mutex<HashMap<Uuid, Vec<(String, i64)>>>>,
 }
 /// How long somebody is taken to be reading a file they've opened.
 const READING_IT: i64 = 30 * 60;
@@ -227,12 +227,12 @@ impl Service {
         by.push((actor.into(), now));
         other
     }
-    /// Whether somebody else has it open.
-    pub(crate) fn others_read(&self, id: Uuid, actor: &str, now: i64) -> bool {
+    /// Who else has it open, the last one first.
+    pub(crate) fn others_read(&self, id: Uuid, actor: &str, now: i64) -> Option<String> {
         let opened = self.opened.lock().unwrap_or_else(|e| e.into_inner());
-        let by = opened.get(&id).into_iter().flatten();
-        by.into_iter()
-            .any(|(who, at)| who != actor && at + READING_IT > now)
+        let mut by = opened.get(&id)?.iter().rev();
+        let other = by.find(|(who, at)| who != actor && at + READING_IT > now);
+        other.map(|(who, _)| who.clone())
     }
     /// Which files reviewers want read again, and how that's going.
     pub(crate) fn asked(&self) -> std::sync::MutexGuard<'_, HashMap<(Uuid, Uuid), Asked>> {

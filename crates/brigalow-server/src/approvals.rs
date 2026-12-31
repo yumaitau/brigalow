@@ -507,6 +507,15 @@ pub(crate) struct Pending {
     pub ticket: Option<String>,
     /// Who approved it before, if that stopped counting.
     pub again: Option<String>,
+    /// Another reviewer who has it open.
+    pub open_by: Option<String>,
+}
+impl QueueTemplate {
+    /// Where the button at the top goes: the first one that can be signed and that nobody else has open, or else the first.
+    fn next(&self) -> Option<&Pending> {
+        let can = || self.mine.iter().filter(|r| !r.key_off);
+        can().find(|r| r.open_by.is_none()).or_else(|| can().next())
+    }
 }
 /// Whether a pending request's signing key is no longer active.
 fn request_key_off(r: &SignRequest, active: &HashSet<Uuid>) -> bool {
@@ -541,6 +550,8 @@ pub(crate) fn group(rows: Vec<(Pending, Option<&Source>)>, org: Uuid) -> Vec<Pen
                 continue;
             };
             row.files = Some(files);
+            // Its page finds one that's free.
+            row.open_by = None;
             row.before = None;
             row.again = again.contains(&source.folder).then(|| {
                 "Some were approved before, which no longer counts. They haven\u{2019}t changed"
@@ -727,6 +738,15 @@ pub async fn queue(
     }
     let gone = again.values().flatten().map(String::as_str);
     let approved = People::load(&state.store.tenant(org), &p.actor, gone).await?;
+    // Where several have to approve it, each of them has to read it anyway.
+    let one = |r: &&SignRequest| r.approval.as_ref().is_some_and(|a| a.rule.required == 1);
+    let open = requests.iter().filter(one).filter_map(|r| {
+        let id = r.submission.request_id;
+        Some((id, state.intake.as_ref()?.others_read(id, &p.actor, now)?))
+    });
+    let open: HashMap<Uuid, String> = open.collect();
+    let by = open.values().map(String::as_str);
+    let reading = People::load(&state.store.tenant(org), &p.actor, by).await?;
     let (mut mine, mut others) = (vec![], vec![]);
     for r in requests {
         let replaced = outdated.contains(&r.submission.request_id);
@@ -764,6 +784,7 @@ pub async fn queue(
                     who.join(" and ")
                 )
             }),
+            open_by: open.get(&r.submission.request_id).map(|a| reading.short(a)),
         };
         if can_decide {
             mine.push((row, source));
@@ -1052,6 +1073,7 @@ mod tests {
             before: None,
             ticket: None,
             again: None,
+            open_by: None,
         }
     }
 

@@ -22,6 +22,8 @@ Every day, Brigalow looks again at the signed files it still keeps, with the rul
 6. **A check that doesn't finish never clears anything.** If it still found malware, that counts. The file is tried again within hours, with fewer others, and then alone, so one bad file can't hold up the rest.
 7. **Every page, report and answer says the same.** A blocked file isn't called signed in folders, lists or to a pipeline, and Brigalow won't hand out its signature.
 
+8. **A later check can add what the first one didn't note.** Checks before 1.102 didn't keep what a script starts. The daily look keeps that beside the first report (`starts` in the upload's record), only for scripts that need it. The first report, the decision and the signature are never changed. A reviewer can ask for it at once. Which rules read a file is kept from 1.103 on: the sandbox says which it has when it's asked, so older servers and images still work together.
+
 ## Why not more
 
 - **Why not stop downloads for "Needs a reviewer" too?** A stricter rule can catch many harmless scripts at once. Stopping them all could halt people's work over a script nobody has a reason to doubt.

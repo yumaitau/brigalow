@@ -2,13 +2,13 @@
 {% block title %}Approvals · Brigalow{% endblock %}
 {% block content %}
 <header class="page-header"><div class="page-heading"><h1>Approvals</h1><p><a href="/orgs/{{ shell.org }}/help/review">How to review a script</a></p></div>
-{% if let Some(first) = mine.first() %}{% if !first.key_off %}<a data-slot="button" data-variant="solid" href="{{ first.href }}">{% if first.files.is_some() %}Open the next folder{% else %}Review the next file{% endif %}</a>{% endif %}{% endif %}</header>
+{% if let Some(first) = self.next() %}<a data-slot="button" data-variant="solid" href="{{ first.href }}">{% if first.files.is_some() %}Open the next folder{% else %}Review the next file{% endif %}</a>{% endif %}</header>
 {% if is_approver %}<section class="panel" aria-labelledby="mine-heading">
 <div class="panel-header"><h2 id="mine-heading">Waiting for you</h2></div>
 {% if mine.is_empty() %}<p class="empty">Nothing needs your decision right now.</p>{% else %}
 <table class="table" data-even>
 <thead><tr><th scope="col">File</th><th scope="col">Requested by</th><th scope="col">Decide by</th></tr></thead>
-<tbody>{% for r in mine %}<tr><td data-label="File"><span class="note"><span><a class="cell-link" href="{{ r.href }}">{{ r.name }}</a>{% if r.key_off %} <span class="badge" data-tone="warn">Key off or expired</span>{% endif %}</span>{% if let Some(n) = r.files %}<small>folder, {{ n }} files</small>{% endif %}{% if let Some(ticket) = &r.ticket %}<small>Ticket, from the uploader: {{ ticket }}</small>{% endif %}{% if let Some(before) = r.before %}<small>{{ before }}</small>{% endif %}{% if let Some(again) = &r.again %}<small>{{ again }}</small>{% endif %}</span></td><td data-label="Requested by">{{ r.who }}</td><td data-label="Decide by">{% if r.key_off %}Can’t be signed{% else if let Some(at) = r.closes %}{{ at }}{% endif %}</td></tr>{% endfor %}</tbody>
+<tbody>{% for r in mine %}<tr><td data-label="File"><span class="note"><span><a class="cell-link" href="{{ r.href }}">{{ r.name }}</a>{% if r.key_off %} <span class="badge" data-tone="warn">Key off or expired</span>{% endif %}</span>{% if let Some(n) = r.files %}<small>folder, {{ n }} files</small>{% endif %}{% if let Some(ticket) = &r.ticket %}<small>Ticket, from the uploader: {{ ticket }}</small>{% endif %}{% if let Some(before) = r.before %}<small>{{ before }}</small>{% endif %}{% if let Some(again) = &r.again %}<small>{{ again }}</small>{% endif %}{% if let Some(who) = &r.open_by %}<small>{{ who }} has it open</small>{% endif %}</span></td><td data-label="Requested by">{{ r.who }}</td><td data-label="Decide by">{% if r.key_off %}Can’t be signed{% else if let Some(at) = r.closes %}{{ at }}{% endif %}</td></tr>{% endfor %}</tbody>
 </table>
 {% endif %}
 </section>{% endif %}

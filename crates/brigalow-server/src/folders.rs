@@ -638,7 +638,7 @@ fn next_of(
     let ids = waiting.filter_map(|f| Some(f.file.as_ref().ok()?.intake.id));
     let ids: Vec<Uuid> = ids.collect();
     let service = state.intake.as_ref();
-    let free = |id: &&Uuid| service.is_none_or(|s| !s.others_read(**id, &p.actor, now));
+    let free = |id: &&Uuid| service.is_none_or(|s| s.others_read(**id, &p.actor, now).is_none());
     ids.iter().find(free).or(ids.first()).copied()
 }
 fn waits_for(file: &FolderFile, p: &Principal, now: i64, key_off: &HashSet<Uuid>) -> bool {
