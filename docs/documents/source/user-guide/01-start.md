@@ -1470,7 +1470,7 @@ It counts scripts that are loaded with a dot, started with `&`, `powershell -Fil
 
 ![Scripts that Brigalow can't tell about](images/folder-hidden.png)
 
-**Try the whole project on one test computer first, whatever the page says.** Brigalow doesn't know about a file that isn't in the folder, one that a program starts, or one whose name only looks like another's.
+**Try the whole project on one test computer first, whatever the page says.** Brigalow doesn't know about a file that isn't in the folder, or one that a program starts. For files checked before version 1.102, it doesn't see `Start-Process` or jobs either.
 
 ## Use the signed copies
 
