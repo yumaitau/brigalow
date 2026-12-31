@@ -17,7 +17,7 @@ In 50 seconds, follow one PowerShell script through signing and a later review. 
 
 ## What the film shows
 
-The close-ups come from the [user guide screenshots](../documents/images). The train, signals, pointer and highlights are illustrations. Sam and the file are fictional. The edit skips waiting time and shows the choice to stop a file. It leaves out the separate step of giving a reason.
+The close-ups come from the user guide of version 1.104, and show how Brigalow looked then. **Since 1.105 its pages look different, and do the same.** The train, signals, pointer and highlights are illustrations. Sam and the file are fictional. The edit skips waiting time and shows the choice to stop a file. It leaves out the separate step of giving a reason.
 
 - **Automatic signing is a choice.** The [Azure setup guide](../guides/azure-setup.md) sends every script to a reviewer unless you opt in to signing some without review. Passing the checks means they found nothing risky. They can miss things.
 - **The daily check looks for changes to the rules and malware list.** When either changes, Brigalow [checks the signed files it still holds](../decisions/0011-checking-again.md). It reads them without running them. See [what happened on the test site](../proof/checking-again/README.md).
