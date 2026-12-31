@@ -82,7 +82,11 @@ Brigalow looks for names such as `Password` and `ApiKey`, logins in database con
 2.  Choose **Save with Encoding**.
 3.  Choose **UTF-8 with BOM**.
 
-**Rename the file.** Use only letters, numbers, spaces, dots, dashes, underscores and brackets.
+In Notepad, choose **File**, **Save as**, then **UTF-8 with BOM** beside **Encoding**.
+
+**Rename the file.** Use only letters, numbers, spaces, dots, dashes, underscores and brackets, and at most 200 of them.
+
+**This isn’t a script, whatever its name says.** It’s a document, a program or a compressed file that somebody renamed to `.ps1`. Open it with what made it, and upload the script itself.
 
 **You aren’t allowed to upload that type of file.** Your administrator chooses which types each person can upload. Ask them if you need another.
 

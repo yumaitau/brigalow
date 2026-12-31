@@ -352,4 +352,26 @@ The twentieth time, we did the jobs that come after signing: rolling out a proje
 
 The people, scripts and shares were made up, on our own computer. We only read the help desk’s table for scripts that won’t run, and didn’t use a Windows computer this time.
 
+The twenty-first time, we upgraded in the middle of the work and went back, played somebody who uploads twice a year, and let an administrator cheat for ten minutes.
+
+| What we tried | What happened |
+|----|----|
+| Upgrading from 1.90 to 1.101 with files waiting for a reviewer and a folder half sent, then going back, and forward again | Nothing was lost. One approved file that waited for the timestamp service failed on the old version, as the guide says. **The guide didn’t say beforehand what going back keeps.** Now it has a table |
+| Scripts that start each other with `powershell -File`, `Start-Process` and jobs, in a project with a rejected file | **The page said nothing about them, so it looked complete.** Fixed. Where the name isn’t written in the script, it says that it can’t tell |
+| An administrator makes a friend an approver, who approves one file, and takes the role back | Both changes were in the audit log. **Nothing on the file’s page or in the spreadsheet pointed there.** Fixed |
+| Letting scripts through without a person for a minute, by the server’s settings, and putting the rule back | The log had both changes. The file’s page and the spreadsheet had the rule of that minute, and now the page says that it has changed since |
+| A review of our fixes | **The new finding would have repeated a password from a `powershell -File` line.** It only has the script’s name now. The review also found a switch that hid a script, and wording that was wrong for somebody who was only blocked. Fixed before release |
+| Searching for a spreadsheet’s fingerprint in capitals, in groups, with colons, or with the rest of the line | **Only capitals and spaces around it worked. The others said “Nothing matches”, which looks as if somebody altered the file.** Fixed |
+| A spreadsheet that Excel only opened and saved | It isn’t found, because it isn’t the same file. **The page didn’t say that this proves nothing.** Fixed |
+| 3,000 signed files with 25,000 downloads | The spreadsheet took a second. The longest list of people had 2,456 characters. One that would be too long for Excel now says that it goes on |
+| Activating a key from a page that was left open overnight | It asked them to sign in, and nothing was activated. **It didn’t say so, and then took them to the Overview.** Fixed: they’re back on the key’s page, and choose **Activate key** again |
+| The same page, after a colleague had loaded another certificate | Nothing was activated, and the page said why |
+| An old tab and an old email link, after losing the role | Nothing was saved, and the page named the role. The links said **Page not found**. With no role at all, people are told how to ask |
+| Certificates that end in 61, 59, 29, 13, 6 and 1 days | **Keys** showed the days for each. The key in use led to an email to the custodian and the administrator |
+| Scripts in eight encodings, a Word file called `.ps1`, and names of up to 300 letters | Those that Windows would misread were refused, with what to do. **The Word file got advice about encoding, and the long name was told to use other letters.** Fixed |
+| Coming back to a rejected file by an old email | **Its page said to upload it again, though a corrected one had been signed since.** Fixed: it links to the newer one |
+| Another file under an approved name and ticket, an approval of the old version’s page, and approving a file its author had withdrawn | The other file waited for a decision of its own. The rest was refused |
+
+For the certificates, we looked at who was told, and not at a Windows computer that doesn’t trust the new one yet. An earlier test did that, under *Replacing the signing key without stopping*.
+
 We ran these ourselves, with AI tools, against a copy on our own computer. For the installation we used a stand-in for Azure, and for sign-in a stand-in for Entra ID. They don’t replace an independent security test.

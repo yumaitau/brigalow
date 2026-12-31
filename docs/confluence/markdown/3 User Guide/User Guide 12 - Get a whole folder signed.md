@@ -78,7 +78,15 @@ Once every file has a result, the folder’s page lists the scripts you can’t 
 2.  Fix it and send the folder again, or take out the line that loads it.
 3.  Roll the project out when the warning is gone. The other signed files in the folder can go out before that, if they’re useful by themselves.
 
-**It can miss some.** Brigalow goes by the names it finds in the scripts. It can’t see a name that’s worked out as a script runs, a script that’s started another way, such as with `powershell -File` or `Start-Process`, or a file that isn’t in the folder. So try the whole project on one test computer first.
+It counts scripts that are loaded with a dot, started with `&`, `powershell -File`, `Start-Process` or as a job, and modules. A name in a comment doesn’t count.
+
+**Sometimes it can’t tell.** A script may start something whose name isn’t written in it, such as `Start-Process $tool`. While other files in the folder aren’t signed, the page lists those scripts too, under **Brigalow can’t tell**. Ask whoever wrote the script, or try it.
+
+![Scripts that Brigalow can’t tell about](images/folder-hidden.png)
+
+*Figure 4. Scripts that Brigalow can’t tell about*
+
+**Try the whole project on one test computer first, whatever the page says.** Brigalow doesn’t know about a file that isn’t in the folder, or one that a program starts. For files checked before version 1.102, it doesn’t see `Start-Process` or jobs either.
 
 ## 12.6 Use the signed copies
 
@@ -88,7 +96,7 @@ Once every file has a result, the folder’s page lists the scripts you can’t 
 
     ![Tick Unblock before you extract](images/folders-zip-unblock.png)
 
-    *Figure 4. Tick Unblock before you extract*
+    *Figure 5. Tick Unblock before you extract*
 
     You can skip this for scripts. In our test they ran either way. But without it, Windows marks every file inside as coming from the internet, and Office opens files like that in Protected View.
 
@@ -96,7 +104,7 @@ Once every file has a result, the folder’s page lists the scripts you can’t 
 
     ![Extract to a new folder](images/folders-zip-extract.png)
 
-    *Figure 5. Extract to a new folder*
+    *Figure 6. Extract to a new folder*
 
 4.  Open PowerShell in the new folder and try a few scripts. This lists the signature on every one:
 
@@ -106,7 +114,7 @@ Once every file has a result, the folder’s page lists the scripts you can’t 
 
     ![Every signature is valid, and a signed script runs](images/folders-zip-check-and-run.png)
 
-    *Figure 6. Every signature is valid, and a signed script runs*
+    *Figure 7. Every signature is valid, and a signed script runs*
 
     If any says something other than `Valid`, see guide 6. When you’re happy, copy the signed files over the old ones.
 
@@ -150,7 +158,7 @@ For thousands of files, or a folder that needs checking every week, use `Send-Fo
 
     ![When it finishes. This one used a token, and we’ve covered our address and IDs](images/folders-send-console.png)
 
-    *Figure 7. When it finishes. This one used a token, and we’ve covered our address and IDs*
+    *Figure 8. When it finishes. This one used a token, and we’ve covered our address and IDs*
 
 5.  When the reviewers have decided, run the same command again. It collects what they approved, and sends anything new or changed.
 
@@ -158,7 +166,7 @@ For thousands of files, or a folder that needs checking every week, use `Send-Fo
 
 ![Windows says each signed copy is valid](images/folders-send-valid.png)
 
-*Figure 8. Windows says each signed copy is valid*
+*Figure 9. Windows says each signed copy is valid*
 
 You can also watch in Brigalow, under **Scripts**, then **Folders**.
 

@@ -32,7 +32,7 @@ Assessors often ask for this first. **Signed files** lists every file Brigalow h
 1.  Open **Scripts** and choose **Signed files** at the top.
 2.  Choose **Automatic checks only** for files nobody read before they were signed, or **Approved by a person** for the rest.
 3.  To look at a period, set **From** and **To** before you search. You can also search for a file’s name, a ticket number, the person who uploaded it, or a pipeline’s repository. If you have a copy from a computer, search for its SHA-256 from `Get-FileHash`. That finds the original or the signed copy, unless someone has changed the file since. Files signed for a build system aren’t on this list.
-4.  Choose **Download for Excel** for everything the search found. It has the approvers’ full names, the ticket number, what the checks found, when it was last checked again, and the fingerprint of each original. Near the end are the rules each file was signed under: **Policy**, **Approvals needed**, and **What was signed without a person then**, which says **Not known** for files from before version 1.85. The last column, **Downloaded by**, has everybody who has downloaded the signed copy, and each build that did. These four are empty for people who only upload.
+4.  Choose **Download for Excel** for everything the search found. It has the approvers’ full names, the ticket number, what the checks found, when it was last checked again, and the fingerprint of each original. Near the end are the rules each file was signed under: **Policy**, **Approvals needed**, and **What was signed without a person then**, which says **Not known** for files from before version 1.85. Then **Downloaded by** has everybody who has downloaded the signed copy, and each build that did. After it comes **Approvers who got or lost the role within a week**. These five are empty for people who only upload.
 
 **To check a few files at random,** open each one from the **Link** column. Its page says who uploaded it and who approved it, when, and what the checks found. **The rules it was signed under** has the policy, how many approvals that needed, and what Brigalow signed without a person on that day, even if the rules have changed since. You see that as an auditor, administrator or reviewer. Brigalow knows who uploaded a file, not who wrote it. For that, ask them, or look at the ticket.
 
@@ -40,13 +40,21 @@ Assessors often ask for this first. **Signed files** lists every file Brigalow h
 
 *Figure 4. The rules a file was signed under*
 
+**Look at About the approval, if it’s there.** It appears when an approver was given the role in Brigalow, or unblocked, in the week before, or lost it or was blocked in the week after. It says who changed it. An administrator could make a friend an approver for ten minutes, to get one file through. It’s often fine, such as somebody’s first week or last day, so ask before you conclude anything. **See every change to them** opens the rules that were changed on the server.
+
+![Somebody was an approver for ten minutes](images/short-lived.png)
+
+*Figure 5. Somebody was an approver for ten minutes*
+
+It only knows about roles that were given in Brigalow, and somebody may have the role from a group as well. **Roles that come from a group are changed in Entra ID,** so look in Entra ID’s own audit log for who joined the approvers’ group, and when.
+
 **An older version still says `Valid` in Windows,** because its signature is still good. If a newer file with the same name has been signed for the same project, the older one’s page says so and links to it. **The newest is the one that was sent last,** whatever order they were approved or signed in. Sending an old one again doesn’t make it the newest, unless a newer one had been signed by then and somebody approved going back.
 
 **A file marked Key turned off** was signed with a key that somebody has stopped since. That only happens in an emergency (SOP 9), so ask your security team before anyone uses it. When you replace a key as planned (SOP 8), the old one stays active and nothing is marked. In the spreadsheet, look at two more columns: **SHA-256 of the signed copy**, which is empty until somebody downloads it, and **A newer file with this name was signed**. To check every file on a server at once, see *Find out which files are current*, next.
 
 ![An older version’s page](images/replaced.png)
 
-*Figure 5. An older version’s page*
+*Figure 6. An older version’s page*
 
 Files stay on the list after Brigalow deletes its copies. People who only upload see their own files here.
 
@@ -61,7 +69,7 @@ Files stay on the list after Brigalow deletes its copies. People who only upload
 
 ![Files that are now blocked, and the block list](images/signed-blocked.png)
 
-*Figure 6. Files that are now blocked, and the block list*
+*Figure 7. Files that are now blocked, and the block list*
 
 New malware signatures arrive only when you rebuild the sandbox image (SOP 12). `docs/decisions/0011-checking-again.md` explains how it works.
 
@@ -73,7 +81,7 @@ For auditors and administrators who want to know whether approvals mean somethin
 
 ![Who approves whom](images/who-approves.png)
 
-*Figure 7. Who approves whom*
+*Figure 8. Who approves whom*
 
 | Column | What it means |
 |----|----|
@@ -131,15 +139,17 @@ For an auditor or administrator who’s handed a list as proof, and wants to kno
     (Get-FileHash -Algorithm SHA256 -Path .\brigalow-signed-files.csv).Hash
     ```
 
-3.  Open **Audit log**, and search for the result.
+3.  Open **Audit log**, and search for the result. Capitals, spaces and colons don’t matter, but it has to be complete. PowerShell cuts it short in a narrow window, which `.Hash` avoids.
 
 ![A spreadsheet that Brigalow made, found by its fingerprint](images/spreadsheet-made.png)
 
-*Figure 8. A spreadsheet that Brigalow made, found by its fingerprint*
+*Figure 9. A spreadsheet that Brigalow made, found by its fingerprint*
 
 **If it finds “Made a spreadsheet”,** the file is exactly what Brigalow made. The entry says who downloaded it and when. Check that too, because an old list can be genuine and out of date. The list has only what that person searched for, so ask them, or compare the number of lines with your own.
 
-**If it finds nothing,** the file isn’t what Brigalow made. That doesn’t have to mean harm: somebody may have opened it in Excel and saved it, or it’s from before version 1.101. Ask for the original, or download your own.
+**If it finds nothing,** the file isn’t exactly what Brigalow made. **That doesn’t show that anybody changed what it says,** so don’t accuse anybody. Opening it in Excel and saving it is enough, and spreadsheets from before version 1.101 aren’t recorded. Ask for the file as it was downloaded. If they don’t have it, download your own with the same search and compare the lines.
+
+**If it finds “Downloaded a signed file”,** that’s the fingerprint of a script, not of a spreadsheet.
 
 For a whole log that can be checked without Brigalow, use **Download as evidence** (*Give an assessor evidence*, below).
 
@@ -189,7 +199,7 @@ Keep a picture of the file’s page, the evidence file and the last entry’s `E
 
 ![Giving an assessor evidence](images/guide-audit.png)
 
-*Figure 9. Giving an assessor evidence*
+*Figure 10. Giving an assessor evidence*
 
 1.  Choose **Download as evidence**. This is the whole log, exactly as stored.
 2.  Clear the search, then choose **Download for Excel** for a copy that’s easy to read. With a search, it has only what the search found.
