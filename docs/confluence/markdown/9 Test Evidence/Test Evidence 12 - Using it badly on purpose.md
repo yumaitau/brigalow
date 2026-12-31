@@ -388,6 +388,7 @@ The twenty-second time, we played a client’s first month after going live, whe
 | The wrong person was made an approver, approved three files, and lost the role again | SOP 2 found all three in two steps |
 | A manager asks what happened in December | **Only signed files could be counted for a month.** Rejected and blocked ones couldn’t. Fixed with **Numbers for a period**. Its rows added up to the 83 uploads in the database |
 | An urgent script waits for an answer from somebody on leave, and a colleague sends the same file | The colleague’s was approved and signed. **The first one stayed on the reviewers’ list, and nothing said that the same file had been signed.** Fixed, and the *User Guide* now has the steps |
+| A review of our fixes, before release | **The first version missed `start-process` typed in small letters, and would have tried again without a pause while the database was failing.** It also told reviewers to mention a colleague’s file to the author. Fixed, with three smaller things |
 
 The sixty scripts, the people and Azure DevOps were stand-ins on our own computer. The build ran the real sending script. We didn’t use a Windows computer this time.
 
