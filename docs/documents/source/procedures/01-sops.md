@@ -219,6 +219,8 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
 
    For another period, or to count something else, use **Download for Excel** on **Signed files**.
 6. **See whether a rule was loosened for a while.** Open **Audit log**, choose **Keys and settings**, and set **From** to the last review. Ask about every new policy, and every **Started with different rules** you can't match with a change. Somebody who loosens a rule and puts it back leaves two of those. If you find that, look in **Signed files** at what was signed in between.
+
+   **Then look for approvers who only had the role for a moment.** In the spreadsheet from **Signed files**, filter the last column, **Approvers who got or lost the role within a week**, for anything that isn't empty. Ask about each one you can't match with somebody starting, leaving or covering. It doesn't show roles from a group, so check who joined the approvers' group in Entra ID's audit log too.
 7. Look for API tokens nobody needs. **Users** lists the ones that still work under **API tokens**, with who made each one, when it was last used and when it stops working. **See what it did** shows the files it sent, which usually tells you what uses it. If **Last used** says **Not since the last update**, Brigalow doesn't know about earlier use, so always look there first. To turn one off, see the *Administrator Guide*, guide 12.
 8. If pipelines use Brigalow, check that each one's branch is still protected, and that nobody can bypass that (*Administrator Guide*, guide 12). Brigalow can't see it.
 
@@ -672,13 +674,13 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    ```bash
    git fetch --tags
    git tag --sort=version:refname
-   git checkout v1.101
+   git checkout v1.102
    git rev-parse HEAD   # compare it with the code from whoever supplies Brigalow
    ```
 
    Get that code by another route, such as a phone call. If it's different, stop: the copy isn't the one that was tested.
 
-4. Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**.
+4. Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**. Files that wait for a reviewer can go on waiting, and so can a folder that somebody is still sending: they choose the same folder again afterwards, and it carries on.
 5. Build both images. The malware scanner and the rules that read scripts are in the second one:
 
    ```bash
@@ -705,6 +707,16 @@ The sandbox has no network, so it can't update itself. Its malware list is built
 **Check it worked.** `/healthz` says `ok`, a harmless script gets signed (after someone approves it, if a person reads every script), a risky one waits for review, and the SIEM page says **Up to date**. If you've turned on Office macros or programs, the **Scripts** page still accepts them.
 
 **If the new version doesn't start,** the command says so after five minutes. Azure keeps the old one running, with its old settings. **Don't leave it like that if the upgrade changed the database,** because the old version can't start again once it stops. Look at the messages in Log Analytics, fix the setting and run `app-command` again.
+
+**What going back keeps, and what it doesn't.** Read this before you upgrade, so that nothing surprises you:
+
+| | If no version in between changes the database | If one does |
+|---|---|---|
+| Files, decisions, folders and the audit log | All kept, including what happened on the new version | Everything since the upgrade is lost from Brigalow. Your SIEM still has the log |
+| Files waiting for a reviewer | Still waiting, and can be decided on either version | As they were when you upgraded |
+| Files waiting for a service that's away | Going back to 1.92 or earlier, they fail. Their author uploads them again, and somebody approves them again | The same |
+| A rejection that was taken back as a mistake | Before 1.97, it says **Couldn't finish**. It can still be sent again | Lost |
+| What the newer version added, such as columns and warnings | Gone from the pages. It's all there again when you upgrade the next time | The same |
 
 **If it runs but isn't right, go back.** If **Overview** says that files are waiting for a service, wait until they're signed if you can. Versions before 1.93 don't know about waiting, so those files would fail there and need another upload and approval.
 

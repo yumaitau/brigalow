@@ -424,7 +424,11 @@ Brigalow looks for names such as `Password` and `ApiKey`, logins in database con
 2. Choose **Save with Encoding**.
 3. Choose **UTF-8 with BOM**.
 
-**Rename the file.** Use only letters, numbers, spaces, dots, dashes, underscores and brackets.
+In Notepad, choose **File**, **Save as**, then **UTF-8 with BOM** beside **Encoding**.
+
+**Rename the file.** Use only letters, numbers, spaces, dots, dashes, underscores and brackets, and at most 200 of them.
+
+**This isn't a script, whatever its name says.** It's a document, a program or a compressed file that somebody renamed to `.ps1`. Open it with what made it, and upload the script itself.
 
 **You aren't allowed to upload that type of file.** Your administrator chooses which types each person can upload. Ask them if you need another.
 
@@ -1460,7 +1464,13 @@ Once every file has a result, the folder's page lists the scripts you can't roll
 2. Fix it and send the folder again, or take out the line that loads it.
 3. Roll the project out when the warning is gone. The other signed files in the folder can go out before that, if they're useful by themselves.
 
-**It can miss some.** Brigalow goes by the names it finds in the scripts. It can't see a name that's worked out as a script runs, a script that's started another way, such as with `powershell -File` or `Start-Process`, or a file that isn't in the folder. So try the whole project on one test computer first.
+It counts scripts that are loaded with a dot, started with `&`, `powershell -File`, `Start-Process` or as a job, and modules. A name in a comment doesn't count.
+
+**Sometimes it can't tell.** A script may start something whose name isn't written in it, such as `Start-Process $tool`. While other files in the folder aren't signed, the page lists those scripts too, under **Brigalow can't tell**. Ask whoever wrote the script, or try it.
+
+![Scripts that Brigalow can't tell about](images/folder-hidden.png)
+
+**Try the whole project on one test computer first, whatever the page says.** Brigalow doesn't know about a file that isn't in the folder, one that a program starts, or one whose name only looks like another's.
 
 ## Use the signed copies
 
