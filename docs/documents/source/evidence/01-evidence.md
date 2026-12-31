@@ -701,11 +701,10 @@ The twentieth time, we did the jobs that come after signing: rolling out a proje
 | Reading the rules of the day for files signed before Brigalow kept them | **The spreadsheet left them empty, which could mean anything.** Fixed: it says **Not known** |
 | Calling a change "a typo in a comment", with one harmful line among 2,000, far to the right in a very long line, or with every other line changed too | Each went to a person, and the harmful line was named near the top of the page, not only in the code |
 | Approving from an old tab after losing the role | The file wasn't signed |
-| Activating a key from a page that was left open overnight | It asked them to sign in, then went on with the certificate they'd looked at. With another one loaded since, it refuses |
 | Counting who approves whom with 3,000 files, and after a name changed | The numbers were right, in under a second. Reviewers and authors can't open it |
-| Helping somebody whose signed script is refused, with only the *Administrator Guide* | Its table has each cause we made: a computer that doesn't trust the certificate, and a file changed by an editor or by email |
+| Modules, files in the folder above, `.cmd` files and an upload that somebody gave up on, in the same kind of project | A review of our first fix found that it missed some of these, and warned about others for nothing. Fixed before it was released |
 
-The people, scripts and shares were made up, on our own computer.
+The people, scripts and shares were made up, on our own computer. We only read the help desk's table for scripts that won't run, and didn't use a Windows computer this time.
 
 We ran these ourselves, with AI tools, against a copy on our own computer. For the installation we used a stand-in for Azure, and for sign-in a stand-in for Entra ID. They don't replace an independent security test.
 
