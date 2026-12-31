@@ -138,6 +138,8 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
 
    ![Who downloaded a file, and the fingerprint to look for](images/downloads.png)
 
+   **If several files are affected,** you don't have to open each one. On the list from step 1, choose **Download for Excel**. The last column, **Downloaded by**, has everybody who has each file, with their addresses, and each build. For when they did, open the file's page. It can't show copies that people passed on to each other.
+
    Everybody on that list has had an email, if email is set up and they still have access. **Tell the others yourself,** and whoever looks after a build that's on it.
 3. Tell your security team. Ask them to look for that fingerprint on computers. For a shared folder, `Get-SigningReport.ps1` with `-SignedFiles` finds every copy that's been blocked (*Administrator Guide*, guide 5). **For an Office file, look for its name as well,** because the fingerprint changes as soon as someone saves the file. **For an installer, look for what it installed too.** Its page lists the files, services and settings.
 4. Look everywhere a signed copy might be:
@@ -625,7 +627,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
 
    If you run your own HSM instead of Azure Key Vault, use a signed checkpoint from `brigalow-audit checkpoint`.
 4. Get the month's list of signed files. Open **Scripts** and choose **Signed files**. Set **From** and **To** to the month, choose **Search**, then **Download for Excel**. Look through **Automatic checks only** for anything you didn't expect, and check that **Needs a reviewer** is empty.
-5. Save both files, named with the date, where only auditors can change them.
+5. Save both files, named with the date, where only auditors can change them. **If somebody else sends you a spreadsheet,** check that it's the one Brigalow made (*Check a spreadsheet somebody gave you*, in the *Administrator Guide*, guide 5).
 
 **Check it worked.** The tool says how many entries it verified, and both hashes are the same. That number is higher than last month's.
 
@@ -670,7 +672,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    ```bash
    git fetch --tags
    git tag --sort=version:refname
-   git checkout v1.100
+   git checkout v1.101
    git rev-parse HEAD   # compare it with the code from whoever supplies Brigalow
    ```
 

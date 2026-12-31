@@ -176,7 +176,7 @@ On Windows, [use the script](guides/send-a-folder.md). Anything else can use the
 | The same with `&skipped=big`, `unreadable` or `not_sent`, and no body | Lists a file without sending it |
 | `POST /v1/orgs/$ORG/folders/$ID` with `{}` | Says that was the last one |
 | `POST /v1/orgs/$ORG/folders/$ID` with `{"files":120}` | Starts sending again, for files that are new, changed or didn't finish |
-| `GET /v1/orgs/$ORG/folders/$ID` | Every file's `status`, and its `id` for downloading the signed copy |
+| `GET /v1/orgs/$ORG/folders/$ID` | Every file's `status`, and its `id` for downloading the signed copy. Once everything has a result, `needs` says why a signed file can't be rolled out yet: it loads one from the folder that isn't signed. Otherwise it's `null` |
 
 Only the token that started a folder can add to it. Reviewers see it on the **Folders** page like any other.
 

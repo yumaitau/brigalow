@@ -691,6 +691,22 @@ The nineteenth time, we went through that first day again with an authority that
 
 The authority and the key vault were stand-ins on our own computer.
 
+The twentieth time, we did the jobs that come after signing: rolling out a project, helping somebody whose script won't run, and finding every copy of a harmful one. Then we lied about a change, and altered the lists an auditor gets.
+
+| What we tried | What happened |
+|---|---|
+| A project of 40 scripts that load each other, with three rejected | **The folder said "37 signed" and offered them. Two of those load a rejected file, so they'd have stopped part way, and nothing said so.** Fixed |
+| Finding every copy of a harmful script, by SOP 4 | One search for the harmful line found all four files under both names, and everybody who had one got one email. **Who had each file was on four separate pages.** Fixed: it's in the spreadsheet |
+| Changing one letter in a spreadsheet or report before the auditor gets it | **You could only tell by downloading your own and comparing.** Fixed: the audit log has each one's fingerprint |
+| Reading the rules of the day for files signed before Brigalow kept them | **The spreadsheet left them empty, which could mean anything.** Fixed: it says **Not known** |
+| Calling a change "a typo in a comment", with one harmful line among 2,000, far to the right in a very long line, or with every other line changed too | Each went to a person, and the harmful line was named near the top of the page, not only in the code |
+| Approving from an old tab after losing the role | The file wasn't signed |
+| Activating a key from a page that was left open overnight | It asked them to sign in, then went on with the certificate they'd looked at. With another one loaded since, it refuses |
+| Counting who approves whom with 3,000 files, and after a name changed | The numbers were right, in under a second. Reviewers and authors can't open it |
+| Helping somebody whose signed script is refused, with only the *Administrator Guide* | Its table has each cause we made: a computer that doesn't trust the certificate, and a file changed by an editor or by email |
+
+The people, scripts and shares were made up, on our own computer.
+
 We ran these ourselves, with AI tools, against a copy on our own computer. For the installation we used a stand-in for Azure, and for sign-in a stand-in for Entra ID. They don't replace an independent security test.
 
 # What we found and fixed

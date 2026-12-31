@@ -1448,6 +1448,20 @@ If two files have the same name and are exactly the same inside, Brigalow checks
 
 **If two paths differ only in capital letters,** such as `Print/Get-Report.ps1` and `print/get-report.ps1`, Brigalow takes the first and leaves out the other. Linux and Git keep both, but Windows can't, so one would replace the other when you extract the signed copies. Rename one, then send them as a new folder.
 
+## If a signed script needs one that wasn't signed
+
+Scripts in a project often load each other. If one of them was rejected, blocked or left out, a signed script that loads it stops part way on a computer that only runs signed scripts. What it did until then stays done.
+
+Once every file has a result, the folder's page lists the scripts you can't roll out yet, and which file each one needs. So do the script's own page and the report. It follows a chain, too: if `Deploy.ps1` loads `Step02.ps1`, and that loads a module that was rejected, both are listed.
+
+![Signed scripts that need a file that wasn't signed](images/folder-unmet.png)
+
+1. Open the file that isn't signed, and read why.
+2. Fix it and send the folder again, or take out the line that loads it.
+3. Roll the project out when the warning is gone. The other signed files in the folder can go out before that, if they're useful by themselves.
+
+**It can miss some.** Brigalow goes by the names it finds in the scripts. It can't see a name that's worked out as a script runs, a script that's started another way, such as with `powershell -File` or `Start-Process`, or a file that isn't in the folder. So try the whole project on one test computer first.
+
 ## Use the signed copies
 
 1. On the folder's page, download the signed copies. They come as a `.zip` file with the same folders inside. A big folder has several. **If some files aren't signed, the name says so,** such as `Contoso.Tools - only 3 of 5 signed.zip`. Files that somebody else had signed already aren't counted. Don't give that one to anybody as the finished module: with `AllSigned` on, Windows won't load it.
