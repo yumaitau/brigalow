@@ -392,4 +392,15 @@ The twenty-second time, we played a client’s first month after going live, whe
 
 The sixty scripts, the people and Azure DevOps were stand-ins on our own computer. The build ran the real sending script. We didn’t use a Windows computer this time.
 
+After that, we looked for three new ways to get an altered or unread script signed.
+
+| What we tried | What happened |
+|----|----|
+| A person approves a script that deletes the folders a module names. Then its author changes only the module, from `C:\Temp\Old` to `C:\Data` | **The changed module was signed with nobody reading it, and nothing on the approved script’s page said so.** Our guide even asked reviewers whether the other file was signed, as if that were enough. Fixed: a person has to read the change, and reviewers see which files nobody has read |
+| A review of that fix | **It found several ways round the first version,** such as a manifest that names another module, a settings file, and the same bytes signed earlier in another folder. Fixed before release |
+| 30 scripts that Windows PowerShell 5.1 reads differently from the PowerShell 7 that checks them: older short names, version switches, and numbers and words that only one of them knows | Every one that could change something went to a person. The rest stop with an error on 5.1, or only read. We went by how 5.1 is documented, and didn’t run them on it |
+| 594 scripts that need a person, sent as `.psm1` and `.psd1` instead of `.ps1`, because a signature doesn’t cover a file’s name | All of them still needed a person |
+
+With 5,000 approved scripts in a project, looking for one that uses a changed file took a fifth of a second.
+
 We ran these ourselves, with AI tools, against a copy on our own computer. For the installation we used a stand-in for Azure, and for sign-in a stand-in for Entra ID. They don’t replace an independent security test.

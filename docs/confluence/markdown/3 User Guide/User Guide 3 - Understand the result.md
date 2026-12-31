@@ -76,6 +76,7 @@ Scripts that only read files, calculate or print, in ways Brigalow recognises. T
 - a password, key or token written in the script, even in a comment
 - the same file as an older version, when a newer one has been signed since. Signing it would bring the old one back
 - all the code of a file that someone stopped after it was signed, even with changes around it
+- a new version of a script or module that an approved script uses, however small the change is
 - a name in the code with a letter that only looks like an ordinary one, or, anywhere in the file, a character nobody can see or a space that isn’t an ordinary one. Text in quotes and comments can be in any language
 - calling a function of your own that has no dash in its name
 
