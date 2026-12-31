@@ -13,7 +13,7 @@ A signature shows two things: your organisation accepted this file, and nobody h
 
 ## 1.2 Who does what
 
-Your role is shown under your name, at the top right. You can have more than one.
+Your role is shown beside your name, at the top right. You can have more than one.
 
 | Role | What you can do |
 |----|----|

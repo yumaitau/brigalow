@@ -259,9 +259,9 @@ Copies already on computers still run, so tell your IT security team as well.
 
 - **You rejected the wrong script.** Open it again, choose **It was a mistake** and say why, such as which script you meant. One word isn’t enough, because the next reviewer goes by it. Only you can do that. The script isn’t opened again: whoever sent it gets an email, and can upload it again unchanged. A build sends it again by itself the next time it runs. Then a reviewer has to decide, and that can be you. Your rejection, its reason and the correction all stay in the audit log.
 
-  ![The box on a script you rejected](images/mistake.png)
+  ![What you see on a script you rejected](images/mistake.png)
 
-  *Figure 17. The box on a script you rejected*
+  *Figure 17. What you see on a script you rejected*
 
 - **You approved the wrong script, and it’s signed.** Open it and choose **Stop this file**, then tell your IT security team straight away. The signed copy keeps working wherever it’s been saved.
 
