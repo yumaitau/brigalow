@@ -34,6 +34,12 @@ struct Fixture {
     orgs: [Uuid; 2],
     objects: [[Uuid; 4]; 2],
 }
+/// The tests ask for a file's status every 50 ms while they wait. On a slow computer, that alone reaches the usual 600 requests a
+/// minute for each session. The limit has a test of its own, `at_ops_02`.
+const ROOMY: brigalow_server::rate_limit::RateLimit = brigalow_server::rate_limit::RateLimit {
+    requests: 10_000,
+    period_seconds: 60,
+};
 async fn fixture() -> Fixture {
     let base = PgConnectOptions::new()
         .host(

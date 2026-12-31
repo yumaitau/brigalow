@@ -162,7 +162,7 @@ pub(crate) async fn programs_need_a_person(
         intake: Some(off),
         portal: Default::default(),
         workers: Default::default(),
-        rate_limit: Default::default(),
+        rate_limit: ROOMY,
         gates: Default::default(),
         notifications: Default::default(),
         tsa: None,

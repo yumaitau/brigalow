@@ -32,7 +32,7 @@ fn serve(f: &Fixture, org: Uuid) -> Router {
         intake: None,
         portal: Default::default(),
         workers: Default::default(),
-        rate_limit: Default::default(),
+        rate_limit: ROOMY,
         gates: Default::default(),
         notifications: Default::default(),
         tsa: None,

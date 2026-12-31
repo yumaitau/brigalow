@@ -788,7 +788,7 @@ pub(crate) async fn a_feed_changes_what_can_be_signed(
                 ..Default::default()
             },
             workers: Default::default(),
-            rate_limit: Default::default(),
+            rate_limit: ROOMY,
             gates: Default::default(),
             notifications: Default::default(),
             tsa: None,
@@ -1094,7 +1094,7 @@ fn sending(f: &Fixture, mailer: &Arc<mail::Mailer>) -> AppState {
             ..Default::default()
         },
         workers: Default::default(),
-        rate_limit: Default::default(),
+        rate_limit: ROOMY,
         gates: Default::default(),
         notifications: Default::default(),
         tsa: None,

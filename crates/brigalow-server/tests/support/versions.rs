@@ -646,7 +646,7 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
         intake: None,
         portal: Default::default(),
         workers: Default::default(),
-        rate_limit: Default::default(),
+        rate_limit: ROOMY,
         gates: Default::default(),
         notifications: Default::default(),
         tsa: None,

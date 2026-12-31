@@ -29,7 +29,7 @@ async fn at_id_05_names_are_display_only_and_sign_in_is_reachable() {
             intake: None,
             portal: Default::default(),
             workers: Default::default(),
-            rate_limit: Default::default(),
+            rate_limit: ROOMY,
             gates: Default::default(),
             notifications: Default::default(),
             tsa: None,

@@ -823,7 +823,7 @@ async fn at_fld_key_off_hides_zip_and_explains_stopped_downloads() {
         intake: Some(service),
         portal: Default::default(),
         workers: Default::default(),
-        rate_limit: Default::default(),
+        rate_limit: ROOMY,
         gates: Default::default(),
         notifications: Default::default(),
         tsa: None,

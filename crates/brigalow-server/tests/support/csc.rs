@@ -81,7 +81,7 @@ async fn at_pub_01_tool_csc_digest_only_fail_closed() {
         intake: None,
         portal: Default::default(),
         workers: Default::default(),
-        rate_limit: Default::default(),
+        rate_limit: ROOMY,
         gates: Default::default(),
         notifications: Default::default(),
         tsa: Some(f.tsa.clone()),
