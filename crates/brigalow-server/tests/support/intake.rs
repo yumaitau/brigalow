@@ -74,7 +74,8 @@ async fn sandbox(headers: HeaderMap, Json(input): Json<Value>) -> (StatusCode, J
     let content = base64::engine::general_purpose::STANDARD
         .decode(input["content"].as_str().unwrap())
         .unwrap();
-    let text = String::from_utf8_lossy(&content).to_string();
+    // In a script that uses two bytes for a letter, every other one is nothing.
+    let text = String::from_utf8_lossy(&content).replace('\0', "");
     if text.contains("CRASH") {
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({})));
     }

@@ -141,43 +141,48 @@ pub(crate) fn loads_this(found: &[&str], name: &str) -> bool {
         .into_iter()
         .any(|(said, any)| any || has_name(&said, &name) || has_name(&said, stem))
 }
+/// How many names with one ending to take from a text, and how many places to look at. Somebody could fill a script with names, to
+/// hide one of them or to keep the server busy.
+const MOST_NAMES: usize = 1000;
+const MOST_PLACES: usize = 20_000;
 /// Names that a text could mean by the files it uses, in small letters and without a folder: everything with an ending that
-/// PowerShell loads. A few aren't really there, and then nothing has that name.
-pub(crate) fn names_in(text: &str) -> BTreeSet<String> {
+/// PowerShell loads. A few aren't really there, and then nothing has that name. False if there were too many to take them all.
+pub(crate) fn names_in(text: &str) -> (BTreeSet<String>, bool) {
     let text = text.replace('`', "").to_lowercase();
     let part = |c: char| c.is_alphanumeric() || " ._-()".contains(c);
-    let mut out = BTreeSet::new();
+    let (mut out, mut all) = (BTreeSet::new(), true);
     for end in CHECKED {
-        for (at, _) in text.match_indices(end) {
+        let mut mine = BTreeSet::new();
+        for (n, (at, _)) in text.match_indices(end).enumerate() {
+            if n >= MOST_PLACES || mine.len() >= MOST_NAMES {
+                all = false;
+                break;
+            }
             let next = text[at + end.len()..].chars().next();
-            if next.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '-') || out.len() >= 500
-            {
+            if next.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '-') {
                 continue;
             }
-            let before: Vec<char> = text[..at]
-                .chars()
-                .rev()
-                .take_while(|c| part(*c))
-                .take(200)
-                .collect();
+            let before = text[..at].chars().rev().take_while(|c| part(*c));
+            let before: Vec<char> = before.take(200).collect();
             let before: String = before.into_iter().rev().collect();
             // Where the name starts isn't certain if there's a space or a bracket in front of it.
-            let starts = before.match_indices([' ', '(']).map(|(i, _)| i + 1);
-            for from in std::iter::once(0).chain(starts) {
+            let starts = before.rmatch_indices([' ', '(']).map(|(i, _)| i + 1);
+            for from in std::iter::once(0).chain(starts.take(8)) {
                 let name = before[from..].trim_start();
                 if !name.is_empty() {
-                    out.insert(format!("{name}{end}"));
+                    mine.insert(format!("{name}{end}"));
                 }
             }
         }
+        out.extend(mine);
     }
-    out
+    (out, all)
 }
 /// The same for what the checks said, where a name may have no ending.
 pub(crate) fn names(found: &[&str]) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for (said, _) in found.iter().filter_map(|said| loaded(said)) {
-        out.extend(names_in(&said));
+        out.extend(names_in(&said).0);
         for part in said.split(|c: char| "\\\"'(){}[],;=".contains(c)) {
             for word in part.split(' ').chain([part.trim()]) {
                 if !word.is_empty() && !word.starts_with('-') {
@@ -838,13 +843,18 @@ mod tests {
             assert!(!loads_this(&[&said], name), "{said}");
         }
         let code = "$m = \"$PSScriptRoot\\Paths (v2).psm1\"\nImport-Module $m; Import-PowerShellDataFile .\\Set-tings.PSD1 # x.ps1xml.old";
-        let names = names_in(code);
-        assert!(
-            ["paths (v2).psm1", "set-tings.psd1"]
-                .iter()
-                .all(|n| names.contains(*n)),
-            "{names:?}"
-        );
+        let (names, all) = names_in(code);
+        let both = ["paths (v2).psm1", "set-tings.psd1"];
+        assert!(all && both.iter().all(|n| names.contains(*n)), "{names:?}");
+        // Padding with names of one kind doesn't hide one of another, and too much of it is said.
+        let pad: String = (0..3000)
+            .map(|n| format!("# a b c d run{n}.ps1\n"))
+            .collect();
+        let (names, all) = names_in(&format!("{pad}Get-Content .\\Settings.psd1"));
+        assert!(!all && names.contains("settings.psd1"));
+        let start = std::time::Instant::now();
+        assert!(!names_in(&"a.ps1 ".repeat(3_000_000)).1);
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
     }
     /// All of this goes by the checks' own words, so they can't change without it.
     #[test]

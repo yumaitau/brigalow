@@ -563,18 +563,18 @@ For an Office file, only the code and forms are compared. Cells, text and pictur
 
 A script can be harmless in every line you see, and still do what another file says. `Remove-Item (Get-OldFolder)` deletes whatever `Get-OldFolder` names, and that function may be in a module beside it. A module that only names a folder has nothing risky in it, so Brigalow signs it with nobody reading it.
 
-**When you review the script,** the box **It uses files that nobody has read** names the signed files that only the checks have looked at. Open each one and read it before you approve. If one is wrong, choose **Stop this file** on its page.
+**When you review the script,** the box **It uses files that nobody has read** names the signed files that only the checks have looked at. Open each one and read it before you approve. If one is wrong, choose **Stop this file** on its page. If another one is signed while you're reading, your approval isn't saved, and the page asks you to look at that one first.
 
 ![Two files that this script uses, and nobody has read](images/never-read.png){.part}
 
-**When one of those files changes later,** it comes to a reviewer, even if nothing in it is risky. The box **Approved scripts use a file with this name** links to the scripts. Ask what each one does with the new version, not only whether the file looks harmless.
+**When one of those files changes later,** it comes to a reviewer, even if nothing in it is risky. The box **Scripts that need approval use a file with this name** links to them. Ask what each one does with the new version, not only whether the file looks harmless.
 
-![An approved script uses a file with this name](images/loaded-by.png){.part}
+![A script that was approved uses a file with this name](images/loaded-by.png){.part}
 
 - **You're asked once for each version.** After you approve one, exactly the same file doesn't come back to you.
 - **It looks for the file's name in the approved scripts of the same project,** and follows a module's manifest. So another team's `Common.ps1` can come to you as well, and so can a file that's only mentioned in a comment. Names that say what they're for, such as `Payroll-Common.ps1`, avoid most of that.
-- **It can't see a name that isn't written in the script,** such as `. $file` in a loop over a folder, or one that's put together from parts. Treat a script like that as if everything in the folder were part of it.
-- **Once Brigalow has deleted its copy of an approved script,** it only goes by what the checks noted. That has the scripts and modules it loads, but not settings files (`.psd1`) that it reads.
+- **It can't see a name that isn't written in the script,** such as `. $file` in a loop over a folder, or one that's put together from parts. Treat a script like that as if everything in the folder were part of it. **PowerShell also finds installed modules by itself,** with no `Import-Module` in the script. Ask for that line, and then Brigalow can see the name.
+- **Once Brigalow has deleted its copy of an approved script,** it only goes by what the checks noted. That has the scripts and modules it loads, but not settings files (`.psd1`) that it reads. For a module that only a manifest names, it needs its copy of the manifest too.
 - **A signature doesn't cover a file's name.** Someone who can change files where the script runs could rename another signed file, or put back an older one. So limit who can change that folder. For a script that deletes or overwrites, ask for the other file's code to go in the script itself.
 
 ## If it's an older version, or like one that was stopped

@@ -96,7 +96,7 @@ pub(crate) async fn a_changed_helper_needs_a_person(f: &Fixture, reviewer: &Who)
     let same = send(f, author, NAME, b"Write-Output 'C:\\Temp'\r\n").await;
     assert_eq!(state(same).await, "signed");
     let changed: &[u8] = b"Write-Output 'C:\\Data'\r\n";
-    let used = "Approved scripts use a file with this name";
+    let used = "Scripts that need approval use a file with this name";
     for who in [other, author] {
         let id = send(f, who, NAME, changed).await;
         assert_eq!(settle(f, who, id).await["status"], "awaiting_approval");
@@ -146,6 +146,93 @@ pub(crate) async fn a_changed_helper_needs_a_person(f: &Fixture, reviewer: &Who)
         let new = send(f, author, file, b"@{ Path = 'C:\\Data' }\r\n").await;
         assert_eq!(state(new).await, "awaiting_approval", "{file}");
         withdraw_waiting(f, new).await;
+    }
+    // Letters with accents, in both ways that Windows writes a script.
+    let wide = |text: &str| -> Vec<u8> {
+        let mark = [0xff, 0xfe];
+        mark.into_iter()
+            .chain(text.encode_utf16().flat_map(u16::to_le_bytes))
+            .collect()
+    };
+    let reads = |n: usize| format!("# RISKY reads .\\Gr\u{d6}\u{df}e.psd1, {n}\r\n");
+    let mains = [
+        format!("\u{feff}{}", reads(0)).into_bytes(),
+        wide(&reads(1)),
+    ];
+    for (n, main) in mains.into_iter().enumerate() {
+        let file = "Gr\u{f6}\u{df}e.psd1";
+        let old = send(
+            f,
+            author,
+            file,
+            format!("@{{ Size = {n}0 }}\r\n").as_bytes(),
+        )
+        .await;
+        // The first of the two scripts is approved by the time the second comes.
+        if state(old).await != "signed" {
+            assert_eq!(approve_in_browser(f, reviewer, old).await.0, 303);
+        }
+        let main = send(f, author, &format!("Use-Size{n}.ps1"), &main).await;
+        assert_eq!(state(main).await, "awaiting_approval", "{n}");
+        assert_eq!(approve_in_browser(f, reviewer, main).await.0, 303);
+        assert_eq!(state(main).await, "signed");
+        let new = send(
+            f,
+            author,
+            file,
+            format!("@{{ Size = {n}1 }}\r\n").as_bytes(),
+        )
+        .await;
+        assert_eq!(state(new).await, "awaiting_approval", "{n}");
+        withdraw_waiting(f, new).await;
+        f.store
+            .tenant(org)
+            .stop_signed("helper-admin", main, "Tried")
+            .await
+            .unwrap();
+    }
+    // A file that's signed after the reviewer opened the page isn't one they've read. Rejecting never waits for that.
+    let late = send(f, author, "Uses-Late.ps1", b"# RUNS .\\Late-One.ps1\r\n").await;
+    assert_eq!(state(late).await, "awaiting_approval");
+    let opened = read(reviewer, late).await;
+    let seen = |page: &str| {
+        let seen = page.split("name=\"seen\" value=\"").nth(1).unwrap();
+        seen.split('"').next().unwrap().to_string()
+    };
+    assert_eq!(seen(&opened), "");
+    let one = send(f, author, "Late-One.ps1", b"Write-Output 'late'\r\n").await;
+    assert_eq!(state(one).await, "signed");
+    let decide = |seen: String| async move {
+        let form = format!("csrf={}&decision=approve&seen={seen}", reviewer.1);
+        let path = format!("/orgs/{org}/scripts/{late}/decisions");
+        let kind = "application/x-www-form-urlencoded";
+        super::folders::post(
+            f,
+            reviewer,
+            &path,
+            "https://brigalow.test",
+            kind,
+            form.into(),
+        )
+        .await
+        .0
+    };
+    assert_eq!(decide(seen(&opened)).await, 409);
+    assert_eq!(state(late).await, "awaiting_approval");
+    let again = read(reviewer, late).await;
+    assert_eq!(seen(&again), one.simple().to_string());
+    assert_eq!(decide(seen(&again)).await, 303);
+    assert_eq!(state(late).await, "signed");
+    // A script that mentions its own name isn't one of its own files.
+    for text in ["one", "two"] {
+        let id = send(
+            f,
+            author,
+            "Own-Name.ps1",
+            format!("# .\\Own-Name.ps1 {text}\r\n").as_bytes(),
+        )
+        .await;
+        assert_eq!(state(id).await, "signed");
     }
     // Something that was signed unread in another folder isn't known in this one.
     let project = f.objects[0][0];

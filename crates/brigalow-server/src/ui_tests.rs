@@ -3163,12 +3163,20 @@ fn pages() -> Vec<(&'static str, String)> {
         }),
         ("script-loaded-by", {
             let mut page = script(Sample::Waiting, "alex");
-            page.loaded_by = vec![(Uuid::from_u128(13), "Remove-StaleFolders.ps1".into(), When(NOW - 9 * 86_400))];
+            page.loaded_by = vec![
+                (Uuid::from_u128(13), "Remove-StaleFolders.ps1".into(), Some(When(NOW - 9 * 86_400)), true),
+                (Uuid::from_u128(16), "Move-Archive.ps1".into(), None, false),
+            ];
             render(page.render())
         }),
         ("script-never-read", {
             let mut page = script(Sample::Waiting, "alex");
-            page.never_read = vec![(Uuid::from_u128(14), "Paths.psm1".into()), (Uuid::from_u128(15), "Common.ps1".into())];
+            page.never_read.files = vec![(Uuid::from_u128(15), "Common.ps1".into()), (Uuid::from_u128(14), "lib/Paths.psm1".into())];
+            render(page.render())
+        }),
+        ("script-too-many-names", {
+            let mut page = script(Sample::Waiting, "alex");
+            page.never_read.more = true;
             render(page.render())
         }),
         ("script-twin", {

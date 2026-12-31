@@ -810,6 +810,8 @@ pub struct DecisionForm {
     decision: Decision,
     #[serde(default)]
     reason: Option<String>,
+    /// The files that the page said nobody has read. Missing on a page from before 1.104.
+    seen: Option<String>,
 }
 pub async fn form(
     State(state): State<AppState>,
@@ -849,6 +851,21 @@ pub async fn form(
         return Ok((StatusCode::UNPROCESSABLE_ENTITY, Html(page)).into_response());
     }
     crate::confirm::needed(&session)?;
+    if let (false, Some(seen)) = (deny, &input.seen) {
+        // They can't have read a file that was signed after they opened the page.
+        if crate::intake::new_unread(&state, &session.principal, id, seen).await? {
+            let back = crate::intake::page_for(&state, &session.principal, id).await;
+            let page = web::ErrorTemplate {
+                heading: "This script uses a file that was signed since you opened it",
+                support: None,
+                advice: "Nothing was approved. Nobody has read that file yet, and it can change what this script does. Go back, and the page says which one it is.".into(),
+                actions: vec![(back, "Go back to the script")],
+            };
+            let page = page.render();
+            let page = page.map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
+            return Ok((StatusCode::CONFLICT, Html(page)).into_response());
+        }
+    }
     let request = match decide_as(&state, &session.principal, id, input.decision, reason).await {
         Err(WebError(StatusCode::CONFLICT)) => {
             return too_late(&state, &session.principal, id).await

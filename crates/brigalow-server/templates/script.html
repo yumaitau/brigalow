@@ -55,12 +55,12 @@
 </section>
 {% endif %}
 {% if !loaded_by.is_empty() %}
-<section class="panel" data-tone="warn" aria-labelledby="loaded-by-heading"><div class="panel-header"><h2 id="loaded-by-heading">Approved scripts use a file with this name</h2><p>A person approved {% if loaded_by.len() == 1 %}this one{% else %}these{% endif %}. Wherever {% if loaded_by.len() == 1 %}it uses{% else %}they use{% endif %} this file, a change here changes what {% if loaded_by.len() == 1 %}it does{% else %}they do{% endif %}. Read them together.</p></div>
-<ul class="panel-body bullets">{% for (other, name, at) in loaded_by %}<li><a href="/orgs/{{ shell.org }}/scripts/{{ other }}">{{ name }}</a>, signed {{ at }}</li>{% endfor %}</ul></section>
+<section class="panel" data-tone="warn" aria-labelledby="loaded-by-heading"><div class="panel-header"><h2 id="loaded-by-heading">Scripts that need approval use a file with this name</h2><p>Wherever {% if loaded_by.len() == 1 %}it uses{% else %}they use{% endif %} this file, a change here changes what {% if loaded_by.len() == 1 %}it does{% else %}they do{% endif %}. Read them together.</p></div>
+<ul class="panel-body bullets">{% for (other, name, signed, approved) in loaded_by %}<li><a href="/orgs/{{ shell.org }}/scripts/{{ other }}">{{ name }}</a>, {% if let Some(at) = signed %}signed {{ at }}{% else if *approved %}approved, and not signed yet{% else %}waiting for a decision{% endif %}</li>{% endfor %}</ul></section>
 {% endif %}
-{% if !never_read.is_empty() %}
-<section class="panel" data-tone="warn" aria-labelledby="never-read-heading"><div class="panel-header"><h2 id="never-read-heading">It uses {% if never_read.len() == 1 %}a file{% else %}files{% endif %} that nobody has read</h2><p>{% if never_read.len() == 1 %}It’s{% else %}They’re{% endif %} signed, but only by the automatic checks. What {% if never_read.len() == 1 %}it hands{% else %}they hand{% endif %} over decides what this one does, so read {% if never_read.len() == 1 %}it{% else %}them{% endif %} before you approve this.</p></div>
-<ul class="panel-body bullets">{% for (other, name) in never_read %}<li><a href="/orgs/{{ shell.org }}/scripts/{{ other }}">{{ name }}</a></li>{% endfor %}</ul></section>
+{% if !never_read.files.is_empty() || never_read.more %}
+<section class="panel" data-tone="warn" aria-labelledby="never-read-heading"><div class="panel-header"><h2 id="never-read-heading">{% if never_read.files.len() == 1 %}It uses a file that nobody has read{% else if never_read.files.is_empty() %}It may use files that nobody has read{% else %}It uses files that nobody has read{% endif %}</h2><p>{% if !never_read.files.is_empty() %}{% if never_read.files.len() == 1 %}It’s{% else %}They’re{% endif %} signed, but only by the automatic checks. What {% if never_read.files.len() == 1 %}it hands{% else %}they hand{% endif %} over decides what this one does, so read {% if never_read.files.len() == 1 %}it{% else %}them{% endif %} before you approve this.{% endif %}{% if never_read.more %} <b>There are too many names in this script to look for them all.</b> Ask its author which files it really uses.{% endif %}</p></div>
+{% if !never_read.files.is_empty() %}<ul class="panel-body bullets">{% for (other, name) in &never_read.files %}<li><a href="/orgs/{{ shell.org }}/scripts/{{ other }}">{{ name }}</a></li>{% endfor %}</ul>{% endif %}</section>
 {% endif %}
 {% if let Some((other, who, signed)) = &twin %}
 <section class="panel" data-tone="warn" aria-labelledby="twin-heading">
@@ -178,7 +178,7 @@
 </div>{% endif %}
 {% if let Some(why) = &why_mistaken %}<section class="panel" aria-labelledby="why-mistaken-heading"><div class="panel-header"><h2 id="why-mistaken-heading">Why it was a mistake</h2></div><blockquote class="quote">{{ why }}</blockquote></section>{% endif %}
 {% if can_withdraw %}{% let kind = "scripts" %}{% include "_withdraw.html" %}{% endif %}
-{% if can_decide || changed_mind %}{% let asker = &who %}{% let kind = "scripts" %}{% include "_decide.html" %}{% endif %}
+{% if can_decide || changed_mind %}{% let asker = &who %}{% let kind = "scripts" %}{% let seen = never_read.seen() %}{% include "_decide.html" %}{% endif %}
 {% if let Some(News { can_stop: true, can_read, found_at, .. }) = &news %}<section class="panel decide" aria-labelledby="read-heading">
 <div>{% if *can_read %}<h2 id="read-heading">Is it fine to use?</h2><p>It’s already signed. If it isn’t fine, stop it, and nobody can download it any more.</p>{% else %}<h2 id="read-heading">Found something wrong?</h2><p>A reviewer has said it’s fine. You can still stop it, and then nobody can download it any more.</p>{% endif %}{% if let Some(part) = &part %}<p data-part><strong>You’re looking at {{ part }}.</strong> Read the rest, or download it, before you decide.</p>{% endif %}</div>
 <div class="actions">{% if *can_read %}<form method="post" action="/orgs/{{ shell.org }}/scripts/{{ id }}/read"><input type="hidden" name="csrf" value="{{ shell.csrf }}"><input type="hidden" name="found" value="{{ found_at }}"><button data-slot="button" data-variant="solid" name="do" value="fine" type="submit">I’ve read it, and it’s fine</button></form>{% endif %}<button data-slot="button" data-variant="destructive" type="button" popovertarget="stop-it">Stop it</button></div>

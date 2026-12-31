@@ -107,6 +107,41 @@ pub struct Looked {
     pub unread: i64,
 }
 
+/// How to find a file's name in a script as Postgres shows its bytes: something that has to be there, which is quick to look for,
+/// and a pattern for the whole name. A letter with an accent is shown as numbers there, in small and in capital letters, and in
+/// each way that Windows writes a script.
+fn in_code(name: &str) -> (String, String) {
+    let one = |b: u8| match b {
+        0 => String::new(),
+        b if b >= 0x80 => format!("\\\\{b:03o}"),
+        b if b.is_ascii_alphanumeric() => char::from(b).to_ascii_lowercase().to_string(),
+        // Everything else is written as its number, so that nothing in it means something in a pattern.
+        b => format!("\\x{b:02x}"),
+    };
+    let shown = |bytes: Vec<u8>| bytes.into_iter().map(one).collect::<String>();
+    let mut pattern = String::new();
+    for c in name.chars() {
+        if c.is_ascii() {
+            pattern += &shown(vec![c as u8]);
+            continue;
+        }
+        let mut ways = std::collections::BTreeSet::new();
+        for form in [
+            c.to_lowercase().collect::<String>(),
+            c.to_uppercase().collect(),
+        ] {
+            let wide = || form.encode_utf16();
+            ways.insert(shown(form.clone().into_bytes()));
+            ways.insert(shown(wide().flat_map(u16::to_le_bytes).collect()));
+            ways.insert(shown(wide().flat_map(u16::to_be_bytes).collect()));
+        }
+        pattern += &format!("({})", Vec::from_iter(ways).join("|"));
+    }
+    let sure = name.split(|c: char| !c.is_ascii());
+    let sure = sure.max_by_key(|p| p.len()).unwrap_or_default();
+    let before = "(^|[^[:alnum:]_.-]|\\\\[0-3][0-7][0-7])";
+    (sure.into(), format!("{before}{pattern}($|[^[:alnum:]_-])"))
+}
 /// A script that may load another file.
 pub struct Loader {
     pub intake: Intake,
@@ -499,14 +534,7 @@ impl Tenant {
         let stem = name
             .rsplit_once('.')
             .map_or(name.as_str(), |(stem, _)| stem);
-        // A name can only have letters, digits and a few signs, and these are the ones that mean something in a pattern.
-        let mut plain = String::new();
-        for c in name.chars() {
-            if matches!(c, '.' | '(' | ')') {
-                plain.push('\\');
-            }
-            plain.push(c);
-        }
+        let (sure, pattern) = in_code(&name);
         let mut tx = self.begin().await?;
         // Text is stored as it was sent. In one that uses two bytes for a letter, every other byte is nothing.
         let rows: Vec<(Json<Intake>, bool, Option<i64>, bool)> = sqlx::query_as(
@@ -515,11 +543,14 @@ impl Tenant {
              FROM brigalow.script_intakes i
              JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
              LEFT JOIN brigalow.rechecks c ON c.org_id=i.org_id AND c.intake_id=i.id
+             JOIN brigalow.script_intakes n ON n.org_id=i.org_id AND n.id=$3
              CROSS JOIN LATERAL (SELECT replace(replace(lower(encode(coalesce(i.content,''),'escape')),'\\000',''),'`','') AS code,
                                         replace(lower(concat(i.record->'verdict'->'reasons', i.record->'starts')),'`','') AS said) x
              CROSS JOIN LATERAL (SELECT CASE WHEN strpos(x.code,$4)=0 THEN false
-                 ELSE x.code ~ ('(^|[^[:alnum:]_.-]|\\\\[0-3][0-7][0-7])'||$5||'($|[^[:alnum:]_-])') END AS named) t
+                 ELSE x.code ~ $5 END AS named) t
              WHERE i.org_id=$1 AND i.project_id=$2 AND i.id<>$3
+               -- An older version of the same file may mention its own name.
+               AND lower(coalesce(i.folder_path,i.record->>'name'))<>lower(coalesce(n.folder_path,n.record->>'name'))
                AND ((r.by_a_person AND r.state IN ('signed','signing','gating')) OR r.state='awaiting_approval')
                AND lower(i.record->>'name') ~ '[.]ps(1|m1|d1)$'
                AND c.stopped_reason IS NULL AND c.found->>'concern' IS DISTINCT FROM 'harmful'
@@ -529,8 +560,8 @@ impl Tenant {
         .bind(self.org_id)
         .bind(project)
         .bind(but)
-        .bind(&name)
-        .bind(&plain)
+        .bind(&sure)
+        .bind(&pattern)
         .bind(stem)
         .fetch_all(&mut *tx)
         .await?;
@@ -569,11 +600,12 @@ impl Tenant {
         tx.commit().await?;
         Ok(row)
     }
-    /// The newest signed file with each of these names, in each place in a project. Whether a person has read exactly that file
+    /// The newest signed file with each of these names, in each place in a project except where `of` is. Whether a person has read exactly that file
     /// goes for every copy of it with that name.
     pub async fn newest_named(
         &self,
         project: Uuid,
+        of: Uuid,
         names: &[String],
     ) -> Result<Vec<NamedFile>, Error> {
         let mut tx = self.begin().await?;
@@ -588,11 +620,13 @@ impl Tenant {
                  LEFT JOIN brigalow.rechecks c ON c.org_id=i.org_id AND c.intake_id=i.id
                  WHERE i.org_id=$1 AND i.project_id=$2 AND lower(i.record->>'name')=ANY($3))
              SELECT DISTINCT ON (lower(place)) id, place, read FROM all_named WHERE bad IS NOT TRUE
+               AND lower(place) <> (SELECT lower(coalesce(n.folder_path,n.record->>'name')) FROM brigalow.script_intakes n WHERE n.org_id=$1 AND n.id=$4)
              ORDER BY lower(place), created_at DESC, id DESC LIMIT 200",
         )
         .bind(self.org_id)
         .bind(project)
         .bind(names)
+        .bind(of)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -601,17 +635,19 @@ impl Tenant {
     }
     /// Signed manifests in a project that mention a file with this name, by their own names. Nobody may have read them.
     pub async fn manifests_naming(&self, project: Uuid, name: &str) -> Result<Vec<String>, Error> {
+        let (sure, pattern) = in_code(&name.to_lowercase());
         let mut tx = self.begin().await?;
         let names = sqlx::query_scalar(
             "SELECT DISTINCT lower(i.record->>'name') FROM brigalow.script_intakes i
              JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id AND r.state IN ('signed','signing','gating')
              WHERE i.org_id=$1 AND i.project_id=$2 AND lower(i.record->>'name') LIKE '%.psd1' AND i.content IS NOT NULL
-               AND strpos(replace(replace(lower(encode(i.content,'escape')),'\\000',''),'`',''), $3) > 0
+               AND CASE WHEN strpos(replace(replace(lower(encode(i.content,'escape')),'\\000',''),'`',''), $3)=0 THEN false ELSE replace(replace(lower(encode(i.content,'escape')),'\\000',''),'`','') ~ $4 END
              ORDER BY 1 LIMIT 50",
         )
         .bind(self.org_id)
         .bind(project)
-        .bind(name.to_lowercase())
+        .bind(&sure)
+        .bind(&pattern)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;

@@ -1128,41 +1128,99 @@ async fn changes_an_approved_one(
         line: None,
     }])
 }
-/// Signed files that a waiting script may use and that nobody has ever read, by where they are. A manifest is followed to what it
-/// brings.
-async fn never_read(
+/// Signed files that a waiting script may use and that nobody has ever read, by where they are.
+#[derive(Default)]
+pub(crate) struct NeverRead {
+    pub files: Vec<(Uuid, String)>,
+    /// The script, or a manifest it uses, has too many names in it to look for them all.
+    pub more: bool,
+}
+impl NeverRead {
+    /// What goes back with a decision, so it only counts for the files that the page named.
+    pub fn seen(&self) -> String {
+        let ids: Vec<String> = self
+            .files
+            .iter()
+            .map(|(id, _)| id.simple().to_string())
+            .collect();
+        ids.join(",")
+    }
+    /// Whether everything here was on the page that somebody decided from.
+    pub fn were_seen(&self, seen: &str) -> bool {
+        let seen: HashSet<&str> = seen.split(',').collect();
+        self.files
+            .iter()
+            .all(|(id, _)| seen.contains(id.simple().to_string().as_str()))
+    }
+}
+/// A manifest is followed to what it brings.
+pub(crate) async fn never_read(
     tenant: &brigalow_store::Tenant,
     record: &Intake,
-    content: &[u8],
-) -> std::result::Result<Vec<(Uuid, String)>, brigalow_store::Error> {
+    content: Vec<u8>,
+) -> std::result::Result<NeverRead, brigalow_store::Error> {
     if intake::kind(&record.name) != Kind::Script {
-        return Ok(vec![]);
+        return Ok(NeverRead::default());
     }
-    let code = |bytes: &[u8]| String::from_utf8_lossy(bytes).replace('\0', "");
-    let (_, found) = record.starts();
-    let mut names = crate::needs::names(&found);
-    names.extend(crate::needs::names_in(&code(content)));
-    let manifest = |n: &String| n.strip_suffix(".psd1").map(|n| format!("{n}.psm1"));
-    let beside: Vec<String> = names.iter().filter_map(manifest).collect();
-    names.extend(beside);
-    let ask = |names: std::collections::BTreeSet<String>| {
-        names.into_iter().take(2000).collect::<Vec<_>>()
+    // A script can have millions of names in it.
+    let names_in = |bytes: Vec<u8>| async move {
+        let look =
+            move || crate::needs::names_in(&String::from_utf8_lossy(&bytes).replace('\0', ""));
+        let looked = tokio::task::spawn_blocking(look).await;
+        looked.map_err(|_| brigalow_store::Error::Invalid)
     };
-    let mut files = tenant.newest_named(record.project, &ask(names)).await?;
-    let mut more = std::collections::BTreeSet::new();
-    let manifests = files
-        .iter()
-        .filter(|f| f.place.to_lowercase().ends_with(".psd1"));
-    for file in manifests.take(20) {
-        if let Some((_, Some(content))) = tenant.intake(file.id).await? {
-            more.extend(crate::needs::names_in(&code(&content)));
+    let (mut names, mut all) = names_in(content).await?;
+    let (_, found) = record.starts();
+    names.extend(crate::needs::names(&found));
+    let beside = |n: &String| Some(format!("{}.psm1", n.strip_suffix(".psd1")?));
+    let beside: Vec<String> = names.iter().filter_map(beside).collect();
+    names.extend(beside);
+    let mut files = vec![];
+    for step in 0..2 {
+        let ask = Vec::from_iter(std::mem::take(&mut names));
+        let new = tenant.newest_named(record.project, record.id, &ask).await?;
+        all &= new.len() < 200;
+        let manifests = new
+            .iter()
+            .filter(|f| step == 0 && f.place.to_lowercase().ends_with(".psd1"));
+        for (n, file) in manifests.enumerate() {
+            if n == 20 {
+                all = false;
+                break;
+            }
+            if let Some((_, Some(content))) = tenant.intake(file.id).await? {
+                let (more, enough) = names_in(content).await?;
+                names.extend(more);
+                all &= enough;
+            }
         }
+        files.extend(new);
     }
-    files.extend(tenant.newest_named(record.project, &ask(more)).await?);
-    files.retain(|f| !f.read && f.id != record.id);
+    files.retain(|f| !f.read);
     files.sort_by_key(|f| (f.place.to_lowercase(), f.id));
     files.dedup_by_key(|f| f.id);
-    Ok(files.into_iter().map(|f| (f.id, f.place)).collect())
+    Ok(NeverRead {
+        files: files.into_iter().map(|f| (f.id, f.place)).collect(),
+        more: !all,
+    })
+}
+/// Whether a file that this script uses has been signed unread since a reviewer opened the script's page.
+pub(crate) async fn new_unread(
+    state: &AppState,
+    p: &Principal,
+    id: Uuid,
+    seen: &str,
+) -> Result<bool> {
+    let listed = visible(state, p, id).await?;
+    let tenant = state.store.tenant(p.org_id);
+    let content = match content(state, p, id).await {
+        Ok(content) => content,
+        Err(WebError(StatusCode::GONE)) => return Ok(false),
+        Err(other) => return Err(other),
+    };
+    Ok(!never_read(&tenant, &listed.intake, content)
+        .await?
+        .were_seen(seen))
 }
 /// A file somebody stopped, which all the code in another one is in. `why` is for reviewers only.
 pub(crate) struct Stopped {
@@ -2073,10 +2131,10 @@ pub(crate) struct PageTemplate {
     pub from_a_build: bool,
     /// Another reviewer who has it open, and since when.
     pub opened_by: Option<(String, When)>,
-    /// Approved scripts that load a file with this name, and when each was signed.
-    pub loaded_by: Vec<(Uuid, String, When)>,
+    /// Scripts that a person has to approve and that use a file with this name: when each was signed, and whether it's approved.
+    pub loaded_by: Vec<(Uuid, String, Option<When>, bool)>,
     /// Signed files with the names of those that this one loads, which nobody has ever read.
-    pub never_read: Vec<(Uuid, String)>,
+    pub never_read: NeverRead,
     /// The same file from somebody else: its ID, who sent it, and when it was signed, if it has been.
     pub twin: Option<(Uuid, String, Option<When>)>,
     /// They've approved it, it still counts, and they can still reject it.
@@ -2439,10 +2497,11 @@ async fn page(
         let by = loaded_by(&tenant, &listed.intake).await?;
         let by = by
             .into_iter()
-            .filter_map(|b| Some((b.id, b.name, When(b.signed?))));
-        page.loaded_by = by.take(10).collect();
+            .take(10)
+            .map(|b| (b.id, b.name, b.signed.map(When), b.approved));
+        page.loaded_by = by.collect();
         if let Ok(bytes) = content(&state, p, id).await {
-            page.never_read = never_read(&tenant, &listed.intake, &bytes).await?;
+            page.never_read = never_read(&tenant, &listed.intake, bytes).await?;
         }
     }
     if page.can_decide {
@@ -2891,7 +2950,7 @@ pub(crate) fn view(
         opened_by: None,
         twin: None,
         loaded_by: vec![],
-        never_read: vec![],
+        never_read: NeverRead::default(),
         asked_again: listed
             .request
             .as_ref()
