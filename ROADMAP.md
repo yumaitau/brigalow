@@ -77,7 +77,7 @@ We also wrote the [PDF and Word documents](docs/documents/README.md), pages for 
 
 ## What comes next
 
-First, in the [recommended order](docs/research/macrosine.md#recommended-order):
+First, in this order:
 
 1. Finish [testing macros in Microsoft 365 Apps](docs/proof/microsoft-365-apps/README.md). Excel works. Word, presentations, and editing or downloading a signed file need a computer with a licence.
 2. A ServiceNow app.

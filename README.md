@@ -356,7 +356,7 @@ See [the product scope](docs/product/scope.md).
 | [deploy/azure/](deploy/azure/README.md) | Azure deployment in Australian regions, with optional Artifact Signing overseas |
 | [ASD Essentials](docs/compliance/asd-essentials.md) and [Essential Eight](docs/compliance/essential-eight.md) | What Brigalow helps with, and what it doesn't |
 | [Accessibility](docs/compliance/accessibility.md) | What we've checked against WCAG 2.2, and what we haven't |
-| [docs/research/](docs/research/README.md) | How ten commercial signing products compare, and [Macrosine](docs/research/macrosine.md) beside Brigalow |
+| [docs/research/](docs/research/README.md) | How ten commercial signing products compare |
 | [design.md](design.md) | How the web app looks: type, colour and layout rules |
 
 More for operators and developers: [private CA](docs/private-ca.md), [provenance format](docs/attestation-v1.md), [CSC mock](docs/integrations/csc-mock.md), [HSM key attestation](docs/integrations/hsm-ca-attestation.md).
