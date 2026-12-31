@@ -2,7 +2,7 @@
 use crate::*;
 use brigalow_core::{
     again::{Concern, Later},
-    intake::{OnWindows, Starts},
+    intake::{Intake, OnWindows, Starts},
 };
 
 /// What's kept about a file that a person stopped, when nothing else was found.
@@ -469,6 +469,73 @@ impl Tenant {
             content,
         };
         Ok(rows.into_iter().map(file).collect())
+    }
+    /// Scripts in the same project that may load this one: their records mention its name, and a person approved them or is being
+    /// asked to. Each with when it was signed, if it was. The caller reads what the checks really said.
+    pub async fn may_load(&self, id: Uuid) -> Result<Vec<(Intake, Option<i64>)>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<(Json<Intake>, Option<i64>)> = sqlx::query_as(
+            "SELECT i.record - 'report', CASE WHEN r.state='signed' THEN floor(extract(epoch FROM r.closed_at))::bigint END
+             FROM brigalow.script_intakes n
+             JOIN brigalow.script_intakes i ON i.org_id=n.org_id AND i.project_id=n.project_id AND i.id<>n.id
+             JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
+             LEFT JOIN brigalow.rechecks c ON c.org_id=i.org_id AND c.intake_id=i.id
+             WHERE n.org_id=$1 AND n.id=$2 AND ((r.state='signed' AND r.by_a_person) OR r.state='awaiting_approval')
+               AND c.stopped_reason IS NULL AND c.found->>'concern' IS DISTINCT FROM 'harmful'
+               AND strpos(lower(concat(i.record->'verdict'->'reasons', i.record->'starts')),
+                          lower(regexp_replace(n.record->>'name', '[.][^.]*$', ''))) > 0
+             ORDER BY r.state='signed' DESC, r.closed_at DESC, i.id LIMIT 500",
+        )
+        .bind(self.org_id)
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().map(|(i, at)| (i.0, at)).collect())
+    }
+    /// Whether exactly this file has been signed before under its name in this project, and whether another one has.
+    pub async fn signed_under_its_name(&self, id: Uuid) -> Result<(bool, bool), Error> {
+        let mut tx = self.begin().await?;
+        let row = sqlx::query_as(
+            "SELECT coalesce(bool_or(i.record->>'sha256'=n.record->>'sha256'), false),
+                    coalesce(bool_or(i.record->>'sha256'<>n.record->>'sha256'), false)
+             FROM brigalow.script_intakes n
+             JOIN brigalow.script_intakes i ON i.org_id=n.org_id AND i.project_id=n.project_id AND i.id<>n.id
+                  AND lower(i.record->>'name')=lower(n.record->>'name')
+             JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id AND r.state='signed'
+             WHERE n.org_id=$1 AND n.id=$2",
+        )
+        .bind(self.org_id)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(row)
+    }
+    /// For each of these names, the newest signed file in a project, if nobody has ever read it.
+    pub async fn never_read(
+        &self,
+        project: Uuid,
+        names: &[String],
+    ) -> Result<Vec<(Uuid, String)>, Error> {
+        let mut tx = self.begin().await?;
+        let rows = sqlx::query_as(
+            "SELECT id, name FROM (
+                 SELECT DISTINCT ON (lower(i.record->>'name')) i.id, i.record->>'name' AS name, r.by_a_person OR c.read_at IS NOT NULL AS read
+                 FROM brigalow.script_intakes i
+                 JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id AND r.state='signed'
+                 LEFT JOIN brigalow.rechecks c ON c.org_id=i.org_id AND c.intake_id=i.id
+                 WHERE i.org_id=$1 AND i.project_id=$2 AND lower(i.record->>'name')=ANY($3)
+                 ORDER BY lower(i.record->>'name'), i.created_at DESC, i.id) newest
+             WHERE NOT read ORDER BY lower(name) LIMIT 50",
+        )
+        .bind(self.org_id)
+        .bind(project)
+        .bind(names)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows)
     }
     /// Whether this is exactly a version that was signed before, and a different one that was sent later has been signed
     /// under its name.

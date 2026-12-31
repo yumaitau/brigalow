@@ -3161,6 +3161,16 @@ fn pages() -> Vec<(&'static str, String)> {
             page.twin = Some((Uuid::from_u128(12), "Jo Nguyen (jo@example.gov.au)".into(), None));
             render(page.render())
         }),
+        ("script-loaded-by", {
+            let mut page = script(Sample::Waiting, "alex");
+            page.loaded_by = vec![(Uuid::from_u128(13), "Remove-StaleFolders.ps1".into(), When(NOW - 9 * 86_400))];
+            render(page.render())
+        }),
+        ("script-never-read", {
+            let mut page = script(Sample::Waiting, "alex");
+            page.never_read = vec![(Uuid::from_u128(14), "Paths.psm1".into()), (Uuid::from_u128(15), "Common.ps1".into())];
+            render(page.render())
+        }),
         ("script-twin", {
             let mut page = script(Sample::Waiting, "alex");
             page.twin = Some((Uuid::from_u128(12), "Jo Nguyen (jo@example.gov.au)".into(), Some(When(NOW - 3600))));

@@ -290,6 +290,7 @@ Scripts that only read files, calculate or print, in ways Brigalow recognises. T
 - a password, key or token written in the script, even in a comment
 - the same file as an older version, when a newer one has been signed since. Signing it would bring the old one back
 - all the code of a file that someone stopped after it was signed, even with changes around it
+- a new version of a script or module that an approved script uses, however small the change is
 - a name in the code with a letter that only looks like an ordinary one, or, anywhere in the file, a character nobody can see or a space that isn't an ordinary one. Text in quotes and comments can be in any language
 - calling a function of your own that has no dash in its name
 
@@ -550,13 +551,30 @@ For an Office file, only the code and forms are compared. Cells, text and pictur
 |---|---|---|
 | Names of servers, or `*` | It may touch more than the author meant | Which computers should this run on? |
 | Deleting or overwriting | It may not be reversible | What's the backup? Does it list what it will delete first? |
-| Another file that it runs or loads. The page says **It isn't part of this one** | You're approving only this file. Whoever can change the other one decides what runs | Is the other file signed too? `AllSigned` checks scripts and modules, but not `.exe`, `.cmd`, `.dll` or text files. Who can change that folder? |
+| Another file that it runs or loads. The page says **It isn't part of this one** | You're approving only this file. Whoever can change the other one decides what runs | Have you read the other file too? **Signed doesn't mean read:** if the checks found nothing risky, nobody did. `AllSigned` checks scripts and modules, but not `.exe`, `.cmd`, `.dll` or text files. Who can change that folder? |
 | Web addresses | What's there can change after you approve | Can the content go in the script instead? |
 | Passwords or keys. Brigalow points out ones it recognises | Everyone who can read the script can read them. If one is real, reject the script | Has it been changed? Can it use a managed identity or a vault instead? |
 | Services stopping or restarting | People may be using them | When will it run? |
 | Text you can't read | It may be hiding something | What does this part do, in plain words? |
 | A name with a look-alike letter, or a character nobody can see | Two names can look the same and be different things | Why isn't this an ordinary letter? |
 | Something the ticket doesn't mention | It may have been slipped in | Why is this here? |
+
+## If it uses another script or module
+
+A script can be harmless in every line you see, and still do what another file says. `Remove-Item (Get-OldFolder)` deletes whatever `Get-OldFolder` names, and that function may be in a module beside it. A module that only names a folder has nothing risky in it, so Brigalow signs it with nobody reading it.
+
+**When you review the script,** the box **It uses files that nobody has read** names the signed files that only the checks have looked at. Open each one and read it before you approve. If one is wrong, choose **Stop this file** on its page.
+
+![Two files that this script uses, and nobody has read](images/never-read.png){.part}
+
+**When one of those files changes later,** it comes to a reviewer, even if nothing in it is risky. The box **Approved scripts use a file with this name** links to the scripts. Ask what each one does with the new version, not only whether the file looks harmless.
+
+![An approved script uses a file with this name](images/loaded-by.png){.part}
+
+- **You're asked once for each version.** Sending exactly the same file again doesn't come back to you.
+- **It goes by the file's name, in the same project.** Another team's `Common.ps1` can come to you as well. Names that say what they're for, such as `Payroll-Common.ps1`, avoid that.
+- **It can't see a name that isn't written in the script,** such as `. $file` in a loop over a folder. Treat a script like that as if everything in the folder were part of it.
+- **A signature doesn't cover a file's name.** Someone who can change files where the script runs could rename another signed file, or put back an older one. So limit who can change that folder. For a script that deletes or overwrites, ask for the other file's code to go in the script itself.
 
 ## If it's an older version, or like one that was stopped
 

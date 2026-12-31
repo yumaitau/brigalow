@@ -1260,6 +1260,8 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     alerts::a_feed_changes_what_can_be_signed(&mut f, service, &author, &reviewer, &admin).await;
 
     versions::old_and_stopped_versions_need_a_person(&f, &reviewer, &admin).await;
+    let reader = role_session(&f, "script-reviewer", vec![Role::Approver]).await;
+    versions::a_changed_helper_needs_a_person(&f, &reader).await;
     each_part_of_the_list_goes_all_the_way_back(&f, &reviewer).await;
 
     // Two that need a person, for when there's no key to sign them with.

@@ -53,6 +53,79 @@ fn rows(sheet: &str) -> Vec<BTreeMap<String, String>> {
     let row = |l| names.iter().cloned().zip(cells(l)).collect();
     lines.map(row).collect()
 }
+/// AT-SCR-29: a file that an approved script loads can't be changed with nobody reading it, and whoever approves the script hears
+/// which of its files nobody has read.
+pub(crate) async fn a_changed_helper_needs_a_person(f: &Fixture, reviewer: &Who) {
+    let org = f.orgs[0];
+    let (author, other) = (
+        &role_session(f, "helper-author", vec![Role::Submitter]).await,
+        &role_session(f, "helper-other", vec![Role::Submitter]).await,
+    );
+    let read = |who: &Who, id: Uuid| {
+        let who = who.clone();
+        async move { page_of(f, &who, &format!("/orgs/{org}/scripts/{id}")).await }
+    };
+    let state = |id: Uuid| async move {
+        let state = settle(f, author, id).await["status"].clone();
+        state.as_str().unwrap().to_string()
+    };
+    const NAME: &str = "Get-Folders.ps1";
+    let first = send(f, author, NAME, b"Write-Output 'C:\\Temp'\r\n").await;
+    assert_eq!(state(first).await, "signed");
+    let main = send(
+        f,
+        author,
+        "Remove-Old.ps1",
+        b"# RUNS .\\get-folders.PS1\r\n",
+    )
+    .await;
+    assert_eq!(state(main).await, "awaiting_approval");
+    // Signed isn't read, and only whoever decides about other people's files hears which one it is.
+    let unread = "It uses a file that nobody has read";
+    let seen = read(reviewer, main).await;
+    assert!(seen.contains(unread) && seen.contains(&format!("scripts/{first}\">{NAME}")));
+    assert!(!read(author, main).await.contains(unread));
+    // One that changes while its script is being read needs a person too.
+    let early = send(f, author, NAME, b"Write-Output 'C:\\Early'\r\n").await;
+    assert_eq!(state(early).await, "awaiting_approval");
+    withdraw_waiting(f, early).await;
+    assert_eq!(approve_in_browser(f, reviewer, main).await.0, 303);
+    assert_eq!(state(main).await, "signed");
+
+    // Exactly the same file changes nothing. Another one does, whoever sends it.
+    let same = send(f, author, NAME, b"Write-Output 'C:\\Temp'\r\n").await;
+    assert_eq!(state(same).await, "signed");
+    let changed: &[u8] = b"Write-Output 'C:\\Data'\r\n";
+    let used = "Approved scripts use a file with this name";
+    for who in [other, author] {
+        let id = send(f, who, NAME, changed).await;
+        assert_eq!(settle(f, who, id).await["status"], "awaiting_approval");
+        let seen = read(reviewer, id).await;
+        assert!(seen.contains(used) && seen.contains(&format!("scripts/{main}\">Remove-Old.ps1")));
+        // The author hears why, and not whose script it is.
+        let own = read(who, id).await;
+        assert!(own.contains("A change here can change what that script does"));
+        assert!(!own.contains(used) && !own.contains("Remove-Old"));
+        if who.0 == other.0 {
+            withdraw_waiting(f, id).await;
+        } else {
+            assert_eq!(approve_in_browser(f, reviewer, id).await.0, 303);
+            assert_eq!(state(id).await, "signed");
+        }
+    }
+    // A person is asked about each version once, and never about a file that no approved script uses.
+    let again = send(f, author, NAME, changed).await;
+    assert_eq!(state(again).await, "signed");
+    let free = send(f, author, "My-Get-Folders.ps1", b"Write-Output 'mine'\r\n").await;
+    assert_eq!(state(free).await, "signed");
+    // Nor once nobody should use that script any more.
+    let stop = f.store.tenant(org);
+    stop.stop_signed("helper-admin", main, "Not used any more")
+        .await
+        .unwrap();
+    let after = send(f, author, NAME, b"Write-Output 'C:\\Later'\r\n").await;
+    assert_eq!(state(after).await, "signed");
+}
 pub(crate) async fn old_and_stopped_versions_need_a_person(
     f: &Fixture,
     reviewer: &Who,

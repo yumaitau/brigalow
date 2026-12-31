@@ -1052,7 +1052,48 @@ async fn stopped_before(
             "This is exactly a version that was signed before, and a newer one has been signed since. Signing this would bring the old one back",
         ));
     }
+    if changes_an_approved_one(tenant, record)
+        .await
+        .map_err(stop("stopped_check_failed"))?
+    {
+        found.push(person(
+            "used-by-approved",
+            "A script that needs a person\u{2019}s approval uses a file with this name. A change here can change what that script does",
+        ));
+    }
     Ok(found)
+}
+/// Scripts that load a file with this one's name, and that a person approved, or is being asked to. When each was signed, if it was.
+async fn loaded_by(
+    tenant: &brigalow_store::Tenant,
+    record: &Intake,
+) -> std::result::Result<Vec<(Uuid, String, Option<i64>)>, brigalow_store::Error> {
+    if intake::kind(&record.name) != Kind::Script {
+        return Ok(vec![]);
+    }
+    let name = record.name.to_lowercase();
+    let mut out = vec![];
+    for (other, signed) in tenant.may_load(record.id).await? {
+        let (_, found) = other.starts();
+        if crate::needs::names(&found).contains(&name) {
+            out.push((other.id, other.name, signed));
+        }
+    }
+    Ok(out)
+}
+/// Whether this would change what an approved script does, with nobody reading it. Exactly the same file as before changes
+/// nothing. While that script still waits for a person, only a file that has already changed counts: the first ones usually
+/// come together, and the script's page says which of them nobody has read.
+async fn changes_an_approved_one(
+    tenant: &brigalow_store::Tenant,
+    record: &Intake,
+) -> std::result::Result<bool, brigalow_store::Error> {
+    let by = loaded_by(tenant, record).await?;
+    if by.is_empty() {
+        return Ok(false);
+    }
+    let (same, changed) = tenant.signed_under_its_name(record.id).await?;
+    Ok(!same && (changed || by.iter().any(|(.., signed)| signed.is_some())))
 }
 /// A file somebody stopped, which all the code in another one is in. `why` is for reviewers only.
 pub(crate) struct Stopped {
@@ -1963,6 +2004,10 @@ pub(crate) struct PageTemplate {
     pub from_a_build: bool,
     /// Another reviewer who has it open, and since when.
     pub opened_by: Option<(String, When)>,
+    /// Approved scripts that load a file with this name, and when each was signed.
+    pub loaded_by: Vec<(Uuid, String, When)>,
+    /// Signed files with the names of those that this one loads, which nobody has ever read.
+    pub never_read: Vec<(Uuid, String)>,
     /// The same file from somebody else: its ID, who sent it, and when it was signed, if it has been.
     pub twin: Option<(Uuid, String, Option<When>)>,
     /// They've approved it, it still counts, and they can still reject it.
@@ -2319,6 +2364,18 @@ async fn page(
                 let people = People::load(&tenant, &p.actor, [who.as_str()].into_iter()).await?;
                 page.twin = Some((other, people.full(&who), at.map(When)));
             }
+        }
+    }
+    if sees_all(p) && outcome::state(&listed) == "awaiting_approval" {
+        let by = loaded_by(&tenant, &listed.intake).await?;
+        let by = by
+            .into_iter()
+            .filter_map(|(id, name, at)| Some((id, name, When(at?))));
+        page.loaded_by = by.take(10).collect();
+        let (_, found) = listed.intake.starts();
+        let names: Vec<String> = crate::needs::names(&found).into_iter().collect();
+        if !names.is_empty() {
+            page.never_read = tenant.never_read(listed.intake.project, &names).await?;
         }
     }
     if page.can_decide {
@@ -2766,6 +2823,8 @@ pub(crate) fn view(
         from_a_build: !listed.intake.principal.human,
         opened_by: None,
         twin: None,
+        loaded_by: vec![],
+        never_read: vec![],
         asked_again: listed
             .request
             .as_ref()

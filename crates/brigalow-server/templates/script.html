@@ -54,6 +54,14 @@
 <div class="panel-header panel-header-row"><div><h2 id="opened-heading">Somebody else may be reading this</h2><p>{{ who }} opened it on {{ at }}, and hasn’t decided. One decision is enough, so take another one if you can. You can still decide on this one.</p></div>{% if let Some(f) = &folder %}<a data-slot="button" href="/orgs/{{ shell.org }}/folders/{{ f.folder }}?show=review#files">See the others in {{ f.name }}</a>{% else %}<a data-slot="button" href="/orgs/{{ shell.org }}/requests">See the others</a>{% endif %}</div>
 </section>
 {% endif %}
+{% if !loaded_by.is_empty() %}
+<section class="panel" data-tone="warn" aria-labelledby="loaded-by-heading"><div class="panel-header"><h2 id="loaded-by-heading">Approved scripts use a file with this name</h2><p>A person approved {% if loaded_by.len() == 1 %}this one{% else %}these{% endif %}. Wherever {% if loaded_by.len() == 1 %}it uses{% else %}they use{% endif %} this file, a change here changes what {% if loaded_by.len() == 1 %}it does{% else %}they do{% endif %}. Read them together.</p></div>
+<ul class="panel-body bullets">{% for (other, name, at) in loaded_by %}<li><a href="/orgs/{{ shell.org }}/scripts/{{ other }}">{{ name }}</a>, signed {{ at }}</li>{% endfor %}</ul></section>
+{% endif %}
+{% if !never_read.is_empty() %}
+<section class="panel" data-tone="warn" aria-labelledby="never-read-heading"><div class="panel-header"><h2 id="never-read-heading">It uses {% if never_read.len() == 1 %}a file{% else %}files{% endif %} that nobody has read</h2><p>{% if never_read.len() == 1 %}It’s{% else %}They’re{% endif %} signed, but only by the automatic checks. What {% if never_read.len() == 1 %}it hands{% else %}they hand{% endif %} over decides what this one does, so read {% if never_read.len() == 1 %}it{% else %}them{% endif %} before you approve this.</p></div>
+<ul class="panel-body bullets">{% for (other, name) in never_read %}<li><a href="/orgs/{{ shell.org }}/scripts/{{ other }}">{{ name }}</a></li>{% endfor %}</ul></section>
+{% endif %}
 {% if let Some((other, who, signed)) = &twin %}
 <section class="panel" data-tone="warn" aria-labelledby="twin-heading">
 <div class="panel-header panel-header-row"><div><h2 id="twin-heading">{% if signed.is_some() %}The same file has been signed since, for somebody else{% else %}Somebody else has sent the same file{% endif %}</h2><p>{% if let Some(at) = signed %}It came from {{ who }}, and was signed on {{ at }}. Nothing in it is different. If whoever sent this one still needs a signed copy, approve it. If not, reject it and say that it isn’t needed any more, so that nobody waits for it. A build that needs this file has to have it approved, because a rejected one stays rejected.{% else %}It came from {{ who }}, and it’s waiting too. Nothing in it is different, but each one needs a decision of its own.{% endif %}</p></div><a data-slot="button" href="/orgs/{{ shell.org }}/scripts/{{ other }}">See the other one</a></div>

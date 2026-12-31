@@ -95,6 +95,48 @@ pub(crate) fn loads_any<'a>(name: &str, mut found: impl Iterator<Item = &'a str>
 pub(crate) fn matters(f: &str) -> bool {
     f.contains(BEFORE) || unread(f) || vague(f) || LOADS.iter().any(|l| f.starts_with(l))
 }
+/// The names a script's findings give for the files it loads, in small letters and without a folder. It would rather have one too
+/// many, because a person is asked about a file with one of these names. A name that's only worked out as the script runs isn't
+/// here.
+pub(crate) fn names(found: &[&str]) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for said in found {
+        let before = said
+            .strip_prefix("Runs ")
+            .and_then(|s| s.split_once(BEFORE));
+        let now = LOADS.iter().find_map(|l| Some((*l, said.strip_prefix(l)?)));
+        let Some((how, said)) = now.or(before.map(|(name, _)| (LOADS[0], name))) else {
+            continue;
+        };
+        let said = said.split(". It isn't part of").next().unwrap_or(said);
+        let said = plain(said);
+        let apart = |c: char| "\\\"'`(){}[],;=+|".contains(c);
+        for part in said.split(apart).map(str::trim).filter(|p| !p.is_empty()) {
+            // A name can have spaces in it, and it can also come straight after another word.
+            for name in [part, part.rsplit(' ').next().unwrap_or(part)] {
+                if CHECKED.iter().any(|e| name.ends_with(e)) {
+                    // A manifest brings the module beside it, and the checks don't say so.
+                    out.extend(name.strip_suffix(".psd1").map(|n| format!("{n}.psm1")));
+                    out.insert(name.into());
+                }
+            }
+            if MODULES.contains(&how) {
+                let words = part.split(' ').filter(|w| !w.starts_with('-'));
+                for name in words.chain([part]) {
+                    out.extend([".psm1", ".psd1"].map(|e| format!("{name}{e}")));
+                }
+            }
+            // What follows a name with an ending, such as the options it's given.
+            for end in CHECKED {
+                if let Some((name, _)) = part.split_once(&format!("{end} ")) {
+                    let last = name.rsplit(' ').next().unwrap_or(name);
+                    out.extend([format!("{name}{end}"), format!("{last}{end}")]);
+                }
+            }
+        }
+    }
+    out
+}
 fn plain(path: &str) -> String {
     path.replace('/', "\\").to_lowercase()
 }
@@ -698,6 +740,75 @@ mod tests {
         // One that certainly can't go out yet doesn't need the other warning too.
         let loads = format!("Runs another file, .\\Step2.ps1{REST}");
         assert_eq!(look(0, &[&process, &loads], false), (1, 0, 0));
+    }
+    #[test]
+    fn at_scr_29_the_files_a_script_loads_are_known_by_name() {
+        let has = |said: &str, name: &str| names(&[said]).contains(name);
+        for (said, name) in [
+            (
+                format!(
+                    "Loads another module: Import-Module \"$PSScriptRoot\\lib\\Paths.psm1\"{REST}"
+                ),
+                "paths.psm1",
+            ),
+            (
+                format!("Loads another module: Import-Module -Name .\\Paths -Force{REST}"),
+                "paths.psm1",
+            ),
+            (
+                format!(
+                    "Loads another module: Import-Module \"$PSScriptRoot\\Modules\\Net\"{REST}"
+                ),
+                "net.psd1",
+            ),
+            (
+                format!("Loads another module: Import-Module .\\Net.psd1{REST}"),
+                "net.psm1",
+            ),
+            (
+                format!("Runs another file, .\\Send it.PS1{REST}"),
+                "send it.ps1",
+            ),
+            (
+                format!("Runs another file, \"$here/steps/Load.ps1\"{REST}"),
+                "load.ps1",
+            ),
+            (
+                format!("Runs another file, (Join-Path $PSScriptRoot 'a.ps1'){REST}"),
+                "a.ps1",
+            ),
+            (
+                "Starts another copy of PowerShell: .\\Other.ps1".into(),
+                "other.ps1",
+            ),
+            (
+                "Runs Step2.ps1, which isn't on the list of commands known to be harmless".into(),
+                "step2.ps1",
+            ),
+            ("Loads other code: ./Types.ps1 -Verbose".into(), "types.ps1"),
+        ] {
+            assert!(has(&said, name), "{said}: {:?}", names(&[&said]));
+        }
+        for (said, name) in [
+            (
+                format!("Loads another module: Import-Module .\\Net.Tools.psm1{REST}"),
+                "net.psm1",
+            ),
+            (
+                format!("Runs another file, .\\My-Load.ps1{REST}"),
+                "load.ps1",
+            ),
+            (
+                "Runs Remove-Item, which isn't on the list".into(),
+                "remove-item.ps1",
+            ),
+            (
+                "Looks like it has a password in Load.ps1".into(),
+                "load.ps1",
+            ),
+        ] {
+            assert!(!has(&said, name), "{said}");
+        }
     }
     /// All of this goes by the checks' own words, so they can't change without it.
     #[test]
