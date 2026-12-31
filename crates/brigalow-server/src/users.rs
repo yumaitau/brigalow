@@ -571,6 +571,7 @@ pub async fn export(
     tenant
         .record(actor, "access.exported", &org.to_string(), Value::Null)
         .await?;
+    crate::log::made(&state, org, actor, "brigalow-users.csv", text.as_bytes()).await?;
     let name = "attachment; filename=\"brigalow-users.csv\"";
     let headers = [
         (header::CONTENT_TYPE, "text/csv; charset=utf-8"),

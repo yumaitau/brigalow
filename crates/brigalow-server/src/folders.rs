@@ -2,6 +2,7 @@
 //! signed like any other upload. Nothing here can approve anything.
 use crate::{
     intake::{self, Filter, Refused, Row, Said, Show, Status, Takes},
+    needs::Need,
     outcome::When,
     people::{clean, People},
     web::{self, Result, WebError},
@@ -515,6 +516,8 @@ async fn api_folder(
     let key_off = key_off(&state.store.tenant(org), id).await?;
     let people = people_in(&state, &p, &folder, &files).await?;
     let now = crate::auth::now();
+    let sending = being_sent(&folder, now);
+    let needs = needs(&files, &key_off, sending);
     let each = files.into_iter().map(|file| {
         let settled = file.settled;
         let listed = file.file.as_ref().ok();
@@ -532,9 +535,11 @@ async fn api_folder(
         .to_string();
         let sha256 = listed.map(|l| l.intake.sha256.clone());
         let waiting_for = listed.and_then(crate::outcome::waiting_for);
-        let line = line(file, &p, now, &people, &key_off);
+        let need = needs.get(&file.path).map(Need::sentence);
+        let line = line(file, &p, now, &people, &key_off, &Default::default());
         serde_json::json!({
             "path": line.path,
+            "needs": need,
             "id": line.id,
             "status": status,
             "message": line.note,
@@ -675,10 +680,80 @@ pub(crate) struct FolderTemplate {
     /// Files waiting for a reviewer in this folder whose signing key can't sign.
     pub review_key_off: usize,
     pub zips: Vec<Zip>,
+    /// Signed files that load ones that can't be rolled out: each one's page, its path and why.
+    pub unmet: Vec<(Uuid, String, String)>,
     pub filters: Vec<Filter>,
     pub show: &'static str,
     pub lines: Vec<Line>,
     pub pages: Vec<(usize, bool)>,
+}
+/// Signed files that load ones that can't be rolled out, by path. Nothing while files are still being checked or sent, because then
+/// everything could still turn out fine.
+fn needs(
+    files: &[FolderFile],
+    key_off: &HashSet<Uuid>,
+    sending: bool,
+) -> std::collections::BTreeMap<String, Need> {
+    let checking = |f: &FolderFile| {
+        let state = f.file.as_ref().map(crate::outcome::state);
+        state.is_ok_and(|s| ["scanning", "signing"].contains(&s))
+    };
+    if sending || files.iter().any(checking) {
+        return Default::default();
+    }
+    let read = |f: &FolderFile| match &f.file {
+        Ok(l) => {
+            let state = crate::outcome::state(l);
+            let usable = state == "signed" && !l.blocked_since && !key_off.contains(&l.intake.id);
+            let status = match state {
+                _ if l.blocked_since => "is now blocked",
+                "signed" => "was signed with a key that\u{2019}s turned off",
+                "awaiting_approval" => "isn\u{2019}t signed (waiting for a reviewer)",
+                "rejected" => "isn\u{2019}t signed (rejected)",
+                "blocked" => "isn\u{2019}t signed (blocked)",
+                "withdrawn" => "isn\u{2019}t signed (withdrawn)",
+                "expired" => "isn\u{2019}t signed (not reviewed in time)",
+                _ => "isn\u{2019}t signed (couldn\u{2019}t finish)",
+            };
+            (usable, status)
+        }
+        Err(why) => (why == ALREADY_SIGNED, "isn\u{2019}t signed (left out)"),
+    };
+    let all: Vec<_> = files
+        .iter()
+        .map(|f| {
+            let (signed, status) = read(f);
+            let verdict = f.file.as_ref().ok().and_then(|l| l.intake.verdict.as_ref());
+            let found = verdict.into_iter().flat_map(|v| v.found());
+            crate::needs::File {
+                path: &f.path,
+                signed,
+                status,
+                found: found.map(|r| r.detail.as_str()).collect(),
+            }
+        })
+        .collect();
+    crate::needs::unmet(&all)
+}
+/// The same for one file, for its own page.
+pub(crate) async fn need(state: &AppState, org: Uuid, listed: &Listed) -> Result<Option<Need>> {
+    let id = listed.intake.id;
+    let found = listed.intake.verdict.iter().flat_map(|v| v.found());
+    if !crate::needs::loads_any(&listed.intake.name, found.map(|r| r.detail.as_str())) {
+        return Ok(None);
+    }
+    let tenant = state.store.tenant(org);
+    let from = tenant.sources(&[id]).await?.into_values().next();
+    let Some(from) = from else {
+        return Ok(None);
+    };
+    let Some(folder) = tenant.folder(from.folder, &[]).await? else {
+        return Ok(None);
+    };
+    let files = files(state, org, from.folder).await?;
+    let key_off = key_off(&tenant, from.folder).await?;
+    let sending = being_sent(&folder, crate::auth::now());
+    Ok(needs(&files, &key_off, sending).remove(&from.path))
 }
 fn left_out(problem: &str) -> Status {
     Status {
@@ -699,6 +774,7 @@ fn line(
     now: i64,
     people: &People,
     key_off: &HashSet<Uuid>,
+    needs: &std::collections::BTreeMap<String, Need>,
 ) -> Line {
     match file.file {
         Ok(listed) => {
@@ -714,7 +790,10 @@ fn line(
             } else if off && state == "awaiting_approval" {
                 "Can\u{2019}t be signed: signing key off or expired".into()
             } else {
-                row.note
+                match needs.get(&file.path) {
+                    Some(need) => format!("{}. {}", need.sentence(), row.note),
+                    None => row.note,
+                }
             };
             Line {
                 path: file.path,
@@ -811,6 +890,10 @@ const LEFT_OUT: &str = "left_out";
 /// A browser that has sent nothing for this many seconds has stopped. Waiting for a turn sends nothing either, so
 /// it's long enough for the slowest checks.
 const SENDING: i64 = 10 * 60;
+/// Whether files are still on their way. A folder that somebody gave up on isn't, though nobody said that it's finished.
+fn being_sent(folder: &Folder, now: i64) -> bool {
+    folder.sent_at.is_none() && folder.added_at.unwrap_or(folder.created_at) + SENDING > now
+}
 /// Builds the page from what's stored, so tests can draw any folder.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn view(
@@ -846,11 +929,19 @@ pub(crate) fn view(
             })
         })
         .count();
+    let recent = being_sent(&folder, now);
+    let needs = needs(&files, key_off, recent);
+    let unmet = files
+        .iter()
+        .filter_map(|f| {
+            let id = f.file.as_ref().ok()?.intake.id;
+            Some((id, f.path.clone(), needs.get(&f.path)?.sentence()))
+        })
+        .collect();
     let short = folder.sent_at.is_none();
-    let recent = folder.added_at.unwrap_or(folder.created_at) + SENDING > now;
     let lines: Vec<Line> = files
         .into_iter()
-        .map(|f| line(f, p, now, people, key_off))
+        .map(|f| line(f, p, now, people, key_off, &needs))
         .collect();
     let groups = Show::EVERY
         .into_iter()
@@ -898,6 +989,7 @@ pub(crate) fn view(
         signed_key_off,
         review_key_off,
         zips,
+        unmet,
         filters,
         show,
         lines,
@@ -982,6 +1074,7 @@ fn csv(
     key_off: &HashSet<Uuid>,
 ) -> String {
     // Excel needs the mark at the start to read names that aren't in English.
+    let needs = needs(&files, key_off, false);
     let mut out = String::from("\u{feff}\"File\",\"Status\",\"Details\",\"Risk\",\"What the checks found\",\"Finished (UTC)\",\"SHA-256 of the original\",\"Link\"\r\n");
     for file in files {
         let about = file.file.as_ref().ok().map(|listed| {
@@ -1002,7 +1095,7 @@ fn csv(
             )
         });
         let (risk, found, sha256, link) = about.unwrap_or_default();
-        let line = line(file, p, now, people, key_off);
+        let line = line(file, p, now, people, key_off, &needs);
         let at = line.at.map(|w| w.plain()).unwrap_or_default();
         let cells = [
             &line.path,
@@ -1033,6 +1126,7 @@ async fn report(
     let site = web::site(&state)?;
     let text = csv(files, p, crate::auth::now(), &people, site, &key_off);
     let name = format!("{} - report.csv", folder.name);
+    crate::log::made(&state, org, &p.actor, &name, text.as_bytes()).await?;
     let mut response = intake::attachment((name, text.into_bytes()));
     let csv = header::HeaderValue::from_static("text/csv; charset=utf-8");
     response.headers_mut().insert(header::CONTENT_TYPE, csv);
@@ -1391,5 +1485,25 @@ mod tests {
         let mut text = String::new();
         std::io::Read::read_to_string(&mut one, &mut text).unwrap();
         assert_eq!(text, "one");
+    }
+    /// A tab that was closed in the middle must not hide which signed files can't be rolled out.
+    #[test]
+    fn at_fld_10_a_folder_somebody_gave_up_on_is_not_still_being_sent() {
+        let mut folder = Folder {
+            id: Uuid::nil(),
+            project: Uuid::nil(),
+            owner: "sam".into(),
+            name: "Tools".into(),
+            reference: None,
+            created_at: 1_000,
+            added_at: Some(2_000),
+            expected: 9,
+            sent_at: None,
+            counts: Default::default(),
+        };
+        assert!(being_sent(&folder, 2_000 + SENDING - 1));
+        assert!(!being_sent(&folder, 2_000 + SENDING));
+        folder.sent_at = Some(2_001);
+        assert!(!being_sent(&folder, 2_002));
     }
 }

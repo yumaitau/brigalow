@@ -115,6 +115,8 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
     assert_eq!(find(old)[prints], format!("{:x}", Sha256::digest(&copy)));
     assert!(!find(old)[newer].is_empty() && find(new)[newer].is_empty());
     assert_eq!(find(new)[prints], "", "nobody has a copy of it yet");
+    // Nor are they told who has it.
+    assert_eq!(find(old)["Downloaded by"], "");
     // An auditor also needs the rules it was signed under. Whoever only uploads doesn't get them: they'd say what isn't read.
     let ours = [
         "Policy",
@@ -132,6 +134,26 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
     let one = all.iter().find(|r| r["Link"].ends_with(&old.to_string()));
     let one = one.unwrap();
     assert!(!one["Policy"].is_empty() && one["Approvals needed"].starts_with("None."));
+    // Whoever has to tell people about a harmful script gets everybody who has it from this one list.
+    assert!(one["Downloaded by"].contains("Sam Riley"), "{one:?}");
+    let newer = all.iter().find(|r| r["Link"].ends_with(&new.to_string()));
+    assert_eq!(newer.unwrap()["Downloaded by"], "");
+
+    // AT-AUD-06: somebody who's handed a spreadsheet can check it against the audit log. A changed one isn't there.
+    for path in [
+        "signed/export?q=versions",
+        "audit/export?format=csv&q=versions",
+        "users/export",
+    ] {
+        let sheet = read(admin.clone(), format!("/orgs/{org}/{path}")).await;
+        // Windows shows it in capitals.
+        let print = |text: &str| format!("{:X}", Sha256::digest(text.as_bytes()));
+        let look = |print: String| read(admin.clone(), format!("/orgs/{org}/audit?q={print}"));
+        let found = look(print(&sheet)).await;
+        assert!(found.contains("ade a spreadsheet"), "{path}: {found}");
+        let altered = look(print(&sheet.replacen('a', "b", 1))).await;
+        assert!(!altered.contains("ade a spreadsheet"), "{path}");
+    }
 
     // Sending the old one again needs a person, even though nothing in it is risky, and they're told what it would do.
     let back = send(f, other, "Get-Versions.ps1", first).await;

@@ -1616,6 +1616,16 @@ fn folder_with(
             settled: true,
         })
         .collect();
+    // One of them runs another, which was rejected.
+    if let ([Sample::Approved, Sample::Rejected, ..], Ok(first)) = (kinds, &mut files[0].file) {
+        let verdict = first.intake.verdict.as_mut().unwrap();
+        verdict.reasons.push(Finding {
+            rule: "can-change-things".into(),
+            severity: Severity::Medium,
+            detail: "Runs another file, \"$PSScriptRoot\\Archive\\Get-LargeFiles.ps1\". It isn't part of this one, so it can change after this is approved".into(),
+            line: Some(4),
+        });
+    }
     let old = "Brigalow can\u{2019}t sign macros in .xls files. In Office, use Save As to save it as .xlsm, then upload that.";
     for (path, why) in [
         ("Budget/Forecast.xls", old),
@@ -2145,6 +2155,10 @@ fn pages() -> Vec<(&'static str, String)> {
             render(folder("sam", &[Sample::Signed, Sample::Signed, Sample::Approved], "all").render()),
         ),
         (
+            "folder-unmet",
+            render(folder("sam", &[Sample::Approved, Sample::Rejected, Sample::Signed], "all").render()),
+        ),
+        (
             "folder-stopped",
             render({
                 let mut page = folder("sam", &EVERY[..6], "all");
@@ -2187,6 +2201,14 @@ fn pages() -> Vec<(&'static str, String)> {
                 });
                 (page.decided, page.can_download) = (true, false);
                 page.next = Some(Uuid::from_u128(12));
+                page.render()
+            }),
+        ),
+        (
+            "script-needs-another",
+            render({
+                let mut page = script(Sample::Approved, "sam");
+                page.need = Some("Loads Updates/Old/Common.psm1, which isn\u{2019}t signed (rejected)".into());
                 page.render()
             }),
         ),
@@ -2890,6 +2912,22 @@ fn pages() -> Vec<(&'static str, String)> {
             }),
         ),
         ("audit-log", render(audit().render())),
+        ("audit-spreadsheet", {
+            let mut page = audit();
+            let print = "8b65da40321a9dc1ce0961924c5e74d5067eefba5737c34bb5e531151c1aae72";
+            let event = Event {
+                org_id: Uuid::from_u128(1),
+                at: (NOW - 86400) * 1000,
+                actor: "alex".into(),
+                action: "export.made".into(),
+                subject: Uuid::from_u128(1).to_string(),
+                details: serde_json::json!({"file":"brigalow-signed-files.csv","sha256":print}),
+            };
+            let entry = AuditEntry::new(790, GENESIS.to_string(), event).unwrap();
+            let line = log::line(&entry, Uuid::from_u128(1), &people("priya"), &Default::default());
+            (page.lines, page.search) = (vec![line], print.to_uppercase());
+            render(page.render())
+        }),
         ("keys", {
             let mut soon = signing_key(100, KeyState::Active, Purpose::Release);
             soon.offline = true;
@@ -4300,6 +4338,25 @@ fn programs_are_shown_for_what_they_are() {
             !html.contains(".msi") && !html.contains("Where did it come from?"),
             "{other}"
         );
+    }
+}
+/// AT-FLD-10: a signed script that loads one that isn't signed would stop part way, so the folder says which.
+#[test]
+fn at_fld_10_a_folder_warns_about_signed_files_that_need_others() {
+    let page_named = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+    let html = page_named("folder-unmet");
+    for text in [
+        "1 signed file needs one you can\u{2019}t roll out",
+        "Loads Month end/Archive/Get-LargeFiles.ps1, which isn\u{2019}t signed (rejected)",
+        "stops part way",
+    ] {
+        assert!(html.contains(text), "{text}\n{html}");
+    }
+    assert!(page_named("script-needs-another").contains("t roll this out yet"));
+    assert!(page_named("audit-spreadsheet").contains("ade a spreadsheet"));
+    // Not when everything is fine, nor while something is still being checked.
+    for name in ["folder", "folder-finished"] {
+        assert!(!page_named(name).contains("unmet-heading"), "{name}");
     }
 }
 #[test]

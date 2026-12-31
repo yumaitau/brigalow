@@ -450,6 +450,44 @@ pub(crate) async fn an_author_can_take_one_back(
     );
     let (_, again) = add(f, author, folder, "Wrong.ps1", Ok(risky)).await;
     assert_eq!(again["result"], "same", "{again}");
+
+    // AT-FLD-10: a signed script that runs it would stop part way, so everything that says it's signed says that too.
+    // With a session of its own, because each has only so many requests.
+    let author = &role_session(f, "script-author", vec![Role::Submitter]).await;
+    let put = |path: &'static str, content: &'static [u8]| async move {
+        let sent = add(f, author, folder, path, Ok(content)).await.1;
+        assert_eq!(sent["result"], "sent", "{sent}");
+        assert_eq!(progress(f, author, folder, None).await, 200);
+        let files = f.store.tenant(org).folder_files(folder).await.unwrap();
+        let file = files.into_iter().find(|x| x.path == path).unwrap().file;
+        file.ok().unwrap().intake.id
+    };
+    let runs: &'static [u8] = b"# RUNS .\\Wrong.ps1\r\n";
+    let deploy = put("Deploy.ps1", runs).await;
+    assert_eq!(
+        settle(f, author, deploy).await["status"],
+        "awaiting_approval"
+    );
+    let at = format!("/orgs/{org}/folders/{folder}");
+    let report = format!("{at}/report");
+    let own = format!("/orgs/{org}/scripts/{deploy}");
+    let why = "Loads Wrong.ps1, which isn\u{2019}t signed (withdrawn)";
+    assert!(!text(f, author, &at).await.1.contains("unmet-heading"));
+    let decided = super::approve_in_browser(f, reviewer, deploy).await;
+    assert_eq!(decided.0, 303);
+    assert_eq!(settle(f, author, deploy).await["status"], "signed");
+    for place in [&at, &report, &own, &path] {
+        let (status, said) = text(f, author, place).await;
+        assert!(status == 200 && said.contains(why), "{place}: {said}");
+    }
+    // Once the other one is signed, there's nothing left to say.
+    let fixed: &'static [u8] = b"Write-Output 'right server'\r\n";
+    let fixed = put("Wrong.ps1", fixed).await;
+    assert_eq!(settle(f, author, fixed).await["status"], "signed");
+    for place in [&at, &report, &own, &path] {
+        let (status, said) = text(f, author, place).await;
+        assert!(status == 200 && !said.contains("Loads Wrong"), "{place}");
+    }
 }
 
 /// AT-FLD-07: a script with a token can send a folder. The rules are the browser's, and only a person decides.

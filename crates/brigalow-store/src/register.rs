@@ -331,6 +331,25 @@ impl Tenant {
         }
         Ok(out)
     }
+    /// Everybody who has downloaded each signed file. This reads the whole audit log too.
+    pub async fn everyone_who_downloaded(&self) -> Result<HashMap<Uuid, Vec<String>>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT DISTINCT entry->>'subject', entry->>'actor' FROM brigalow.audit_entries
+             WHERE org_id=$1 AND entry->>'action'='script.downloaded' AND entry->>'subject' IS NOT NULL ORDER BY 1, 2",
+        )
+        .bind(self.org_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let mut out: HashMap<Uuid, Vec<String>> = HashMap::new();
+        for (file, actor) in rows {
+            if let Ok(file) = file.parse::<Uuid>() {
+                out.entry(file).or_default().push(actor);
+            }
+        }
+        Ok(out)
+    }
     /// Who approved whose files in the last `days` days, counting signed ones, most first.
     pub async fn pairs(&self, days: i32) -> Result<Vec<Pair>, Error> {
         let mut tx = self.begin().await?;

@@ -71,6 +71,10 @@ async fn sandbox(headers: HeaderMap, Json(input): Json<Value>) -> (StatusCode, J
     };
     let findings = if text.contains("RISKY") {
         json!([{"rule":"can-change-things","severity":"medium","detail":"<img src=x> changes things","line":1}])
+    } else if let Some(other) = text.split("RUNS ").nth(1) {
+        let other = other.lines().next().unwrap_or_default();
+        let detail = format!("Runs another file, {other}. It isn't part of this one, so it can change after this is approved");
+        json!([{"rule":"can-change-things","severity":"medium","detail":detail,"line":1}])
     } else if text.contains("FETCHES") {
         json!([{"rule":"download-and-run","severity":"high","detail":"Downloads code and runs it","line":1}])
     } else {

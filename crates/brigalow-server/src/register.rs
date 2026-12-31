@@ -282,7 +282,17 @@ async fn people(
     viewer: &str,
     files: &[SignedFile],
 ) -> Result<People> {
-    let mut actors: Vec<&str> = vec![];
+    people_and(state, p, viewer, files, std::iter::empty()).await
+}
+/// The same, and these people too.
+async fn people_and<'a>(
+    state: &AppState,
+    p: &Principal,
+    viewer: &str,
+    files: &'a [SignedFile],
+    more: impl Iterator<Item = &'a str>,
+) -> Result<People> {
+    let mut actors: Vec<&str> = more.collect();
     for file in files {
         actors.extend(intake::involved(&file.listed));
         actors.extend(file.read_since.as_deref());
@@ -440,7 +450,14 @@ async fn reader(
     }
     Ok(session)
 }
-const HEADINGS: &str = "\u{feff}\"File\",\"Where it was in its folder\",\"Signed (UTC)\",\"Approved by\",\"Uploaded by\",\"Uploaded (UTC)\",\"Ticket or change number\",\"Where it came from\",\"What the checks found\",\"Now\",\"Found since\",\"Last checked again (UTC)\",\"Read since by\",\"Stopped by\",\"SHA-256 of the original\",\"Key\",\"Link\",\"Folder or build\",\"SHA-256 of the signed copy\",\"A newer file with this name was signed (UTC)\",\"Policy\",\"Approvals needed\",\"What was signed without a person then\"\r\n";
+const HEADINGS: &str = "\u{feff}\"File\",\"Where it was in its folder\",\"Signed (UTC)\",\"Approved by\",\"Uploaded by\",\"Uploaded (UTC)\",\"Ticket or change number\",\"Where it came from\",\"What the checks found\",\"Now\",\"Found since\",\"Last checked again (UTC)\",\"Read since by\",\"Stopped by\",\"SHA-256 of the original\",\"Key\",\"Link\",\"Folder or build\",\"SHA-256 of the signed copy\",\"A newer file with this name was signed (UTC)\",\"Policy\",\"Approvals needed\",\"What was signed without a person then\",\"Downloaded by\"\r\n";
+/// What a spreadsheet only has for people who can see everybody's files.
+struct ForStaff<'a> {
+    /// Each time the rules changed, and what they were from then on.
+    rules: &'a [(i64, serde_json::Value)],
+    /// Who has downloaded this file.
+    had: Option<&'a Vec<String>>,
+}
 /// One file for a spreadsheet. It names people in full, because whoever reads it may not know them.
 fn row(
     file: &SignedFile,
@@ -448,12 +465,13 @@ fn row(
     copies: Option<&Vec<String>>,
     people: &People,
     // For the people who can see everybody's files. The others only need to know how their own went.
-    rules: Option<&[(i64, serde_json::Value)]>,
+    staff: Option<ForStaff>,
     org: Uuid,
     site: &str,
 ) -> String {
     let intake = &file.listed.intake;
     let request = file.listed.request.as_ref();
+    let rules = staff.as_ref().map(|s| s.rules);
     let at = |t: Option<i64>| t.map(|t| When(t).plain()).unwrap_or_default();
     let approved: Vec<String> = approvers(file).map(|a| people.full(a)).collect();
     let found = intake.verdict.iter().flat_map(|v| v.found());
@@ -526,9 +544,15 @@ fn row(
             .unwrap_or_default(),
         rules
             .zip(file.listed.checked_at)
-            .and_then(|(all, at)| crate::settings::without_a_person(all, intake.project, at))
+            .map(|(all, at)| crate::settings::without_a_person(all, intake.project, at))
+            .map(|said| said.unwrap_or("Not known"))
             .unwrap_or_default()
             .into(),
+        staff
+            .and_then(|s| s.had)
+            .map(|had| had.iter().map(|a| people.full(a)).collect::<Vec<_>>())
+            .unwrap_or_default()
+            .join("; "),
     ];
     let mut line = cells.map(|c| cell(&c)).join(",");
     line += "\r\n";
@@ -565,11 +589,18 @@ pub async fn export(
         Ok::<_, std::io::Error>(Bytes::from_static(HEADINGS.as_bytes()))
     });
     let copies = state.store.tenant(org).signed_copies().await?;
-    let rules = std::sync::Arc::new(state.store.tenant(org).rules().await?);
-    let start = (None, state, p, find, site, copies, rules);
+    let rules = state.store.tenant(org).rules().await?;
+    // Whoever only sees their own files doesn't see who has them.
+    let had = match sees_all(&p) {
+        true => state.store.tenant(org).everyone_who_downloaded().await?,
+        false => Default::default(),
+    };
+    let known = std::sync::Arc::new((rules, had));
+    let (made_by, viewer) = (state.clone(), p.actor.clone());
+    let start = (None, state, p, find, site, copies, known);
     let rest = futures_util::stream::try_unfold(
         start,
-        move |(after, state, p, find, site, copies, rules)| async move {
+        move |(after, state, p, find, site, copies, known)| async move {
             let failed = || std::io::Error::other("the register is unavailable");
             let tenant = state.store.tenant(org);
             let files = tenant
@@ -580,7 +611,10 @@ pub async fn export(
                 return Ok(None);
             };
             // Nobody is "You" in a file that gets passed on.
-            let people = people(&state, &p, "", &files).await.map_err(|_| failed())?;
+            let had = |f: &SignedFile| known.1.get(&f.listed.intake.id);
+            let who = files.iter().filter_map(had).flatten().map(String::as_str);
+            let people = people_and(&state, &p, "", &files, who).await;
+            let people = people.map_err(|_| failed())?;
             let ids: Vec<Uuid> = files.iter().map(|f| f.listed.intake.id).collect();
             let versions = tenant
                 .versions(&ids, find.submitter.as_deref(), &find.listed)
@@ -589,17 +623,22 @@ pub async fn export(
             let row = |f: &SignedFile| {
                 let versions = versions.get(&f.listed.intake.id);
                 let copies = copies.get(&f.listed.intake.id);
-                let rules = sees_all(&p).then_some(rules.as_slice());
-                row(f, versions, copies, &people, rules, org, &site)
+                let staff = sees_all(&p).then(|| ForStaff {
+                    rules: &known.0,
+                    had: had(f),
+                });
+                row(f, versions, copies, &people, staff, org, &site)
             };
             let text: String = files.iter().map(row).collect();
             Ok(Some((
                 Bytes::from(text),
-                (Some(last), state, p, find, site, copies, rules),
+                (Some(last), state, p, find, site, copies, known),
             )))
         },
     );
-    let body = Body::from_stream(futures_util::StreamExt::chain(first, rest));
+    let all = futures_util::StreamExt::chain(first, rest);
+    let made = crate::log::sealed(all, (made_by, org), viewer, "brigalow-signed-files.csv");
+    let body = Body::from_stream(made);
     let name = "attachment; filename=\"brigalow-signed-files.csv\"";
     let headers = [
         (header::CONTENT_TYPE, "text/csv; charset=utf-8"),

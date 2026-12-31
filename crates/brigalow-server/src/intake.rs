@@ -1881,6 +1881,8 @@ pub(crate) struct PageTemplate {
     pub can_withdraw: bool,
     /// They rejected it, and can say that was a mistake.
     pub can_take_back: bool,
+    /// Why it shouldn't be rolled out yet, if it loads a file from its folder that isn't signed.
+    pub need: Option<String>,
     /// The policy it was signed under, how many had to approve it, and what was signed without a person at the time. Only for
     /// people who can see everybody's files.
     pub rules: Option<(String, String, Option<&'static str>)>,
@@ -2240,6 +2242,10 @@ async fn page(
         });
         page.stop();
     }
+    if signed {
+        let need = crate::folders::need(&state, org, &listed).await?;
+        page.need = need.map(|n| n.sentence());
+    }
     if signed && sees_all(p) {
         if let Some((request, name)) = listed
             .request
@@ -2587,6 +2593,7 @@ pub(crate) fn view(
         has_techniques: false,
         can_download: shown == "signed" && listed.deleted_at.is_none(),
         key_off: false,
+        need: None,
         rules: None,
         why_mistaken: None,
         can_take_back: p.human

@@ -452,6 +452,10 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
                 (found, listed) => format!("{found} ({listed}), on the {} list", text("feed")),
             },
         ),
+        "export.made" => (
+            "made a spreadsheet".into(),
+            format!("{}. SHA-256 {}", text("file"), text("sha256")),
+        ),
         "threat.cleared" => (
             // Something else may still block it.
             "decided that an entry a threat list withdrew doesn\u{2019}t block a file any more"
@@ -465,6 +469,58 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
         ),
         other => said(&other.replace(['.', '_'], " ")),
     }
+}
+/// Writes down exactly what a spreadsheet was when it was made, so that somebody who's handed one can check that nobody has
+/// changed it since.
+pub(crate) async fn made(
+    state: &AppState,
+    org: Uuid,
+    actor: &str,
+    name: &str,
+    content: &[u8],
+) -> std::result::Result<(), brigalow_store::Error> {
+    use sha2::{Digest, Sha256};
+    let print = format!("{:x}", Sha256::digest(content));
+    note(state, org, actor, name, print).await
+}
+async fn note(
+    state: &AppState,
+    org: Uuid,
+    actor: &str,
+    name: &str,
+    print: String,
+) -> std::result::Result<(), brigalow_store::Error> {
+    let details = serde_json::json!({"file":name,"sha256":print});
+    let tenant = state.store.tenant(org);
+    tenant
+        .record(actor, "export.made", &org.to_string(), details)
+        .await?;
+    Ok(())
+}
+/// The same for one that's sent as it's made. If it can't be written down, the download fails instead of ending as if it were
+/// complete.
+pub(crate) fn sealed(
+    rest: impl futures_util::Stream<Item = std::io::Result<Bytes>> + Send + 'static,
+    (state, org): (AppState, Uuid),
+    actor: String,
+    name: &'static str,
+) -> impl futures_util::Stream<Item = std::io::Result<Bytes>> + Send + 'static {
+    use sha2::{Digest, Sha256};
+    let start = (Box::pin(rest), Sha256::new(), state, actor);
+    futures_util::stream::try_unfold(
+        start,
+        move |(mut rest, mut hash, state, actor)| async move {
+            if let Some(part) = futures_util::StreamExt::next(&mut rest).await {
+                let part = part?;
+                hash.update(&part);
+                return Ok(Some((part, (rest, hash, state, actor))));
+            }
+            let print = format!("{:x}", hash.finalize());
+            let done = note(&state, org, &actor, name, print).await;
+            done.map_err(|_| std::io::Error::other("the audit log is unavailable"))?;
+            Ok(None)
+        },
+    )
 }
 /// Which certificate an entry is about. Nothing for one from before 1.100, or for a key without one.
 fn certificate(d: &serde_json::Value) -> String {
@@ -733,6 +789,7 @@ pub async fn export(
     let first = futures_util::stream::once(async move {
         Ok::<_, std::io::Error>(Bytes::from_static(start.as_bytes()))
     });
+    let made_by = state.clone();
     let rest = futures_util::stream::try_unfold(0_i64, move |after| {
         let state = state.clone();
         let search = Search {
@@ -786,7 +843,17 @@ pub async fn export(
         Format::Csv => ("text/csv; charset=utf-8", "brigalow-audit.csv"),
         Format::Jsonl => ("application/x-ndjson", "brigalow-audit.jsonl"),
     };
-    let body = Body::from_stream(futures_util::StreamExt::chain(first, rest));
+    let all = futures_util::StreamExt::chain(first, rest);
+    // The other kind has a proof of its own inside it.
+    let body = match query.format {
+        Format::Csv => Body::from_stream(sealed(
+            all,
+            (made_by, org),
+            viewer.clone(),
+            "brigalow-audit.csv",
+        )),
+        Format::Jsonl => Body::from_stream(all),
+    };
     Ok((
         [
             (header::CONTENT_TYPE, kind.to_string()),
