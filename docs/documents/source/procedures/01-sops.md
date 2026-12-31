@@ -90,7 +90,7 @@ You can't change your own access. Ask another administrator.
 
 **If their account was compromised,** also:
 
-1. Open **Audit log**, search for their name, and set **From** to the last time you're sure it was really them.
+1. Open **Audit log**, search for their name, choose **Filter**, and set **From** to the last time you're sure it was really them. Then choose **Show**.
 2. On their page, choose **See their signed files**. It lists every signed file they uploaded or approved, and says which. Treat each approval as suspect and follow SOP 4. To see files that weren't signed, search for their name in **Scripts**.
 
 **Record.** The ticket or incident number, and the list of files if you made one.
@@ -218,7 +218,7 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
    Two people who nearly always approve each other's files may be fine in a small team, but ask. Then open a few of their longer files. Could anybody have read them in that time? **Brigalow can't tell whether a reviewer really read something,** or that two accounts belong to one person. If that worries you, make a review policy that needs two approvals (SOP 7).
 
    For another period, or to count something else, use **Download for Excel** on **Signed files**.
-6. **See whether a rule was loosened for a while.** Open **Audit log**, choose **Keys and settings**, and set **From** to the last review. Ask about every new policy, and every **Started with different rules** you can't match with a change. Somebody who loosens a rule and puts it back leaves two of those. If you find that, look in **Signed files** at what was signed in between.
+6. **See whether a rule was loosened for a while.** Open **Audit log**, choose **Keys and settings**, then **Filter**, set **From** to the last review, and choose **Show**. Ask about every new policy, and every **Started with different rules** you can't match with a change. Somebody who loosens a rule and puts it back leaves two of those. If you find that, look in **Signed files** at what was signed in between.
 
    **Then look for approvers who only had the role for a moment.** In the spreadsheet from **Signed files**, filter the last column, **Approvers who got or lost the role within a week**, for anything that isn't empty. Ask about each one you can't match with somebody starting, leaving or covering. It doesn't show roles from a group, so check who joined the approvers' group in Entra ID's audit log too.
 7. Look for API tokens nobody needs. **Users** lists the ones that still work under **API tokens**, with who made each one, when it was last used and when it stops working. **See what it did** shows the files it sent, which usually tells you what uses it. If **Last used** says **Not since the last update**, Brigalow doesn't know about earlier use, so always look there first. To turn one off, see the *Administrator Guide*, guide 12.
@@ -628,7 +628,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    ```
 
    If you run your own HSM instead of Azure Key Vault, use a signed checkpoint from `brigalow-audit checkpoint`.
-4. Get the month's list of signed files. Open **Scripts** and choose **Signed files**. Set **From** and **To** to the month, choose **Search**, then **Download for Excel**. Look through **Automatic checks only** for anything you didn't expect, and check that **Needs a reviewer** is empty. For what was rejected, blocked or never decided, choose **Numbers for a period** and set the same dates. *Explain the numbers for a month*, in the *Administrator Guide*, guide 5, says what each one means.
+4. Get the month's list of signed files. Open **Scripts** and choose **Signed files**. Choose **Filter**, set **From** and **To** to the month, and choose **Show**. Then choose **Download for Excel**. Look through **Automatic checks only** for anything you didn't expect, and check that **Needs a reviewer** is empty. For what was rejected, blocked or never decided, choose **Numbers for a period** and set the same dates. *Explain the numbers for a month*, in the *Administrator Guide*, guide 5, says what each one means.
 5. Save both files, named with the date, where only auditors can change them. **If somebody else sends you a spreadsheet,** check that it's the one Brigalow made (*Check a spreadsheet somebody gave you*, in the *Administrator Guide*, guide 5).
 
 **Check it worked.** The tool says how many entries it verified, and both hashes are the same. That number is higher than last month's.
@@ -674,7 +674,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    ```bash
    git fetch --tags
    git tag --sort=version:refname
-   git checkout v1.104
+   git checkout v1.105
    git rev-parse HEAD   # compare it with the code from whoever supplies Brigalow
    ```
 
@@ -1414,7 +1414,7 @@ An administrator can leave a way back without breaking a rule: a role for a seco
 **In Brigalow**
 
 1. Block them, as in SOP 3. Their sessions and the API tokens they made stop straight away.
-2. Open **Audit log**, choose **Sign-ins and access**, and search for their name. Set **From** to at least three months ago. Look at every **Changed access** entry, and ask of each person:
+2. Open **Audit log**, choose **Sign-ins and access**, and search for their name. Choose **Filter**, set **From** to at least three months ago, and choose **Show**. Look at every **Changed access** entry, and ask of each person:
    - Do they really work here, and did somebody ask for that role?
    - Is it a second account of the person who's leaving?
 

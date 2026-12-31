@@ -54,6 +54,8 @@ pub(crate) struct LogTemplate {
     pub to: String,
     /// The search and dates, to keep in links.
     pub carry: String,
+    /// The dates in words, and the search without them.
+    pub dates: Option<(String, String)>,
 }
 impl LogTemplate {
     /// Whether they searched for a fingerprint. Not finding one is easy to read too much into.
@@ -648,6 +650,23 @@ impl Period {
     pub(crate) fn to(&self) -> Option<i64> {
         Self::moment(&self.to, &self.to_at, 1)
     }
+    /// The dates in words, for the label that takes them off again.
+    pub(crate) fn says(&self) -> Option<String> {
+        let day = |date: &str| {
+            let mut parts = date.split('-').map(|p| p.parse::<u16>().ok());
+            let (year, month, day) = (parts.next()??, parts.next()??, parts.next()??);
+            let month = time::Month::try_from(u8::try_from(month).ok()?).ok()?;
+            Some(format!("{day} {month} {year}"))
+        };
+        let from = self.from().and_then(|_| day(&self.from));
+        let to = self.to().and_then(|_| day(&self.to));
+        match (from, to) {
+            (Some(from), Some(to)) => Some(format!("{from} to {to}")),
+            (Some(from), None) => Some(format!("From {from}")),
+            (None, Some(to)) => Some(format!("To {to}")),
+            (None, None) => None,
+        }
+    }
     pub(crate) fn query(&self) -> String {
         let mut query = url::form_urlencoded::Serializer::new(String::new());
         for (name, date, at) in [
@@ -698,9 +717,12 @@ pub async fn page(
     };
     let text = search.text.clone().unwrap_or_default();
     let tenant = state.store.tenant(org);
-    let carry = url::form_urlencoded::Serializer::new(query.period.query())
-        .append_pair("q", &text)
-        .finish();
+    let carry = |dates: String| {
+        let mut query = url::form_urlencoded::Serializer::new(dates);
+        query.append_pair("q", &text).finish()
+    };
+    let dates = query.period.says().map(|says| (says, carry(String::new())));
+    let carry = carry(query.period.query());
     let mut entries = tenant.activity(&search, PAGE + 1).await?;
     let more = entries.len() as i64 > PAGE;
     entries.truncate(PAGE as usize);
@@ -708,6 +730,7 @@ pub async fn page(
     LogTemplate {
         shell: Shell::load(&state, org, &session, "log").await?,
         search: text,
+        dates,
         show,
         groups: GROUPS
             .into_iter()
@@ -882,6 +905,28 @@ pub async fn export(
 mod tests {
     use super::*;
 
+    #[test]
+    fn dates_in_use_are_said_in_words() {
+        let says = |from: &str, to: &str| {
+            let (from, to) = (from.into(), to.into());
+            Period {
+                from,
+                to,
+                ..Default::default()
+            }
+            .says()
+        };
+        let some = |text: &str| Some(text.to_string());
+        assert_eq!(
+            says("2026-12-01", "2026-12-31"),
+            some("1 December 2026 to 31 December 2026")
+        );
+        assert_eq!(says("2026-12-01", ""), some("From 1 December 2026"));
+        assert_eq!(says("", "2026-02-28"), some("To 28 February 2026"));
+        // Something that isn't a date doesn't filter, so it isn't shown as if it did.
+        assert_eq!(says("2026-02-30", "<b>"), None);
+        assert_eq!(says("", ""), None);
+    }
     #[test]
     fn dates_follow_the_readers_clock_but_never_stray() {
         let period = |to: &str, to_at: &str| Period {

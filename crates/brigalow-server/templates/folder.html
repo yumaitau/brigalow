@@ -3,7 +3,7 @@
 {% block title %}{{ name }} · Brigalow{% endblock %}
 {% block content %}
 <p class="crumb"><a href="/orgs/{{ shell.org }}/folders">Folders</a></p>
-<header class="page-header"><div class="page-heading"><h1>{{ name }}</h1><p>{% if mine %}You sent this{% else %}Sent by {{ who }}{% endif %} on {{ when }}.{% if let Some(reference) = &reference %} Ticket {{ reference }}.{% endif %} <a href="/orgs/{{ shell.org }}/help/folders">How to get a folder signed</a></p></div></header>
+<header class="page-header"><div class="page-heading"><h1>{{ name }}</h1><p data-says>{% if mine %}You sent this{% else %}Sent by {{ who }}{% endif %} on {{ when }}.{% if let Some(reference) = &reference %} Ticket {{ reference }}.{% endif %} <a href="/orgs/{{ shell.org }}/help/folders">How to get a folder signed</a></p></div></header>
 {% if let Some(said) = &said %}<p role="status">{{ said }}</p>{% endif %}
 <div id="folder-now" class="sections"{% if counts.busy > 0 || sending || self.checking_again() %} hx-get="/orgs/{{ shell.org }}/folders/{{ id }}?show={{ show }}{% for (n, current) in pages %}{% if *current %}&page={{ n }}{% endif %}{% endfor %}" hx-trigger="every 10s" hx-select="#folder-now" hx-target="#folder-now" hx-swap="outerMorph" hx-status:4xx="swap:none" hx-status:5xx="swap:none"{% endif %}>
 <section class="panel" aria-labelledby="now-heading"{% if stopped_early %} data-tone="warn"{% endif %}><div class="panel-header">{% if stopped_early %}<h2 id="now-heading">Only {{ counts.files }} of {{ expected }} files were sent</h2><p>{% if mine %}Choose the same folder again below to send the rest.{% else %}Ask {{ who }} to send the rest. This isn’t the whole folder.{% endif %}</p>
@@ -26,13 +26,13 @@
 <ul class="panel-body bullets">{% for (file, path) in hidden.iter().take(10) %}<li><a href="/orgs/{{ shell.org }}/scripts/{{ file }}">{{ path }}</a></li>{% endfor %}{% if hidden.len() > 10 %}<li>and {{ hidden.len() - 10 }} more. The report has them all</li>{% endif %}</ul></section>{% endif %}
 {% if let Some(o) = &older %}{% let whole = true %}{% include "_older.html" %}{% endif %}
 {% if counts.files > 0 %}<section id="files" class="panel" aria-labelledby="files-heading"><div class="panel-header"><h2 id="files-heading">Files</h2></div>
-<nav class="filters" aria-label="Show">{% for f in filters %}<a href="/orgs/{{ shell.org }}/folders/{{ id }}?show={{ f.name }}#files"{% if f.current %} aria-current="true"{% endif %}>{{ f.label }}{% if f.count > 0 && f.name != "all" %} <span>{{ f.count }}</span>{% endif %}</a>{% endfor %}</nav>
+<div class="toolbar"><nav class="filters" aria-label="Show">{% for f in filters %}<a href="/orgs/{{ shell.org }}/folders/{{ id }}?show={{ f.name }}#files"{% if f.current %} aria-current="true"{% endif %}>{{ f.label }}{% if f.count > 0 && f.name != "all" %} <span>{{ f.count }}</span>{% endif %}</a>{% endfor %}</nav></div>
 {% if lines.is_empty() %}<p class="empty">Nothing here right now.</p>{% else %}
 <table class="table" data-files>
 <thead><tr><th scope="col">File</th><th scope="col">Status</th><th scope="col">Details</th></tr></thead>
 <tbody>{% for l in lines %}<tr><td data-label="File">{% if let Some(file) = l.id %}<a class="cell-link" href="/orgs/{{ shell.org }}/scripts/{{ file }}">{{ l.path }}</a>{% else %}{{ l.path }}{% endif %}</td><td data-label="Status"><span class="badge"{% if !l.status.tone.is_empty() %} data-tone="{{ l.status.tone }}"{% endif %}>{{ l.status.label }}</span></td><td data-label="Details">{{ l.note }}</td></tr>{% endfor %}</tbody>
 </table>
-{% if !pages.is_empty() %}<nav class="filters" aria-label="Pages">{% for (n, current) in pages %}<a href="/orgs/{{ shell.org }}/folders/{{ id }}?show={{ show }}&page={{ n }}#files"{% if *current %} aria-current="true"{% endif %}>Page {{ n }}</a>{% endfor %}</nav>{% endif %}
+{% if !pages.is_empty() %}<div class="toolbar"><nav class="filters" aria-label="Pages">{% for (n, current) in pages %}<a href="/orgs/{{ shell.org }}/folders/{{ id }}?show={{ show }}&page={{ n }}#files"{% if *current %} aria-current="true"{% endif %}>Page {{ n }}</a>{% endfor %}</nav></div>{% endif %}
 {% endif %}
 </section>{% endif %}
 </div>

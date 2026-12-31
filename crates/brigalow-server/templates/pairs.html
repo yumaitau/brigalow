@@ -2,10 +2,10 @@
 {% block title %}Who approves whom · Brigalow{% endblock %}
 {% block content %}
 <p class="crumb"><a href="/orgs/{{ shell.org }}/signed">Signed files</a></p>
-<header class="page-header"><div class="page-heading"><h1>Who approves whom</h1><p>Files signed after a person approved them, in the last {{ days }} days.</p></div></header>
+<header class="page-header"><div class="page-heading"><h1>Who approves whom</h1><p data-says>Files signed after a person approved them, in the last {{ days }} days.</p></div></header>
 <section class="panel" aria-labelledby="pairs-heading"><div class="panel-header"><h2 id="pairs-heading">How often each reviewer approved each author</h2><p>These are only numbers. In a small team, it’s normal for two people to approve each other’s files, and a short script can be read in a minute. Brigalow can’t tell whether anybody read a file. If something here surprises you, ask, and open a few of the files.</p></div>
 {% if rows.is_empty() %}<p class="empty">Nobody has approved a file in that time.</p>{% else %}<table class="table" data-even>
-<thead><tr><th scope="col">Uploaded by</th><th scope="col">Approved by</th><th scope="col">Files</th><th scope="col">And back</th><th scope="col">Quick</th></tr></thead>
+<thead><tr><th scope="col">Uploaded by</th><th scope="col">Approved by</th><th scope="col" data-number>Files</th><th scope="col" data-number>And back</th><th scope="col" data-number>Quick</th></tr></thead>
 <tbody>{% for r in rows %}<tr><td data-label="Uploaded by"><span class="note">{{ r.author.0 }}<small>{{ r.author.1 }}</small></span></td><td data-label="Approved by"><span class="note">{{ r.reviewer.0 }}<small>{{ r.reviewer.1 }}</small></span></td><td data-label="Files" data-number>{{ r.files }}</td><td data-label="And back" data-number>{{ r.back }}</td><td data-label="Quick" data-number>{{ r.quick }}</td></tr>{% endfor %}</tbody>
 </table>
 <dl class="details"><dt>And back</dt><dd>How many of the reviewer’s own files this author approved.</dd><dt>Quick</dt><dd>How many were approved less than a minute after the checks had finished. It can’t show a quick approval of a file that had been waiting.</dd></dl>{% endif %}

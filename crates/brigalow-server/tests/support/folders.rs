@@ -759,7 +759,7 @@ pub(crate) async fn a_busy_week_for_reviewers(
     }
     let shown = text(f, admin, &numbers).await.1;
     assert!(
-        shown.contains(&format!("{all} uploads since the start")),
+        shown.contains(&format!("<strong>{all}</strong> uploads since the start")),
         "{shown}"
     );
     let empty = text(

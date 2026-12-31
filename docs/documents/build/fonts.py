@@ -1,4 +1,4 @@
-"""Turns the website's own IBM Plex web fonts into the static TTF files that PDF and Word need.
+"""Turns IBM Plex web fonts into the static TTF files that PDF and Word need.
 
 The fonts are under the SIL Open Font License, which allows embedding in documents. The TTF files are
 temporary and are never committed."""
@@ -9,7 +9,7 @@ from fontTools.ttLib import TTFont
 from fontTools.varLib import instancer
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
-FONTS = REPO / "crates/brigalow-server/static/vendor/fonts"
+FONTS = {"plex-sans-latin": pathlib.Path(__file__).parent / "fonts", "plex-mono-latin": REPO / "crates/brigalow-server/static/vendor/fonts"}
 WANTED = {"sans-400": ("plex-sans-latin", 400), "sans-600": ("plex-sans-latin", 600), "sans-700": ("plex-sans-latin", 700), "mono-400": ("plex-mono-latin", 400)}
 
 
@@ -18,7 +18,7 @@ def make(folder: pathlib.Path) -> dict[str, pathlib.Path]:
     made = {}
     for name, (source, weight) in WANTED.items():
         path = folder / f"{name}.ttf"
-        font = TTFont(FONTS / f"{source}.woff2")
+        font = TTFont(FONTS[source] / f"{source}.woff2")
         if "fvar" in font:
             axes = {a.axisTag: a.defaultValue for a in font["fvar"].axes} | {"wght": weight}
             font = instancer.instantiateVariableFont(font, axes, inplace=True)

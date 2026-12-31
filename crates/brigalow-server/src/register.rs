@@ -123,7 +123,10 @@ impl RegisterQuery {
     }
     /// The search, without which group is showing or which page, to carry into a link.
     fn carry(&self) -> String {
-        let mut query = url::form_urlencoded::Serializer::new(self.period.query());
+        self.carry_with(self.period.query())
+    }
+    fn carry_with(&self, dates: String) -> String {
+        let mut query = url::form_urlencoded::Serializer::new(dates);
         if !self.q.trim().is_empty() {
             query.append_pair("q", self.q.trim());
         }
@@ -239,6 +242,8 @@ pub(crate) struct RegisterTemplate {
     /// Whether the person looking is a reviewer.
     pub reviews: bool,
     pub carry: String,
+    /// The dates in words, and the search without them.
+    pub dates: Option<(String, String)>,
     pub total: i64,
     pub entries: Vec<Entry>,
     pub older: Option<Uuid>,
@@ -353,6 +358,10 @@ pub async fn page(
             None => false,
         },
         carry: query.carry(),
+        dates: query
+            .period
+            .says()
+            .map(|says| (says, query.carry_with(String::new()))),
         total,
         entries: files.iter().map(|f| Entry::new(f, &people)).collect(),
         older: files.last().filter(|_| more).map(|f| f.listed.intake.id),
@@ -818,6 +827,7 @@ pub(crate) fn sample(shell: Shell, entries: Vec<Entry>, read: &'static str) -> R
         code: None,
         reviews: true,
         carry: String::new(),
+        dates: None,
         total: 312,
         entries,
         older: Some(Uuid::from_u128(9)),

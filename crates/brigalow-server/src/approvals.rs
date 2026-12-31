@@ -1032,6 +1032,12 @@ pub async fn drafts_js() -> impl IntoResponse {
         include_str!("../static/drafts.js"),
     )
 }
+pub async fn frame_js() -> impl IntoResponse {
+    (
+        [("content-type", "text/javascript; charset=utf-8")],
+        include_str!("../static/frame.js"),
+    )
+}
 pub async fn times_js() -> impl IntoResponse {
     (
         [("content-type", "text/javascript; charset=utf-8")],
@@ -1052,10 +1058,8 @@ pub async fn ui_css() -> impl IntoResponse {
 }
 pub async fn font(Path(name): Path<String>) -> Response {
     let bytes: &'static [u8] = match name.as_str() {
-        "plex-sans-latin.woff2" => include_bytes!("../static/vendor/fonts/plex-sans-latin.woff2"),
-        "plex-sans-latin-ext.woff2" => {
-            include_bytes!("../static/vendor/fonts/plex-sans-latin-ext.woff2")
-        }
+        "geist-latin.woff2" => include_bytes!("../static/vendor/fonts/geist-latin.woff2"),
+        "geist-latin-ext.woff2" => include_bytes!("../static/vendor/fonts/geist-latin-ext.woff2"),
         "plex-mono-latin.woff2" => include_bytes!("../static/vendor/fonts/plex-mono-latin.woff2"),
         _ => return StatusCode::NOT_FOUND.into_response(),
     };

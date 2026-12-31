@@ -739,6 +739,7 @@ fn audit() -> LogTemplate {
         from: String::new(),
         to: String::new(),
         carry: "q=".into(),
+        dates: None,
         search: String::new(),
         show: "all",
         groups: vec![
@@ -1990,6 +1991,15 @@ fn pages() -> Vec<(&'static str, String)> {
             (page.total, page.older) = (0, None);
             page.search = "4C7F".repeat(16);
             page.carry = format!("q={}", page.search);
+            render(page.render())
+        }),
+        ("signed-files-dates", {
+            let mut page = crate::register::sample(administrator("scripts"), vec![], "no");
+            (page.total, page.older) = (0, None);
+            (page.from, page.to) = ("2026-12-01".into(), "2026-12-31".into());
+            page.search = "Sam".into();
+            page.carry = "from=2026-12-01&to=2026-12-31&q=Sam".into();
+            page.dates = Some(("1 December 2026 to 31 December 2026".into(), "q=Sam".into()));
             render(page.render())
         }),
         ("signed-files-moved", {
@@ -5255,11 +5265,28 @@ fn other_links_in_a_row_stay_above_the_one_that_covers_it() {
     let page = page.unwrap().1;
     assert!(page.contains("/folders/") && page.contains("tools, build 20261223.4</a>"));
 }
+/// Dates that are out of sight still show, and one choice takes them off without losing the rest of the search.
+#[test]
+fn dates_in_use_show_and_come_off() {
+    let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+    let dated = page("signed-files-dates");
+    assert!(dated.contains(", 1 in use</span>"));
+    assert!(dated.contains("/signed?read=no&q=Sam\">1 December 2026 to 31 December 2026<span"));
+    // Everything is in one form, so it works by keyboard and without scripts.
+    let form = dated.split("data-dates").nth(1).unwrap();
+    let form = form.split("</form>").next().unwrap();
+    for name in ["read", "q", "from", "to", "from_at", "to_at"] {
+        assert!(form.contains(&format!("name=\"{name}\"")), "{name}");
+    }
+    assert!(form.contains("value=\"2026-12-01\"") && form.contains("<summary>"));
+    let plain = page("signed-files");
+    assert!(!plain.contains("in use</span>") && !plain.contains("class=\"chips\""));
+}
 /// Consistent type is a rule in design.md, so it is checked instead of remembered.
 #[test]
 fn type_comes_only_from_the_shared_scale() {
     let sizes = CSS.lines().filter(|l| l.starts_with("  --text-")).count();
-    assert_eq!(sizes, 4, "the scale has four sizes");
+    assert_eq!(sizes, 5, "the scale has five sizes");
     for line in CSS.lines().map(str::trim) {
         let value = |name: &str| line.strip_prefix(name).map(str::trim);
         if let Some(size) = value("font-size:") {
@@ -5267,13 +5294,14 @@ fn type_comes_only_from_the_shared_scale() {
         }
         if let Some(weight) = value("font-weight:") {
             assert!(
-                weight.starts_with("var(--weight-") || matches!(weight, "400;" | "100 700;"),
+                weight.starts_with("var(--weight-") || matches!(weight, "400;" | "100 900;"),
                 "{line}"
             );
         }
         if let Some(family) = value("font-family:") {
             assert!(
-                family.starts_with("var(--ui-font-") || family.starts_with("\"IBM Plex"),
+                family.starts_with("var(--ui-font-")
+                    || matches!(family, "\"Geist\";" | "\"IBM Plex Mono\";"),
                 "{line}"
             );
         }
