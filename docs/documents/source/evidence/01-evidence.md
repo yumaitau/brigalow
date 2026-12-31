@@ -751,7 +751,7 @@ After that, we looked for three new ways to get an altered or unread script sign
 | What we tried | What happened |
 |---|---|
 | A person approves a script that deletes the folders a module names. Then its author changes only the module, from `C:\Temp\Old` to `C:\Data` | **The changed module was signed with nobody reading it, and nothing on the approved script's page said so.** Our guide even asked reviewers whether the other file was signed, as if that were enough. Fixed: a person has to read the change, and reviewers see which files nobody has read |
-| A review of that fix | **It found seven ways round the first version,** such as a manifest that names another module, a settings file, and the same bytes signed earlier in another folder. Fixed before release, with a test for each kind |
+| A review of that fix | **It found several ways round the first version,** such as a manifest that names another module, a settings file, and the same bytes signed earlier in another folder. Fixed before release |
 | 30 scripts that Windows PowerShell 5.1 reads differently from the PowerShell 7 that checks them: older short names, version switches, and numbers and words that only one of them knows | Every one that could change something went to a person. The rest stop with an error on 5.1, or only read. We went by how 5.1 is documented, and didn't run them on it |
 | 594 scripts that need a person, sent as `.psm1` and `.psd1` instead of `.ps1`, because a signature doesn't cover a file's name | All of them still needed a person |
 
