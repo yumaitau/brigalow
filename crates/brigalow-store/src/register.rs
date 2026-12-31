@@ -227,6 +227,20 @@ pub struct Pair {
     /// How many of those were approved within a minute of being ready to read.
     pub quick: i64,
 }
+/// What became of the files uploaded in a period.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Numbers {
+    /// How many ended each way: `automatic`, `approved`, `rejected`, `blocked`, `withdrawn`, `expired`, `failed`, `waiting` or
+    /// `busy`. Each upload is in exactly one.
+    pub ended: HashMap<String, i64>,
+    /// How many different files that was, because the same one can be sent again.
+    pub different: i64,
+    /// Seconds in which half of those that a person decided had their decision, and the longest that one took.
+    pub half: Option<i64>,
+    pub longest: Option<i64>,
+    /// Who decided how many, the most first.
+    pub deciders: Vec<(String, i64)>,
+}
 impl Tenant {
     /// What else was signed under the names of these signed files. `submitter` limits it to one person's own uploads.
     pub async fn versions(
@@ -349,6 +363,80 @@ impl Tenant {
             }
         }
         Ok(out)
+    }
+    /// What became of everything that was uploaded in a period, and how long people took over what they had to read.
+    pub async fn numbers(&self, from: Option<i64>, to: Option<i64>) -> Result<Numbers, Error> {
+        let mut tx = self.begin().await?;
+        let ended: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT CASE
+                 WHEN i.state='blocked' THEN 'blocked'
+                 WHEN i.state='failed' THEN 'failed'
+                 WHEN r.state='signed' AND r.by_a_person THEN 'approved'
+                 WHEN r.state='signed' THEN 'automatic'
+                 WHEN r.state='rejected' AND r.record->>'failure' IN ('approval_denied', $4) THEN 'rejected'
+                 WHEN r.state='rejected' AND r.record->>'failure'=$5 THEN 'withdrawn'
+                 WHEN r.state='expired' THEN 'expired'
+                 WHEN r.state='awaiting_approval' THEN 'waiting'
+                 WHEN r.state IN ('rejected','failed') THEN 'failed'
+                 ELSE 'busy' END, count(*)
+             FROM brigalow.script_intakes i LEFT JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
+             WHERE i.org_id=$1 AND ($2::bigint IS NULL OR i.created_at >= to_timestamp($2))
+               AND ($3::bigint IS NULL OR i.created_at < to_timestamp($3))
+             GROUP BY 1",
+        )
+        .bind(self.org_id)
+        .bind(from)
+        .bind(to)
+        .bind(brigalow_core::policy::MISTAKEN)
+        .bind(brigalow_core::policy::WITHDRAWN)
+        .fetch_all(&mut *tx)
+        .await?;
+        let different = sqlx::query_scalar(
+            "SELECT count(DISTINCT i.record->>'sha256') FROM brigalow.script_intakes i
+             WHERE i.org_id=$1 AND ($2::bigint IS NULL OR i.created_at >= to_timestamp($2))
+               AND ($3::bigint IS NULL OR i.created_at < to_timestamp($3))",
+        )
+        .bind(self.org_id)
+        .bind(from)
+        .bind(to)
+        .fetch_one(&mut *tx)
+        .await?;
+        // From the end of the checks to the last decision, whoever's it was. An author who takes a file back hasn't decided it.
+        let (half, longest) = sqlx::query_as(
+            "SELECT floor(percentile_cont(0.5) WITHIN GROUP (ORDER BY t.took))::bigint, floor(max(t.took))::bigint FROM (
+                 SELECT extract(epoch FROM max(d.decided_at) - greatest(i.checked_at, i.created_at)) AS took
+                 FROM brigalow.script_intakes i
+                 JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id AND r.state<>'awaiting_approval'
+                 JOIN brigalow.approval_decisions d ON d.org_id=r.org_id AND d.request_id=r.id AND d.actor<>i.submitter
+                 WHERE i.org_id=$1 AND ($2::bigint IS NULL OR i.created_at >= to_timestamp($2))
+                   AND ($3::bigint IS NULL OR i.created_at < to_timestamp($3))
+                 GROUP BY i.id, i.checked_at, i.created_at) t",
+        )
+        .bind(self.org_id)
+        .bind(from)
+        .bind(to)
+        .fetch_one(&mut *tx)
+        .await?;
+        let deciders = sqlx::query_as(
+            "SELECT d.actor, count(DISTINCT d.request_id) FROM brigalow.script_intakes i
+             JOIN brigalow.approval_decisions d ON d.org_id=i.org_id AND d.request_id=i.id AND d.actor<>i.submitter
+             WHERE i.org_id=$1 AND ($2::bigint IS NULL OR i.created_at >= to_timestamp($2))
+               AND ($3::bigint IS NULL OR i.created_at < to_timestamp($3))
+             GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 100",
+        )
+        .bind(self.org_id)
+        .bind(from)
+        .bind(to)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Numbers {
+            ended: ended.into_iter().collect(),
+            different,
+            half,
+            longest,
+            deciders,
+        })
     }
     /// Who approved whose files in the last `days` days, counting signed ones, most first.
     pub async fn pairs(&self, days: i32) -> Result<Vec<Pair>, Error> {

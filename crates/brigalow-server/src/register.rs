@@ -412,21 +412,117 @@ pub(crate) fn pair_rows(pairs: &[brigalow_store::register::Pair], people: &Peopl
             |p: &&brigalow_store::register::Pair| p.author == reviewer && p.reviewer == author;
         pairs.iter().find(other).map_or(0, |p| p.files)
     };
-    let apart = |actor: &str| {
-        let full = people.full(actor);
-        match full.rsplit_once(" (") {
-            Some((name, login)) => (name.into(), login.trim_end_matches(')').into()),
-            None => (full, String::new()),
-        }
-    };
     let row = |p: &brigalow_store::register::Pair| PairRow {
-        author: apart(&p.author),
-        reviewer: apart(&p.reviewer),
+        author: people.apart(&p.author),
+        reviewer: people.apart(&p.reviewer),
         files: p.files,
         back: back(&p.author, &p.reviewer),
         quick: p.quick,
     };
     pairs.iter().map(row).collect()
+}
+#[derive(Template)]
+#[template(path = "numbers.html")]
+pub(crate) struct NumbersTemplate {
+    pub shell: Shell,
+    pub from: String,
+    pub to: String,
+    /// The period, for links to lists.
+    pub carry: String,
+    pub total: i64,
+    /// Each way an upload can end: what it's called, how many, what that means, and where to see them.
+    pub rows: Vec<(&'static str, i64, &'static str, Option<String>)>,
+    pub different: i64,
+    pub half: Option<String>,
+    pub longest: Option<String>,
+    /// Who decided how many: their name, their address and the number.
+    pub deciders: Vec<((String, String), i64)>,
+}
+/// How long something took, for people. The biggest two units are enough.
+fn lasted(seconds: i64) -> String {
+    let unit = |n: i64, name: &str| match n {
+        0 => None,
+        1 => Some(format!("1 {name}")),
+        n => Some(format!("{n} {name}s")),
+    };
+    let (days, hours, minutes) = (seconds / 86_400, seconds / 3600 % 24, seconds / 60 % 60);
+    let parts = match days {
+        0 => [unit(hours, "hour"), unit(minutes, "minute")],
+        _ => [unit(days, "day"), unit(hours, "hour")],
+    };
+    let parts: Vec<String> = parts.into_iter().flatten().collect();
+    match parts.is_empty() {
+        true => "less than a minute".into(),
+        false => parts.join(" "),
+    }
+}
+impl NumbersTemplate {
+    pub(crate) fn new(
+        shell: Shell,
+        period: &Period,
+        numbers: &brigalow_store::register::Numbers,
+        people: &People,
+    ) -> Self {
+        let org = shell.org;
+        let carry = period.query();
+        let signed = |read: &str| {
+            let more = if carry.is_empty() { "" } else { "&" };
+            Some(format!("/orgs/{org}/signed?read={read}{more}{carry}"))
+        };
+        // The signed files go by when they were signed, so a list only has the same files without dates.
+        let list = |read: &str| signed(read).filter(|_| carry.is_empty());
+        let count = |name: &str| numbers.ended.get(name).copied().unwrap_or(0);
+        let rows = [
+            ("automatic", "Signed by the checks alone", "Nothing in them could change anything, so nobody had to read them. Your organisation chooses which files that goes for", list("no")),
+            ("approved", "Signed after a person approved", "The checks found something that a person has to judge, and a reviewer who didn\u{2019}t upload it said yes", list("yes")),
+            ("rejected", "Rejected by a person", "A reviewer said no, and why. Most come back corrected, and then they count again as a new upload", None),
+            ("blocked", "Blocked by the checks", "Something that Brigalow never signs, such as malware or a hidden command. Nobody can override that. Many are old habits in harmless scripts, so a high number isn\u{2019}t a sign of an attack by itself", None),
+            ("withdrawn", "Taken back", "Whoever uploaded it changed their mind before it was signed", None),
+            ("expired", "Not decided in time", "No reviewer answered before the request closed. More than a few means that there aren\u{2019}t enough reviewers", None),
+            ("failed", "Couldn\u{2019}t finish", "Something else stopped it, such as a service that was away or a key that was turned off. The file may be fine", None),
+            ("waiting", "Waiting for a person now", "Nobody has decided yet", Some(format!("/orgs/{org}/scripts?show=review"))),
+            ("busy", "Being checked or signed now", "Look again in a few minutes", Some(format!("/orgs/{org}/scripts?show=busy"))),
+        ];
+        let rows = rows.map(|(name, label, means, link)| {
+            let n = count(name);
+            (label, n, means, link.filter(|_| n > 0))
+        });
+        let who = |(actor, n): &(String, i64)| (people.apart(actor), *n);
+        Self {
+            shell,
+            from: period.from.clone(),
+            to: period.to.clone(),
+            carry,
+            total: numbers.ended.values().sum(),
+            rows: rows.to_vec(),
+            different: numbers.different,
+            half: numbers.half.map(lasted),
+            longest: numbers.longest.map(lasted),
+            deciders: numbers.deciders.iter().map(who).collect(),
+        }
+    }
+}
+/// What became of everything that was uploaded in a period, for whoever has to explain it.
+pub async fn numbers(
+    State(state): State<AppState>,
+    Path(org): Path<Uuid>,
+    Query(period): Query<Period>,
+    headers: HeaderMap,
+) -> Result<Html<String>> {
+    let session = reader(&state, org, &headers).await?;
+    let p = &session.principal;
+    if !p.allows(Action::Audit) {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    let tenant = state.store.tenant(org);
+    let numbers = tenant.numbers(period.from(), period.to()).await?;
+    let actors = numbers.deciders.iter().map(|(actor, _)| actor.as_str());
+    // As for who approves whom, nobody is "you" here.
+    let people = People::load(&tenant, "", actors).await?;
+    let shell = Shell::load(&state, org, &session, "scripts").await?;
+    let page = NumbersTemplate::new(shell, &period, &numbers, &people).render();
+    let page = page.map(Html);
+    page.map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))
 }
 /// Who approves whom, for the people who watch over that. It's numbers only: Brigalow can't know what anybody read, and in a
 /// small team it's normal for two people to approve each other's work.
@@ -469,7 +565,7 @@ async fn reader(
     }
     Ok(session)
 }
-const HEADINGS: &str = "\u{feff}\"File\",\"Where it was in its folder\",\"Signed (UTC)\",\"Approved by\",\"Uploaded by\",\"Uploaded (UTC)\",\"Ticket or change number\",\"Where it came from\",\"What the checks found\",\"Now\",\"Found since\",\"Last checked again (UTC)\",\"Read since by\",\"Stopped by\",\"SHA-256 of the original\",\"Key\",\"Link\",\"Folder or build\",\"SHA-256 of the signed copy\",\"A newer file with this name was signed (UTC)\",\"Policy\",\"Approvals needed\",\"What was signed without a person then\",\"Downloaded by\",\"Approvers who got or lost the role within a week\"\r\n";
+const HEADINGS: &str = "\u{feff}\"File\",\"Where it was in its folder\",\"Signed (UTC)\",\"Approved by\",\"Uploaded by\",\"Uploaded (UTC)\",\"Ticket or change number\",\"Where it came from\",\"What the checks found\",\"Now\",\"Found since\",\"Last checked again (UTC)\",\"Read since by\",\"Stopped by\",\"SHA-256 of the original\",\"Key\",\"Link\",\"Folder or build\",\"SHA-256 of the signed copy\",\"A newer file with this name was signed (UTC)\",\"Policy\",\"Approvals needed\",\"What was signed without a person then\",\"Downloaded by\",\"Approvers who got or lost the role within a week\",\"Checked by\"\r\n";
 /// Names for one cell. Excel cuts off what's past 32,767 characters without a word, so a longer list says that it goes on.
 fn everybody(names: Vec<String>) -> String {
     const MOST: usize = 30_000;
@@ -595,6 +691,7 @@ fn row(
             .map(|s| crate::settings::short_lived(s.changes, &approvals(&file.listed), people))
             .unwrap_or_default()
             .join(". "),
+        crate::intake::checked_by(intake.checked_by.as_ref()),
     ];
     let mut line = cells.map(|c| cell(&c)).join(",");
     line += "\r\n";

@@ -2,7 +2,7 @@
 use crate::*;
 use brigalow_core::{
     again::{Concern, Later},
-    intake::OnWindows,
+    intake::{OnWindows, Starts},
 };
 
 /// What's kept about a file that a person stopped, when nothing else was found.
@@ -119,7 +119,9 @@ impl Tenant {
     /// Files that haven't been looked at with the newest rules, the longest ago first. Once a day some are due whatever
     /// happens, because that's how anyone finds out the rules have changed. One that didn't finish is due again after
     /// an hour, then two, and so on up to a day, behind any that haven't had a turn.
-    pub async fn due_again(&self, limit: i64) -> Result<Vec<Due>, Error> {
+    ///
+    /// If a reviewer has asked for some, it's those, whenever they were last looked at.
+    pub async fn due_again(&self, limit: i64, asked: &[Uuid]) -> Result<Vec<Due>, Error> {
         type Row = (
             Uuid,
             String,
@@ -140,16 +142,18 @@ impl Tenant {
              JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id AND r.state='signed'
              LEFT JOIN brigalow.rechecks c ON c.org_id=i.org_id AND c.intake_id=i.id
              WHERE i.org_id=$1 AND i.deleted_at IS NULL AND i.content IS NOT NULL
-               AND r.closed_at < clock_timestamp() - interval '20 hours'
-               AND (c.intake_id IS NULL
+               AND CASE WHEN cardinality($3::uuid[]) > 0 THEN i.id=ANY($3) ELSE
+                   r.closed_at < clock_timestamp() - interval '20 hours'
+                   AND (c.intake_id IS NULL
                     OR (c.unfinished > 0 AND c.checked_at < clock_timestamp() - make_interval(hours => least(c.unfinished, 24)))
                     OR (c.unfinished = 0 AND c.checked_at < clock_timestamp() - interval '20 hours' AND (
                         c.kit IS DISTINCT FROM (SELECT kit FROM latest)
-                        OR (SELECT checked_at FROM latest) < clock_timestamp() - interval '23 hours')))
+                        OR (SELECT checked_at FROM latest) < clock_timestamp() - interval '23 hours'))) END
              ORDER BY coalesce(c.unfinished,0), c.checked_at NULLS FIRST, r.closed_at, i.id LIMIT $2",
         )
         .bind(self.org_id)
         .bind(limit)
+        .bind(asked)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -167,12 +171,14 @@ impl Tenant {
         Ok(rows.into_iter().map(due).collect())
     }
     /// Keeps what the last look at a file found, and says whether that's new. A look that didn't finish never clears
-    /// anything.
+    /// anything. `starts` is what it said about the files that a script starts, if the first check may not have. It's kept
+    /// beside that one, which never changes.
     pub async fn save_again(
         &self,
         file: &Due,
         look: Look<'_>,
         later: Option<&Later>,
+        starts: Option<&Starts>,
     ) -> Result<bool, Error> {
         type Saved = (Option<Json<Later>>, Option<i64>, bool, i64);
         let id = file.id;
@@ -210,6 +216,14 @@ impl Tenant {
             .bind(i32::from(!finished))
             .execute(&mut *tx)
             .await?;
+            if let Some(starts) = starts.filter(|_| finished) {
+                sqlx::query("UPDATE brigalow.script_intakes SET record=jsonb_set(record,'{starts}',$3) WHERE org_id=$1 AND id=$2 AND state='submitted'")
+                    .bind(self.org_id)
+                    .bind(id)
+                    .bind(Json(starts))
+                    .execute(&mut *tx)
+                    .await?;
+            }
         }
         let new = match (later, &known) {
             // A person has said not to use it. Something harmful is still news, because people may have copies.

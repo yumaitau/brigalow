@@ -432,6 +432,14 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
             strings(&d["reasons"]).join(". "),
         ),
         "script.cleared_later" => said("looked again at a signed file, and found nothing"),
+        "script.asked_again" => (
+            "asked for signed files to be checked again".into(),
+            match d["files"].as_u64() {
+                Some(1) => "1 file".into(),
+                Some(n) => format!("{n} files"),
+                None => String::new(),
+            },
+        ),
         "script.stopped" => ("stopped a signed file".into(), text("reason")),
         "script.read_later" => {
             said("read a signed file that nobody had read, and said it\u{2019}s fine")

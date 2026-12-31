@@ -2,7 +2,7 @@
 //! managed identity and no route out; it is deleted whether or not the scan succeeds.
 use brigalow_core::{
     again,
-    intake::{Report, WindowsAnswer},
+    intake::{Report, Rules, WindowsAnswer},
 };
 use brigalow_crypto::azure::{json_body, ManagedIdentity};
 use serde::de::DeserializeOwned;
@@ -94,6 +94,19 @@ fn busy(status: u16, body: &serde_json::Value) -> bool {
             && (code.contains("Quota") || matches!(code, "ServiceUnavailable" | "TooManyRequests")))
 }
 
+/// Takes out what the sandbox says about its own rules. One from before 1.103 doesn't say. The rest is as strict as ever.
+fn apart<T: DeserializeOwned>(mut said: serde_json::Value) -> Result<(T, Option<Rules>)> {
+    let rules = said.as_object_mut().and_then(|said| said.remove("rules"));
+    let rules: Option<Rules> = rules
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|_| "sandbox_report_invalid")?;
+    if rules.as_ref().is_some_and(|r| !r.fits()) {
+        return Err("sandbox_report_invalid");
+    }
+    let said = serde_json::from_value(said).map_err(|_| "sandbox_report_invalid")?;
+    Ok((said, rules))
+}
 pub struct Azure {
     pub identity: ManagedIdentity,
     pub subscription: Uuid,
@@ -200,11 +213,10 @@ impl Scanner {
         Ok(old.len())
     }
     /// Blocking. Any transport, timeout or format problem is an error, never a clean result.
-    pub fn scan(&self, nonce: Uuid, name: &str, content: &[u8]) -> Result<Report> {
+    pub fn scan(&self, nonce: Uuid, name: &str, content: &[u8]) -> Result<(Report, Option<Rules>)> {
         use base64::{engine::general_purpose::STANDARD, Engine};
-        let body =
-            json!({"version":1,"nonce":nonce,"name":name,"content":STANDARD.encode(content)});
-        self.ask("scan", &body, true)
+        let body = json!({"version":1,"nonce":nonce,"name":name,"rules":true,"content":STANDARD.encode(content)});
+        apart(self.ask("scan", &body, true)?)
     }
     /// Whether there's a Windows sandbox too.
     pub fn has_windows(&self) -> bool {
@@ -241,17 +253,18 @@ impl Scanner {
     }
     /// Blocking. Looks again at files that are already signed, all in one sandbox. It only reads them. Nobody is waiting
     /// for this, so if Azure is busy it gives up straight away.
-    pub fn again(&self, nonce: Uuid, files: &[(Uuid, String, Vec<u8>)]) -> Result<again::Answer> {
+    pub fn again(
+        &self,
+        nonce: Uuid,
+        files: &[(Uuid, String, Vec<u8>)],
+    ) -> Result<(again::Answer, Option<Rules>)> {
         use base64::{engine::general_purpose::STANDARD, Engine};
         let files: Vec<_> = files
             .iter()
             .map(|(id, name, content)| json!({"id":id,"name":name,"content":STANDARD.encode(content)}))
             .collect();
-        self.ask(
-            "again",
-            &json!({"version":1,"nonce":nonce,"files":files}),
-            false,
-        )
+        let body = json!({"version":1,"nonce":nonce,"rules":true,"files":files});
+        apart(self.ask("again", &body, false)?)
     }
     fn ask<T: DeserializeOwned>(
         &self,

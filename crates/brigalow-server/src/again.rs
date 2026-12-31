@@ -1,6 +1,6 @@
 //! Looks again at signed files each day, with the newest rules and list of malware.
 use crate::{
-    intake::{sees_all, takes_in},
+    intake::{sees_all, takes_in, Asked},
     outcome::When,
     people::People,
     web::{self, WebError},
@@ -15,6 +15,7 @@ use axum::{
 };
 use brigalow_core::{
     block_list::{covers, Refused},
+    intake::Starts,
     rbac::{Action, Principal},
 };
 use brigalow_crypto::{artifact, office, program};
@@ -90,7 +91,8 @@ pub async fn run(state: AppState, org: Uuid) {
         }
         // New rules arrive with a new sandbox image, and that restarts the server. So this is soon enough.
         let looked = tokio::time::timeout(LONGEST, look(&state, org)).await;
-        let wait = match looked.unwrap_or(Err("took_too_long")) {
+        let looked = looked.unwrap_or(Err("took_too_long"));
+        let wait = match looked {
             Ok(Turn::Looked) => Duration::from_secs(5),
             Ok(Turn::Busy) => Duration::from_secs(60),
             Ok(Turn::Nothing) => Duration::from_secs(600),
@@ -99,8 +101,115 @@ pub async fn run(state: AppState, org: Uuid) {
                 Duration::from_secs(900)
             }
         };
-        tokio::time::sleep(wait).await;
+        // Somebody is waiting for the files that a reviewer has asked for.
+        let service = state.intake.as_ref();
+        let asked = || service.is_some_and(|s| !s.still_asked(org).is_empty());
+        let mut left = wait;
+        while !left.is_zero() && (looked == Ok(Turn::Busy) || !asked()) {
+            let part = left.min(Duration::from_secs(2));
+            tokio::time::sleep(part).await;
+            left -= part;
+        }
     }
+}
+/// Files in one project that an older check may not have said everything about, for a page.
+pub(crate) struct Older {
+    pub files: Vec<(Uuid, String)>,
+    /// How many of them Brigalow has deleted its copy of, so that nobody can check them again.
+    pub gone: usize,
+    pub waiting: usize,
+    /// When that was last tried, if it didn't work.
+    pub failed: Option<When>,
+    pub can_ask: bool,
+    /// Where the button goes.
+    pub link: String,
+}
+impl Older {
+    /// `files` has each one's name, and whether its copy is gone.
+    pub(crate) async fn new(
+        state: &AppState,
+        p: &Principal,
+        project: Uuid,
+        files: Vec<(Uuid, String, bool)>,
+        link: String,
+    ) -> std::result::Result<Self, Error> {
+        let can_ask = reviews(state, p, project).await?;
+        let asked = state.intake.as_ref().map(|s| s.asked().clone());
+        let asked = asked.unwrap_or_default();
+        let how = files.iter().map(|(id, ..)| asked.get(&(p.org_id, *id)));
+        let how: Vec<Asked> = how.flatten().copied().collect();
+        let failed = how.iter().filter_map(|h| match h {
+            Asked::Failed(at) => Some(*at),
+            Asked::Waiting => None,
+        });
+        Ok(Self {
+            gone: files.iter().filter(|(.., gone)| *gone).count(),
+            waiting: how.iter().filter(|h| **h == Asked::Waiting).count(),
+            failed: failed.max().map(When),
+            files: files.into_iter().map(|(id, name, _)| (id, name)).collect(),
+            can_ask,
+            link,
+        })
+    }
+    /// Whether there's anything left to ask for.
+    pub(crate) fn left(&self) -> bool {
+        self.files.len() > self.gone + self.waiting
+    }
+}
+#[derive(Deserialize)]
+pub struct CheckForm {
+    pub(crate) csrf: String,
+}
+/// Has some signed files read again now, for one of the project's reviewers. It's the same look as every day. It can stop a
+/// harmful file, but it never changes a signature or a decision.
+pub(crate) async fn ask(
+    state: &AppState,
+    p: &Principal,
+    project: Uuid,
+    subject: Uuid,
+    files: Vec<Uuid>,
+) -> Result<()> {
+    if !reviews(state, p, project).await? {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    let service = state.intake.as_ref();
+    let service = service.ok_or(WebError(StatusCode::NOT_FOUND))?;
+    let waiting = service.still_asked(p.org_id);
+    let files: Vec<Uuid> = files.into_iter().filter(|f| !waiting.contains(f)).collect();
+    if files.is_empty() {
+        return Ok(());
+    }
+    let details = serde_json::json!({ "files": files.len() });
+    let tenant = state.store.tenant(p.org_id);
+    tenant
+        .record(
+            &p.actor,
+            "script.asked_again",
+            &subject.to_string(),
+            details,
+        )
+        .await?;
+    let mut asked = service.asked();
+    asked.extend(files.into_iter().map(|f| ((p.org_id, f), Asked::Waiting)));
+    Ok(())
+}
+/// The button on one file's page.
+pub async fn check_script(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    Form(form): Form<CheckForm>,
+) -> Result<Response> {
+    web::check_origin(&state, &headers)?;
+    let session = web::session(&state, &headers, org).await?;
+    web::csrf(&session, Some(&form.csrf))?;
+    let p = &session.principal;
+    let listed = crate::intake::visible(&state, p, id).await?;
+    let need = crate::folders::need(&state, org, &listed).await?;
+    let old = need == Some(crate::folders::Need::Older) && listed.deleted_at.is_none();
+    let files = if old { vec![id] } else { vec![] };
+    ask(&state, p, listed.intake.project, id, files).await?;
+    Ok(Redirect::to(&format!("/orgs/{org}/scripts/{id}")).into_response())
 }
 /// The list of malware is built into the sandbox, so it only gets newer when someone builds that again.
 const OLD_LIST: i64 = 8;
@@ -159,7 +268,18 @@ pub async fn look(state: &AppState, org: Uuid) -> std::result::Result<Turn, &'st
         .clone();
     let (tenant, scanner) = (state.store.tenant(org), service.scanner.clone());
     let most = scanner.at_once();
-    let all = tenant.due_again(most).await.map_err(|_| "database")?;
+    let asked = service.still_asked(org);
+    let mut all = tenant
+        .due_again(most, &asked)
+        .await
+        .map_err(|_| "database")?;
+    if !asked.is_empty() && all.is_empty() {
+        // Their copies have been deleted since, or their keys turned off.
+        service
+            .asked()
+            .retain(|(of, id), _| *of != org || !asked.contains(id));
+        all = tenant.due_again(most, &[]).await.map_err(|_| "database")?;
+    }
     let size = |due: &[Due]| -> usize {
         let sizes = due.iter().map(|f| usize::try_from(f.size).unwrap_or(0));
         sizes.sum()
@@ -178,12 +298,31 @@ pub async fn look(state: &AppState, org: Uuid) -> std::result::Result<Turn, &'st
     let Some(_spare) = spare else {
         return Ok(Turn::Busy);
     };
+    // Takes them off the list of what reviewers asked for, and keeps which ones didn't work out.
+    let answered = |id: Uuid, finished: bool| {
+        let mut asked = service.asked();
+        match finished {
+            true => drop(asked.remove(&(org, id))),
+            false => {
+                if let Some(how) = asked.get_mut(&(org, id)) {
+                    *how = Asked::Failed(crate::auth::now());
+                }
+            }
+        }
+    };
+    let mut older = BTreeSet::new();
     let mut files = vec![];
     for file in &due {
         let found = tenant.intake(file.id).await.map_err(|_| "database")?;
         // It may have been deleted since.
-        if let Some((_, Some(content))) = found {
+        if let Some((listed, Some(content))) = found {
+            let (level, said) = listed.intake.starts();
+            if crate::needs::older(level, &said) {
+                older.insert(file.id);
+            }
             files.push((file.id, file.name.clone(), content));
+        } else {
+            answered(file.id, true);
         }
     }
     if files.is_empty() {
@@ -192,19 +331,22 @@ pub async fn look(state: &AppState, org: Uuid) -> std::result::Result<Turn, &'st
     let sent: Vec<(Uuid, String)> = due.iter().map(|f| (f.id, f.sha256.clone())).collect();
     let nonce = Uuid::new_v4();
     let answer = tokio::task::spawn_blocking(move || {
-        let answer = scanner.again(nonce, &files)?;
+        let (answer, rules) = scanner.again(nonce, &files)?;
         // The sandbox reads scripts. Brigalow reads Office files and programs itself, as it did when they arrived.
         let ours = files.iter().map(|(id, name, content)| {
             let read = crate::intake::looked(name, content);
             (*id, read.map(|(found, _)| found))
         });
-        Ok((answer, ours.collect::<HashMap<_, _>>()))
+        Ok((answer, ours.collect::<HashMap<_, _>>(), rules))
     });
     let answer = answer
         .await
         .unwrap_or(Err("sandbox_failed"))
-        .and_then(|(answer, ours)| answer.check(nonce, &sent).map(|()| (answer, ours)));
-    let (answer, ours) = match answer {
+        .and_then(|(answer, ours, rules)| {
+            answer.check(nonce, &sent)?;
+            Ok((answer, ours, rules))
+        });
+    let (answer, ours, rules) = match answer {
         Ok(answer) => answer,
         Err("sandbox_busy") => return Ok(Turn::Busy),
         // The sandbox never got as far as the files, so this says nothing about them.
@@ -219,18 +361,21 @@ pub async fn look(state: &AppState, org: Uuid) -> std::result::Result<Turn, &'st
                         | "sandbox_too_old"
                 ) =>
         {
-            return Err(why)
+            due.iter().for_each(|file| answered(file.id, false));
+            return Err(why);
         }
         // One of them may be why. They go in smaller groups next time.
         Err(why) => {
             for file in &due {
-                let saved = tenant.save_again(file, Look::Unfinished, None).await;
+                let saved = tenant.save_again(file, Look::Unfinished, None, None).await;
                 saved.map_err(|_| "database")?;
+                answered(file.id, false);
             }
             return Err(why);
         }
     };
     let kit = format!("{}, Brigalow {}", answer.kit, *RULES);
+    let by = crate::intake::by_this(rules);
     let mut new = 0;
     for file in &due {
         let said = answer.files.iter().find(|a| a.id == file.id);
@@ -242,8 +387,18 @@ pub async fn look(state: &AppState, org: Uuid) -> std::result::Result<Turn, &'st
         let choice = takes_in(state, org, file.project).without_review;
         let ours = ours.map_or(&[][..], Vec::as_slice);
         let later = said.and_then(|s| s.later(&file.name, file.read, choice, &file.tried, ours));
-        let saved = tenant.save_again(file, look, later.as_ref()).await;
-        new += usize::from(saved.map_err(|_| "database")?);
+        let starts = said.filter(|_| older.contains(&file.id)).map(|said| {
+            let found = said.findings.iter().map(|f| f.detail.clone());
+            let found = found.filter(|f| crate::needs::matters(f)).collect();
+            Starts {
+                by: by.clone(),
+                found,
+            }
+        });
+        let finished = matches!(look, Look::Finished(_));
+        let saved = tenant.save_again(file, look, later.as_ref(), starts.as_ref());
+        new += usize::from(saved.await.map_err(|_| "database")?);
+        answered(file.id, finished);
     }
     if new > 0 {
         tracing::warn!(new, "signed files need another look");

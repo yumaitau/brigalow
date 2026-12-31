@@ -332,6 +332,11 @@ fn error_page(status: StatusCode, path: &str, changing: bool) -> Option<Response
             "You can\u{2019}t do that",
             "Your account doesn\u{2019}t have permission. Ask your administrator if you think it should.",
         ),
+        // It says the same whether or not the file exists, so nobody learns that from it.
+        StatusCode::NOT_FOUND if path.contains("/scripts/") || path.contains("/folders/") => (
+            "Page not found",
+            "It may not exist, or your account may not be allowed to see it. If a build sent the file, only reviewers, auditors and administrators can open it, and the build\u{2019}s log says what to fix. If a colleague sent it, ask them.",
+        ),
         StatusCode::NOT_FOUND => (
             "Page not found",
             "It may not exist, or your account may not be allowed to see it.",

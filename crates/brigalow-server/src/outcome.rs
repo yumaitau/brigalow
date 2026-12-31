@@ -1132,6 +1132,8 @@ mod tests {
                 reference: None,
                 origin: None,
                 compared: None,
+                checked_by: None,
+                starts: None,
             },
             created_at: 100,
             checked_at: Some(110),

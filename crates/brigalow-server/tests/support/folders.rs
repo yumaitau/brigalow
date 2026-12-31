@@ -489,6 +489,273 @@ pub(crate) async fn an_author_can_take_one_back(
         assert!(status == 200 && !said.contains("Loads Wrong"), "{place}");
     }
 }
+/// AT-FLD-11: an older check only said that a script uses `Start-Process`. The pages say so, and a reviewer can have it read
+/// again. Its signature, its approval and what was found first stay as they were.
+pub(crate) async fn an_older_check_can_be_done_again(
+    f: &Fixture,
+    server: &brigalow_server::AppState,
+    author: &Who,
+    reviewer: &Who,
+) {
+    use brigalow_server::again::{look, Turn};
+    let (org, project) = (f.orgs[0], f.objects[0][0]);
+    let (_, made) = create(f, author, &author.1, project, "Before the upgrade").await;
+    let folder: Uuid = made["id"].as_str().unwrap().parse().unwrap();
+    let put = |path: &'static str, content: &'static [u8]| async move {
+        let sent = add(f, author, folder, path, Ok(content)).await.1;
+        assert_eq!(sent["result"], "sent", "{sent}");
+    };
+    put("Start.ps1", b"# STARTS .\\Step2.ps1\r\n").await;
+    put("Step2.ps1", b"FETCHES step two\r\n").await;
+    put("Fine.ps1", b"Write-Output 'fine beside them'\r\n").await;
+    assert_eq!(progress(f, author, folder, None).await, 200);
+    let files = f.store.tenant(org).folder_files(folder).await.unwrap();
+    let id = |path: &str| {
+        let file = files.iter().find(|x| x.path == path).unwrap();
+        file.file.as_ref().ok().unwrap().intake.id
+    };
+    let (start, fine) = (id("Start.ps1"), id("Fine.ps1"));
+    for path in ["Start.ps1", "Step2.ps1", "Fine.ps1"] {
+        settle(f, author, id(path)).await;
+    }
+    assert_eq!(super::approve_in_browser(f, reviewer, start).await.0, 303);
+    assert_eq!(settle(f, author, start).await["status"], "signed");
+    let at = format!("/orgs/{org}/folders/{folder}");
+    let own = format!("/orgs/{org}/scripts/{start}");
+    let api = format!("/v1/orgs/{org}/folders/{folder}");
+    let report = format!("{at}/report");
+    let says = "An older version of Brigalow checked";
+    for place in [&at, &own, &report] {
+        for who in [author, reviewer] {
+            // The report is only for people who can see the folder, and both can.
+            let (status, said) = text(f, who, place).await;
+            assert!(status == 200 && said.contains(says), "{place}: {said}");
+            assert_eq!(
+                said.contains("again now</button>"),
+                who.0 == reviewer.0 && *place != report,
+                "{place}"
+            );
+        }
+    }
+    // It says which version checked a file, and doesn't guess which rules where the sandbox didn't say.
+    let version = format!("Brigalow {}", brigalow_server::VERSION);
+    assert!(text(f, author, &own).await.1.contains("say which rules"));
+    let shown = text(f, author, &format!("/orgs/{org}/scripts/{fine}"))
+        .await
+        .1;
+    assert!(shown.contains(&format!("{version}, with rules first1")));
+    let (_, all) = text(f, author, &api).await;
+    let all: Value = serde_json::from_str(&all).unwrap();
+    let of = |path: &str| {
+        let files = all["files"].as_array().unwrap();
+        let file = files.iter().find(|x| x["path"] == path).unwrap();
+        (
+            file["needs_unknown"].clone(),
+            file["checked_by_older"].clone(),
+        )
+    };
+    assert_eq!(of("Start.ps1"), (json!(true), json!(true)));
+    assert_eq!(of("Fine.ps1"), (json!(false), json!(false)));
+
+    // Only a reviewer can ask, and only from Brigalow's own page.
+    let press = |who: &Who, path: &str, csrf: &str| {
+        let (who, path, body) = (who.clone(), path.to_string(), format!("csrf={csrf}"));
+        async move {
+            let kind = "application/x-www-form-urlencoded";
+            post(f, &who, &path, "https://brigalow.test", kind, body.into()).await
+        }
+    };
+    let whole = format!("{at}/check-again");
+    for path in [&whole, &format!("{own}/check-again")] {
+        assert_eq!(press(author, path, &author.1).await.0, 403, "{path}");
+        assert_eq!(press(reviewer, path, "wrong").await.0, 403, "{path}");
+    }
+    let before: (Value, Value) = kept(f, start).await;
+    assert_eq!(press(reviewer, &whole, &reviewer.1).await.0, 303);
+    // Asked twice, it's still once.
+    assert_eq!(press(reviewer, &whole, &reviewer.1).await.0, 303);
+    assert!(text(f, author, &at).await.1.contains("Being checked again"));
+    let entries = f.store.tenant(org).audit_page(0, 5000).await.unwrap();
+    let asked = entries.iter().filter(|e| e.action == "script.asked_again");
+    assert_eq!(asked.count(), 1);
+
+    // If the sandbox is broken, the page says that it didn't work, and there's a button again.
+    super::intake::NEWS.lock().unwrap().1 = vec![("Start.ps1", "crash")];
+    assert!(look(server, org).await.is_err());
+    let said = text(f, reviewer, &at).await.1;
+    assert!(said.contains("It didn\u{2019}t finish") && said.contains("again now</button>"));
+    super::intake::NEWS.lock().unwrap().1 = vec![];
+    assert_eq!(
+        press(reviewer, &format!("{own}/check-again"), &reviewer.1)
+            .await
+            .0,
+        303
+    );
+    assert_eq!(look(server, org).await, Ok(Turn::Looked));
+
+    // Now it's known what the script starts, and nothing else has changed.
+    let why = "Loads Step2.ps1, which isn\u{2019}t signed (blocked)";
+    for place in [&at, &own, &report, &api] {
+        let (status, said) = text(f, author, place).await;
+        assert!(status == 200 && said.contains(why), "{place}: {said}");
+        assert!(!said.contains(says), "{place}");
+    }
+    assert_eq!(kept(f, start).await, before);
+    // There's nothing left to ask for.
+    assert_eq!(press(reviewer, &whole, &reviewer.1).await.0, 303);
+    assert_eq!(look(server, org).await, Ok(Turn::Nothing));
+}
+/// AT-SCR-28 and AT-REG-02: two reviewers don't read the same file by accident, a reviewer hears that somebody else sent the
+/// same one, and the numbers for a period have every upload once.
+pub(crate) async fn a_busy_week_for_reviewers(
+    f: &Fixture,
+    author: &Who,
+    colleague: &Who,
+    [first, second]: [&Who; 2],
+    admin: &Who,
+) {
+    let (org, project) = (f.orgs[0], f.objects[0][0]);
+    let tenant = f.store.tenant(org);
+    let before = tenant.numbers(None, None).await.unwrap();
+    let (_, made) = create(f, author, &author.1, project, "A busy week").await;
+    let folder: Uuid = made["id"].as_str().unwrap().parse().unwrap();
+    for (path, content) in [
+        ("A.ps1", b"RISKY busy a\r\n"),
+        ("B.ps1", b"RISKY busy b\r\n"),
+    ] {
+        assert_eq!(
+            add(f, author, folder, path, Ok(content)).await.1["result"],
+            "sent"
+        );
+    }
+    assert_eq!(progress(f, author, folder, None).await, 200);
+    let files = tenant.folder_files(folder).await.unwrap();
+    let ids: Vec<Uuid> = files
+        .iter()
+        .map(|x| x.file.as_ref().ok().unwrap().intake.id)
+        .collect();
+    let [a, b] = ids[..] else { panic!() };
+    for id in [a, b] {
+        assert_eq!(settle(f, author, id).await["status"], "awaiting_approval");
+    }
+    let at = format!("/orgs/{org}/folders/{folder}");
+    let page = |id: Uuid| format!("/orgs/{org}/scripts/{id}");
+    let next = |who: &Who| {
+        let (who, at) = (who.clone(), at.clone());
+        async move {
+            let said = text(f, &who, &at).await.1;
+            let to = said.split("\">Review the next file").next().unwrap();
+            let to: Uuid = to[to.len() - 36..].parse().unwrap();
+            to
+        }
+    };
+    let reading = "Somebody else may be reading this";
+    assert_eq!((next(first).await, next(second).await), (a, a));
+    // Opening it again isn't somebody else, and an author's look doesn't count.
+    for who in [first, first, author] {
+        assert!(!text(f, who, &page(a)).await.1.contains(reading));
+    }
+    assert_eq!((next(first).await, next(second).await), (a, b));
+    // The second one can still open it, and decide.
+    assert!(text(f, second, &page(a)).await.1.contains(reading));
+    assert!(!text(f, second, &page(b)).await.1.contains(reading));
+    // With both open, there's still somewhere to go.
+    assert!(text(f, first, &page(b)).await.1.contains(reading));
+    assert_eq!(next(first).await, a);
+
+    // A colleague sends the same file. Only the reviewers hear about it, because whose it is isn't an author's business.
+    let twin: &[u8] = b"RISKY busy a\r\n";
+    let (_, headers, _) = upload(f, colleague, &[("A.ps1", twin)]).await;
+    let theirs = id_from(&headers);
+    assert_eq!(
+        settle(f, colleague, theirs).await["status"],
+        "awaiting_approval"
+    );
+    for (id, other) in [(a, theirs), (theirs, a)] {
+        let said = text(f, first, &page(id)).await.1;
+        assert!(
+            said.contains("Somebody else has sent the same file"),
+            "{said}"
+        );
+        assert!(said.contains(&format!("{}\">See the other one", page(other))));
+    }
+    assert!(!text(f, first, &page(b))
+        .await
+        .1
+        .contains("See the other one"));
+    assert_eq!(super::approve_in_browser(f, first, theirs).await.0, 303);
+    assert_eq!(settle(f, colleague, theirs).await["status"], "signed");
+    let since = "The same file has been signed since, for somebody else";
+    assert!(text(f, second, &page(a)).await.1.contains(since));
+    assert!(!text(f, author, &page(a))
+        .await
+        .1
+        .contains("See the other one"));
+    // It's still a decision of its own.
+    assert_eq!(settle(f, author, a).await["status"], "awaiting_approval");
+    assert_eq!(super::approve_in_browser(f, second, a).await.0, 303);
+    assert_eq!(settle(f, author, a).await["status"], "signed");
+
+    // Three more uploads: two signed after a person approved, and one that waits. Everything is counted once.
+    let now = tenant.numbers(None, None).await.unwrap();
+    let more = |how: &str| {
+        let of = |n: &brigalow_store::register::Numbers| n.ended.get(how).copied().unwrap_or(0);
+        of(&now) - of(&before)
+    };
+    assert_eq!(
+        (more("approved"), more("waiting"), more("rejected")),
+        (2, 1, 0)
+    );
+    assert_eq!(now.different - before.different, 2);
+    let all: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM brigalow.script_intakes WHERE org_id=$1")
+            .bind(org)
+            .fetch_one(&f.admin)
+            .await
+            .unwrap();
+    assert_eq!(now.ended.values().sum::<i64>(), all);
+    assert!(now.half.unwrap() <= now.longest.unwrap());
+    let old = tenant.numbers(None, Some(86_400)).await.unwrap();
+    assert_eq!((old.ended.len(), old.different, old.half), (0, 0, None));
+    let numbers = format!("/orgs/{org}/signed/numbers");
+    for (who, status) in [(author, 403), (first, 403), (admin, 200)] {
+        assert_eq!(text(f, who, &numbers).await.0, status);
+    }
+    let shown = text(f, admin, &numbers).await.1;
+    assert!(
+        shown.contains(&format!("{all} uploads since the start")),
+        "{shown}"
+    );
+    let empty = text(
+        f,
+        admin,
+        &format!("{numbers}?from=2001-01-01&to=2001-01-31"),
+    )
+    .await
+    .1;
+    assert!(empty.contains("Nothing was uploaded in that time"));
+    withdraw(f, author, b).await;
+    let after = tenant.numbers(None, None).await.unwrap();
+    assert_eq!(
+        after.ended["withdrawn"] - before.ended.get("withdrawn").copied().unwrap_or(0),
+        1
+    );
+}
+/// The author takes a waiting file back.
+async fn withdraw(f: &Fixture, who: &Who, id: Uuid) {
+    let path = format!("/orgs/{}/scripts/{id}/withdraw", f.orgs[0]);
+    let kind = "application/x-www-form-urlencoded";
+    let body = format!("csrf={}", who.1);
+    let done = post(f, who, &path, "https://brigalow.test", kind, body.into()).await;
+    assert_eq!(done.0, 303);
+}
+/// A file's first checks, and its signature with its approval.
+async fn kept(f: &Fixture, id: Uuid) -> (Value, Value) {
+    let sql = "SELECT i.record - 'starts', to_jsonb(r) FROM brigalow.script_intakes i
+         JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id WHERE i.id=$1";
+    let row = sqlx::query_as(sql).bind(id);
+    row.fetch_one(&f.admin).await.unwrap()
+}
 
 /// AT-FLD-07: a script with a token can send a folder. The rules are the browser's, and only a person decides.
 pub(crate) async fn a_token_can_send_one(f: &Fixture, tokens: [&str; 2], reviewer: &Who) {

@@ -509,6 +509,58 @@ pub struct Intake {
     /// Missing on scripts checked before there were threat lists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compared: Option<crate::intel::Compared>,
+    /// Which version checked it. Missing on files checked before 1.103, because Brigalow didn't keep that yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_by: Option<CheckedBy>,
+    /// What a later check said it starts, if the first one couldn't say everything that's needed now. The signature and the
+    /// decision never depend on this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starts: Option<Starts>,
+}
+/// Which version of Brigalow checked a file, and with which rules.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckedBy {
+    pub brigalow: String,
+    /// As the sandbox says itself. Missing if its image is too old to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rules: Option<Rules>,
+}
+/// What the sandbox says about its own rules.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rules {
+    /// Changes whenever the rules do.
+    pub id: String,
+    /// How much they say about the files that a script starts. It only goes up when they say more.
+    pub starts: u32,
+}
+impl Rules {
+    /// This is shown to people and kept, so it can't be just anything.
+    pub fn fits(&self) -> bool {
+        (1..=40).contains(&self.id.len()) && self.id.chars().all(|c| c.is_ascii_alphanumeric())
+    }
+}
+/// What a later check said about the files that a script starts, in the words of the checks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Starts {
+    pub by: CheckedBy,
+    pub found: Vec<String>,
+}
+impl Intake {
+    /// What's known about the files it starts, and how much the rules behind that could say. 0 if nobody knows which they were.
+    pub fn starts(&self) -> (u32, Vec<&str>) {
+        let level = |by: &CheckedBy| by.rules.as_ref().map_or(0, |r| r.starts);
+        let first = self.checked_by.as_ref().map_or(0, level);
+        match &self.starts {
+            Some(later) if level(&later.by) > first => (
+                level(&later.by),
+                later.found.iter().map(String::as_str).collect(),
+            ),
+            _ => {
+                let found = self.verdict.iter().flat_map(|v| v.found());
+                (first, found.map(|r| r.detail.as_str()).collect())
+            }
+        }
+    }
 }
 pub const LONGEST_NAME: usize = 200;
 pub fn valid_name(name: &str) -> bool {

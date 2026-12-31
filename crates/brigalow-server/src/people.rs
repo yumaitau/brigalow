@@ -194,6 +194,14 @@ impl People {
         })
     }
     /// For evidence and decisions: the name and the login.
+    /// The same in two parts: the name, and the sign-in name.
+    pub(crate) fn apart(&self, actor: &str) -> (String, String) {
+        let full = self.full(actor);
+        match full.rsplit_once(" (") {
+            Some((name, login)) => (name.into(), login.trim_end_matches(')').into()),
+            None => (full, String::new()),
+        }
+    }
     pub(crate) fn full(&self, actor: &str) -> String {
         match self.known.get(actor) {
             _ if actor == self.viewer => "You".into(),

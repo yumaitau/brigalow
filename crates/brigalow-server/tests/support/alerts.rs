@@ -2200,7 +2200,10 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
     };
     let stuck = || {
         let about = |m: &&(String, String, String)| {
-            m.0 == "priya@example.test" && m.2.contains("Nobody can approve this")
+            // And it says what an administrator can do about it.
+            m.0 == "priya@example.test"
+                && m.2.contains("Nobody can approve this")
+                && m.2.contains("What to do")
         };
         outside.sent().iter().filter(about).count()
     };

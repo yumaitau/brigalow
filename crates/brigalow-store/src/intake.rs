@@ -5,7 +5,7 @@ use crate::{
     *,
 };
 use brigalow_core::{
-    intake::{Intake, Report, Route, State, Verdict},
+    intake::{CheckedBy, Intake, Report, Route, State, Verdict},
     intel::Compared,
     policy::RequestState,
 };
@@ -420,6 +420,30 @@ impl Tenant {
         tx.commit().await?;
         Ok(last.and_then(|(id, at, same)| (!same).then_some((id, at))))
     }
+    /// The same file, byte for byte, that somebody else sent for the same project: one that's been signed since this one came,
+    /// or else one that's waiting too. Its ID, who sent it, and when it was signed.
+    pub async fn same_from_another(
+        &self,
+        of: Uuid,
+    ) -> Result<Option<(Uuid, String, Option<i64>)>, Error> {
+        let mut tx = self.begin().await?;
+        let other = sqlx::query_as(
+            "SELECT i.id, i.submitter, CASE WHEN r.state='signed' THEN floor(extract(epoch FROM r.closed_at))::bigint END
+             FROM brigalow.script_intakes n
+             JOIN brigalow.script_intakes i ON i.org_id=n.org_id AND i.project_id=n.project_id AND i.submitter<>n.submitter
+                  AND lower(i.record->>'name')=lower(n.record->>'name') AND i.record->>'sha256'=n.record->>'sha256'
+             JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
+             WHERE n.org_id=$1 AND n.id=$2
+               AND ((r.state='signed' AND r.closed_at > n.created_at) OR r.state='awaiting_approval')
+             ORDER BY r.state='signed' DESC, r.closed_at DESC, i.created_at DESC, i.id LIMIT 1",
+        )
+        .bind(self.org_id)
+        .bind(of)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(other)
+    }
     /// What the malware scanner said about itself in the latest check of a new file and of a signed one, and when.
     pub async fn scanner_said(&self) -> Result<Vec<(String, i64)>, Error> {
         let mut tx = self.begin().await?;
@@ -579,6 +603,7 @@ impl Tenant {
         &self,
         id: Uuid,
         outcome: Result<(Report, Verdict, Compared), &'static str>,
+        checked_by: Option<CheckedBy>,
     ) -> Result<Intake, Error> {
         let mut tx = self.begin().await?;
         self.lock_audit(&mut tx).await?;
@@ -600,6 +625,7 @@ impl Tenant {
                 intake.report = Some(report);
                 intake.verdict = Some(verdict);
                 intake.compared = Some(compared);
+                intake.checked_by = checked_by;
             }
             Err(reason) => {
                 intake.state = State::Failed;
@@ -614,6 +640,7 @@ impl Tenant {
             "rules": intake.verdict.as_ref().map(|v| v.reasons.iter().take(50).map(|r| r.rule.clone()).collect::<Vec<_>>()),
             "techniques": intake.verdict.as_ref().map(|v| brigalow_core::attack::all(&v.reasons)),
             "threat_lists": intake.compared.as_ref().map(|c| c.loaded().map(|l| l.name.clone()).collect::<Vec<_>>()),
+            "checked_by": intake.checked_by,
             "threat_matches": intake.compared.as_ref().map(|c| c.matches.len()),
             "reason": intake.failure,
         });
@@ -783,6 +810,7 @@ impl Tenant {
         for (Json(mut intake), folder) in rows {
             intake.state = State::Scanning;
             (intake.report, intake.verdict, intake.compared) = (None, None, None);
+            intake.checked_by = None;
             sqlx::query(
                 "UPDATE brigalow.script_intakes SET record=$3,state=$4,checked_at=NULL,seen_at=clock_timestamp() WHERE org_id=$1 AND id=$2",
             )

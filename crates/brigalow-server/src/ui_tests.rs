@@ -1020,6 +1020,8 @@ fn sample(kind: Sample) -> (Listed, String) {
             reference: (kind == Waiting).then(|| "CHG0031337".into()),
             origin: None,
             compared: checked.then(|| compared(kind == Blocked)),
+            checked_by: None,
+            starts: None,
         },
         created_at: at,
         checked_at: (kind != Checking).then_some(at + 120),
@@ -1590,6 +1592,25 @@ fn list(viewer: &str, show: Show, rows: Vec<Row>) -> ListTemplate {
     }
 }
 /// A folder of old scripts, as its owner or a reviewer sees it.
+/// Signed files that a version from before 1.102 checked.
+fn older_check(files: usize, waiting: usize) -> crate::again::Older {
+    let names = [
+        "Month end/Start-Close.ps1",
+        "Updates/Install-Updates.ps1",
+        "Updates/Run-All.ps1",
+    ];
+    let names = names.iter().take(files).enumerate();
+    crate::again::Older {
+        files: names
+            .map(|(i, n)| (Uuid::from_u128(11 + i as u128), n.to_string()))
+            .collect(),
+        gone: 0,
+        waiting,
+        failed: None,
+        can_ask: true,
+        link: "/check-again".into(),
+    }
+}
 fn folder(viewer: &str, kinds: &[Sample], show: &str) -> folders::FolderTemplate {
     folder_with(viewer, kinds, show, false)
 }
@@ -2486,6 +2507,37 @@ fn pages() -> Vec<(&'static str, String)> {
             render(page.render())
         }),
         (
+            "folder-older",
+            render({
+                let mut page = folder("alex", &[Sample::Approved, Sample::Rejected, Sample::Signed], "all");
+                page.unmet = vec![];
+                page.older = Some(older_check(2, 0));
+                page.render()
+            }),
+        ),
+        (
+            "folder-older-waiting",
+            render({
+                let mut page = folder("sam", &[Sample::Approved, Sample::Rejected, Sample::Signed], "all");
+                page.unmet = vec![];
+                let mut older = older_check(3, 2);
+                (older.can_ask, older.gone) = (false, 1);
+                page.older = Some(older);
+                page.render()
+            }),
+        ),
+        (
+            "script-older",
+            render({
+                let mut page = script(Sample::Approved, "alex");
+                let mut older = older_check(1, 0);
+                older.failed = Some(When(NOW - 600));
+                page.older = Some(older);
+                page.checked_by = crate::intake::checked_by(None);
+                page.render()
+            }),
+        ),
+        (
             "folder-hidden",
             render({
                 let mut page = folder("sam", &[Sample::Approved, Sample::Rejected, Sample::Signed], "all");
@@ -3070,6 +3122,41 @@ fn pages() -> Vec<(&'static str, String)> {
             let rows = crate::register::pair_rows(&all, &people);
             assert_eq!(rows.iter().map(|r| r.back).collect::<Vec<_>>(), [9, 0, 41]);
             render(crate::register::PairsTemplate { shell: administrator("scripts"), days: 90, rows }.render())
+        }),
+        ("numbers", {
+            let count = |name: &str, n| (name.to_string(), n);
+            let numbers = brigalow_store::register::Numbers {
+                ended: [
+                    count("automatic", 212),
+                    count("approved", 74),
+                    count("rejected", 11),
+                    count("blocked", 19),
+                    count("withdrawn", 3),
+                    count("expired", 2),
+                    count("waiting", 6),
+                ]
+                .into(),
+                different: 298,
+                half: Some(3 * 3600 + 1500),
+                longest: Some(6 * 86_400 + 7300),
+                deciders: vec![("alex".into(), 71), ("jo".into(), 14)],
+            };
+            let period = serde_json::from_value(serde_json::json!({"from":"2026-12-01","to":"2026-12-31"}));
+            let page = crate::register::NumbersTemplate::new(administrator("scripts"), &period.unwrap(), &numbers, &people(""));
+            assert_eq!((page.total, page.rows.len()), (327, 9));
+            assert_eq!(page.half.as_deref(), Some("3 hours 25 minutes"));
+            assert_eq!(page.longest.as_deref(), Some("6 days 2 hours"));
+            render(page.render())
+        }),
+        ("script-opened", {
+            let mut page = script(Sample::Waiting, "alex");
+            page.opened_by = Some(("Jo Nguyen (jo@example.gov.au)".into(), When(NOW - 240)));
+            render(page.render())
+        }),
+        ("script-twin", {
+            let mut page = script(Sample::Waiting, "alex");
+            page.twin = Some((Uuid::from_u128(12), "Jo Nguyen (jo@example.gov.au)".into(), Some(When(NOW - 3600))));
+            render(page.render())
         }),
         ("script-rules", {
             let mut page = script(Sample::Signed, "drew");
@@ -4427,6 +4514,34 @@ fn at_fld_10_a_folder_warns_about_signed_files_that_need_others() {
     let hidden = page_named("folder-hidden");
     assert!(hidden.contains("Brigalow can\u{2019}t tell about 1 signed file"));
     assert!(page_named("script-maybe-needs-another").contains("Try this before you roll it out"));
+    // AT-FLD-11: an older check may not have kept what it starts, so the page doesn't look complete.
+    for (name, texts) in [
+        (
+            "folder-older",
+            [
+                "An older version of Brigalow checked 2 of these files",
+                "Check them again now",
+            ],
+        ),
+        (
+            "folder-older-waiting",
+            ["2 being checked again", "deleted its copies"],
+        ),
+        (
+            "script-older",
+            [
+                "An older version of Brigalow checked this script",
+                "It didn\u{2019}t finish",
+            ],
+        ),
+    ] {
+        let page = page_named(name);
+        assert!(texts.iter().all(|t| page.contains(t)), "{name}");
+    }
+    assert!(!page_named("folder-older-waiting").contains("again now</button>"));
+    assert!(
+        page_named("script-older").contains("Not known. Brigalow keeps this since version 1.103")
+    );
     // Not when everything is fine, nor while something is still being checked.
     for name in ["folder", "folder-finished"] {
         assert!(!page_named(name).contains("unmet-heading"), "{name}");

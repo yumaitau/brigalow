@@ -36,7 +36,7 @@ use brigalow_store::{
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
 };
 use tokio::sync::Semaphore;
@@ -135,6 +135,20 @@ pub struct Service {
     pub uploads: Arc<Semaphore>,
     /// Files being checked or waiting for a slot.
     pub working: Arc<Mutex<HashSet<Uuid>>>,
+    /// Signed files that a reviewer wants read again now, and when that last failed. If the server stops, the daily look gets
+    /// to them anyway.
+    pub asked: Arc<Mutex<HashMap<(Uuid, Uuid), Asked>>>,
+    /// Who has a waiting file open, and since when, so two reviewers don't read the same one by accident. It decides nothing, and
+    /// a restart may forget it.
+    opened: Arc<Mutex<HashMap<Uuid, Vec<(String, i64)>>>>,
+}
+/// How long somebody is taken to be reading a file they've opened.
+const READING_IT: i64 = 30 * 60;
+/// How it's going with a file that a reviewer wants read again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked {
+    Waiting,
+    Failed(i64),
 }
 /// How many scripts to try on Windows at a time, and how many in all can be waiting or running. A folder can have
 /// thousands, and a person can decide without this.
@@ -193,10 +207,44 @@ impl Service {
             zips: Arc::new(Semaphore::new(2)),
             uploads: Arc::new(Semaphore::new(2)),
             working: Default::default(),
+            asked: Default::default(),
+            opened: Default::default(),
         })
     }
     fn list(&self) -> std::sync::MutexGuard<'_, HashSet<Uuid>> {
         self.working.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// A reviewer has opened a file that waits for them. Says who else has, and hasn't decided, the last one first.
+    pub(crate) fn opens(&self, id: Uuid, actor: &str, now: i64) -> Option<(String, i64)> {
+        let mut opened = self.opened.lock().unwrap_or_else(|e| e.into_inner());
+        opened.retain(|_, by| {
+            by.retain(|(_, at)| at + READING_IT > now);
+            !by.is_empty()
+        });
+        let by = opened.entry(id).or_default();
+        by.retain(|(who, _)| who != actor);
+        let other = by.last().cloned();
+        by.push((actor.into(), now));
+        other
+    }
+    /// Whether somebody else has it open.
+    pub(crate) fn others_read(&self, id: Uuid, actor: &str, now: i64) -> bool {
+        let opened = self.opened.lock().unwrap_or_else(|e| e.into_inner());
+        let by = opened.get(&id).into_iter().flatten();
+        by.into_iter()
+            .any(|(who, at)| who != actor && at + READING_IT > now)
+    }
+    /// Which files reviewers want read again, and how that's going.
+    pub(crate) fn asked(&self) -> std::sync::MutexGuard<'_, HashMap<(Uuid, Uuid), Asked>> {
+        self.asked.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// The ones that are still waiting for that.
+    pub(crate) fn still_asked(&self, org: Uuid) -> Vec<Uuid> {
+        let asked = self.asked();
+        let waiting = asked
+            .iter()
+            .filter(|((of, _), how)| *of == org && **how == Asked::Waiting);
+        waiting.map(|((_, id), _)| *id).collect()
     }
     fn start(&self, id: Uuid) -> Working {
         self.list().insert(id);
@@ -419,6 +467,10 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/orgs/{org}/scripts/{id}", get(page))
         .route("/orgs/{org}/scripts/{id}/read", post(crate::again::read))
+        .route(
+            "/orgs/{org}/scripts/{id}/check-again",
+            post(crate::again::check_script),
+        )
         .route(
             "/orgs/{org}/scripts/{id}/downloads",
             get(crate::downloads::page),
@@ -667,6 +719,8 @@ pub(crate) async fn accept(
         // Only a program needs it, and only its page shows it.
         origin: said.origin.filter(|_| program),
         compared: None,
+        checked_by: None,
+        starts: None,
     };
     state
         .store
@@ -744,6 +798,26 @@ pub async fn sweep(state: &AppState) {
         _ => tracing::warn!("couldn't look for sandboxes left behind; will try again"),
     }
 }
+/// This version, with the rules that the sandbox says it has.
+pub(crate) fn by_this(rules: Option<intake::Rules>) -> intake::CheckedBy {
+    intake::CheckedBy {
+        brigalow: crate::VERSION.into(),
+        rules,
+    }
+}
+/// For people: which version checked a file.
+pub(crate) fn checked_by(by: Option<&intake::CheckedBy>) -> String {
+    match by {
+        None => "Not known. Brigalow keeps this since version 1.103".into(),
+        Some(by) => match &by.rules {
+            Some(rules) => format!("Brigalow {}, with rules {}", by.brigalow, rules.id),
+            None => format!(
+                "Brigalow {}. Its script sandbox didn\u{2019}t say which rules it has",
+                by.brigalow
+            ),
+        },
+    }
+}
 async fn process(
     state: &AppState,
     record: Intake,
@@ -775,17 +849,19 @@ async fn process(
         record.name.clone(),
         content.clone(),
     );
+    let mut checked_by = None;
     let outcome = tokio::task::spawn_blocking(move || {
-        let mut report = scanner.scan(nonce, &name, &bytes)?;
+        let (mut report, rules) = scanner.scan(nonce, &name, &bytes)?;
         // Only the Windows sandbox can say what happened on Windows.
         report.windows = None;
-        Ok((report, looked(&name, &bytes)?))
+        Ok((report, looked(&name, &bytes)?, rules))
     })
     .await
     .unwrap_or(Err("sandbox_failed"));
     let outcome = match outcome {
         Err(reason) => Err(reason),
-        Ok((mut report, (more, reading))) => {
+        Ok((mut report, (more, reading), rules)) => {
+            checked_by = Some(by_this(rules));
             // Only if this is about the right file. The verdict checks that again.
             if service.scanner.has_windows()
                 && record.size <= WINDOWS_BYTES
@@ -834,7 +910,7 @@ async fn process(
         // The page only says that the checks couldn't finish. Whoever runs the server needs to know which part of them.
         tracing::warn!(id = %record.id, %why, "a file's checks couldn't finish");
     }
-    let done = within(PATIENCE, tenant.finish_scan(record.id, outcome)).await?;
+    let done = within(PATIENCE, tenant.finish_scan(record.id, outcome, checked_by)).await?;
     let Some(verdict) = done.verdict.filter(|v| v.route != Route::Block) else {
         return Ok(());
     };
@@ -1881,6 +1957,10 @@ pub(crate) struct PageTemplate {
     pub asked_again: bool,
     /// Whoever wrote it could be the person deciding. Brigalow knows only which build sent it.
     pub from_a_build: bool,
+    /// Another reviewer who has it open, and since when.
+    pub opened_by: Option<(String, When)>,
+    /// The same file from somebody else: its ID, who sent it, and when it was signed, if it has been.
+    pub twin: Option<(Uuid, String, Option<When>)>,
     /// They've approved it, it still counts, and they can still reject it.
     pub changed_mind: bool,
     /// They sent it, and it's still waiting.
@@ -1911,6 +1991,10 @@ pub(crate) struct PageTemplate {
     pub reasons: Vec<Reason>,
     pub checked: bool,
     pub engine: String,
+    /// Which version checked it.
+    pub checked_by: String,
+    /// An older check may not have kept what it starts, while something in its folder can't be rolled out.
+    pub older: Option<crate::again::Older>,
     pub reference: Option<String>,
     /// The lines this page shows. A script is one section, and an Office file has one for each module.
     pub sections: Vec<Section>,
@@ -2224,6 +2308,25 @@ async fn page(
         let before = crate::changes::before(&state, p, &listed, reading, query.page.max(1));
         page.remember(before.await?);
     }
+    if sees_all(p) && outcome::state(&listed) == "awaiting_approval" {
+        if let Some((other, who, at)) = tenant.same_from_another(id).await? {
+            let blocked = crate::again::blocked(&state, org, &[other]).await?;
+            if blocked.is_empty() {
+                let people = People::load(&tenant, &p.actor, [who.as_str()].into_iter()).await?;
+                page.twin = Some((other, people.full(&who), at.map(When)));
+            }
+        }
+    }
+    if page.can_decide {
+        // Where several have to approve it, each of them has to read it anyway.
+        let rule = listed.request.as_ref().and_then(|r| r.approval.as_ref());
+        let alone = rule.is_some_and(|a| a.rule.required == 1);
+        let other = service(&state)?.opens(id, &p.actor, now);
+        if let Some((who, at)) = other.filter(|_| alone) {
+            let people = People::load(&tenant, &p.actor, [who.as_str()].into_iter()).await?;
+            page.opened_by = Some((people.full(&who), When(at)));
+        }
+    }
     // Worked out again each time, because the other one may have been stopped while this one was waiting.
     if sees_all(p) && outcome::state(&listed) == "awaiting_approval" {
         if let Ok(bytes) = content(&state, p, id).await {
@@ -2260,8 +2363,17 @@ async fn page(
         page.stop();
     }
     if signed {
-        let need = crate::folders::need(&state, org, &listed).await?;
-        page.need = need;
+        match crate::folders::need(&state, org, &listed).await? {
+            Some(crate::folders::Need::Older) => {
+                let one = vec![(id, listed.intake.name.clone(), listed.deleted_at.is_some())];
+                let link = format!("/orgs/{org}/scripts/{id}/check-again");
+                page.older = Some(
+                    crate::again::Older::new(&state, p, listed.intake.project, one, link).await?,
+                );
+            }
+            Some(crate::folders::Need::Said(certain, why)) => page.need = Some((certain, why)),
+            None => {}
+        }
     }
     if signed && sees_all(p) {
         if let Some((request, name)) = listed
@@ -2395,6 +2507,9 @@ fn shown_signed(listed: &Listed) -> bool {
 }
 impl PageTemplate {
     /// Shows something found since it was signed.
+    fn checking_again(&self) -> bool {
+        self.older.as_ref().is_some_and(|o| o.waiting > 0)
+    }
     pub(crate) fn tell(&mut self, news: News) {
         if news.blocked {
             self.stop();
@@ -2645,6 +2760,8 @@ pub(crate) fn view(
                 .and_then(|r| r.approval.as_ref())
                 .is_some_and(|a| a.may_change_mind(p, now)),
         from_a_build: !listed.intake.principal.human,
+        opened_by: None,
+        twin: None,
         asked_again: listed
             .request
             .as_ref()
@@ -2663,6 +2780,8 @@ pub(crate) fn view(
             .as_ref()
             .map(|r| r.antivirus.engine.clone())
             .unwrap_or_default(),
+        checked_by: checked_by(listed.intake.checked_by.as_ref()),
+        older: None,
         reference: listed.intake.reference.clone(),
         sections: reading.sections(skipped),
         part: if last_page > 1 && kind != Kind::Script {

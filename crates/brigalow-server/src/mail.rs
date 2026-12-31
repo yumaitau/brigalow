@@ -313,6 +313,13 @@ pub(crate) struct Section {
     pub more: usize,
     pub all: String,
 }
+/// What an administrator can do when nobody can approve a file.
+fn nobody_can(approval: Option<&brigalow_core::approvals::Approval>) -> &'static str {
+    match approval.is_none_or(|a| a.rule.any_reviewer()) {
+        true => "Open Users, and make somebody an approver who didn\u{2019}t upload it. They have to sign in once first. Then they get an email about what\u{2019}s waiting.",
+        false => "The policy says who may approve it, and none of them can now. Open Policies to see who. Give one of them the Approver role back on Users, or make a policy that names somebody else (SOP 7) and have the file sent again.",
+    }
+}
 /// How many of one kind a message lists. After an outage there can be hundreds, and nobody reads that far.
 const MOST_LISTED: usize = 30;
 #[derive(Template)]
@@ -1046,6 +1053,17 @@ impl Mailer {
                     if let Some(approval) = &request.approval {
                         let by = self.time(tenant, approval.expires_at).await;
                         item.lines.push(("Decide by", by));
+                    }
+                    if mail.kind == "nobody" {
+                        if let Some(from) = tenant.sources(&[id]).await?.remove(&id) {
+                            let folder = tenant.folder(from.folder, &[]).await?;
+                            let waiting = folder.map_or(1, |f| f.counts.review.max(1));
+                            item.lines.push(("Waiting", match waiting {
+                                1 => format!("1 file in {}", from.name),
+                                n => format!("{n} files in {}. This is one of them", from.name),
+                            }));
+                        }
+                        item.lines.push(("What to do", nobody_can(request.approval.as_ref()).into()));
                     }
                     let before = tenant.progress(id).await?;
                     let before = before.iter().flat_map(|p| &p.decisions);

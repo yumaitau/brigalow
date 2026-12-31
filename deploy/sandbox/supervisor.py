@@ -33,6 +33,9 @@ MACROS = (".docm", ".dotm", ".xlsm", ".xltm", ".xlam", ".pptm", ".potm", ".ppam"
 PROGRAMS = (".exe", ".dll", ".ocx", ".msi")
 MAX_BYTES = 20 * 1_048_576  # Brigalow enforces the same limits.
 MAX_PROGRAM_BYTES = 50 * 1_048_576
+# How much analyse.ps1 says about the files that a script starts. Raise it when it says more, together with STARTS in
+# needs.rs, and Brigalow has older files read again. 1 was before version 1.102, which added Start-Process and jobs.
+STARTS = 2
 # Files PowerShell and .NET create for themselves on every start.
 NOISE = re.compile(
     r"^(/dev/|/proc/|/home/sample/\.(cache|local|config|dotnet)(/|$)|/tmp/(\.dotnet|clr-debug-pipe|dotnet-diagnostic|CoreFxPipe|"
@@ -63,6 +66,12 @@ def antivirus(path):
     completed = not skipped and ((result.returncode == 0 and not found) or (result.returncode == 1 and bool(found)))
     return {"engine": signatures(), "completed": completed,
             "infected": None if skipped else found}
+
+
+def which_rules():
+    """Which rules these are, so Brigalow can keep that with what they said."""
+    with open("/sandbox/analyse.ps1", "rb") as f:
+        return {"id": hashlib.sha256(f.read()).hexdigest()[:12], "starts": STARTS}
 
 
 def static(path):
@@ -216,6 +225,9 @@ def scan(request):
         f.write(content)
     report = {"version": 1, "nonce": nonce, "sha256": hashlib.sha256(content).hexdigest(),
               "antivirus": antivirus(path)}
+    # A server from before 1.103 doesn't ask, and wouldn't know what this is.
+    if request.get("rules") is True:
+        report["rules"] = which_rules()
     if suffix in MACROS + PROGRAMS:
         report["findings"] = []
         report["detonation"] = {"completed": False, "timed_out": False, "exit_code": None, "events": [], "not_exercised": []}
@@ -297,15 +309,16 @@ def again(request):
     scanned = subprocess.run(["clamscan", "--no-summary", "--stdout", *SCAN_LIMITS, folder], capture_output=True, text=True, timeout=150)
     clean = verdicts(scanned.stdout)
     read = rules(folder) if any(script for _, _, script in kept.values()) else {}
-    with open("/sandbox/analyse.ps1", "rb") as f:
-        kit = f"rules {hashlib.sha256(f.read()).hexdigest()[:12]}, {signatures()}"
+    ours = which_rules()
+    kit = f"rules {ours['id']}, {signatures()}"
     out = []
     for name, (key, digest, script) in kept.items():
         said = read.get(name, {})
         out.append({"id": key, "sha256": digest, "completed": name in clean and (not script or name in read), "infected": clean.get(name),
                     "findings": said.get("findings", [])[:200], "not_exercised": sorted(set(said.get("unknown", [])))[:200],
                     "windows_reads": sorted(set(said.get("reads", [])))[:200]})
-    return {"version": 1, "nonce": nonce, "kit": kit, "files": out}
+    answer = {"version": 1, "nonce": nonce, "kit": kit, "files": out}
+    return {**answer, "rules": ours} if request.get("rules") is True else answer
 
 
 class Handler(http.server.BaseHTTPRequestHandler):

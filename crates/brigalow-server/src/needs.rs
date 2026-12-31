@@ -12,7 +12,11 @@ pub(crate) struct File<'a> {
     pub status: &'a str,
     /// What the checks said about it.
     pub found: Vec<&'a str>,
+    /// How much the rules behind that could say. 0 if nobody knows which rules they were.
+    pub level: u32,
 }
+/// How much this needs the checks to say. The same number is in `supervisor.py`.
+pub(crate) const STARTS: u32 = 2;
 /// Why a signed file shouldn't be rolled out yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Need {
@@ -41,20 +45,38 @@ const LOADS: [&str; 6] = [
 /// How a finding ended before 1.95 when a script ran another one: `Runs Mail.ps1, which isn't on the list of commands`.
 const BEFORE: &str = ", which isn't on the list";
 /// How they begin when it can't be read what a script starts.
-/// `CHILD` by itself is from before 1.102, which didn't keep the rest.
-const HIDDEN: [&str; 4] = [
-    // From before 1.95, which didn't keep what was loaded.
-    "Runs Import-Module, which isn't on the list",
+const HIDDEN: [&str; 3] = [
     "Starts another copy of PowerShell, with something that's worked out",
     "Starts something whose name is worked out at run time",
     "Runs a command whose name is worked out at run time",
 ];
 const CHILD: &str = "Starts another copy of PowerShell";
 fn unread(said: &str) -> bool {
+    HIDDEN.iter().any(|h| said.starts_with(h))
+}
+/// What can start another file. Every version says when a script uses one. Before 1.102, that was all it said, and for a module
+/// before 1.95.
+const STARTERS: [&str; 5] = [
+    "Start-Process",
+    "Start-Job",
+    "Start-ThreadJob",
+    "Invoke-Command",
+    "Import-Module",
+];
+fn vague(said: &str) -> bool {
     let bare = said
         .strip_prefix(CHILD)
         .is_some_and(|r| r.is_empty() || r.starts_with(" ("));
-    bare || HIDDEN.iter().any(|h| said.starts_with(h))
+    let runs = said
+        .strip_prefix("Runs ")
+        .and_then(|s| s.split_once(BEFORE));
+    bare || runs.is_some_and(|(name, _)| STARTERS.contains(&name))
+}
+/// Whether an older check noticed that this starts something, and may not have kept what. A few things have only been said since
+/// 1.102, so they show which rules it was even where nobody kept that.
+pub(crate) fn older(level: u32, found: &[&str]) -> bool {
+    let newer = |f: &&str| f.starts_with(CHILD) && !vague(f) || f.starts_with(HIDDEN[1]);
+    level < STARTS && found.iter().any(|f| vague(f)) && !found.iter().any(newer)
 }
 /// What of that is followed by a module, which can be named without its extension.
 const MODULES: [&str; 3] = [LOADS[1], LOADS[3], LOADS[4]];
@@ -65,8 +87,11 @@ const CHECKED: [&str; 4] = [".ps1", ".psm1", ".psd1", ".ps1xml"];
 const TWINS: usize = 20;
 /// Whether this one could load anything, so that nothing has to be read for a file that doesn't.
 pub(crate) fn loads_any<'a>(name: &str, mut found: impl Iterator<Item = &'a str>) -> bool {
-    let one = |f: &str| f.contains(BEFORE) || unread(f) || LOADS.iter().any(|l| f.starts_with(l));
-    name.to_lowercase().ends_with(".psd1") || found.any(one)
+    name.to_lowercase().ends_with(".psd1") || found.any(matters)
+}
+/// Whether a finding says anything about what a script starts.
+pub(crate) fn matters(f: &str) -> bool {
+    f.contains(BEFORE) || unread(f) || vague(f) || LOADS.iter().any(|l| f.starts_with(l))
 }
 fn plain(path: &str) -> String {
     path.replace('/', "\\").to_lowercase()
@@ -343,16 +368,22 @@ pub(crate) struct Needs {
     pub unmet: BTreeMap<String, Need>,
     /// It starts something, and nobody can tell from the script what that is.
     pub hidden: BTreeSet<String>,
+    /// It starts something, and an older check may not have kept what.
+    pub older: BTreeSet<String>,
 }
 impl Needs {
     /// For the report, and for the file's own page.
     pub(crate) fn sentence(&self, path: &str) -> Option<String> {
         let hidden = || self.hidden.contains(path).then(|| CANT_TELL.to_string());
-        self.unmet.get(path).map(Need::sentence).or_else(hidden)
+        let older = || self.older.contains(path).then(|| OLDER.to_string());
+        let unmet = self.unmet.get(path).map(Need::sentence);
+        unmet.or_else(older).or_else(hidden)
     }
 }
 pub(crate) const CANT_TELL: &str =
     "Starts something whose name isn\u{2019}t written in it, so Brigalow can\u{2019}t tell whether it needs one that isn\u{2019}t signed";
+pub(crate) const OLDER: &str =
+    "An older version of Brigalow checked this, so it may not know what the script starts with Start-Process, as a job or in another copy of PowerShell";
 /// For each signed file that needs one that isn't, which one.
 #[cfg(test)]
 fn unmet(files: &[File]) -> BTreeMap<String, Need> {
@@ -365,13 +396,16 @@ pub(crate) fn needs(files: &[File]) -> Needs {
     if !(0..files.len()).any(|i| missing(&i)) {
         return Needs::default();
     }
-    let mut hidden = BTreeSet::new();
+    let (mut hidden, mut older_ones) = (BTreeSet::new(), BTreeSet::new());
     let names = Names::new(&paths);
     let mut loaded_by: Vec<Vec<usize>> = vec![vec![]; files.len()];
     for i in (0..files.len()).filter(|i| files[*i].signed) {
         let (all, unread) = loads(i, files, &names);
         all.into_iter().for_each(|n| loaded_by[n].push(i));
-        if unread {
+        // Once it's been checked again, it may turn out that the name is there to read.
+        if older(files[i].level, &files[i].found) {
+            older_ones.insert(files[i].path.to_string());
+        } else if unread {
             hidden.insert(files[i].path.to_string());
         }
     }
@@ -395,7 +429,12 @@ pub(crate) fn needs(files: &[File]) -> Needs {
     }
     // Whoever has to wait for another file anyway doesn't need to hear this too.
     hidden.retain(|path| !out.contains_key(path));
-    Needs { unmet: out, hidden }
+    older_ones.retain(|path| !out.contains_key(path));
+    Needs {
+        unmet: out,
+        hidden,
+        older: older_ones,
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -406,6 +445,7 @@ mod tests {
             signed,
             status: "isn\u{2019}t signed (rejected)",
             found: found.to_vec(),
+            level: STARTS,
         }
     }
     const REST: &str = ". It isn't part of this one, so it can change after this is approved";
@@ -587,15 +627,12 @@ mod tests {
         for said in [
             "Starts another copy of PowerShell: $next",
             "Starts another copy of PowerShell: $PSScriptRoot\\$name.ps1",
-            "Starts another copy of PowerShell",
-            "Starts another copy of PowerShell (3 times)",
             "Starts another copy of PowerShell, with something that's worked out at run time",
             &format!("Loads another module: Import-Module -Force -Name $module{REST}"),
             &format!(
                 "Runs another file, \"$PSScriptRoot\\{}...",
                 "long\\".repeat(60)
             ),
-            "Runs Import-Module, which isn't on the list of commands known to be harmless",
             "Starts something whose name is worked out at run time: Start-Process $tool",
             "Runs a command whose name is worked out at run time",
             &format!("Runs another file, \"$PSScriptRoot\\steps\\$step.ps1\"{REST}"),
@@ -618,18 +655,60 @@ mod tests {
         let said = "Runs a command whose name is worked out at run time";
         assert_eq!(needs(&[file("Start.ps1", true, &[said])]), Needs::default());
     }
+    /// AT-FLD-11. The words are from the checks of 1.81, 1.94, 1.101 and 1.102, which were given the same scripts.
+    #[test]
+    fn at_fld_11_an_older_check_that_didnt_keep_what_it_starts_says_so() {
+        const RUNS: &str = "which isn't on the list of commands known to be harmless";
+        let look = |level: u32, said: &[&str], other: bool| {
+            let mut start = file("Start.ps1", true, said);
+            start.level = level;
+            let all = needs(&[start, file("Step2.ps1", other, &[])]);
+            (all.unmet.len(), all.older.len(), all.hidden.len())
+        };
+        let process = format!("Runs Start-Process, {RUNS}");
+        for said in [
+            process.clone(),
+            format!("Runs Start-Process, {RUNS} (3 times)"),
+            format!("Runs Start-Job, {RUNS}"),
+            format!("Runs Start-ThreadJob, {RUNS}"),
+            format!("Runs Invoke-Command, {RUNS}"),
+            format!("Runs Import-Module, {RUNS}"),
+            CHILD.into(),
+            format!("{CHILD} (3 times)"),
+        ] {
+            assert_eq!(look(0, &[&said], false), (0, 1, 0), "{said}");
+            assert_eq!(look(1, &[&said], false), (0, 1, 0), "{said}");
+            // It doesn't matter while everything is signed, or once the newer rules have read it.
+            assert_eq!(look(0, &[&said], true), (0, 0, 0), "{said}");
+            assert_eq!(look(STARTS, &[&said], false).1, 0, "{said}");
+        }
+        // Nothing else in an old record is a reason to doubt it.
+        for said in ["Runs Restart-Service, ", "Runs My-Start-Process, "] {
+            assert_eq!(look(0, &[&format!("{said}{RUNS}")], false), (0, 0, 0));
+        }
+        // 1.102 didn't keep which version it was, but some of what it says shows that.
+        let named = format!("{CHILD}: .\\Step2.ps1");
+        assert_eq!(look(0, &[&process, &named], false), (1, 0, 0));
+        let hidden = "Starts something whose name is worked out at run time: $tool";
+        assert_eq!(look(0, &[&process, hidden], false), (0, 0, 1));
+        // One that certainly can't go out yet doesn't need the other warning too.
+        let loads = format!("Runs another file, .\\Step2.ps1{REST}");
+        assert_eq!(look(0, &[&process, &loads], false), (1, 0, 0));
+    }
     /// All of this goes by the checks' own words, so they can't change without it.
     #[test]
     fn at_fld_10_the_checks_still_say_it_in_these_words() {
         let checks = include_str!("../../../deploy/sandbox/analyse.ps1");
         let checks = checks.replace("${start}", CHILD).replace("$start", CHILD);
-        for words in LOADS.iter().chain(&HIDDEN[1..]) {
+        for words in LOADS.iter().chain(&HIDDEN) {
             assert!(
                 checks.contains(&format!("\"{words}")) || checks.contains(&format!("'{words}")),
                 "{words}"
             );
         }
         assert!(checks.contains(". It isn't part of this"));
+        let sandbox = include_str!("../../../deploy/sandbox/supervisor.py");
+        assert!(sandbox.contains(&format!("\nSTARTS = {STARTS}\n")));
     }
     #[test]
     fn at_fld_10_a_big_folder_made_to_be_slow_is_quick() {

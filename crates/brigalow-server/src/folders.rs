@@ -13,7 +13,7 @@ use axum::{
     body::{Body, Bytes},
     extract::{DefaultBodyLimit, Multipart, Path, Query, State},
     http::{header, HeaderMap, StatusCode},
-    response::{Html, IntoResponse, Response},
+    response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
     Form, Json, Router,
 };
@@ -67,6 +67,7 @@ pub fn routes() -> Router<AppState> {
         .route("/orgs/{org}/folders", get(index).post(create))
         .route("/orgs/{org}/folders/{id}", get(page).post(progress))
         .route("/orgs/{org}/folders/{id}/sent", get(sent))
+        .route("/orgs/{org}/folders/{id}/check-again", post(check_again))
         .route(
             "/orgs/{org}/folders/{id}/files",
             post(add).layer(DefaultBodyLimit::max(MAX_SCRIPT_BYTES + 65536)),
@@ -536,12 +537,14 @@ async fn api_folder(
         let sha256 = listed.map(|l| l.intake.sha256.clone());
         let waiting_for = listed.and_then(crate::outcome::waiting_for);
         let need = needs.unmet.get(&file.path).map(|n| n.sentence());
-        let unsure = needs.hidden.contains(&file.path);
+        let older = needs.older.contains(&file.path);
+        let unsure = older || needs.hidden.contains(&file.path);
         let line = line(file, &p, now, &people, &key_off, &Default::default());
         serde_json::json!({
             "path": line.path,
             "needs": need,
             "needs_unknown": unsure,
+            "checked_by_older": older,
             "id": line.id,
             "status": status,
             "message": line.note,
@@ -621,8 +624,22 @@ pub(crate) async fn next(state: &AppState, p: &Principal, folder: Uuid) -> Resul
     let tenant = state.store.tenant(p.org_id);
     let files = tenant.folder_files(folder).await?;
     let key_off = key_off(&tenant, folder).await?;
-    let next = files.iter().find(|f| waits_for(f, p, now, &key_off));
-    Ok(next.and_then(|f| f.file.as_ref().ok().map(|l| l.intake.id)))
+    Ok(next_of(state, &files, p, now, &key_off))
+}
+/// The first one that nobody else has open, or just the first.
+fn next_of(
+    state: &AppState,
+    files: &[FolderFile],
+    p: &Principal,
+    now: i64,
+    key_off: &HashSet<Uuid>,
+) -> Option<Uuid> {
+    let waiting = files.iter().filter(|f| waits_for(f, p, now, key_off));
+    let ids = waiting.filter_map(|f| Some(f.file.as_ref().ok()?.intake.id));
+    let ids: Vec<Uuid> = ids.collect();
+    let service = state.intake.as_ref();
+    let free = |id: &&Uuid| service.is_none_or(|s| !s.others_read(**id, &p.actor, now));
+    ids.iter().find(free).or(ids.first()).copied()
 }
 fn waits_for(file: &FolderFile, p: &Principal, now: i64, key_off: &HashSet<Uuid>) -> bool {
     let Ok(listed) = &file.file else {
@@ -686,10 +703,17 @@ pub(crate) struct FolderTemplate {
     pub unmet: Vec<(Uuid, String, String)>,
     /// Signed files that start something nobody can name, while others in the folder can't be rolled out.
     pub hidden: Vec<(Uuid, String)>,
+    /// Signed files that start something, where an older check may not have kept what.
+    pub older: Option<crate::again::Older>,
     pub filters: Vec<Filter>,
     pub show: &'static str,
     pub lines: Vec<Line>,
     pub pages: Vec<(usize, bool)>,
+}
+impl FolderTemplate {
+    fn checking_again(&self) -> bool {
+        self.older.as_ref().is_some_and(|o| o.waiting > 0)
+    }
 }
 /// Signed files that load ones that can't be rolled out, by path. Nothing while files are still being checked or sent, because then
 /// everything could still turn out fine.
@@ -723,27 +747,32 @@ fn needs(files: &[FolderFile], key_off: &HashSet<Uuid>, sending: bool) -> Needs 
         .iter()
         .map(|f| {
             let (signed, status) = read(f);
-            let verdict = f.file.as_ref().ok().and_then(|l| l.intake.verdict.as_ref());
-            let found = verdict.into_iter().flat_map(|v| v.found());
+            let said = f.file.as_ref().ok().map(|l| l.intake.starts());
+            let (level, found) = said.unwrap_or_default();
             crate::needs::File {
                 path: &f.path,
                 signed,
                 status,
-                found: found.map(|r| r.detail.as_str()).collect(),
+                found,
+                level,
             }
         })
         .collect();
     crate::needs::needs(&all)
 }
-/// The same for one file, for its own page, and whether it's certain.
-pub(crate) async fn need(
-    state: &AppState,
-    org: Uuid,
-    listed: &Listed,
-) -> Result<Option<(bool, String)>> {
+/// What one file's page says about that.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Need {
+    /// Why, and whether it's certain.
+    Said(bool, String),
+    /// An older check may not have kept what it starts.
+    Older,
+}
+/// The same for one file, for its own page.
+pub(crate) async fn need(state: &AppState, org: Uuid, listed: &Listed) -> Result<Option<Need>> {
     let id = listed.intake.id;
-    let found = listed.intake.verdict.iter().flat_map(|v| v.found());
-    if !crate::needs::loads_any(&listed.intake.name, found.map(|r| r.detail.as_str())) {
+    let (_, found) = listed.intake.starts();
+    if !crate::needs::loads_any(&listed.intake.name, found.into_iter()) {
         return Ok(None);
     }
     let tenant = state.store.tenant(org);
@@ -758,8 +787,12 @@ pub(crate) async fn need(
     let key_off = key_off(&tenant, from.folder).await?;
     let sending = being_sent(&folder, crate::auth::now());
     let needs = needs(&files, &key_off, sending);
+    if needs.older.contains(&from.path) {
+        return Ok(Some(Need::Older));
+    }
     let certain = needs.unmet.contains_key(&from.path);
-    Ok(needs.sentence(&from.path).map(|why| (certain, why)))
+    let why = needs.sentence(&from.path);
+    Ok(why.map(|why| Need::Said(certain, why)))
 }
 fn left_out(problem: &str) -> Status {
     Status {
@@ -1000,6 +1033,7 @@ pub(crate) fn view(
         zips,
         unmet,
         hidden,
+        older: None,
         filters,
         show,
         lines,
@@ -1030,6 +1064,45 @@ async fn people_in(
     actors.dedup();
     Ok(People::load(&state.store.tenant(p.org_id), &p.actor, actors.into_iter()).await?)
 }
+/// The signed files of a folder that an older check may not have said everything about: each one's page, its path, and whether
+/// its copy is gone.
+fn older(
+    files: &[FolderFile],
+    key_off: &HashSet<Uuid>,
+    sending: bool,
+) -> Vec<(Uuid, String, bool)> {
+    let needs = needs(files, key_off, sending);
+    let old = files.iter().filter(|f| needs.older.contains(&f.path));
+    let one = |f: &FolderFile| {
+        let listed = f.file.as_ref().ok()?;
+        Some((
+            listed.intake.id,
+            f.path.clone(),
+            listed.deleted_at.is_some(),
+        ))
+    };
+    old.filter_map(one).collect()
+}
+/// Has those read again now. See `again::ask`.
+async fn check_again(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    Form(form): Form<crate::again::CheckForm>,
+) -> Result<Redirect> {
+    web::check_origin(&state, &headers)?;
+    let session = viewer(&state, &headers, org).await?;
+    web::csrf(&session, Some(&form.csrf))?;
+    let p = &session.principal;
+    let folder = visible(&state, p, id).await?;
+    let files = files(&state, org, id).await?;
+    let key_off = key_off(&state.store.tenant(org), id).await?;
+    let old = older(&files, &key_off, being_sent(&folder, crate::auth::now()));
+    let left = old.into_iter().filter(|(.., gone)| !gone);
+    let left = left.map(|(id, ..)| id).collect();
+    crate::again::ask(&state, p, folder.project, id, left).await?;
+    Ok(Redirect::to(&format!("/orgs/{org}/folders/{id}")))
+}
 async fn page(
     State(state): State<AppState>,
     Path((org, id)): Path<(Uuid, Uuid)>,
@@ -1046,6 +1119,8 @@ async fn page(
     let shell = web::Shell::load(&state, org, &session, "scripts").await?;
     let project = folder.project;
     let ready: Vec<Uuid> = ready(&files, &key_off).iter().map(|r| r.id).collect();
+    let old = older(&files, &key_off, being_sent(&folder, crate::auth::now()));
+    let next = next_of(&state, &files, p, crate::auth::now(), &key_off);
     let mut page = view(
         shell,
         p,
@@ -1063,6 +1138,11 @@ async fn page(
     if let Some(retention) = tenant.retention().await? {
         let since = tenant.kept_since(&ready).await?;
         page.keep_until = since.and_then(|s| retention.until(true, s)).map(When);
+    }
+    page.next = next;
+    if !old.is_empty() {
+        let link = format!("/orgs/{org}/folders/{id}/check-again");
+        page.older = Some(crate::again::Older::new(&state, p, project, old, link).await?);
     }
     page.said = query.sent.zip(query.same).map(|(sent, same)| {
         let files = if sent == 1 { "file" } else { "files" };
@@ -1395,6 +1475,8 @@ mod tests {
                         verdict: None,
                         failure: None,
                         compared: None,
+                        checked_by: None,
+                        starts: None,
                     },
                     created_at: now - 60,
                     checked_at: Some(now - 30),

@@ -40,16 +40,33 @@ async fn look_again(headers: HeaderMap, Json(input): Json<Value>) -> (StatusCode
                     .push(json!({"rule":"a-rule","severity":"medium","detail":detail,"line":1}));
             }
         }
+        // What today's rules say about a script that an older check only half described.
+        let text = String::from_utf8_lossy(&content).to_string();
+        if let Some(other) = text.split("STARTS ").nth(1) {
+            let other = other.lines().next().unwrap_or_default();
+            for detail in [
+                OLD_START,
+                &format!("Starts another copy of PowerShell: {other}"),
+            ] {
+                findings
+                    .push(json!({"rule":"a-rule","severity":"medium","detail":detail,"line":1}));
+            }
+        }
         json!({
             "id":file["id"],"sha256":format!("{:x}",Sha256::digest(&content)),"completed":!found("slow"),
             "infected":found("virus").then_some("Later.Virus"),"findings":findings,"not_exercised":[],"windows_reads":[]
         })
     };
     let files: Vec<Value> = files.iter().map(look).collect();
-    let answer =
+    let mut answer =
         json!({"version":1,"nonce":input["nonce"],"kit":format!("rules {kit}"),"files":files});
+    if input["rules"] == true {
+        answer["rules"] = json!({"id":format!("later{kit}"),"starts":2});
+    }
     (StatusCode::OK, Json(answer))
 }
+const OLD_START: &str =
+    "Runs Start-Process, which isn't on the list of commands known to be harmless";
 /// Behaves according to markers in the uploaded script.
 async fn sandbox(headers: HeaderMap, Json(input): Json<Value>) -> (StatusCode, Json<Value>) {
     use base64::Engine;
@@ -75,21 +92,26 @@ async fn sandbox(headers: HeaderMap, Json(input): Json<Value>) -> (StatusCode, J
         let other = other.lines().next().unwrap_or_default();
         let detail = format!("Runs another file, {other}. It isn't part of this one, so it can change after this is approved");
         json!([{"rule":"can-change-things","severity":"medium","detail":detail,"line":1}])
+    } else if text.contains("STARTS ") {
+        json!([{"rule":"can-change-things","severity":"medium","detail":OLD_START,"line":1}])
     } else if text.contains("FETCHES") {
         json!([{"rule":"download-and-run","severity":"high","detail":"Downloads code and runs it","line":1}])
     } else {
         json!([])
     };
-    (
-        StatusCode::OK,
-        Json(json!({
-            "version":1,"nonce":nonce,"sha256":format!("{:x}",Sha256::digest(&content)),
-            "antivirus":{"engine":"stub","completed":true,"infected":text.contains("VIRUS").then_some("Test.Virus")},
-            "findings":findings,
-            "detonation":{"completed":true,"timed_out":false,"exit_code":0,"events":[],"not_exercised":[],
-                "windows_reads":if text.contains("READS") { json!(["Get-Service"]) } else { json!([]) }}
-        })),
-    )
+    // An image from before 1.103 doesn't know what this is.
+    let old = text.contains("STARTS ") || input["rules"] != true;
+    let mut report = json!({
+        "version":1,"nonce":nonce,"sha256":format!("{:x}",Sha256::digest(&content)),
+        "antivirus":{"engine":"stub","completed":true,"infected":text.contains("VIRUS").then_some("Test.Virus")},
+        "findings":findings,
+        "detonation":{"completed":true,"timed_out":false,"exit_code":0,"events":[],"not_exercised":[],
+            "windows_reads":if text.contains("READS") { json!(["Get-Service"]) } else { json!([]) }}
+    });
+    if !old {
+        report["rules"] = json!({"id":"first1","starts":2});
+    }
+    (StatusCode::OK, Json(report))
 }
 /// The same, on Windows. The marker says how the run went.
 async fn windows(headers: HeaderMap, Json(input): Json<Value>) -> (StatusCode, Json<Value>) {
@@ -1216,6 +1238,16 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     a_restart_loses_nothing(&f, &service, &author).await;
     the_overview_has_the_daily_check(&f, &author, &admin).await;
     folders::a_folder_is_only_a_list(&f, &author, &other, &reviewer, &admin).await;
+    let server = state(&f, service.clone());
+    let sender = role_session(&f, "script-author", vec![Role::Submitter]).await;
+    let reader = role_session(&f, "script-reviewer", vec![Role::Approver]).await;
+    folders::an_older_check_can_be_done_again(&f, &server, &sender, &reader).await;
+    let colleague = role_session(&f, "script-colleague", vec![Role::Submitter]).await;
+    let another = role_session(&f, "script-colleague-2", vec![Role::Submitter]).await;
+    // The policy names these two.
+    let second = role_session(&f, "script-author", vec![Role::Approver]).await;
+    let both = [&reader, &second];
+    folders::a_busy_week_for_reviewers(&f, &colleague, &another, both, &admin).await;
     folders::an_author_can_take_one_back(&f, &author, &other, &reviewer, &admin).await;
     formatting_files_need_a_person(&f, &author, &reviewer).await;
     macros::office_files_need_a_person(&mut f, &service, &author, &reviewer).await;
@@ -2026,7 +2058,7 @@ async fn a_restart_loses_nothing(f: &Fixture, service: &Service, author: &(Strin
         done.verdict.unwrap(),
         done.compared.unwrap(),
     );
-    tenant.finish_scan(half, Ok(result)).await.unwrap();
+    tenant.finish_scan(half, Ok(result), None).await.unwrap();
     assert_eq!(status(half).await, "signing");
     assert!(resume(server()).await.is_empty());
     quiet(half, 1).await;
@@ -3285,7 +3317,7 @@ async fn signed_files_are_looked_at_again(
     use brigalow_core::again::{Concern, Later};
     use brigalow_store::again::Look;
     let tenant = f.store.tenant(org);
-    let due = tenant.due_again(100).await.unwrap();
+    let due = tenant.due_again(100, &[]).await.unwrap();
     let file = due.iter().find(|d| d.id == virus).unwrap();
     let harm = Later {
         concern: Concern::Harmful,
@@ -3300,7 +3332,10 @@ async fn signed_files_are_looked_at_again(
         let tenant = &tenant;
         async move {
             let look = Look::Finished("rules 9");
-            tenant.save_again(file, look, later.as_ref()).await.unwrap()
+            tenant
+                .save_again(file, look, later.as_ref(), None)
+                .await
+                .unwrap()
         }
     };
     assert!(!save(None).await);
@@ -3512,15 +3547,18 @@ async fn signed_files_are_looked_at_again(
     };
     let look = || Look::Finished("rules 9");
     assert!(!tenant
-        .save_again(&due, look(), Some(&unread))
+        .save_again(&due, look(), Some(&unread), None)
         .await
         .unwrap());
-    assert!(tenant.save_again(&due, look(), Some(&harm)).await.unwrap());
+    assert!(tenant
+        .save_again(&due, look(), Some(&harm), None)
+        .await
+        .unwrap());
     assert_eq!(
         found(at(first).await.unwrap()),
         (Concern::Harmful, true, true)
     );
-    assert!(!tenant.save_again(&due, look(), None).await.unwrap());
+    assert!(!tenant.save_again(&due, look(), None, None).await.unwrap());
     assert_eq!(
         found(at(first).await.unwrap()),
         (Concern::Harmful, true, true)

@@ -560,6 +560,8 @@ async fn at_ten_01_store_isolation_and_atomic_audit() {
         reference: None,
         origin: None,
         compared: None,
+        checked_by: None,
+        starts: None,
     };
     search_tenant
         .create_intake(&intake, b"Get-Date", None, 5)
@@ -1332,6 +1334,8 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
         reference: None,
         origin: None,
         compared: None,
+        checked_by: None,
+        starts: None,
     };
     assert!(matches!(
         tenant.create_intake(&intake, b"hello", None, 5).await,
