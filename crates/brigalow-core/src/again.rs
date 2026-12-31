@@ -143,6 +143,7 @@ impl Later {
     }
 }
 
+const CHILD: &str = "Starts another copy of PowerShell";
 /// What a finding is about, and how many times it came up. One about several commands is several points.
 fn points(finding: &Finding) -> Vec<((&str, &str), u64)> {
     let (mut detail, mut times) = (finding.detail.as_str(), 1);
@@ -156,6 +157,8 @@ fn points(finding: &Finding) -> Vec<((&str, &str), u64)> {
         ("not-exercised", Some((_, commands))) => {
             commands.split(", ").map(|c| ((rule, c), 1)).collect()
         }
+        // From 1.102 on, it says which script too. That's no news to whoever has read it.
+        ("child-powershell", _) if detail.starts_with(CHILD) => vec![((rule, CHILD), times)],
         _ => vec![((rule, detail), times)],
     }
 }
@@ -179,6 +182,26 @@ mod tests {
             not_exercised: vec![],
             windows_reads: vec![],
         }
+    }
+    #[test]
+    fn at_agn_01_a_finding_that_only_says_more_is_no_news() {
+        let later = |detail: &str| Later {
+            concern: Concern::Unread,
+            reasons: vec![Finding {
+                rule: "child-powershell".into(),
+                severity: Severity::Medium,
+                detail: detail.into(),
+                line: None,
+            }],
+        };
+        let before = later("Starts another copy of PowerShell");
+        for now in [
+            "Starts another copy of PowerShell: $PSScriptRoot\\Two.ps1",
+            "Starts another copy of PowerShell to run a command",
+        ] {
+            assert!(!later(now).adds_to(&before), "{now}");
+        }
+        assert!(later("Starts another copy of PowerShell: Two.ps1 (3 times)").adds_to(&before));
     }
     #[test]
     fn only_what_nobody_knew_is_news() {

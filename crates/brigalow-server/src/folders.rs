@@ -2,7 +2,7 @@
 //! signed like any other upload. Nothing here can approve anything.
 use crate::{
     intake::{self, Filter, Refused, Row, Said, Show, Status, Takes},
-    needs::Need,
+    needs::Needs,
     outcome::When,
     people::{clean, People},
     web::{self, Result, WebError},
@@ -535,11 +535,13 @@ async fn api_folder(
         .to_string();
         let sha256 = listed.map(|l| l.intake.sha256.clone());
         let waiting_for = listed.and_then(crate::outcome::waiting_for);
-        let need = needs.get(&file.path).map(Need::sentence);
+        let need = needs.unmet.get(&file.path).map(|n| n.sentence());
+        let unsure = needs.hidden.contains(&file.path);
         let line = line(file, &p, now, &people, &key_off, &Default::default());
         serde_json::json!({
             "path": line.path,
             "needs": need,
+            "needs_unknown": unsure,
             "id": line.id,
             "status": status,
             "message": line.note,
@@ -682,6 +684,8 @@ pub(crate) struct FolderTemplate {
     pub zips: Vec<Zip>,
     /// Signed files that load ones that can't be rolled out: each one's page, its path and why.
     pub unmet: Vec<(Uuid, String, String)>,
+    /// Signed files that start something nobody can name, while others in the folder can't be rolled out.
+    pub hidden: Vec<(Uuid, String)>,
     pub filters: Vec<Filter>,
     pub show: &'static str,
     pub lines: Vec<Line>,
@@ -689,11 +693,7 @@ pub(crate) struct FolderTemplate {
 }
 /// Signed files that load ones that can't be rolled out, by path. Nothing while files are still being checked or sent, because then
 /// everything could still turn out fine.
-fn needs(
-    files: &[FolderFile],
-    key_off: &HashSet<Uuid>,
-    sending: bool,
-) -> std::collections::BTreeMap<String, Need> {
+fn needs(files: &[FolderFile], key_off: &HashSet<Uuid>, sending: bool) -> Needs {
     let checking = |f: &FolderFile| {
         let state = f.file.as_ref().map(crate::outcome::state);
         state.is_ok_and(|s| ["scanning", "signing"].contains(&s))
@@ -733,10 +733,14 @@ fn needs(
             }
         })
         .collect();
-    crate::needs::unmet(&all)
+    crate::needs::needs(&all)
 }
-/// The same for one file, for its own page.
-pub(crate) async fn need(state: &AppState, org: Uuid, listed: &Listed) -> Result<Option<Need>> {
+/// The same for one file, for its own page, and whether it's certain.
+pub(crate) async fn need(
+    state: &AppState,
+    org: Uuid,
+    listed: &Listed,
+) -> Result<Option<(bool, String)>> {
     let id = listed.intake.id;
     let found = listed.intake.verdict.iter().flat_map(|v| v.found());
     if !crate::needs::loads_any(&listed.intake.name, found.map(|r| r.detail.as_str())) {
@@ -753,7 +757,9 @@ pub(crate) async fn need(state: &AppState, org: Uuid, listed: &Listed) -> Result
     let files = files(state, org, from.folder).await?;
     let key_off = key_off(&tenant, from.folder).await?;
     let sending = being_sent(&folder, crate::auth::now());
-    Ok(needs(&files, &key_off, sending).remove(&from.path))
+    let needs = needs(&files, &key_off, sending);
+    let certain = needs.unmet.contains_key(&from.path);
+    Ok(needs.sentence(&from.path).map(|why| (certain, why)))
 }
 fn left_out(problem: &str) -> Status {
     Status {
@@ -774,7 +780,7 @@ fn line(
     now: i64,
     people: &People,
     key_off: &HashSet<Uuid>,
-    needs: &std::collections::BTreeMap<String, Need>,
+    needs: &Needs,
 ) -> Line {
     match file.file {
         Ok(listed) => {
@@ -790,8 +796,8 @@ fn line(
             } else if off && state == "awaiting_approval" {
                 "Can\u{2019}t be signed: signing key off or expired".into()
             } else {
-                match needs.get(&file.path) {
-                    Some(need) => format!("{}. {}", need.sentence(), row.note),
+                match needs.sentence(&file.path) {
+                    Some(need) => format!("{need}. {}", row.note),
                     None => row.note,
                 }
             };
@@ -931,13 +937,16 @@ pub(crate) fn view(
         .count();
     let recent = being_sent(&folder, now);
     let needs = needs(&files, key_off, recent);
+    let named = |f: &FolderFile| Some((f.file.as_ref().ok()?.intake.id, f.path.clone()));
     let unmet = files
         .iter()
         .filter_map(|f| {
-            let id = f.file.as_ref().ok()?.intake.id;
-            Some((id, f.path.clone(), needs.get(&f.path)?.sentence()))
+            let (id, path) = named(f)?;
+            Some((id, path, needs.unmet.get(&f.path)?.sentence()))
         })
         .collect();
+    let hidden = files.iter().filter(|f| needs.hidden.contains(&f.path));
+    let hidden = hidden.filter_map(named).collect();
     let short = folder.sent_at.is_none();
     let lines: Vec<Line> = files
         .into_iter()
@@ -990,6 +999,7 @@ pub(crate) fn view(
         review_key_off,
         zips,
         unmet,
+        hidden,
         filters,
         show,
         lines,

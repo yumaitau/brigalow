@@ -292,6 +292,33 @@ function Add-Finding($Rule, $Severity, $Detail, $Line, [switch]$Placed) {
     if ($findings.Contains($key)) { $findings[$key].times++ }
     else { $findings[$key] = @{ rule = $Rule; severity = $Severity; detail = $Detail; line = $Line; times = 1 } }
 }
+# A command can go over several lines.
+function Get-OneLine([string]$Text) { ($Text -replace '\s*`?\r?\n\s*', ' ').Trim() }
+# What a command was given for one of its parameters, or as the first thing without a name.
+$switches = '^(?i)(Wait|NoNewWindow|PassThru|UseNewEnvironment|LoadUserProfile|WhatIf|Confirm|Verbose|Debug)$'
+function Get-Given($Command, [string]$Parameter, [switch]$First) {
+    $elems = @($Command.CommandElements | Select-Object -Skip 1)
+    for ($i = 0; $i -lt $elems.Count; $i++) {
+        if ($elems[$i] -is [System.Management.Automation.Language.CommandParameterAst] -and $elems[$i].ParameterName -match $Parameter) { return $elems[$i].Argument ?? $elems[$i + 1] }
+    }
+    if (-not $First) { return }
+    for ($i = 0; $i -lt $elems.Count; $i++) {
+        if ($elems[$i] -isnot [System.Management.Automation.Language.CommandParameterAst]) { return $elems[$i] }
+        if (-not $elems[$i].Argument -and $elems[$i].ParameterName -notmatch $switches) { $i++ }
+    }
+}
+# The script that another copy of PowerShell is told to run. Only its name is ever shown: what's after it can be a password.
+function Add-Child([string]$Text, $Line) {
+    $text = Get-OneLine $Text
+    $start = 'Starts another copy of PowerShell'
+    if ($text -match '(?i)(?:^|[\s''"`(,])[-/\u2013\u2014\u2015]f(?:i(?:l(?:e)?)?)?(?=[\s:''"`,])[\s:''"`,+]*(.+)$') {
+        $rest = ($Matches[1] -split '\s[-/\u2013\u2014\u2015][A-Za-z]')[0]
+        $file = if ($rest -match '(?i)^(.*?\.ps1)(?![\w.])') { $Matches[1] } elseif ($rest -match '^([^\s''"`,;)]+)') { $Matches[1] }
+    } elseif ($text -match '(?i)([^\s''"`,;(]+\.ps1)(?![\w.])') { $file = $Matches[1] }
+    if ($file) { Add-Finding 'child-powershell' 'medium' "${start}: $file" $Line }
+    elseif ($text -match '\$(?!(true|false|null)\b)[\w{(]|(^|\s)@\w') { Add-Finding 'child-powershell' 'medium' "$start, with something that's worked out at run time" $Line }
+    else { Add-Finding 'child-powershell' 'medium' "$start to run a command" $Line }
+}
 foreach ($one in $early) { Add-Finding $one[0] $one[1] $one[2] $one[3] -Placed }
 foreach ($p in $problems | Select-Object -First 5) {
     # The usual cause after copying from a document. An editor shows it as a quote like any other.
@@ -1249,7 +1276,7 @@ foreach ($c in $seen.Commands) {
         } elseif (($hasPath -or ($isDot -and $raw -match '\.')) -and $raw -notmatch '^(?i)([a-z]:\\windows|\$env:(windir|systemroot))\\' -and $raw -notmatch '^[\w.]+\\\w+-\w+$') {
             Add-Finding 'can-change-things' 'medium' "Runs another file, $raw. It isn't part of this one, so it can change after this is approved" $line
         } elseif ($name -eq 'Import-Module') {
-            Add-Finding 'can-change-things' 'medium' "Loads another module: $(($text -split "`n")[0]). It isn't part of this file, so it can change after this is approved" $line
+            Add-Finding 'can-change-things' 'medium' "Loads another module: $(Get-OneLine $text). It isn't part of this file, so it can change after this is approved" $line
         } elseif ($hasPath -or $isDot -or $exists[$name] -or $name -notmatch $sounds -or $name -match $reaches) { Add-Finding 'can-change-things' 'medium' "Runs $name, which isn't on the list of commands known to be harmless" $line }
     }
     if ($plain) {
@@ -1312,7 +1339,18 @@ foreach ($c in $seen.Commands) {
             }
             if ($isEncoded -or $text -match '(?i)(?:^|[\s''"])[-/\u2013\u2014\u2015](e|ec|en|enc|enco|encod|encode|encoded|encodedc|encodedco|encodedcom|encodedcomm|encodedcomma|encodedcomman|encodedcommand)(?:[\s:''"]|$)') {
                 Add-Finding 'encoded-command' 'high' 'Starts PowerShell with a hidden, encoded command' $line
-            } else { Add-Finding 'child-powershell' 'medium' 'Starts another copy of PowerShell' $line }
+            } else { Add-Child $text $line }
+        }
+        '^Start-Process$' {
+            $what = Get-Given $c '^(?i)fi' -First
+            $shown = "$($what.Extent.Text)".Trim('"', "'")
+            if ($shown -match '(?i)(^|[\\/])(powershell|pwsh)(\.exe)?$') { Add-Child $text $line }
+            # A path can start with a variable. What matters is whether the program's own name is there to read.
+            elseif ($what -and $what -isnot [System.Management.Automation.Language.StringConstantExpressionAst] -and ($shown -split '[\\/]')[-1] -match '[$(@]') { Add-Finding 'dynamic-command' 'medium' "Starts something whose name is worked out at run time: $(Get-OneLine $shown)" $line }
+        }
+        '^(Invoke-Command|Start-Job|Start-ThreadJob)$' {
+            $what = Get-Given $c '^(?i)fi'
+            if ($what) { Add-Finding 'can-change-things' 'medium' "Runs another file, $(Get-OneLine $what.Extent.Text). It isn't part of this one, so it can change after this is approved" $line }
         }
         '^(Set|Add)-MpPreference$' { Add-Finding 'defender-tamper' 'high' 'Changes Microsoft Defender settings' $line }
         '^(certutil|bitsadmin|mshta|regsvr32|rundll32|wmic|cscript|wscript|installutil|msbuild|cmstp)(\.exe)?$' { Add-Finding 'system-tool-abuse' 'high' "Runs $name, which is often misused to load malware" $line }

@@ -1,6 +1,6 @@
 //! Which signed files of a folder load ones that aren't signed. On a computer that only runs signed scripts, a script like that
-//! stops part way, when it gets to the other file. It goes by what the checks found, so it can miss a file whose name a script
-//! works out as it runs.
+//! stops part way, when it gets to the other file. It goes by what the checks found. A name that a script works out as it runs
+//! can't be read, so then it says that it can't tell.
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 /// One file of a folder.
@@ -30,13 +30,32 @@ impl Need {
     }
 }
 /// How the checks begin when a script loads something, in `analyse.ps1`.
-const LOADS: [&str; 5] = [
+const LOADS: [&str; 6] = [
     "Runs another file, ",
     "Loads another module: ",
     "Loads other code: ",
     "Importing this module also loads ",
     "Requires another module: ",
+    "Starts another copy of PowerShell: ",
 ];
+/// How a finding ended before 1.95 when a script ran another one: `Runs Mail.ps1, which isn't on the list of commands`.
+const BEFORE: &str = ", which isn't on the list";
+/// How they begin when it can't be read what a script starts.
+/// `CHILD` by itself is from before 1.102, which didn't keep the rest.
+const HIDDEN: [&str; 4] = [
+    // From before 1.95, which didn't keep what was loaded.
+    "Runs Import-Module, which isn't on the list",
+    "Starts another copy of PowerShell, with something that's worked out",
+    "Starts something whose name is worked out at run time",
+    "Runs a command whose name is worked out at run time",
+];
+const CHILD: &str = "Starts another copy of PowerShell";
+fn unread(said: &str) -> bool {
+    let bare = said
+        .strip_prefix(CHILD)
+        .is_some_and(|r| r.is_empty() || r.starts_with(" ("));
+    bare || HIDDEN.iter().any(|h| said.starts_with(h))
+}
 /// What of that is followed by a module, which can be named without its extension.
 const MODULES: [&str; 3] = [LOADS[1], LOADS[3], LOADS[4]];
 /// What Windows checks for a signature when only signed scripts may run. It doesn't for a program or a `.cmd` file.
@@ -46,7 +65,8 @@ const CHECKED: [&str; 4] = [".ps1", ".psm1", ".psd1", ".ps1xml"];
 const TWINS: usize = 20;
 /// Whether this one could load anything, so that nothing has to be read for a file that doesn't.
 pub(crate) fn loads_any<'a>(name: &str, mut found: impl Iterator<Item = &'a str>) -> bool {
-    name.to_lowercase().ends_with(".psd1") || found.any(|f| LOADS.iter().any(|l| f.starts_with(l)))
+    let one = |f: &str| f.contains(BEFORE) || unread(f) || LOADS.iter().any(|l| f.starts_with(l));
+    name.to_lowercase().ends_with(".psd1") || found.any(one)
 }
 fn plain(path: &str) -> String {
     path.replace('/', "\\").to_lowercase()
@@ -214,7 +234,8 @@ fn place<'a>(before: &'a str, home: &str) -> (Place, Vec<&'a str>) {
         .rsplit('\\')
         .take_while(|p| !p.is_empty() && !unknown(p) && *p != "." && *p != "..")
         .collect();
-    let own = |p: &str| p == "$psscriptroot" || p == "${psscriptroot}";
+    // It can come after other words, in text that's handed to another program.
+    let own = |p: &str| p.ends_with("$psscriptroot") || p.ends_with("${psscriptroot}");
     let mut parts = path.split('\\').peekable();
     let only = parts.next_if(|p| own(p)).is_some();
     if !only && !parts.peek().is_some_and(|p| *p == "." || *p == "..") {
@@ -236,21 +257,66 @@ fn place<'a>(before: &'a str, home: &str) -> (Place, Vec<&'a str>) {
         false => (Place::Near(at), folders),
     }
 }
-/// The files that one loads.
-fn loads(i: usize, files: &[File], names: &Names) -> BTreeSet<usize> {
-    let mut all = BTreeSet::new();
+/// Whether what a script loads, in its own words, has a name that's only worked out as it runs.
+fn worked_out(how: &str, said: &str) -> bool {
+    // The first is the script itself, which is signed.
+    let known = [
+        "$pscommandpath",
+        "$myinvocation.mycommand.path",
+        "$myinvocation.mycommand.definition",
+        "$psscriptroot",
+        "${psscriptroot}",
+        "$true",
+        "$false",
+        "$null",
+    ];
+    let said = known.iter().fold(plain(said), |s, k| s.replace(k, ""));
+    let words = said.split([' ', '"', '\'', '`', '(', ')', ',', ';', '=']);
+    let mut words: Vec<_> = words.filter(|w| !w.is_empty()).collect();
+    // Of a module's command, only the module matters.
+    if how == LOADS[1] && !words.contains(&"join-path") {
+        let named = words.iter().position(|w| *w == "-name").map(|n| n + 1);
+        let first = words.iter().skip(1).position(|w| !w.starts_with('-'));
+        let which = named.or(first.map(|n| n + 1));
+        words = which
+            .and_then(|n| words.get(n))
+            .into_iter()
+            .copied()
+            .collect();
+    }
+    // One that's written out is what it loads, and any others are what it's given.
+    let named = |w: &&str| {
+        let name = leaf(w);
+        name.contains('.') && !name.contains('$') && !name.starts_with('.')
+    };
+    !words.iter().any(named) && words.iter().any(|w| leaf(w).contains('$'))
+}
+/// The files that one loads, and whether there's something it loads that can't be read.
+fn loads(i: usize, files: &[File], names: &Names) -> (BTreeSet<usize>, bool) {
+    let (mut all, mut hidden) = (BTreeSet::new(), false);
     // The checks say nothing about the usual case, a script module beside its manifest.
     let path = &names.paths[i];
     let module = path.strip_suffix(".psd1").map(|p| format!("{p}.psm1"));
     all.extend(module.and_then(|m| names.exact.get(m.as_str())));
     for said in files[i].found.iter().collect::<BTreeSet<_>>() {
-        let Some((how, said)) = LOADS.iter().find_map(|l| Some((*l, said.strip_prefix(l)?))) else {
+        let before = said
+            .strip_prefix("Runs ")
+            .and_then(|s| s.split_once(BEFORE));
+        let before = before.filter(|(name, _)| CHECKED.iter().any(|e| plain(name).ends_with(e)));
+        let now = LOADS.iter().find_map(|l| Some((*l, said.strip_prefix(l)?)));
+        let Some((how, said)) = now.or(before.map(|(name, _)| (LOADS[0], name))) else {
+            hidden |= unread(said);
             continue;
         };
         // The rest is Brigalow's own words.
-        let said = plain(said.split(". It isn't part of").next().unwrap_or(said));
+        let said = said.split(". It isn't part of").next().unwrap_or(said);
+        hidden |= worked_out(how, said);
+        // The checks keep 300 characters of each finding, so the name may have been cut off.
+        let cut = said.ends_with("...") || said.contains("... (");
+        let said = plain(said);
         let mut found = names.named(&said, MODULES.contains(&how), i);
         found.remove(&i);
+        hidden |= cut && found.is_empty();
         let most = found.values().max().copied();
         found.retain(|_, folders| Some(*folders) == most);
         // Several files can have the same name. The one beside the script is the likely one. Otherwise, only warn if none of
@@ -268,27 +334,51 @@ fn loads(i: usize, files: &[File], names: &Names) -> BTreeSet<usize> {
             all.extend(found.into_keys());
         }
     }
-    all
+    (all, hidden)
 }
-/// For each signed file that needs one that isn't, which one.
-pub(crate) fn unmet(files: &[File]) -> BTreeMap<String, Need> {
-    if files.iter().all(|f| f.signed) {
-        return BTreeMap::new();
+/// What to say about each signed file in a folder where some aren't.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Needs {
+    /// It needs one that can't be rolled out.
+    pub unmet: BTreeMap<String, Need>,
+    /// It starts something, and nobody can tell from the script what that is.
+    pub hidden: BTreeSet<String>,
+}
+impl Needs {
+    /// For the report, and for the file's own page.
+    pub(crate) fn sentence(&self, path: &str) -> Option<String> {
+        let hidden = || self.hidden.contains(path).then(|| CANT_TELL.to_string());
+        self.unmet.get(path).map(Need::sentence).or_else(hidden)
     }
+}
+pub(crate) const CANT_TELL: &str =
+    "Starts something whose name isn\u{2019}t written in it, so Brigalow can\u{2019}t tell whether it needs one that isn\u{2019}t signed";
+/// For each signed file that needs one that isn't, which one.
+#[cfg(test)]
+fn unmet(files: &[File]) -> BTreeMap<String, Need> {
+    needs(files).unmet
+}
+pub(crate) fn needs(files: &[File]) -> Needs {
     let paths: Vec<String> = files.iter().map(|f| plain(f.path)).collect();
+    let missing = |i: &usize| !files[*i].signed && CHECKED.iter().any(|e| paths[*i].ends_with(e));
+    // When everything can be rolled out, it doesn't matter what loads what.
+    if !(0..files.len()).any(|i| missing(&i)) {
+        return Needs::default();
+    }
+    let mut hidden = BTreeSet::new();
     let names = Names::new(&paths);
     let mut loaded_by: Vec<Vec<usize>> = vec![vec![]; files.len()];
     for i in (0..files.len()).filter(|i| files[*i].signed) {
-        for n in loads(i, files, &names) {
-            loaded_by[n].push(i);
+        let (all, unread) = loads(i, files, &names);
+        all.into_iter().for_each(|n| loaded_by[n].push(i));
+        if unread {
+            hidden.insert(files[i].path.to_string());
         }
     }
     // Backwards from the ones that aren't signed, so each file gets the nearest, and scripts that load each other don't matter.
     let mut out: BTreeMap<String, Need> = BTreeMap::new();
-    let mut next: VecDeque<(usize, usize)> = (0..files.len())
-        .filter(|i| !files[*i].signed && CHECKED.iter().any(|e| paths[*i].ends_with(e)))
-        .map(|i| (i, i))
-        .collect();
+    let mut next: VecDeque<(usize, usize)> =
+        (0..files.len()).filter(missing).map(|i| (i, i)).collect();
     while let Some((n, unsigned)) = next.pop_front() {
         for i in &loaded_by[n] {
             if out.contains_key(files[*i].path) {
@@ -303,7 +393,9 @@ pub(crate) fn unmet(files: &[File]) -> BTreeMap<String, Need> {
             next.push_back((*i, unsigned));
         }
     }
-    out
+    // Whoever has to wait for another file anyway doesn't need to hear this too.
+    hidden.retain(|path| !out.contains_key(path));
+    Needs { unmet: out, hidden }
 }
 #[cfg(test)]
 mod tests {
@@ -464,6 +556,80 @@ mod tests {
             let said = format!("\"$PSScriptRoot\\{other}\"");
             assert_eq!(needs(&said, "All.ps1", &[other], &[]), None);
         }
+    }
+    /// The ordinary ways to start another script, word for word as `analyse.ps1` gives them.
+    #[test]
+    fn at_fld_10_scripts_started_with_powershell_count_and_hidden_names_say_so() {
+        let look = |said: &str| {
+            let files = [
+                file("Start.ps1", true, &[said]),
+                file("lib/Step2.ps1", false, &[]),
+            ];
+            let all = needs(&files);
+            (all.unmet.len(), all.hidden.len())
+        };
+        for said in [
+            r"$PSScriptRoot\lib\Step2.ps1",
+            r"$here\lib\Step2.ps1",
+            r"$PSScriptRoot + '\lib\Step2.ps1",
+            r"(Join-Path $PSScriptRoot 'lib\Step2.ps1",
+        ] {
+            let said = format!("Starts another copy of PowerShell: {said}");
+            assert_eq!(look(&said), (1, 0), "{said}");
+        }
+        // A project that was open during an upgrade has the words of the old version.
+        let old =
+            "Runs Step2.ps1, which isn't on the list of commands known to be harmless (2 times)";
+        assert_eq!(look(old), (1, 0));
+        let job = format!("Runs another file, \"$PSScriptRoot\\lib\\Step2.ps1\"{REST}");
+        assert_eq!(look(&job), (1, 0));
+        // Nobody can tell what these start, so nothing here may look as if somebody could.
+        for said in [
+            "Starts another copy of PowerShell: $next",
+            "Starts another copy of PowerShell: $PSScriptRoot\\$name.ps1",
+            "Starts another copy of PowerShell",
+            "Starts another copy of PowerShell (3 times)",
+            "Starts another copy of PowerShell, with something that's worked out at run time",
+            &format!("Loads another module: Import-Module -Force -Name $module{REST}"),
+            &format!(
+                "Runs another file, \"$PSScriptRoot\\{}...",
+                "long\\".repeat(60)
+            ),
+            "Runs Import-Module, which isn't on the list of commands known to be harmless",
+            "Starts something whose name is worked out at run time: Start-Process $tool",
+            "Runs a command whose name is worked out at run time",
+            &format!("Runs another file, \"$PSScriptRoot\\steps\\$step.ps1\"{REST}"),
+            &format!("Loads another module: Import-Module $module{REST}"),
+        ] {
+            assert_eq!(look(said), (0, 1), "{said}");
+        }
+        // These are written out, and are something else.
+        for said in [
+            "Starts another copy of PowerShell: C:\\Tools\\Other.ps1",
+            "Starts another copy of PowerShell to run a command",
+            "Starts another copy of PowerShell: $PSCommandPath",
+            &format!("Loads another module: Import-Module ActiveDirectory -Verbose:$VerbosePreference{REST}"),
+            &format!("Runs another file, $tools\\setup.exe{REST}"),
+            &format!("Loads another module: Import-Module ActiveDirectory -Force:$true{REST}"),
+        ] {
+            assert_eq!(look(said), (0, 0), "{said}");
+        }
+        // It only matters while something isn't signed.
+        let said = "Runs a command whose name is worked out at run time";
+        assert_eq!(needs(&[file("Start.ps1", true, &[said])]), Needs::default());
+    }
+    /// All of this goes by the checks' own words, so they can't change without it.
+    #[test]
+    fn at_fld_10_the_checks_still_say_it_in_these_words() {
+        let checks = include_str!("../../../deploy/sandbox/analyse.ps1");
+        let checks = checks.replace("${start}", CHILD).replace("$start", CHILD);
+        for words in LOADS.iter().chain(&HIDDEN[1..]) {
+            assert!(
+                checks.contains(&format!("\"{words}")) || checks.contains(&format!("'{words}")),
+                "{words}"
+            );
+        }
+        assert!(checks.contains(". It isn't part of this"));
     }
     #[test]
     fn at_fld_10_a_big_folder_made_to_be_slow_is_quick() {

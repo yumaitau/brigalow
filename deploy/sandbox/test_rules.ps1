@@ -549,6 +549,29 @@ foreach ($code in $secrets) {
     # Findings are shown to everyone who can open the file, and go in emails and logs.
     if ("$($found.detail)" -match 'Winter|Ab3Ab3|EXAMPLE') { $failed++; 'A finding repeated the password' }
 }
-$total = 4 + $secrets.Count + $reads.Count + $notJustReads.Count + $clean.Count + $review.Count + $tricks.Count + $block.Count + $loads.Count + $plain.Count + $layouts.Count + $riskyLayouts.Count + $blockedLayouts.Count
+# The page about a folder goes by these words (`needs.rs`), and nothing after a script's name may be repeated.
+$starts = [ordered]@{
+    'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\lib\Two.ps1" -Password Hunter22' = 'Starts another copy of PowerShell: $PSScriptRoot\lib\Two.ps1'
+    'pwsh -f .\Two.ps1 Hunter22' = 'Starts another copy of PowerShell: .\Two.ps1'
+    'Start-Process -Wait -NoNewWindow powershell.exe -ArgumentList "-NoProfile -File `"$PSScriptRoot\Two.ps1`" -Key Hunter22"' = 'Starts another copy of PowerShell: $PSScriptRoot\Two.ps1'
+    'Start-Process -Verb RunAs -FilePath "$PSHOME\powershell.exe" -ArgumentList ''-File'', "$here\Two.ps1", ''Hunter22''' = 'Starts another copy of PowerShell: $here\Two.ps1'
+    'powershell -File (Join-Path $PSScriptRoot ''Two.ps1'') Hunter22' = 'Starts another copy of PowerShell: (Join-Path $PSScriptRoot ''Two.ps1'
+    'powershell -File $next Hunter22' = 'Starts another copy of PowerShell: $next'
+    'powershell .\Two.ps1 Hunter22' = 'Starts another copy of PowerShell: .\Two.ps1'
+    'Start-Process powershell $list' = "Starts another copy of PowerShell, with something that's worked out at run time"
+    'powershell -Command "Get-Date; Hunter22"' = 'Starts another copy of PowerShell to run a command'
+    'Start-Process -Wait $tool -ArgumentList Hunter22' = 'Starts something whose name is worked out at run time: $tool'
+    'Start-Job -FilePath "$PSScriptRoot\Two.ps1" -ArgumentList Hunter22' = 'Runs another file, "$PSScriptRoot\Two.ps1". It isn''t part of this one, so it can change after this is approved'
+    'Start-Process "$env:windir\System32\notepad.exe" Hunter22' = ''
+    'Start-Process "$PSScriptRoot\setup.exe" -Wait' = ''
+}
+foreach ($code in $starts.Keys) {
+    $path = Join-Path ([IO.Path]::GetTempPath()) 'starts.ps1'
+    [IO.File]::WriteAllText($path, $code); $found = @((& "$PSScriptRoot/analyse.ps1" $path | ConvertFrom-Json).findings)
+    $said = @($found.detail | Where-Object { $_ -match '^(Starts |Runs another file)' }) -join ' | '
+    if ($said -cne $starts[$code] -or -not ($found | Where-Object severity -in 'medium', 'high')) { $failed++; "WRONG WORDS: $code`n  $said" }
+    if ("$($found.detail)" -match 'Hunter22') { $failed++; "A finding repeated what a script was given: $code" }
+}
+$total = $starts.Count + 4 + $secrets.Count + $reads.Count + $notJustReads.Count + $clean.Count + $review.Count + $tricks.Count + $block.Count + $loads.Count + $plain.Count + $layouts.Count + $riskyLayouts.Count + $blockedLayouts.Count
 Write-Output "$($total - $failed) of $total script rules correct"
 exit [int]($failed -gt 0)
