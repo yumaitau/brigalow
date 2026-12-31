@@ -504,14 +504,17 @@ mod tests {
             use brigalow_core::TrustTier;
             openssl(dir, "x509 -in root.pem -outform DER -out root.der");
             let root = [std::fs::read(dir.join("root.der")).unwrap()];
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_secs();
+            // Read each time, because a certificate made after this second isn't valid in it yet.
+            let now = || {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs()
+            };
             let mut path = chain(p7b).unwrap();
             let public = leaf_public_key(&path).unwrap();
             assert_eq!(
-                validate_chain(&public, &path, &root, now).unwrap(),
+                validate_chain(&public, &path, &root, now()).unwrap(),
                 TrustTier::Private
             );
             for (usage, allowed) in [("codeSigning", true), ("serverAuth", false)] {
@@ -523,7 +526,7 @@ mod tests {
                 openssl(dir, "x509 -req -in mid.csr -CA root.pem -CAkey root.key -set_serial 4 -days 2 -extfile eku.ext -outform DER -out eku.der");
                 path[1] = std::fs::read(dir.join("eku.der")).unwrap();
                 assert_eq!(
-                    validate_chain(&public, &path, &root, now).is_ok(),
+                    validate_chain(&public, &path, &root, now()).is_ok(),
                     allowed,
                     "{usage}"
                 );
