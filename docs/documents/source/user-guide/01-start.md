@@ -571,9 +571,10 @@ A script can be harmless in every line you see, and still do what another file s
 
 ![An approved script uses a file with this name](images/loaded-by.png){.part}
 
-- **You're asked once for each version.** Sending exactly the same file again doesn't come back to you.
-- **It goes by the file's name, in the same project.** Another team's `Common.ps1` can come to you as well. Names that say what they're for, such as `Payroll-Common.ps1`, avoid that.
-- **It can't see a name that isn't written in the script,** such as `. $file` in a loop over a folder. Treat a script like that as if everything in the folder were part of it.
+- **You're asked once for each version.** After you approve one, exactly the same file doesn't come back to you.
+- **It looks for the file's name in the approved scripts of the same project,** and follows a module's manifest. So another team's `Common.ps1` can come to you as well, and so can a file that's only mentioned in a comment. Names that say what they're for, such as `Payroll-Common.ps1`, avoid most of that.
+- **It can't see a name that isn't written in the script,** such as `. $file` in a loop over a folder, or one that's put together from parts. Treat a script like that as if everything in the folder were part of it.
+- **Once Brigalow has deleted its copy of an approved script,** it only goes by what the checks noted. That has the scripts and modules it loads, but not settings files (`.psd1`) that it reads.
 - **A signature doesn't cover a file's name.** Someone who can change files where the script runs could rename another signed file, or put back an older one. So limit who can change that folder. For a script that deletes or overwrites, ask for the other file's code to go in the script itself.
 
 ## If it's an older version, or like one that was stopped

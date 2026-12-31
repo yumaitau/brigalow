@@ -483,6 +483,12 @@ pub(crate) async fn an_author_can_take_one_back(
     // Once the other one is signed, there's nothing left to say.
     let fixed: &'static [u8] = b"Write-Output 'right server'\r\n";
     let fixed = put("Wrong.ps1", fixed).await;
+    // AT-SCR-29: an approved script runs it, so a person reads it, although nothing in it is risky.
+    assert_eq!(
+        settle(f, author, fixed).await["status"],
+        "awaiting_approval"
+    );
+    assert_eq!(super::approve_in_browser(f, reviewer, fixed).await.0, 303);
     assert_eq!(settle(f, author, fixed).await["status"], "signed");
     for place in [&at, &report, &own, &path] {
         let (status, said) = text(f, author, place).await;

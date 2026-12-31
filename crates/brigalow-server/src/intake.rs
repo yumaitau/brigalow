@@ -910,6 +910,14 @@ async fn process(
                 .map(|found| (report, verdict.with(found), compared))
         }
     };
+    // Last, because it only matters for a file that nobody would read otherwise.
+    let outcome = match outcome {
+        Ok((report, verdict, compared)) if verdict.route == Route::Sign => {
+            settled(in_time(changes_an_approved_one(&tenant, &record)).await)?
+                .map(|found| (report, verdict.with(found), compared))
+        }
+        other => other,
+    };
     if let Err(why) = &outcome {
         // The page only says that the checks couldn't finish. Whoever runs the server needs to know which part of them.
         tracing::warn!(id = %record.id, %why, "a file's checks couldn't finish");
@@ -1052,48 +1060,109 @@ async fn stopped_before(
             "This is exactly a version that was signed before, and a newer one has been signed since. Signing this would bring the old one back",
         ));
     }
-    if changes_an_approved_one(tenant, record)
-        .await
-        .map_err(stop("stopped_check_failed"))?
-    {
-        found.push(person(
-            "used-by-approved",
-            "A script that needs a person\u{2019}s approval uses a file with this name. A change here can change what that script does",
-        ));
-    }
     Ok(found)
 }
-/// Scripts that load a file with this one's name, and that a person approved, or is being asked to. When each was signed, if it was.
+/// A script that uses a file, and that a person approved or is being asked to.
+struct LoadedBy {
+    id: Uuid,
+    name: String,
+    approved: bool,
+    signed: Option<i64>,
+}
+/// Every script like that. A module's manifest needs no person itself, so whatever uses that uses this file too.
 async fn loaded_by(
     tenant: &brigalow_store::Tenant,
     record: &Intake,
-) -> std::result::Result<Vec<(Uuid, String, Option<i64>)>, brigalow_store::Error> {
+) -> std::result::Result<Vec<LoadedBy>, brigalow_store::Error> {
     if intake::kind(&record.name) != Kind::Script {
         return Ok(vec![]);
     }
-    let name = record.name.to_lowercase();
-    let mut out = vec![];
-    for (other, signed) in tenant.may_load(record.id).await? {
-        let (_, found) = other.starts();
-        if crate::needs::names(&found).contains(&name) {
-            out.push((other.id, other.name, signed));
+    let mut names = vec![record.name.to_lowercase()];
+    names.extend(
+        tenant
+            .manifests_naming(record.project, &record.name)
+            .await?,
+    );
+    // The module beside a manifest has its name, and the checks don't mention that.
+    names.extend(names[0].strip_suffix(".psm1").map(|n| format!("{n}.psd1")));
+    let mut out: Vec<LoadedBy> = vec![];
+    for name in names {
+        for by in tenant.may_load(record.project, record.id, &name).await? {
+            let known = out.iter().any(|o| o.id == by.intake.id);
+            let (_, found) = by.intake.starts();
+            if !known && (by.named || crate::needs::loads_this(&found, &name)) {
+                out.push(LoadedBy {
+                    id: by.intake.id,
+                    approved: by.approved,
+                    signed: by.signed,
+                    name: by.intake.name,
+                });
+            }
         }
     }
     Ok(out)
 }
-/// Whether this would change what an approved script does, with nobody reading it. Exactly the same file as before changes
-/// nothing. While that script still waits for a person, only a file that has already changed counts: the first ones usually
-/// come together, and the script's page says which of them nobody has read.
+/// Whether signing this with nobody reading it could change what an approved script does. While that script still waits for a
+/// person, only a file that has already changed counts: the first ones usually come together, and the script's page says which of
+/// them nobody has read.
 async fn changes_an_approved_one(
     tenant: &brigalow_store::Tenant,
     record: &Intake,
-) -> std::result::Result<bool, brigalow_store::Error> {
-    let by = loaded_by(tenant, record).await?;
-    if by.is_empty() {
-        return Ok(false);
+) -> std::result::Result<Vec<intake::Finding>, Stop> {
+    let failed = stop("stopped_check_failed");
+    let (known, changed) = tenant
+        .known_under_its_name(record.id)
+        .await
+        .map_err(&failed)?;
+    if known {
+        return Ok(vec![]);
     }
-    let (same, changed) = tenant.signed_under_its_name(record.id).await?;
-    Ok(!same && (changed || by.iter().any(|(.., signed)| signed.is_some())))
+    let by = loaded_by(tenant, record).await.map_err(&failed)?;
+    if !by.iter().any(|by| by.approved || changed) {
+        return Ok(vec![]);
+    }
+    Ok(vec![intake::Finding {
+        rule: "used-by-approved".into(),
+        severity: intake::Severity::Medium,
+        detail: "A script that needs a person\u{2019}s approval uses a file with this name. A change here can change what that script does".into(),
+        line: None,
+    }])
+}
+/// Signed files that a waiting script may use and that nobody has ever read, by where they are. A manifest is followed to what it
+/// brings.
+async fn never_read(
+    tenant: &brigalow_store::Tenant,
+    record: &Intake,
+    content: &[u8],
+) -> std::result::Result<Vec<(Uuid, String)>, brigalow_store::Error> {
+    if intake::kind(&record.name) != Kind::Script {
+        return Ok(vec![]);
+    }
+    let code = |bytes: &[u8]| String::from_utf8_lossy(bytes).replace('\0', "");
+    let (_, found) = record.starts();
+    let mut names = crate::needs::names(&found);
+    names.extend(crate::needs::names_in(&code(content)));
+    let manifest = |n: &String| n.strip_suffix(".psd1").map(|n| format!("{n}.psm1"));
+    let beside: Vec<String> = names.iter().filter_map(manifest).collect();
+    names.extend(beside);
+    let ask = |names: std::collections::BTreeSet<String>| {
+        names.into_iter().take(2000).collect::<Vec<_>>()
+    };
+    let mut files = tenant.newest_named(record.project, &ask(names)).await?;
+    let mut more = std::collections::BTreeSet::new();
+    let manifests = files
+        .iter()
+        .filter(|f| f.place.to_lowercase().ends_with(".psd1"));
+    for file in manifests.take(20) {
+        if let Some((_, Some(content))) = tenant.intake(file.id).await? {
+            more.extend(crate::needs::names_in(&code(&content)));
+        }
+    }
+    files.extend(tenant.newest_named(record.project, &ask(more)).await?);
+    files.retain(|f| !f.read && f.id != record.id);
+    files.sort_by_key(|f| (f.place.to_lowercase(), f.id));
+    files.dedup_by_key(|f| f.id);
+    Ok(files.into_iter().map(|f| (f.id, f.place)).collect())
 }
 /// A file somebody stopped, which all the code in another one is in. `why` is for reviewers only.
 pub(crate) struct Stopped {
@@ -2370,12 +2439,10 @@ async fn page(
         let by = loaded_by(&tenant, &listed.intake).await?;
         let by = by
             .into_iter()
-            .filter_map(|(id, name, at)| Some((id, name, When(at?))));
+            .filter_map(|b| Some((b.id, b.name, When(b.signed?))));
         page.loaded_by = by.take(10).collect();
-        let (_, found) = listed.intake.starts();
-        let names: Vec<String> = crate::needs::names(&found).into_iter().collect();
-        if !names.is_empty() {
-            page.never_read = tenant.never_read(listed.intake.project, &names).await?;
+        if let Ok(bytes) = content(&state, p, id).await {
+            page.never_read = never_read(&tenant, &listed.intake, &bytes).await?;
         }
     }
     if page.can_decide {

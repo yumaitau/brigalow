@@ -118,6 +118,66 @@ pub(crate) async fn a_changed_helper_needs_a_person(f: &Fixture, reviewer: &Who)
     assert_eq!(state(again).await, "signed");
     let free = send(f, author, "My-Get-Folders.ps1", b"Write-Output 'mine'\r\n").await;
     assert_eq!(state(free).await, "signed");
+    // However the script names it: a settings file, or a module that only a manifest mentions. Nobody has to read the manifest.
+    for (file, manifest, main) in [
+        (
+            "Old-Settings.psd1",
+            None,
+            &b"RISKY reads .\\Old-Settings.psd1\r\n"[..],
+        ),
+        (
+            "Inner-Paths.psm1",
+            Some(&b"@{ NestedModules = 'Inner-Paths.psm1' }\r\n"[..]),
+            b"RISKY imports .\\Outer-Paths.psd1\r\n",
+        ),
+    ] {
+        let old = send(f, author, file, b"@{ Path = 'C:\\Temp' }\r\n").await;
+        assert_eq!(state(old).await, "signed", "{file}");
+        if let Some(manifest) = manifest {
+            let outer = send(f, author, "Outer-Paths.psd1", manifest).await;
+            assert_eq!(state(outer).await, "signed");
+        }
+        let main = send(f, author, &format!("Use-{file}.ps1"), main).await;
+        assert_eq!(state(main).await, "awaiting_approval");
+        let seen = read(reviewer, main).await;
+        assert!(seen.contains(&format!("scripts/{old}\">{file}")), "{file}");
+        assert_eq!(approve_in_browser(f, reviewer, main).await.0, 303);
+        assert_eq!(state(main).await, "signed");
+        let new = send(f, author, file, b"@{ Path = 'C:\\Data' }\r\n").await;
+        assert_eq!(state(new).await, "awaiting_approval", "{file}");
+        withdraw_waiting(f, new).await;
+    }
+    // Something that was signed unread in another folder isn't known in this one.
+    let project = f.objects[0][0];
+    let put = |folder: Uuid, path: &'static str, content: &'static [u8]| async move {
+        let sent = super::folders::add(f, author, folder, path, Ok(content))
+            .await
+            .1;
+        assert_eq!(sent["result"], "sent", "{sent}");
+        let files = f.store.tenant(org).folder_files(folder).await.unwrap();
+        let file = files.into_iter().find(|x| x.path == path).unwrap().file;
+        let id = file.ok().unwrap().intake.id;
+        (id, settle(f, author, id).await["status"].clone())
+    };
+    let make = |name: &'static str| async move {
+        let (_, made) = super::folders::create(f, author, &author.1, project, name).await;
+        made["id"].as_str().unwrap().parse::<Uuid>().unwrap()
+    };
+    let (good, bad): (&[u8], &[u8]) = (
+        b"Write-Output 'C:\\Good'\r\n",
+        b"Write-Output 'C:\\Bad'\r\n",
+    );
+    let first = make("Places").await;
+    assert_eq!(put(first, "x/Where.ps1", bad).await.1, "signed");
+    assert_eq!(put(first, "lib/Where.ps1", good).await.1, "signed");
+    let (uses, _) = put(first, "Use-Where.ps1", b"# RUNS .\\lib\\Where.ps1\r\n").await;
+    assert_eq!(approve_in_browser(f, reviewer, uses).await.0, 303);
+    let next = make("Places again").await;
+    assert_eq!(put(next, "lib/Where.ps1", good).await.1, "signed");
+    let last = make("Places at last").await;
+    let (swapped, status) = put(last, "lib/Where.ps1", bad).await;
+    assert_eq!(status, "awaiting_approval");
+    withdraw_waiting(f, swapped).await;
     // Nor once nobody should use that script any more.
     let stop = f.store.tenant(org);
     stop.stop_signed("helper-admin", main, "Not used any more")

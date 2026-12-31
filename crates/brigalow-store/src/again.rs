@@ -107,6 +107,23 @@ pub struct Looked {
     pub unread: i64,
 }
 
+/// A script that may load another file.
+pub struct Loader {
+    pub intake: Intake,
+    /// Whether a person has approved it. It may still be waiting for its signature.
+    pub approved: bool,
+    pub signed: Option<i64>,
+    /// Whether the script itself has the other file's name in it.
+    pub named: bool,
+}
+/// The newest signed file in one place.
+pub struct NamedFile {
+    pub id: Uuid,
+    /// Where it was in its folder, or its name if it came by itself.
+    pub place: String,
+    /// Whether a person has read exactly this file.
+    pub read: bool,
+}
 /// One that someone has said nobody should use.
 pub struct StoppedFile {
     pub id: Uuid,
@@ -470,40 +487,80 @@ impl Tenant {
         };
         Ok(rows.into_iter().map(file).collect())
     }
-    /// Scripts in the same project that may load this one: their records mention its name, and a person approved them or is being
-    /// asked to. Each with when it was signed, if it was. The caller reads what the checks really said.
-    pub async fn may_load(&self, id: Uuid) -> Result<Vec<(Intake, Option<i64>)>, Error> {
+    /// Scripts in a project that may load a file with this name: a person approved them or is being asked to, and either what the
+    /// checks said or the script itself mentions it. The caller reads what the checks really said.
+    pub async fn may_load(
+        &self,
+        project: Uuid,
+        but: Uuid,
+        name: &str,
+    ) -> Result<Vec<Loader>, Error> {
+        let name = name.to_lowercase();
+        let stem = name
+            .rsplit_once('.')
+            .map_or(name.as_str(), |(stem, _)| stem);
+        // A name can only have letters, digits and a few signs, and these are the ones that mean something in a pattern.
+        let mut plain = String::new();
+        for c in name.chars() {
+            if matches!(c, '.' | '(' | ')') {
+                plain.push('\\');
+            }
+            plain.push(c);
+        }
         let mut tx = self.begin().await?;
-        let rows: Vec<(Json<Intake>, Option<i64>)> = sqlx::query_as(
-            "SELECT i.record - 'report', CASE WHEN r.state='signed' THEN floor(extract(epoch FROM r.closed_at))::bigint END
-             FROM brigalow.script_intakes n
-             JOIN brigalow.script_intakes i ON i.org_id=n.org_id AND i.project_id=n.project_id AND i.id<>n.id
+        // Text is stored as it was sent. In one that uses two bytes for a letter, every other byte is nothing.
+        let rows: Vec<(Json<Intake>, bool, Option<i64>, bool)> = sqlx::query_as(
+            "SELECT i.record - 'report', r.state<>'awaiting_approval',
+                    CASE WHEN r.state='signed' THEN floor(extract(epoch FROM r.closed_at))::bigint END, t.named
+             FROM brigalow.script_intakes i
              JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
              LEFT JOIN brigalow.rechecks c ON c.org_id=i.org_id AND c.intake_id=i.id
-             WHERE n.org_id=$1 AND n.id=$2 AND ((r.state='signed' AND r.by_a_person) OR r.state='awaiting_approval')
+             CROSS JOIN LATERAL (SELECT replace(replace(lower(encode(coalesce(i.content,''),'escape')),'\\000',''),'`','') AS code,
+                                        replace(lower(concat(i.record->'verdict'->'reasons', i.record->'starts')),'`','') AS said) x
+             CROSS JOIN LATERAL (SELECT CASE WHEN strpos(x.code,$4)=0 THEN false
+                 ELSE x.code ~ ('(^|[^[:alnum:]_.-]|\\\\[0-3][0-7][0-7])'||$5||'($|[^[:alnum:]_-])') END AS named) t
+             WHERE i.org_id=$1 AND i.project_id=$2 AND i.id<>$3
+               AND ((r.by_a_person AND r.state IN ('signed','signing','gating')) OR r.state='awaiting_approval')
+               AND lower(i.record->>'name') ~ '[.]ps(1|m1|d1)$'
                AND c.stopped_reason IS NULL AND c.found->>'concern' IS DISTINCT FROM 'harmful'
-               AND strpos(lower(concat(i.record->'verdict'->'reasons', i.record->'starts')),
-                          lower(regexp_replace(n.record->>'name', '[.][^.]*$', ''))) > 0
-             ORDER BY r.state='signed' DESC, r.closed_at DESC, i.id LIMIT 500",
+               AND (t.named OR strpos(x.said,$6)>0 OR x.said ~ '(another (file|module|copy)|other code)[^\n]*([*?]|[.][.][.])')
+             ORDER BY t.named DESC, r.state='signed' DESC, r.closed_at DESC, i.id LIMIT 1000",
         )
         .bind(self.org_id)
-        .bind(id)
+        .bind(project)
+        .bind(but)
+        .bind(&name)
+        .bind(&plain)
+        .bind(stem)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(rows.into_iter().map(|(i, at)| (i.0, at)).collect())
+        let loader =
+            |(intake, approved, signed, named): (Json<Intake>, bool, Option<i64>, bool)| Loader {
+                intake: intake.0,
+                approved,
+                signed,
+                named,
+            };
+        Ok(rows.into_iter().map(loader).collect())
     }
-    /// Whether exactly this file has been signed before under its name in this project, and whether another one has.
-    pub async fn signed_under_its_name(&self, id: Uuid) -> Result<(bool, bool), Error> {
+    /// Whether this file is nothing new under its name, and whether another one was signed in its place before. It's nothing new if
+    /// a person has read exactly this file, or if it's the newest one signed in the same place.
+    pub async fn known_under_its_name(&self, id: Uuid) -> Result<(bool, bool), Error> {
         let mut tx = self.begin().await?;
         let row = sqlx::query_as(
-            "SELECT coalesce(bool_or(i.record->>'sha256'=n.record->>'sha256'), false),
-                    coalesce(bool_or(i.record->>'sha256'<>n.record->>'sha256'), false)
-             FROM brigalow.script_intakes n
-             JOIN brigalow.script_intakes i ON i.org_id=n.org_id AND i.project_id=n.project_id AND i.id<>n.id
-                  AND lower(i.record->>'name')=lower(n.record->>'name')
-             JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id AND r.state='signed'
-             WHERE n.org_id=$1 AND n.id=$2",
+            "WITH before AS (
+                 SELECT i.record->>'sha256'=n.record->>'sha256' AS same, r.by_a_person OR (c.read_at IS NOT NULL AND c.stopped_reason IS NULL) AS read,
+                        lower(coalesce(i.folder_path,i.record->>'name'))=lower(coalesce(n.folder_path,n.record->>'name')) AS here, i.created_at, i.id
+                 FROM brigalow.script_intakes n
+                 JOIN brigalow.script_intakes i ON i.org_id=n.org_id AND i.project_id=n.project_id AND i.id<>n.id
+                      AND lower(i.record->>'name')=lower(n.record->>'name')
+                 JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id AND r.state='signed'
+                 LEFT JOIN brigalow.rechecks c ON c.org_id=i.org_id AND c.intake_id=i.id
+                 WHERE n.org_id=$1 AND n.id=$2)
+             SELECT coalesce((SELECT bool_or(same AND read) FROM before), false)
+                    OR coalesce((SELECT same FROM before WHERE here ORDER BY created_at DESC, id DESC LIMIT 1), false),
+                    EXISTS (SELECT 1 FROM before WHERE here AND NOT same)",
         )
         .bind(self.org_id)
         .bind(id)
@@ -512,22 +569,26 @@ impl Tenant {
         tx.commit().await?;
         Ok(row)
     }
-    /// For each of these names, the newest signed file in a project, if nobody has ever read it.
-    pub async fn never_read(
+    /// The newest signed file with each of these names, in each place in a project. Whether a person has read exactly that file
+    /// goes for every copy of it with that name.
+    pub async fn newest_named(
         &self,
         project: Uuid,
         names: &[String],
-    ) -> Result<Vec<(Uuid, String)>, Error> {
+    ) -> Result<Vec<NamedFile>, Error> {
         let mut tx = self.begin().await?;
-        let rows = sqlx::query_as(
-            "SELECT id, name FROM (
-                 SELECT DISTINCT ON (lower(i.record->>'name')) i.id, i.record->>'name' AS name, r.by_a_person OR c.read_at IS NOT NULL AS read
+        let rows: Vec<(Uuid, String, bool)> = sqlx::query_as(
+            "WITH all_named AS (
+                 SELECT i.id, lower(i.record->>'name') AS name, coalesce(i.folder_path, i.record->>'name') AS place, i.created_at,
+                        bool_or(r.by_a_person OR c.read_at IS NOT NULL)
+                            OVER (PARTITION BY lower(i.record->>'name'), i.record->>'sha256') AS read,
+                        c.stopped_reason IS NOT NULL OR c.found->>'concern'='harmful' AS bad
                  FROM brigalow.script_intakes i
                  JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id AND r.state='signed'
                  LEFT JOIN brigalow.rechecks c ON c.org_id=i.org_id AND c.intake_id=i.id
-                 WHERE i.org_id=$1 AND i.project_id=$2 AND lower(i.record->>'name')=ANY($3)
-                 ORDER BY lower(i.record->>'name'), i.created_at DESC, i.id) newest
-             WHERE NOT read ORDER BY lower(name) LIMIT 50",
+                 WHERE i.org_id=$1 AND i.project_id=$2 AND lower(i.record->>'name')=ANY($3))
+             SELECT DISTINCT ON (lower(place)) id, place, read FROM all_named WHERE bad IS NOT TRUE
+             ORDER BY lower(place), created_at DESC, id DESC LIMIT 200",
         )
         .bind(self.org_id)
         .bind(project)
@@ -535,7 +596,26 @@ impl Tenant {
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(rows)
+        let file = |(id, place, read)| NamedFile { id, place, read };
+        Ok(rows.into_iter().map(file).collect())
+    }
+    /// Signed manifests in a project that mention a file with this name, by their own names. Nobody may have read them.
+    pub async fn manifests_naming(&self, project: Uuid, name: &str) -> Result<Vec<String>, Error> {
+        let mut tx = self.begin().await?;
+        let names = sqlx::query_scalar(
+            "SELECT DISTINCT lower(i.record->>'name') FROM brigalow.script_intakes i
+             JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id AND r.state IN ('signed','signing','gating')
+             WHERE i.org_id=$1 AND i.project_id=$2 AND lower(i.record->>'name') LIKE '%.psd1' AND i.content IS NOT NULL
+               AND strpos(replace(replace(lower(encode(i.content,'escape')),'\\000',''),'`',''), $3) > 0
+             ORDER BY 1 LIMIT 50",
+        )
+        .bind(self.org_id)
+        .bind(project)
+        .bind(name.to_lowercase())
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(names)
     }
     /// Whether this is exactly a version that was signed before, and a different one that was sent later has been signed
     /// under its name.

@@ -1802,7 +1802,9 @@ if ($formatting) {
 # Brigalow accepts 200 findings. Put the worst first, so padding a script with small ones can't push a
 # serious one off the end, and say so when there were more.
 $order = @{ high = 0; medium = 1; low = 2; info = 3 }
-$sorted = @($findings.Values | Sort-Object -Stable { $order[$_.severity] })
+# Among equals, what the script loads comes first: a person is asked about those files when they change.
+$loads = '^(Runs another file|Loads another module|Loads other code|Starts another copy of PowerShell|Requires another module|Importing this module)'
+$sorted = @($findings.Values | Sort-Object -Stable { $order[$_.severity] }, { $_.detail -notmatch $loads })
 $kept = @($sorted | Select-Object -First 190 | ForEach-Object {
     $detail = if ($_.times -gt 1) { "$($_.detail) ($($_.times) times)" } else { $_.detail }
     [ordered]@{ rule = $_.rule; severity = $_.severity; detail = $detail; line = $_.line }
