@@ -32,7 +32,7 @@ Assessors often ask for this first. **Signed files** lists every file Brigalow h
 1.  Open **Scripts** and choose **Signed files** at the top.
 2.  Choose **Automatic checks only** for files nobody read before they were signed, or **Approved by a person** for the rest.
 3.  To look at a period, set **From** and **To** before you search. You can also search for a file’s name, a ticket number, the person who uploaded it, or a pipeline’s repository. If you have a copy from a computer, search for its SHA-256 from `Get-FileHash`. That finds the original or the signed copy, unless someone has changed the file since. Files signed for a build system aren’t on this list.
-4.  Choose **Download for Excel** for everything the search found. It has the approvers’ full names, the ticket number, what the checks found, when it was last checked again, and the fingerprint of each original. Near the end are the rules each file was signed under: **Policy**, **Approvals needed**, and **What was signed without a person then**, which says **Not known** for files from before version 1.85. Then **Downloaded by** has everybody who has downloaded the signed copy, and each build that did. After it comes **Approvers who got or lost the role within a week**. These five are empty for people who only upload.
+4.  Choose **Download for Excel** for everything the search found. It has the approvers’ full names, the ticket number, what the checks found, when it was last checked again, and the fingerprint of each original. Near the end are the rules each file was signed under: **Policy**, **Approvals needed**, and **What was signed without a person then**, which says **Not known** for files from before version 1.85. Then **Downloaded by** has everybody who has downloaded the signed copy, and each build that did. After it comes **Approvers who got or lost the role within a week**. These five are empty for people who only upload. The last column, **Checked by**, has the version of Brigalow that checked the file, and a short code for its rules. It says **Not known** for files from before version 1.103, because Brigalow didn’t keep that yet.
 
 **To check a few files at random,** open each one from the **Link** column. Its page says who uploaded it and who approved it, when, and what the checks found. **The rules it was signed under** has the policy, how many approvals that needed, and what Brigalow signed without a person on that day, even if the rules have changed since. You see that as an auditor, administrator or reviewer. Brigalow knows who uploaded a file, not who wrote it. For that, ask them, or look at the ticket.
 
@@ -75,13 +75,43 @@ New malware signatures arrive only when you rebuild the sandbox image (SOP 12). 
 
 To see what one key signed, open **Keys**, choose the key, then **See the files it signed**. The list covers files people upload. Signatures your build system asked for are in **Approvals** and the audit log.
 
-## 5.3 See who approves whom
+## 5.3 Explain the numbers for a month
+
+A manager wants to know how signing is going, or whether there are enough reviewers. You need the **Administrator** or **Auditor** role.
+
+1.  Open **Scripts**, choose **Signed files**, then **Numbers for a period**.
+2.  Set **From** and **To** to the month, and choose **Show**. Without dates, it counts everything since the start.
+
+![What became of every upload in a month](images/numbers.png)
+
+*Figure 8. What became of every upload in a month*
+
+Each upload is in exactly one row, so the rows add up to the number at the top. It goes by the day a file was **uploaded**. **Signed files** goes by the day it was **signed**, so the two can differ by a few at each end of a month.
+
+| Row | What to tell a manager |
+|----|----|
+| **Signed by the checks alone** | The checks found nothing risky, so nobody read them. That’s the time you saved. Which files that goes for is your organisation’s choice (SOP 22) |
+| **Signed after a person approved** | Somebody who didn’t upload it said yes, and their name is kept |
+| **Rejected by a person** | A reviewer said no and why. A corrected one counts again, as a new upload |
+| **Blocked by the checks** | Something Brigalow never signs. It can be malware, or an old habit in a harmless script. **A high number doesn’t prove an attack.** Look at a few before you say what it means |
+| **Taken back** | The author changed their mind |
+| **Not decided in time** | No reviewer answered before the request closed. More than a few means that you need more reviewers |
+| **Couldn’t finish** | A service was away, or a key was turned off. If it isn’t close to zero, see *When something goes wrong* |
+| **Waiting for a person now** and **Being checked or signed now** | Not finished. They move to another row later, so last month’s numbers can still change a little |
+
+**The work for reviewers** has how long decisions took, from the end of the checks. Half were quicker than the first number. The longest can be one file over a holiday. Under it is how many uploads each reviewer decided. If one person decides nearly everything, make somebody else an approver too. These numbers can’t show how carefully anybody read a file, so don’t use them to judge people.
+
+**An example you can adapt:** “In December, people and builds uploaded 327 files. 212 had nothing risky in them, and were signed at once. A person read and approved 74, and turned down 11. The checks stopped 19. Half of the decisions took under three and a half hours. Two requests closed with no answer, and two people do all the reviewing.”
+
+**What it leaves out:** files that Brigalow didn’t accept at all, and hashes that a build system signs with a policy of its own. A file that was signed and stopped later still counts as signed. **Now blocked** on **Signed files** has those.
+
+## 5.4 See who approves whom
 
 For auditors and administrators who want to know whether approvals mean something. Open **Scripts**, **Signed files**, then **Who approves whom**. It counts the files that were signed after a person approved them, in the last 90 days.
 
 ![Who approves whom](images/who-approves.png)
 
-*Figure 8. Who approves whom*
+*Figure 9. Who approves whom*
 
 | Column | What it means |
 |----|----|
@@ -95,7 +125,7 @@ It has limits. **Quick** can’t show somebody who approved in seconds a file th
 
 **If one approval isn’t enough,** make a review policy that needs two, or that names who may approve (*Create a policy*, in guide 3).
 
-## 5.4 Find out which files are current
+## 5.5 Find out which files are current
 
 For whoever looks after a module or a shared folder of scripts, and needs to know which copies on a server are the newest signed ones. **Ask an auditor, a reviewer or an administrator for the spreadsheet in step 1.** Someone who only uploads sees only their own files, so theirs can say **Current** when a colleague has had a newer one signed.
 
@@ -127,7 +157,7 @@ For whoever looks after a module or a shared folder of scripts, and needs to kno
 
 It goes by names. Two different files with the same name in one project look like versions of each other, unless they came in folders and were in different places there. An Office file counts as changed as soon as someone saves it.
 
-## 5.5 Check a spreadsheet somebody gave you
+## 5.6 Check a spreadsheet somebody gave you
 
 For an auditor or administrator who’s handed a list as proof, and wants to know that nobody has taken a line out or changed a name. It works for every `.csv` file that Brigalow makes: signed files, the audit log, users, and a folder’s report.
 
@@ -143,7 +173,7 @@ For an auditor or administrator who’s handed a list as proof, and wants to kno
 
 ![A spreadsheet that Brigalow made, found by its fingerprint](images/spreadsheet-made.png)
 
-*Figure 9. A spreadsheet that Brigalow made, found by its fingerprint*
+*Figure 10. A spreadsheet that Brigalow made, found by its fingerprint*
 
 **If it finds “Made a spreadsheet”,** the file is exactly what Brigalow made. The entry says who downloaded it and when. Check that too, because an old list can be genuine and out of date. The list has only what that person searched for, so ask them, or compare the number of lines with your own.
 
@@ -153,11 +183,11 @@ For an auditor or administrator who’s handed a list as proof, and wants to kno
 
 For a whole log that can be checked without Brigalow, use **Download as evidence** (*Give an assessor evidence*, below).
 
-## 5.6 Hand over one person’s records
+## 5.7 Hand over one person’s records
 
 For a records request, a complaint, or someone who’s left. SOP 25 has the steps.
 
-## 5.7 Prove who approved one file
+## 5.8 Prove who approved one file
 
 For an auditor who has a file from a server and has to show who let it be signed. You need the **Auditor** role. This works after Brigalow has deleted its own copy, too.
 
@@ -195,11 +225,11 @@ If that finds nothing either, look at who the certificate belongs to. If it’s 
 
 Keep a picture of the file’s page, the evidence file and the last entry’s `EntryHash` from your SIEM together.
 
-## 5.8 Give an assessor evidence
+## 5.9 Give an assessor evidence
 
 ![Giving an assessor evidence](images/guide-audit.png)
 
-*Figure 10. Giving an assessor evidence*
+*Figure 11. Giving an assessor evidence*
 
 1.  Choose **Download as evidence**. This is the whole log, exactly as stored.
 2.  Clear the search, then choose **Download for Excel** for a copy that’s easy to read. With a search, it has only what the search found.
@@ -214,7 +244,7 @@ brig audit verify brigalow-audit.jsonl
 
 It says how many entries it checked and when the file was made, then prints the last entry’s number and hash. **Check that the time is when you downloaded it.** Every download ends with an entry about itself, so the tool warns you if that’s missing. The entry with that number in the SIEM should have the same hash. If the SIEM has later entries from before the file was downloaded, some are missing from the end of the file.
 
-## 5.9 What that check proves, and what it doesn’t
+## 5.10 What that check proves, and what it doesn’t
 
 | Question | Does it answer it? |
 |----|----|

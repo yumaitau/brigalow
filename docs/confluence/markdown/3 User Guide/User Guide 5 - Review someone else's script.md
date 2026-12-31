@@ -164,6 +164,18 @@ Most emoji aren’t marked. One that’s made by joining others, such as a famil
 
 *Figure 11. You can reject a file you’ve already approved, until it’s signed*
 
+**If somebody else may be reading it,** the page says who opened it and when. Where one approval is enough, that saves you both from reading the same file. **Review the next file** skips files that another reviewer opened in the last half hour, in a folder and on **Approvals**. The list on **Approvals** says who has a file open. It’s only a hint: you can still decide, and Brigalow forgets it when it restarts.
+
+![Another reviewer has this file open](images/opened-by.png)
+
+*Figure 12. Another reviewer has this file open*
+
+**If somebody else has sent the same file,** the page says so, and whether theirs has been signed since. That happens when a colleague steps in for somebody. Nothing in it is different, but each request needs its own decision. Approve this one if its author still needs a signed copy. If not, reject it and say that it isn’t needed any more. If a build sent it and still needs it, approve it: a file that a reviewer rejected stays rejected for that build.
+
+![The same file has been signed since, for a colleague](images/same-file.png)
+
+*Figure 13. The same file has been signed since, for a colleague*
+
 **If you’ve been away,** the ones that close soonest are at the top. The list shows the ticket or change number the uploader typed, so an incident number stands out. Those are their words, so check anything that sounds urgent. After each decision, the button at the top takes you on to what’s left. Requests that were withdrawn, or that nobody decided in time, are gone from the list.
 
 **If the list says *They’ve sent a newer one since*,** the same person has sent another file with that name. Open both before you decide. The newer one may replace it.
@@ -195,7 +207,7 @@ Brigalow checks signed files again each day. When its rules change, a script it 
 
 ![A signed script that needs a reviewer](images/needs-a-reviewer.png)
 
-*Figure 12. A signed script that needs a reviewer*
+*Figure 14. A signed script that needs a reviewer*
 
 1.  Open **Scripts**, choose **Signed files**, then **Needs a reviewer**.
 2.  Open one and read all of it. **What we found** links to the line. You can’t do this for your own.
@@ -227,7 +239,7 @@ Copies already on computers still run, so tell your IT security team as well.
 
   ![The box on a script you rejected](images/mistake.png)
 
-  *Figure 13. The box on a script you rejected*
+  *Figure 15. The box on a script you rejected*
 
 - **You approved the wrong script, and it’s signed.** Open it and choose **Stop this file**, then tell your IT security team straight away. The signed copy keeps working wherever it’s been saved.
 

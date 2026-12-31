@@ -35,7 +35,7 @@
     ``` bash
     git fetch --tags
     git tag --sort=version:refname
-    git checkout v1.102
+    git checkout v1.103
     git rev-parse HEAD   # compare it with the code from whoever supplies Brigalow
     ```
 
@@ -67,6 +67,8 @@
     **Always run `app-command`, and don’t type the command yourself.** Every run starts from nothing, so an option that’s left out would turn that feature off. If one was there last time and isn’t now, the command stops, says which, and changes nothing.
 
 **Check it worked.** `/healthz` says `ok`, a harmless script gets signed (after someone approves it, if a person reads every script), a risky one waits for review, and the SIEM page says **Up to date**. If you’ve turned on Office macros or programs, the **Scripts** page still accepts them.
+
+**For about a day after upgrading from 1.102 or earlier,** folders with files that aren’t signed may say that an older version checked some of the others. Brigalow reads signed files again within about a day, and that goes away by itself. A reviewer can have it done sooner (*User Guide*, guide 12). If it’s still there after two days, look at when a file was last **Checked again** on its page, and see *When something goes wrong*.
 
 **If the new version doesn’t start,** the command says so after five minutes. Azure keeps the old one running, with its old settings. **Don’t leave it like that if the upgrade changed the database,** because the old version can’t start again once it stops. Look at the messages in Log Analytics, fix the setting and run `app-command` again.
 

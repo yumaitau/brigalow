@@ -86,7 +86,24 @@ It counts scripts that are loaded with a dot, started with `&`, `powershell -Fil
 
 *Figure 4. Scripts that Brigalow can’t tell about*
 
-**Try the whole project on one test computer first, whatever the page says.** Brigalow doesn’t know about a file that isn’t in the folder, or one that a program starts. For files checked before version 1.102, it doesn’t see `Start-Process` or jobs either.
+**Try the whole project on one test computer first, whatever the page says.** Brigalow doesn’t know about a file that isn’t in the folder, or one that a program starts.
+
+### If it says that an older version checked some files
+
+Before version 1.102, the checks only noted **that** a script starts something with `Start-Process`, as a job or in another copy of PowerShell. They didn’t note **what**. So for those scripts, Brigalow can’t say whether they need a file that isn’t signed. While other files in the folder aren’t signed, the folder’s page names them, and so do the script’s own page and the report.
+
+![An older version checked two of these files](images/folder-older.png)
+
+*Figure 5. An older version checked two of these files*
+
+**It may be nothing.** Brigalow has only kept which version checked a file since 1.103, so it also names some that 1.102 checked properly.
+
+- **You can wait.** Brigalow reads signed files again every day. After an upgrade, it gets to them all within about a day, and the notice goes away or turns into a clear answer.
+- **A reviewer can have it done now.** Choose **Check them again now** on the folder’s page, or **Check it again now** on one script’s page. It takes a few minutes, or longer if people’s uploads are waiting. You need to be one of the project’s reviewers.
+- **Nothing that was decided changes.** Brigalow only reads the files, and never runs them. The signature, the approval and what the first checks found stay as they are. It’s the same look as every day, so if it finds something harmful, the file is blocked, as it would have been that night.
+- **If it says that the last try didn’t finish,** the part that checks files was busy or broken. Choose the button again later. Brigalow also tries again by itself.
+- **If it says that the script sandbox is too old,** your administrator has to build its image again (SOP 12). Until then, no check can say more.
+- **If Brigalow has deleted its copy,** it can’t read it again. Send the folder again if you still need those files.
 
 ## 12.6 Use the signed copies
 
@@ -96,7 +113,7 @@ It counts scripts that are loaded with a dot, started with `&`, `powershell -Fil
 
     ![Tick Unblock before you extract](images/folders-zip-unblock.png)
 
-    *Figure 5. Tick Unblock before you extract*
+    *Figure 6. Tick Unblock before you extract*
 
     You can skip this for scripts. In our test they ran either way. But without it, Windows marks every file inside as coming from the internet, and Office opens files like that in Protected View.
 
@@ -104,7 +121,7 @@ It counts scripts that are loaded with a dot, started with `&`, `powershell -Fil
 
     ![Extract to a new folder](images/folders-zip-extract.png)
 
-    *Figure 6. Extract to a new folder*
+    *Figure 7. Extract to a new folder*
 
 4.  Open PowerShell in the new folder and try a few scripts. This lists the signature on every one:
 
@@ -114,7 +131,7 @@ It counts scripts that are loaded with a dot, started with `&`, `powershell -Fil
 
     ![Every signature is valid, and a signed script runs](images/folders-zip-check-and-run.png)
 
-    *Figure 7. Every signature is valid, and a signed script runs*
+    *Figure 8. Every signature is valid, and a signed script runs*
 
     If any says something other than `Valid`, see guide 6. When you’re happy, copy the signed files over the old ones.
 
@@ -158,7 +175,7 @@ For thousands of files, or a folder that needs checking every week, use `Send-Fo
 
     ![When it finishes. This one used a token, and we’ve covered our address and IDs](images/folders-send-console.png)
 
-    *Figure 8. When it finishes. This one used a token, and we’ve covered our address and IDs*
+    *Figure 9. When it finishes. This one used a token, and we’ve covered our address and IDs*
 
 5.  When the reviewers have decided, run the same command again. It collects what they approved, and sends anything new or changed.
 
@@ -166,7 +183,7 @@ For thousands of files, or a folder that needs checking every week, use `Send-Fo
 
 ![Windows says each signed copy is valid](images/folders-send-valid.png)
 
-*Figure 9. Windows says each signed copy is valid*
+*Figure 10. Windows says each signed copy is valid*
 
 You can also watch in Brigalow, under **Scripts**, then **Folders**.
 

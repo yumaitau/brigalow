@@ -137,3 +137,21 @@ You can take your own request back, so nobody spends time reading the wrong vers
 > **Danger:** **Don’t go round it.** Turning off `AllSigned` lets every unsigned script run on that computer, not just yours. Don’t ask someone to approve what they haven’t read, and don’t use a second account to approve your own. The audit log keeps who uploaded and who approved, for good.
 
 The next working day, upload the script if you didn’t, so there’s a signed copy for next time. If someone was given a role for the night, take it away again.
+
+## 3.9 If only the author can answer, and they’re away
+
+A reviewer has a question, the script is urgent, and its author is on leave. Brigalow has no messages of its own, and nobody else can answer in the author’s place.
+
+**If you’re the reviewer:**
+
+1.  Write to or call the author. Their address is on the script’s page, under **Uploaded**. The request goes on waiting until the time under **Decide by**.
+2.  If you can’t reach them, ask their team who else knows the script. **Don’t approve it because it’s urgent.** If nobody can explain a line, that’s a reason to say no.
+3.  Ask that person to upload the script themselves, from their own copy, with the same ticket number. Then they answer for it, and the audit log says so. They can take out the part that nobody can explain.
+4.  Read theirs and decide. If it’s the same file, the page says that somebody else has sent it too.
+5.  Reject the first one, and say why, such as “Not needed any more. INC-9001 was dealt with while you were away. Ask your team for the signed copy”. The author reads that when they’re back, and it’s off everyone’s list.
+
+**If you’re the colleague:** you can’t open the author’s upload, because people who only upload see their own files. Get the script from where your team keeps it, such as Git. If the only copy is in Brigalow, a reviewer can choose **Download the original** and give it to you.
+
+**If you’re going on leave** while something waits, tell your team what it’s for. If nobody needs it before you’re back, choose **Withdraw this script**, so no reviewer spends time on it. A request that nobody decides in time closes by itself, and you upload the script again.
+
+**If a build sent it,** ask whoever changed the script last. The build’s repository knows who that was. Brigalow doesn’t.

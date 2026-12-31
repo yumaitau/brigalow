@@ -210,6 +210,10 @@ When everything’s signed, the copies are in an artifact called **signed**. Dep
 
 You don’t need a service connection.
 
+**Who can open the links in the log:** reviewers, auditors and administrators. The build sent those files, not you, so if you only upload, Brigalow says **Page not found**. You don’t need the page. The build’s log and its summary name every file that isn’t signed, with the line and how to fix it, and a reviewer’s reason if they said no.
+
+**To see what’s left of a big move,** look at the summary of the latest build. It counts the files in each state and lists every one that isn’t signed. Files that haven’t changed keep their result, so fixing one doesn’t send the others to a reviewer again.
+
 ## 11.6 Wait for the result
 
 Check the status every 15 seconds or so, until it’s one of the results below. A file that needs review can wait for days, so give the pipeline a time limit.

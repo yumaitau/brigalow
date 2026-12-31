@@ -374,4 +374,21 @@ The twenty-first time, we upgraded in the middle of the work and went back, play
 
 For the certificates, we looked at who was told, and not at a Windows computer that doesn’t trust the new one yet. An earlier test did that, under *Replacing the signing key without stopping*.
 
+The twenty-second time, we played a client’s first month after going live, when nobody from outside helps: a new administrator with only these documents, a team that moves 60 scripts through Azure DevOps, and a developer on leave. Then we upgraded from 1.102.
+
+| What we tried | What happened |
+|----|----|
+| A project signed with the rules of 1.101, where three scripts start a rejected one with `Start-Process`, as a job and with `powershell -File` | **On 1.102, its page gave no reason to doubt two of them. For the third, it said that the name isn’t written in the script, though it is.** On 1.103, the page named all five scripts that start something |
+| A reviewer has those checked again | It took 7 seconds. All three then said which rejected script they load. One that opens Notepad was cleared, and one with a hidden name still says that Brigalow can’t tell. The signatures, the approvals and what the first checks found were exactly the same. The author couldn’t do it |
+| The same project, left alone until the daily look | It cleared up by itself |
+| 60 scripts in one build | 40 were signed at once, 15 went to a reviewer and 5 were blocked. The build’s log and summary named each of those 20, with the line. After fixes, a second build sent only 5 files, and a third sent none |
+| A developer opens a link from the build’s log | **It said *Page not found*, with nothing about why.** Only reviewers, auditors and administrators can open what a build sent. Now the page and the guides say so |
+| Two new approvers choose **Review the next file** at the same time | **Both got the same file, and neither could tell.** Fixed: the second one gets another file, and the page says who has it open |
+| Nobody is an approver yet, and a build’s files are waiting | The administrator got one email. **It named one file, and not what to do about it.** Fixed. Once there were two approvers, each got one email about the build, not 15 |
+| The wrong person was made an approver, approved three files, and lost the role again | SOP 2 found all three in two steps |
+| A manager asks what happened in December | **Only signed files could be counted for a month.** Rejected and blocked ones couldn’t. Fixed with **Numbers for a period**. Its rows added up to the 83 uploads in the database |
+| An urgent script waits for an answer from somebody on leave, and a colleague sends the same file | The colleague’s was approved and signed. **The first one stayed on the reviewers’ list, and nothing said that the same file had been signed.** Fixed, and the *User Guide* now has the steps |
+
+The sixty scripts, the people and Azure DevOps were stand-ins on our own computer. The build ran the real sending script. We didn’t use a Windows computer this time.
+
 We ran these ourselves, with AI tools, against a copy on our own computer. For the installation we used a stand-in for Azure, and for sign-in a stand-in for Entra ID. They don’t replace an independent security test.
