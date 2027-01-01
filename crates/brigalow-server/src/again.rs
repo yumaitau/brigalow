@@ -619,7 +619,8 @@ async fn halt(
         if !may_stop(state, p, (project, kind), &uploader, maker, owner).await? {
             return refuse(
                 page,
-                // The same for every reason. Whether somebody else has this file is nobody's business.
+                // It doesn't say whose, or where. But this only comes up when a copy isn't theirs, so they can tell that there
+                // is one. Hiding that would mean stopping only their own, and the other would stay good.
                 "You can\u{2019}t stop this one",
                 "Nothing was changed. Ask an administrator.",
             );

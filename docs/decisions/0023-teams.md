@@ -13,7 +13,7 @@ A role counted for the whole organisation. An approver in Payroll could read and
 3. **Safety questions are always about the whole organisation.** A row that's left out looks exactly like one that isn't there. So "has anybody stopped these bytes?" would quietly answer no. Those questions can only be asked in a way that says why, and the compiler refuses them for somebody who's limited. A test lists where each is used.
 4. **These roles have a table of their own.** An older version would read "approver" in the usual place and show that person everything. For the same reason, a file remembers only that its sender could send it, and a session remembers nothing about projects. Each request reads the roles again, so a role that's gone is gone at once.
 5. **An approval needs the role in the file's own project,** or for the whole organisation, when it's given and again just before signing. Nobody approves their own, as before.
-6. **Whatever isn't theirs isn't there.** The answer is the same as for something that never existed. Nobody hears that another team has the same file, who sent it, or why it was stopped. They hear that an administrator knows more.
+6. **Whatever isn't theirs isn't there.** The answer is the same as for something that never existed. Nobody hears who else has the same file, who sent it, or why it was stopped. They hear that an administrator knows more.
 7. **The audit log, the SIEM, threat lists, retention and the block list stay closed to people who only have roles in projects.** An entry doesn't say which project it's about, and a block list with files missing would look complete.
 8. **Each kind of email has a rule for who may get it.** The database can't help there: one job writes everybody's email and sees everything.
 
@@ -39,12 +39,13 @@ A role counted for the whole organisation. An approver in Payroll could read and
 
 `store.acting_for(person)` is limited, and `store.whole(organisation, why)` isn't. See [reach.rs](../../crates/brigalow-store/src/reach.rs) and migration 0043.
 
-Somebody with both kinds of role sees what the wider one gives. If their only role for the whole organisation is Submitter, they see their own files and the projects where they can see what others sent.
+Another role never takes anything away. Somebody with both kinds sees what the wider one gives, and can do there whatever it lets them. If their only role for the whole organisation is Submitter, they see their own files and the projects where they can see what others sent.
 
 A file always shows to whoever sent it, also after they've changed teams.
 
 ## Limits
 
+- Somebody can tell that another team has the same file, when they try to stop their own copy and can't, or when theirs is stopped with the other. A stop that left out the other copies would be worse: computers can't refuse one and run another.
 - Keys, policies and project names have no rule in the database. The program checks those, because it reads "no row" as "this key is off".
 - People with only Submitter for the whole organisation are limited by the program alone, as before.
 - The webhook and the SIEM hear about every project.
