@@ -195,6 +195,8 @@ def main():
     stamp = pathlib.Path(f"{signature}.tsr")
     if not stamp.exists():
         print("There's no timestamp, so the signature stops counting on the date above.")
+    else:
+        print("There's a timestamp, and this doesn't check it. Without a good one, the signature stops counting on the date above.")
     print(f"""
 The signature is right. Nothing is published. What's left is for a person:
 

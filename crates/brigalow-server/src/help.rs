@@ -533,7 +533,8 @@ pub async fn topic_page(
     let page = topic(shell, &p, &slug, provider, ready).ok_or(WebError(StatusCode::NOT_FOUND))?;
     html(page.render().map(|text| only_open(&text, org, &p)))
 }
-/// Whether somebody can open one of our own pages. These are the same rules as the pages' own.
+/// Whether somebody can open one of our own pages. These are the same rules as the pages' own. **Signed files** opens for
+/// everybody, and shows authors their own.
 fn opens(page: &str, p: &Principal) -> bool {
     match page {
         "users" => p.allows(Action::ManageIdentity),
@@ -541,7 +542,6 @@ fn opens(page: &str, p: &Principal) -> bool {
         "audit" | "siem" | "threats" | "email" | "retention" | "signed/numbers" => {
             p.allows(Action::Audit)
         }
-        "signed" => crate::intake::sees_all(p),
         _ => true,
     }
 }
@@ -590,6 +590,8 @@ mod tests {
         };
         let seen = |role| only_open(&text, org, &person(role));
         assert_eq!(seen(Role::OrgAdmin), text);
+        let sender = person(Role::Submitter);
+        assert!(opens("signed", &sender) && !opens("signed/numbers", &sender));
         let author = seen(Role::Submitter);
         assert!(
             author.starts_with("Open Users, the <b>log</b>, <a href="),

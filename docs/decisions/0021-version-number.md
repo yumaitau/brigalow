@@ -4,13 +4,13 @@ Date: 1 January 2027. Status: **proposed. Nothing has changed, and the owner dec
 
 ## The problem
 
-Brigalow has two numbers. The documents and the website say 1.117. The programs say 0.0.1, which nobody has changed since the start. Somebody who runs `brig --version` can't tell which release it came from, and a buyer who sees 0.0.1 may take it for an early draft.
+Brigalow has two numbers. The documents and the website say 1.119. The programs say 0.0.1, which nobody has changed since the start. Somebody who runs `brig --version` can't tell which release it came from, and a buyer who sees 0.0.1 may take it for an early draft.
 
 | Where | What it says |
 | --- | --- |
-| `docs/documents/documents.json`, and every document made from it | 1.117 |
-| `docs/changes.md` | 1.117 |
-| The website: the Help and About pages, from `VERSION` in `crates/brigalow-server/src/lib.rs` | 1.117 |
+| `docs/documents/documents.json`, and every document made from it | 1.119 |
+| `docs/changes.md` | 1.119 |
+| The website: the Help and About pages, from `VERSION` in `crates/brigalow-server/src/lib.rs` | 1.119 |
 | Tags, `docs/releases/<version>`, and the folder from `offline.py` with its image tags | The same number, such as `v1.105` |
 | `Cargo.toml`, for all seven crates, and so `brig --version` | **0.0.1** |
 | `Cargo.lock`, `fuzz/Cargo.lock` and `oracles/rust-driver/Cargo.lock` | **0.0.1** |
@@ -24,7 +24,7 @@ The Helm chart's own `version`, 0.1.0, is the number of the chart and not of Bri
 | | For | Against |
 | --- | --- | --- |
 | **A. Keep both,** and say so in the documents | No work | The first thing that a careful buyer asks about. `brig --version` stays useless for support |
-| **B. Give the programs the release's number.** 1.117 becomes `1.117.0`, because Cargo wants three parts | One number everywhere. The tags, the list of changes and every link stay right. A test can keep them the same | Each version changes `Cargo.toml`, three lock files and the chart. Libraries are built again |
+| **B. Give the programs the release's number.** 1.119 becomes `1.119.0`, because Cargo wants three parts | One number everywhere. The tags, the list of changes and every link stay right. A test can keep them the same | Each version changes `Cargo.toml`, three lock files and the chart. Libraries are built again |
 | **C. Start again,** at 1.0.0 or 0.9.0, for the first signed release | It looks like a first release | A lower number after a higher one. There are tags up to `v1.105` already, and people who run 1.105 couldn't tell which is newer. The documents and the list of changes would have to explain it |
 
 ## What we recommend

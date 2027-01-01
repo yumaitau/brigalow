@@ -5670,6 +5670,8 @@ fn a_new_policy_never_sends_anybody_on_a_needless_errand() {
         now.contains("In use for uploads that pass every check") && now.contains("nothing else")
     );
     assert!(!now.contains("ask whoever") && !now.contains("Ask whoever"));
+    let offline = what_now(&upload_policy(1, "uploads", &key), &used, true);
+    assert!(offline.contains("opens a release window") && !offline.contains("nothing else"));
     // Nothing reads files with this one, so it can't be used for the ones somebody has to read.
     let mut reviewed = upload_policy(1, "uploads-reviewed", &key);
     assert!(what_now(&reviewed, &used, false).contains("can\u{2019}t use it"));

@@ -227,6 +227,15 @@ pub(crate) async fn about(state: &AppState, tenant: &Tenant, key: &KeyRecord) ->
     };
     lists.remember(key, said);
     if said == Standing::Revoked {
+        let answer = Answer {
+            revoked: true,
+            off: false,
+            at: Instant::now(),
+        };
+        let which = (tenant.org(), id, fingerprint(key));
+        let mut pages = state.portal.known.revoked.lock().await;
+        pages.insert(which, answer);
+        drop(pages);
         if let Err(why) = stop(service, tenant, id, certificate, known).await {
             // It still isn't used, and this is tried again the next time somebody asks.
             tracing::warn!(%why, key = %id, "couldn't turn off a key whose certificate was revoked");
@@ -282,11 +291,23 @@ const BELIEVED: Duration = Duration::from_secs(3_600);
 type Which = (Uuid, Uuid, String);
 /// The revision of a key that the answer is for, and who got that one ready.
 type Prepared = (i64, Option<String>);
-/// What the audit log says about keys. Nothing there is ever changed, so each server reads it once for each certificate.
+/// What the audit log said about a certificate.
+#[derive(Clone, Copy)]
+struct Answer {
+    revoked: bool,
+    /// Whether the key was off by then. Only after that can't the answer change.
+    off: bool,
+    at: Instant,
+}
+impl Answer {
+    fn holds(&self, off: bool) -> bool {
+        self.revoked || self.off || (!off && self.at.elapsed() < BELIEVED)
+    }
+}
+/// What the audit log says about keys. Nothing there is ever changed, so each server remembers it.
 #[derive(Default)]
 pub struct Known {
-    /// Whether a certificate was revoked, and when the log was read.
-    revoked: tokio::sync::Mutex<HashMap<Which, (bool, Instant)>>,
+    revoked: tokio::sync::Mutex<HashMap<Which, Answer>>,
     /// By organisation and key.
     prepared: tokio::sync::Mutex<HashMap<(Uuid, Uuid), Prepared>>,
 }
@@ -298,7 +319,7 @@ pub(crate) struct Said {
     pub unknown: HashSet<Uuid>,
 }
 /// For pages that show several keys. An active key's answer is in memory. A key that's off stays off, and its revocation is
-/// written down before it's turned off. So what the log says about that one never changes, and it's read once.
+/// written down before it's turned off. So what the log says after that never changes, and it's read once.
 pub(crate) async fn said(
     state: &AppState,
     tenant: &Tenant,
@@ -325,24 +346,34 @@ pub(crate) async fn said(
     if others.is_empty() {
         return Ok(said);
     }
-    // Held while the log is read, so that several pages at once read it once.
-    let mut known = state.portal.known.revoked.lock().await;
     let off = |state| matches!(state, KeyState::Disabled | KeyState::Retired);
-    let fresh = |(which, state): &(Which, KeyState)| {
-        let answer = known.get(which);
-        answer.is_some_and(|(revoked, at)| *revoked || off(*state) || at.elapsed() < BELIEVED)
+    let mut known = state.portal.known.revoked.lock().await;
+    let holds = |(which, state): &(Which, KeyState)| {
+        known
+            .get(which)
+            .is_some_and(|answer| answer.holds(off(*state)))
     };
-    if !others.iter().all(fresh) {
+    if !others.iter().all(holds) {
+        // Nobody else waits while the log is read. It can be long, and it may be another organisation's page.
+        drop(known);
         let all = tenant.revoked_certificates().await?;
-        for ((org, id, print), _) in &others {
+        known = state.portal.known.revoked.lock().await;
+        for (which, state) in &others {
+            let (_, id, print) = which;
             let named = |(key, one): &(String, String)| *key == id.to_string() && one == print;
-            let answer = (all.iter().any(named), Instant::now());
-            known.insert((*org, *id, print.clone()), answer);
+            // Somebody may have heard of it in the meantime.
+            let before = known.get(which).is_some_and(|answer| answer.revoked);
+            let answer = Answer {
+                revoked: before || all.iter().any(named),
+                off: off(*state),
+                at: Instant::now(),
+            };
+            known.insert(which.clone(), answer);
         }
     }
     let revoked = others
         .iter()
-        .filter(|(w, _)| known.get(w).is_some_and(|k| k.0));
+        .filter(|(w, _)| known.get(w).is_some_and(|k| k.revoked));
     said.revoked.extend(revoked.map(|((_, id, _), _)| *id));
     Ok(said)
 }
@@ -353,14 +384,14 @@ pub(crate) async fn prepared_by(
     org: Uuid,
     key: &KeyRecord,
 ) -> crate::web::Result<Option<String>> {
-    let mut known = state.portal.known.prepared.lock().await;
-    if let Some((revision, by)) = known.get(&(org, key.key.id)) {
+    let (known, which) = (&state.portal.known.prepared, (org, key.key.id));
+    if let Some((revision, by)) = known.lock().await.get(&which) {
         if *revision == key.revision {
             return Ok(by.clone());
         }
     }
     let by = crate::second::prepared_by(tenant, key.key.id).await?;
-    known.insert((org, key.key.id), (key.revision, by.clone()));
+    known.lock().await.insert(which, (key.revision, by.clone()));
     Ok(by)
 }
 fn names(event: &brigalow_store::keys::KeyEvent, certificate: &serde_json::Value) -> bool {
@@ -413,6 +444,17 @@ pub async fn watch(state: AppState, orgs: Vec<Uuid>) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn at_cert_04_not_revoked_counts_for_good_only_once_the_key_is_off() {
+        let answer = |revoked, off| Answer {
+            revoked,
+            off,
+            at: Instant::now(),
+        };
+        // Read while the key waited to be activated. It may have been used and revoked since.
+        assert!(answer(false, false).holds(false) && !answer(false, false).holds(true));
+        assert!(answer(false, true).holds(true) && answer(true, false).holds(true));
+    }
     #[test]
     fn at_cert_04_only_addresses_and_files_can_be_lists() {
         let lists = |all: &[&str]| {

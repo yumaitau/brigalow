@@ -85,6 +85,10 @@ async fn load_and_activate(
     let chain = json!({"chain":[std::fs::read(d.join("leaf")).unwrap()]});
     let loaded = json_as(f, &format!("{path}/certificate"), custodian, chain).await;
     assert_eq!(loaded.0, 200, "{}", loaded.2);
+    // Somebody looks at the keys in between, so the server remembers that nobody had revoked it then.
+    let keys = fetch(f, custodian, &format!("/orgs/{org}/keys")).await.2;
+    let keys = String::from_utf8(keys).unwrap();
+    assert!(!keys.contains("Certificate revoked"));
     json_as(f, &format!("{path}/activate"), custodian, json!({})).await
 }
 
@@ -229,6 +233,8 @@ async fn at_cert_04_a_revoked_certificate_signs_nothing() {
     let (key, refused) = issue_and_activate(&f, org, project, &custodian, &secrets, "0x51").await;
     assert_eq!(refused.0, 409);
     assert!(refused.2.contains("has revoked this certificate"));
+    let keys = text(fetch(&f, &custodian, &format!("/orgs/{org}/keys")).await.2);
+    assert!(keys.contains("Certificate revoked"));
     // That was about the certificate. Another one for the same key is fine, without a restart.
     let other = load_and_activate(&f, org, key, &custodian, &secrets, "0x52").await;
     assert_eq!(other.0, 200, "{}", other.2);

@@ -437,16 +437,19 @@ impl Tenant {
             signed,
         }))
     }
-    /// Which of these have been sent again since, by the same person, and signed. Files in folders are left out.
+    /// Which of these have been changed and sent again since, by the same person, where the last one is signed. Like
+    /// `newer`, this only looks at the last one. Files in folders are left out.
     pub async fn newer_signed(&self, waiting: &[Uuid]) -> Result<HashSet<Uuid>, Error> {
         let mut tx = self.begin().await?;
         let rows: Vec<Uuid> = sqlx::query_scalar(
             "SELECT n.id FROM brigalow.script_intakes n
-             WHERE n.org_id=$1 AND n.id=ANY($2) AND n.folder_id IS NULL AND EXISTS (
-                 SELECT 1 FROM brigalow.script_intakes i
-                 JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id AND r.state='signed'
-                 WHERE i.org_id=n.org_id AND i.project_id=n.project_id AND lower(i.record->>'name')=lower(n.record->>'name')
-                   AND i.created_at > n.created_at AND i.submitter=n.submitter AND i.folder_id IS NULL)",
+             WHERE n.org_id=$1 AND n.id=ANY($2) AND n.folder_id IS NULL AND (
+                 SELECT r.state='signed' AND i.record->>'sha256' IS DISTINCT FROM n.record->>'sha256'
+                 FROM brigalow.script_intakes i
+                 LEFT JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id
+                 WHERE i.state<>'failed' AND i.org_id=n.org_id AND i.project_id=n.project_id AND lower(i.record->>'name')=lower(n.record->>'name')
+                   AND i.created_at > n.created_at AND i.submitter=n.submitter AND i.folder_id IS NULL
+                 ORDER BY i.created_at DESC, i.id LIMIT 1)",
         )
         .bind(self.org_id)
         .bind(waiting)

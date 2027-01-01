@@ -127,7 +127,7 @@ fn list(folder: &Path) {
 }
 
 #[test]
-fn at_ops_07_a_signed_release_is_checked_as_the_guide_says() {
+fn at_ops_09_a_signed_release_is_checked_as_the_guide_says() {
     let (keys, place) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (keys, place) = (keys.path(), place.path());
     std::fs::write(

@@ -729,6 +729,7 @@ pub(crate) fn what_now(policy: &Policy, in_use: &[(Uuid, String, bool)], offline
         return "Uploads can\u{2019}t use it. The server\u{2019}s settings want a policy with approvers under this name, and this one has none. Make another one with a new name, and ask whoever runs the server to put that in the settings.".into();
     }
     match upload_use(policy, in_use) {
+        (Some(used), true) if offline => format!("{used}. Its key is offline, so nothing is signed until a key custodian opens a release window. Outside one, files fail and have to be uploaded again."),
         (Some(used), true) => format!("{used}. There\u{2019}s nothing else to set up for it."),
         _ => "Uploads don\u{2019}t use it yet. Ask whoever runs the server to put its name in the settings.".into(),
     }

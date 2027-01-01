@@ -973,7 +973,18 @@ pub(crate) async fn an_older_one_is_marked_after_the_newer_is_signed(
         .2;
     let page = String::from_utf8(page).unwrap();
     assert!(page.contains("signing this would bring the old one back"));
-    let decide = format!("/v1/orgs/{org}/requests/{}/decisions", sent[0]);
-    let no = json!({"decision":"deny","reason":"The newer one is signed."});
-    assert!(json_as(f, &decide, reviewer, no).await.0.is_success());
+    // A third one waits now, so that's the one to compare with, on the list as well.
+    let third = upload(f, author, &[("Two-Of-Them.ps1", b"RISKY third")]).await;
+    let third = id_from(&third.1);
+    assert_eq!(
+        settle(f, author, third).await["status"],
+        "awaiting_approval"
+    );
+    let after = list().await;
+    assert!(after.contains(both) && !after.contains("since, and it\u{2019}s signed"));
+    for id in [sent[0], third] {
+        let decide = format!("/v1/orgs/{org}/requests/{id}/decisions");
+        let no = json!({"decision":"deny","reason":"The second one is enough."});
+        assert!(json_as(f, &decide, reviewer, no).await.0.is_success());
+    }
 }
