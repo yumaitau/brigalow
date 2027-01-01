@@ -101,7 +101,8 @@ hsm_pin_file = "/run/brigalow/hsm_pin"
         for overrides in [["-e","BRIGALOW_BACKEND=disabled"],["-e","BRIGALOW_BACKEND=pkcs11","-e","BRIGALOW_HSM_MODULE=/missing-provider.so","-e","BRIGALOW_IDENTITY_FILE=/run/brigalow/identity.json"]]:
             refused = subprocess.run(docker+["run","--rm","--network=none",*restricted,"-v",f"{config_volume}:/run/brigalow:ro","-e","BRIGALOW_CONFIG=/run/brigalow/config.toml",*overrides,runtime],capture_output=True)
             assert refused.returncode != 0, "production container accepted unavailable signing backend"
-        call("run", "-d", "--name", server, "--network", project+"_tool-tests", "--network-alias", "server", *restricted,
+        # The same restart rule as in deploy/production/compose.yml.
+        call("run", "-d", "--restart=unless-stopped", "--name", server, "--network", project+"_tool-tests", "--network-alias", "server", *restricted,
              "--tmpfs", "/tokens:rw,noexec,nosuid,size=16m,uid=10001,gid=10001,mode=0700", "-v", f"{config_volume}:/run/brigalow:ro",
              "-e", "BRIGALOW_CONFIG=/run/brigalow/config.toml", "-e", "BRIGALOW_IDENTITY_FILE=/run/brigalow/identity.json", "-e", "SOFTHSM2_CONF=/run/brigalow/softhsm.conf",
              test_image, "sh", "-ec", 'softhsm2-util --init-token --free --label production-test --pin "$(cat /run/brigalow/hsm_pin)" --so-pin "$(cat /run/brigalow/hsm_so_pin)" >/dev/null; exec /usr/local/bin/brigalow-server', stdout=subprocess.DEVNULL)
@@ -134,6 +135,7 @@ hsm_pin_file = "/run/brigalow/hsm_pin"
             try:
                 with client.open(req,timeout=5) as response: return response.status
             except urllib.error.HTTPError as error: return error.code
+            except (urllib.error.URLError, ConnectionError, TimeoutError): return 0
         assert request("/oversized", b"x"*65537)==413
         with concurrent.futures.ThreadPoolExecutor(max_workers=30) as pool:
             statuses=list(pool.map(lambda _:request("/livez?code="+protected[2]),range(100)))
@@ -144,6 +146,22 @@ hsm_pin_file = "/run/brigalow/hsm_pin"
             logs=call("logs",container,capture_output=True).stdout+call("logs",container,capture_output=True).stderr
             for secret in protected+[str((app/"db_password").read_text())]:
                 assert secret.encode() not in logs, "production fixture credential disclosure"
+        def state(what):
+            return call("inspect", "--format", "{{"+what+"}}", server, capture_output=True, text=True).stdout.strip()
+        took = []
+        for crash in range(1, 4):
+            # Docker waits longer each time if a container stops within ten seconds of its start.
+            time.sleep(11)
+            began = time.monotonic()
+            # From the host's side, because nothing inside a container can kill its first process. "docker kill" counts as
+            # stopping it on purpose, and then it stays down.
+            call("run", "--rm", "--pid=host", "--network=none", "--user=0:0", "--read-only", "--cap-drop=ALL", "--cap-add=KILL", runtime,
+                 "sh", "-c", "kill -9 "+state(".State.Pid"))
+            while int(state(".RestartCount")) < crash or request("/healthz") != 200:
+                assert time.monotonic()-began < 60, "AT-OPS-10: the server didn't come back by itself"
+                time.sleep(0.1)
+            took.append(time.monotonic()-began)
+        print("AT-OPS-10: killed three times, and ready again by itself after "+", ".join(f"{t:.1f}" for t in took)+" seconds")
         print("AT-OPS-05: non-root/read-only production-mode HSM container, TLS, body/rate limits and credential redaction passed")
     except Exception:
         # Only static status and redacted fixture diagnostics; never inspect container env.
