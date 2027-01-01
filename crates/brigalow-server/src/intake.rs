@@ -20,7 +20,7 @@ use axum::{
 };
 use brigalow_core::{
     intake::{self, Intake, Kind, Route, Verdict, WithoutReview, MAX_PROGRAM_BYTES},
-    keys::KeyState,
+    keys::{KeyRecord, KeyState},
     policy::{Format, Policy, RequestState, Submission},
     rbac::{Action, Principal, Role, Scope},
     similar::{self, Code},
@@ -362,54 +362,186 @@ pub(crate) fn policies_in_use(state: &AppState, org: Uuid) -> Vec<(Uuid, String,
         })
         .collect()
 }
+/// Why a key that uploads need doesn't sign.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stops {
+    /// The authority revoked its certificate, so Brigalow turned it off.
+    Revoked,
+    Off,
+    Ended,
+    /// Nobody can say whether its certificate was revoked. Files wait, and nothing is lost.
+    Unknown,
+}
+/// A policy whose key doesn't sign.
+#[derive(Debug, Clone)]
+pub(crate) struct Silent {
+    pub project: Uuid,
+    pub policy: String,
+    pub key: Uuid,
+    pub why: Stops,
+}
 /// A warning for people before they upload.
 #[derive(Debug, Clone, Copy)]
 pub struct NoKey {
     pub heading: &'static str,
     pub why: &'static str,
+    /// What to do about it.
+    pub then: &'static str,
 }
-/// What to tell people before they upload, from the configured bindings and the policies whose key can't sign. Each of
-/// those says whether its key was turned off. If it wasn't, its certificate has expired.
-fn no_key_notice(
+pub(crate) const WAIT: &str = "Wait until that\u{2019}s fixed before you upload, or you\u{2019}ll have to upload again. Ask your administrator when it will be ready.";
+pub(crate) const STILL_UPLOAD: &str = "You can still upload. Files are checked and reviewed as usual, then wait for up to a day until that\u{2019}s fixed. Ask your administrator if it takes longer.";
+/// How many policies uploads need here, and which of those don't sign.
+fn needed<'a>(
     bindings: &[Binding],
     org: Uuid,
     project: Option<Uuid>,
-    without: &[(Uuid, String, bool)],
-) -> Option<NoKey> {
-    let (mut used, mut off, mut ended) = (0usize, 0usize, 0usize);
+    stopped: &'a [Silent],
+) -> (usize, Vec<&'a Silent>) {
+    let (mut used, mut found) = (0, vec![]);
     for b in bindings
         .iter()
         .filter(|b| b.org == org && project.is_none_or(|p| b.project == p))
     {
         let mut check = |name: &str| {
             used += 1;
-            match without
-                .iter()
-                .find(|(p, n, _)| *p == b.project && n == name)
-            {
-                Some((_, _, true)) => off += 1,
-                Some(_) => ended += 1,
-                None => {}
-            }
+            let here = |s: &&Silent| s.project == b.project && s.policy == name;
+            found.extend(stopped.iter().find(here));
         };
         if b.without_review != WithoutReview::Nothing {
             check(&b.auto_policy);
         }
         check(&b.review_policy);
     }
-    let heading = match off + ended {
-        0 => return None,
-        n if n == used => "Nothing can be signed right now",
-        _ => "Some files can\u{2019}t be signed right now",
-    };
-    let why = match (off, ended) {
-        (_, 0) => "Your organisation has turned off a signing key.",
-        (0, _) => "A signing certificate has expired.",
+    (used, found)
+}
+/// What that means for everybody, and whether files only wait.
+fn heading(used: usize, found: &[&Silent]) -> Option<(&'static str, bool)> {
+    let waiting = found.iter().filter(|s| s.why == Stops::Unknown).count();
+    let dead = found.len() - waiting;
+    Some(match (dead, waiting) {
+        (0, 0) => return None,
+        (0, n) if n == used => ("Files have to wait before they\u{2019}re signed", true),
+        (0, _) => ("Some files have to wait before they\u{2019}re signed", true),
+        (n, _) if n == used => ("Nothing can be signed right now", false),
+        _ => ("Some files can\u{2019}t be signed right now", false),
+    })
+}
+/// What to tell people before they upload, from the configured bindings and the policies whose key doesn't sign.
+fn no_key_notice(
+    bindings: &[Binding],
+    org: Uuid,
+    project: Option<Uuid>,
+    stopped: &[Silent],
+) -> Option<NoKey> {
+    let (used, found) = needed(bindings, org, project, stopped);
+    let (heading, waits) = heading(used, &found)?;
+    let any = |which: &[Stops]| found.iter().any(|s| which.contains(&s.why));
+    // Whoever turned it off, and why, is for the people who look after keys.
+    let why = match (any(&[Stops::Off, Stops::Revoked]), any(&[Stops::Ended])) {
+        _ if waits => "Brigalow can\u{2019}t tell whether a signing certificate was revoked.",
+        (_, false) => "Your organisation has turned off a signing key.",
+        (false, _) => "A signing certificate has expired.",
         _ => {
             "Your organisation has turned off a signing key, and a signing certificate has expired."
         }
     };
-    Some(NoKey { heading, why })
+    Some(NoKey {
+        heading,
+        why,
+        then: if waits { STILL_UPLOAD } else { WAIT },
+    })
+}
+/// One key that doesn't sign, for the people who can do something about it.
+pub(crate) struct HaltedKey {
+    pub id: Uuid,
+    pub short: String,
+    pub why: Stops,
+}
+/// The same warning, for them.
+pub(crate) struct Halt {
+    pub heading: &'static str,
+    /// Files only wait. Nothing has failed because of it yet.
+    pub waits: bool,
+    pub keys: Vec<HaltedKey>,
+    /// Where the authority's lists should be.
+    pub lists: String,
+}
+impl Halt {
+    pub(crate) fn has(&self, why: Stops) -> bool {
+        self.keys.iter().any(|k| k.why == why)
+    }
+    /// Without the ones whose certificate has ended, for a page that says so already.
+    pub(crate) fn without_ended(mut self) -> Option<Self> {
+        self.keys.retain(|k| k.why != Stops::Ended);
+        (!self.keys.is_empty()).then_some(self)
+    }
+}
+fn halt_notice(
+    bindings: &[Binding],
+    org: Uuid,
+    stopped: &[Silent],
+    lists: &[String],
+) -> Option<Halt> {
+    let (used, found) = needed(bindings, org, None, stopped);
+    let (heading, waits) = heading(used, &found)?;
+    let mut keys: Vec<HaltedKey> = vec![];
+    for s in found {
+        if !keys.iter().any(|k| k.id == s.key) {
+            keys.push(HaltedKey {
+                id: s.key,
+                short: crate::manage::short_id(s.key),
+                why: s.why,
+            });
+        }
+    }
+    Some(Halt {
+        heading,
+        waits,
+        keys,
+        lists: lists.join(" and "),
+    })
+}
+/// The policies whose key doesn't sign, and why. Only what uploads use is looked into.
+async fn stopped(state: &AppState, org: Uuid) -> Result<Vec<Silent>> {
+    let (tenant, now) = (state.store.tenant(org), crate::auth::now());
+    let active = tenant.active_keys().await?;
+    let said = crate::revocation::said(state, &tenant, org, &active).await?;
+    let why = |key: &Uuid| {
+        let of = |set: &std::collections::HashSet<Uuid>| set.contains(key);
+        match (of(&said.revoked), of(&said.unknown)) {
+            (true, _) => Stops::Revoked,
+            (_, true) => Stops::Unknown,
+            _ => Stops::Ended,
+        }
+    };
+    let stuck: Vec<Uuid> = active
+        .iter()
+        .filter(|k| crate::manage::has_ended(k, now) || why(&k.key.id) != Stops::Ended)
+        .map(|k| k.key.id)
+        .collect();
+    let in_use = policies_in_use(state, org);
+    let rows = tenant.policies_without_a_key(&stuck).await?.into_iter();
+    let rows: Vec<_> = rows
+        .filter(|(project, name, ..)| in_use.iter().any(|(p, n, _)| p == project && n == name))
+        .collect();
+    let mut off = vec![];
+    for (_, _, key, _) in rows.iter().filter(|r| r.3) {
+        if !off.iter().any(|k: &KeyRecord| k.key.id == *key) {
+            off.extend(tenant.key(*key).await?);
+        }
+    }
+    let gone = crate::revocation::said(state, &tenant, org, &off).await?;
+    let all = rows.into_iter().map(|(project, policy, key, off)| Silent {
+        project,
+        policy,
+        key,
+        why: match off {
+            true if gone.revoked.contains(&key) => Stops::Revoked,
+            true => Stops::Off,
+            false => why(&key),
+        },
+    });
+    Ok(all.collect())
 }
 /// What to tell people before they upload, if a key that uploads need can't sign.
 pub(crate) async fn no_key(
@@ -431,12 +563,21 @@ pub(crate) async fn no_key(
         return Ok(Some(NoKey {
             heading: "Signing isn\u{2019}t set up yet",
             why: "Brigalow has no working key or signing policies, so nothing can be signed.",
+            then: WAIT,
         }));
     }
-    let tenant = state.store.tenant(org);
-    let ended = crate::manage::ended_keys(&tenant).await?;
-    let without = tenant.policies_without_a_key(&ended).await?;
-    Ok(no_key_notice(&service.bindings, org, project, &without))
+    let stopped = stopped(state, org).await?;
+    Ok(no_key_notice(&service.bindings, org, project, &stopped))
+}
+/// The same for people who look after keys and policies, with which key it is and why.
+pub(crate) async fn halt(state: &AppState, org: Uuid) -> Result<Option<Halt>> {
+    let Some(service) = state.intake.as_ref().filter(|_| enabled(state, org)) else {
+        return Ok(None);
+    };
+    let stopped = stopped(state, org).await?;
+    let lists = state.portal.revocation.as_ref();
+    let lists = lists.map(|l| l.names()).unwrap_or_default();
+    Ok(halt_notice(&service.bindings, org, &stopped, &lists))
 }
 /// Uploads hold a lot of memory while they're read, so they take turns.
 pub(crate) async fn turn(state: &AppState) -> Result<tokio::sync::SemaphorePermit<'_>> {
@@ -3624,15 +3765,24 @@ mod tests {
             programs: false,
             without_review,
         };
+        let stopped = |project, policy: &str, why| Silent {
+            project,
+            policy: policy.into(),
+            key: Uuid::from_u128(if policy.starts_with("auto") { 70 } else { 71 }),
+            why,
+        };
         // Whether a key is off or its certificate has expired makes no difference to the heading.
         let no_key_heading = |bindings: &[Binding], org, project, names: &[(Uuid, String)]| {
-            let without = |off| {
-                let policies = names.iter().map(|(p, n)| (*p, n.clone(), off));
+            let without = |why| {
+                let policies = names.iter().map(|(p, n)| stopped(*p, n, why));
                 policies.collect::<Vec<_>>()
             };
-            let of = |off| no_key_notice(bindings, org, project, &without(off));
-            let (off, ended) = (of(true), of(false));
+            let of = |why| no_key_notice(bindings, org, project, &without(why));
+            let (off, ended) = (of(Stops::Off), of(Stops::Ended));
             assert_eq!(off.map(|n| n.heading), ended.map(|n| n.heading));
+            // Authors hear the same thing, whoever turned the key off.
+            let revoked = of(Stops::Revoked);
+            assert_eq!(off.map(|n| n.why), revoked.map(|n| n.why));
             assert!(off.is_none_or(|n| n.why.contains("turned off")));
             assert!(ended.is_none_or(|n| n.why == "A signing certificate has expired."));
             off.map(|n| n.heading)
@@ -3709,10 +3859,40 @@ mod tests {
         ];
         assert_eq!(no_key_heading(&two, org, None, &all_off), nothing);
         let both = [
-            (p1, "auto-1".to_string(), true),
-            (p2, "auto-2".to_string(), false),
+            stopped(p1, "auto-1", Stops::Off),
+            stopped(p2, "auto-2", Stops::Ended),
         ];
         let both = no_key_notice(&two, org, None, &both).unwrap();
         assert!(both.why.contains("turned off") && both.why.contains("expired"));
+
+        // Nobody can say whether the certificate was revoked. Files wait, so nobody is told not to upload.
+        let unsure = [
+            stopped(p1, "auto", Stops::Unknown),
+            stopped(p1, "review", Stops::Unknown),
+        ];
+        let all = no_key_notice(&one, org, None, &unsure).unwrap();
+        assert_eq!(
+            all.heading,
+            "Files have to wait before they\u{2019}re signed"
+        );
+        assert!(all.why.contains("can\u{2019}t tell") && all.then == STILL_UPLOAD);
+        let some = no_key_notice(&one, org, None, &unsure[..1]).unwrap();
+        assert!(some.heading.starts_with("Some files have to wait"));
+        // A key that's off is worse, so that's what people hear.
+        let mixed = [
+            stopped(p1, "auto", Stops::Unknown),
+            stopped(p1, "review", Stops::Off),
+        ];
+        let worse = no_key_notice(&one, org, None, &mixed).unwrap();
+        assert!(worse.heading.contains("can\u{2019}t be signed") && worse.then == WAIT);
+
+        // The people who can fix it see each key once, with the reason.
+        let halt = halt_notice(&one, org, &mixed, &["pki.example".into()]).unwrap();
+        assert!(!halt.waits && halt.keys.len() == 2 && halt.has(Stops::Off));
+        let halt = halt_notice(&two, org, &[stopped(p1, "auto-1", Stops::Revoked)], &[]);
+        assert_eq!(halt.unwrap().keys[0].why, Stops::Revoked);
+        let ended = halt_notice(&one, org, &[stopped(p1, "auto", Stops::Ended)], &[]);
+        assert!(ended.unwrap().without_ended().is_none());
+        assert!(halt_notice(&one, other_org, &mixed, &[]).is_none());
     }
 }

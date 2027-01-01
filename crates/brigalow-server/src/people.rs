@@ -232,7 +232,7 @@ impl People {
 }
 /// Names at the start of a sentence. Only our own words get a capital: a sign-in ID is shown as it is.
 pub(crate) fn starting(names: &str) -> String {
-    if names.starts_with("another reviewer") {
+    if names == "you" || names.starts_with("another reviewer") {
         sentence(names)
     } else {
         names.into()

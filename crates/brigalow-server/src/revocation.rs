@@ -9,7 +9,7 @@ use brigalow_crypto::revocation::{standing, List, Standing, LARGEST};
 use brigalow_store::Tenant;
 use futures_util::{future::join_all, StreamExt};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
@@ -269,6 +269,92 @@ async fn stop(
     Ok(())
 }
 const REVOKED: &str = "key.certificate_revoked";
+
+/// How long a page believes that a certificate nobody uses yet wasn't revoked. Another server may have heard since.
+const BELIEVED: Duration = Duration::from_secs(3_600);
+/// What the audit log says about keys. Nothing there is ever changed, so each server reads it once for each certificate.
+#[derive(Default)]
+pub struct Known {
+    /// Whether a certificate was revoked, by organisation, key and fingerprint.
+    revoked: tokio::sync::Mutex<HashMap<(Uuid, Uuid, String), (bool, Instant)>>,
+    /// Who got a key ready, by organisation and key, for that revision of it.
+    prepared: tokio::sync::Mutex<HashMap<(Uuid, Uuid), (i64, Option<String>)>>,
+}
+/// What the authority said about keys, as far as this server knows without asking it again.
+#[derive(Default)]
+pub(crate) struct Said {
+    pub revoked: HashSet<Uuid>,
+    /// In use, but nobody can say whether its certificate was revoked. Files wait.
+    pub unknown: HashSet<Uuid>,
+}
+/// For pages that show several keys. An active key's answer is in memory. A key that's off stays off, and its revocation is
+/// written down before it's turned off. So what the log says about that one never changes, and it's read once.
+pub(crate) async fn said(
+    state: &AppState,
+    tenant: &Tenant,
+    org: Uuid,
+    keys: &[KeyRecord],
+) -> Result<Said, brigalow_store::Error> {
+    let lists = state.portal.revocation.as_ref();
+    let mut said = Said::default();
+    let mut others = vec![];
+    for key in keys.iter().filter(|k| !k.chain.is_empty()) {
+        let id = key.key.id;
+        if key.state != KeyState::Active {
+            let print = crate::manage::certificate_details(&key.chain)["sha256"].clone();
+            let print = print.as_str().unwrap_or_default().to_string();
+            others.push(((org, id, print), key.state));
+            continue;
+        }
+        match lists.and_then(|l| l.last(id)) {
+            Some(Standing::Revoked) => said.revoked.insert(id),
+            Some(Standing::Unknown) if !crate::manage::has_ended(key, crate::auth::now()) => {
+                said.unknown.insert(id)
+            }
+            _ => false,
+        };
+    }
+    if others.is_empty() {
+        return Ok(said);
+    }
+    // Held while the log is read, so that several pages at once read it once.
+    let mut known = state.portal.known.revoked.lock().await;
+    let off = |state| matches!(state, KeyState::Disabled | KeyState::Retired);
+    let fresh = |(which, state): &((Uuid, Uuid, String), KeyState)| {
+        let answer = known.get(which);
+        answer.is_some_and(|(revoked, at)| *revoked || off(*state) || at.elapsed() < BELIEVED)
+    };
+    if !others.iter().all(fresh) {
+        let all = tenant.revoked_certificates().await?;
+        for ((org, id, print), _) in &others {
+            let named = |(key, one): &(String, String)| *key == id.to_string() && one == print;
+            let answer = (all.iter().any(named), Instant::now());
+            known.insert((*org, *id, print.clone()), answer);
+        }
+    }
+    let revoked = others
+        .iter()
+        .filter(|(w, _)| known.get(w).is_some_and(|k| k.0));
+    said.revoked.extend(revoked.map(|((_, id, _), _)| *id));
+    Ok(said)
+}
+/// Who got this key ready, for pages that only count what waits. Loading another certificate makes a new revision.
+pub(crate) async fn prepared_by(
+    state: &AppState,
+    tenant: &Tenant,
+    org: Uuid,
+    key: &KeyRecord,
+) -> crate::web::Result<Option<String>> {
+    let mut known = state.portal.known.prepared.lock().await;
+    if let Some((revision, by)) = known.get(&(org, key.key.id)) {
+        if *revision == key.revision {
+            return Ok(by.clone());
+        }
+    }
+    let by = crate::second::prepared_by(tenant, key.key.id).await?;
+    known.insert((org, key.key.id), (key.revision, by.clone()));
+    Ok(by)
+}
 fn names(event: &brigalow_store::keys::KeyEvent, certificate: &serde_json::Value) -> bool {
     event.action == REVOKED && event.details["certificate"]["sha256"] == certificate["sha256"]
 }

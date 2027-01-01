@@ -32,21 +32,21 @@ impl Tenant {
         tx.commit().await?;
         Ok(rows.into_iter().flatten().map(|v| v.0).collect())
     }
-    /// The project and name of every policy whose key can't sign, and whether that's because it was turned off. `ended`
-    /// has the active keys whose certificates have expired.
+    /// The project, name and key of every policy whose key can't sign, and whether that's because it was turned off.
+    /// `stuck` has the active keys that can't sign for another reason, such as a certificate that has expired.
     pub async fn policies_without_a_key(
         &self,
-        ended: &[Uuid],
-    ) -> Result<Vec<(Uuid, String, bool)>, Error> {
+        stuck: &[Uuid],
+    ) -> Result<Vec<(Uuid, String, Uuid, bool)>, Error> {
         let mut tx = self.begin().await?;
         let rows = sqlx::query_as(
-            "SELECT p.project_id, p.name, k.record->>'state' IN ('disabled','retired') FROM brigalow.policies p
+            "SELECT p.project_id, p.name, k.id, k.record->>'state' IN ('disabled','retired') FROM brigalow.policies p
              JOIN brigalow.signing_keys k ON k.org_id=p.org_id AND k.id=p.key_id
              WHERE p.org_id=$1 AND p.name IS NOT NULL
                AND (k.record->>'state' IN ('disabled','retired') OR k.id=ANY($2))",
         )
         .bind(self.org_id)
-        .bind(ended)
+        .bind(stuck)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -110,6 +110,46 @@ impl Tenant {
         self.append(&mut tx,actor,if remote { "key.remote_registered" } else { "key.generated" },&key.key.id.to_string(),serde_json::json!({"purpose":key.key.purpose,"algorithm":key.key.algorithm,"backend":key.backend,"trust":key.trust,"offline":key.offline})).await?;
         tx.commit().await?;
         Ok(())
+    }
+    /// Keys that nobody has activated yet.
+    pub async fn unfinished_keys(&self) -> Result<Vec<KeyRecord>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<Json<KeyRecord>> = sqlx::query_scalar(
+            "SELECT record FROM brigalow.signing_keys
+             WHERE org_id=$1 AND record->>'state' IN ('generated','certified') ORDER BY id LIMIT 500",
+        )
+        .bind(self.org_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().map(|r| r.0).collect())
+    }
+    /// How many policies wait for a second administrator, leaving out what this person proposed.
+    pub async fn proposals_for(&self, actor: &str) -> Result<i64, Error> {
+        let mut tx = self.begin().await?;
+        let count = sqlx::query_scalar(
+            "SELECT count(*) FROM brigalow.policy_proposals WHERE org_id=$1 AND proposed_by<>$2",
+        )
+        .bind(self.org_id)
+        .bind(actor)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(count)
+    }
+    /// Every certificate that its authority has revoked: the key's ID, and the certificate's fingerprint. This reads the
+    /// whole audit log, so ask once and remember the answer.
+    pub async fn revoked_certificates(&self) -> Result<Vec<(String, String)>, Error> {
+        let mut tx = self.begin().await?;
+        let rows = sqlx::query_as(
+            "SELECT entry->>'subject', coalesce(entry->'details'->'certificate'->>'sha256','') FROM brigalow.audit_entries
+             WHERE org_id=$1 AND entry->>'action'='key.certificate_revoked'",
+        )
+        .bind(self.org_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows)
     }
     /// What people have done with one key, oldest first: when it was made, and each request and certificate for it.
     pub async fn key_events(&self, id: Uuid) -> Result<Vec<KeyEvent>, Error> {

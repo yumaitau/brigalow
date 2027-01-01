@@ -146,6 +146,10 @@ pub(crate) struct Shell {
     pub can_see_keys: bool,
     /// Certificates that have expired or soon will, on keys nobody has replaced.
     pub expiring_keys: usize,
+    /// Keys that somebody else got ready and this person can activate, if that takes two people.
+    pub to_activate: Vec<Uuid>,
+    /// Policies that somebody else proposed and this person can confirm.
+    pub to_confirm: i64,
     pub can_audit: bool,
     /// SIEMs that aren't accepting entries, for people who can see the audit log.
     pub failing_feeds: Vec<String>,
@@ -259,6 +263,11 @@ impl Shell {
                 },
                 can_see_keys,
                 expiring_keys,
+                to_activate: crate::manage::to_activate(state, org, &session.principal).await?,
+                to_confirm: match session.principal.allows(Action::ManageProject) {
+                    true => tenant.proposals_for(actor).await?,
+                    false => 0,
+                },
                 can_audit,
                 failing_feeds,
                 threat_problems,
@@ -1016,6 +1025,19 @@ pub async fn sign_in(
         _ => sign_in_page(options),
     }
 }
+/// Whether another site sent this browser here. For the page after signing out, that's the organisation's sign-in service,
+/// once it has signed them out as well. From our own page, or with a browser that doesn't say, it isn't.
+fn came_back(headers: &HeaderMap) -> bool {
+    let from = headers.get("sec-fetch-site");
+    from.is_some_and(|v| v == "cross-site" || v == "same-site")
+}
+/// Brigalow can't see whether the sign-in service really did it, so it never promises that.
+pub(crate) fn signed_out_advice(came_back: bool) -> &'static str {
+    match came_back {
+        true => "Your organisation\u{2019}s sign-in should have signed you out too. On a shared computer, close the browser as well.",
+        false => "On a shared computer, sign out of your work account too.",
+    }
+}
 /// Signing out ends here, where nothing signs anyone back in until they ask.
 pub async fn signed_out(
     State(state): State<AppState>,
@@ -1029,7 +1051,7 @@ pub async fn signed_out(
         marking: state.portal.marking,
         support: None,
         heading: "You\u{2019}re signed out",
-        advice: "On a shared computer, sign out of your work account too.".into(),
+        advice: signed_out_advice(came_back(&headers)).into(),
         actions: vec![
             (format!("/orgs/{org}/sign-in"), "Sign in"),
             (
@@ -1336,6 +1358,10 @@ pub(crate) struct HomeTemplate {
     pub no_projects: bool,
     /// What's left to do before anything can be signed, for the people who can do it.
     pub setup_next: Option<&'static str>,
+    /// Keys that uploads need and that don't sign, for the people who see keys.
+    pub halt: Option<crate::intake::Halt>,
+    /// Certificates that end soon or have ended, leaving out the ones that `halt` has.
+    pub ending_keys: usize,
     pub uploads: Option<crate::intake::Summary>,
     /// For administrators, who'd otherwise go looking for these.
     pub daily: brigalow_store::intake::Daily,
@@ -1381,12 +1407,21 @@ pub async fn home(
         };
     let p = &credential.principal;
     let setup_next = match p.allows(Action::ManageKey) || p.allows(Action::ManageIdentity) {
-        true => crate::manage::setup(&state, org).await?.and_then(|steps| {
-            let next = steps.into_iter().find(|s| s.now)?;
-            Some(next.next)
-        }),
+        true => {
+            let steps = crate::manage::setup(&state, org).await?;
+            steps.and_then(|s| crate::manage::next_step(&s))
+        }
         false => None,
     };
+    let halt = match shell.can_see_keys {
+        true => crate::intake::halt(&state, org).await?,
+        false => None,
+    };
+    let said = halt.iter().flat_map(|h| &h.keys);
+    let said = said.filter(|k| k.why == crate::intake::Stops::Ended);
+    let ending_keys = shell.expiring_keys.saturating_sub(said.count());
+    // A key that was turned off says more than what a new site has to do.
+    let setup_next = setup_next.filter(|_| halt.as_ref().is_none_or(|h| h.waits));
     let clocks_apart = match credential.principal.allows(Action::ManageIdentity) {
         true => crate::manage::clocks_drift(auth::now(), tenant.clock().await?),
         false => None,
@@ -1401,6 +1436,8 @@ pub async fn home(
             can_manage,
             no_projects,
             setup_next,
+            halt,
+            ending_keys,
             uploads,
             daily,
             old_list,

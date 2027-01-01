@@ -173,6 +173,18 @@ async fn at_cert_04_a_revoked_certificate_signs_nothing() {
     let page = text(fetch(&f, &admin, &key_page).await.2);
     assert!(page.contains("can\u{2019}t tell whether this certificate was revoked"));
     assert!(page.contains(&format!("look at {address}.")));
+    // Everybody it matters to sees that files wait: before uploading, and on the pages of whoever can do something.
+    let scripts = text(fetch(&f, author, &format!("/orgs/{org}/scripts")).await.2);
+    assert!(scripts.contains("Files have to wait before they\u{2019}re signed"));
+    assert!(scripts.contains("You can still upload."));
+    let home = format!("/orgs/{org}");
+    let (keys_page, policies_page) = (format!("{home}/keys"), format!("{home}/policies"));
+    for path in [&home, &keys_page, &policies_page] {
+        let page = text(fetch(&f, &custodian, path).await.2);
+        assert!(page.contains("data-tone=\"warn\" aria-labelledby=\"halt-heading\""));
+        assert!(page.contains(&format!("look at {address}.")), "{path}");
+    }
+    assert!(!text(fetch(&f, author, &home).await.2).contains("halt-heading"));
 
     // Once there's a list, it's signed with no help from anybody.
     *published.lock().unwrap() = Some(list(&secrets, &[]));
@@ -196,6 +208,7 @@ async fn at_cert_04_a_revoked_certificate_signs_nothing() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert!(!text(fetch(&f, &admin, &key_page).await.2).contains("revoked-heading"));
+    assert!(!text(fetch(&f, &admin, &home).await.2).contains("halt-heading"));
 
     // A new key with a certificate that isn't on the list can be activated. One that's on it can't, or while nobody can say.
     let (_, fine) = issue_and_activate(&f, org, project, &custodian, &secrets, "0x50").await;
@@ -224,6 +237,30 @@ async fn at_cert_04_a_revoked_certificate_signs_nothing() {
     assert_eq!(fetch(&f, author, &copy).await.0, 409);
     let page = text(fetch(&f, author, &format!("/orgs/{org}/scripts")).await.2);
     assert!(page.contains("Your organisation has turned off a signing key."));
+    // Everybody who looks after keys or checks on them sees why, at the top of the Overview, and on Keys and Policies. A
+    // server that has just started knows it too, even one that doesn't look at lists any more.
+    let auditor = role_session(&f, "revoked-auditor", vec![Role::Auditor]).await;
+    let manager = role_session(&f, "revoked-manager", vec![Role::ProjectAdmin]).await;
+    let mut without = server();
+    without.portal.revocation = None;
+    for state in [revoked.clone(), server(), without] {
+        f.router = application(state);
+        for who in [&admin, &custodian, &auditor, &manager] {
+            let page = text(fetch(&f, who, &home).await.2);
+            assert!(page.contains("data-tone=\"bad\" aria-labelledby=\"halt-heading\""));
+            assert!(page.contains("Nothing can be signed right now"));
+            assert!(page.contains("The authority has revoked the signing certificate"));
+            assert!(page.contains(&format!("{key_page}\">Open the key</a>")));
+        }
+        let page = text(fetch(&f, &custodian, &keys_page).await.2);
+        assert!(page.contains("halt-heading") && page.contains(">Revoked</span>"));
+        let page = text(fetch(&f, &admin, &policies_page).await.2);
+        assert!(page.contains("halt-heading"));
+        let badge = ">Disabled</span><small>Certificate revoked</small>";
+        assert_eq!(page.matches(badge).count(), 2, "{page}");
+        assert!(!text(fetch(&f, author, &home).await.2).contains("halt-heading"));
+    }
+    f.router = application(revoked.clone());
 
     // An older list that somebody puts in the way changes nothing, even for a server that has just started, and even if the key
     // was somehow on again.

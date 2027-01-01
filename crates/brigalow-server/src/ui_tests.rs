@@ -47,6 +47,7 @@ const ENTRA: &str = "Microsoft Entra ID";
 const NO_KEY: crate::intake::NoKey = crate::intake::NoKey {
     heading: "Nothing can be signed right now",
     why: "Your organisation has turned off a signing key.",
+    then: crate::intake::WAIT,
 };
 const MACROS: Takes = Takes {
     macros: true,
@@ -84,6 +85,8 @@ fn shell(at: &'static str) -> Shell {
         to_admit: 0,
         can_see_keys: false,
         expiring_keys: 0,
+        to_activate: vec![],
+        to_confirm: 0,
         can_audit: false,
         failing_feeds: vec![],
         threat_problems: 0,
@@ -1795,6 +1798,8 @@ fn overview(viewer: &str) -> HomeTemplate {
         can_manage: viewer != "sam",
         no_projects: false,
         setup_next: None,
+        halt: None,
+        ending_keys: 0,
         uploads: Some(Summary {
             all: viewer != "sam",
             recent: rows(viewer).into_iter().take(5).collect(),
@@ -1804,6 +1809,69 @@ fn overview(viewer: &str) -> HomeTemplate {
         ending_tokens: 0,
         clocks_apart: None,
     }
+}
+/// What people who look after keys see when a key that uploads need doesn't sign.
+fn halt(keys: &[(u128, crate::intake::Stops)]) -> Option<crate::intake::Halt> {
+    let waits = keys
+        .iter()
+        .all(|(_, why)| *why == crate::intake::Stops::Unknown);
+    let keys = keys.iter().map(|(id, why)| {
+        let id = Uuid::from_u128(id << 96 | id);
+        crate::intake::HaltedKey {
+            id,
+            short: crate::manage::short_id(id),
+            why: *why,
+        }
+    });
+    Some(crate::intake::Halt {
+        heading: match waits {
+            true => "Files have to wait before they\u{2019}re signed",
+            false => "Nothing can be signed right now",
+        },
+        waits,
+        keys: keys.collect(),
+        lists: "http://pki.example.gov.au/issuing-ca.crl".into(),
+    })
+}
+/// A certificate came back from an authority that this server doesn't know, or without its issuing one.
+fn stranger() -> KeyRecord {
+    let mut key = signing_key(106, KeyState::Certified, Purpose::Intake);
+    (key.trust, key.anchor) = (TrustTier::Untrusted, None);
+    key.chain = vec![crate::manage::tests::cert_der(
+        NOW - 86_400,
+        NOW + 300 * 86_400,
+    )];
+    key
+}
+fn custodian(at: &'static str) -> Shell {
+    Shell {
+        name: Some("Cam Lee".into()),
+        role: "Key custodian".into(),
+        can_manage_users: false,
+        to_admit: 0,
+        can_audit: false,
+        ..administrator(at)
+    }
+}
+fn keys_page(
+    shell: Shell,
+    keys: &[KeyRecord],
+    said: &crate::revocation::Said,
+) -> crate::manage::KeysTemplate {
+    let mut page = crate::manage::keys_view(
+        shell,
+        keys,
+        &[(Uuid::from_u128(2), "Internal scripts".into())],
+        None,
+        &Default::default(),
+        said,
+        true,
+        NOW,
+        Default::default(),
+        None,
+    );
+    page.backend_id = "hsm-sydney".into();
+    page
 }
 fn waiting(name: &str, who: &str, who_can: Option<&str>) -> Pending {
     Pending {
@@ -1942,6 +2010,7 @@ fn pages() -> Vec<(&'static str, String)> {
                         threat_problems: 1,
                         ..administrator("overview")
                     },
+                    ending_keys: 2,
                     can_manage: false,
                     uploads: None,
                     daily: brigalow_store::intake::Daily {
@@ -3113,6 +3182,7 @@ fn pages() -> Vec<(&'static str, String)> {
                     anchors: vec![],
                 }),
                 &Default::default(),
+                &Default::default(),
                 true,
                 NOW,
                 Default::default(),
@@ -3123,6 +3193,83 @@ fn pages() -> Vec<(&'static str, String)> {
             (page.rows[1].expiry_tone, page.rows[1].expiry_label) =
                 ("warn", "Expires in 9 days".into());
             page.expiring_count = 1;
+            render(page.render())
+        }),
+        ("overview-key-revoked", {
+            let halt = halt(&[(103, crate::intake::Stops::Revoked)]);
+            render(HomeTemplate { shell: administrator("overview"), halt, ..overview("priya") }.render())
+        }),
+        ("overview-key-off-custodian", {
+            let halt = halt(&[(103, crate::intake::Stops::Off)]);
+            let uploads = Some(Summary { all: false, recent: vec![] });
+            render(HomeTemplate { shell: custodian("overview"), can_manage: false, uploads, halt, ..overview("cam") }.render())
+        }),
+        ("overview-two-keys", {
+            let halt = halt(&[(103, crate::intake::Stops::Ended), (104, crate::intake::Stops::Unknown)]);
+            render(HomeTemplate { shell: administrator("overview"), halt, ..overview("priya") }.render())
+        }),
+        ("overview-key-unsure", {
+            let halt = halt(&[(103, crate::intake::Stops::Unknown)]);
+            render(HomeTemplate { shell: administrator("overview"), halt, ..overview("priya") }.render())
+        }),
+        ("overview-second-person", {
+            let shell = Shell {
+                role: "Key custodian, Administrator".into(),
+                to_confirm: 2,
+                to_activate: vec![Uuid::from_u128(101)],
+                ..administrator("overview")
+            };
+            render(HomeTemplate { shell, ..overview("priya") }.render())
+        }),
+        ("scripts-custodian", {
+            let mut page = list("cam", Show::All, vec![]);
+            page.shell = custodian("scripts");
+            (page.can_upload, page.all) = (false, false);
+            render(page.render())
+        }),
+        ("scripts-waits", {
+            let mut page = list("sam", Show::All, rows("sam"));
+            page.no_key = Some(crate::intake::NoKey {
+                heading: "Files have to wait before they\u{2019}re signed",
+                why: "Brigalow can\u{2019}t tell whether a signing certificate was revoked.",
+                then: crate::intake::STILL_UPLOAD,
+            });
+            render(page.render())
+        }),
+        ("keys-revoked", {
+            let chain = stranger().chain;
+            let mut keys = [
+                signing_key(103, KeyState::Disabled, Purpose::Intake),
+                signing_key(104, KeyState::Active, Purpose::Release),
+            ];
+            keys.iter_mut().for_each(|k| k.chain = chain.clone());
+            let said = crate::revocation::Said {
+                revoked: [keys[0].key.id].into(),
+                unknown: [keys[1].key.id].into(),
+            };
+            let mut page = keys_page(custodian("keys"), &keys, &said);
+            page.halt = halt(&[(103, crate::intake::Stops::Revoked)]);
+            render(page.render())
+        }),
+        ("keys-waiting", {
+            let mut ready = signing_key(101, KeyState::Certified, Purpose::Intake);
+            ready.chain = stranger().chain;
+            let shell = Shell { to_activate: vec![ready.key.id], ..custodian("keys") };
+            render(keys_page(shell, &[ready, stranger()], &Default::default()).render())
+        }),
+        ("key-issuer-missing", {
+            let mut page = key_page(&stranger(), false);
+            page.certs.truncate(1);
+            render(page.render())
+        }),
+        ("policies-revoked", {
+            let mut page = policies_template(true, "uploads");
+            page.halt = halt(&[(103, crate::intake::Stops::Revoked)]);
+            page.policies.iter_mut().take(2).for_each(|p| p.key_why = "Certificate revoked");
+            render(page.render())
+        }),
+        ("policies-lab", {
+            let page = policies_in(true, false, "uploads");
             render(page.render())
         }),
         (
@@ -3147,6 +3294,7 @@ fn pages() -> Vec<(&'static str, String)> {
                 &[fresh.clone()],
                 std::slice::from_ref(&project),
                 None,
+                &Default::default(),
                 &Default::default(),
                 true,
                 NOW,
@@ -3387,7 +3535,20 @@ fn pages() -> Vec<(&'static str, String)> {
                     marking: None,
                     heading: "You\u{2019}re signed out",
                     support: None,
-                    advice: "On a shared computer, sign out of your work account too.".into(),
+                    advice: crate::web::signed_out_advice(false).into(),
+                    actions: vec![("/a".into(), "Sign in"), ("/b".into(), "Use a different account")],
+                }
+                .render(),
+            ),
+        ),
+        (
+            "sign-in-signed-out-everywhere",
+            render(
+                ErrorTemplate {
+                    marking: None,
+                    heading: "You\u{2019}re signed out",
+                    support: None,
+                    advice: crate::web::signed_out_advice(true).into(),
                     actions: vec![("/a".into(), "Sign in"), ("/b".into(), "Use a different account")],
                 }
                 .render(),
@@ -3496,6 +3657,9 @@ fn policies_page(off: bool) -> String {
 }
 /// `automatic` is what Brigalow is set to use for uploads, whether or not there's a policy with that name.
 fn policies_template(off: bool, automatic: &str) -> crate::manage::PoliciesTemplate {
+    policies_in(false, off, automatic)
+}
+fn policies_in(lab: bool, off: bool, automatic: &str) -> crate::manage::PoliciesTemplate {
     let key = signing_key(100, KeyState::Active, Purpose::Release);
     let mut offline = signing_key(104, KeyState::Active, Purpose::Release);
     offline.offline = true;
@@ -3581,7 +3745,10 @@ fn policies_template(off: bool, automatic: &str) -> crate::manage::PoliciesTempl
     crate::manage::policies_view(
         administrator("policies"),
         &[(key.project, "Internal scripts".into())],
-        &[uploads.clone(), key.clone(), offline, old.clone()],
+        (
+            &[uploads.clone(), key.clone(), offline, old.clone()],
+            &Default::default(),
+        ),
         &policies,
         &[window],
         &[
@@ -3595,6 +3762,7 @@ fn policies_template(off: bool, automatic: &str) -> crate::manage::PoliciesTempl
         Default::default(),
         true,
         true,
+        lab,
         NOW,
         None,
         None,
@@ -5314,6 +5482,7 @@ fn a_replaced_key_stops_asking_to_be_replaced() {
             &[],
             None,
             &replaced.iter().copied().collect(),
+            &Default::default(),
             false,
             NOW,
             Default::default(),
@@ -5358,7 +5527,18 @@ fn at_key_09_a_new_site_says_what_is_left_before_anything_can_be_signed() {
         required: 1,
         ttl_seconds: 604_800,
     });
-    // Both at once: nobody has to wait until every computer has the certificates.
+    // Both at once: nobody has to wait until every computer has the certificates. The Overview names one, and that's what
+    // stops people from signing.
+    let steps = crate::manage::setup_steps(std::slice::from_ref(&active), &[], &used, false, false);
+    assert_eq!(
+        crate::manage::next_step(&steps.unwrap()),
+        Some("make the two signing policies")
+    );
+    let steps = crate::manage::setup_steps(&[], &[], &used, false, false);
+    assert_eq!(
+        crate::manage::next_step(&steps.unwrap()),
+        Some("add the key")
+    );
     let say = Some("Have your computers trust it");
     let steps = crate::manage::setup_steps(std::slice::from_ref(&active), &[], &used, false, false);
     let now = steps.unwrap().iter().filter(|s| s.now).count();
@@ -5381,6 +5561,208 @@ fn at_key_09_a_new_site_says_what_is_left_before_anything_can_be_signed() {
     assert!(steps(&[], &[], &[], false, false).is_none());
     let microsoft = steps(&[key(KeyState::Generated)], &[], &used, false, true).unwrap();
     assert!(microsoft[1].detail.contains("nothing to send"));
+}
+/// AT-CERT-04: the people who can do something about it see what happened, what it means and where to go.
+#[test]
+fn a_key_that_stops_signing_is_the_first_thing_on_the_overview() {
+    let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+    let revoked = page("overview-key-revoked");
+    let alerts = revoked.split_once("<div class=\"alerts\">").unwrap().1;
+    assert!(alerts.trim_start().starts_with(
+        "<section class=\"panel\" data-tone=\"bad\" aria-labelledby=\"halt-heading\">"
+    ));
+    for text in [
+        "Nothing can be signed right now",
+        "The authority has revoked the signing certificate",
+        "Nobody can download what it signed",
+        "Ask the authority why",
+        ">Open the key</a>",
+    ] {
+        assert!(revoked.contains(text), "{text}");
+    }
+    let off = page("overview-key-off-custodian");
+    assert!(off.contains("The signing key has been turned off.") && !off.contains("authority has"));
+    // Two at once: each is named, with its own reason. One that only waits doesn't hide the other.
+    let two = page("overview-two-keys");
+    assert!(two.contains("data-tone=\"bad\" aria-labelledby=\"halt-heading\""));
+    assert!(two.contains("The signing certificate has expired."));
+    assert!(two.contains("<code>00000067</code>") && two.contains("<code>00000068</code>"));
+    // Nobody can say. It's never shown as fine, and nothing has failed yet.
+    let unsure = page("overview-key-unsure");
+    assert!(unsure.contains("data-tone=\"warn\" aria-labelledby=\"halt-heading\""));
+    assert!(unsure.contains("can’t tell whether the signing certificate was revoked"));
+    assert!(unsure.contains("look at http://pki.example.gov.au/issuing-ca.crl."));
+    assert!(!page("overview-administrator").contains("halt-heading"));
+    // By itself it's enough to say that somebody is needed.
+    let mut alone = HomeTemplate {
+        shell: Shell {
+            to_admit: 0,
+            ..administrator("overview")
+        },
+        uploads: None,
+        ..overview("priya")
+    };
+    assert!(alone
+        .render()
+        .unwrap()
+        .contains("Nothing needs you right now."));
+    alone.halt = halt(&[(103, crate::intake::Stops::Off)]);
+    assert!(!alone
+        .render()
+        .unwrap()
+        .contains("Nothing needs you right now."));
+
+    // Keys and Policies say why, and a revoked certificate never has days left.
+    let keys = page("keys-revoked");
+    assert!(keys.contains("halt-heading") && keys.contains("data-tone=\"bad\">Revoked</span>"));
+    assert_eq!(
+        keys.matches("<small>Nobody can say if it was revoked</small>")
+            .count(),
+        1
+    );
+    let policies = page("policies-revoked");
+    assert!(policies.contains("halt-heading"));
+    let why = "data-tone=\"bad\">Disabled</span><small>Certificate revoked</small>";
+    assert_eq!(policies.matches(why).count(), 2);
+}
+/// AT-KEY-09: "Ready to activate" is only for a key that somebody can activate.
+#[test]
+fn a_key_that_cant_be_activated_says_what_is_missing() {
+    use crate::manage::key_state;
+    let missing = ("warn", "Issuer missing");
+    assert_eq!(key_state(&stranger(), false, NOW), missing);
+    let mut ready = stranger();
+    ready.trust = TrustTier::Private;
+    assert_eq!(key_state(&ready, false, NOW).1, "Ready to activate");
+    assert_eq!(key_state(&ready, true, NOW).1, "Certificate revoked");
+    let later = NOW + 301 * 86_400;
+    assert_eq!(key_state(&ready, false, later).1, "Certificate expired");
+    let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+    let key = page("key-issuer-missing");
+    assert!(key.contains("Issuer missing</span>"));
+    assert!(!key.contains("Ready to activate") && !key.contains(">Activate key<"));
+    assert!(key.contains("Load it again, together with every other certificate you were sent."));
+    let keys = page("keys-waiting");
+    assert_eq!(keys.matches("Ready to activate").count(), 1);
+    assert_eq!(keys.matches("Issuer missing").count(), 1);
+    // One whose certificate was revoked can't be activated either, and says so where it says how long it lasts.
+    let mut record = ready.clone();
+    record.chain = vec![];
+    let said = Some(brigalow_crypto::revocation::Standing::Revoked);
+    let gone = key_page(&record, false)
+        .with_revoked(&record, crate::manage::Revoked::of(said, &[]), NOW)
+        .render()
+        .unwrap();
+    assert!(gone.contains("Certificate revoked</span>") && gone.contains(">Revoked</span>"));
+    assert!(!gone.contains(">Activate key<") && !gone.contains("212 days left"));
+}
+/// AT-POL-06: what the page says after somebody makes a policy is true for that one.
+#[test]
+fn a_new_policy_never_sends_anybody_on_a_needless_errand() {
+    use crate::manage::what_now;
+    let key = signing_key(103, KeyState::Active, Purpose::Intake);
+    let used = [
+        (key.project, "uploads".to_string(), false),
+        (key.project, "uploads-reviewed".to_string(), true),
+    ];
+    let now = what_now(&upload_policy(1, "uploads", &key), &used, false);
+    assert!(
+        now.contains("In use for uploads that pass every check") && now.contains("nothing else")
+    );
+    assert!(!now.contains("ask whoever") && !now.contains("Ask whoever"));
+    // Nothing reads files with this one, so it can't be used for the ones somebody has to read.
+    let mut reviewed = upload_policy(1, "uploads-reviewed", &key);
+    assert!(what_now(&reviewed, &used, false).contains("can\u{2019}t use it"));
+    reviewed.approval = Some(Rule {
+        approvers: vec!["role:approver".into()],
+        required: 1,
+        ttl_seconds: 86_400,
+    });
+    assert!(
+        what_now(&reviewed, &used, false).contains("In use for uploads a person has to approve")
+    );
+    let other = what_now(&upload_policy(1, "uploads-2027", &key), &used, false);
+    assert!(other.contains("put its name in the settings") && !other.contains("ipelines"));
+    let mut release = upload_policy(1, "release", &key);
+    release.purpose = Purpose::Release;
+    assert_eq!(
+        what_now(&release, &used, false),
+        "Pipelines can use it now."
+    );
+    assert!(what_now(&release, &used, true).contains("release window open"));
+}
+/// AT-KEY-11 and AT-POL-04: whoever can be the second person sees that something waits, in the menu and on the Overview.
+#[test]
+fn the_second_person_sees_that_something_waits() {
+    let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+    let waits = page("overview-second-person");
+    for text in [
+        "2 policies are waiting for you to confirm",
+        "1 key is waiting for you to activate",
+        ", 2 waiting for you to confirm</span>",
+        ", 1 waiting for you to activate</span>",
+        "/keys/00000000-0000-0000-0000-000000000065\">Open the key</a>",
+    ] {
+        assert!(waits.contains(text), "{text}");
+    }
+    let quiet = page("overview-administrator");
+    assert!(!quiet.contains("waiting for you to"));
+    assert_eq!(
+        page("keys-waiting")
+            .matches("<small>Waiting for you to activate it</small>")
+            .count(),
+        1
+    );
+    for (to_confirm, to_activate) in [(1, vec![]), (0, vec![Uuid::nil()])] {
+        let shell = Shell {
+            to_admit: 0,
+            to_confirm,
+            to_activate,
+            ..administrator("overview")
+        };
+        let page = HomeTemplate {
+            shell,
+            uploads: None,
+            ..overview("priya")
+        };
+        assert!(!page
+            .render()
+            .unwrap()
+            .contains("Nothing needs you right now."));
+    }
+}
+#[test]
+fn nobody_is_told_there_are_no_scripts_when_they_just_cant_see_them() {
+    let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+    for name in ["overview-key-off-custodian", "scripts-custodian"] {
+        let page = page(name);
+        assert!(!page.contains("No scripts yet"), "{name}");
+        assert!(page.contains("You can only see files that you uploaded."));
+    }
+    assert!(page("overview-setup").contains("No scripts yet."));
+}
+#[test]
+fn small_words_are_right_where_people_read_them() {
+    assert_eq!(crate::people::starting("you"), "You");
+    // A sign-in ID is shown as it is.
+    assert_eq!(crate::people::starting("young@example"), "young@example");
+    // Nobody is told to do what has just happened, or promised that it did.
+    let (back, here) = (
+        crate::web::signed_out_advice(true),
+        crate::web::signed_out_advice(false),
+    );
+    assert!(back.contains("should have signed you out") && !back.contains("sign out of your"));
+    assert!(here.contains("sign out of your work account"));
+    // Files wait, so people aren't told to stop sending them.
+    let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+    let waits = page("scripts-waits");
+    assert!(waits.contains("You can still upload.") && !waits.contains("Wait until that"));
+    // In lab mode, a key that no policy can have isn't offered, and the page says why.
+    let lab = page("policies-lab");
+    let form = lab.split_once("<h2>Create a policy</h2>").unwrap().1;
+    assert!(!form.contains("<option value=\"00000067"));
+    assert!(form.contains("This server is in lab mode"));
+    assert!(!page("policies").contains("lab mode"));
 }
 #[test]
 fn a_certificate_that_renews_itself_never_asks_anyone_to_renew_it() {
@@ -5614,6 +5996,7 @@ fn overview_shows_key_email_and_threat_alerts_and_hides_empty_state() {
     };
     let render_with = |s: Shell| {
         HomeTemplate {
+            ending_keys: s.expiring_keys,
             shell: s,
             can_manage: false,
             uploads: None,

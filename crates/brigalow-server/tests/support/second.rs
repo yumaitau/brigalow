@@ -73,6 +73,18 @@ async fn at_key_11_at_pol_04_policies_and_keys_need_a_second_person() {
     assert!(open(r, &kay, &key_page)
         .await
         .contains(">Activate key</button>"));
+    // The second person sees that it waits, in the menu and on the Overview. Whoever made it doesn't, and neither does
+    // anybody who couldn't do it.
+    let home = format!("/orgs/{org}");
+    let waits = "1 key is waiting for you to activate";
+    let page = open(r, &kay, &home).await;
+    assert!(page.contains(waits) && page.contains(", 1 waiting for you to activate</span>"));
+    assert!(page.contains(&format!("{key_page}\">Open the key</a>")));
+    for who in [&cam, &ana, &sam] {
+        assert!(!open(r, who, &home)
+            .await
+            .contains("waiting for you to activate"));
+    }
     let (status, _, page) = form(r, &cam, &key_page, &[("do", "activate")]).await;
     assert!(status == 409 && page.contains("a second key custodian has to check it"));
     let (status, _, said) = json_as(&f, &api, &cam, json!({})).await;
@@ -105,6 +117,10 @@ async fn at_key_11_at_pol_04_policies_and_keys_need_a_second_person() {
         status == 200 && !page.contains(">Activate key</button>"),
         "{page}"
     );
+    // Now it's the other way around, because somebody else loaded the certificate. That one's issuer isn't known here, but a
+    // test key doesn't need one that is.
+    assert!(open(r, &cam, &home).await.contains(waits));
+    assert!(!open(r, &kay, &home).await.contains(waits));
     let page = open(r, &cam, &key_page).await;
     let seen = page.split_once("name=\"seen\" value=\"").unwrap().1;
     let seen = seen.split('"').next().unwrap();
@@ -118,6 +134,7 @@ async fn at_key_11_at_pol_04_policies_and_keys_need_a_second_person() {
         tenant.key(key).await.unwrap().unwrap().state,
         KeyState::Active
     );
+    assert!(!open(r, &cam, &home).await.contains(waits));
 
     // A policy waits for another administrator, whichever way it was made. Until then it can't be found or used.
     let policies = format!("/orgs/{org}/policies");
@@ -162,6 +179,14 @@ async fn at_key_11_at_pol_04_policies_and_keys_need_a_second_person() {
     let forged = (ben.0.clone(), ana.1.clone());
     assert_eq!(form(r, &forged, &confirm(first), &[]).await.0, 403);
     assert_eq!(tenant.proposals().await.unwrap().len(), 2);
+    let waits = "2 policies are waiting for you to confirm";
+    let page = open(r, &ben, &home).await;
+    assert!(page.contains(waits) && page.contains(", 2 waiting for you to confirm</span>"));
+    for who in [&ana, &cam, &sam] {
+        assert!(!open(r, who, &home)
+            .await
+            .contains("waiting for you to confirm"));
+    }
     let (hers, his) = (
         open(r, &ana, &policies).await,
         open(r, &ben, &policies).await,
@@ -181,7 +206,11 @@ async fn at_key_11_at_pol_04_policies_and_keys_need_a_second_person() {
     );
 
     let (status, to, _) = form(r, &ben, &confirm(first), &[]).await;
-    assert!(status == 303 && to.ends_with("?done=confirmed"));
+    assert!(status == 303 && to.ends_with("&done=confirmed"));
+    // What it says is true for that policy.
+    let page = open(r, &ben, &to).await;
+    assert!(page.contains("Policy confirmed") && page.contains("Pipelines can use it now."));
+    assert!(!page.contains("put its name in the settings"));
     assert_eq!(
         tenant
             .policy_named(project, "tools")

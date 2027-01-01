@@ -28,7 +28,10 @@ pub(crate) const SAME_CUSTODIAN: &str = "Nothing was activated. You got this key
 
 /// Whoever loaded the certificate that a key has now, or made the key if it doesn't need one. Without an answer nobody can
 /// activate it, because then we can't tell who the second person is.
-async fn prepared_by(tenant: &brigalow_store::Tenant, key: Uuid) -> Result<Option<String>> {
+pub(crate) async fn prepared_by(
+    tenant: &brigalow_store::Tenant,
+    key: Uuid,
+) -> Result<Option<String>> {
     let events = tenant.key_events(key).await?;
     let last = |actions: &[&str]| {
         let found = events
@@ -121,7 +124,8 @@ pub async fn confirm_policy(
     let why = match tenant.confirm_policy(actor, id, lab).await {
         Ok((policy, by)) => {
             crate::mail::tell_of_policy(&state, &tenant, &by, Some(actor), &policy).await;
-            return Ok(Redirect::to(&format!("/orgs/{org}/policies?done=confirmed")).into_response());
+            let to = format!("/orgs/{org}/policies?policy={id}&done=confirmed");
+            return Ok(Redirect::to(&to).into_response());
         }
         Err(brigalow_store::Error::Forbidden) => "You proposed this policy, so another administrator has to confirm it.",
         Err(brigalow_store::Error::NotFound) => "Somebody has confirmed or removed that policy already.",

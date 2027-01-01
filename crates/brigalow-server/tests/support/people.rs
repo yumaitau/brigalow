@@ -296,9 +296,23 @@ async fn at_id_05_names_are_display_only_and_sign_in_is_reachable() {
             (303, Some(format!("/orgs/{org}")))
         );
         assert_eq!(
-            open(&f.router, signed_out, None, "navigate").await,
+            open(&f.router, signed_out.clone(), None, "navigate").await,
             (200, None)
         );
+        // Back from the sign-in service, nobody is told to do what they've just done.
+        for (from, told) in [("cross-site", false), ("same-origin", true), ("none", true)] {
+            let request = Request::builder()
+                .uri(&signed_out)
+                .header("sec-fetch-site", from)
+                .body(Body::empty())
+                .unwrap();
+            let response = f.router.clone().oneshot(request).await.unwrap();
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            let page = String::from_utf8_lossy(&bytes);
+            let advice = page.contains("sign out of your work account too");
+            assert_eq!(advice, told, "{from}");
+            assert_eq!(page.contains("should have signed you out too"), !told);
+        }
     }
 
     // With several organisations the front page names none of them.

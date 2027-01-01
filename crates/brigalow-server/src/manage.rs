@@ -4,6 +4,7 @@ use crate::{
     auth,
     keys::KeyService,
     outcome::When,
+    revocation::Said,
     web::{self, Result, Shell, WebError},
     AppState,
 };
@@ -16,7 +17,7 @@ use axum::{
 };
 use brigalow_core::{
     approvals::{Rule as ApprovalRule, ANY_REVIEWER},
-    keys::{Algorithm, DigestAlgorithm, KeyRecord, KeyState},
+    keys::{binding_allowed, Algorithm, DigestAlgorithm, KeyRecord, KeyState},
     policy::{Policy, Timestamp},
     rbac::{Action, Principal, Role},
     windows::ReleaseWindow,
@@ -77,6 +78,40 @@ pub(crate) fn state_view(state: KeyState) -> (&'static str, &'static str) {
         KeyState::Disabled => ("warn", "Disabled"),
         KeyState::Retired => ("", "Retired"),
     }
+}
+
+/// The same for one key. With a certificate that can't be used, the label says what's missing. `revoked` is whether the
+/// authority has revoked it.
+pub(crate) fn key_state(key: &KeyRecord, revoked: bool, now: i64) -> (&'static str, &'static str) {
+    if key.state != KeyState::Certified {
+        return state_view(key.state);
+    }
+    if revoked {
+        return ("bad", "Certificate revoked");
+    }
+    if has_ended(key, now) {
+        return ("bad", "Certificate expired");
+    }
+    if key.clone().activate() {
+        return state_view(key.state);
+    }
+    match key.trust {
+        // An issuing certificate that wasn't loaded, or a root that the server doesn't have.
+        TrustTier::Untrusted => ("warn", "Issuer missing"),
+        _ => ("warn", "Can\u{2019}t be activated"),
+    }
+}
+/// What to do about a certificate that can't be activated, for as long as it's there.
+fn cannot_activate(key: &KeyRecord, now: i64) -> Option<String> {
+    if key.state != KeyState::Certified {
+        return None;
+    }
+    if has_ended(key, now) {
+        return Some("This certificate has expired, so the key can\u{2019}t be activated. Ask your authority for a new one, from the same request, and load that.".into());
+    }
+    let unknown = key.trust == TrustTier::Untrusted && !key.clone().activate();
+    let issuer = certificates::unknown_issuer(&key.chain).filter(|_| unknown)?;
+    Some(format!("You can\u{2019}t activate the key yet, because this server doesn\u{2019}t know who issued its certificate: \u{201c}{issuer}\u{201d}. Load it again, together with every other certificate you were sent. If that\u{2019}s all of them, whoever runs the server has to add your authority\u{2019}s root certificate first."))
 }
 
 /// Keys and policies say how releases are protected, so only people who look after them, and auditors, see them.
@@ -222,6 +257,32 @@ pub(crate) async fn to_replace(state: &AppState, org: Uuid) -> Result<usize> {
     Ok(ending.len())
 }
 
+/// Keys that are ready, and that wait for this person because somebody else got them ready. None unless a second key
+/// custodian is needed. This runs for every page a custodian opens.
+pub(crate) async fn to_activate(state: &AppState, org: Uuid, p: &Principal) -> Result<Vec<Uuid>> {
+    let service = state.keys.as_ref();
+    let Some(service) = service.filter(|_| state.portal.second_person) else {
+        return Ok(vec![]);
+    };
+    if !p.allows(Action::ManageKey) {
+        return Ok(vec![]);
+    }
+    let (tenant, now) = (state.store.tenant(org), auth::now());
+    let mut keys = tenant.unfinished_keys().await?;
+    keys.retain(|k| k.backend == service.id && k.clone().activate() && !has_ended(k, now));
+    if keys.is_empty() {
+        return Ok(vec![]);
+    }
+    let said = crate::revocation::said(state, &tenant, org, &keys).await?;
+    let mut waiting = vec![];
+    for key in keys.iter().filter(|k| !said.revoked.contains(&k.key.id)) {
+        let by = crate::revocation::prepared_by(state, &tenant, org, key).await?;
+        if by.is_some_and(|by| by != p.actor) {
+            waiting.push(key.key.id);
+        }
+    }
+    Ok(waiting)
+}
 pub(crate) fn short_id(id: Uuid) -> String {
     let s = id.to_string();
     s[..8].to_string()
@@ -255,6 +316,9 @@ pub(crate) struct KeyRow {
     pub anchor: String,
     pub expiry_tone: &'static str,
     pub expiry_label: String,
+    /// A few words under the status and the certificate, if there's more to say.
+    pub state_note: &'static str,
+    pub expiry_note: &'static str,
 }
 
 pub(crate) struct ProjectOption {
@@ -278,6 +342,8 @@ pub(crate) struct KeysTemplate {
     pub error: Option<String>,
     /// What's left to do before anything can be signed, on a new site.
     pub setup: Option<Vec<SetupStep>>,
+    /// Keys that uploads need and that don't sign. An expired certificate has a message of its own here.
+    pub halt: Option<crate::intake::Halt>,
 }
 /// One thing to do before the first file can be signed.
 pub(crate) struct SetupStep {
@@ -472,6 +538,8 @@ pub(crate) struct PolicyRow {
     pub key_short: String,
     pub key_note_tone: &'static str,
     pub key_note: String,
+    /// Why, if the note doesn't say.
+    pub key_why: &'static str,
     pub timestamp: &'static str,
     /// Only said when it isn't SHA-256.
     pub digest: Option<&'static str>,
@@ -491,6 +559,8 @@ pub(crate) struct WindowRow {
     pub key_short: String,
     pub key_note_tone: &'static str,
     pub key_note: String,
+    /// Why, if the note doesn't say.
+    pub key_why: &'static str,
     pub status_tone: &'static str,
     pub status_label: &'static str,
     pub status_note: &'static str,
@@ -539,6 +609,10 @@ pub(crate) struct PoliciesTemplate {
     /// Policies that a second administrator has to confirm.
     pub waiting: Vec<Waiting>,
     pub second_person: bool,
+    /// Keys that uploads need and that don't sign.
+    pub halt: Option<crate::intake::Halt>,
+    /// Active keys that can't be in a policy, and why.
+    pub left_out: Option<String>,
     pub entered: Entered,
     pub entered_window: Entered,
     pub can_manage_projects: bool,
@@ -604,23 +678,61 @@ impl Entered {
 pub struct Done {
     #[serde(default)]
     done: String,
+    /// The policy it was about.
+    #[serde(default)]
+    policy: String,
 }
 impl Done {
     fn notice(&self) -> Option<(String, String)> {
         let (heading, detail) = match self.done.as_str() {
-            "key" => ("Key added", "It can\u{2019}t sign anything yet. The next step is below."),
-            "proposed" => ("Policy proposed", "Nothing can use it yet. Another administrator has to confirm it on this page."),
-            "confirmed" => ("Policy confirmed", "Pipelines can use it now. For files uploaded to Brigalow, ask whoever runs the server to put its name in the settings."),
+            "key" => (
+                "Key added",
+                "It can\u{2019}t sign anything yet. The next step is below.",
+            ),
+            "proposed" => (
+                "Policy proposed",
+                "Nothing can use it yet. Another administrator has to confirm it on this page.",
+            ),
+            "confirmed" => ("Policy confirmed", "It\u{2019}s in the list below."),
             "removed" => ("Proposal removed", "Nothing was ever signed with it."),
-            "policy" => ("Policy created", "Pipelines can use it now. For files uploaded to Brigalow, ask whoever runs the server to put its name in the settings."),
-            "opened" => ("Release window open", "The key can sign until the window closes."),
-            "closed" => ("Release window closed", "The key can\u{2019}t sign again until someone opens another one."),
+            "policy" => ("Policy created", "It\u{2019}s in the list below."),
+            "opened" => (
+                "Release window open",
+                "The key can sign until the window closes.",
+            ),
+            "closed" => (
+                "Release window closed",
+                "The key can\u{2019}t sign again until someone opens another one.",
+            ),
             _ => return None,
         };
         Some((heading.into(), detail.into()))
     }
 }
 
+/// What's true of a policy that somebody has just made, and what's left to do, if anything.
+pub(crate) fn what_now(policy: &Policy, in_use: &[(Uuid, String, bool)], offline: bool) -> String {
+    if policy.purpose != Purpose::Intake {
+        return match offline {
+            true => {
+                "Pipelines can use it while a key custodian has a release window open for its key."
+            }
+            false => "Pipelines can use it now.",
+        }
+        .into();
+    }
+    let name = |(project, name, _): &&(Uuid, String, bool)| {
+        *project == policy.project && *name == policy.name
+    };
+    // Somebody has to read those files, and nobody would.
+    if policy.approval.is_none() && in_use.iter().filter(name).any(|(_, _, reviewed)| *reviewed) {
+        return "Uploads can\u{2019}t use it. The server\u{2019}s settings want a policy with approvers under this name, and this one has none. Make another one with a new name, and ask whoever runs the server to put that in the settings.".into();
+    }
+    match upload_use(policy, in_use) {
+        (Some(used), true) => format!("{used}. There\u{2019}s nothing else to set up for it."),
+        _ => "Uploads don\u{2019}t use it yet. Ask whoever runs the server to put its name in the settings.".into(),
+    }
+}
 fn html(page: std::result::Result<String, askama::Error>) -> Result<Html<String>> {
     page.map(Html)
         .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))
@@ -633,6 +745,7 @@ pub(crate) fn keys_view(
     projects: &[(Uuid, String)],
     service: Option<&KeyService>,
     replaced: &HashSet<Uuid>,
+    said: &Said,
     can_manage_keys: bool,
     now: i64,
     entered: Entered,
@@ -647,9 +760,10 @@ pub(crate) fn keys_view(
     let rows = keys
         .iter()
         .map(|k| {
-            let (state_tone, state_label) = state_view(k.state);
+            let revoked = said.revoked.contains(&k.key.id);
+            let (state_tone, state_label) = key_state(k, revoked, now);
             let (trust_tone, trust_label) = trust_view(k);
-            let (mut expiry_tone, expiry_label, needs_attention) = expiry_status(k, now);
+            let (mut expiry_tone, mut expiry_label, needs_attention) = expiry_status(k, now);
             if replaced.contains(&k.key.id) {
                 expiry_tone = "";
             } else if k.state == KeyState::Active && needs_attention {
@@ -659,6 +773,19 @@ pub(crate) fn keys_view(
                     expiring_count += 1;
                 }
             }
+            let mut expiry_note = "";
+            if revoked {
+                (expiry_tone, expiry_label) = ("bad", "Revoked".into());
+            } else if said.unknown.contains(&k.key.id) {
+                expiry_tone = "warn";
+                expiry_note = "Nobody can say if it was revoked";
+            }
+            let missing = k.state == KeyState::Certified && state_tone == "warn";
+            let state_note = match shell.to_activate.contains(&k.key.id) {
+                true => "Waiting for you to activate it",
+                false if missing => "Open it to see what to load",
+                false => "",
+            };
             KeyRow {
                 id: k.key.id,
                 short_id: short_id(k.key.id),
@@ -678,6 +805,8 @@ pub(crate) fn keys_view(
                 anchor: k.anchor.clone().unwrap_or_default(),
                 expiry_tone,
                 expiry_label,
+                state_note,
+                expiry_note,
             }
         })
         .collect();
@@ -704,17 +833,21 @@ pub(crate) fn keys_view(
         can_manage_keys,
         error,
         setup: None,
+        halt: None,
     }
 }
 
 /// What someone should notice about a key referenced by a policy or release window.
 /// Non-active key state and leaf certificate expiry take priority over trust tier.
-fn policy_key_note(key: Option<&KeyRecord>, now: i64) -> (&'static str, String) {
+fn policy_key_note(key: Option<&KeyRecord>, said: &Said, now: i64) -> (&'static str, String) {
     let Some(k) = key else {
         return ("bad", "Key missing".into());
     };
+    if said.revoked.contains(&k.key.id) && k.state == KeyState::Active {
+        return ("bad", "Certificate revoked".into());
+    }
     if k.state != KeyState::Active {
-        let (_, label) = state_view(k.state);
+        let (_, label) = key_state(k, said.revoked.contains(&k.key.id), now);
         let tone = match k.state {
             KeyState::Disabled | KeyState::Retired => "bad",
             KeyState::Generated | KeyState::Certified => "warn",
@@ -723,6 +856,9 @@ fn policy_key_note(key: Option<&KeyRecord>, now: i64) -> (&'static str, String) 
         return (tone, label.into());
     }
     let (expiry_tone, expiry_label, needs_attention) = expiry_status(k, now);
+    if expiry_tone != "bad" && said.unknown.contains(&k.key.id) {
+        return ("warn", "May be revoked".into());
+    }
     if needs_attention {
         return (expiry_tone, expiry_label);
     }
@@ -732,6 +868,15 @@ fn policy_key_note(key: Option<&KeyRecord>, now: i64) -> (&'static str, String) 
     }
 }
 
+/// Why a key was turned off, if that was the authority's doing.
+fn key_why(key: Uuid, keys: &[KeyRecord], said: &Said) -> &'static str {
+    let off = |k: &KeyRecord| matches!(k.state, KeyState::Disabled | KeyState::Retired);
+    let key = keys.iter().find(|k| k.key.id == key);
+    match key.is_some_and(|k| off(k) && said.revoked.contains(&k.key.id)) {
+        true => "Certificate revoked",
+        false => "",
+    }
+}
 /// Whether an upload policy is currently configured in the portal settings, and what for.
 fn upload_use(policy: &Policy, in_use: &[(Uuid, String, bool)]) -> (Option<&'static str>, bool) {
     if policy.purpose != Purpose::Intake {
@@ -787,7 +932,8 @@ impl KeyTemplate {
             });
         }
         if let Some(record) = tenant.key(self.id).await? {
-            self.revoked = crate::revocation::on_page(state, &tenant, &record).await?;
+            let revoked = crate::revocation::on_page(state, &tenant, &record).await?;
+            self = self.with_revoked(&record, revoked, auth::now());
         }
         if self.can_import && !self.managed {
             let events = tenant.key_events(self.id).await?;
@@ -837,6 +983,30 @@ impl KeyTemplate {
             false => (0, 0),
         };
         Ok(self.with_waiting(waiting).with_signed(all, unstamped))
+    }
+    /// What the authority says about the certificate, wherever the page talks about it.
+    pub(crate) fn with_revoked(
+        mut self,
+        record: &KeyRecord,
+        revoked: Option<Revoked>,
+        now: i64,
+    ) -> Self {
+        let gone = revoked.as_ref().is_some_and(|r| r.tone == "bad");
+        if let Some(signing) = self.certs.first_mut().filter(|_| gone) {
+            (signing.expiry_tone, signing.expiry_label) = ("bad", "Revoked".into());
+        }
+        if gone {
+            (self.state_tone, self.state_label) = key_state(record, true, now);
+            if self.can_activate {
+                self.can_activate = false;
+                self.activate_hint = Some(
+                    "You can\u{2019}t activate this key with a certificate that was revoked."
+                        .into(),
+                );
+            }
+        }
+        self.revoked = revoked;
+        self
     }
     pub(crate) fn with_waiting(mut self, waiting: i64) -> Self {
         self.waiting = waiting;
@@ -904,7 +1074,7 @@ pub(crate) fn key_detail_view(
     notice: Option<(String, String)>,
     error: Option<String>,
 ) -> KeyTemplate {
-    let (state_tone, state_label) = state_view(record.state);
+    let (state_tone, state_label) = key_state(record, false, now);
     let (trust_tone, trust_label) = trust_view(record);
     let raw_certs = certificates::inspect_chain(&record.chain);
     let certs = raw_certs
@@ -940,9 +1110,14 @@ pub(crate) fn key_detail_view(
         .collect();
     let can_certify = matches!(record.state, KeyState::Generated | KeyState::Certified)
         && record.key.purpose != Purpose::Attestation;
-    let can_activate = record.clone().activate();
+    let can_activate = record.clone().activate() && !has_ended(record, now);
     let waiting = matches!(record.state, KeyState::Generated | KeyState::Certified);
+    // Right after something went wrong, the message at the top says the same.
+    let missing = cannot_activate(record, now).filter(|_| !managed && error.is_none());
     let activate_hint = (waiting && !can_activate).then(|| {
+        if let Some(missing) = missing {
+            return missing;
+        }
         match managed {
             true => "Get the certificate, then activate the key.",
             false => "Ask for a certificate, load it here, then activate the key. The certificate has to come from an authority this server knows.",
@@ -1006,12 +1181,13 @@ fn policy_row(
     p: &Policy,
     projects: &[(Uuid, String)],
     keys: &[KeyRecord],
+    said: &Said,
     in_use: &[(Uuid, String, bool)],
     now: i64,
 ) -> PolicyRow {
     // The key's own page has the rest. Here, only what someone should notice.
     let (mut key_note_tone, key_note) =
-        policy_key_note(keys.iter().find(|k| k.key.id == p.key), now);
+        policy_key_note(keys.iter().find(|k| k.key.id == p.key), said, now);
     let (uploads, used) = upload_use(p, in_use);
     // Nobody can delete an old policy, so after every change of key one is left behind. That isn't a problem.
     if uploads.is_some() && !used {
@@ -1058,6 +1234,7 @@ fn policy_row(
         key_short: short_id(p.key),
         key_note_tone,
         key_note,
+        key_why: key_why(p.key, keys, said),
         timestamp,
         digest: (!p.digest.is_usual()).then(|| p.digest.name()),
         approval,
@@ -1079,7 +1256,7 @@ fn policy_row(
 pub(crate) fn policies_view(
     shell: Shell,
     projects: &[(Uuid, String)],
-    keys: &[KeyRecord],
+    (keys, said): (&[KeyRecord], &Said),
     policies: &[Policy],
     windows: &[ReleaseWindow],
     in_use: &[(Uuid, String, bool)],
@@ -1087,6 +1264,7 @@ pub(crate) fn policies_view(
     (entered, entered_window): (Entered, Entered),
     can_manage_projects: bool,
     can_manage_keys: bool,
+    lab: bool,
     now: i64,
     notice: Option<(String, String)>,
     error: Option<String>,
@@ -1109,14 +1287,14 @@ pub(crate) fn policies_view(
     let missing = missing.map(|(_, name, _)| name.clone()).collect();
     let policy_rows = policies
         .iter()
-        .map(|p| policy_row(p, projects, keys, in_use, now))
+        .map(|p| policy_row(p, projects, keys, said, in_use, now))
         .collect();
 
     let window_rows = windows
         .iter()
         .map(|w| {
             let key = key_map.get(&w.key).copied();
-            let (key_note_tone, key_note) = policy_key_note(key, now);
+            let (key_note_tone, key_note) = policy_key_note(key, said, now);
             let (mut status_tone, status_label) = if w.closed {
                 ("", "Closed")
             } else if now < w.starts_at {
@@ -1168,6 +1346,7 @@ pub(crate) fn policies_view(
                 key_short: short_id(w.key),
                 key_note_tone,
                 key_note,
+                key_why: key_why(w.key, keys, said),
                 status_tone,
                 status_label,
                 status_note,
@@ -1179,9 +1358,15 @@ pub(crate) fn policies_view(
         })
         .collect();
 
+    // A key that the store would refuse isn't offered. The form says so, because people can see that it's active.
+    let signing =
+        |k: &&KeyRecord| k.state == KeyState::Active && k.key.purpose != Purpose::Attestation;
+    let bindable = |k: &&KeyRecord| binding_allowed(k, k.key.purpose, lab);
+    let left_out = keys.iter().filter(signing).filter(|k| !bindable(k)).count();
     let active_keys = keys
         .iter()
-        .filter(|k| k.state == KeyState::Active && k.key.purpose != Purpose::Attestation)
+        .filter(signing)
+        .filter(bindable)
         .map(|k| KeyOption {
             id: k.key.id,
             label: format!(
@@ -1226,6 +1411,14 @@ pub(crate) fn policies_view(
     PoliciesTemplate {
         waiting: vec![],
         second_person: false,
+        halt: None,
+        left_out: (left_out > 0).then(|| match left_out {
+            1 => format!("1 active key isn\u{2019}t in the list. {}", no_policy(lab)),
+            n => format!(
+                "{n} active keys aren\u{2019}t in the list. {}",
+                no_policy(lab)
+            ),
+        }),
         shell,
         policies: policy_rows,
         windows: window_rows,
@@ -1240,6 +1433,14 @@ pub(crate) fn policies_view(
         can_manage_keys,
         notice,
         error,
+    }
+}
+
+/// Why an active key can't be in a policy.
+fn no_policy(lab: bool) -> &'static str {
+    match lab {
+        true => "This server is in lab mode, which is only for tests. There, a policy for uploaded files needs Brigalow\u{2019}s own test keys, and a release can\u{2019}t be signed at all. To use a key from an HSM, whoever runs the server has to change the mode to production.",
+        false => "A policy needs a key with a certificate from an issuer that this server trusts.",
     }
 }
 
@@ -1356,6 +1557,11 @@ pub(crate) fn setup_steps(
     }
     Some(steps)
 }
+/// The one that's stopping people from signing. Two can be due at once: nobody has to wait for the computers, and nothing is
+/// signed without what comes after them.
+pub(crate) fn next_step(steps: &[SetupStep]) -> Option<&'static str> {
+    steps.iter().rfind(|s| s.now).map(|s| s.next)
+}
 pub(crate) async fn setup(state: &AppState, org: Uuid) -> Result<Option<Vec<SetupStep>>> {
     let in_use = crate::intake::policies_in_use(state, org);
     if in_use.is_empty() {
@@ -1391,12 +1597,15 @@ pub async fn keys_list(
         &projects,
         state.keys.as_ref(),
         &replaced(&state, org).await?,
+        &crate::revocation::said(&state, &tenant, org, &keys).await?,
         credential.principal.allows(Action::ManageKey),
         auth::now(),
         Entered::default(),
         None,
     );
     page.setup = setup(&state, org).await?;
+    let halt = crate::intake::halt(&state, org).await?;
+    page.halt = halt.and_then(|h| h.without_ended());
     html(page.render())
 }
 
@@ -1436,12 +1645,14 @@ pub async fn create_key_form(
     let tenant = state.store.tenant(org);
     let render_err = |msg: String| async {
         let shell = Shell::load(&state, org, &credential, "keys").await?;
+        let keys = tenant.keys().await?;
         let page = keys_view(
             shell,
-            &tenant.keys().await?,
+            &keys,
             &tenant.projects().await?,
             state.keys.as_ref(),
             &replaced(&state, org).await?,
+            &crate::revocation::said(&state, &tenant, org, &keys).await?,
             true,
             auth::now(),
             Entered(entered.0.clone()),
@@ -2150,7 +2361,7 @@ pub async fn mutate_key_form(
                 Some((
                     "Certificate loaded".into(),
                     match state.portal.second_person {
-                        true => "Check its details below. If they\u{2019}re right, ask another key custodian to activate the key. Brigalow doesn\u{2019}t tell them.",
+                        true => "Check its details below. If they\u{2019}re right, ask another key custodian to activate the key. It\u{2019}s on their Overview, but Brigalow doesn\u{2019}t email them.",
                         false => "Check its details below. If they\u{2019}re right, activate the key.",
                     }
                     .into(),
@@ -2321,15 +2532,16 @@ pub async fn policies_list(
 ) -> Result<Response> {
     let credential = web::session(&state, &headers, org).await?;
     readable(&credential.principal)?;
-    policies_page(
-        &state,
-        org,
-        &credential,
-        Default::default(),
-        done.notice(),
-        None,
-    )
-    .await
+    let mut notice = done.notice();
+    if let (Some((_, detail)), Ok(id)) = (&mut notice, Uuid::parse_str(&done.policy)) {
+        let tenant = state.store.tenant(org);
+        if let Some(policy) = tenant.policy(id).await? {
+            let key = tenant.key(policy.key).await?;
+            let in_use = crate::intake::policies_in_use(&state, org);
+            *detail = what_now(&policy, &in_use, key.is_some_and(|k| k.offline));
+        }
+    }
+    policies_page(&state, org, &credential, Default::default(), notice, None).await
 }
 /// With what somebody typed into either form, if something was wrong with it.
 pub(crate) async fn policies_page(
@@ -2357,10 +2569,13 @@ pub(crate) async fn policies_page(
         None => StatusCode::OK,
     };
     let in_use = crate::intake::policies_in_use(state, org);
+    let said = crate::revocation::said(state, &tenant, org, &keys).await?;
+    let backend = state.keys.as_ref().map(|s| &s.backend);
+    let lab = state.mode == crate::config::Mode::Lab || backend.is_some_and(|b| b.is_lab());
     let page = policies_view(
         Shell::load(state, org, credential, "policies").await?,
         &projects,
-        &keys,
+        (&keys, &said),
         &tenant.policies().await?,
         &tenant.windows().await?,
         &in_use,
@@ -2368,13 +2583,21 @@ pub(crate) async fn policies_page(
         entered,
         p.allows(Action::ManageProject),
         p.allows(Action::ManageKey),
+        lab,
         auth::now(),
         notice,
         error,
     );
     let waiting = proposals.iter().map(|proposal| Waiting {
         id: proposal.policy.id,
-        row: policy_row(&proposal.policy, &projects, &keys, &in_use, auth::now()),
+        row: policy_row(
+            &proposal.policy,
+            &projects,
+            &keys,
+            &said,
+            &in_use,
+            auth::now(),
+        ),
         timestamp: match proposal.policy.timestamp {
             Timestamp::Required => "Needed",
             Timestamp::Optional => "Added if the service is up",
@@ -2412,6 +2635,7 @@ pub(crate) async fn policies_page(
     let page = PoliciesTemplate {
         waiting,
         second_person: state.portal.second_person,
+        halt: crate::intake::halt(state, org).await?,
         ..page
     };
     Ok((status, html(page.render())?).into_response())
@@ -2643,8 +2867,11 @@ pub async fn create_policy_form(
     let actor = &credential.principal.actor;
     match crate::second::save(&state, &tenant, actor, &policy, lab).await {
         Ok(waits) => {
-            let done = if waits { "proposed" } else { "policy" };
-            Ok(Redirect::to(&format!("/orgs/{org}/policies?done={done}")).into_response())
+            let to = match waits {
+                true => format!("/orgs/{org}/policies?done=proposed"),
+                false => format!("/orgs/{org}/policies?policy={}&done=policy", policy.id),
+            };
+            Ok(Redirect::to(&to).into_response())
         }
         Err(brigalow_store::Error::Conflict) => {
             render_err(
@@ -2657,7 +2884,11 @@ pub async fn create_policy_form(
             .await
         }
         Err(brigalow_store::Error::Invalid | brigalow_store::Error::NotFound) => {
-            render_err("That key can\u{2019}t be used in a policy. It must be active and have a certificate from an issuer this server trusts.".into()).await
+            let msg = match key_record.state {
+                KeyState::Active => format!("That key can\u{2019}t be used in a policy. {}", no_policy(lab)),
+                _ => "That key can\u{2019}t be used in a policy, because it isn\u{2019}t active. Choose one that is.".into(),
+            };
+            render_err(msg).await
         }
         Err(other) => Err(other.into()),
     }
@@ -3050,6 +3281,8 @@ pub(crate) mod tests {
             to_admit: 0,
             can_see_keys: true,
             expiring_keys: 0,
+            to_activate: vec![],
+            to_confirm: 0,
             can_audit: true,
             failing_feeds: vec![],
             threat_problems: 0,
@@ -3316,7 +3549,7 @@ pub(crate) mod tests {
         let view = policies_view(
             test_shell("policies"),
             &[(project, "Internal scripts".into())],
-            &keys,
+            (&keys, &Default::default()),
             &policies,
             &[],
             &[
@@ -3327,6 +3560,7 @@ pub(crate) mod tests {
             Default::default(),
             true,
             true,
+            false,
             TEST_NOW,
             None,
             None,
@@ -3429,12 +3663,15 @@ pub(crate) mod tests {
         let view = policies_view(
             test_shell("policies"),
             &[(project, "Internal scripts".into())],
-            &[
-                active.clone(),
-                disabled.clone(),
-                retired.clone(),
-                expired.clone(),
-            ],
+            (
+                &[
+                    active.clone(),
+                    disabled.clone(),
+                    retired.clone(),
+                    expired.clone(),
+                ],
+                &Default::default(),
+            ),
             &[],
             &[
                 window(301, "Open active", active.key.id, false),
@@ -3448,6 +3685,7 @@ pub(crate) mod tests {
             Default::default(),
             true,
             true,
+            false,
             TEST_NOW,
             None,
             None,

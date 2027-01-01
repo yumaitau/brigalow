@@ -3,6 +3,7 @@
 {% block content %}
 <header class="page-header"><div class="page-heading"><h1>Keys</h1><p><a href="/orgs/{{ shell.org }}/help/keys">How to manage keys</a></p></div></header>
 {% if let Some(msg) = &error %}<section class="panel" data-tone="bad"><div class="panel-header" role="alert"><h2>That didn’t work</h2><p>{{ msg }}</p></div></section>{% endif %}
+{% include "_halt.html" %}
 {% if expired_count > 0 || expiring_count > 0 %}<section class="panel" data-tone="{% if expired_count > 0 %}bad{% else %}warn{% endif %}" aria-labelledby="expiry-heading"><div class="panel-header"><h2 id="expiry-heading">{% if expired_count > 0 %}A certificate has expired{% else %}A certificate ends soon{% endif %}</h2><p>{% if expired_count > 0 %}{{ expired_count }} active {% if expired_count == 1 %}key has{% else %}keys have{% endif %} an expired certificate, so {% if expired_count == 1 %}it{% else %}they{% endif %} can’t sign. {% endif %}{% if expiring_count > 0 %}{{ expiring_count }} active {% if expiring_count == 1 %}key’s certificate ends{% else %}keys’ certificates end{% endif %} within 60 days. {% endif %}{% if can_manage_keys %}Add a new key and get it a certificate{% else %}Ask a key custodian to add a new key and get it a certificate{% endif %}. <a href="/orgs/{{ shell.org }}/help/keys">How to replace a key</a></p></div></section>{% endif %}
 {% if let Some(steps) = &setup %}<section class="panel" data-tone="warn" aria-labelledby="setup-heading">
 <div class="panel-header"><h2 id="setup-heading">Set up signing</h2><p>Nothing can be signed until these are done. {% if can_manage_keys %}<a href="/orgs/{{ shell.org }}/help/certificate">Where do I get a certificate?</a>{% else %}A key custodian does the first three.{% endif %}</p></div>
@@ -17,8 +18,8 @@
 {% if self.several_projects() %}<td data-label="Project">{{ k.project }}</td>{% endif %}
 <td data-label="For"><span class="note">{{ k.purpose }}<small>{{ k.algorithm }}{% if k.offline %}. Offline: needs a release window{% endif %}</small></span></td>
 <td data-label="Trust"><span class="note"><span><span class="badge"{% if !k.trust_tone.is_empty() %} data-tone="{{ k.trust_tone }}"{% endif %}>{{ k.trust_label }}</span></span>{% if !k.anchor.is_empty() %}<small>{{ k.anchor }}</small>{% endif %}</span></td>
-<td data-label="Status"><span class="badge"{% if !k.state_tone.is_empty() %} data-tone="{{ k.state_tone }}"{% endif %}>{{ k.state_label }}</span></td>
-<td data-label="Certificate"><span class="badge"{% if !k.expiry_tone.is_empty() %} data-tone="{{ k.expiry_tone }}"{% endif %}>{{ k.expiry_label }}</span></td>
+<td data-label="Status"><span class="note"><span class="badge"{% if !k.state_tone.is_empty() %} data-tone="{{ k.state_tone }}"{% endif %}>{{ k.state_label }}</span>{% if !k.state_note.is_empty() %}<small>{{ k.state_note }}</small>{% endif %}</span></td>
+<td data-label="Certificate"><span class="note"><span class="badge"{% if !k.expiry_tone.is_empty() %} data-tone="{{ k.expiry_tone }}"{% endif %}>{{ k.expiry_label }}</span>{% if !k.expiry_note.is_empty() %}<small>{{ k.expiry_note }}</small>{% endif %}</span></td>
 </tr>{% endfor %}</tbody>
 </table>{% endif %}
 </section>

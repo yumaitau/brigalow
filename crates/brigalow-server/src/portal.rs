@@ -107,6 +107,8 @@ pub struct Portal {
     pub marking: Option<crate::marking::Marking>,
     /// The authority's lists of revoked certificates, if an operator says where they are.
     pub revocation: Option<Arc<crate::revocation::Lists>>,
+    /// What the audit log says about keys, so that pages don't read all of it each time.
+    pub known: Arc<crate::revocation::Known>,
 }
 impl Portal {
     pub fn new(
@@ -166,6 +168,7 @@ impl Portal {
             second_person: false,
             marking: None,
             revocation: None,
+            known: Default::default(),
         })
     }
 }

@@ -4674,9 +4674,9 @@ async fn at_key_04_10_keys_and_policies_web_ui() {
     )
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER);
-    assert_eq!(
-        loc.as_deref(),
-        Some(format!("/orgs/{org}/policies?done=policy").as_str())
+    let to = loc.unwrap();
+    assert!(
+        to.starts_with(&format!("/orgs/{org}/policies?policy=")) && to.ends_with("&done=policy")
     );
 
     // OrgAdmin without KeyCustodian cannot open a release window for an offline key.
