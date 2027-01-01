@@ -942,6 +942,22 @@ without_review = "plain"
         self.assertEqual([one["project"] for one in config["intake"]["bindings"]], ["project", self.PAYROLL["project"]])
         # The next key for the same name has another number, and a run with nothing new makes none.
         self.assertEqual(self.with_projects([self.PAYROLL], vault=vault | made, had=kept)[4], set())
+        # Its key can be replaced by that name. The old entry has the same one, and isn't meant.
+        self.assertEqual(deploy.project_called(kept, "payroll"), self.PAYROLL["project"])
+        with self.assertRaises(SystemExit) as stopped:
+            deploy.project_called(kept, "finance")
+        self.assertIn("It can be: payroll. Leave", str(stopped.exception))
+
+    def test_a_name_can_be_used_again(self):
+        _, _, _, _, vault, _ = self.with_projects([self.PAYROLL, self.FINANCE], keep=(kept := {}))
+        new = {**self.FINANCE, "name": "payroll"}
+        # Finance takes over the name of a project that was taken out. Somebody who replaces a key by name means the one that's here.
+        _, ended, _, _, _, _ = self.with_projects([new], "--project-gone", "payroll", vault=vault, had=kept, keep=kept)
+        self.assertEqual((ended, deploy.project_called(kept, "payroll")), (None, self.FINANCE["project"]))
+        # With nothing left that people upload to, a name that two had stays unclear.
+        _, ended, _, _, _, _ = self.with_projects(None, "--turn-off", "projects", vault=vault, had=kept, keep=kept)
+        with self.assertRaises(SystemExit):
+            deploy.project_called(kept, "payroll")
 
     def test_a_mistake_in_the_projects_file_changes_nothing(self):
         first = "000000f0-0000-4000-8000-000000000000"

@@ -235,12 +235,15 @@ def connect_projects(state, wanted, gone, all_off=False):
 
 
 def project_called(state, name):
-    """Which of the further projects has this name."""
-    found = [project for project, one in state.get("projects", {}).items() if one["name"] == name]
-    if len(found) != 1:
-        names = sorted(one["name"] for one in state.get("projects", {}).values())
-        raise SystemExit(f"Nothing was changed. --for-project doesn't know {name}. " + (f"It can be: {', '.join(names)}. Leave it out for the first project" if names else "This site has only the first project, so leave it out"))
-    return found[0]
+    """Which of the further projects has this name. One that was taken out can have the same one, such as after its ID was corrected, so
+    the ones that people upload to come first."""
+    known, on = state.get("projects", {}), state.get("projects_on", [])
+    for these in (on, known):
+        found = [project for project in these if project in known and known[project]["name"] == name]
+        if len(found) == 1:
+            return found[0]
+    names = sorted({known[project]["name"] for project in on or known if project in known})
+    raise SystemExit(f"Nothing was changed. --for-project doesn't know {name}. " + (f"It can be: {', '.join(names)}. Leave it out for the first project" if names else "This site has only the first project, so leave it out"))
 
 
 def about_projects(state, wanted):
