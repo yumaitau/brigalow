@@ -49,7 +49,8 @@ RUNNER = """<!doctype html><title>Checking</title><style>body{margin:0}iframe{bo
 // is text only a screen reader gets, which is squeezed into a pixel.
 function cutOff(e, view, width) {
   const box = e.getBoundingClientRect();
-  if (!box.width || !box.height || box.right <= width + 1 || e.closest('svg') || view.getComputedStyle(e).visibility === 'hidden') return false;
+  // A scroll bar takes its own room on Windows and Linux.
+  if (!box.width || !box.height || box.right <= Math.min(width, view.document.documentElement.clientWidth) + 1 || e.closest('svg') || view.getComputedStyle(e).visibility === 'hidden') return false;
   for (let up = e; up; up = up.parentElement) {
     const style = view.getComputedStyle(up);
     if (up !== e && ['auto', 'scroll'].includes(style.overflowX) && up.scrollWidth > up.clientWidth) return false;
@@ -82,6 +83,9 @@ const SPACING = '*{line-height:1.5!important;letter-spacing:.12em!important;word
       await soon('Opening it', new Promise(done => { frame.onload = done; document.body.append(frame); }));
       const inside = frame.contentDocument;
       if ([...inside.querySelectorAll('link[rel=stylesheet]')].some(l => !l.sheet)) throw 'Its styles did not load';
+      const bar = inside.createElement('style');
+      bar.textContent = '::-webkit-scrollbar{width:15px}';
+      inside.head.append(bar);
       inside.documentElement.style.colorScheme = dark ? 'dark' : 'light';
       if (spaced) { const more = inside.createElement('style'); more.textContent = SPACING; inside.head.append(more); }
       if (rules) await soon('Loading axe-core', new Promise((done, fail) => { const s = inside.createElement('script'); s.src = '/axe.js'; s.onload = done; s.onerror = fail; inside.head.append(s); }));

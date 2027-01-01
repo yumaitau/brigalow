@@ -196,6 +196,14 @@ time {
   white-space: nowrap;
 }
 
+/* When there's less room, or somebody gives the text more space, a whole date can be too long for a phone. So can one long
+   heading for a table on a tablet, and the other columns would pay for it. */
+@media (max-width: 48rem) {
+  time {
+    white-space: normal;
+  }
+}
+
 /* Buttons that are links keep the button colours; :where lets any component override this. */
 :where(a:not([data-slot])) {
   color: var(--link);
@@ -1526,6 +1534,12 @@ summary {
   white-space: nowrap;
 }
 
+@media (max-width: 66rem) {
+  .table th {
+    white-space: normal;
+  }
+}
+
 .table td {
   border-top: 1px solid var(--ui-border);
   overflow-wrap: anywhere;
@@ -2106,11 +2120,7 @@ body:has(.gate) {
     --control: 2.75rem;
   }
 
-  /* Long names and dates wrap when somebody zooms in, or gives the text more space. */
-  time {
-    white-space: normal;
-  }
-
+  /* Long names wrap when somebody zooms in, or gives the text more space. */
   [data-slot="button"] {
     height: auto;
     max-width: 100%;
