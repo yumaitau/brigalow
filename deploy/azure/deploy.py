@@ -275,6 +275,7 @@ FEATURES = {
     "pipelines": "build pipelines that sign in without a password",
     "policies": "the signing policies you chose",
     "programs": "programs and installers",
+    "revocation-list": "checking whether your authority has revoked the signing certificate",
     "sentinel": "sending the audit log to Microsoft Sentinel",
     "support": "your help desk's details",
     "threat-feeds": "threat lists",
@@ -311,6 +312,15 @@ def check_nothing_is_lost(state, options):
 # The image can be an earlier version, when an upgrade didn't work out. Before 1.83, it can't mark the move in the audit log.
 MOVED = ("brigalow-admin migrate; if brigalow-admin database-moved --help >/dev/null 2>&1; then brigalow-admin database-moved --org $ORG; "
          "else echo 'This version cannot mark the move in the audit log.'; fi")
+
+
+def revocation_rule(addresses):
+    """Where the authority's lists are. They're signed, so a plain http address is fine, and it's what most authorities use."""
+    for address in addresses:
+        parts = urllib.parse.urlsplit(address)
+        if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.fragment:
+            raise SystemExit(f"--revocation-list needs an address that starts with http:// or https://, and {address!r} isn't one. An ldap address doesn't work")
+    return f"\n[revocation]\nlists = {json.dumps(addresses)}\n" if addresses else ""
 
 
 def limits(options):
@@ -380,6 +390,7 @@ def main():
     p.add_argument("--windows-sandbox", action="store_true", help="also try scripts on Windows, when they use commands the Linux sandbox doesn't have. Build its image first. Scripts that only read Windows details can then be signed with no person reading them, unless --without-review is nothing")
     p.add_argument("--checks-at-once", type=int, choices=range(1, 21), default=6, metavar="1-20", help="how many files to check at once. Azure allows about 300 checks an hour unless Microsoft raises your limit, and 6 is enough to reach that")
     p.add_argument("--gb-a-day", type=int, choices=range(1, 1001), metavar="1-1000", help="how many GB one person or build can send in 24 hours; 5 unless you choose. Make sure the database has room before you raise it: the template gives it 32 GB")
+    p.add_argument("--revocation-list", action="append", default=[], help="http or https address of your certificate authority's list of revoked certificates; repeatable. Nothing is signed with a certificate that's on it, and files wait if there's no current list")
     p.add_argument("--tsa", help="folder with url, signer.pem and root.pem for an HTTPS RFC 3161 service")
     p.add_argument("--artifact-signing", help="JSON: url, root (PEM file) and profiles [{id, purpose, account, profile}]")
     p.add_argument("--sentinel", action="store_true", help="send the audit log to a Log Analytics table that Microsoft Sentinel can use")
@@ -859,7 +870,7 @@ review_policy = {q(review)}
 macros = {str(a.macros).lower()}
 programs = {str(a.programs).lower()}
 without_review = {q(state["without_review"])}
-""" + extra + session_rules(state) + second_person_rule(state) + marking_rule(state)
+""" + extra + session_rules(state) + second_person_rule(state) + marking_rule(state) + revocation_rule(a.revocation_list)
         url = f"https://brigalow.{out['domain']}"
         login = f"https://login.microsoftonline.com/{tenant}"
         # Optional: people already signed in to the Azure CLI can use it instead of a browser.

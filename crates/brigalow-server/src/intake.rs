@@ -436,7 +436,19 @@ pub(crate) async fn no_key(
     let tenant = state.store.tenant(org);
     let ended = crate::manage::ended_keys(&tenant).await?;
     let without = tenant.policies_without_a_key(&ended).await?;
-    Ok(no_key_notice(&service.bindings, org, project, &without))
+    if let Some(notice) = no_key_notice(&service.bindings, org, project, &without) {
+        return Ok(Some(notice));
+    }
+    let active = tenant.active_keys().await?.into_iter().map(|k| k.key.id);
+    let revoked = active.filter(|k| crate::revocation::was_revoked(state, *k));
+    let without = tenant
+        .policies_without_a_key(&revoked.collect::<Vec<_>>())
+        .await?;
+    let notice = no_key_notice(&service.bindings, org, project, &without);
+    Ok(notice.map(|n| NoKey {
+        why: "The certificate authority has revoked a signing certificate.",
+        ..n
+    }))
 }
 /// Uploads hold a lot of memory while they're read, so they take turns.
 pub(crate) async fn turn(state: &AppState) -> Result<tokio::sync::SemaphorePermit<'_>> {

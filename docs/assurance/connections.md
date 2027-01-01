@@ -1,6 +1,6 @@
 # Every connection
 
-What Brigalow 1.115 connects to, whether you can turn it off, and what stops if you do. **Nothing connects to a server that belongs to Brigalow's makers.** There's no licence check, no usage report and no update check.
+What Brigalow 1.116 connects to, whether you can turn it off, and what stops if you do. **Nothing connects to a server that belongs to Brigalow's makers.** There's no licence check, no usage report and no update check.
 
 ## While it runs
 
@@ -14,6 +14,7 @@ What Brigalow 1.115 connects to, whether you can turn it off, and what stops if 
 | Azure Monitor | The server's own log, and the vault's | On in the template | You lose those logs |
 | Your registry | The images you built | When Brigalow starts, and for every check | Uploads can't be checked, and Brigalow can't start again |
 | Timestamp service | Shows when a file was signed | Off at first | **Signatures stop working when the certificate ends** |
+| Your certificate authority's web server | Gets its list of revoked certificates, about once an hour. Nothing is sent. It's often plain `http`, because the list itself is signed | Off at first. Needed once it's on | Brigalow goes on signing with a certificate that your authority has revoked |
 | Azure Artifact Signing | Another way to sign. Closest region: Japan East | Off at first | Nothing else |
 | Microsoft Graph | Email | Off at first | Nobody gets emails or reminders |
 | Threat lists you choose | Compares files and addresses. Nothing about your files is sent | Off at first | Files aren't compared with them |
@@ -21,7 +22,7 @@ What Brigalow 1.115 connects to, whether you can turn it off, and what stops if 
 | Webhooks and your own checks | Tell another system, or ask it | Off at first | Nothing else |
 | GitHub, GitLab or Azure DevOps | The public keys that prove a build's identity | Off at first | Builds need an API token |
 
-All of these use HTTPS or TLS with certificate checking, apart from the ones in the next table. Brigalow ignores proxy settings. **If your firewall opens TLS to look inside,** the connections to Key Vault, Azure's management address, Artifact Signing and Sentinel need an exception, because there's no setting to trust your firewall's certificate for those.
+All of these use HTTPS or TLS with certificate checking, apart from your authority's list and the ones in the next table. Brigalow ignores proxy settings. **If your firewall opens TLS to look inside,** the connections to Key Vault, Azure's management address, Artifact Signing and Sentinel need an exception, because there's no setting to trust your firewall's certificate for those.
 
 ## Inside the installation
 

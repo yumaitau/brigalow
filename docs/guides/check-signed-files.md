@@ -24,7 +24,7 @@ Verified PowerShell Authenticode signature
   Algorithm: Rsa3072 with SHA-256
   Timestamp: there is one, but it wasn't checked. Add --tsa-ca-file to check it
   SHA-256:   6d0c...
-This doesn't check whether the certificate has been revoked.
+This doesn't check whether the certificate has been revoked. Add --crl-file to check that.
 ```
 
 The last line with a number is the file's own SHA-256. `Algorithm` says which hash the signature uses, and that can be SHA-384 or SHA-512 if the policy asked for it.
@@ -36,6 +36,18 @@ It works with PowerShell files, Office files with macros, `.exe`, `.dll`, `.ocx`
 ```bash
 brig verify --ca-file root.pem --signature app.tar.gz.p7s app.tar.gz
 ```
+
+## Check whether the certificate was revoked
+
+Download the list from the authority that issued the signing certificate. In Windows, its address is in the certificate's details, under **CRL Distribution Points**. Then add it:
+
+```bash
+brig verify --ca-file root.pem --crl-file issuing-ca.crl Get-Report.ps1
+```
+
+- **If the certificate is on the list, the file is refused,** whenever it was signed. Windows can be less strict: it may accept a file with a timestamp from before the certificate was revoked.
+- **If the list is too old, or from another authority, the file is refused too,** because nobody can say.
+- Use `--crl-file` again for each list, such as the root's. It can be `.crl` or PEM.
 
 ## Check old files
 

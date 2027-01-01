@@ -342,6 +342,12 @@ fn check_terminal_state(
             Some("certificate_expired") => Cow::Borrowed(
                 "signing request failed: the signing certificate has expired; ask a key custodian or switch to a policy whose certificate is current",
             ),
+            Some("certificate_revoked") => Cow::Borrowed(
+                "signing request failed: the certificate authority has revoked the signing certificate; tell a key custodian",
+            ),
+            Some("revocation_unknown") => Cow::Borrowed(
+                "signing request failed: the server has no current list from the certificate authority, so it can't tell whether the signing certificate was revoked; try again later",
+            ),
             Some("timestamp_unavailable") => Cow::Borrowed(
                 "signing request failed: the timestamp service isn't available; try again later",
             ),
@@ -966,6 +972,8 @@ mod tests {
                 "signing backend, certificate validation, or required timestamp service failed",
             ),
             ("certificate_expired", "certificate has expired"),
+            ("certificate_revoked", "has revoked the signing certificate"),
+            ("revocation_unknown", "can't tell whether"),
             ("timestamp_unavailable", "timestamp service isn't available"),
             ("timestamp_untrusted", "its certificate has changed"),
             ("signing_outcome_unknown", "do not blindly resubmit"),

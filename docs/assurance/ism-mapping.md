@@ -11,7 +11,7 @@ How Brigalow relates to the controls in the Australian Government's [Information
 | **Agency's task** | Brigalow does nothing for this one |
 | **Not applicable** | The control is about something Brigalow doesn't have |
 
-Evidence was checked against the source on 1 January 2027, for version 1.115. `AT-…` is a test in [the acceptance tests](../acceptance-tests.md), which run for every change.
+Evidence was checked against the source on 1 January 2027, for version 1.116. `AT-…` is a test in [the acceptance tests](../acceptance-tests.md), which run for every change.
 
 ## Application control
 
@@ -95,7 +95,7 @@ The [cryptographic inventory](cryptography.md) has every use.
 | ism-0471: approved algorithms only | Partly supports | RSA 3072 or ECDSA P-256 with SHA-256 for everything it signs in production. With RSA, a policy can ask for SHA-384 or SHA-512 for uploaded files. Its TLS connections also accept ChaCha20-Poly1305 and X25519. We haven't confirmed whether ASD approves those | Confirm the list with your assessor | [Inventory](cryptography.md) |
 | ism-0476: RSA of at least 2048 bits, preferably 3072 | Supports | The Azure installation only accepts 3072 | | [Inventory](cryptography.md) |
 | ism-1766: SHA-2 of at least 224 bits, preferably SHA-384 or SHA-512 | Supports | SHA-256 unless you choose another. A policy can use SHA-384 or SHA-512 for scripts, programs and installers, with an RSA key. Macros, timestamps and the audit log use SHA-256 | Decide which hash you want, and make your policies with it | AT-POL-05, [Inventory](cryptography.md) |
-| ism-2050: signatures are checked against a trust chain, and for revocation | Partly supports | Before it gives a file out, it checks the signature, the chain, the dates and the purpose. **It doesn't check whether a certificate was revoked** | If your authority revokes the certificate, turn the key off (SOP 9) | AT-SCR-02, [Inventory](cryptography.md) |
+| ism-2050: signatures are checked against a trust chain, and for revocation | Partly supports | Before it gives a file out, it checks the signature, the chain, the dates and the purpose. With `--revocation-list`, it also looks for its own certificate on your authority's list before it signs. **That's off until you choose it,** and it doesn't cover timestamps or Azure Artifact Signing | Choose it. If your authority revokes the certificate, follow SOP 9 | AT-SCR-02, AT-CERT-03, AT-CERT-04, [Inventory](cryptography.md) |
 | ism-0507: procedures for managing keys | Supports | Written procedures for making, replacing and stopping a key, which we've tried | Name the custodians, and make the procedures yours | SOPs 8 and 9, [key change](../proof/key-change/README.md) |
 | ism-1277: database traffic is encrypted | Supports | The site uses TLS and checks the server's certificate. On Azure, set-up jobs encrypt but don't check it | | [Connections](connections.md#inside-the-installation) |
 | ism-1139: only the latest TLS | Partly supports | **Accepts TLS 1.2 as well as 1.3,** because some services still need it | Refuse 1.2 at your own front door if you can | [Inventory](cryptography.md) |

@@ -52,6 +52,7 @@ Everything else is set only in the file:
 | `[key_vault]`, `[artifact_signing]` | Keys in Azure | [Azure](../deploy/azure/README.md) |
 | `[[trust_anchors]]` | Root certificates you trust | [Key custody](#key-custody-setup-phase-2) |
 | `[tsa]` | Timestamps | [Digest signing](#digest-signing-phase-3) |
+| `[revocation]` | Your authority's lists of revoked certificates: `lists = ["http://pki.example/ca.crl"]`. Up to 8 web addresses or full paths to files. It needs `[[trust_anchors]]` | *Administrator Guide*, guide 4 |
 | `[intake]` | The script portal, with `macros` and `programs` | [Script portal](script-portal.md#set-it-up) |
 | `[[siem]]`, `[[email]]`, `[[threat_feeds]]` | Connections to other systems | [SIEM](guides/siem.md), [email](guides/email.md), [threat lists](guides/threat-lists.md) |
 | `[[notifications]]`, `[[gates]]` | Webhooks for approvals, and outside checks | [Approvals](#approvals-and-release-windows-phase-4), [gates](#pre-sign-gates-and-provenance-phase-5) |

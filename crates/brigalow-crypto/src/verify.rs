@@ -92,6 +92,9 @@ pub struct VerifiedSignature {
     pub timestamp_verified_at: Option<u64>,
     pub tsa_subject: Option<String>,
     pub artifact_sha256: String,
+    /// The certificates it was checked with, leaf first, and the moment they had to be valid: now, or the timestamp.
+    pub chain: Vec<Vec<u8>>,
+    pub valid_at: u64,
 }
 
 #[derive(Sequence)]
@@ -368,6 +371,8 @@ fn verify_cms_core(
         timestamp_verified_at,
         tsa_subject,
         artifact_sha256,
+        chain,
+        valid_at: check_time,
     })
 }
 

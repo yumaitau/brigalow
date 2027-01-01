@@ -5427,6 +5427,8 @@ mod people;
 mod programs;
 #[path = "support/retention.rs"]
 mod retention;
+#[path = "support/revoked.rs"]
+mod revoked;
 #[path = "support/second.rs"]
 mod second;
 #[path = "support/versions.rs"]

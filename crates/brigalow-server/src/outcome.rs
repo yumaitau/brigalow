@@ -232,8 +232,10 @@ pub(crate) fn noun(name: &str) -> &'static str {
 pub(crate) fn lost_its_key(listed: &Listed) -> bool {
     let request = listed.request.as_ref().and_then(|r| r.failure.as_deref());
     let code = request.or(listed.intake.failure.as_deref());
-    matches!(code, Some("key_off" | "certificate_expired"))
-        && matches!(state(listed), "failed" | "rejected")
+    matches!(
+        code,
+        Some("key_off" | "certificate_expired" | "certificate_revoked")
+    ) && matches!(state(listed), "failed" | "rejected")
 }
 /// What an approved file has to wait for, if a service it needs is away, in plain words.
 pub(crate) fn waiting_for(listed: &Listed) -> Option<&'static str> {
@@ -298,6 +300,14 @@ fn fault(code: &str) -> (&'static str, bool) {
             true,
         ),
         "certificate_expired" => ("The signing certificate has expired.", false),
+        "certificate_revoked" => (
+            "The certificate authority has revoked the signing certificate.",
+            false,
+        ),
+        "revocation_unknown" => (
+            "Brigalow can\u{2019}t tell whether the signing certificate was revoked.",
+            true,
+        ),
         "timestamp_unavailable" => ("The timestamp service isn\u{2019}t available.", true),
         "timestamp_untrusted" => (
             "The timestamp service sent an answer that couldn\u{2019}t be trusted.",
@@ -1071,6 +1081,8 @@ mod tests {
             "key_binding",
             "key_off",
             "certificate_expired",
+            "certificate_revoked",
+            "revocation_unknown",
             "record_changed",
             "approver_blocked",
             "timestamp_unavailable",

@@ -3257,6 +3257,18 @@ fn pages() -> Vec<(&'static str, String)> {
             page.stays_on = Some("Brigalow stopped using this key, but isn\u{2019}t allowed to turn it off in Azure Key Vault. It\u{2019}s still on there, as script-signing, version 4f1c8a7e2b9d4c60a1e35d7b9c02f684. Don\u{2019}t turn that off yet: Brigalow can\u{2019}t start while it\u{2019}s connected to a key that\u{2019}s off. First switch to a new key and disconnect this one. SOP 9 in the Standard Operating Procedures has the steps.".into());
             render(page.render())
         }),
+        ("key-revoked", {
+            let mut page = key_page(&signing_key(101, KeyState::Active, Purpose::Intake), false);
+            let said = Some(brigalow_crypto::revocation::Standing::Revoked);
+            page.revoked = crate::manage::Revoked::of(said, &[]);
+            render(page.render())
+        }),
+        ("key-not-sure", {
+            let mut page = key_page(&signing_key(101, KeyState::Active, Purpose::Intake), false);
+            let said = Some(brigalow_crypto::revocation::Standing::Unknown);
+            page.revoked = crate::manage::Revoked::of(said, &["pki.example".into()]);
+            render(page.render())
+        }),
         ("key-artifact-signing", {
             let mut key = signing_key(102, KeyState::Generated, Purpose::Intake);
             key.profile_ekus = vec!["1.3.6.1.4.1.311.97.1".into()];

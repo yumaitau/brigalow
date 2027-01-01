@@ -371,6 +371,33 @@ pub(crate) struct BoundPolicy {
     pub in_use: bool,
 }
 
+/// What's wrong with a certificate, as its authority sees it.
+pub(crate) struct Revoked {
+    pub tone: &'static str,
+    pub heading: &'static str,
+    pub detail: String,
+}
+impl Revoked {
+    pub(crate) fn of(
+        said: Option<brigalow_crypto::revocation::Standing>,
+        lists: &[String],
+    ) -> Option<Self> {
+        use brigalow_crypto::revocation::Standing;
+        Some(match said? {
+            Standing::Good => return None,
+            Standing::Revoked => Self {
+                tone: "bad",
+                heading: "The authority has revoked this certificate",
+                detail: "Brigalow doesn\u{2019}t sign with it any more. Ask the authority why before you do anything else. If somebody could have misused the key, follow SOP 9. You need a new key and a new certificate either way.".into(),
+            },
+            Standing::Unknown => Self {
+                tone: "warn",
+                heading: "Brigalow can\u{2019}t tell whether this certificate was revoked",
+                detail: format!("It has no current list from the authority that issued it, so files wait. Ask whoever runs Brigalow to look at {}.", lists.join(" and ")),
+            },
+        })
+    }
+}
 #[derive(Template)]
 #[template(path = "key.html")]
 pub(crate) struct KeyTemplate {
@@ -430,6 +457,8 @@ pub(crate) struct KeyTemplate {
     pub can_retire: bool,
     /// What somebody still has to do where the key is kept, once it's turned off here.
     pub stays_on: Option<String>,
+    /// What the authority's lists said about the certificate last time, if that's a problem.
+    pub revoked: Option<Revoked>,
     pub csr_pem: Option<String>,
     pub notice: Option<(String, String)>,
     pub error: Option<String>,
@@ -757,6 +786,9 @@ impl KeyTemplate {
                 ours.then(|| s.backend.stays_on(&r.key)).flatten()
             });
         }
+        if let Some(lists) = state.portal.revocation.as_ref().filter(|_| self.active) {
+            self.revoked = Revoked::of(lists.last(self.id), &lists.names());
+        }
         if self.can_import && !self.managed {
             let events = tenant.key_events(self.id).await?;
             let last = |action: &str| events.iter().rev().find(|e| e.action == action);
@@ -962,6 +994,7 @@ pub(crate) fn key_detail_view(
         can_disable: record.state != KeyState::Retired,
         can_retire: record.state == KeyState::Disabled,
         stays_on: None,
+        revoked: None,
         csr_pem,
         notice,
         error,
@@ -2147,6 +2180,10 @@ pub async fn mutate_key_form(
                     Some("Nothing was activated. Somebody has loaded another certificate since you opened this page. It\u{2019}s below now. Check who it\u{2019}s issued to, and who loaded it, before you activate the key.".into()),
                 )
                 .await;
+            }
+            if let Some(why) = crate::revocation::refusal(&state, &record).await {
+                let status = StatusCode::CONFLICT;
+                return render_page(status, &record, None, None, Some(why.into())).await;
             }
             if !crate::second::may_activate(&state, &tenant, id, &credential.principal.actor)
                 .await?

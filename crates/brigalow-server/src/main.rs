@@ -121,6 +121,10 @@ async fn run() -> Result<(), &'static str> {
         portal.lock = portal_config.session.lock()?;
         portal.marking = portal_config.information.marking;
         portal.second_person = portal_config.changes.second_person;
+        portal.revocation = brigalow_server::revocation::Lists::new(&portal_config.revocation)?;
+        if portal.revocation.is_some() && portal_config.trust_anchors.is_empty() {
+            return Err("revocation lists need trust_anchors, to know whose lists they are");
+        }
         portal.address = portal_config.client_address.clone();
         if portal.address.as_ref().is_some_and(|a| !a.valid()) {
             return Err("client_address needs the name of a header, and from 1 to 5 proxies");
@@ -194,6 +198,15 @@ async fn run() -> Result<(), &'static str> {
             .map(|mailer| tokio::spawn(brigalow_server::mail::run(app.clone(), mailer.clone()))),
     );
     background.push(tokio::spawn(brigalow_server::settings::note(app.clone())));
+    if app.portal.revocation.is_some() {
+        let authorities = identity.iter().flat_map(|i| &i.config.authorities);
+        let orgs: std::collections::BTreeSet<_> = authorities.map(|a| a.org_id).collect();
+        let orgs = orgs.into_iter().collect();
+        background.push(tokio::spawn(brigalow_server::revocation::watch(
+            app.clone(),
+            orgs,
+        )));
+    }
     let maintenance_task = identity.as_ref().map(|identity| {
         let mut orgs: Vec<_> = identity
             .config

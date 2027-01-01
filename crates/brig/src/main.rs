@@ -90,7 +90,7 @@ fn about_the_end(log: &Verified) -> String {
 const USAGE: &str = "\
 usage:
   brig sign --server <https://origin> --org <uuid> --project <uuid> --policy <id|name> --output <file> [--format raw|cms] [--ca-file <pem>] [--request <uuid>] [--] <artifact>
-  brig verify --ca-file <anchor.pem|der> [--signature <detached.p7s>] [--tsa-ca-file <tsa-anchor.pem|der>] [--timestamp <token.tst>] [--json] [--] <artifact>
+  brig verify --ca-file <anchor.pem|der> [--signature <detached.p7s>] [--tsa-ca-file <tsa-anchor.pem|der>] [--timestamp <token.tst>] [--crl-file <list.crl>]... [--json] [--] <artifact>
   brig audit verify [--checkpoint <checkpoint.json> --public-key <trusted.der>] [--] <export.jsonl>
   brig --version";
 
@@ -118,12 +118,13 @@ fn utc(at: u64) -> String {
 
 fn verify_artifact(args: &[std::ffi::OsString]) -> Result<String, String> {
     use brigalow_core::intake::{self, Kind};
-    use brigalow_crypto::verify;
+    use brigalow_crypto::{revocation, verify};
 
     let mut ca_file: Option<&std::ffi::OsStr> = None;
     let mut sig_file: Option<&std::ffi::OsStr> = None;
     let mut tsa_ca_file: Option<&std::ffi::OsStr> = None;
     let mut ts_file: Option<&std::ffi::OsStr> = None;
+    let mut crl_files: Vec<&std::ffi::OsStr> = vec![];
     let mut as_json = false;
     let mut artifact_path: Option<&std::ffi::OsStr> = None;
     let mut i = 0;
@@ -154,6 +155,9 @@ fn verify_artifact(args: &[std::ffi::OsString]) -> Result<String, String> {
                 }
                 Some("--timestamp") if ts_file.is_none() => {
                     ts_file = Some(args[i + 1].as_os_str());
+                }
+                Some("--crl-file") if crl_files.len() < 8 => {
+                    crl_files.push(args[i + 1].as_os_str());
                 }
                 _ => return Err(USAGE.into()),
             }
@@ -202,6 +206,18 @@ fn verify_artifact(args: &[std::ffi::OsString]) -> Result<String, String> {
         Some(path) => Some(read_capped(path, 262_144, "timestamp token")?),
         None => None,
     };
+    let mut lists = vec![];
+    for path in &crl_files {
+        let bytes = read_capped(
+            path,
+            revocation::LARGEST,
+            "the list of revoked certificates",
+        )?;
+        lists.push(revocation::List::read(&bytes).map_err(|_| {
+            "what\u{2019}s in --crl-file isn\u{2019}t a complete list of revoked certificates"
+                .to_string()
+        })?);
+    }
     let opts = verify::VerifyOptions {
         tsa_anchors: tsa_anchors.as_deref(),
         detached_timestamp: detached_timestamp.as_deref(),
@@ -237,6 +253,23 @@ fn verify_artifact(args: &[std::ffi::OsString]) -> Result<String, String> {
         );
     };
 
+    if !lists.is_empty() {
+        use revocation::Standing;
+        let lists: Vec<_> = lists.iter().collect();
+        match revocation::standing(&verified.chain, &anchors, &lists, verified.valid_at, now) {
+            Ok(Standing::Good) => {}
+            Ok(Standing::Revoked) => {
+                return Err("Its authority has revoked the certificate this was signed with. Don\u{2019}t run it, and tell your security team.".into());
+            }
+            _ => {
+                return Err("The signature is good, but nobody can tell whether its certificate was revoked. --crl-file has to be a current list from the authority that issued the certificate. Download it again.".into());
+            }
+        }
+    }
+    let revocation = match lists.is_empty() {
+        true => "This doesn\u{2019}t check whether the certificate has been revoked. Add --crl-file to check that.",
+        false => "The certificate isn\u{2019}t on its authority\u{2019}s list of revoked ones.",
+    };
     let macros = verified.kind == verify::VerifiedKind::OfficeMacroV3;
     if as_json {
         let payload = serde_json::json!({
@@ -255,7 +288,7 @@ fn verify_artifact(args: &[std::ffi::OsString]) -> Result<String, String> {
             "tsa_subject": verified.tsa_subject,
             "artifact_sha256": verified.artifact_sha256,
             "covers": if macros { "macros" } else { "file" },
-            "revocation_checked": false,
+            "revocation_checked": !lists.is_empty(),
         });
         Ok(serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".into()))
     } else {
@@ -275,7 +308,7 @@ fn verify_artifact(args: &[std::ffi::OsString]) -> Result<String, String> {
             ""
         };
         Ok(format!(
-            "Verified {} signature\n  Subject:   {}\n  Issuer:    {}\n  Algorithm: {:?} with {}\n  Timestamp: {}\n  SHA-256:   {}{covers}\nThis doesn\u{2019}t check whether the certificate has been revoked.",
+            "Verified {} signature\n  Subject:   {}\n  Issuer:    {}\n  Algorithm: {:?} with {}\n  Timestamp: {}\n  SHA-256:   {}{covers}\n{revocation}",
             verified.kind.label(),
             verified.subject,
             verified.issuer,

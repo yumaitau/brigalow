@@ -1,5 +1,5 @@
 /// The version, as people know it. The documents and the tag have the same number.
-pub const VERSION: &str = "1.115";
+pub const VERSION: &str = "1.116";
 pub mod again;
 pub mod approvals;
 pub mod auth;
@@ -26,6 +26,7 @@ pub mod rate_limit;
 mod refusals;
 mod register;
 pub mod retention;
+pub mod revocation;
 pub mod scanner;
 pub mod second;
 pub mod secret;

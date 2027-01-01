@@ -13,6 +13,7 @@ pub mod office;
 pub mod pkcs11;
 pub mod private_ca;
 pub mod program;
+pub mod revocation;
 pub mod software;
 pub mod timestamp;
 pub mod verify;

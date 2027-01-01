@@ -622,6 +622,17 @@ impl Mailer {
                 }
             }
         }
+        for key in &active_keys {
+            if crate::revocation::was_revoked(state, key.key.id) {
+                let subject = key.key.id.to_string();
+                for to in &cert_recipients {
+                    let reason = format!("key-revoked:{subject}:{to}");
+                    tenant
+                        .queue_mail(&reason, to, "key-revoked", &subject, &none)
+                        .await?;
+                }
+            }
+        }
         for token in tenant.tokens().await? {
             if let Some(mark) = token.warning(now) {
                 alerts.push((
@@ -1173,6 +1184,22 @@ impl Mailer {
                     ],
                 )
             }
+            "key-revoked" => {
+                if !(person.allows(Action::ManageIdentity) || person.allows(Action::ManageKey)) {
+                    return Ok(None);
+                }
+                item(
+                    crate::manage::short_id(mail.subject.parse().unwrap_or_default()),
+                    &format!("keys/{}", mail.subject),
+                    vec![
+                        ("What happened", "The certificate authority has revoked its certificate. Brigalow doesn\u{2019}t sign with it any more.".into()),
+                        (
+                            "What to do",
+                            "Ask the authority why, straight away. If somebody could have misused the key, turn it off and follow SOP 9. You need a new key and a new certificate either way.".into(),
+                        ),
+                    ],
+                )
+            }
             "certificate" => {
                 if !(person.allows(Action::ManageIdentity) || person.allows(Action::ManageKey)) {
                     return Ok(None);
@@ -1678,7 +1705,7 @@ impl Mailer {
     }
 }
 /// Every kind of message, in the order they appear, with its heading and button.
-const KINDS: [(&str, &str, &str); 25] = [
+const KINDS: [(&str, &str, &str); 26] = [
     (
         "blocked",
         "Signed files that are now blocked",
@@ -1715,6 +1742,11 @@ const KINDS: [(&str, &str, &str); 25] = [
     ("outcome", "Your upload", "See the details"),
     ("folder-done", "Your folder", "Open the folder"),
     ("key-active", "A key that can sign now", "Open the key"),
+    (
+        "key-revoked",
+        "A revoked signing certificate",
+        "Open the key",
+    ),
     ("certificate", "Signing certificate", "Open the key"),
     (
         "policy-waiting",

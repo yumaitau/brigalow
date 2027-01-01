@@ -339,9 +339,12 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
     }
     let (still, _) = persist(|| unchanged(&tenant, id, &request), &SAVE_AGAIN[..5]).await;
     let result = match still {
-        Ok(Still::Good) => match still_away(state, &request).await {
-            false => produce(state, &request).await,
-            true => Err(Unsigned::Timestamp(Crypto::Backend)),
+        Ok(Still::Good) => match may_use_key(state, &request).await {
+            Err(why) => Err(why),
+            Ok(()) => match still_away(state, &request).await {
+                false => produce(state, &request).await,
+                true => Err(Unsigned::Timestamp(Crypto::Backend)),
+            },
         },
         Ok(Still::Changed) => Err(Unsigned::Changed),
         Ok(Still::ApproverBlocked) => Err(Unsigned::ApproverBlocked),
@@ -372,6 +375,7 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
             let away = match e {
                 Unsigned::Timestamp(Crypto::Backend | Crypto::Unavailable) => Some(NO_TIMESTAMP),
                 Unsigned::Key(Crypto::Backend) => Some("signing_unavailable"),
+                Unsigned::NoList => Some("revocation_unknown"),
                 _ => None,
             };
             if let Some(reason) = away {
@@ -395,6 +399,8 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
             let code = match e {
                 Unsigned::Changed => "record_changed",
                 Unsigned::ApproverBlocked => "approver_blocked",
+                Unsigned::Revoked => "certificate_revoked",
+                Unsigned::NoList => "revocation_unknown",
                 Unsigned::Timestamp(Crypto::Backend | Crypto::Unavailable) => {
                     "timestamp_unavailable"
                 }
@@ -432,6 +438,18 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
     .await?;
     state.notifications.finished(&tenant, &request);
     Ok(Some(request))
+}
+/// Looks for the signing certificate on its authority's lists, if an operator asked for that. It comes before the key is used.
+async fn may_use_key(state: &AppState, request: &SignRequest) -> std::result::Result<(), Unsigned> {
+    use brigalow_crypto::revocation::Standing;
+    let Some(key) = &request.key else {
+        return Ok(());
+    };
+    match crate::revocation::about(state, key).await {
+        None | Some(Standing::Good) => Ok(()),
+        Some(Standing::Revoked) => Err(Unsigned::Revoked),
+        Some(Standing::Unknown) => Err(Unsigned::NoList),
+    }
 }
 /// What a file is waiting for, when the timestamp service doesn't answer.
 const NO_TIMESTAMP: &str = "timestamp_unavailable";
@@ -674,6 +692,10 @@ enum Unsigned {
     Changed,
     #[error("someone who approved it has been blocked, or has lost the role, since")]
     ApproverBlocked,
+    #[error("the authority has revoked the signing certificate")]
+    Revoked,
+    #[error("no current list says whether the signing certificate was revoked")]
+    NoList,
 }
 /// Whether a request is still what was asked for and approved.
 enum Still {

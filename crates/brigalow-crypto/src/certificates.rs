@@ -110,46 +110,61 @@ pub fn validate_chain(
     {
         return Err(Error::Certificate);
     }
-    let leaf_der = rustls_pki_types::CertificateDer::from(chain[0].as_slice());
-    let end = webpki::EndEntityCert::try_from(&leaf_der).map_err(|_| Error::Certificate)?;
     for certificate in chain.iter().skip(1) {
         Certificate::from_der(certificate).map_err(|_| Error::Certificate)?;
     }
     // Without a configured anchor, no path can establish trust. In particular, do
     // not treat a supplied self-signed root as an intermediate in an empty trust store.
     if anchors.is_empty() {
-        return Ok(TrustTier::Untrusted);
+        let leaf = rustls_pki_types::CertificateDer::from(chain[0].as_slice());
+        return webpki::EndEntityCert::try_from(&leaf)
+            .map(|_| TrustTier::Untrusted)
+            .map_err(|_| Error::Certificate);
     }
+    match path(chain, anchors, at, None) {
+        Ok(()) => Ok(TrustTier::Private),
+        Err(webpki::Error::UnknownIssuer) => Ok(TrustTier::Untrusted),
+        Err(_) => Err(Error::Certificate),
+    }
+}
+/// Whether a chain leads to one of the anchors at that moment, and what its authorities' lists say about it, if asked.
+pub(crate) fn path(
+    chain: &[Vec<u8>],
+    anchors: &[Vec<u8>],
+    at: u64,
+    revocation: Option<webpki::RevocationOptions<'_>>,
+) -> std::result::Result<(), webpki::Error> {
+    let leaf = chain.first().ok_or(webpki::Error::BadDer)?;
+    let leaf = rustls_pki_types::CertificateDer::from(leaf.as_slice());
+    let end = webpki::EndEntityCert::try_from(&leaf)?;
     let intermediates: Vec<_> = chain
         .iter()
         .skip(1)
         .map(|c| rustls_pki_types::CertificateDer::from(c.as_slice()))
         .collect();
-    let anchor_der: Vec<_> = anchors
+    let anchors: Vec<_> = anchors
         .iter()
         .map(|c| rustls_pki_types::CertificateDer::from(c.as_slice()))
         .collect();
-    let roots: Vec<_> = anchor_der
+    let roots: Vec<_> = anchors
         .iter()
-        .map(|c| webpki::anchor_from_trusted_cert(c).map_err(|_| Error::Certificate))
-        .collect::<Result<_>>()?;
-    // The leaf's code-signing EKU is required above. RFC 5280 lets an issuer omit the extension,
+        .map(webpki::anchor_from_trusted_cert)
+        .collect::<std::result::Result<_, _>>()?;
+    // The leaf's code-signing EKU is required by whoever calls this. RFC 5280 lets an issuer omit the extension,
     // and Microsoft's do; an issuer that has one must still allow code signing.
     let usage = webpki::KeyUsage::required_if_present(&[0x2b, 6, 1, 5, 5, 7, 3, 3]);
     let time = rustls_pki_types::UnixTime::since_unix_epoch(std::time::Duration::from_secs(at));
-    match end.verify_for_usage(
-        webpki::ALL_VERIFICATION_ALGS,
+    let algorithms = webpki::ALL_VERIFICATION_ALGS;
+    end.verify_for_usage(
+        algorithms,
         &roots,
         &intermediates,
         time,
         usage,
+        revocation,
         None,
-        None,
-    ) {
-        Ok(_) => Ok(TrustTier::Private),
-        Err(webpki::Error::UnknownIssuer) => Ok(TrustTier::Untrusted),
-        Err(_) => Err(Error::Certificate),
-    }
+    )
+    .map(|_| ())
 }
 /// The certificates in a PKCS #7 file (`.p7b`), which is how Microsoft's authority sends a whole chain. `None` if it isn't one.
 pub fn bundled(der: &[u8]) -> Option<Vec<Vec<u8>>> {

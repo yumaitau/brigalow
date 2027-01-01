@@ -245,6 +245,8 @@ function Get-FailureText {
         'record_changed' { return 'What was waiting to be signed no longer matched what was uploaded and approved. Tell your administrator straight away.' }
         'approver_blocked' { return 'Someone who approved this is not an approver any more, so it needs a new decision.' }
         'certificate_expired' { return 'The signing certificate has expired.' }
+        'certificate_revoked' { return 'The certificate authority has revoked the signing certificate.' }
+        'revocation_unknown' { return 'Brigalow can''t tell whether the signing certificate was revoked.' }
         'timestamp_unavailable' { return 'The timestamp service isn''t available.' }
         'timestamp_untrusted' { return 'The timestamp service sent an answer that couldn''t be trusted.' }
         { $_ -in 'intake_not_configured', 'intake_policy_invalid', 'key_binding', 'algorithm', 'unknown_policy_or_project' } { return 'The signing key or policy isn''t set up correctly.' }

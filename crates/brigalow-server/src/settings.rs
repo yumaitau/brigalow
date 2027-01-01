@@ -61,6 +61,9 @@ pub fn rules(state: &AppState, org: Uuid) -> Value {
     if state.portal.second_person {
         all["second_person"] = json!(true);
     }
+    if let Some(lists) = &state.portal.revocation {
+        all["revocation_lists"] = json!(lists.names());
+    }
     if let Some(a) = &state.portal.address {
         all["client_address"] = json!([a.header, a.proxies]);
     }
@@ -286,6 +289,10 @@ pub(crate) fn differences(was: &Value, now: &Value) -> Vec<String> {
         ("timestamps", "The timestamp service"),
         ("test_only", "Whether this is only for testing"),
         ("lock_after_minutes", "When a session locks"),
+        (
+            "revocation_lists",
+            "Where Brigalow looks for revoked certificates",
+        ),
         ("client_address", "Where network addresses come from"),
         (
             "marking",

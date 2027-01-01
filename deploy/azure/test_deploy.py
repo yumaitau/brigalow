@@ -337,6 +337,15 @@ class DeployHelpersTest(unittest.TestCase):
         self.assertEqual(rules, {"session": {"lock_after_minutes": 15}, "client_address": {"header": "x-forwarded-for", "proxies": 1}})
         self.assertEqual(deploy.sign_out({"lock_after": 15}, "https://login.test"), {"logout_url": "https://login.test/oauth2/v2.0/logout"})
 
+    def test_revocation_lists_are_web_addresses(self):
+        self.assertEqual(deploy.revocation_rule([]), "")
+        lists = ["http://pki.example/ca.crl", "https://pki.example/root.crl"]
+        both = tomllib.loads(deploy.session_rules({}) + deploy.revocation_rule(lists))
+        self.assertEqual(both["revocation"], {"lists": lists})
+        for bad in ("ldap:///CN=CA", "pki.example/ca.crl", "/run/ca.crl", "http://a:b@pki.example/ca.crl", ""):
+            with self.assertRaises(SystemExit):
+                deploy.revocation_rule([bad])
+
     def test_the_second_person_is_off_until_somebody_chooses_it(self):
         self.assertEqual((deploy.choose_second_person({"org": "o"}, None), deploy.second_person_rule({})), ({"org": "o"}, ""))
         on = deploy.choose_second_person({"org": "o"}, "on")

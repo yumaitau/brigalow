@@ -105,6 +105,8 @@ pub struct Portal {
     /// Whether a new policy and a key that can sign need a second person.
     pub second_person: bool,
     pub marking: Option<crate::marking::Marking>,
+    /// The authority's lists of revoked certificates, if an operator says where they are.
+    pub revocation: Option<Arc<crate::revocation::Lists>>,
 }
 impl Portal {
     pub fn new(
@@ -163,6 +165,7 @@ impl Portal {
             address: None,
             second_person: false,
             marking: None,
+            revocation: None,
         })
     }
 }

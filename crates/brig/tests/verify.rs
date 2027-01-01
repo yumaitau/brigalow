@@ -182,6 +182,47 @@ fn brig_verify_verifies_detached_cms_and_powershell_and_rejects_tampering_or_wro
     .unwrap();
     std::fs::write(d.join("Check-Host.ps1"), &signed_ps).unwrap();
 
+    // With the authority's own list, it also says whether the certificate was revoked.
+    std::fs::write(d.join("index"), "").unwrap();
+    std::fs::write(d.join("number"), "01\n").unwrap();
+    std::fs::write(d.join("crl.cnf"), "[ca]\ndefault_ca=it\n[it]\ndatabase=index\ncrlnumber=number\ndefault_md=sha256\ndefault_crl_days=1\n").unwrap();
+    let publish = |name: &str| {
+        let words = format!("ca -gencrl -config crl.cnf -cert ca.pem -keyfile ca.key -out {name}");
+        run_openssl(d, &words.split(' ').collect::<Vec<_>>());
+    };
+    publish("good.crl");
+    let pem = [
+        "x509", "-inform", "DER", "-in", "leaf.der", "-out", "leaf.pem",
+    ];
+    run_openssl(d, &pem);
+    let words = "ca -config crl.cnf -cert ca.pem -keyfile ca.key -revoke leaf.pem";
+    run_openssl(d, &words.split(' ').collect::<Vec<_>>());
+    publish("bad.crl");
+    for (lists, fine, says) in [
+        (&["good.crl"][..], true, "isn\u{2019}t on its authority"),
+        (&["bad.crl"], false, "has revoked the certificate"),
+        (
+            &["good.crl", "bad.crl"],
+            false,
+            "has revoked the certificate",
+        ),
+        (&["ca.pem"], false, "isn\u{2019}t a complete list"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_brig"))
+            .current_dir(d)
+            .args(["verify", "--ca-file", "ca.pem"])
+            .args(lists.iter().flat_map(|l| ["--crl-file", l]))
+            .arg("Check-Host.ps1")
+            .output()
+            .unwrap();
+        let said = [out.stdout, out.stderr].concat();
+        let said = String::from_utf8_lossy(&said);
+        assert!(
+            out.status.success() == fine && said.contains(says),
+            "{lists:?}: {said}"
+        );
+    }
+
     let ps_ok = Command::new(env!("CARGO_BIN_EXE_brig"))
         .current_dir(d)
         .args(["verify", "--ca-file", "ca.pem", "Check-Host.ps1"])
