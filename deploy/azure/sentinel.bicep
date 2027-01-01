@@ -3,6 +3,10 @@
 param location string
 param workspaceName string
 param identityName string
+@description('The ID of another Log Analytics workspace to use, such as your security team\'s. Empty means Brigalow\'s own.')
+param securityWorkspaceId string = ''
+@description('The Azure Monitor Private Link Scope from private-monitor.bicep. With one, entries are only accepted through it.')
+param privateScope string = ''
 
 resource workspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' existing = { name: workspaceName }
 resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = { name: identityName }
@@ -21,17 +25,28 @@ var columns = [
   { name: 'PrevHash', type: 'string' }
   { name: 'EntryHash', type: 'string' }
 ]
-resource table 'Microsoft.OperationalInsights/workspaces/tables@2023-09-01' = {
+resource table 'Microsoft.OperationalInsights/workspaces/tables@2023-09-01' = if (empty(securityWorkspaceId)) {
   parent: workspace
   name: 'Brigalow_CL'
   properties: { schema: { name: 'Brigalow_CL', columns: columns } }
 }
-// Entries come in through this endpoint. For private access only, put it in an Azure Monitor Private Link
-// Scope and set publicNetworkAccess to Disabled.
+var other = split(empty(securityWorkspaceId) ? workspace.id : securityWorkspaceId, '/')
+module otherTable 'sentinel-table.bicep' = if (!empty(securityWorkspaceId)) {
+  name: 'brigalow-sentinel-table'
+  scope: resourceGroup(other[2], other[4])
+  params: { workspaceName: other[8], columns: columns }
+}
+// Entries come in through this endpoint.
 resource collector 'Microsoft.Insights/dataCollectionEndpoints@2023-03-11' = {
   name: 'brigalow-dce'
   location: location
-  properties: { networkAcls: { publicNetworkAccess: 'Enabled' } }
+  properties: { networkAcls: { publicNetworkAccess: empty(privateScope) ? 'Enabled' : 'Disabled' } }
+}
+resource scope 'Microsoft.Insights/privateLinkScopes@2023-06-01-preview' existing = if (!empty(privateScope)) { name: privateScope }
+resource scoped 'Microsoft.Insights/privateLinkScopes/scopedResources@2023-06-01-preview' = if (!empty(privateScope)) {
+  parent: scope
+  name: 'collector'
+  properties: { linkedResourceId: collector.id }
 }
 // Without `kind: 'Direct'`, the rule has no address of its own, so the endpoint is the only way in.
 resource rule 'Microsoft.Insights/dataCollectionRules@2023-03-11' = {
@@ -40,10 +55,10 @@ resource rule 'Microsoft.Insights/dataCollectionRules@2023-03-11' = {
   properties: {
     dataCollectionEndpointId: collector.id
     streamDeclarations: { 'Custom-Brigalow': { columns: columns } }
-    destinations: { logAnalytics: [{ name: 'workspace', workspaceResourceId: workspace.id }] }
+    destinations: { logAnalytics: [{ name: 'workspace', workspaceResourceId: empty(securityWorkspaceId) ? workspace.id : securityWorkspaceId }] }
     dataFlows: [{ streams: ['Custom-Brigalow'], destinations: ['workspace'], transformKql: 'source', outputStream: 'Custom-Brigalow_CL' }]
   }
-  dependsOn: [table]
+  dependsOn: [table, otherTable]
 }
 // Monitoring Metrics Publisher, on this rule only.
 resource publish 'Microsoft.Authorization/roleAssignments@2022-04-01' = {

@@ -21,6 +21,22 @@ param internalOnly bool = false
 @description('Brigalow\'s own network. It needs a /16 that nothing it will be connected to uses.')
 param networkRange string = '10.60.0.0/16'
 
+// Everything from here to the next gap is optional and off. deploy.py remembers which ones a site has chosen.
+@description('A second registry, closed to the internet, for the website and the database jobs.')
+param privateRegistry bool = false
+@description('A private way to Azure Monitor. The workspace then refuses logs sent to it from outside. Questions still work from anywhere, with a role.')
+param privateMonitor bool = false
+@description('The private address of a firewall on a connected network. Everything the website sends out then goes there.')
+param firewallAddress string = ''
+@description('Keeps a second copy of the database in another data centre. Needs a General Purpose size, and Australia East.')
+param zoneRedundantDatabase bool = false
+param databaseSize string = 'Standard_B1ms'
+@allowed(['Burstable', 'GeneralPurpose', 'MemoryOptimized'])
+param databaseTier string = 'Burstable'
+@description('In GB. Azure can make it bigger and never smaller.')
+@minValue(32)
+param databaseStorageGB int = 32
+
 var suffix = substring(uniqueString(subscription().id, resourceGroup().id), 0, 6)
 var tags = { app: 'brigalow', purpose: 'signing-test' }
 var roles = {
@@ -94,6 +110,16 @@ resource sandboxRules 'Microsoft.Network/networkSecurityGroups@2024-05-01' = {
     ]
   }
 }
+// The sandbox can't send anything out, and Microsoft doesn't support this on a database's subnet. So it's only for the website's.
+resource routes 'Microsoft.Network/routeTables@2024-05-01' = if (!empty(firewallAddress)) {
+  name: '${name}-routes'
+  location: location
+  tags: tags
+  properties: {
+    disableBgpRoutePropagation: true
+    routes: [{ name: 'out-through-the-firewall', properties: { addressPrefix: '0.0.0.0/0', nextHopType: 'VirtualAppliance', nextHopIpAddress: firewallAddress } }]
+  }
+}
 resource network 'Microsoft.Network/virtualNetworks@2024-05-01' = {
   name: '${name}-net'
   location: location
@@ -106,6 +132,7 @@ resource network 'Microsoft.Network/virtualNetworks@2024-05-01' = {
         properties: {
           addressPrefix: cidrSubnet(networkRange, 23, 0)
           delegations: [{ name: 'apps', properties: { serviceName: 'Microsoft.App/environments' } }]
+          ...(empty(firewallAddress) ? {} : { routeTable: { id: routes.id } })
         }
       }
       {
@@ -169,6 +196,18 @@ resource setupPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   name: guid(registry.id, setup.id, roles.acrPull)
   scope: registry
   properties: { principalId: setup.properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.acrPull) }
+}
+module closedRegistry 'private-registry.bicep' = if (privateRegistry) {
+  name: 'brigalow-private-registry'
+  params: {
+    location: location
+    name: name
+    registryName: '${name}${suffix}private'
+    networkId: network.id
+    subnetId: network::private.id
+    readers: [identity.properties.principalId, setup.properties.principalId]
+    tags: tags
+  }
 }
 
 // Holds the signing keys and every password. Only Brigalow's own network can reach it. Nobody is given a
@@ -262,14 +301,15 @@ resource postgres 'Microsoft.DBforPostgreSQL/flexibleServers@2024-08-01' = {
   name: '${name}-pg-${suffix}'
   location: location
   tags: tags
-  sku: { name: 'Standard_B1ms', tier: 'Burstable' }
+  sku: { name: databaseSize, tier: databaseTier }
   properties: {
     version: '16'
     administratorLogin: 'brigalow_owner'
     administratorLoginPassword: databaseOwnerPassword
-    storage: { storageSizeGB: 32 }
+    storage: { storageSizeGB: databaseStorageGB }
     backup: { backupRetentionDays: 7, geoRedundantBackup: 'Disabled' }
     network: { delegatedSubnetResourceId: network::database.id, privateDnsZoneArmResourceId: dns.id }
+    ...(zoneRedundantDatabase ? { highAvailability: { mode: 'ZoneRedundant' } } : {})
   }
   dependsOn: [dns::link]
   resource db 'databases' = { name: 'brigalow' }
@@ -285,7 +325,12 @@ resource logs 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
     workspaceCapping: { dailyQuotaGb: 1 }
     // No shared key works here, so only an Azure identity with a role can write to it.
     features: { disableLocalAuth: true }
+    ...(privateMonitor ? { publicNetworkAccessForIngestion: 'Disabled', publicNetworkAccessForQuery: 'Enabled' } : {})
   }
+}
+module monitorLink 'private-monitor.bicep' = if (privateMonitor) {
+  name: 'brigalow-private-monitor'
+  params: { location: location, name: name, networkId: network.id, subnetId: network::private.id, workspaceId: logs.id, tags: tags }
 }
 resource environment 'Microsoft.App/managedEnvironments@2024-03-01' = {
   name: '${name}-env'
@@ -328,3 +373,7 @@ output databaseHost string = postgres.properties.fullyQualifiedDomainName
 output sandboxSubnetId string = network::sandbox.id
 output workspaceName string = logs.name
 output containerInstancesRole string = roles.containerInstances
+// Empty unless the site has chosen them.
+output privateRegistryName string = closedRegistry.?outputs.name ?? ''
+output privateRegistryServer string = closedRegistry.?outputs.server ?? ''
+output monitorScope string = monitorLink.?outputs.scopeName ?? ''
