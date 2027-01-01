@@ -1,6 +1,6 @@
 # Azure deployment (Australia)
 
-A small, single-instance deployment of Brigalow, including the script portal. The *Azure Deployment Guide*, section 11, says what to change before real use. `main.bicep` accepts only `australiaeast` or `australiasoutheast`; every regional resource uses that one location. The two private DNS zones are global Azure objects, and hold only the internal addresses of the database and the vault.
+A small, single-instance deployment of Brigalow, including the script portal. The *Azure Deployment Guide*, section 11, says what to change before real use. `main.bicep` accepts only `australiaeast` or `australiasoutheast`; every regional resource uses that one location. The two private DNS zones are global Azure objects, and hold only the internal addresses of the database and the vault. The options below add more.
 
 | Part | Service |
 | --- | --- |
@@ -12,6 +12,24 @@ A small, single-instance deployment of Brigalow, including the script portal. Th
 | Images | Container Registry |
 
 To set it up, follow the [step-by-step guide](../../docs/guides/azure-setup.md).
+
+## Options for production
+
+**These are written and the templates compile, but nobody has deployed them in Azure yet.** They're all off by default, and a site without them gets the same resources as before. The *Azure Deployment Guide*, section 11, has the steps, what each one affects and how to undo it.
+
+| Option | Stage | What it adds | Template |
+| --- | --- | --- | --- |
+| `--private-registry` | `azure` | A second, Premium registry with a private endpoint and no public access. The website and the database jobs fetch from it | `private-registry.bicep` |
+| `--private-monitor` | `azure` | An Azure Monitor Private Link Scope for the workspace and the data collection endpoint | `private-monitor.bicep` |
+| `--firewall <private address>` | `azure` | A route table that sends the website's outbound traffic to your firewall | `main.bicep` |
+| `--zone-redundant-database` | `azure` | A General Purpose database with a second copy in another zone. Australia East only | `main.bicep` |
+| `--database-storage <GB>` | `azure` | More storage. Azure can't make it smaller again | `main.bicep` |
+| `--sentinel-workspace <ID>` | `app`, with `--sentinel` | The audit table goes in another Log Analytics workspace, in any resource group or subscription in the same tenant and region | `sentinel-table.bicep` |
+
+- **The `azure` stage remembers its options** in `state.json`, under `azure`. Running it again keeps them. `--turn-off <option>` turns one off. If Azure has one that `state.json` doesn't mention, the stage stops before it changes anything.
+- **The first registry stays open to the internet,** with a role or password needed. `az acr build` runs outside the network, and Azure Container Instances can only use a closed registry with a managed identity, which a sandbox mustn't have. `deploy.py` copies each image across by its digest with `az acr import`.
+- **`--firewall` needs a connected peering first.** Your network team makes that, and the firewall's rules. [Every connection](../../docs/assurance/connections.md) is the list of what Brigalow needs, and the guide adds what Azure Container Apps needs.
+- **None of this makes Brigalow highly available.** It still runs as one copy.
 
 ## Choosing a signer
 
@@ -134,7 +152,7 @@ An Azure **Owner** can still give themselves access, and anyone who can change t
 | To change | Run |
 | --- | --- |
 | The website's database password and the sandbox image password | `--stage passwords`, then the `app` stage straight afterwards |
-| The database owner's password | `--stage azure`. It also puts the template's other settings back |
+| The database owner's password | `--stage azure`. It also puts the template's other settings back, and keeps the options above |
 | A threat feed's password | `--stage feed-password --feed "<name>"`. No restart needed |
 
 ## What each identity can do
@@ -143,7 +161,7 @@ An Azure **Owner** can still give themselves access, and anyone who can change t
 
 - Read and sign with keys in this one vault, through a role made for it. Azure's own `Key Vault Crypto User` role can also change keys and back them up, so we don't use it.
 - Read its own passwords, one by one. It has no access to the vault's other secrets.
-- Pull images from this one registry.
+- Pull images from this one registry, and from the private one if you add it.
 - Create and delete container instances in the separate sandbox resource group.
 - Join containers to the sandbox subnet, and nothing else on the network.
 - Add entries to the audit table, if you use `--sentinel`.

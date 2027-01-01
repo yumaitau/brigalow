@@ -211,7 +211,7 @@ Then your network team needs to do two things:
 
 From section 8 on, run the commands from a computer that's on your network, because the site won't answer anywhere else. Use your private ranges with `--allow`, such as `--allow 10.0.0.0/8`. People still sign in with Microsoft in their own browser, so their computers need to reach that. Build pipelines have to run on your network too, on your own agents.
 
-These parts of Azure stay on the internet, and only accept people and systems with a role on them: the image registry, Azure's own management service, the logs, and the endpoint for Microsoft Sentinel if you use it.
+These parts of Azure stay on the internet, and only accept people and systems with a role on them: the image registry, Azure's own management service, the logs, and the endpoint for Microsoft Sentinel if you use it. Section 11 has options that close some of them.
 
 ## Build the images
 
@@ -292,6 +292,7 @@ These need Entra ID P1. Temporary access and access reviews need P2 or Entra ID 
 | `--policies <auto>,<review>` | The names of the two signing policies. The default is `scripts-auto,scripts-review` |
 | `--tsa <folder>` | Turns on timestamps |
 | `--sentinel` | Sends the audit log to Log Analytics |
+| `--sentinel-workspace <ID>` | Sends it to another workspace, such as your security team's (section 11.8) |
 | `--email-from <mailbox>` | Sends email from that mailbox. Add `--time-zone` if you aren't on Sydney time |
 | `--email-tenant <ID>`, `--email-app <ID>` | Needed only if the mailbox is in another tenant |
 | `--threat-feeds <file>` | Compares uploads with threat lists |
@@ -451,7 +452,7 @@ People can then upload `.exe`, `.dll`, `.ocx` and `.msi` files of up to 50 MB ea
 :::
 
 ::: warning
-We've installed and tested the design in section 1. We haven't built the one in this picture. It shows what we'd aim for, and the table says which parts you'd need to add. Try it on your test site first.
+We've installed and tested the design in section 1. We haven't installed the one in this picture. The templates now have an option for each part that's different, in section 11.2. **Those options are written, and the templates compile, but nobody has deployed them in Azure yet.** Try each one on your test site first.
 :::
 
 ## Changes you can make now
@@ -474,19 +475,193 @@ az monitor log-analytics workspace update --subscription "$S" -g "$G" -n brigalo
 **Allow only Australian regions,** with the built-in *Allowed locations* Azure Policy on the subscription.
 
 ::: note
-Running `deploy --stage azure` again puts the template's own settings back, including the backup and log settings above. You don't need to run it for an ordinary upgrade.
+Running `deploy --stage azure` again puts the template's own settings back, including the backup and log settings above. The options in section 11.2 are different: they stay as you chose them. You don't need to run it for an ordinary upgrade.
 :::
 
-## Changes that need work on the templates
+## Options that add to the templates
 
-| Change | Why | What's involved |
+::: warning
+**These options haven't been deployed in Azure yet.** They're written, the templates compile, and our tests check what the tool would send. The steps come from Microsoft's documentation. Use them on a test site first, one at a time, and run the checks in section 10.1 after each.
+:::
+
+All of them are off until you choose them. Without them, you get exactly what section 1 describes.
+
+| Option | Stage | What it does | On a site you already have |
+|---|---|---|---|
+| `--private-registry` | `azure` | The website's image comes from a second registry that's closed to the internet | Yes |
+| `--private-monitor` | `azure` | The audit log reaches Azure Monitor through a private address | Yes |
+| `--firewall <address>` | `azure` | Everything the website sends out goes through your firewall | Yes, once the networks are connected |
+| `--zone-redundant-database` | `azure` | Keeps a second copy of the database in another data centre | Yes, after moving to a bigger size. Australia East only |
+| `--database-storage <GB>` | `azure` | More room for uploads: 64, 128, 256, 512, 1024, 2048 or 4096 | Yes. **It can't be made smaller again** |
+| `--sentinel-workspace <ID>` | `app` | The audit log goes to your security team's workspace | Yes |
+
+You need **Owner** on the subscription, as you did to install. Add the `azure` ones to that command, such as:
+
+```bash
+deploy --stage azure --private-registry --database-storage 128
+```
+
+**Each `azure` option stays on until you turn it off.** The tool keeps your choices in `state.json`, in your private folder, and lists them each time. Store the folder again afterwards. If the folder doesn't know about something that Azure has, the tool stops and changes nothing. To turn one off, name it once: `deploy --stage azure --turn-off firewall`.
+
+Each run of this stage also gives the database's owner a new password, which needs nothing from you.
+
+**Steps in order, if you want them all:**
+
+1. Run the `azure` stage with `--private-registry`, `--private-monitor` and `--database-storage`. For a new site, add `--zone-redundant-database` too.
+2. For a new site, carry on with sections 5.4 to 10, and check that it works. For one you already have, run `source "$W/app-command"`.
+3. On a site you already have, move the database to a bigger size, then add `--zone-redundant-database`.
+4. Have your network team connect the networks and add the firewall's rules. Only then add `--firewall`.
+5. Add `--sentinel-workspace` to `$W/app-command` and run it.
+
+## Keep the website's image in a private registry
+
+With `--private-registry`, the template makes a second registry. It's the Premium size, has a private endpoint and a DNS zone, and doesn't accept connections from the internet. The website and the database jobs fetch their images from it.
+
+**The first registry stays, and stays on the internet.** It still refuses anyone without a role or a password. Two things need it:
+
+- **Building images.** `az acr build` runs on Microsoft's computers, outside your network. Microsoft can run builds inside a network, but not in Australia.
+- **Sandboxes.** Azure Container Instances can only fetch from a closed registry with a managed identity. Brigalow's sandboxes have none on purpose, because they run files that nobody trusts yet.
+
+If your rules don't allow any registry on the internet, this option doesn't meet them. That needs a change to Brigalow itself, and a decision about giving sandboxes an identity.
+
+1. Run `deploy --stage azure --private-registry`.
+2. For a new site, build the images as in section 5.4. Nothing in those commands changes.
+3. Run `source "$W/app-command"`, or the next step in section 6 for a new site.
+
+You don't copy anything yourself. Before it starts the website or a database job, the tool has Azure copy that exact image across. Upgrades work the same way as before.
+
+**Check it worked.** This should show an address that ends in `private.azurecr.io`:
+
+```bash
+az containerapp show --subscription "$S" -g "$G" -n brigalow --query "properties.template.containers[0].image" -o tsv
+```
+
+If the copy is refused, check in the portal that the private registry still has **Allow trusted Microsoft services** turned on.
+
+## Reach Azure Monitor privately
+
+`--private-monitor` makes an Azure Monitor Private Link Scope with a private endpoint and three DNS zones, and adds Brigalow's workspace to it. The `app` stage then adds the data collection endpoint, and closes that to the internet.
+
+1. Run `deploy --stage azure --private-monitor`.
+2. Run `source "$W/app-command"`, with `--sentinel` in it.
+3. On Brigalow's **Sentinel** page, choose **Send a test entry**. DNS can take a few minutes. Entries wait in Brigalow until they get through.
+
+| What | Afterwards |
+|---|---|
+| Sending the audit log | Only from Brigalow's network |
+| Sending other logs straight to this workspace | Refused from the internet |
+| The website's own log and the vault's log | No change. Azure passes them on itself |
+| Searching the logs in the portal | No change. It still works from anywhere, for people with a role |
+
+**What it does to the rest of your network.** These DNS zones cover Azure Monitor as a whole, not only Brigalow. The template links them to `brigalow-net` and nothing else, so other networks don't notice. If someone links them to another network, or forwards your DNS through them, everything there uses Brigalow's private endpoint to reach Azure Monitor.
+
+**If your organisation already has a private link scope, talk to its owners first.** Microsoft allows one for each network, and recommends one for all networks that share DNS. Use theirs instead of this option, and ask them to add the workspace `brigalow-logs` and the endpoint `brigalow-dce` to it. Running the `app` stage opens the endpoint to the internet again in that case, because the tool doesn't know about their scope.
+
+## Send outbound traffic through your firewall
+
+`--firewall` adds a route table to the website's subnet, so everything that leaves for the internet goes to your firewall's private address. The sandbox has no way out, so it doesn't need one. The database's subnet is left alone, because Microsoft doesn't support sending its storage traffic through a firewall.
+
+The template doesn't make the firewall, or connect the networks. Your network team does both.
+
+1. Make the site without `--firewall`, and check that it works.
+2. Have your network team connect `brigalow-net` to the firewall's network with peering, in both directions. On Brigalow's side, **Allow forwarded traffic** has to be on.
+3. Have them allow the addresses below, from Brigalow's network range.
+4. Run `deploy --stage azure --firewall 10.0.1.4`, with your firewall's private address. The tool stops if no connected network has that address, because the site would lose its way out.
+5. Do the checks in section 10.1 again, and send a test entry and a test email if you use them. Then look for anything the firewall refused.
+
+| Allow, on port 443 | Why | When |
 |---|---|---|
-| Private endpoint for the registry | It stops accepting connections from outside | Move it to the Premium size, add the endpoint and DNS zones, then turn off public access |
-| Private link for Azure Monitor | The data collection endpoint stops accepting connections from outside. It already refuses anyone but Brigalow | Add the endpoint and workspace to an Azure Monitor Private Link Scope. This affects how everything on the network reaches Azure Monitor |
-| Hub network and firewall | Everything goes through your usual controls | Peer the networks, and route outbound traffic through the firewall |
-| Zone-redundant database | It survives the loss of one data centre | A General Purpose database, in a region with availability zones |
-| Your security team's workspace | They already watch it | Deploy `sentinel.bicep` to that workspace |
-| More database storage | A program can be 50 MB, and the template gives the database 32 GB. Brigalow keeps every upload unless you choose a period on its **Retention** page | Raise `storageSizeGB` in `main.bicep`. Azure can't make it smaller again |
+| `login.microsoftonline.com`, `*.login.microsoftonline.com`, `login.microsoft.com`, `*.login.microsoft.com`, `*.identity.azure.net` | Sign-in, and Brigalow's own identity | Always |
+| `management.azure.com` | Starting sandboxes | Always |
+| `mcr.microsoft.com`, `*.data.mcr.microsoft.com`, `packages.aks.azure.com`, `acs-mirror.azureedge.net` | Azure Container Apps needs these itself | Always |
+| Your registry's address, from `output registryServer`, and `*.blob.core.windows.net` | The website's image | Unless you use `--private-registry` |
+| `*.ingest.monitor.azure.com` | The audit log | With `--sentinel`, unless you use `--private-monitor` |
+| `graph.microsoft.com` | Email | With `--email-from` |
+| Your timestamp service | Timestamps | With `--tsa` |
+| Your certificate authority's web server. **Often port 80** | Its list of revoked certificates | With `--revocation-list` |
+| The address in your Artifact Signing file | Signing | With `--artifact-signing` |
+| Your threat lists, your webhook, and your build system's public keys | Each of those | If you use them |
+
+*Every connection*, in `docs/assurance/connections.md`, says what stops if you block each one. Key Vault and the database aren't in the table, because Brigalow reaches them inside its own network.
+
+**Don't have the firewall open the encrypted traffic** to sign-in, Azure's management address, Azure Monitor or Artifact Signing. Brigalow can't be told to trust your firewall's certificate for those.
+
+**If people reach the site from your own network,** traffic has to take the same path in both directions. Answers to networks that are peered directly go straight back. Answers to anywhere further away, such as an office behind a VPN, now go to the firewall. Have your network team send the requests through it too, or the firewall drops the answers.
+
+**If the site stops,** run `deploy --stage azure --turn-off firewall`. That takes the route away.
+
+**Each time you run the `azure` stage,** the tool checks that the connection to your network is still there afterwards, and tells you if it isn't.
+
+## Keep a second copy of the database
+
+With `--zone-redundant-database`, Azure keeps a standby copy of the database in another data centre in Australia East, and switches to it if the first one fails. Microsoft says that usually takes one to two minutes. Australia Southeast doesn't have separate zones, so the tool refuses it there.
+
+**This protects the database and nothing else.** Brigalow still runs as one copy, and the site is down while the database switches. Keep your backups too, because a mistake reaches both copies straight away.
+
+The small size in the template can't have a second copy, so this uses General Purpose, `Standard_D2ds_v5`. If you've chosen a bigger one, the tool keeps it. You pay for two servers.
+
+- **For a new site,** add the option to the `azure` stage.
+- **For a site you already have,** move the database first. The site stops for a few minutes:
+
+  ```bash
+  PG=$(output databaseHost | cut -d. -f1); echo "$PG"
+  az postgres flexible-server update --subscription "$S" -g "$G" -n "$PG" --tier GeneralPurpose --sku-name Standard_D2ds_v5
+  deploy --stage azure --zone-redundant-database
+  ```
+
+To turn it off, remove the second copy first, then run the stage. That also puts the small size back, and the site stops for a few minutes again:
+
+```bash
+PG=$(output databaseHost | cut -d. -f1); echo "$PG"
+az postgres flexible-server update --subscription "$S" -g "$G" -n "$PG" --zonal-resiliency Disabled
+deploy --stage azure --turn-off zone-redundant-database
+```
+
+## Give the database more room
+
+A program can be 50 MB, and the template gives the database 32 GB. Brigalow keeps every upload unless you choose a period on its **Retention** page. `deploy --stage azure --database-storage 128` gives it more, and Microsoft says the database keeps running while that happens.
+
+**Azure can't make it smaller again,** so go up one size at a time. The tool refuses a smaller number. If someone has already added storage in the portal, the tool keeps it.
+
+**If you've moved to a restored database (SOP 15),** the template doesn't know that one. The tool stops, and shows the commands that change it directly.
+
+## Use your security team's workspace
+
+`--sentinel-workspace` puts the `Brigalow_CL` table in a Log Analytics workspace that your security team already watches. It can be in another resource group or subscription. It has to be in the same region as Brigalow, and the same Entra ID tenant.
+
+1. Ask the workspace's owner for its ID, and for the **Log Analytics Contributor** role on it. The command that shows the ID is `az monitor log-analytics workspace show -g <group> -n <name> --query id -o tsv`.
+2. Add `--sentinel-workspace "<ID>"` to `$W/app-command`, beside `--sentinel`, and run it.
+3. On Brigalow's **Sentinel** page, choose **Send a test entry**. Have your security team look for it in their workspace.
+
+**Whoever runs the `app` stage needs that role every time,** because it checks the table on each run. Brigalow itself gets no role on the workspace. It can only use its own data collection rule.
+
+Entries that were already sent stay in the old workspace. Vault and website logs still go to Brigalow's own. If you leave the option out later, the `app` stage stops, as it does for its other options.
+
+## Delete what an option leaves behind
+
+Turning off `--private-registry` or `--private-monitor` doesn't delete anything, and Azure goes on charging for it. **Run the `app` stage first,** so that nothing uses them any more.
+
+For the private registry:
+
+```bash
+az network private-endpoint delete --subscription "$S" -g "$G" -n brigalow-acr-link
+az acr delete --subscription "$S" -n "$(output registryName)private" --yes
+az network private-dns link vnet delete --subscription "$S" -g "$G" -z privatelink.azurecr.io -n net --yes
+az network private-dns zone delete --subscription "$S" -g "$G" -n privatelink.azurecr.io --yes
+```
+
+For Azure Monitor, take the DNS links away first. Otherwise Brigalow goes on looking for the private address:
+
+```bash
+zones="privatelink.monitor.azure.com privatelink.oms.opinsights.azure.com privatelink.ods.opinsights.azure.com"
+for z in $(echo $zones); do az network private-dns link vnet delete --subscription "$S" -g "$G" -z "$z" -n net --yes; done
+az network private-endpoint delete --subscription "$S" -g "$G" -n brigalow-monitor-link
+for z in $(echo $zones); do az network private-dns zone delete --subscription "$S" -g "$G" -n "$z" --yes; done
+for r in workspace collector; do
+  az monitor private-link-scope scoped-resource delete --subscription "$S" -g "$G" --scope-name brigalow-monitor -n "$r" --yes
+done
+az resource delete --subscription "$S" -g "$G" --resource-type Microsoft.Insights/privateLinkScopes -n brigalow-monitor
+```
 
 ## What to know about availability
 
