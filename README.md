@@ -354,7 +354,7 @@ See [the product scope](docs/product/scope.md).
 | [deploy/azure/](deploy/azure/README.md) | Azure deployment in Australian regions, with optional Artifact Signing overseas |
 | [Assurance folder](docs/assurance/README.md) | For whoever assesses Brigalow: an ISM mapping, a hardening guide, who is responsible for what, every connection, the cryptography it uses, audit events, how to check a release, and known limits |
 | [ASD Essentials](docs/compliance/asd-essentials.md) and [Essential Eight](docs/compliance/essential-eight.md) | What Brigalow helps with, and what it doesn't |
-| [Accessibility](docs/compliance/accessibility.md) | What we've checked against WCAG 2.2, and what we haven't |
+| [Accessibility](docs/assurance/accessibility.md) | How Brigalow does against each criterion of WCAG 2.2, and what nobody has checked |
 | [docs/research/](docs/research/README.md) | How ten commercial signing products compare |
 | [design.md](design.md) | How the web app looks: type, colour and layout rules |
 

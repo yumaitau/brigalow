@@ -52,7 +52,7 @@ PowerShell scripts run much of a Windows organisation, and attackers use them to
 | N4 | Changes to the audit log can be detected | Chained entries, an offline checker and a SIEM copy |
 | N5 | Scripts and Office files up to 20 MB, programs and installers up to 50 MB | The sandbox is tested with scripts of nearly 20 MB and a program of nearly 50 MB. A 3 MB script has been signed on Azure |
 | N6 | Usable without training | Plain wording, built-in guides, and every result says what to do next |
-| N7 | Works on phones and with keyboards | Every change is checked against the WCAG 2.2 A and AA rules that a program can test, with contrast, at two widths. We check the keyboard ourselves when pages change a lot. Nobody who relies on a screen reader has tried it yet |
+| N7 | Works on phones and with keyboards | Every change is checked against the WCAG 2.2 A and AA rules that a program can test, with contrast, at two widths and in light and dark colours. We check the keyboard ourselves when pages change a lot. Nobody who relies on a screen reader has tried it yet |
 
 # The solution at a glance
 

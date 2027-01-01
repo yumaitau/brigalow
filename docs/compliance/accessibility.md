@@ -1,6 +1,6 @@
 # Accessibility
 
-We aim for WCAG 2.2, level AA. **We don't claim that Brigalow meets it,** because nobody outside the project has checked, and nobody who relies on a screen reader has tried it.
+We aim for WCAG 2.2, level AA. **We don't claim that Brigalow meets it,** because nobody outside the project has checked, and nobody who relies on a screen reader has tried it. The [accessibility report](../assurance/accessibility.md) goes through each criterion. This page says what we checked over time, and what we fixed.
 
 Find out what your organisation has to meet. For Australian Government agencies, the Digital Inclusion Standard [covers some systems that only staff use](https://www.digital.gov.au/policy/digital-experience/digital-inclusion-standard/dis-services-covered).
 
@@ -20,7 +20,9 @@ On 26 December 2026 we checked all 133 of Brigalow's sample pages, from signing 
 
 **Version 1.105 changed how every page looks,** so on 31 December 2026 we checked again. All 204 sample pages pass the first and fourth checks. We pressed Tab through 68 of them, on a wide screen and a phone's: you can still reach everything, and always see where you are. We also looked at three pages in high contrast mode, light and dark.
 
-**The first and fourth checks run on every change,** so a new problem stops the build. [`scripts/accessibility.py`](../../scripts/accessibility.py) does it, and you can run it yourself.
+**On 1 January 2027, for version 1.111,** we checked every page in dark colours too, at 200%, and with more space in the text. We measured the edges of fields, and did the three main jobs in the running product with only a keyboard.
+
+**The checks with axe-core, and the ones for anything cut off, run on every change,** so a new problem stops the build. [`scripts/accessibility.py`](../../scripts/accessibility.py) does it, and you can run it yourself.
 
 ## What we fixed
 
@@ -32,6 +34,12 @@ On 26 December 2026 we checked all 133 of Brigalow's sample pages, from signing 
 - The two sets of page links on a long script had the same name.
 - On a tablet, or a laptop zoomed in to about 160%, the last of the four steps and some table columns were cut off. That width is now checked too.
 - High contrast mode hid which menu item and filter were chosen.
+- **A page locked without a warning.** Somebody listening to it with a screen reader could look as if they'd left. It now warns people two minutes before.
+- With more space in the text, long buttons on a phone ran off the side on four pages. They wrap now.
+- The edges of fields were too faint on a grey background.
+- At 400% on a small screen, the box that asks for a reason was taller than the screen, and its buttons were out of reach. It scrolls now.
+- At 400%, and once on a laptop, the bar at the bottom of a review page hid the link you were on.
+- **Copied**, on the buttons that copy a command, wasn't read out.
 - In a light high contrast theme, the word Brigalow in the logo was white on white.
 
 ![The Scripts page in high contrast mode](accessibility-high-contrast.png)

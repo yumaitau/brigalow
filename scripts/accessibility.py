@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Checks every page of Brigalow's website against WCAG 2.2 A and AA with axe-core, on a wide screen and a narrow one.
-It also looks for anything cut off, on those and on a screen in between.
+"""Checks every page of Brigalow's website against WCAG 2.2 A and AA with axe-core: on a wide screen and a narrow one, in
+light colours and dark ones. It also looks for anything cut off on those, when zoomed in, and with more space in the text.
 
     BRIGALOW_UI_DIR=/tmp/pages cargo test -p brigalow-server --lib
     python3 scripts/accessibility.py /tmp/pages
@@ -33,9 +33,14 @@ CHROMES = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browse
 # An email isn't a web page, so it has no landmarks. The browser leaves this page as soon as it opens.
 EMAIL_RULES = {"region", "landmark-one-main"}
 SKIP = {"sign-in-complete"}
-WIDTHS = (1280, 320, 800)
-# The rules give the same answers at every width, so here it only looks for what's cut off.
-BETWEEN = 800
+# Each group has a browser to itself. The rules give the same answers at every width, so the last group only looks for what's
+# cut off: on a tablet or at about 160%, at 200%, and with the spacing that WCAG 1.4.12 says people must be able to choose.
+LOOKS = (
+    ({"name": "1280", "width": 1280, "rules": True},),
+    ({"name": "320", "width": 320, "rules": True},),
+    ({"name": "1280 in dark colours", "width": 1280, "rules": True, "dark": True},),
+    ({"name": "800", "width": 800}, {"name": "640", "width": 640}, {"name": "320 with more space in the text", "width": 320, "spaced": True}),
+)
 KINDS = {".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2"}
 # Opens each page in a frame of the right width, runs axe-core inside it, and sends back what it says.
 RUNNER = """<!doctype html><title>Checking</title><style>body{margin:0}iframe{border:0;height:900px}</style><body><script>
@@ -51,11 +56,18 @@ function cutOff(e, view, width) {
   }
   return true;
 }
+// Text that doesn't fit the box it's in, where the box hides the rest.
+function hidden(e, view) {
+  const style = view.getComputedStyle(e);
+  if (!['hidden', 'clip'].includes(style.overflowY) || e.clientHeight <= 2 || e.clientWidth <= 2 || !e.textContent.trim()) return false;
+  return e.scrollHeight > e.clientHeight + 2;
+}
+const SPACING = '*{line-height:1.5!important;letter-spacing:.12em!important;word-spacing:.16em!important}p{margin-bottom:2em!important}';
 (async () => {
-  const pages = %s, width = %s, between = %s, found = [];
+  const pages = %s, looks = %s, group = %s, found = [];
   let checked = 0;
   const soon = (what, wait) => Promise.race([wait, new Promise((_, fail) => setTimeout(() => fail(what + ' took too long'), 20000))]);
-  for (const page of pages) {
+  for (const page of pages) for (const { name, width, rules, dark, spaced } of looks) {
     const frame = document.createElement('iframe');
     frame.style.width = width + 'px';
     frame.src = '/pages/' + page;
@@ -63,22 +75,27 @@ function cutOff(e, view, width) {
       await soon('Opening it', new Promise(done => { frame.onload = done; document.body.append(frame); }));
       const inside = frame.contentDocument;
       if ([...inside.querySelectorAll('link[rel=stylesheet]')].some(l => !l.sheet)) throw 'Its styles did not load';
-      await soon('Loading axe-core', new Promise((done, fail) => { const s = inside.createElement('script'); s.src = '/axe.js'; s.onload = done; s.onerror = fail; inside.head.append(s); }));
+      if (dark) inside.documentElement.style.colorScheme = 'dark';
+      if (spaced) { const more = inside.createElement('style'); more.textContent = SPACING; inside.head.append(more); }
+      if (rules) await soon('Loading axe-core', new Promise((done, fail) => { const s = inside.createElement('script'); s.src = '/axe.js'; s.onload = done; s.onerror = fail; inside.head.append(s); }));
       const tags = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'];
       const look = async part => {
-        const result = width === between ? { violations: [] } : await soon('Checking it', frame.contentWindow.axe.run(part, { runOnly: { type: 'tag', values: tags } }));
-        for (const v of result.violations) for (const n of v.nodes) found.push({ page, width, rule: v.id, help: v.help, html: n.html.slice(0, 160) });
-        for (const e of part.querySelectorAll('*')) if (cutOff(e, frame.contentWindow, width)) found.push({ page, width, rule: 'reflow', help: 'Part of this is off the side of the screen', html: e.outerHTML.slice(0, 160) });
+        const result = !rules ? { violations: [] } : await soon('Checking it', frame.contentWindow.axe.run(part, { runOnly: { type: 'tag', values: tags } }));
+        for (const v of result.violations) for (const n of v.nodes) found.push({ page, look: name, rule: v.id, help: v.help, html: n.html.slice(0, 160) });
+        for (const e of part.querySelectorAll('*')) if (cutOff(e, frame.contentWindow, width)) found.push({ page, look: name, rule: 'reflow', help: 'Part of this is off the side of the screen', html: e.outerHTML.slice(0, 160) });
+        if (spaced) for (const e of part.querySelectorAll('*')) if (hidden(e, frame.contentWindow)) found.push({ page, look: name, rule: 'text-spacing', help: 'Some of this text is hidden when it has more space', html: e.outerHTML.slice(0, 160) });
       };
       // axe-core skips what nobody can see, so open everything that starts closed.
       for (const e of inside.querySelectorAll('details')) e.open = true;
       await look(inside);
       for (const box of inside.querySelectorAll('[popover]')) { box.showPopover(); await look(box); box.hidePopover(); }
+      const warning = inside.querySelector('[data-lock-warning]');
+      if (warning) { warning.replaceChildren(inside.querySelector('[data-lock-words]').content.cloneNode(true)); await look(warning); }
       checked += 1;
-    } catch (error) { found.push({ page, width, rule: 'could-not-check', help: String(error), html: '' }); }
+    } catch (error) { found.push({ page, look: name, rule: 'could-not-check', help: String(error), html: '' }); }
     frame.remove();
   }
-  await fetch('/done?' + width, { method: 'POST', body: JSON.stringify({ checked, found }) });
+  await fetch('/done?' + group, { method: 'POST', body: JSON.stringify({ checked, found }) });
 })();
 </script>"""
 
@@ -110,7 +127,7 @@ def main():
     if not chrome:
         raise SystemExit("This needs Chrome. Set CHROME to where it is")
     axe, answers = fetch_axe(), {}
-    opened, finished = ({width: threading.Event() for width in WIDTHS} for _ in range(2))
+    opened, finished = ([threading.Event() for _ in LOOKS] for _ in range(2))
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def reply(self, body, kind="text/html; charset=utf-8", status=200):
@@ -124,9 +141,9 @@ def main():
             path = self.path.split("?")[0]
             name = pathlib.PurePosixPath(path).name
             if path == "/":
-                width = int(self.path.split("?")[1])
-                opened[width].set()
-                return self.reply((RUNNER % (json.dumps(pages), width, BETWEEN)).encode())
+                group = int(self.path.split("?")[1])
+                opened[group].set()
+                return self.reply((RUNNER % (json.dumps(pages), json.dumps(LOOKS[group]), group)).encode())
             if path == "/axe.js":
                 return self.reply(axe, KINDS[".js"])
             if path.startswith("/pages/"):
@@ -138,16 +155,16 @@ def main():
             self.reply(b"", status=404)
 
         def do_POST(self):
-            width = int(self.path.split("?")[1])
-            answers[width] = json.loads(self.rfile.read(int(self.headers["content-length"])))
+            group = int(self.path.split("?")[1])
+            answers[group] = json.loads(self.rfile.read(int(self.headers["content-length"])))
             self.reply(b"")
-            finished[width].set()
+            finished[group].set()
 
         def log_message(self, *_):
             pass
 
     class Server(http.server.ThreadingHTTPServer):
-        # Three browsers ask at once. One that's turned away would show a page without its styles.
+        # Four browsers ask at once. One that's turned away would show a page without its styles.
         request_queue_size = 512
         daemon_threads = True
 
@@ -156,32 +173,32 @@ def main():
 
     server = Server(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    def check(width):
+    def check(group):
         # On a busy computer, Chrome sometimes starts and never opens the page.
         for _ in range(3):
             with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
                 browser = subprocess.Popen([chrome, "--headless=new", "--disable-gpu", "--no-first-run", "--window-size=1400,1000", f"--user-data-dir={profile}", *(["--no-sandbox"] if os.environ.get("CI") else []),
-                                            f"http://127.0.0.1:{server.server_port}/?{width}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                            f"http://127.0.0.1:{server.server_port}/?{group}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 try:
-                    if opened[width].wait(45):
-                        return finished[width].wait(600)
+                    if opened[group].wait(45):
+                        return finished[group].wait(600)
                 finally:
                     browser.kill()
                     browser.wait(30)
         return False
 
-    with concurrent.futures.ThreadPoolExecutor(len(WIDTHS)) as pool:
-        if not all(pool.map(check, WIDTHS)):
+    with concurrent.futures.ThreadPoolExecutor(len(LOOKS)) as pool:
+        if not all(pool.map(check, range(len(LOOKS)))):
             raise SystemExit("Chrome didn't open the pages, or didn't finish in 10 minutes")
     answer = {"checked": sum(a["checked"] for a in answers.values()), "found": [one for a in answers.values() for one in a["found"]]}
     problems = {}
     for one in answer["found"]:
         if one["page"].startswith("mail-") and one["rule"] in EMAIL_RULES:
             continue
-        problems.setdefault((one["rule"], one["help"], one["html"]), []).append(f"{one['page']} at {one['width']}")
+        problems.setdefault((one["rule"], one["help"], one["html"]), []).append(f"{one['page']} at {one['look']}")
     for (rule, about, html), where in problems.items():
         print(f"{rule}: {about}\n    {html}\n    on {', '.join(where[:4])}{f' and {len(where) - 4} more' if len(where) > 4 else ''}")
-    wanted = len(pages) * len(WIDTHS)
+    wanted = len(pages) * sum(map(len, LOOKS))
     print(f"{answer['checked']} of {wanted} checks finished. {len(problems)} kinds of problem in {len(pages)} pages")
     sys.exit(1 if problems or answer["checked"] != wanted else 0)
 

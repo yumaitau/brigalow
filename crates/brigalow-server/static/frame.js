@@ -29,18 +29,28 @@ if (app) {
   let away = false;
   const ask = (headers) => fetch(app.dataset.active, { headers });
   const hide = () => location.replace(location.pathname + location.search);
+  // Two minutes before, it says so. Somebody who listens to a page with a screen reader may not have pressed a key that
+  // reaches it. An alert is only read out when its words arrive, so they're put in then.
+  const warning = document.querySelector("[data-lock-warning]");
+  const words = document.querySelector("[data-lock-words]");
+  const warn = (soon) => {
+    if (soon === !!warning.firstChild) return;
+    warning.replaceChildren(...(soon ? [words.content.cloneNode(true)] : []));
+  };
   const using = () => {
     const now = Date.now();
     away ||= now - used >= limit;
     used = now;
+    if (!away) warn(false);
   };
   // Not scrolling by itself: a page that refreshes can scroll without anybody there.
-  for (const kind of ["pointerdown", "pointermove", "keydown", "wheel", "touchmove"]) {
+  for (const kind of ["pointerdown", "pointermove", "click", "keydown", "wheel", "touchmove"]) {
     addEventListener(kind, using, { passive: true, capture: true });
   }
   setInterval(() => {
     const now = Date.now();
     away ||= now - used >= limit;
+    warn(now - used >= limit - Math.min(120000, limit / 2));
     if (away) {
       // Without an answer, nobody knows, so it hides.
       ask({ "HX-Request": "true" }).then((answer) => {

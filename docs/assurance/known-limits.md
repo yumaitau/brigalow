@@ -1,6 +1,6 @@
 # Known limits
 
-What Brigalow 1.110 doesn't do, and what that means for you. None of these has a date.
+What Brigalow 1.111 doesn't do, and what that means for you. None of these has a date.
 
 ## Access
 
@@ -40,7 +40,7 @@ What Brigalow 1.110 doesn't do, and what that means for you. None of these has a
 ## Testing
 
 - **No outside company has tested Brigalow's security.** The tests and reviews so far are our own, and some were done with AI.
-- **No real staff have tried it,** and nobody who relies on a screen reader has.
+- **No real staff have tried it,** and nobody who relies on a screen reader has. The [accessibility report](accessibility.md) lists what's only partly supported.
 - Splunk, syslog, HTTPS feeds and real HSMs were tried with stand-ins.
 
 There are more about files and checks in the *Solution Design*, under "Known limits", and in the *Security* document, under "Not tested".

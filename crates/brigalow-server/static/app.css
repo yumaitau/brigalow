@@ -64,7 +64,7 @@
   --ui-border: light-dark(oklch(0.925 0.005 265), oklch(0.31 0.008 270));
   --line-strong: light-dark(oklch(0.87 0.007 265), oklch(0.4 0.01 270));
   /* The edge of a form field stands out from the page by 3 to 1. */
-  --ui-input: light-dark(oklch(0.66 0.012 265), oklch(0.55 0.014 270));
+  --ui-input: light-dark(oklch(0.62 0.012 265), oklch(0.55 0.014 270));
   --side: light-dark(oklch(0.983 0.004 70), oklch(0.205 0.006 60));
   --side-end: light-dark(oklch(0.981 0.004 290), oklch(0.205 0.008 285));
   --side-active: light-dark(oklch(0.18 0.01 270 / 0.065), oklch(1 0 0 / 0.09));
@@ -121,8 +121,9 @@ html {
   scroll-padding-top: 3rem;
 }
 
+/* More than the decision bar's height, so that it never covers what has the focus. */
 html:has(.decide) {
-  scroll-padding-bottom: 8rem;
+  scroll-padding-bottom: 12rem;
 }
 
 html,
@@ -553,6 +554,7 @@ textarea[data-slot="input"] {
 .hint {
   max-width: 80ch;
   color: var(--ui-muted-foreground);
+  overflow-wrap: anywhere;
 }
 
 .page-heading [data-says] {
@@ -922,6 +924,8 @@ textarea[data-slot="input"] {
 /* Asks for a reason. No display here: the browser hides it until it's opened. */
 .dialog {
   width: min(34rem, calc(100vw - 2rem));
+  /* When someone zooms in, it's taller than the screen. Then it scrolls. */
+  max-height: calc(100dvh - 1rem);
   padding: var(--s20);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-box);
@@ -2105,6 +2109,15 @@ body:has(.gate) {
     --control: 2.75rem;
   }
 
+  /* Long names wrap when somebody zooms in, or gives the text more space. */
+  [data-slot="button"] {
+    height: auto;
+    max-width: 100%;
+    min-height: var(--control);
+    padding-block: var(--s4);
+    white-space: normal;
+  }
+
   .app {
     grid-template-columns: minmax(0, 1fr);
     align-content: start;
@@ -2269,6 +2282,10 @@ body:has(.gate) {
     min-height: 2.25rem;
   }
 
+  html:has(.decide) {
+    scroll-padding-bottom: 16rem;
+  }
+
   .decide {
     bottom: 0;
     margin-inline: calc(var(--s16) * -1);
@@ -2380,8 +2397,40 @@ body:has(.gate) {
   }
 }
 
+/* A phone on its side, or a laptop zoomed in. The bar would take most of the screen, so it stays at the end of the page. */
+@media (max-height: 34rem) {
+  html:has(.decide) {
+    scroll-padding-bottom: 0;
+  }
+
+  .decide {
+    position: static;
+  }
+}
+
+/* Over everything else, in a corner, so that it doesn't move what somebody is reading. */
+.lock-warning:not(:empty) {
+  position: fixed;
+  inset: var(--s16) var(--s16) auto auto;
+  z-index: 4;
+  display: grid;
+  justify-items: start;
+  gap: var(--s12);
+  max-width: min(24rem, calc(100vw - 2 * var(--s16)));
+  padding: var(--s16);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-radius);
+  background: var(--warn-bg);
+  box-shadow: var(--lift);
+  color: var(--ui-foreground);
+}
+
 /* On paper, browsers leave out the fills. */
 @media print {
+  .lock-warning {
+    display: none;
+  }
+
   .panel[data-tone] {
     border: 1px solid var(--line-strong);
   }
