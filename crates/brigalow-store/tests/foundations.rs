@@ -2502,3 +2502,37 @@ async fn at_team_15_an_upgrade_gets_past_an_automatic_vacuum() {
     server.close().await;
     db.close().await;
 }
+
+/// The list of who can approve has room for a hundred people in each team. Ana is the last of a big one, and the only one in another.
+#[tokio::test]
+async fn at_team_16_somebody_in_two_teams_has_a_place_in_each() {
+    let _guard = DB_SERIAL.lock().await;
+    let login = options("postgres", "BRIGALOW_TEST_ADMIN_PASSWORD_FILE");
+    let admin = PgPool::connect_with(login).await.unwrap();
+    MIGRATOR.run(&admin).await.unwrap();
+    website_login(&admin).await;
+    let org = Uuid::new_v4();
+    // The big one comes first, whichever way they're sorted.
+    let (big, small) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    run(&admin, format!(
+        "INSERT INTO brigalow.organisations VALUES ('{org}','many');
+         INSERT INTO brigalow.projects VALUES ('{org}','{big}','Big'), ('{org}','{small}','Small');
+         INSERT INTO brigalow.people (org_id,actor,name,seen_at)
+             SELECT '{org}'::uuid, 'p'||n, 'Person '||n, now()-n*interval '1 minute' FROM generate_series(1,100) n
+             UNION ALL SELECT '{org}'::uuid, 'ana', 'Ana', now()-interval '1 day';
+         INSERT INTO brigalow.project_roles (org_id,actor,role,project_id,source,given_by)
+             SELECT '{org}'::uuid, 'p'||n, 'approver', '{big}'::uuid, 'given', 'x' FROM generate_series(1,100) n
+             UNION ALL SELECT '{org}'::uuid, 'ana', 'approver', p, 'given', 'x' FROM unnest(ARRAY['{big}','{small}']::uuid[]) p;"
+    )).await;
+    let app = options("brigalow_runtime", "BRIGALOW_TEST_APP_PASSWORD_FILE");
+    let store = Store::connect(app).await.unwrap();
+    let able = store
+        .whole(org, brigalow_store::Why::Tests)
+        .approvers()
+        .await
+        .unwrap();
+    assert_eq!(able.of(small).collect::<Vec<_>>(), ["ana"]);
+    assert_eq!(able.of(big).count(), 100);
+    store.close().await;
+    admin.close().await;
+}

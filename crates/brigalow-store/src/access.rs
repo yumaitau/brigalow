@@ -755,19 +755,24 @@ impl Tenant {
     /// writes to them would reach the wrong person.
     pub async fn approvers(&self) -> Result<Approvers, Error> {
         let mut tx = self.begin().await?;
-        // A hundred for the whole organisation, and a hundred more for each project, so that no team crowds out another.
+        // A hundred for the whole organisation, and a hundred more for each project, so that no team crowds out another. Somebody
+        // in several teams has a place in each.
         let all = sqlx::query_as(concat!(
-            "SELECT actor, projects FROM (
-                 SELECT p.actor, p.seen_at, CASE WHEN w.everywhere THEN NULL ELSE j.projects END AS projects,
-                        row_number() OVER (PARTITION BY CASE WHEN w.everywhere THEN NULL ELSE j.projects[1] END ORDER BY p.seen_at DESC, p.actor) AS place
+            "WITH able AS (
+                 SELECT p.actor, p.seen_at, 'approver'=ANY(p.group_roles||coalesce(a.roles,'{}')) AS everywhere
                  FROM brigalow.people p LEFT JOIN brigalow.access a ON a.org_id=p.org_id AND a.actor=p.actor
-                 CROSS JOIN LATERAL (SELECT 'approver'=ANY(p.group_roles||coalesce(a.roles,'{}')) AS everywhere) w
-                 CROSS JOIN LATERAL (SELECT array_agg(DISTINCT r.project_id) AS projects FROM brigalow.project_roles r
-                     WHERE r.org_id=p.org_id AND r.actor=p.actor AND r.role='approver') j
-                 WHERE p.org_id=$1 AND (w.everywhere OR j.projects IS NOT NULL) AND NOT coalesce(a.blocked,false)
-                   AND NOT ",
+                 WHERE p.org_id=$1 AND NOT coalesce(a.blocked,false) AND NOT ",
             address_moved!(),
-            ") s WHERE place <= 100 ORDER BY seen_at DESC, actor"
+            "), placed AS (
+                 SELECT actor, seen_at, NULL::uuid AS project, row_number() OVER (ORDER BY seen_at DESC, actor) AS place
+                 FROM able WHERE everywhere
+                 UNION ALL
+                 SELECT p.actor, p.seen_at, r.project_id, row_number() OVER (PARTITION BY r.project_id ORDER BY p.seen_at DESC, p.actor)
+                 FROM able p JOIN (SELECT DISTINCT actor, project_id FROM brigalow.project_roles WHERE org_id=$1 AND role='approver') r
+                     ON r.actor=p.actor
+                 WHERE NOT p.everywhere)
+             SELECT actor, array_agg(project ORDER BY project) FILTER (WHERE project IS NOT NULL) FROM placed WHERE place <= 100
+             GROUP BY actor, seen_at ORDER BY seen_at DESC, actor"
         ))
         .bind(self.org_id)
         .fetch_all(&mut *tx)
