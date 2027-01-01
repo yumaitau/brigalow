@@ -5,7 +5,7 @@ Brigalow holds the authority to put your organisation’s name on a script, an O
 | Question | Answer |
 |----|----|
 | Can someone steal the signing key? | It’s made in an HSM and marked non-exportable. Brigalow can use it but can’t read it |
-| Can one person get a risky file signed alone? | No. Someone other than the author has to approve it |
+| Can one person get a risky file signed alone? | Not with one account: whoever sends a file can’t approve it. One person with two accounts can, and so can an approver whose build sends their own script. Section 5 has both |
 | Can an administrator override a block? | No. There’s no such feature |
 | Can someone hide what they did? | The audit log can’t be edited through Brigalow, and a copy goes to your SIEM |
 | What if a check fails or times out? | The file isn’t signed |

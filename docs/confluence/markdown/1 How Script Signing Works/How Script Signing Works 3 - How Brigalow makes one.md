@@ -15,7 +15,7 @@ Brigalow doesn’t sign whatever it’s given. Every script goes through the sam
 | Result | What Brigalow does | Example |
 |----|----|----|
 | Harmless | Waits for a reviewer at a new site. You can choose to have these signed straight away | A script that lists large files |
-| Risky | Waits for a reviewer, who can’t be the author | A script that restarts a service |
+| Risky | Waits for a reviewer, who can’t be whoever sent it | A script that restarts a service |
 | Dangerous | Blocks it. Nobody can override that | A script that downloads code and runs it |
 
 Restarting a service isn’t wrong. It just means a person should look first.

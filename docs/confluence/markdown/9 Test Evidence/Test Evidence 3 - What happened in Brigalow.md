@@ -4,7 +4,7 @@ The pictures here show Brigalow as it looked during these tests. It has looked d
 
 ## 3.1 Getting access
 
-Each person signed in with their own password and authenticator code. At first, Brigalow let nobody in except Priya.
+Each account signed in with its own password and authenticator code. At first, Brigalow let nobody in except Priya.
 
 ![Kim has signed in, but nobody has given them a role](images/windows-lab-no-access.png)
 

@@ -55,7 +55,7 @@ You stay signed in for up to an hour. If you’re on a shared computer, sign out
 | **Approvals** | Files waiting for a decision. An orange number means some are waiting for you | Everyone |
 | **Keys** and **Policies** | The signing keys, and the rules for using them | Key custodians, project administrators, administrators and auditors |
 | **Users** | Who can use Brigalow | Administrators |
-| **Audit log** | Everything that has happened | Administrators and auditors |
+| **Audit log** | Who did what, and when | Administrators and auditors |
 | **Sentinel**, **Splunk** or **SIEM** | Whether your security team’s system is getting a copy of the audit log | Administrators and auditors |
 | **Threat lists** | Lists of harmful files and addresses that uploads are compared with | Administrators and auditors |
 | **Email** | Whether Brigalow’s emails are getting through | Administrators and auditors |

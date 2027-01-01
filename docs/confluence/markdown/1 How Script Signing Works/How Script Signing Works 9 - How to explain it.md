@@ -10,9 +10,9 @@ Choose the version that fits your listener.
 
 > **Say:** “Scripts are small programs our IT people write to get work done. They’re powerful, so attackers like them too. Today a computer can’t tell our scripts from an attacker’s.
 >
-> With Brigalow, each script is checked for malware, read by a set of rules and tried out in a sealed computer. Then a second person, who can’t be the author, reads it. If we choose to, we can let the harmless ones through without that. Dangerous ones are blocked, and nobody can wave them through.
+> With Brigalow, each script is checked for malware, read by a set of rules and tried out in a sealed computer. Then a second person, who can’t be the one who sent it, reads it. If we choose to, we can let the harmless ones through without that. Dangerous ones are blocked, and nobody can wave them through.
 >
-> Approved scripts get a digital seal. The key that makes the seal is locked in special hardware in Australia, and can’t be copied. Everything is written to a log that shows if it’s been tampered with, and our security team gets a copy as it happens.
+> Approved scripts get a digital seal. The key that makes the seal is locked in special hardware in Australia, and can’t be copied. Everything is written to a log. Our security team gets its own copy, so a change to the log would show.
 >
 > It can do the same for Office macros, programs and installers. A person always decides on those.”
 

@@ -18,7 +18,7 @@
 | `access` | Roles and file types given in Brigalow, and blocks | Yes, by administrators |
 | `people` | Names and sign-ins, to show on pages | Updated at sign-in |
 | `credentials` | Hashes of sessions and API tokens | Can be revoked. Sessions are deleted 30 days after they end |
-| `audit_entries` | Everything that happened | Add only |
+| `audit_entries` | What was done, and by whom. The *Administrator Guide*, guide 5, says what’s left out | Add only |
 | `event_feeds` | The last entry each SIEM accepted | Yes, by the feed |
 | `outbox`, `mail_status` | Emails waiting to go, and whether sending works | Yes, by the scheduler |
 | `threat_feeds`, `indicators`, `techniques` | Each list, and how far it has got | Yes, as each list says |

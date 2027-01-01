@@ -9,7 +9,7 @@ Entra ID says who someone is and which groups they’re in. Brigalow turns group
 | Role | Can | Can’t |
 |----|----|----|
 | Submitter | Upload, and see their own uploads | See other people’s, or approve |
-| Approver | See every upload, and decide on other people’s | Decide on their own |
+| Approver | See every upload, and decide on other people’s | Decide on one they sent themselves. Brigalow can’t tell who wrote a file that came from a build or through an API token |
 | Auditor | See everything, including the audit log | Change anything |
 | Project administrator | See every upload, and create projects and policies | Manage people |
 | Administrator | Manage people and projects, and read the audit log | Change their own access, or manage keys |

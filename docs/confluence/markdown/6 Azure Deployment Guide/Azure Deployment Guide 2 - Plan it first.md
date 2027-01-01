@@ -34,7 +34,7 @@ Install a test site first, and keep it. You’ll use it to try upgrades and rehe
 |  | Key Vault HSM key (default) | Azure Artifact Signing (optional) |
 |----|----|----|
 | Where it signs | Australia | Overseas. Japan East is the closest region |
-| What leaves Australia | Nothing, unless you add timestamps | Fingerprints, never files |
+| What signing sends outside Australia | Nothing, unless you add timestamps | Fingerprints, never files |
 | Certificate | From your own authority. You renew it | From Microsoft, replaced about once a day |
 | Works with `AllSigned` | Yes | Not practically |
 | Works with App Control | Yes | Yes |

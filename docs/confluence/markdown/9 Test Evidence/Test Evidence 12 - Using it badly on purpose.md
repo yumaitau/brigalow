@@ -48,7 +48,7 @@ On 30 December we did it a third time, with jobs that come up months after an in
 | Dodging that check: an extra field, an address written differently, a different sign-in header | All refused, and nothing was saved. **An earlier draft let all three through,** which our reviewer found before release. Each action now checks for itself |
 | Approving in two tabs at once while access was being checked | One was signed. The other said it probably wasn’t saved, and it wasn’t. Tabs that were already open went on working |
 | An approver blocked before the second approval | The file wasn’t signed |
-| An administrator with a second account, who gave each one a role and approved their own script | **It was signed.** Nothing here can tell that two accounts are one person. The log shows each step and can’t be changed, and now every administrator gets an email |
+| An administrator with a second account, who gave each one a role and approved their own script | **It was signed.** Nothing here can tell that two accounts are one person. The log shows each step, and nobody can change it through Brigalow. Now every administrator gets an email too |
 | The same administrator trying to weaken the rules: a policy with the same name, one that needs nobody, their own roles, signing with the scripts key directly | Refused. With the server’s settings changed too, risky scripts still weren’t signed |
 | Two approvals and a rejection at the same moment, six times | Each ended one way: signed with two approvals, or rejected |
 | Swapping one file’s stored signature for another’s, with the website’s database password | Brigalow wouldn’t hand out the file. The database refused changes to files, decisions and the log |

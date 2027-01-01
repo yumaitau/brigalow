@@ -14,7 +14,7 @@ In October 2026 the Australian Signals Directorate (ASD) evolved the Essential E
 | **Secure administration** (PRO-05). Administrative changes are recorded | Records changes made in Brigalow to people’s access, projects, policies and keys | Record changes to your Entra ID groups, and what scripts change on your computers |
 | **Identity, credential and access management** (PRO-13). Passwords left in code are found | Spots one common way of writing a password in a script, and sends it to a reviewer | Use a proper secret scanner on your scripts and everything else |
 
-**What it doesn’t cover.** Watching what runs on computers (DET-04), computer settings (PRO-04), which include Office’s macro settings, and the rest of ASD Essentials.
+**What it doesn’t cover.** Watching what runs on computers, patterns in how people get access (DET-04), computer settings (PRO-04), which include Office’s macro settings, and the rest of ASD Essentials.
 
 ## 10.1 If you still report on the Essential Eight
 
@@ -36,7 +36,7 @@ In October 2026 the Australian Signals Directorate (ASD) evolved the Essential E
 | Evidence | Where it comes from |
 |----|----|
 | What was signed, blocked or rejected, who decided and why | The audit log, downloaded for Excel |
-| Proof that nobody changed those records | The audit log downloaded as evidence and verified (SOP 13) |
+| That those records haven’t been changed | The audit log downloaded as evidence and verified (SOP 13), then compared with an earlier checkpoint or your SIEM’s copy. Without that comparison, a database owner could have rewritten all of it |
 | Regular reviews and tests | Your records from SOPs 5, 10, 13 and 15 |
 | Where each program came from | The audit log, and the file’s page in Brigalow |
 | Unapproved scripts, macros and programs not running | Your own test on a computer. Brigalow can’t show this |

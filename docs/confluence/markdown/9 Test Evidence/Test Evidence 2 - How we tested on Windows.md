@@ -1,6 +1,6 @@
 # Test Evidence 2 - How we tested on Windows
 
-On 24 December 2026 (Australian time), we built a small Windows network in Azure and gave five people their own accounts. They used the live test site in Azure Australia East, which signs with a key in Azure Key Vault’s HSM. The network and the accounts have since been deleted.
+On 24 December 2026 (Australian time), we built a small Windows network in Azure, with accounts for five made-up people. **We ran those accounts ourselves, mostly with scripts. No real staff took part, so this shows that Brigalow and Windows work, and not how people get on with them.** The accounts used the live test site in Azure Australia East, which signs with a key in Azure Key Vault’s HSM. The network and the accounts have since been deleted.
 
 | Computer | Used for | Person |
 |----|----|----|

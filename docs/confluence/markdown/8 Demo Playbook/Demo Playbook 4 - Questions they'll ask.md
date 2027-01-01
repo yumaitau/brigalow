@@ -1,6 +1,6 @@
 # Demo Playbook 4 - Questions they'll ask
 
-**Has it been tested?** Yes, from start to finish on a real Azure site. Five people used it on five Windows Server 2025 computers to upload, review, sign, share and run scripts, a workbook, a program and an installer. All 431 log entries reached Microsoft Sentinel unchanged. We’ve also practised restoring the database. *Test Evidence* has the results.
+**Has it been tested?** Yes, from start to finish on a real Azure site. We used it with five test accounts on five Windows Server 2025 computers, to upload, review, sign, share and run scripts, a workbook, a program and an installer. All 431 log entries reached Microsoft Sentinel unchanged. We’ve also practised restoring the database. *Test Evidence* has the results.
 
 Signed files also worked on Windows 11 and in PowerShell 7.6. Macros ran in Office 2024, and in Excel in Microsoft 365 Apps. We haven’t finished testing Word and PowerPoint there, and we haven’t tested heavy use. Nobody outside the project has tested its security yet, so arrange that before you rely on it.
 

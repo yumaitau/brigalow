@@ -1,6 +1,6 @@
 # Test Evidence 11 - What the automated tests cover
 
-There are more than 300. GitHub’s computers run them before every release, and all have to pass. They run against a real database, a software HSM and a test sign-in service. The list is in `docs/acceptance-tests.md` in the repository.
+There are more than 300. GitHub’s computers run them before a change is accepted, and all have to pass. They run against a real database, a software HSM and a test sign-in service. The list is in `docs/acceptance-tests.md` in the repository.
 
 | Area | Examples |
 |----|----|

@@ -1,6 +1,6 @@
 # How Script Signing Works 10 - Questions people ask
 
-**Can an administrator get a bad file signed?** Not by themselves. Administrators can’t override a block, and nobody can approve their own upload. Two people working together could approve a risky file, and the audit log would name them both. Anyone with full control of the Azure subscription could change Brigalow itself, so limit who has that.
+**Can an administrator get a bad file signed?** Not with one account. Administrators can’t override a block, and nobody can approve their own upload. Two people working together, or one person with two accounts, could get a risky file approved. The audit log would name both accounts. Anyone with full control of the Azure subscription could change Brigalow itself, so limit who has that.
 
 **What if we sign something we shouldn’t have?** The signed copy keeps working, because computers check signatures without contacting Brigalow. Tell your security team straight away. They can remove it from the places it was shared, block it with App Control or, as a last resort, stop trusting the certificate. The last option affects everything signed with it.
 

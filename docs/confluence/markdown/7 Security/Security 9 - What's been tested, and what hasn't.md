@@ -4,8 +4,8 @@
 
 | What | How |
 |----|----|
-| The controls in section 5 | More than 300 automated tests, against a real database, a software HSM and a test identity provider. All of them have to pass before every release |
-| The whole flow, with people | On 24 December 2026, five people with their own accounts used the live Azure test site from five Windows Server 2025 computers in one domain. They uploaded, reviewed, rejected, signed, shared and ran files. Each could do only their own job, and someone who was blocked couldn’t get back in |
+| The controls in section 5 | More than 300 automated tests, against a real database, a software HSM and a test identity provider. All of them have to pass before a change is accepted |
+| The whole flow | On 24 December 2026, we used the live Azure test site with five test accounts, from five Windows Server 2025 computers in one domain, to upload, review, reject, sign, share and run files. Each account could do only its own job, and a blocked one couldn’t get back in. We ran the accounts ourselves, mostly with scripts |
 | The sandbox’s network | A script on the live test site tried Azure’s DNS and metadata services and the internet. Nothing got through |
 | Restoring the database | A real restore on Azure. Every audit entry was there |
 | Script signatures | Checked with OpenSSL and `osslsigncode`, which are independent of Brigalow, and on Windows PowerShell 5.1 |
