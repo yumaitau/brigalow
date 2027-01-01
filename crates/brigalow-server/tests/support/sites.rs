@@ -56,8 +56,20 @@ const SIGNED: [&str; 13] = [
     "old",
 ];
 /// Files that wait for a reviewer.
-const WAITING: [&str; 8] = [
-    "waiting", "closing", "built", "foldered", "nobody", "lapsed", "keyless", "queued",
+const WAITING: [&str; 12] = [
+    "waiting",
+    "closing",
+    "built",
+    "foldered",
+    "nobody",
+    "lapsed",
+    "keyless",
+    "queued",
+    // Every other kind of file that somebody can upload.
+    "module",
+    "formatting",
+    "workbook",
+    "installer",
 ];
 /// Files that weren't signed, or aren't yet.
 const ENDED: [&str; 11] = [
@@ -73,8 +85,30 @@ const ENDED: [&str; 11] = [
     "program",
     "foldersigned",
 ];
+/// Requests that no file came with, only a fingerprint: from a command line or a build. One in every state, and each way to sign.
+/// Anybody with a role for the whole organisation sees these in every project, which goes for no file.
+pub(crate) const REQUESTS: [&str; 9] = [
+    "artifact",
+    "cliwaiting",
+    "cligating",
+    "clisigning",
+    "clisigned",
+    "clifailed",
+    "clirejected",
+    "cliexpired",
+    "clirelease",
+];
+/// Keys have no name, only an ID. One for every purpose and in every state, besides the ones that sign files.
+pub(crate) const KEYS: [&str; 6] = [
+    "testkey",
+    "releasekey",
+    "attestkey",
+    "newkey",
+    "certifiedkey",
+    "retiredkey",
+];
 /// The rest of what a team has.
-const OTHERS: [&str; 43] = [
+const OTHERS: [&str; 45] = [
     "project",
     "sender",
     "approver",
@@ -95,9 +129,11 @@ const OTHERS: [&str; 43] = [
     "workflow",
     "run",
     "collectorticket",
-    "artifact",
     "review",
     "auto",
+    "clireview",
+    "cliauto",
+    "releasing",
     "named",
     "offline",
     "proposal",
@@ -143,6 +179,7 @@ impl Team {
     }
     fn all() -> impl Iterator<Item = &'static str> {
         let things = SIGNED.iter().chain(&WAITING).chain(&ENDED);
+        let things = things.chain(&REQUESTS).chain(&KEYS);
         things.chain(&OTHERS).chain(&ORGANISATION).copied()
     }
     /// Every file, by its word.
@@ -151,7 +188,8 @@ impl Team {
     }
     /// Every word that somebody who sees the whole organisation has to find.
     pub(crate) fn words(&self) -> Vec<String> {
-        let theirs = Self::all().filter(|w| self.alone() || !ORGANISATION.contains(w));
+        let theirs = Self::all().filter(|w| !KEYS.contains(w));
+        let theirs = theirs.filter(|w| self.alone() || !ORGANISATION.contains(w));
         theirs.map(|w| self.word(w)).collect()
     }
     /// A word that's nowhere else.
@@ -542,6 +580,8 @@ impl Site {
             (0, "collected", 130),
             (1000, "waiting", 60),
             (2000, "rejected", 60),
+            (3000, "cliwaiting", 60),
+            (4000, "clirejected", 60),
         ] {
             let (id, from) = (id.replace("KIND", &kind.to_string()), team.thing(what));
             let name = format!("'{mark}long{what}'||g||'.ps1'");
@@ -761,9 +801,9 @@ impl Signer {
     fn public(&self) -> Vec<u8> {
         std::fs::read(self.0.path().join("public")).unwrap()
     }
-    fn signs(&self, name: &str, content: &str) -> Vec<u8> {
+    fn signs(&self, name: &str, content: &[u8]) -> Vec<u8> {
         let hash = brigalow_core::keys::DigestAlgorithm::Sha256;
-        let digest = artifact::digest(name, content.as_bytes(), hash).unwrap();
+        let digest = artifact::digest(name, content, hash).unwrap();
         std::fs::write(self.0.path().join("digest"), digest).unwrap();
         let sign = [
             "pkeyutl",
@@ -928,24 +968,43 @@ impl Fill {
         }
     }
     fn key(&self, what: &str, state: &str, offline: bool, chain: Vec<Vec<u8>>) -> Value {
-        json!({"key":{"id":self.t.thing(what),"algorithm":"rsa3072","purpose":"intake"},"project":self.t.thing("project"),
+        let (algorithm, purpose) = match what {
+            "testkey" => ("p256", "test"),
+            "releasekey" | "certifiedkey" => ("rsa3072", "release"),
+            "attestkey" => ("ed25519", "attestation"),
+            _ => ("rsa3072", "intake"),
+        };
+        json!({"key":{"id":self.t.thing(what),"algorithm":algorithm,"purpose":purpose},"project":self.t.thing("project"),
             "backend":"test","state":state,"offline":offline,"trust":"lab","anchor":null,"public_key":[],"chain":chain,"revision":0})
     }
     fn policy(&self, what: &str) -> Value {
         let approvers = match what {
-            "auto" | "offline" => None,
+            "auto" | "offline" | "cliauto" => None,
             // Nobody can: they have no role that lets them.
             "named" => Some(self.t.actor("auditor")),
             _ => Some("role:approver".into()),
         };
         // Keys go by the name of the first policy that uses them.
-        let key = match what {
-            "offline" => self.t.thing("offline"),
-            _ => self.t.thing("certificate"),
+        let (key, purpose, algorithm) = match what {
+            "offline" => ("offline", "intake", "rsa3072"),
+            "clireview" | "cliauto" => ("testkey", "test", "p256"),
+            "releasing" => ("releasekey", "release", "rsa3072"),
+            _ => ("certificate", "intake", "rsa3072"),
         };
-        json!({"id":self.t.thing(what),"name":self.t.word(what),"project":self.t.thing("project"),"key":key,
-            "purpose":"intake","claims":{"repository":self.t.word("claim")},"algorithms":["rsa3072"],"timestamp":"disabled",
-            "approval":approvers.map(|a| json!({"approvers":[a],"required":1,"ttl_seconds":7 * DAY})),"gates":[],"attestation":false})
+        let release = what == "releasing";
+        let mut policy = json!({"id":self.t.thing(what),"name":self.t.word(what),"project":self.t.thing("project"),"key":self.t.thing(key),
+            "purpose":purpose,"claims":{"repository":self.t.word("claim")},"algorithms":[algorithm],
+            "timestamp":if release { "optional" } else { "disabled" },
+            "approval":approvers.map(|a| json!({"approvers":[a],"required":1,"ttl_seconds":7 * DAY})),"gates":[],"attestation":release});
+        if release {
+            policy["gates"] = json!(["av"]);
+            policy["attestation_key"] = json!(self.t.thing("attestkey"));
+        }
+        // Anybody in the team can send one of these, and the others are for one repository's builds.
+        if purpose == "test" {
+            policy["claims"] = json!({});
+        }
+        policy
     }
     async fn keys_and_policies(&self) {
         let (t, project) = (self.t, self.t.thing("project"));
@@ -954,15 +1013,39 @@ impl Fill {
         let offline = self.key("offline", "active", true, vec![]);
         // Turned off while a file waited for it.
         let off = self.key("keyless", "disabled", false, vec![]);
+        let chain = || vec![self.certificate()];
         for (what, record) in [
             ("certificate", active),
             ("offline", offline),
             ("keyless", off),
+            ("testkey", self.key("testkey", "active", false, vec![])),
+            (
+                "releasekey",
+                self.key("releasekey", "active", false, chain()),
+            ),
+            ("attestkey", self.key("attestkey", "active", false, vec![])),
+            ("newkey", self.key("newkey", "generated", false, vec![])),
+            (
+                "certifiedkey",
+                self.key("certifiedkey", "certified", false, chain()),
+            ),
+            (
+                "retiredkey",
+                self.key("retiredkey", "retired", false, chain()),
+            ),
         ] {
             let row = json!({"id":t.thing(what),"project_id":project,"record":record});
             self.row("signing_keys", row).await;
         }
-        for what in ["auto", "review", "named", "offline"] {
+        for what in [
+            "auto",
+            "review",
+            "named",
+            "offline",
+            "clireview",
+            "cliauto",
+            "releasing",
+        ] {
             let record = self.policy(what);
             let row = json!({"id":t.thing(what),"project_id":project,"key_id":record["key"],"name":record["name"],"record":record});
             self.row("policies", row).await;
@@ -980,6 +1063,16 @@ impl Fill {
             self.row("release_windows", row).await;
         }
     }
+    /// A real workbook, because the server opens it. Anything else is only text here.
+    fn content_of(&self, what: &str) -> Vec<u8> {
+        match what {
+            "workbook" => {
+                let code = format!("Sub {}()\r\n    Beep\r\nEnd Sub\r\n", self.t.word("code"));
+                brigalow_crypto::office::sample::Sample::new("xlsm", &code).build()
+            }
+            _ => self.content(what).into_bytes(),
+        }
+    }
     fn content(&self, what: &str) -> String {
         let (code, address) = (self.t.word("code"), self.t.word("address"));
         match what {
@@ -989,19 +1082,25 @@ impl Fill {
                     "# {code} {what}\r\nInvoke-WebRequest https://{what}.{address}.example/\r\n"
                 )
             }
+            "formatting" => format!("<Configuration><!-- {code} --></Configuration>\r\n"),
             _ => format!("# {code} {what}\r\nGet-Date\r\n"),
         }
     }
     async fn file(&self, what: &str, d: Decided) {
-        let name = match what {
-            "program" => format!("{}.exe", self.t.word(what)),
-            _ => format!("{}.ps1", self.t.word(what)),
+        let kind = match what {
+            "program" => "exe",
+            "installer" => "msi",
+            "workbook" => "xlsm",
+            "module" => "psm1",
+            "formatting" => "ps1xml",
+            _ => "ps1",
         };
-        let content = self.content(what);
+        let name = format!("{}.{kind}", self.t.word(what));
+        let content = self.content_of(what);
         self.upload(self.t.thing(what), &name, &content, d).await;
     }
     /// An upload, and the request it became if it got that far.
-    async fn upload(&self, id: Uuid, name: &str, content: &str, d: Decided) {
+    async fn upload(&self, id: Uuid, name: &str, content: &[u8], d: Decided) {
         let (t, project) = (self.t, self.t.thing("project"));
         let built = id == t.thing("built");
         let sender = match built {
@@ -1010,7 +1109,7 @@ impl Fill {
         };
         let actor = sender["actor"].clone();
         let sha256 = format!("{:x}", Sha256::digest(content));
-        let program = name.ends_with(".exe");
+        let program = [".exe", ".msi"].iter().any(|end| name.ends_with(end));
         let harm = d.state == "blocked";
         let finding = |word: &str| json!({"rule":"a-rule","severity":"medium","detail":format!("Uses {}", t.word(word)),"line":1});
         let report = json!({"version":1,"nonce":id,"sha256":sha256,
@@ -1039,7 +1138,7 @@ impl Fill {
             "failure":(d.state == "unchecked").then_some("scan_interrupted"),"reference":t.word("ticket"),
             "origin":program.then(|| format!("Built by {}", t.word("origin")))});
         self.row("script_intakes", json!({"id":id,"project_id":project,"submitter":actor,"created_at":sent,
-            "checked_at":(d.state != "scanning").then_some(&sent),"content":bytes(content.as_bytes()),"state":state,"record":record,
+            "checked_at":(d.state != "scanning").then_some(&sent),"content":bytes(content),"state":state,"record":record,
             "starts":starts,"folder_id":d.folder.map(|f| t.thing(f)),
             "folder_path":d.folder.map(|_| name),"seen_at":sent})).await;
         if let Some(folder) = d.folder {
@@ -1052,7 +1151,7 @@ impl Fill {
         }
     }
     /// What's signed, or waits to be.
-    async fn request(&self, id: Uuid, name: &str, content: &str, sender: &Value, d: &Decided) {
+    async fn request(&self, id: Uuid, name: &str, content: &[u8], sender: &Value, d: &Decided) {
         let (t, project) = (self.t, self.t.thing("project"));
         let mut policy = self.policy(d.policy.unwrap_or("auto"));
         let key = match id == t.thing("keyless") {
@@ -1071,19 +1170,26 @@ impl Fill {
         });
         let chain = vec![self.certificate()];
         let signed = d.state == "signed";
-        let key = match t.thing("keyless") == key {
-            true => self.key("keyless", "active", false, chain),
-            false => self.key("certificate", "active", false, chain),
-        };
-        let output = signed.then(|| self.signer.signs(name, content));
+        let mut uses = ["keyless", "testkey", "releasekey"].into_iter();
+        let uses = uses.find(|what| t.thing(what) == key);
+        let key = self.key(uses.unwrap_or("certificate"), "active", false, chain);
+        // Without a file there's only a signature, and nobody checks these.
+        let output = signed.then(|| match content.is_empty() {
+            true => Sha256::digest(name).to_vec(),
+            false => self.signer.signs(name, content),
+        });
+        let release = policy["purpose"] == "release";
+        let format = if release { "cms" } else { "raw" };
+        let checks = json!([{"gate":"av","passed":true,"reason":format!("Checked by {}", t.word("finding"))}]);
         if let Some(copy) = &output {
             let hash = format!("{:x}", Sha256::digest(copy));
             SIGNED_COPIES.lock().unwrap().push((t.mark, hash));
         }
         let record = json!({"submission":{"request_id":id,"policy":policy["id"],"digest_alg":"sha256","digest":vec![1; 32],
-                "artifact_name":name,"format":"raw","metadata":{}},
+                "artifact_name":name,"format":format,"metadata":{}},
             "project":project,"requester":sender["actor"],"verified_claims":sender["claims"],"state":d.state,"policy":policy,"key":key,
-            "output":output,"timestamp":null,"failure":d.failure,"approval":approval,"principal":sender});
+            "output":output,"timestamp":(signed && release).then(|| vec![2; 32]),"failure":d.failure,"approval":approval,"principal":sender,
+            "gate_results":if release { checks } else { json!([]) }});
         serde_json::from_value::<brigalow_core::policy::SignRequest>(record.clone()).unwrap();
         let ended = d.ended.map(|ended| at(self.now - ended));
         let row = json!({"id":id,"project_id":project,"policy_id":policy["id"],"state":d.state,"record":record,"closed_at":ended});
@@ -1176,6 +1282,10 @@ impl Fill {
         };
         self.file("expired", late).await;
         self.file("failed", ended("failed", "key_off", None)).await;
+        // No script, and each read in its own way.
+        for what in ["module", "formatting", "workbook", "installer"] {
+            self.file(what, waits("review", 4 * HOUR)).await;
+        }
         // Approved, and next in line for the signing key.
         let queued = Decided {
             state: "signing",
@@ -1214,18 +1324,62 @@ impl Fill {
             ended: Some(3 * DAY),
             ..Default::default()
         };
-        self.upload(t.shared(), SHARED, SAME, shared).await;
-        // And one that no file came with, only its fingerprint.
-        let alone = waits("review", HOUR);
-        let sender = self.build();
-        self.request(
-            t.thing("artifact"),
-            &t.word("artifact"),
-            "",
-            &sender,
-            &alone,
-        )
-        .await;
+        self.upload(t.shared(), SHARED, SAME.as_bytes(), shared)
+            .await;
+        // And the ones that no file came with.
+        let person = self.principal("sender", &[Role::Submitter]);
+        let cli = |state, policy| Decided {
+            state,
+            policy: Some(policy),
+            sent: 2 * HOUR,
+            left: week,
+            ..Default::default()
+        };
+        let over = |state, policy, failure, by| Decided {
+            failure,
+            by,
+            ended: Some(HOUR),
+            ..cli(state, policy)
+        };
+        for (what, sender, d) in [
+            ("artifact", self.build(), waits("clireview", HOUR)),
+            ("cliwaiting", person.clone(), waits("clireview", 2 * HOUR)),
+            ("cligating", person.clone(), cli("gating", "cliauto")),
+            ("clisigning", self.build(), cli("signing", "cliauto")),
+            (
+                "clisigned",
+                person.clone(),
+                over("signed", "cliauto", None, None),
+            ),
+            (
+                "clifailed",
+                self.build(),
+                over("failed", "cliauto", Some("key_off"), None),
+            ),
+            (
+                "clirejected",
+                person.clone(),
+                over(
+                    "rejected",
+                    "clireview",
+                    Some("approval_denied"),
+                    no("rejectreason"),
+                ),
+            ),
+            (
+                "cliexpired",
+                person,
+                over("expired", "clireview", None, None),
+            ),
+            (
+                "clirelease",
+                self.build(),
+                over("signed", "releasing", None, approved),
+            ),
+        ] {
+            self.request(t.thing(what), &t.word(what), &[], &sender, &d)
+                .await;
+        }
     }
     /// What happened to the signed files later, the way the product writes it.
     async fn after_signing(&self) {
@@ -1241,6 +1395,8 @@ impl Fill {
                 "scanning",
                 "interrupted",
                 "program",
+                "workbook",
+                "installer",
             ]
             .contains(w)
         });

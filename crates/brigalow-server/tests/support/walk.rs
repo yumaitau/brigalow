@@ -2,7 +2,7 @@
 //! team's. `sites.rs` has the two sites, and says what to change once a team is a project and not an organisation.
 use super::sites::{
     both, insiders, made_at, outsiders, people, whose_hash, with_both, Pass, Person, Site, Team, A,
-    B, HOUR, NOTHING, SAME, SHARED, THEIR_HASH,
+    B, HOUR, KEYS, NOTHING, REQUESTS, SAME, SHARED, THEIR_HASH,
 };
 use super::TOGETHER;
 use super::*;
@@ -329,14 +329,15 @@ fn things(route: &Route) -> Vec<&'static str> {
         "scripts" => vec!["collected"],
         "folders" => vec!["folder", "donefolder"],
         "requests" if ends("/withdraw") => vec!["waiting"],
-        "requests" if route.method == "GET" => vec!["artifact", "waiting", "nobody"],
+        "requests" if route.method == "GET" => [&REQUESTS[..], &["waiting", "nobody"]].concat(),
         "requests" if path.starts_with("/orgs/") => vec!["closing"],
         "requests" => vec!["artifact"],
         "keys" if ends("/windows") => vec!["offline"],
+        "keys" if route.method == "GET" => [&KEYS[..], &["certificate", "offline"]].concat(),
         "keys" => vec!["certificate", "offline"],
         "policies" if ends("/confirm") => vec!["otherproposal"],
         "policies" if route.method == "POST" => vec!["proposal"],
-        "policies" => vec!["review"],
+        "policies" => vec!["review", "clireview", "releasing"],
         // Nobody can close one twice.
         "windows" if path.starts_with("/orgs/") => vec!["otherwindow"],
         "windows" => vec!["window"],
@@ -404,7 +405,7 @@ fn sends(route: &Route, aim: Aim) -> Sends {
             "algorithms":["rsa3072"],"timestamp":"disabled"}),
         ),
         "/v1/orgs/{org}/projects/{id}/sign-requests" => Sends::Json(
-            json!({"request_id":Uuid::new_v4(),"policy":aim.thing("auto"),
+            json!({"request_id":Uuid::new_v4(),"policy":aim.thing("clireview"),
             "digest_alg":"sha256","digest":vec![3; 32],"artifact_name":"Sent.bin","format":"raw"}),
         ),
         "/v1/orgs/{org}/requests/{id}/decisions" => {
@@ -752,11 +753,7 @@ async fn look_next_door(with: &Site, who: &Person, route: &Route) -> Vec<String>
     wrong
 }
 /// What nobody here can do, whatever they send, and why. Their answers are compared all the same.
-const NEVER_DONE: [(&str, &str); 6] = [
-    (
-        "/v1/orgs/{org}/projects/{id}/sign-requests",
-        "these policies only sign what Brigalow has checked itself",
-    ),
+const NEVER_DONE: [(&str, &str); 5] = [
     ("/v1/orgs/{org}/keys/{id}/csr", NO_KEY),
     ("/v1/orgs/{org}/keys/{id}/certificate", NO_KEY),
     ("/v1/orgs/{org}/keys/{id}/activate", NO_KEY),

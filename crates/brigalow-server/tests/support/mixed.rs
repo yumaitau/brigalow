@@ -11,17 +11,24 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// A role, and where: everywhere, or in one team's project.
 type Part = (Role, Option<&'static Team>);
-const PAIRS: [[Part; 2]; 9] = [
+const PAIRS: [[Part; 2]; 11] = [
     [(Role::KeyCustodian, None), (Role::Auditor, Some(&B))],
     [(Role::KeyCustodian, None), (Role::ProjectAdmin, Some(&B))],
     [(Role::Approver, None), (Role::Auditor, Some(&B))],
     [(Role::Approver, None), (Role::ProjectAdmin, Some(&B))],
+    [(Role::KeyCustodian, None), (Role::Submitter, Some(&B))],
     [(Role::Submitter, None), (Role::Approver, Some(&B))],
+    [(Role::Submitter, None), (Role::Auditor, Some(&B))],
     [(Role::ProjectAdmin, None), (Role::Auditor, Some(&B))],
     [(Role::Approver, Some(&A)), (Role::Auditor, Some(&B))],
     [(Role::Submitter, Some(&A)), (Role::Approver, Some(&B))],
     [(Role::ProjectAdmin, Some(&A)), (Role::Auditor, Some(&B))],
 ];
+/// Key custodians never upload or approve, whatever else they have and wherever they have it. It's the one role that takes something
+/// away, on purpose: nobody should both look after a key and decide what it signs.
+fn kept_apart(pair: &[Part]) -> bool {
+    pair[0].0 == Role::KeyCustodian && matches!(pair[1].0, Role::Submitter | Role::Approver)
+}
 /// Where somebody with both roles sees more at once than either of them gives. It's all something that one of the two can open.
 const TOGETHER_SHOWS_MORE: [(&str, &str); 3] = [
     (
@@ -167,7 +174,8 @@ async fn at_ten_09_two_roles_are_both_of_them_and_nothing_else() {
         let anywhere: BTreeSet<String> = pages.flat_map(|(_, got)| got.words.clone()).collect();
         for (at, got) in &seen[&name] {
             let (one, other) = (&seen[&one][at], &seen[&other][at]);
-            if got.refused() != (one.refused() && other.refused()) {
+            let apart = kept_apart(&pair) && !at.1.starts_with("GET ");
+            if got.refused() != (one.refused() && (other.refused() || apart)) {
                 wrong.push(format!(
                     "{}: {} as {name}. With only the first role {}, and with only the second {}",
                     at.1, got.status, one.status, other.status
@@ -188,7 +196,22 @@ async fn at_ten_09_two_roles_are_both_of_them_and_nothing_else() {
                 wrong.push(format!("{}: as {name}, it names {more:?}", at.1));
             }
             let less: Vec<_> = both.difference(&got.words).collect();
-            if at.1.starts_with("GET ") && !less.is_empty() && !is(&SAYS_LESS) {
+            // What still waits is never cut off.
+            let waits = |w: &&&String| {
+                [&A, &B].iter().any(|t| {
+                    ["artifact", "cliwaiting"]
+                        .iter()
+                        .any(|what| ***w == t.word(what))
+                })
+            };
+            if at.1.contains("GET /orgs/{org}/requests (") && less.iter().any(|w| waits(&w)) {
+                wrong.push(format!(
+                    "{}: as {name}, somebody waits and isn't there: {less:?}",
+                    at.1
+                ));
+            }
+            if at.1.starts_with("GET ") && !less.is_empty() && !is(&SAYS_LESS) && !kept_apart(&pair)
+            {
                 wrong.push(format!("{}: as {name}, it leaves out {less:?}", at.1));
             }
         }
