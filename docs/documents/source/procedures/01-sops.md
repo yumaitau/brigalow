@@ -283,7 +283,7 @@ Policies can't be edited, so you create new ones and switch to them.
 **Before you start.** Open a working session and sign in to Brigalow from it, with an account that has the **Administrator** role (*Azure Deployment Guide*, section 12). This restarts Brigalow. Files being checked start again by themselves, so they take a few minutes longer.
 
 1. Choose new names. Adding the month helps, such as `scripts-auto-2027-02` and `scripts-review-2027-02`.
-2. Open **Policies** and create both, even if only one is changing (*Administrator Guide*, guide 3). For the automatic one, choose **Nobody** under **Who approves requests**.
+2. Open **Policies** and create both, even if only one is changing (*Administrator Guide*, guide 3). For the automatic one, choose **Nobody** under **Who approves requests**. **If your site asks for a second person, wait until another administrator has confirmed both.** Uploads can't be signed with a policy that still waits.
 3. In `$W/app-command`, set `--policies scripts-auto-2027-02,scripts-review-2027-02`. If it has `--pipelines`, put the new automatic policy's ID in `pipelines.json` too.
 4. Run it with `source "$W/app-command"`. Then replace any API tokens (*Administrator Guide*, section 12), because the old ones stop working.
 5. Delete `session.txt` and `session.json`, then store the private folder again.
@@ -350,7 +350,7 @@ We rehearsed these steps on a test site in Azure, with a throwaway certificate a
 9. As an administrator, open **Policies** and create two policies with the new key, such as `scripts-auto-2027-02` and `scripts-review-2027-02`. Copy the other settings from the ones you use now, which say **In use for uploads**.
 
     **If builds use API tokens, make their new ones now,** with the new automatic policy's ID (*Administrator Guide*, guide 12). They get nothing signed until step 10, so keep them ready, and don't put them in place yet. **Users** lists the tokens that work now, with who made each one.
-10. Put the new names in `--policies` in `$W/app-command`. If pipelines use Brigalow, put the new automatic policy's ID in `pipelines.json` too. Then run `source "$W/app-command"`. New uploads now use the new key.
+10. If your site asks for a second person, check on **Policies** that both new ones are confirmed. Put the new names in `--policies` in `$W/app-command`. If pipelines use Brigalow, put the new automatic policy's ID in `pipelines.json` too. Then run `source "$W/app-command"`. New uploads now use the new key.
 11. **Straight away, put the new API tokens in place.** Until then, whatever those builds send ends as **Couldn't finish**, and says that they're set up for a policy that uploads don't use now. Nothing is lost: `Send-ForSigning.ps1` sends the same files again on its next run. On **Users**, an old token says that nothing it sends gets signed. Turn each one off once nothing uses it. Then upload a harmless script, and check that it's signed with the new certificate.
 
 **A week later**

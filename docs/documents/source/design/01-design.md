@@ -354,9 +354,9 @@ Some names say *script* because scripts came first. Those tables hold every kind
 | `POST /v1/orgs/{org}/projects/{project}/scripts` | Uploads a file. For a program or installer, `origin` says where it came from, and is required |
 | `GET /v1/orgs/{org}/scripts/{id}` | Gets its status. `waiting_for` says which service an approved file is waiting for, and is empty otherwise |
 | `GET /v1/orgs/{org}/scripts/{id}/signed` | Downloads the signed copy |
-| `POST /v1/orgs/{org}/projects/{project}/policies` | Creates a policy |
+| `POST /v1/orgs/{org}/projects/{project}/policies` | Creates a policy, and answers 201. If the site asks for a second person, it answers 202: the policy waits, and can't be used or found until somebody confirms it on the **Policies** page |
 | `POST /v1/orgs/{org}/projects/{project}/keys` | Registers a key |
-| `POST /v1/orgs/{org}/keys/{key}/csr`, `/certificate`, `/activate`, `/disable`, `/retire` | Moves a key through its life. `/activate` takes `seen`, the SHA-256 of the certificate you've looked at. Without it, you must have loaded that certificate yourself |
+| `POST /v1/orgs/{org}/keys/{key}/csr`, `/certificate`, `/activate`, `/disable`, `/retire` | Moves a key through its life. `/activate` takes `seen`, the SHA-256 of the certificate you've looked at. Without it, you must have loaded that certificate yourself. If the site asks for a second person, that's the one person who can't, so send `seen` |
 | `POST /v1/orgs/{org}/tokens` | Creates an API token |
 | `GET /healthz`, `GET /livez` | Shows whether it's healthy, or running |
 

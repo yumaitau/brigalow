@@ -3274,7 +3274,9 @@ fn pages() -> Vec<(&'static str, String)> {
                 } else {
                     vec!["Alex Nguyen".into(), "Jo Campbell".into(), "Sam Riley".into()]
                 },
-                by: if yours { "You" } else { "Priya Shah" }.into(),
+                by: crate::people::starting(if yours { "you" } else { "Priya Shah" }),
+                algorithms: vec!["RSA-3072"],
+                attestation_key: None,
                 at: When(NOW - 3600),
                 yours,
                 row: policies_template(false, "uploads").policies.swap_remove(row),
@@ -3287,7 +3289,7 @@ fn pages() -> Vec<(&'static str, String)> {
         ("key-second-person", {
             let mut page = key_page(&signing_key(101, KeyState::Certified, Purpose::Intake), false);
             page.can_activate = false;
-            page.activate_hint = Some("You got this key ready, so a second key custodian has to check the certificate and activate it.".into());
+            page.activate_hint = Some("You loaded this certificate, so a second key custodian has to check it and activate the key.".into());
             render(page.render())
         }),
         ("key-in-use", {

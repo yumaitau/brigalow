@@ -967,7 +967,7 @@ impl Mailer {
             // Somebody may have confirmed or removed it by the time email is back.
             "policy-waiting" => {
                 let waits = tenant.proposals().await?;
-                admin
+                person.allows(Action::ManageProject)
                     && waits
                         .iter()
                         .any(|p| p.policy.id.to_string() == mail.subject)
@@ -1738,13 +1738,23 @@ pub async fn tell_administrators(
     subject: &str,
     details: &serde_json::Value,
 ) {
+    tell(state, tenant, &[Role::OrgAdmin], kind, subject, details).await;
+}
+async fn tell(
+    state: &AppState,
+    tenant: &Tenant,
+    roles: &[Role],
+    kind: &str,
+    subject: &str,
+    details: &serde_json::Value,
+) {
     // Without this, all of them would arrive at once when somebody sets email up later.
     if of(state, tenant.org()).is_none() {
         return;
     }
     let all = async {
         for user in tenant.users().await? {
-            if !user.access.blocked && user.roles().contains(&Role::OrgAdmin) {
+            if !user.access.blocked && user.roles().iter().any(|r| roles.contains(r)) {
                 let reason = format!("{kind}:{subject}:{}", user.actor);
                 tenant
                     .queue_mail(&reason, &user.actor, kind, subject, details)
@@ -1779,7 +1789,9 @@ pub(crate) async fn tell_of_proposal(
 ) {
     let details = about_policy(tenant, by, policy).await;
     let id = policy.id.to_string();
-    tell_administrators(state, tenant, "policy-waiting", &id, &details).await;
+    // Everybody who can confirm it, and project administrators can.
+    let who = [Role::OrgAdmin, Role::ProjectAdmin];
+    tell(state, tenant, &who, "policy-waiting", &id, &details).await;
 }
 async fn about_policy(
     tenant: &Tenant,

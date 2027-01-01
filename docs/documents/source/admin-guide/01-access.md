@@ -92,16 +92,16 @@ Who can sign, and with what, is decided by two things: **policies** and **keys**
 
 | | With the setting on |
 |---|---|
-| **A new policy** | It waits on the **Policies** page, under **Waiting for a second administrator**. Nothing can use it. Any administrator except whoever proposed it can choose **Confirm policy**. Any administrator can choose **Remove proposal** |
+| **A new policy** | It waits on the **Policies** page, under **Waiting for a second administrator**. Nothing can use it. Any administrator or project administrator except whoever proposed it can choose **Confirm policy**. Any of them can choose **Remove proposal** |
 | **A key** | Whoever loaded its certificate can't activate it. Another key custodian checks the certificate and chooses **Activate key**. For a key without a certificate, it's whoever made the key |
-| **Email** | If it's on, every administrator gets one when a policy waits, and another when it's confirmed |
+| **Email** | If it's on, everybody who can confirm a policy gets one when it waits. Every administrator gets another when it's confirmed. **Nobody gets one about a key that waits,** so whoever loads the certificate has to ask the other custodian |
 | **Audit log** | `policy.proposed`, `policy.created` with `proposed_by`, and `policy.proposal_removed` |
 
 ![A policy that waits for a second administrator](images/policies-waiting.png)
 
-**What it costs a small team:** you need at least two administrators and two key custodians, all the time. If one is on leave, a new policy or a new certificate waits until they're back. Only these two things wait. Uploads, approvals and signing go on as before, and **disabling a key never needs a second person.** **Users** says so if there aren't enough people.
+**What it costs a small team:** you need at least two people who can make policies, and two key custodians, all the time. If one is on leave, a new policy or a new certificate waits until they're back. Only these two things wait. Uploads, approvals and signing go on as before, and **disabling a key never needs a second person.** **Users** says so if there aren't enough people.
 
-**What it doesn't do:** it doesn't cover who has which role, API tokens, or how long files are kept. Brigalow can't tell that two accounts belong to one person, and an administrator can give somebody a role. Keep the emails on, so that the others hear about it.
+**What it doesn't do:** it doesn't cover who has which role, API tokens, release windows for offline keys, or how long files are kept. Brigalow can't tell that two accounts belong to one person, and an administrator can give somebody a role. Keep the emails on, so that the others hear about it.
 
 To turn it on, on Azure:
 

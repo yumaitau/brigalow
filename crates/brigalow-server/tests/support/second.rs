@@ -168,6 +168,17 @@ async fn at_key_11_at_pol_04_policies_and_keys_need_a_second_person() {
     );
     assert!(!hers.contains(">Confirm policy</button>") && hers.contains("You proposed this"));
     assert!(his.contains(">Confirm policy</button>") && his.contains("ana-first"));
+    // They see everything they agree to, and the widest setting isn't the one that's left out.
+    let panel = |page: &str| {
+        let start = page.find("id=\"waiting-heading\"").unwrap();
+        page[start..page.find("id=\"policies-heading\"").unwrap()].to_string()
+    };
+    let (hers, his) = (panel(&hers), panel(&his));
+    assert!(hers.contains("<dd>You, "), "{hers}");
+    assert!(
+        his.contains("Any pipeline") && his.contains("ECDSA P-256"),
+        "{his}"
+    );
 
     let (status, to, _) = form(r, &ben, &confirm(first), &[]).await;
     assert!(status == 303 && to.ends_with("?done=confirmed"));
@@ -199,6 +210,35 @@ async fn at_key_11_at_pol_04_policies_and_keys_need_a_second_person() {
     );
     assert!(tenant.policy(late).await.unwrap().is_none());
     assert_eq!(tenant.proposals().await.unwrap().len(), 1);
+
+    // Two administrators at once: one confirms it, and the other hears that it's done. A project administrator can too.
+    let pat = role_session(&f, "pat-project", vec![Role::ProjectAdmin]).await;
+    let fresh = form(r, &cam, &format!("/orgs/{org}/keys"), &new).await.1;
+    let fresh_page = fresh.replace("?done=key", "");
+    assert_eq!(
+        form(r, &kay, &fresh_page, &[("do", "activate")]).await.0,
+        200
+    );
+    let fresh = fresh_page.rsplit('/').next().unwrap();
+    let wanted = [
+        ("name", "both"),
+        ("key", fresh),
+        ("timestamp", "disabled"),
+        ("review", "none"),
+    ];
+    assert_eq!(form(r, &ana, &policies, &wanted).await.0, 303);
+    let waits = tenant.proposals().await.unwrap();
+    let both = waits
+        .iter()
+        .find(|p| p.policy.name == "both")
+        .unwrap()
+        .policy
+        .id;
+    let path = confirm(both);
+    let (one, two) = tokio::join!(form(r, &ben, &path, &[]), form(r, &pat, &path, &[]));
+    let mut ends = [one.0, two.0];
+    ends.sort_unstable();
+    assert_eq!(ends, [303, 422]);
 
     let log = tenant.audit_page(0, 1000).await.unwrap();
     let of = |id: Uuid| -> Vec<(&str, &str)> {

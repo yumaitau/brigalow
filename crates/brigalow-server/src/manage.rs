@@ -490,6 +490,8 @@ pub(crate) struct Waiting {
     pub at: When,
     /// The person looking proposed it, so they can't confirm it.
     pub yours: bool,
+    pub algorithms: Vec<&'static str>,
+    pub attestation_key: Option<Uuid>,
 }
 #[derive(Template)]
 #[template(path = "policies.html")]
@@ -737,7 +739,13 @@ impl KeyTemplate {
             && !crate::second::may_activate(state, &tenant, self.id, &p.actor).await?
         {
             self.can_activate = false;
-            self.activate_hint = Some("You got this key ready, so a second key custodian has to check the certificate and activate it.".into());
+            self.activate_hint = Some(
+                match self.certs.is_empty() {
+                    true => "You made this key, so a second key custodian has to activate it.",
+                    false => "You loaded this certificate, so a second key custodian has to check it and activate the key.",
+                }
+                .into(),
+            );
         }
         if self.can_retire {
             let record = tenant.key(self.id).await?;
@@ -2105,7 +2113,11 @@ pub async fn mutate_key_form(
                 None,
                 Some((
                     "Certificate loaded".into(),
-                    "Check its details below. If they\u{2019}re right, activate the key.".into(),
+                    match state.portal.second_person {
+                        true => "Check its details below. If they\u{2019}re right, ask another key custodian to activate the key. Brigalow doesn\u{2019}t tell them.",
+                        false => "Check its details below. If they\u{2019}re right, activate the key.",
+                    }
+                    .into(),
                 )),
                 None,
             )
@@ -2336,17 +2348,20 @@ pub(crate) async fn policies_page(
             }
             _ => vec![],
         },
-        by: people.mention(&proposal.by),
+        by: crate::people::starting(&people.mention(&proposal.by)),
         at: When(proposal.at),
         yours: proposal.by == p.actor,
+        algorithms: proposal
+            .policy
+            .algorithms
+            .iter()
+            .map(|a| algorithm_label(*a))
+            .collect(),
+        attestation_key: proposal.policy.attestation_key,
     });
     let waiting: Vec<Waiting> = waiting.collect();
-    // One that waits isn't missing. It's above, and making it again wouldn't help.
-    let mut missing = page.missing.clone();
-    missing.retain(|name| waiting.iter().all(|w| w.row.name != *name));
     let page = PoliciesTemplate {
         waiting,
-        missing,
         second_person: state.portal.second_person,
         ..page
     };
@@ -2563,7 +2578,14 @@ pub async fn create_policy_form(
             Ok(Redirect::to(&format!("/orgs/{org}/policies?done={done}")).into_response())
         }
         Err(brigalow_store::Error::Conflict) => {
-            render_err("This project already has a policy with that name, or one that waits for a second administrator.".into()).await
+            render_err(
+                match state.portal.second_person {
+                    true => "This project already has a policy with that name, or one that waits for a second administrator.",
+                    false => "This project already has a policy with that name.",
+                }
+                .into(),
+            )
+            .await
         }
         Err(brigalow_store::Error::Invalid | brigalow_store::Error::NotFound) => {
             render_err("That key can\u{2019}t be used in a policy. It must be active and have a certificate from an issuer this server trusts.".into()).await

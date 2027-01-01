@@ -57,20 +57,23 @@ pub(crate) async fn may_activate(
 /// What the Users page says when there aren't enough people for this.
 pub(crate) fn too_few(users: &[brigalow_store::access::User]) -> Vec<String> {
     use brigalow_core::rbac::Role;
-    let few = |role: Role| {
-        let able = users
-            .iter()
-            .filter(|u| !u.access.blocked && u.roles().contains(&role));
+    let few = |roles: &[Role]| {
+        let able = users.iter().filter(|u| {
+            // Somebody else signs in with that address now, so whoever had it can't be the second person.
+            let here = !u.access.blocked && !u.address_moved;
+            here && u.roles().iter().any(|r| roles.contains(r))
+        });
         able.count() < 2
     };
     let mut said = vec![];
-    if few(Role::OrgAdmin) {
+    // Project administrators can make policies too, so they can confirm them.
+    if few(&[Role::OrgAdmin, Role::ProjectAdmin]) {
         said.push(
             "A new policy needs a second administrator to confirm it, and there aren\u{2019}t two."
                 .into(),
         );
     }
-    if few(Role::KeyCustodian) {
+    if few(&[Role::KeyCustodian]) {
         said.push(
             "Activating a key needs a second key custodian, and there aren\u{2019}t two.".into(),
         );
