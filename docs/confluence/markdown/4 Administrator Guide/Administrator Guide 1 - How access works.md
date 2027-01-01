@@ -93,7 +93,42 @@ proxies = 1
 
 `proxies` is how many of your own servers pass the request on. Brigalow believes only what those wrote. **If nothing of yours is in front of Brigalow, leave `[client_address]` out,** because then anyone could write that header.
 
-## 1.4 When a file needs two approvals
+## 1.4 Two people for policies and keys
+
+Who can sign, and with what, is decided by two things: **policies** and **keys**. Normally one administrator can make a policy, and one key custodian can switch a key on. You can ask for a second person for both. It’s off unless you choose it.
+
+|  | With the setting on |
+|----|----|
+| **A new policy** | It waits on the **Policies** page, under **Waiting for a second administrator**. Nothing can use it. Any administrator or project administrator except whoever proposed it can choose **Confirm policy**. Any of them can choose **Remove proposal** |
+| **A key** | Whoever loaded its certificate can’t activate it. Another key custodian checks the certificate and chooses **Activate key**. For a key without a certificate, it’s whoever made the key |
+| **Email** | If it’s on, everybody who can confirm a policy gets one when it waits. Every administrator gets another when it’s confirmed. **Nobody gets one about a key that waits,** so whoever loads the certificate has to ask the other custodian |
+| **Audit log** | `policy.proposed`, `policy.created` with `proposed_by`, and `policy.proposal_removed` |
+
+![A policy that waits for a second administrator](images/policies-waiting.png)
+
+*Figure 3. A policy that waits for a second administrator*
+
+**What it costs a small team:** you need at least two people who can make policies, and two key custodians, all the time. If one is on leave, a new policy or a new certificate waits until they’re back. Only these two things wait. Uploads, approvals and signing go on as before, and **disabling a key never needs a second person.** **Users** says so if there aren’t enough people.
+
+**What it doesn’t do:** it doesn’t cover who has which role, API tokens, release windows for offline keys, or how long files are kept. Brigalow can’t tell that two accounts belong to one person, and an administrator can give somebody a role. Keep the emails on, so that the others hear about it.
+
+To turn it on, on Azure:
+
+1.  Finish the installation first. Its steps use one account for all of this.
+2.  Check on **Users** that there are two of each.
+3.  Add `--second-person on` to `$W/app-command`, then run `source "$W/app-command"`.
+4.  Propose a policy with a name such as `try-two-people`, and check that **you** can’t confirm it. Then remove it.
+
+**If nobody else can confirm and it can’t wait,** whoever runs the server can use `--second-person off`, and turn it on again afterwards. The audit log and your SIEM record both, as `settings.changed`. A policy that’s waiting already still needs the second person, so remove it and make it again.
+
+**With Docker or Helm,** put this in `config.toml`:
+
+``` toml
+[changes]
+second_person = true
+```
+
+## 1.5 When a file needs two approvals
 
 A second approver is only worth having if both people are still approvers when the file is signed. The first may have approved it days ago, and Brigalow can’t ask your sign-in about someone who isn’t there. So when the last approval comes, it checks what it knows about everyone who approved earlier.
 
@@ -119,7 +154,7 @@ Builds that were waiting end with **needs a reviewer**, and collect the file on 
 
 ![Someone asked to approve a file again. The page says how many approvals it has, and why they’re needed again](images/asked-again.png)
 
-*Figure 3. Someone asked to approve a file again. The page says how many approvals it has, and why they’re needed again*
+*Figure 4. Someone asked to approve a file again. The page says how many approvals it has, and why they’re needed again*
 
 |  |  |
 |----|----|
@@ -136,7 +171,7 @@ Builds that were waiting end with **needs a reviewer**, and collect the file on 
 - **The author gets the usual email,** with the reason. Other approvers see it under **Recently decided** on **Approvals**.
 - **Once it’s signed, it’s too late to reject.** Use **Stop this file** instead (SOP 4).
 
-## 1.5 When an author takes a request back
+## 1.6 When an author takes a request back
 
 Whoever uploaded a file can withdraw it until the last approval comes, with **Withdraw this script** on its page. It means a reviewer doesn’t have to reject something only because its author found a typing mistake.
 
@@ -153,7 +188,7 @@ Whoever uploaded a file can withdraw it until the last approval comes, with **Wi
 
 **It isn’t a way to hide something.** A file that worried a reviewer is still there to open under **Scripts**, **All**, and the log says who withdrew it and when. If somebody keeps sending risky files and withdrawing them, look at the entries for `request.withdrawn` together.
 
-## 1.6 What each role can do
+## 1.7 What each role can do
 
 |  | Submitter | Approver | Auditor | Project administrator | Administrator | Key custodian |
 |----|----|----|----|----|----|----|
@@ -167,7 +202,7 @@ Whoever uploaded a file can withdraw it until the last approval comes, with **Wi
 
 “Never” means the restriction wins even if the person has another role that would allow it.
 
-## 1.7 Rules nobody can get around
+## 1.8 Rules nobody can get around
 
 - Nobody can approve their own upload.
 - Nobody can get Office macros, a program or an installer signed without a reviewer.
@@ -175,7 +210,7 @@ Whoever uploaded a file can withdraw it until the last approval comes, with **Wi
 - Nobody can override a block.
 - Key custodians can’t upload or approve, whatever other roles they have.
 
-## 1.8 Keep duties apart
+## 1.9 Keep duties apart
 
 | Don’t give one person | Because |
 |----|----|

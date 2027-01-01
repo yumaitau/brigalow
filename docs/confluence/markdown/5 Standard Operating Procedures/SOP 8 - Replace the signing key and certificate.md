@@ -44,7 +44,7 @@ Both keys are connected during the change. Everything is signed with the old one
 
     *Figure 1. Where the certificates go in Group Policy. You should see both, the old one and the new one*
 
-8.  As a key custodian, load the certificate on the key’s page. Check who it’s issued to and when it ends, then activate the key. Nothing uses it yet. Every administrator and key custodian gets an email about it.
+8.  As a key custodian, load the certificate on the key’s page. Check who it’s issued to and when it ends, then activate the key. If your site asks for a second person, another key custodian does that last part. Nothing uses it yet. Every administrator and key custodian gets an email about it.
 
 **Switch to it**
 
@@ -52,7 +52,7 @@ Both keys are connected during the change. Everything is signed with the old one
 
     **If builds use API tokens, make their new ones now,** with the new automatic policy’s ID (*Administrator Guide*, guide 12). They get nothing signed until step 10, so keep them ready, and don’t put them in place yet. **Users** lists the tokens that work now, with who made each one.
 
-10. Put the new names in `--policies` in `$W/app-command`. If pipelines use Brigalow, put the new automatic policy’s ID in `pipelines.json` too. Then run `source "$W/app-command"`. New uploads now use the new key.
+10. If your site asks for a second person, check on **Policies** that both new ones are confirmed. Put the new names in `--policies` in `$W/app-command`. If pipelines use Brigalow, put the new automatic policy’s ID in `pipelines.json` too. Then run `source "$W/app-command"`. New uploads now use the new key.
 
 11. **Straight away, put the new API tokens in place.** Until then, whatever those builds send ends as **Couldn’t finish**, and says that they’re set up for a policy that uploads don’t use now. Nothing is lost: `Send-ForSigning.ps1` sends the same files again on its next run. On **Users**, an old token says that nothing it sends gets signed. Turn each one off once nothing uses it. Then upload a harmless script, and check that it’s signed with the new certificate.
 

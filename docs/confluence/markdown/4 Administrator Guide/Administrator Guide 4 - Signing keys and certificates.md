@@ -45,7 +45,7 @@ If somebody offers you a `.pfx` or `.p12` file, you don’t need it. It has a se
 | Get the authority’s root into the settings | Whoever runs the server, with the file from the authority | Minutes, once you have the file |
 | Add the key and make the request | A **key custodian** | 5 minutes |
 | Issue the certificate | The certificate authority | An hour to a few weeks. **This is the wait to plan for** |
-| Load it and activate the key | A key custodian | 5 minutes |
+| Load it and activate the key | A key custodian, or two if your site asks for a second person | 5 minutes |
 | Put the certificates on every computer | The Windows team | A day or more, because computers have to be on |
 | Make the two policies | An **administrator** | 5 minutes |
 
