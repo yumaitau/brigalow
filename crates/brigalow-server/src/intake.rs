@@ -53,6 +53,7 @@ pub const UPLOAD: &str = "/v1/orgs/{org}/projects/{id}/scripts";
 pub const STATUS: &str = "/v1/orgs/{org}/scripts/{id}";
 pub const KNOWN: &str = "/v1/orgs/{org}/projects/{id}/scripts/known";
 pub const SIGNED: &str = "/v1/orgs/{org}/scripts/{id}/signed";
+pub const ATTESTATION: &str = "/v1/orgs/{org}/scripts/{id}/attestation";
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1001,11 +1002,13 @@ pub(crate) fn routes() -> Vec<crate::routes::Route> {
         Route::post("/orgs/{org}/scripts/{id}/stop", One(File), crate::again::stop),
         Route::post("/orgs/{org}/scripts/{id}/hold", Closed(crate::routes::ADMINISTRATOR), crate::retention::hold),
         Route::get("/orgs/{org}/scripts/{id}/download", One(File), download_page),
+        Route::get("/orgs/{org}/scripts/{id}/attestation", One(File), attestation_page),
         Route::get("/orgs/{org}/scripts/{id}/original", One(File), original_page),
         Route::post(UPLOAD, One(Project), upload_api),
         Route::post(KNOWN, One(Project), known_api),
         Route::get(STATUS, One(File), status_api),
         Route::get(SIGNED, One(File), download_api),
+        Route::get(ATTESTATION, One(File), attestation_api),
     ]
 }
 /// Whose uploads to list for this person: only their own, unless they see what others sent too. With a role in a project, the
@@ -2192,7 +2195,38 @@ pub(crate) async fn signed(
     }
     Ok((listed.intake.name, bytes))
 }
+async fn attestation(state: &AppState, p: &Principal, id: Uuid) -> Result<(String, Vec<u8>)> {
+    if !p.has_a_role() {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    let listed = visible(state, p, id).await?;
+    let tenant = state.store.acting_for(p);
+    let request = tenant
+        .sign_request(id)
+        .await?
+        .filter(|r| r.state == RequestState::Signed)
+        .ok_or(WebError(StatusCode::CONFLICT))?;
+    let key = request
+        .key
+        .ok_or(WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
+    if !key_is_on(&tenant, key.key.id).await? {
+        return Err(WebError(StatusCode::CONFLICT));
+    }
+    if listed.blocked_since {
+        return Err(WebError(StatusCode::CONFLICT));
+    }
+    let envelope = request.attestation.ok_or(WebError(StatusCode::NOT_FOUND))?;
+    let bytes =
+        serde_json::to_vec(&envelope).map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
+    Ok((format!("{}.dsse.json", listed.intake.name), bytes))
+}
 pub(crate) fn attachment((name, bytes): (String, Vec<u8>)) -> Response {
+    attachment_as((name, bytes), "application/octet-stream")
+}
+fn json_attachment((name, bytes): (String, Vec<u8>)) -> Response {
+    attachment_as((name, bytes), "application/json")
+}
+fn attachment_as((name, bytes): (String, Vec<u8>), content_type: &'static str) -> Response {
     let encoded: String = name
         .bytes()
         .map(|b| {
@@ -2205,7 +2239,7 @@ pub(crate) fn attachment((name, bytes): (String, Vec<u8>)) -> Response {
         .collect();
     (
         [
-            (header::CONTENT_TYPE, "application/octet-stream".to_string()),
+            (header::CONTENT_TYPE, content_type.to_string()),
             (
                 header::CONTENT_DISPOSITION,
                 format!("attachment; filename*=UTF-8''{encoded}"),
@@ -2736,6 +2770,10 @@ pub(crate) struct PageTemplate {
     pub libraries: String,
     pub has_techniques: bool,
     pub can_download: bool,
+    /// This signed file has a signed build record (DSSE provenance).
+    pub has_attestation: bool,
+    /// The key that signed the build record: `(id, short_id, can_open_key_page)`.
+    pub attestation_key: Option<(Uuid, String, bool)>,
     pub can_decide: bool,
     /// The key it needs can't sign, so approving it is no use.
     pub key_off: bool,
@@ -3413,16 +3451,33 @@ async fn page(
             }
         } else if !key_of(&tenant, request.as_ref()).await? {
             page.key_off();
-        } else if let Some((stamped, chain)) = request
-            .filter(|_| page.can_download)
-            .and_then(|r| Some((r.timestamp.is_some(), r.key?.chain)))
-        {
-            // The certificate that made this signature, which isn't always the one the key has now.
-            let certificate = brigalow_crypto::certificates::inspect_chain(&chain);
-            let ends = certificate.first().map(|c| c.not_after);
-            if stamped || ends.is_some() {
-                let now = crate::auth::now();
-                page.outcome.works_until(ends.filter(|_| !stamped), now);
+        } else if let Some(request) = request.filter(|_| page.can_download) {
+            if let Some(att) = &request.attestation {
+                page.has_attestation = true;
+                let key_id = request
+                    .policy
+                    .as_ref()
+                    .and_then(|p| p.attestation_key)
+                    .or_else(|| {
+                        att["signatures"][0]["keyid"]
+                            .as_str()
+                            .and_then(|s| Uuid::parse_str(s).ok())
+                    });
+                if let Some(key_id) = key_id {
+                    let can_open = crate::manage::may_see_in(p, listed.intake.project);
+                    page.attestation_key =
+                        Some((key_id, crate::manage::short_id(key_id), can_open));
+                }
+            }
+            let stamped = request.timestamp.is_some();
+            if let Some(chain) = request.key.map(|k| k.chain) {
+                // The certificate that made this signature, which isn't always the one the key has now.
+                let certificate = brigalow_crypto::certificates::inspect_chain(&chain);
+                let ends = certificate.first().map(|c| c.not_after);
+                if stamped || ends.is_some() {
+                    let now = crate::auth::now();
+                    page.outcome.works_until(ends.filter(|_| !stamped), now);
+                }
             }
         }
     }
@@ -3542,6 +3597,8 @@ impl PageTemplate {
     pub(crate) fn stop(&mut self) {
         self.status = NOW_BLOCKED;
         self.can_download = false;
+        self.has_attestation = false;
+        self.attestation_key = None;
         self.can_fetch = false;
         self.steps[1].note += " at the time";
         self.steps[3].note = "Downloads stopped".into();
@@ -3560,6 +3617,8 @@ impl PageTemplate {
     pub(crate) fn key_off(&mut self) {
         self.status.tone = "warn";
         self.can_download = false;
+        self.has_attestation = false;
+        self.attestation_key = None;
         self.steps[3].note = "Downloads stopped".into();
         self.outcome.key_off(self.noun);
     }
@@ -3761,6 +3820,8 @@ pub(crate) fn view(
         libraries: reading.libraries.join(", "),
         has_techniques: false,
         can_download: shown == "signed" && listed.deleted_at.is_none(),
+        has_attestation: false,
+        attestation_key: None,
         key_off: false,
         need: None,
         rules: None,
@@ -3974,6 +4035,17 @@ async fn download_page(
     signed(&state, &session.principal, id, None)
         .await
         .map(attachment)
+}
+async fn attestation_page(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    service(&state)?;
+    let session = web::session(&state, &headers, org).await?;
+    attestation(&state, &session.principal, id)
+        .await
+        .map(json_attachment)
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -4211,6 +4283,19 @@ async fn status_api(
         .filter_map(|(r, fix)| Some(serde_json::json!({"rule":r.rule,"line":r.line,"fix":fix?})))
         .collect();
     let macros = macro_words(&state, &p, &listed).await?;
+    let has_attestation = if outcome::state(&listed) == "signed"
+        && !listed.blocked_since
+        && listed.deleted_at.is_none()
+    {
+        let tenant = state.store.acting_for(&p);
+        let request = tenant.sign_request(id).await?;
+        let signed = request
+            .as_ref()
+            .filter(|r| r.state == RequestState::Signed && r.attestation.is_some());
+        signed.is_some() && key_of(&tenant, signed).await?
+    } else {
+        false
+    };
     Ok(Json(serde_json::json!({
         "id": id,
         "name": listed.intake.name,
@@ -4219,6 +4304,7 @@ async fn status_api(
         "origin": listed.intake.origin,
         // What the build system vouches for. `origin` and `reference` are only what somebody typed.
         "build": crate::builds::answer(&listed.intake.principal),
+        "has_attestation": has_attestation,
         // A pipeline that sees "signed" goes on to download it, and that would be refused.
         // "rejected" means a person said no. Anything else that stopped it is "failed", which is worth sending again.
         // So is one that was taken back, with "withdrawn" as its failure.
@@ -4256,6 +4342,14 @@ async fn download_api(
     signed(&state, &p, id, query.reference.as_deref())
         .await
         .map(attachment)
+}
+async fn attestation_api(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let p = api_principal(&state, &headers, org, id).await?;
+    attestation(&state, &p, id).await.map(json_attachment)
 }
 #[cfg(test)]
 mod tests {

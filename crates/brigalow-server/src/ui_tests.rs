@@ -1544,6 +1544,22 @@ fn at_id_11_a_reviewer_sees_which_commit_a_build_sent() {
     }
     let folder = from_a_build_folder().render().unwrap();
     assert!(folder.contains("All 40 files that Brigalow checked in"));
+
+    // A signed script with a build record shows the download button and key reference.
+    let mut attested = from_this_build(Sample::Signed, pipeline(GITHUB));
+    let key_id = Uuid::from_u128(99);
+    attested.has_attestation = true;
+    attested.attestation_key = Some((key_id, crate::manage::short_id(key_id), false));
+    let for_reviewer = attested.render().unwrap();
+    assert!(for_reviewer.contains("Download build record"));
+    assert!(for_reviewer.contains("/attestation\">Download build record</a>"));
+    assert!(for_reviewer.contains(
+        "Brigalow signed a build record for this script with key <code>00000000</code>."
+    ));
+    assert!(!for_reviewer.contains(&format!("/keys/{key_id}")));
+    attested.attestation_key = Some((key_id, crate::manage::short_id(key_id), true));
+    let for_admin = attested.render().unwrap();
+    assert!(for_admin.contains(&format!("/keys/{key_id}\"><code>00000000</code></a>")));
 }
 #[test]
 fn a_reviewer_is_told_when_nobody_knows_who_wrote_it() {
@@ -3095,6 +3111,13 @@ fn pages() -> Vec<(&'static str, String)> {
             render(page.render())
         }),
         ("script-build-gitlab", render(from_this_build(Sample::Signed, pipeline(GITLAB)).render())),
+        ("script-build-record", {
+            let mut page = from_this_build(Sample::Signed, pipeline(GITHUB));
+            let key_id = Uuid::from_u128(99);
+            page.has_attestation = true;
+            page.attestation_key = Some((key_id, crate::manage::short_id(key_id), false));
+            render(page.render())
+        }),
         ("script-build-azure", render(from_this_build(Sample::Waiting, pipeline(AZURE)).render())),
         ("script-build-unknown", {
             let mut old = pipeline(GITHUB);
