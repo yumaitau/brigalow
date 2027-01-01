@@ -22,6 +22,7 @@ They describe version 1.117, and were checked against its source on 1 January 20
 | 12 | Accessibility | [Report against each criterion](accessibility.md), [what we fixed](../compliance/accessibility.md) |
 | 13 | Known limits | [Known limits](known-limits.md) |
 | 14 | Scope for an outside security test | [What to test, and what to agree first](test-scope.md). No outside company has tested Brigalow yet |
+| | Getting ready for that test | [Build an installation to test](review-environment.md), [the evidence pack for one version](evidence-pack.md), [a list for findings](findings-tracker.csv) |
 | 15 | Test evidence | [Test Evidence](../documents/Brigalow-Test-Evidence.pdf), [raw results](../proof), [acceptance tests](../acceptance-tests.md) |
 
 To report a flaw, see the [security policy](../../SECURITY.md).
