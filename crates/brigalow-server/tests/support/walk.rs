@@ -1,6 +1,8 @@
 //! AT-TEN-02: asks for every address in the router's own list, as everybody in one team, and looks for anything of another
 //! team's. `sites.rs` has the two sites, and says what to change once a team is a project and not an organisation.
-use super::sites::{both, insiders, outsiders, Person, Site, Team, A, B, NOTHING, SAME, SHARED};
+use super::sites::{
+    both, insiders, outsiders, people, Person, Site, Team, A, B, NOTHING, SAME, SHARED,
+};
 use super::*;
 use brigalow_server::routes::{all, Route, Rule};
 use futures_util::future::join_all;
@@ -710,6 +712,24 @@ pub(crate) fn nothing_wrong(wrong: Vec<String>) {
 async fn at_ten_02_no_address_says_anything_about_another_team() {
     let (with, without) = Box::pin(both()).await;
     let (team, routes) = (outsiders(), all());
+    // Team A looks at everything of its own first, on the same server. Whatever that leaves in memory is there when team B asks.
+    let theirs = people(&A);
+    for some in routes
+        .iter()
+        .filter(|r| r.method == "GET" && r.rule != Rule::Nothing)
+        .collect::<Vec<_>>()
+        .chunks(8)
+    {
+        let asks = some.iter().flat_map(|r| asks(r, A.org(), Aim::At(&A)));
+        let asks: Vec<Ask> = asks.collect();
+        let each = asks.iter().flat_map(|one| {
+            let with = &with;
+            theirs
+                .iter()
+                .map(move |who| Box::pin(with.ask(Some(who), one)))
+        });
+        join_all(each).await;
+    }
     let before = with.rows_of(&A).await;
     let mut wrong = vec![];
     // First everything that only shows something, then what changes something. That way both sites go through the same things

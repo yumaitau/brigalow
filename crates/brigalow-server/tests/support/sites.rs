@@ -2,9 +2,10 @@
 //! everything. Each is a database of its own, and the one with Payroll starts as a copy of the other. So whatever team B sees
 //! there, and not on the other, comes from Payroll.
 //!
-//! **Today nobody can have a role in only one project, so the teams are two organisations.** Once people can, two places here
-//! change and nothing else: [`Team::org`], and the roles that [`Fill::people`] gives.
+//! Each test runs twice. In `teams.rs` both teams are in one organisation, and their people only have roles in their team's project.
+//! In `organisations.rs` each team is an organisation.
 use super::alerts::Outside;
+use super::TOGETHER;
 use super::*;
 use brigalow_core::rbac::Principal;
 use brigalow_crypto::artifact;
@@ -119,9 +120,11 @@ const OTHERS: [&str; 41] = [
 const ORGANISATION: [&str; 4] = ["organisation", "admin", "custodian", "newcomer"];
 
 impl Team {
-    /// **The first place to change.** When Payroll is a project in the same organisation, this is `B.id(0)` for both.
     pub(crate) fn org(&self) -> Uuid {
-        self.id(0)
+        match TOGETHER {
+            true => B.id(0),
+            false => self.id(0),
+        }
     }
     /// Whether this team has an organisation to itself.
     pub(crate) fn alone(&self) -> bool {
@@ -752,15 +755,24 @@ impl Fill {
             let (who, actor) = (person.who, person.actor());
             let (name, login) = (format!("{} Example", t.word(who)), t.word(who));
             let login = format!("{login}@example.test");
-            // **The second place to change.** Somebody who's `limited` gets these roles in `t.thing("project")`, and has none here
-            // or in their session, because those are for the whole organisation.
+            // What's in their session and on record here is for the whole organisation.
+            let (everywhere, here) = match person.limited() {
+                true => (&[][..], person.roles),
+                false => (person.roles, &[][..]),
+            };
             let known = self
                 .tenant
-                .remember_person(&actor, &name, Some(&login), person.roles);
+                .remember_person(&actor, &name, Some(&login), everywhere);
             known.await.unwrap();
+            let here: Vec<_> = here.iter().map(|r| (*r, t.thing("project"))).collect();
+            if !here.is_empty() {
+                let admin = t.administrator();
+                let given = self.tenant.set_project_roles(&admin, &actor, &here);
+                given.await.unwrap();
+            }
             let (secret, csrf) = (auth::random_secret(), auth::random_secret());
             let principal: Principal =
-                serde_json::from_value(self.principal(who, person.roles)).unwrap();
+                serde_json::from_value(self.principal(who, everywhere)).unwrap();
             let hash = auth::hash(&secret);
             let ends = self.now + 12 * HOUR;
             let made = self
@@ -1160,7 +1172,12 @@ impl Fill {
         let pass = (format!("brg_{}.{secret}", t.org()), String::new());
         passes.insert(t.actor("collector"), pass);
         if t.alone() {
-            let access = json!({"actor":t.actor("owner"),"roles":["approver"],"changed_by":t.actor("admin")});
+            // These are for the whole organisation, so nobody whose roles are in a project can have one.
+            let (who, role) = match TOGETHER {
+                true => ("admin", "org_admin"),
+                false => ("owner", "approver"),
+            };
+            let access = json!({"actor":t.actor(who),"roles":[role],"changed_by":t.actor("admin")});
             self.row("access", access).await;
         }
         // So that every table that has something of a team's has a row of theirs.

@@ -1,6 +1,7 @@
 //! AT-TEN-06: every table in the database has a place in one of these lists, so nobody can add one without saying who may read it.
 use super::sites::{both, A, B};
 use super::walk::{nothing_wrong, Answer};
+use super::TOGETHER;
 use std::collections::BTreeSet;
 
 /// Limited by project: a row shows if its project is one that the person has a role in, or if they sent it. Most follow the
@@ -32,10 +33,11 @@ const CLOSED: [&str; 4] = [
 ];
 const IN_CODE: &str =
     "the code checks the project, because a key that isn't found means that it's turned off";
+const ROLES: &str = "only administrators see who has which role, and a server needs them before it knows how far somebody reaches";
 const NO_FILE: &str = "it's for the whole organisation, and names no file";
 const NOT_OURS: &str = "the website's login can't read it";
 /// No rule about projects, and why.
-const WITHOUT: [(&str, &str); 21] = [
+const WITHOUT: [(&str, &str); 22] = [
     ("projects", IN_CODE),
     ("signing_keys", IN_CODE),
     ("policies", IN_CODE),
@@ -44,6 +46,7 @@ const WITHOUT: [(&str, &str); 21] = [
     ("organisations", NO_FILE),
     ("people", NO_FILE),
     ("access", NO_FILE),
+    ("project_roles", ROLES),
     ("credentials", NO_FILE),
     ("request_ids", NO_FILE),
     ("rate_limits", NO_FILE),
@@ -58,12 +61,16 @@ const WITHOUT: [(&str, &str); 21] = [
     ("ca_leaves", NOT_OURS),
     ("ca_crls", NOT_OURS),
 ];
-/// **The first thing to switch on** when the rules for projects are there: the name that `LIMITED` and `CLOSED` tables give it. Each
-/// of them then has to have it, as a rule that comes on top of the one for organisations.
-const RULE: Option<&str> = None;
-/// **The second:** what the store sets for somebody in team B who only has roles in its project. Today that's the organisation.
+/// The rule for projects that each `LIMITED` and `CLOSED` table has, on top of the one for organisations.
+const RULE: &str = "reach";
+/// What the store sets for somebody in team B who only has roles in its project.
 fn reach() -> Vec<(&'static str, String)> {
-    vec![("brigalow.org_id", B.org().to_string())]
+    vec![
+        ("brigalow.org_id", B.org().to_string()),
+        ("brigalow.reach", "limited".into()),
+        ("brigalow.projects", format!("{{{}}}", B.thing("project"))),
+        ("brigalow.person", B.actor("sender")),
+    ]
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -112,20 +119,25 @@ async fn at_ten_06_every_table_has_a_place_and_the_database_keeps_teams_apart() 
         open.iter()
             .map(|view| format!("{view} doesn't use its reader's rights")),
     );
-    if let Some(rule) = RULE {
-        // `RESTRICTIVE` comes on top of the others. Any other kind would let in whoever one of them lets in.
-        let have: Vec<String> = sqlx::query_scalar(
+    // `RESTRICTIVE` comes on top of the others. Any other kind would let in whoever one of them lets in.
+    let have: Vec<String> = sqlx::query_scalar(
             "SELECT tablename::text FROM pg_policies WHERE schemaname='brigalow' AND policyname=$1 AND permissive='RESTRICTIVE'",
         )
-        .bind(rule)
+        .bind(RULE)
         .fetch_all(&with.admin)
         .await
         .unwrap();
-        let missing = LIMITED
-            .iter()
-            .chain(&CLOSED)
-            .filter(|t| !have.iter().any(|h| h == **t));
-        wrong.extend(missing.map(|table| format!("{table} hasn't the rule {rule}")));
+    let missing = LIMITED
+        .iter()
+        .chain(&CLOSED)
+        .filter(|t| !have.iter().any(|h| h == **t));
+    wrong.extend(missing.map(|table| format!("{table} hasn't the rule {RULE}")));
+
+    // And nothing else has it, or it's in the wrong list.
+    for table in &have {
+        if !LIMITED.iter().chain(&CLOSED).any(|t| t == table) {
+            wrong.push(format!("{table} has the rule {RULE} as well"));
+        }
     }
 
     // As the website's own login, and as somebody in team B, every table with no conditions at all. Whatever a page forgets, this is
@@ -137,14 +149,19 @@ async fn at_ten_06_every_table_has_a_place_and_the_database_keeps_teams_apart() 
             .fetch_all(&with.admin)
             .await
             .unwrap();
+        // Nothing in a closed one is about a team, so in one organisation they may read no row at all.
+        let none = TOGETHER && CLOSED.contains(&table.as_str());
         let theirs = |rows: Vec<String>| {
+            if none {
+                return rows.len();
+            }
             let rows = rows.into_iter().map(|text| Answer { status: 0, text });
             rows.filter(|row| !row.marks(&A).is_empty()).count()
         };
         let here = LIMITED.contains(&table.as_str()) || CLOSED.contains(&table.as_str());
         if here && theirs(everything) == 0 {
             wrong.push(format!(
-                "the other team has nothing in {table}, so this says nothing about it"
+                "there's nothing in {table} to find, so this says nothing about it"
             ));
         }
         let mut tx = website.begin().await.unwrap();
@@ -175,7 +192,7 @@ async fn at_ten_06_every_table_has_a_place_and_the_database_keeps_teams_apart() 
                 let many = theirs(rows);
                 if many > 0 {
                     wrong.push(format!(
-                        "team B can read {many} rows of the other team's in {table}"
+                        "team B can read {many} rows in {table} that it may not"
                     ));
                 }
             }

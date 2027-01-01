@@ -5578,8 +5578,6 @@ mod hashes;
 mod intake;
 #[path = "support/kinds.rs"]
 mod kinds;
-#[path = "support/leaves.rs"]
-mod leaves;
 #[path = "support/lost.rs"]
 mod lost;
 #[path = "support/macros.rs"]
@@ -5590,6 +5588,8 @@ mod managed;
 mod marking;
 #[path = "support/operate.rs"]
 mod operate;
+#[path = "support/organisations.rs"]
+mod organisations;
 #[path = "support/owners.rs"]
 mod owners;
 #[path = "support/people.rs"]
@@ -5604,15 +5604,11 @@ mod revoked;
 mod roles;
 #[path = "support/second.rs"]
 mod second;
-#[path = "support/sites.rs"]
-mod sites;
-#[path = "support/tables.rs"]
-mod tables;
+#[path = "support/teams.rs"]
+mod teams;
 #[path = "support/timestamps.rs"]
 mod timestamps;
 #[path = "support/versions.rs"]
 mod versions;
-#[path = "support/walk.rs"]
-mod walk;
 #[path = "support/webhooks.rs"]
 mod webhooks;
