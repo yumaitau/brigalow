@@ -5,12 +5,12 @@ Made on 23 December 2026 (Australian time) by the test deployment in Azure Austr
 | File | What it is |
 | --- | --- |
 | `Get-Total.ps1`, `Get-Total-Utf8.ps1`, `Get-Total-Utf16.ps1` | Scripts uploaded to the portal, checked, sandboxed and signed. ASCII, UTF-8 with BOM, and UTF-16 |
-| `Restart-Spooler.ps1` | A script held for review, then signed after a second person approved it. Timestamped |
+| `Restart-Spooler.ps1` | A script held for review, then signed after a second account approved it. Timestamped |
 | `Get-Total-Timestamped.ps1` | A script signed automatically, with a timestamp |
 | `release-notes.txt`, `release-notes.txt.p7s` | A normal file and its detached signature, made with `brig sign` |
 | `test-root.der`, `script-publisher.der` | The public certificates |
 | `portal-results.json` | What the portal decided about each upload, and why |
-| `approval-results.json` | What happened when two people submitted scripts and approved each other's |
+| `approval-results.json` | What happened when two accounts, the owner's and a test user's, submitted scripts and approved each other's |
 | `windows-results.json` | What Windows PowerShell did with each file |
 
 ## Check it yourself

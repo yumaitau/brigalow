@@ -8,7 +8,7 @@ Two rules for everything here: security controls ship with the feature they prot
 
 - **Every phase below is built,** apart from the parts listed under [Not done](#not-done).
 - **The portal works from start to finish** on a test site in Azure, and its files have been [tested on Windows](docs/proof/windows-lab/README.md). There's no production deployment.
-- **GitHub's computers run the full test suite before every release,** in about 16 minutes. It was off from 13 to 24 December 2026. You can run it on your own computer too, with `scripts/e2e.sh`.
+- **GitHub's computers run the full test suite before a change reaches `main`,** in about 16 minutes. It was off from 13 to 24 December 2026. You can run it on your own computer too, with `scripts/e2e.sh`.
 
 ## The original phases
 

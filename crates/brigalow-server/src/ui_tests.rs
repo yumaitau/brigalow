@@ -293,7 +293,13 @@ fn the_version_people_see_is_the_one_in_the_documents() {
     assert!(changes.contains(&format!("\n| {} |", crate::VERSION)));
     // Whoever follows these gets a version they can fetch: the newest with a tag, which can be older than this one.
     let released = documents["common"]["released"].as_str().unwrap();
-    assert!(changes.contains(&format!("\n| {released} |")));
+    let row = |v: &str| {
+        let starts = format!("| {v} |");
+        changes.lines().find(|l| l.starts_with(&starts)).unwrap()
+    };
+    let waits = |v: &str| row(v).contains("| Not published yet |");
+    assert!(!waits(released));
+    assert_eq!(released != crate::VERSION, waits(crate::VERSION));
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
     for guide in [
         "guides/azure-setup.md",

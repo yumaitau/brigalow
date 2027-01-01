@@ -45,7 +45,7 @@ ASD looks for proof that a control keeps working, not only that it was switched 
 | --- | --- |
 | Which files were signed, blocked or rejected, who decided, when and why | **Audit log**, then **Download for Excel** |
 | Where each program came from | Its own page, and **Download as evidence** |
-| Proof that nobody changed those records | **Download as evidence**, then `brig audit verify brigalow-audit.jsonl`. Compare the last entry with your SIEM's copy to show that none are missing from the end |
+| That those records haven't been changed | **Download as evidence**, then `brig audit verify brigalow-audit.jsonl`. Then compare the last entry's number and hash with your SIEM's copy. Without that, someone with full control of the database could have rewritten all of it |
 | Regular access reviews, daily checks and restore tests | The records you keep from the Standard Operating Procedures |
 | Signed files being checked again when threat lists change | **Threat lists**, and `threat.found_later` in the audit log |
 | Unapproved files not running | Your own App Control test on a computer. Brigalow can't show this. [Ours](../proof/windows-lab/README.md) is an example of what to test |

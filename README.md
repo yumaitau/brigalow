@@ -13,7 +13,7 @@ Brigalow checks files, asks a person when it matters, and signs them with a key 
 | **Programs and installers** (`.exe`, `.dll`, `.msi`) | The same way. A person approves every one | Off |
 | **Anything from a build system** | The build sends only a fingerprint, and the file stays where it is. Brigalow checks who's asking and what your policy allows | On |
 
-Signing keys stay in a hardware security module (HSM), and every step goes into a log. Entries are linked, so a change shows when you compare it with a saved checkpoint or the copy in your SIEM.
+Signing keys stay in a hardware security module (HSM), and uploads, decisions, signatures and downloads go into a log. Entries are linked, so a change shows when you compare it with a saved checkpoint or the copy in your SIEM.
 
 **It's for** organisations that want only approved scripts, macros and programs to run, and for teams who want signing keys off laptops and build servers.
 
@@ -200,7 +200,7 @@ Windows marks anything you download, and the mark goes with the file when you co
 
 ![The Keys page. One certificate ends in 9 days, and another renews itself](docs/documents/images/keys.png)
 
-**See who did what.** Open **Audit log** and search for a person, file or ticket number. **Download for Excel** gives you a readable copy. **Download as evidence** gives you the exact entries, and `brig audit verify` shows whether any were changed or taken out of the middle. To show that none are missing from the end, compare the last entry with your SIEM's copy.
+**See who did what.** Open **Audit log** and search for a person, file or ticket number. **Download for Excel** gives you a readable copy. **Download as evidence** gives you the exact entries, and `brig audit verify` shows whether any were changed or taken out of the middle. Compare the last entry with your SIEM's copy too. That shows that none are missing from the end, and that nobody rebuilt the whole log.
 
 ![The audit log, with a search box above entries that say who did what and when](docs/documents/images/audit-log.png)
 
@@ -251,7 +251,7 @@ To undo steps 2 and 3 on a test computer, run `Set-ExecutionPolicy RemoteSigned 
 
 ### On real Windows computers
 
-On 24 December 2026 we built a small Windows network with five computers and five made-up accounts. With scripts of our own, we used those accounts to upload, review, sign, share and run files through the test site, which signs with an HSM key. Nobody outside the project took part. [Everything that happened, with pictures](docs/proof/windows-lab/README.md)
+On 24 December 2026 we built a small Windows network with five computers and five made-up accounts. We used those accounts ourselves, mostly with scripts, to upload, review, sign, share and run files through the test site, which signs with an HSM key. Nobody outside the project took part. [Everything that happened, with pictures](docs/proof/windows-lab/README.md)
 
 | | Signed | Unsigned or altered |
 | --- | --- | --- |
@@ -379,7 +379,7 @@ To check an audit log you've downloaded:
 cargo run -p brig -- audit verify brigalow-audit.jsonl
 ```
 
-This shows whether entries were changed or removed from the middle. With a PKCS#11 HSM you can also [sign checkpoints](docs/operations.md#signed-audit-checkpoints), which show whether any are missing from the end.
+This shows whether entries were changed or removed from the middle. With a PKCS#11 HSM you can also [sign checkpoints](docs/operations.md#signed-audit-checkpoints), which show whether any are missing from the end. Neither the file by itself nor this command shows that the whole log was rebuilt. Compare the last entry with your SIEM's copy for that.
 
 ## Licence
 

@@ -5,7 +5,7 @@ Brigalow holds the authority to put your organisation's name on a script, an Off
 | Question | Answer |
 |---|---|
 | Can someone steal the signing key? | It's made in an HSM and marked non-exportable. Brigalow can use it but can't read it |
-| Can one person get a risky file signed alone? | No. Someone other than the author has to approve it |
+| Can one person get a risky file signed alone? | Not with one account: whoever sends a file can't approve it. One person with two accounts can, and so can an approver whose build sends their own script. Section 5 has both |
 | Can an administrator override a block? | No. There's no such feature |
 | Can someone hide what they did? | The audit log can't be edited through Brigalow, and a copy goes to your SIEM |
 | What if a check fails or times out? | The file isn't signed |
@@ -31,7 +31,7 @@ Be clear about these with anyone relying on it.
 | Principle | What it means here |
 |---|---|
 | **Fail closed** | A missing, late, mismatched or incomplete check never leads to a signature. There's no fallback to a weaker key |
-| **Two people for a risky file** | Whoever sends a file can't approve it. Key custodians can't upload or approve. Nobody can change their own access. One person is enough for some other things: a custodian for keys, and an administrator for policies, API tokens and other people's access |
+| **Two people for a risky file** | Whoever sends a file can't approve it. Key custodians can't upload or approve. Nobody can change their own access. One person is enough for some other things: a custodian for keys, an administrator or project administrator for policies, and an administrator for API tokens and other people's access |
 | **Evidence, then decision** | The sandbox rates what it finds, before the script runs. Brigalow turns those ratings into sign, review or block, and checks the report belongs to this file |
 | **Least privilege** | Brigalow's Azure identity can read and sign with keys, fetch its images, start and delete sandboxes, and add audit entries. If you turn on email, it can send from one mailbox. It can't change, copy or delete keys |
 | **Nothing sent is trusted** | Every request is checked again on the server, whatever the page showed |
@@ -99,7 +99,7 @@ The last column names the automated test for each threat, where there is one. Gi
 | A script that only reads collects details about computers and people | It can print them, but saving or sending them needs a person. Windows commands need one too, unless you choose to trust 40 that only read | Whoever runs the script can see what they could already see | AT-SCR-17 |
 | A script attacks the sandbox | No way out, no Azure identity, no rights, one use, then deleted | A flaw in Azure's container isolation | AT-SCR-06, and a probe on Azure |
 | A fake or replayed scan result | Each report is tied to one upload by a random number and the file's fingerprint. Scanning finishes before the script runs | A file that takes over the scanner itself could fake a clean report | AT-SCR-05 |
-| Someone goes around the checks and asks for a signature directly | The portal's key refuses anything that didn't come through the portal | Someone with an administrator's help: a policy for bare fingerprints can skip approval, with a different key | AT-SCR-04 |
+| Someone goes around the checks and asks for a signature directly | The portal's key refuses anything that didn't come through the portal | An administrator, alone, if a key for bare fingerprints is active: they can make a policy that skips approval. It's a different key | AT-SCR-04 |
 | A hostile website open in a reviewer's browser | It can't put Brigalow in a frame, send a form for them, read a page, load its files or keep hold of a window it opened. Browsers remember for a year to use only HTTPS for this address | A convincing copy of the sign-in page. Your sign-in service's own protections apply | AT-WEB-01 |
 | A stolen session | Secure cookies, one hour at most, and pages that can't run outside code | A session used on the person's own computer | AT-WEB-01 |
 | Someone pretends to be a trusted build pipeline | The build system signs each identity. It has to match the exact project, its permanent number, the branch and more, and it lasts minutes | Anyone who can change that branch can send files, which still go through the checks. Protect the branch: Brigalow can't see whether it is, and says so where it lists these builds. Azure DevOps identities could also be reused by any service the pipeline sends one to | AT-ID-02, AT-ID-06, AT-ID-07, AT-SCR-11 |
@@ -229,7 +229,7 @@ The installation needs it, to make the first policies before anyone has a role. 
 | Fingerprints | SHA-256 |
 | Signature format | Microsoft Authenticode, in CMS (PKCS #7), for scripts, programs and installers. Installers also get `MsiDigitalSignatureEx`, which covers the names, sizes and times of what's inside. Office macros use Microsoft's V3 macro signature |
 | Timestamps | RFC 3161, from one service whose certificate is pinned |
-| Connections | HTTPS or TLS with certificate checking, with two exceptions inside your own network in Azure. Files go to the sandbox over plain HTTP, through a network that only Brigalow can use. Set-up jobs encrypt their connection to the database, but don't check its certificate |
+| Connections | HTTPS or TLS with certificate checking, with three exceptions inside Azure. HTTPS from browsers ends at Azure's own front door for the site, which passes requests on to Brigalow over plain HTTP. Files go to the sandbox over plain HTTP, and only Brigalow's own network can reach it. Set-up jobs encrypt their connection to the database, but don't check its certificate |
 | Audit chain | SHA-256 over a standard form of each entry (RFC 8785) |
 
 Brigalow doesn't contain any home-made cryptography. It uses published Rust libraries and the HSM.

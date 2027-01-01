@@ -89,7 +89,7 @@ Brigalow doesn't sign whatever it's given. Every script goes through the same ch
 | Result | What Brigalow does | Example |
 |---|---|---|
 | Harmless | Waits for a reviewer at a new site. You can choose to have these signed straight away | A script that lists large files |
-| Risky | Waits for a reviewer, who can't be the author | A script that restarts a service |
+| Risky | Waits for a reviewer, who can't be whoever sent it | A script that restarts a service |
 | Dangerous | Blocks it. Nobody can override that | A script that downloads code and runs it |
 
 Restarting a service isn't wrong. It just means a person should look first.
@@ -317,7 +317,7 @@ Choose the version that fits your listener.
 ::: say
 "Scripts are small programs our IT people write to get work done. They're powerful, so attackers like them too. Today a computer can't tell our scripts from an attacker's.
 
-With Brigalow, each script is checked for malware, read by a set of rules and tried out in a sealed computer. Then a second person, who can't be the author, reads it. If we choose to, we can let the harmless ones through without that. Dangerous ones are blocked, and nobody can wave them through.
+With Brigalow, each script is checked for malware, read by a set of rules and tried out in a sealed computer. Then a second person, who can't be the one who sent it, reads it. If we choose to, we can let the harmless ones through without that. Dangerous ones are blocked, and nobody can wave them through.
 
 Approved scripts get a digital seal. The key that makes the seal is locked in special hardware in Australia, and can't be copied. Everything is written to a log. Our security team gets its own copy, so a change to the log would show.
 
@@ -350,7 +350,7 @@ Cover these points in order:
 # Questions people ask
 
 **Can an administrator get a bad file signed?**
-Not by themselves. Administrators can't override a block, and nobody can approve their own upload. Two people working together could approve a risky file, and the audit log would name them both. Anyone with full control of the Azure subscription could change Brigalow itself, so limit who has that.
+Not with one account. Administrators can't override a block, and nobody can approve their own upload. Two people working together, or one person with two accounts, could get a risky file approved. The audit log would name both accounts. Anyone with full control of the Azure subscription could change Brigalow itself, so limit who has that.
 
 **What if we sign something we shouldn't have?**
 The signed copy keeps working, because computers check signatures without contacting Brigalow. Tell your security team straight away. They can remove it from the places it was shared, block it with App Control or, as a last resort, stop trusting the certificate. The last option affects everything signed with it.

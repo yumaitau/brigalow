@@ -9,9 +9,9 @@ On 29 December 2026 we installed Brigalow in Azure Australia East by following t
 | What we did | What happened |
 |---|---|
 | Installed it by the guide, copying its commands | A working site with an active signing key in 28 minutes. Nothing had to be worked around |
-| Signed two new people in through Microsoft, in a browser, each with a one-time code | Both got in. Neither was asked for an administrator's approval |
+| Signed two new test accounts in through Microsoft, in a browser, each with a one-time code | Both got in. Neither was asked for an administrator's approval |
 | A developer sent an ordinary script, one that restarts a service, and one that downloads code and runs it | The third was blocked, with the line and how to fix it. The others waited for somebody else. The developer couldn't approve their own |
-| A second person approved two | Signed in seconds. `brig verify` accepted both copies, and refused one we changed afterwards |
+| A second test account approved two | Signed in seconds. `brig verify` accepted both copies, and refused one we changed afterwards |
 | Withdrew a signed script | Nobody could download it, and its page said who stopped it and why |
 | Ran `Send-ForSigning.ps1 -Pipeline` as Azure DevOps runs it, with a stand-in for Azure DevOps's identity service | Another branch was refused. On `main`, the build stopped while three files waited. Once they were approved, the next build passed and collected all three |
 | Took the vault's private address away, then tried to upgrade | The upgrade stopped before changing anything, and the site kept running |

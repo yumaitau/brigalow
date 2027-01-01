@@ -30,12 +30,12 @@ PowerShell scripts run much of a Windows organisation, and attackers use them to
 | F1 | People upload PowerShell scripts in a browser, or from a pipeline | 5 |
 | F2 | Every script is scanned for malware, read by rules, and run in isolation before a decision | 5 |
 | F3 | Harmless scripts are signed without waiting for a person | 5 |
-| F4 | Risky scripts need approval from someone other than the author | 5, 6 |
+| F4 | Risky scripts need approval from someone other than whoever sent them | 5, 6 |
 | F5 | Dangerous files can't be signed by anyone | 5 |
 | F6 | A rejection says who, when and why | 5 |
 | F7 | Signatures are standard and work on Windows without extra software | 6 |
 | F8 | Administrators manage people and roles, and what they can upload | 9 |
-| F9 | Every action is recorded, searchable and exportable | 10 |
+| F9 | Uploads, decisions, signatures, downloads and changes are recorded, searchable and exportable | 10 |
 | F10 | The audit log can go to a SIEM | 8, 10 |
 | F11 | People are emailed when something needs them, and reminded | 8, 11 |
 | F12 | Uploads are compared with threat lists, and again after signing | 5, 8 |
@@ -316,7 +316,7 @@ This is also how to sign a program bigger than 50 MB, using `signtool`, `osslsig
 | `access` | Roles and file types given in Brigalow, and blocks | Yes, by administrators |
 | `people` | Names and sign-ins, to show on pages | Updated at sign-in |
 | `credentials` | Hashes of sessions and API tokens | Can be revoked. Sessions are deleted 30 days after they end |
-| `audit_entries` | Everything that happened | Add only |
+| `audit_entries` | What was done, and by whom. The *Administrator Guide*, guide 5, says what's left out | Add only |
 | `event_feeds` | The last entry each SIEM accepted | Yes, by the feed |
 | `outbox`, `mail_status` | Emails waiting to go, and whether sending works | Yes, by the scheduler |
 | `threat_feeds`, `indicators`, `techniques` | Each list, and how far it has got | Yes, as each list says |

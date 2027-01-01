@@ -58,7 +58,7 @@
     },
     "evidence": {
       "file": "Test-Evidence", "title": "Test Evidence", "sharing": "Public. The people and accounts were made for the test, and are deleted", "kicker": "What we tested, with pictures", "part": "Section",
-      "subtitle": "What happened when people used Brigalow on real Windows computers, in Office and in Azure, and what hasn't been tested.",
+      "subtitle": "What happened when we tested Brigalow on real Windows computers, in Office and in Azure, and what hasn't been tested.",
       "audience": "Assessors, security teams and decision makers",
       "about": "Section 1 has the answers most people want. The rest shows how we got them. We ran every test ourselves, so treat this as a starting point and repeat what matters to you on your own computers."
     }
