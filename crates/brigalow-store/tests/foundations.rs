@@ -38,29 +38,34 @@ fn options(user: &str, variable: &str) -> PgConnectOptions {
 
 static DB_SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// The website's own login. Tests run in any order, so whichever comes first makes it.
+async fn website_login(admin: &PgPool) {
+    let password =
+        std::fs::read_to_string(std::env::var("BRIGALOW_TEST_APP_PASSWORD_FILE").unwrap()).unwrap();
+    let sql: String = sqlx::query_scalar("SELECT format('CREATE ROLE brigalow_runtime LOGIN IN ROLE brigalow_app PASSWORD %L', $1::text)")
+        .bind(&password).fetch_one(admin).await.unwrap();
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='brigalow_runtime')",
+    )
+    .fetch_one(admin)
+    .await
+    .unwrap();
+    if !exists {
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(admin)
+            .await
+            .map_err(|_| "cannot provision test login")
+            .unwrap();
+    }
+}
+
 #[tokio::test]
 async fn at_ten_01_store_isolation_and_atomic_audit() {
     let _guard = DB_SERIAL.lock().await;
     let admin_options = options("postgres", "BRIGALOW_TEST_ADMIN_PASSWORD_FILE");
     let admin = PgPool::connect_with(admin_options.clone()).await.unwrap();
     MIGRATOR.run(&admin).await.unwrap();
-    let password =
-        std::fs::read_to_string(std::env::var("BRIGALOW_TEST_APP_PASSWORD_FILE").unwrap()).unwrap();
-    let sql: String = sqlx::query_scalar("SELECT format('CREATE ROLE brigalow_runtime LOGIN IN ROLE brigalow_app PASSWORD %L', $1::text)")
-        .bind(&password).fetch_one(&admin).await.unwrap();
-    let exists: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='brigalow_runtime')",
-    )
-    .fetch_one(&admin)
-    .await
-    .unwrap();
-    if !exists {
-        sqlx::query(sqlx::AssertSqlSafe(sql))
-            .execute(&admin)
-            .await
-            .map_err(|_| "cannot provision test login")
-            .unwrap();
-    }
+    website_login(&admin).await;
     let app_options = options("brigalow_runtime", "BRIGALOW_TEST_APP_PASSWORD_FILE");
     let store = Store::connect(app_options.clone()).await.unwrap();
     assert!(matches!(
@@ -1696,5 +1701,608 @@ async fn a_connection_that_goes_quiet_is_given_up_on() {
     let closed = tokio::time::timeout(Duration::from_secs(90), far.close()).await;
     assert!(closed.is_ok(), "a lost connection still has its place");
     near.close().await;
+    admin.close().await;
+}
+
+/// Every table that the website can reach has a place here. Somebody who adds one has to say whether people in one project may see
+/// all of it. See migration 0043.
+const BY_PROJECT: [&str; 15] = [
+    "approval_decisions",
+    "changed_minds",
+    "file_holds",
+    "file_owners",
+    "files_due",
+    "fingerprints",
+    "folder_files",
+    "folders",
+    "late_matches",
+    "rechecks",
+    "script_intakes",
+    "script_observables",
+    "script_readings",
+    "sign_requests",
+    "still_needed",
+];
+/// Nothing in these says which project it's about.
+const CLOSED: [&str; 4] = [
+    "audit_checkpoints",
+    "audit_entries",
+    "outbox",
+    "webhook_outbox",
+];
+/// No rule of their own, and why not.
+const NO_RULE: [(&str, &str); 22] = [
+    ("access", "about people, and names no file"),
+    ("ca_crls", "the website can't read it"),
+    ("ca_leaves", "the website can't read it"),
+    ("ca_profiles", "the website can't read it"),
+    ("credentials", "about people, and names no file"),
+    ("event_feeds", "how far a SIEM has got"),
+    ("indicators", "what threat lists say"),
+    ("mail_status", "whether email works"),
+    ("organisations", "its name"),
+    ("people", "about people, and names no file"),
+    (
+        "policies",
+        "checked in the program, because no row means that a policy is gone",
+    ),
+    (
+        "policy_proposals",
+        "checked in the program, with the policies",
+    ),
+    ("project_roles", "about people, and names no file"),
+    ("projects", "checked in the program, with the keys"),
+    ("rate_limits", "counts, and names no file"),
+    ("release_windows", "checked in the program, with the keys"),
+    ("request_ids", "random numbers"),
+    ("retention_changes", "one rule for everybody"),
+    ("review_periods", "one rule for everybody"),
+    (
+        "signing_keys",
+        "checked in the program, because no row means that a key is off",
+    ),
+    ("techniques", "what threat lists say"),
+    ("threat_feeds", "how threat lists are doing"),
+];
+
+/// What the database does by itself, whatever a page forgets.
+#[tokio::test]
+async fn at_team_07_the_database_keeps_people_to_their_own_projects() {
+    use brigalow_core::rbac::{Principal, Reach, Role};
+    use brigalow_store::Why;
+    use sqlx::Row;
+    let _guard = DB_SERIAL.lock().await;
+    let admin = PgPool::connect_with(options("postgres", "BRIGALOW_TEST_ADMIN_PASSWORD_FILE"))
+        .await
+        .unwrap();
+    MIGRATOR.run(&admin).await.unwrap();
+    website_login(&admin).await;
+    // Every table has a place, and the ones with a rule have it.
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT tablename::text FROM pg_tables WHERE schemaname='brigalow' ORDER BY 1",
+    )
+    .fetch_all(&admin)
+    .await
+    .unwrap();
+    let mut known: Vec<&str> = BY_PROJECT.into_iter().chain(CLOSED).collect();
+    known.extend(NO_RULE.map(|(table, _)| table));
+    known.sort_unstable();
+    assert_eq!(
+        tables, known,
+        "say what people in one project may see of a new table"
+    );
+    type Rule = (String, String, Option<String>);
+    let rules: Vec<Rule> = sqlx::query_as(
+        "SELECT tablename::text, qual, with_check FROM pg_policies WHERE schemaname='brigalow' AND policyname='reach'
+           AND permissive='RESTRICTIVE' AND cmd='ALL' AND roles='{brigalow_app}' ORDER BY 1",
+    )
+    .fetch_all(&admin)
+    .await
+    .unwrap();
+    let mut ruled: Vec<&str> = BY_PROJECT.into_iter().chain(CLOSED).collect();
+    ruled.sort_unstable();
+    assert_eq!(
+        rules.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
+        ruled
+    );
+    for (table, rule, check) in &rules {
+        // Without a check of its own, a rule goes for what's written as well.
+        assert!(check.is_none(), "{table}");
+        // Each setting is read once for a query. Read for every row, a list of 100,000 files takes over 50 times as long.
+        let once = [
+            "SELECT (COALESCE(current_setting(",
+            "SELECT (current_setting(",
+            "SELECT (NULLIF(current_setting(",
+            "SELECT current_setting(",
+        ];
+        let plain = once.iter().fold(rule.clone(), |r, o| r.replace(o, "ONCE("));
+        assert!(
+            rule.contains("current_setting(") && !plain.contains("current_setting("),
+            "{table}: {rule}"
+        );
+    }
+    let views: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT c.relname::text, coalesce(c.reloptions::text[] @> '{security_invoker=true}', false) FROM pg_class c
+         JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='brigalow' AND c.relkind='v'",
+    )
+    .fetch_all(&admin)
+    .await
+    .unwrap();
+    assert!(
+        views.len() >= 4 && views.iter().all(|(_, own_rights)| *own_rights),
+        "{views:?}"
+    );
+
+    // Payroll and Finance each have a row in every table that has a rule.
+    let store = Store::connect(options(
+        "brigalow_runtime",
+        "BRIGALOW_TEST_APP_PASSWORD_FILE",
+    ))
+    .await
+    .unwrap();
+    let org = Uuid::new_v4();
+    sqlx::query("INSERT INTO brigalow.organisations VALUES ($1,'teams')")
+        .bind(org)
+        .execute(&admin)
+        .await
+        .unwrap();
+    let all = store.whole(org, Why::Tests);
+    let (mut projects, mut files, mut folders) = (vec![], vec![], vec![]);
+    for (name, who) in [("Payroll", "pat"), ("Finance", "fay")] {
+        let project = all.create_project("fixture", name).await.unwrap();
+        let (key, policy, file, folder) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let statements = [
+            "INSERT INTO brigalow.signing_keys (org_id,id,project_id) VALUES ($1,$2,$3)",
+            "INSERT INTO brigalow.policies (org_id,id,project_id,key_id) VALUES ($1,$4,$3,$2)",
+            "INSERT INTO brigalow.folders (org_id,id,project_id,owner,name,expected) VALUES ($1,$6,$3,$7,'f',1)",
+            "INSERT INTO brigalow.script_intakes (org_id,id,project_id,submitter,content,state,record) VALUES ($1,$5,$3,$7,'x','submitted',
+                 jsonb_build_object('id',$5::uuid,'project',$3::uuid,'state','submitted','name','a.ps1'))",
+            "INSERT INTO brigalow.sign_requests (org_id,id,project_id,policy_id,state,record) VALUES ($1,$5,$3,$4,'signed',
+                 jsonb_build_object('submission',jsonb_build_object('request_id',$5::uuid,'policy',$4::uuid),'project',$3::uuid,'state','signed','requester',$7::text))",
+            "INSERT INTO brigalow.rechecks (org_id,intake_id,kit) VALUES ($1,$5,'k')",
+            "INSERT INTO brigalow.fingerprints (org_id,intake_id,value) VALUES ($1,$5,decode(repeat('ab',32),'hex'))",
+            "INSERT INTO brigalow.file_owners (org_id,intake_id,owner,given_by,handover) VALUES ($1,$5,'x','y',$5)",
+            "INSERT INTO brigalow.still_needed (org_id,intake_id,said_by,reason) VALUES ($1,$5,'x','y')",
+            "INSERT INTO brigalow.files_due (org_id,intake_id,key_id,due_at,own) VALUES ($1,$5,$2,now(),true)",
+            "INSERT INTO brigalow.file_holds (org_id,intake_id,held,reason,changed_by) VALUES ($1,$5,true,'x','y')",
+            "INSERT INTO brigalow.script_readings (org_id,intake_id,reading) VALUES ($1,$5,'{}')",
+            "INSERT INTO brigalow.script_observables (org_id,intake_id,kind,value) VALUES ($1,$5,'domain','x.test')",
+            "INSERT INTO brigalow.late_matches (org_id,intake_id,match) VALUES ($1,$5,'{}')",
+            "INSERT INTO brigalow.approval_decisions (org_id,request_id,actor,decision) VALUES ($1,$5,'x','approve')",
+            "INSERT INTO brigalow.changed_minds (org_id,request_id,actor,reason) VALUES ($1,$5,'x','y')",
+            "INSERT INTO brigalow.folder_files (org_id,folder_id,path,intake_id) VALUES ($1,$6,'a.ps1',$5)",
+            "INSERT INTO brigalow.outbox (org_id,id,reason,actor,kind,subject) VALUES ($1,$5,$7,$7,'test','x')",
+            "INSERT INTO brigalow.webhook_outbox (org_id,id,event,project_id,request_id) VALUES ($1,$5,'x',$3,$5)",
+            "INSERT INTO brigalow.audit_checkpoints (org_id,seq,record) SELECT $1,max(seq),'{}' FROM brigalow.audit_entries WHERE org_id=$1",
+        ];
+        for sql in statements {
+            // Each uses only some of these, and Postgres wants to know what the others are.
+            let sql = format!("WITH k AS (SELECT $1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::uuid,$7::text) {sql}");
+            sqlx::query(sqlx::AssertSqlSafe(sql))
+                .bind(org)
+                .bind(key)
+                .bind(project)
+                .bind(policy)
+                .bind(file)
+                .bind(folder)
+                .bind(who)
+                .execute(&admin)
+                .await
+                .unwrap();
+        }
+        projects.push(project);
+        files.push(file);
+        folders.push(folder);
+    }
+    let sender: Option<String> =
+        sqlx::query_scalar("SELECT sender FROM brigalow.sign_requests WHERE id=$1")
+            .bind(files[0])
+            .fetch_one(&admin)
+            .await
+            .unwrap();
+    assert_eq!(
+        sender.as_deref(),
+        Some("pat"),
+        "the database fills it in itself"
+    );
+
+    // The website's own login, asking for everything there is with no conditions at all.
+    let app = PgPool::connect_with(options(
+        "brigalow_runtime",
+        "BRIGALOW_TEST_APP_PASSWORD_FILE",
+    ))
+    .await
+    .unwrap();
+    let counts = |settings: Vec<(&'static str, String)>| {
+        let app = app.clone();
+        async move {
+            let mut tx = app.begin().await.unwrap();
+            for (name, value) in settings {
+                sqlx::query("SELECT set_config($1,$2,true)")
+                    .bind(name)
+                    .bind(value)
+                    .execute(&mut *tx)
+                    .await
+                    .unwrap();
+            }
+            let mut out = vec![];
+            for table in BY_PROJECT.into_iter().chain(CLOSED) {
+                let column = match table {
+                    "approval_decisions" | "changed_minds" => "request_id",
+                    "folders" | "script_intakes" | "sign_requests" | "outbox"
+                    | "webhook_outbox" => "id",
+                    "folder_files" => "intake_id",
+                    "audit_entries" | "audit_checkpoints" => "NULL::uuid",
+                    _ => "intake_id",
+                };
+                let sql = format!("SELECT {column} AS id FROM brigalow.{table}");
+                let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .fetch_all(&mut *tx)
+                    .await
+                    .unwrap();
+                let ids: Vec<Option<Uuid>> = rows.iter().map(|r| r.get("id")).collect();
+                out.push((table, ids));
+            }
+            out
+        }
+    };
+    let reach = |how: &str, projects: &str, person: &str| {
+        vec![
+            ("brigalow.org_id", org.to_string()),
+            ("brigalow.reach", how.to_string()),
+            ("brigalow.projects", projects.to_string()),
+            ("brigalow.person", person.to_string()),
+        ]
+    };
+    // A server from before this never says how far it reaches, and sees both. So does this one when it asks for everything.
+    let old = counts(vec![("brigalow.org_id", org.to_string())]).await;
+    assert!(
+        old.iter()
+            .all(|(table, ids)| ids.len() >= 2 || *table == "audit_checkpoints"),
+        "{old:?}"
+    );
+    assert_eq!(counts(reach("all", "", "")).await, old);
+    // One that was told nothing finds nothing. Nor does a word that nobody knows.
+    for how in ["none", "", "everything"] {
+        for (table, ids) in counts(reach(how, &format!("{{{}}}", projects[0]), "pat")).await {
+            assert!(ids.is_empty(), "{table} with {how:?}");
+        }
+    }
+    // Finance's approver finds only Finance, in every table. Its author finds their own, and somebody else nothing.
+    let only = format!("{{{}}}", projects[1]);
+    for (to, who, found) in [
+        (only.as_str(), "lee", 1),
+        ("{}", "fay", 1),
+        ("{}", "lee", 0),
+        ("", "", 0),
+    ] {
+        for (table, ids) in counts(reach("limited", to, who)).await {
+            let wanted = if CLOSED.contains(&table) { 0 } else { found };
+            assert_eq!(ids.len(), wanted, "{table} for {who:?}");
+            assert!(
+                !ids.contains(&Some(files[0])) && !ids.contains(&Some(folders[0])),
+                "{table}"
+            );
+        }
+    }
+    // Nothing of a transaction is left for the next one on the same connection.
+    let one = app.acquire().await.unwrap();
+    drop(one);
+    // Nobody can write over a row they can't see, or put one in somebody else's project.
+    let mut tx = app.begin().await.unwrap();
+    for (name, value) in reach("limited", &only, "fay") {
+        sqlx::query("SELECT set_config($1,$2,true)")
+            .bind(name)
+            .bind(value)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+    }
+    let changed = sqlx::query("UPDATE brigalow.rechecks SET kit='mine' WHERE intake_id=ANY($1)")
+        .bind(&files)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(changed.rows_affected(), 1);
+    let theirs = sqlx::query("INSERT INTO brigalow.fingerprints (org_id,intake_id,value) VALUES ($1,$2,decode(repeat('cd',32),'hex'))")
+        .bind(org)
+        .bind(files[0])
+        .execute(&mut *tx)
+        .await;
+    assert!(theirs.is_err());
+    drop(tx);
+
+    // The two ways to ask. A connection of this server starts at nothing.
+    assert_eq!(store.starts_at().await.unwrap(), "none");
+    let person = |actor: &str, in_projects: &[(Uuid, Role)]| Principal {
+        org_id: org,
+        actor: actor.into(),
+        credential_owner: None,
+        roles: vec![],
+        scope: None,
+        human: true,
+        claims: Default::default(),
+        in_projects: in_projects.iter().map(|(p, r)| (*p, vec![*r])).collect(),
+    };
+    let lee = person("lee", &[(projects[1], Role::Approver)]);
+    assert!(matches!(lee.reach(), Reach::Only { .. }));
+    let as_lee = store.acting_for(&lee);
+    assert!(
+        as_lee.intake_only(files[0]).await.is_err()
+            || as_lee.intake_only(files[0]).await.unwrap().is_none()
+    );
+    assert_eq!(
+        as_lee.find(ObjectKind::Request, files[0]).await.unwrap(),
+        None
+    );
+    assert_eq!(
+        as_lee.find(ObjectKind::Request, files[1]).await.unwrap(),
+        Some(files[1])
+    );
+    // What a limited person does still goes in the log, which they can't read, and its chain stays whole.
+    let entry = as_lee
+        .record("lee", "script.read", "x", serde_json::Value::Null)
+        .await
+        .unwrap();
+    assert!(
+        as_lee
+            .find(ObjectKind::Request, files[0])
+            .await
+            .unwrap()
+            .is_none(),
+        "limited again"
+    );
+    let mut chain = Verifier::default();
+    let log = all.audit_page(0, 1000).await.unwrap();
+    log.iter().for_each(|e| chain.push(e).unwrap());
+    assert_eq!(log.last().unwrap().entry_hash, entry.entry_hash);
+    // The same bytes are in both projects. Whoever asks for everything finds both, and only that way can it be asked.
+    assert_eq!(all.copies(files[1]).await.unwrap().len(), 2);
+
+    // Roles in projects: who gives them, which ones, and what signing in does to them.
+    for who in ["kim", "priya"] {
+        all.remember_person(who, who, None, &[]).await.unwrap();
+    }
+    let give = |by: &'static str, roles: Vec<(Role, Uuid)>| {
+        let all = all.clone();
+        async move { all.set_project_roles(by, "kim", &roles).await }
+    };
+    assert!(
+        matches!(give("kim", vec![]).await, Err(Error::Forbidden)),
+        "nobody gives themselves one"
+    );
+    for role in [Role::OrgAdmin, Role::KeyCustodian] {
+        assert!(matches!(
+            give("priya", vec![(role, projects[0])]).await,
+            Err(Error::Invalid)
+        ));
+    }
+    let nowhere = vec![(Role::Approver, Uuid::new_v4())];
+    assert!(matches!(give("priya", nowhere).await, Err(Error::NotFound)));
+    assert_eq!(all.waiting_for_access().await.unwrap(), 2);
+    give("priya", vec![(Role::Approver, projects[0])])
+        .await
+        .unwrap();
+    assert_eq!(
+        all.waiting_for_access().await.unwrap(),
+        1,
+        "only priya waits now"
+    );
+    let now = i64::from(i32::MAX);
+    let signs_in = |roles: Vec<(Role, Uuid)>| {
+        let all = all.clone();
+        async move {
+            all.remember_sign_in("kim", "kim", true, None, (&[], &roles), false, now)
+                .await
+                .unwrap();
+            let roles = all.project_roles("kim").await.unwrap();
+            roles
+                .iter()
+                .map(|r| (r.role, r.project, r.from_group))
+                .collect::<Vec<_>>()
+        }
+    };
+    let given = (Role::Approver, projects[0], false);
+    let from = (Role::Auditor, projects[1], true);
+    let mut both = signs_in(vec![
+        (Role::Auditor, projects[1]),
+        (Role::Auditor, Uuid::new_v4()),
+        (Role::OrgAdmin, projects[1]),
+    ])
+    .await;
+    both.sort_by_key(|r| r.2);
+    assert_eq!(
+        both,
+        [given, from],
+        "a project that isn't here and a role that doesn't fit are left out"
+    );
+    // The group is gone. What an administrator gave stays, and the other way round.
+    assert_eq!(signs_in(vec![]).await, [given]);
+    signs_in(vec![(Role::Auditor, projects[1])]).await;
+    give("priya", vec![]).await.unwrap();
+    let left = all.project_roles("kim").await.unwrap();
+    assert_eq!(
+        left.iter().map(|r| r.from_group).collect::<Vec<_>>(),
+        [true]
+    );
+    let who = all.approvers().await.unwrap();
+    assert!(who.of(projects[0]).next().is_none());
+    give("priya", vec![(Role::Approver, projects[0])])
+        .await
+        .unwrap();
+    let who = all.approvers().await.unwrap();
+    assert_eq!(who.of(projects[0]).collect::<Vec<_>>(), ["kim"]);
+    assert!(who.of(projects[1]).next().is_none());
+    let users = all.users().await.unwrap();
+    let kim = users.iter().find(|u| u.actor == "kim").unwrap();
+    assert!(kim.roles().is_empty() && kim.has_a_role() && kim.projects.len() == 2);
+
+    app.close().await;
+    store.close().await;
+    admin.close().await;
+}
+
+/// Requests from before migration 0043 get their sender afterwards, a few at a time. Until then the rule reads the record.
+#[tokio::test]
+async fn at_team_08_an_upgrade_fills_in_who_sent_old_requests() {
+    let _guard = DB_SERIAL.lock().await;
+    let admin = PgPool::connect_with(options("postgres", "BRIGALOW_TEST_ADMIN_PASSWORD_FILE"))
+        .await
+        .unwrap();
+    MIGRATOR.run(&admin).await.unwrap();
+    website_login(&admin).await;
+    let org = Uuid::new_v4();
+    sqlx::query("INSERT INTO brigalow.organisations VALUES ($1,'old')")
+        .bind(org)
+        .execute(&admin)
+        .await
+        .unwrap();
+    let (project, key, policy, id) = (
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+    );
+    for sql in [
+        "INSERT INTO brigalow.projects VALUES ($1,$2,'p')",
+        "INSERT INTO brigalow.signing_keys (org_id,id,project_id) VALUES ($1,$3,$2)",
+        "INSERT INTO brigalow.policies (org_id,id,project_id,key_id) VALUES ($1,$4,$2,$3)",
+        "INSERT INTO brigalow.sign_requests (org_id,id,project_id,policy_id,state,record) SELECT $1,$5,$2,$4,'signed',
+             jsonb_build_object('submission',jsonb_build_object('request_id',$5::uuid,'policy',$4::uuid),'project',$2::uuid,'state','signed','requester','pat')",
+    ] {
+        let sql = format!("WITH k AS (SELECT $1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid) {sql}");
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(org)
+            .bind(project)
+            .bind(key)
+            .bind(policy)
+            .bind(id)
+            .execute(&admin)
+            .await
+            .unwrap();
+    }
+    sqlx::query("UPDATE brigalow.sign_requests SET sender=NULL WHERE id=$1")
+        .bind(id)
+        .execute(&admin)
+        .await
+        .unwrap();
+    let store = Store::connect(options(
+        "brigalow_runtime",
+        "BRIGALOW_TEST_APP_PASSWORD_FILE",
+    ))
+    .await
+    .unwrap();
+    let pat = |actor: &str| brigalow_core::rbac::Principal {
+        org_id: org,
+        actor: actor.into(),
+        credential_owner: None,
+        roles: vec![],
+        scope: None,
+        human: true,
+        claims: Default::default(),
+        in_projects: Default::default(),
+    };
+    let sees = |actor: &str| {
+        let tenant = store.acting_for(&pat(actor));
+        async move {
+            tenant
+                .find(ObjectKind::Request, id)
+                .await
+                .unwrap()
+                .is_some()
+        }
+    };
+    assert!(sees("pat").await && !sees("fay").await);
+    let tool = brigalow_store::admin::Admin::connect(options(
+        "postgres",
+        "BRIGALOW_TEST_ADMIN_PASSWORD_FILE",
+    ))
+    .await
+    .unwrap();
+    tool.migrate().await.unwrap();
+    let sender: Option<String> =
+        sqlx::query_scalar("SELECT sender FROM brigalow.sign_requests WHERE id=$1")
+            .bind(id)
+            .fetch_one(&admin)
+            .await
+            .unwrap();
+    assert_eq!(sender.as_deref(), Some("pat"));
+    assert!(sees("pat").await && !sees("fay").await);
+    tool.close().await;
+    store.close().await;
+    admin.close().await;
+}
+
+/// An upgrade while the old server is still answering. A page that holds one table and asks for another gets it, and so does the
+/// upgrade afterwards.
+#[tokio::test]
+async fn at_team_09_an_upgrade_and_a_page_dont_stop_each_other() {
+    use sqlx::SqlSafeStr;
+    let _guard = DB_SERIAL.lock().await;
+    let login = || options("postgres", "BRIGALOW_TEST_ADMIN_PASSWORD_FILE");
+    let admin = PgPool::connect_with(login()).await.unwrap();
+    // The roles of the database's users are the whole server's, so they have to be there already, and can't be made again.
+    MIGRATOR.run(&admin).await.unwrap();
+    let name = format!("upgrade_{}", Uuid::new_v4().simple());
+    let make = format!("CREATE DATABASE {name}");
+    sqlx::raw_sql(sqlx::AssertSqlSafe(make))
+        .execute(&admin)
+        .await
+        .unwrap();
+    let old = PgPool::connect_with(login().database(&name)).await.unwrap();
+    let steps = |last: i64| {
+        let all = MIGRATOR.iter().filter(|step| step.version <= last).cloned();
+        let all = all.map(|mut step| {
+            let lines = step.sql.as_str().lines();
+            let kept: Vec<&str> = lines.filter(|l| !l.starts_with("CREATE ROLE ")).collect();
+            step.sql = sqlx::AssertSqlSafe(kept.join("\n")).into_sql_str();
+            step
+        });
+        sqlx::migrate::Migrator::with_migrations(all.collect())
+    };
+    steps(42).run(&old).await.unwrap();
+
+    let mut page = old.begin().await.unwrap();
+    let count = |table: &str| {
+        sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!(
+            "SELECT count(*) FROM brigalow.{table}"
+        )))
+    };
+    count("outbox").fetch_one(&mut *page).await.unwrap();
+    let (upgrade, pool) = (steps(43), old.clone());
+    let upgrade = tokio::spawn(async move { upgrade.run(&pool).await });
+    let waits = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock')";
+    while !sqlx::query_scalar::<_, bool>(waits)
+        .fetch_one(&old)
+        .await
+        .unwrap()
+    {
+        assert!(!upgrade.is_finished(), "it didn't wait for the page");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    for table in ["rechecks", "sign_requests", "script_intakes"] {
+        count(table).fetch_one(&mut *page).await.unwrap();
+    }
+    page.commit().await.unwrap();
+    upgrade.await.unwrap().unwrap();
+    let rules: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_policies WHERE schemaname='brigalow' AND policyname='reach'",
+    )
+    .fetch_one(&old)
+    .await
+    .unwrap();
+    assert_eq!(rules, 19);
+    old.close().await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "DROP DATABASE {name} WITH (FORCE)"
+    )))
+    .execute(&admin)
+    .await
+    .unwrap();
     admin.close().await;
 }

@@ -5600,6 +5600,8 @@ mod programs;
 mod retention;
 #[path = "support/revoked.rs"]
 mod revoked;
+#[path = "support/roles.rs"]
+mod roles;
 #[path = "support/second.rs"]
 mod second;
 #[path = "support/sites.rs"]
