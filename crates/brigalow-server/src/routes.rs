@@ -275,13 +275,12 @@ mod tests {
             concat!(".fall", "back("),
             concat!(".fallback_ser", "vice("),
             concat!("Router::", "new("),
+            concat!("Router::", "default("),
         ];
         let mut found = vec![];
         for path in all {
             let text = std::fs::read_to_string(&path).unwrap();
-            // Tests may have servers of their own.
-            let code = text.split("#[cfg(test)]\nmod ").next().unwrap();
-            let code: String = code.split_whitespace().collect();
+            let code: String = text.split_whitespace().collect();
             for word in words {
                 for _ in 0..code.matches(word).count() {
                     found.push((path.strip_prefix(&root).unwrap().to_path_buf(), word));
@@ -289,7 +288,8 @@ mod tests {
             }
         }
         found.sort();
-        let here = Path::new("routes.rs").to_path_buf();
-        assert_eq!(found, [(here.clone(), words[0]), (here, words[7])]);
+        // The one in `lib.rs` is in a test of how the server stops. It has no address of Brigalow's.
+        let only = ["lib.rs", "routes.rs"].map(|f| [words[0], words[7]].map(|w| (f.into(), w)));
+        assert_eq!(found, only.concat());
     }
 }
