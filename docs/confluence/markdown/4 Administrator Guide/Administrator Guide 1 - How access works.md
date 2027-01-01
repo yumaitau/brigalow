@@ -50,7 +50,7 @@ Their browser goes to your sign-in page and comes straight back, usually without
 
 |  |  |
 |----|----|
-| What it does | Locks a session that nobody has used for 15 minutes, and hides what’s on the screen. The page says **You’re signed out**, and **Sign in** leads back to it |
+| What it does | Locks a session that nobody has used for 15 minutes, and hides what’s on the screen. A box on the page warns people two minutes before, or halfway if you chose less than four minutes. Then the page says **You’re signed out**, and **Sign in** leads back to it |
 | What counts as use | Moving the mouse, typing, scrolling, or opening a page. Somebody reading a long script stays signed in. A page that refreshes itself doesn’t count |
 | After that | Your sign-in service is asked for a full sign-in, even if it still remembers the browser, for 12 hours or until somebody signs out. **Somebody who knows how can take that request out of the address,** so lock the computer as well. Entra ID can send Brigalow the time of the last sign-in, which closes that: add `auth_time` as an optional claim of the ID token in the app registration |
 | What’s lost | Anything on a form that wasn’t sent, apart from a reviewer’s reason for a rejection |
@@ -76,7 +76,7 @@ Their browser goes to your sign-in page and comes straight back, usually without
 
 3.  Add `--lock-after 15` to `$W/app-command`, then run `source "$W/app-command"`.
 
-4.  Sign in, leave the page alone for 15 minutes, and check that it locks. Then open **Audit log**, open your own newest entry, and check that `network_address` is yours.
+4.  Sign in, leave the page alone, and check that it warns you after 13 minutes and locks after 15. Then open **Audit log**, open your own newest entry, and check that `network_address` is yours.
 
 You can choose from 1 to 60 minutes. The ISM asks for 15 at most (ism-0428), so **Users** tells administrators if it’s longer. To turn all of it off again, use `--lock-after off`.
 
