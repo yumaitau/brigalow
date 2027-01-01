@@ -108,7 +108,7 @@ brig verify --ca-file publisher-root.pem --signature SHA256SUMS.p7s --json briga
 
 Don't use the `brig` from the version you're checking.
 
-**If you work from a clone,** compare its list with the signed one. Then [check your copy](#check-your-copy) against that list:
+**If you work from a clone,** compare its list with the signed one. This says nothing when they're the same. Then [check your copy](#check-your-copy) against that list:
 
 ```bash
 tar -xzOf brigalow-folder/source.tar.gz "brigalow-<version>/docs/releases/<version>/SHA256SUMS" | cmp - docs/releases/<version>/SHA256SUMS
@@ -141,7 +141,7 @@ The files inside the folder say `"signed": false`. They were written before anyb
 
 ## For whoever publishes a version
 
-1. In the last commit, give the version its date in `docs/changes.md`, and set `released` in `docs/documents/documents.json`, and put the version after `git checkout` in the [Azure guide](../guides/azure-setup.md) and in SOP 14's source.
+1. In the last commit, give the version its date in `docs/changes.md`. Set `released` in `docs/documents/documents.json`. Put the version after `git checkout` in the [Azure guide](../guides/azure-setup.md) and in SOP 14's source.
 2. Run `python3 scripts/release_files.py make`, and commit `docs/releases/<version>`. It refuses to write a version twice, or when something isn't saved.
 3. **Make a fresh clone of that commit.** See whether it's ready. This changes nothing, and lists what's missing:
 
