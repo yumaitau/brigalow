@@ -93,7 +93,25 @@ pub(crate) fn too_few(
     }
     said
 }
-/// Makes the policy, or proposes it if a second administrator has to confirm it. Says whether it waits.
+/// Whether a policy asks somebody who can't approve in its project, because their roles are in others. Its files would wait for them
+/// until they expire. Someone who has never signed in can be named, as always: nobody knows yet what they'll be.
+async fn asks_another_team(
+    tenant: &brigalow_store::Tenant,
+    policy: &Policy,
+) -> std::result::Result<bool, brigalow_store::Error> {
+    let Some(rule) = policy.approval.as_ref().filter(|r| !r.any_reviewer()) else {
+        return Ok(false);
+    };
+    let users = tenant.users().await?;
+    Ok(users.iter().any(|u| {
+        rule.approvers.contains(&u.actor)
+            && !u.in_projects().is_empty()
+            && !u.roles().contains(&brigalow_core::rbac::Role::Approver)
+            && !u.approves_in().any(|project| project == policy.project)
+    }))
+}
+/// Makes the policy, or proposes it if a second administrator has to confirm it. Says whether it waits. Both the form and the API
+/// come through here.
 pub(crate) async fn save(
     state: &AppState,
     tenant: &brigalow_store::Tenant,
@@ -101,6 +119,9 @@ pub(crate) async fn save(
     policy: &Policy,
     lab: bool,
 ) -> std::result::Result<bool, brigalow_store::Error> {
+    if asks_another_team(tenant, policy).await? {
+        return Err(brigalow_store::Error::Invalid);
+    }
     let waits = state.portal.second_person;
     if waits {
         tenant.propose_policy(actor, policy, lab).await?;

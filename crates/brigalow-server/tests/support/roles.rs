@@ -840,3 +840,26 @@ async fn at_team_17_another_role_takes_nothing_away_and_adds_only_its_own() {
     assert!(t.page(&auditor, &page).await.contains("fay Example"));
     t.close().await;
 }
+
+/// A policy can't ask somebody from another team, or its files would wait until they expire. The form always refused it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn at_team_18_a_policy_only_asks_people_who_can_answer() {
+    let t = Teams::new(1).await;
+    let path = format!("/v1/orgs/{}/projects/{}/policies", t.org, t.payroll);
+    for (n, (who, status)) in [
+        ("lee", 422),
+        ("fay", 422),
+        ("kim", 201),
+        // Nobody knows yet what somebody who never signed in will be.
+        ("somebody-new", 201),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let rule = json!({"approvers":[who],"required":1,"ttl_seconds":600});
+        let new = json!({"name":format!("asks-{n}"),"key":t.keys[0],"purpose":"intake","claims":{},"algorithms":["rsa3072"],"timestamp":"disabled","approval":rule});
+        let made = json_as(&t.f, &path, &t.admin, new).await;
+        assert_eq!(made.0.as_u16(), status, "{who}: {}", made.2);
+    }
+    t.close().await;
+}
