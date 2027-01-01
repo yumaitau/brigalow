@@ -4,7 +4,7 @@ Date: 1 January 2027. Status: **proposed. None of this is built.** Brigalow runs
 
 ## The problem
 
-When the server stops, nobody can upload, approve, sign or download until it's back. Files that are already signed go on working. Azure restarts the server by itself, and we haven't measured how long that takes after a crash. A restored database took 7 to 9 minutes to make and check, and 5 and a half to 7 to move to, on a small test site.
+When the server stops, nobody can upload, approve, sign or download until it's back. Files that are already signed go on working. Azure restarts the server by itself, and we haven't measured how long that takes after a crash. With Docker, it took 1.3 seconds. A restored database took 7 to 9 minutes to make and check, and 5 and a half to 7 to move to, on a small test site.
 
 An organisation that signs during an outage, or in an incident, may not be able to wait.
 
@@ -72,7 +72,7 @@ Line numbers are from commit `449056fd`, 1 January 2027.
 
 | What fails | What we've measured | Aim to be back in | Aim to lose no more than |
 | --- | --- | --- | --- |
-| The server | Nothing. Azure restarts it by itself | 15 minutes. After that, a person looks | Nothing that was saved |
+| The server | **With Docker, 1.3 seconds** after its process was killed, three times out of three on 2 January 2027. That was on GitHub's computer, with an empty database and a software HSM, and it's tested with every change (AT-OPS-10). On Azure, nothing. It restarts the server by itself | 15 minutes. After that, a person looks | Nothing that was saved |
 | The connection to the vault | 28 seconds after it was back | 15 minutes after it's back | Nothing. Approved files wait up to 24 hours |
 | The database is damaged or deleted | 13 to 16 minutes for the two steps, on a small site | 4 working hours, with the time to notice and decide | 15 minutes of work. Microsoft says [up to five minutes](https://learn.microsoft.com/en-us/azure/postgresql/backup-restore/concepts-backup-restore) for its backups, and we haven't checked that |
 | The signing key is lost for good | Changing a key took under 20 minutes, with an authority that answered at once | However long your authority takes | Nothing. Signed files go on working if they have a timestamp |
