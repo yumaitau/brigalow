@@ -34,7 +34,7 @@ What Brigalow 1.113 doesn't do, and what that means for you. None of these has a
 
 ## Handling information
 
-- **No protective marking on emails, the API's answers, the SIEM feed, or the audit log as `.jsonl`.** You can choose one for pages and spreadsheets. It's the same everywhere, and Brigalow can't mark one file higher than another.
+- **No protective marking on emails, the API's answers, the SIEM feed, the audit log as `.jsonl`, or what the PowerShell tools save.** You can choose one for pages and spreadsheets. It's the same everywhere, and Brigalow can't mark one file higher than another.
 - **It doesn't keep the metadata** that the Australian Government Recordkeeping Metadata Standard describes.
 - Names and audit entries are kept for good, even after a file is deleted.
 

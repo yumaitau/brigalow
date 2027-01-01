@@ -102,6 +102,8 @@ pub const TENANT_MUTATIONS: [(&str, &str); 3] = [
 #[derive(Template)]
 #[template(path = "error.html")]
 pub(crate) struct ErrorTemplate {
+    /// Left out where nothing about the organisation or its files is known yet.
+    pub marking: Option<crate::marking::Marking>,
     pub heading: &'static str,
     pub advice: std::borrow::Cow<'static, str>,
     /// Where to go next, and what each button says. The first is the main one.
@@ -308,6 +310,7 @@ fn error_page(status: StatusCode, path: &str, changing: bool) -> Option<Response
         let again = (format!("/auth/{org}/{provider}/login"), "Sign in again");
         if status.is_server_error() {
             let view = ErrorTemplate {
+        marking: None,
                 support: None,
                 heading: if status == StatusCode::SERVICE_UNAVAILABLE { AWAY } else { WRONG },
                 advice: "Nothing is wrong with your account. Wait a minute, then sign in again. Tell your administrator if it keeps happening.".into(),
@@ -316,6 +319,7 @@ fn error_page(status: StatusCode, path: &str, changing: bool) -> Option<Response
             return Some((status, Html(view.render().ok()?)).into_response());
         }
         let view = ErrorTemplate {
+        marking: None,
             support: None,
             heading: "Sign-in didn\u{2019}t finish",
             advice: "Try again, or use a different account. If it still doesn\u{2019}t work, ask your administrator whether your account has access.".into(),
@@ -392,6 +396,7 @@ fn error_page(status: StatusCode, path: &str, changing: bool) -> Option<Response
         _ => return None,
     };
     let view = ErrorTemplate {
+        marking: None,
         heading,
         advice: advice.into(),
         support: None,
@@ -1021,6 +1026,7 @@ pub async fn signed_out(
         return Ok(Redirect::to(&format!("/orgs/{org}")).into_response());
     }
     let page = ErrorTemplate {
+        marking: state.portal.marking,
         support: None,
         heading: "You\u{2019}re signed out",
         advice: "On a shared computer, sign out of your work account too.".into(),
@@ -1135,6 +1141,7 @@ fn no_access(
         .map(|l| format!("You signed in as {l}. "))
         .unwrap_or_default();
     let page = ErrorTemplate {
+        marking: state.portal.marking,
         heading: "You don\u{2019}t have access yet",
         advice: match person.groups_left_out {
             true if !managed => format!("{who}Nobody is an administrator here yet, and you\u{2019}re in so many groups that your organisation\u{2019}s sign-in didn\u{2019}t list them. If you\u{2019}re setting Brigalow up, put someone who\u{2019}s in fewer groups in the administrators\u{2019} group. They can then give you access. Section 6 of the Azure Deployment Guide says how to fix it for everyone."),

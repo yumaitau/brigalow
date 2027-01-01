@@ -832,6 +832,7 @@ pub async fn form(
     if brigalow_core::approvals::reason(input.decision, reason).is_err() {
         let back = crate::intake::page_for(&state, &session.principal, id).await;
         let page = web::ErrorTemplate {
+            marking: state.portal.marking,
             heading: "Your reason is missing or too long",
             support: None,
             advice: "Nothing was decided. Go back and say why you\u{2019}re rejecting it, in up to 1,000 characters.".into(),
@@ -844,6 +845,7 @@ pub async fn form(
     let deny = input.decision == Decision::Deny;
     if deny && !reason.is_some_and(brigalow_core::approvals::explains) {
         let page = web::ErrorTemplate {
+            marking: state.portal.marking,
             heading: "One word doesn\u{2019}t say what to change",
             support: None,
             advice: "Nothing was decided. Whoever uploaded it only has your reason to go by, and so does anyone who asks later why it took so long. Go back and say what\u{2019}s wrong, and what would fix it.".into(),
@@ -859,6 +861,7 @@ pub async fn form(
         if crate::intake::new_unread(&state, &session.principal, id, seen).await? {
             let back = crate::intake::page_for(&state, &session.principal, id).await;
             let page = web::ErrorTemplate {
+                marking: state.portal.marking,
                 heading: "This script uses a file that was signed since you opened it",
                 support: None,
                 advice: "Nothing was approved. Nobody has read that file yet, and it can change what this script does. Go back, and the page says which one it is.".into(),
@@ -916,6 +919,7 @@ pub async fn withdraw(
             let request = tenant.sign_request(id).await?;
             let signed = request.is_some_and(|r| to_sign(&r) || r.state == RequestState::Signed);
             let page = web::ErrorTemplate {
+                marking: state.portal.marking,
                 heading: "It\u{2019}s too late to withdraw this",
                 support: None,
                 advice: match signed {
@@ -955,6 +959,7 @@ pub async fn mistake(
         crate::people::clean(&input.reason, 1000).filter(|r| brigalow_core::approvals::explains(r));
     let Some(reason) = reason else {
         let page = web::ErrorTemplate {
+            marking: state.portal.marking,
             heading: "Say why it was a mistake",
             support: None,
             advice: "Nothing was changed. The next reviewer and your auditors only have your reason to go by, so use more than one word. For example, say which file you meant to reject.".into(),
@@ -1002,6 +1007,7 @@ async fn too_late(state: &AppState, p: &Principal, id: Uuid) -> Result<Response>
         _ => outcome::late(&progress, &people),
     };
     let page = web::ErrorTemplate {
+        marking: state.portal.marking,
         heading: "This was already decided",
         support: None,
         advice: format!("{how} What you just chose wasn\u{2019}t used.").into(),

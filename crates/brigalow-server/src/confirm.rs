@@ -149,6 +149,7 @@ fn page(
     actions: Vec<(String, &'static str)>,
 ) -> Response {
     let page = ErrorTemplate {
+        marking: None,
         heading,
         advice: advice.into(),
         support: None,

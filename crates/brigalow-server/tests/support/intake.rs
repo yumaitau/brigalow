@@ -1378,6 +1378,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     assert!(listed.contains("Key turned off"));
     let sheet = read(&reviewer, format!("/orgs/{org}/signed/export")).await;
     assert!(sheet.contains("\"Key turned off\",\"The key that signed it has been turned off."));
+    marking::every_row(&f, &reviewer, &format!("/orgs/{org}/signed/export")).await;
     assert!(!off.contains("The signed copy is ready") && !off.contains(&download));
     // So do the pages people upload from, before they wait for checks that can't end in a signature.
     assert_eq!(warned(&author).await, 3);

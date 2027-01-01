@@ -1,5 +1,9 @@
 {% extends "base.html" %}
 {% block title %}{{ heading }} · Brigalow{% endblock %}
+{% block above %}{% if let Some(m) = marking %}<aside class="marking" aria-label="Protective marking" data-marking="{{ m.name() }}">{{ m.words() }}</aside>
+{% endif %}{% endblock %}
+{% block below %}{% if let Some(m) = marking %}<footer class="marking">{{ m.words() }}</footer>
+{% endif %}{% endblock %}
 {% block content %}
 <section class="panel">
 <div class="panel-header"><h1>{{ heading }}</h1><p>{{ advice }}</p></div>

@@ -2,6 +2,35 @@
 use super::*;
 use brigalow_server::marking::Marking;
 
+/// Asks for a spreadsheet twice, without a marking and with one. Every row has to have it, and there has to be one.
+pub(crate) async fn every_row(f: &Fixture, who: &(String, String), path: &str) {
+    let sheet = |marking| {
+        let mut state = operate::people_state(f, f.orgs[0]);
+        state.portal.marking = marking;
+        let request = Request::builder()
+            .uri(path)
+            .header("cookie", &who.0)
+            .body(Body::empty())
+            .unwrap();
+        async move {
+            let response = application(state).oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            String::from_utf8(bytes.to_vec()).unwrap()
+        }
+    };
+    let (plain, marked) = (sheet(None).await, sheet(Some(Marking::Protected)).await);
+    assert!(!plain.contains("PROTECTED") && !plain.contains("Protective marking"));
+    let ends = plain.matches("\r\n").count();
+    assert!(ends > 1, "{path} has no rows: {plain}");
+    assert_eq!(
+        marked.matches(",\"PROTECTED\"\r\n").count(),
+        ends - 1,
+        "{marked}"
+    );
+    assert_eq!(marked.matches(",\"Protective marking\"\r\n").count(), 1);
+}
+
 #[tokio::test]
 async fn at_web_03_pages_and_spreadsheets_are_marked_if_somebody_chose_it() {
     let f = fixture().await;
@@ -32,28 +61,11 @@ async fn at_web_03_pages_and_spreadsheets_are_marked_if_somebody_chose_it() {
             let times = html.matches(&format!(">{words}<")).count();
             assert_eq!(times, if marked { 2 } else { 0 }, "{page}");
         }
-        for sheet in [
-            "/users/export",
-            "/audit/export?format=csv",
-            "/signed/export",
-        ] {
-            let text = open(format!("/orgs/{org}{sheet}")).await;
-            let (first, rest) = text.split_once("\r\n").unwrap();
-            assert_eq!(
-                first.ends_with(",\"Protective marking\""),
-                marked,
-                "{sheet}"
-            );
-            let said = |row: &str| row.ends_with(&format!(",\"{words}\""));
-            assert!(
-                rest.lines().all(|row| said(row) == marked),
-                "{sheet}: {rest}"
-            );
-            // There's at least one person, and the log says that somebody took the list.
-            assert!(!rest.is_empty() || sheet == "/signed/export", "{sheet}");
-        }
         let log = open(format!("/orgs/{org}/audit/export?format=jsonl")).await;
         assert!(!log.is_empty() && !log.contains("Protective marking") && !log.contains(words));
+    }
+    for sheet in ["/users/export", "/audit/export?format=csv"] {
+        every_row(&f, &admin, &format!("/orgs/{org}{sheet}")).await;
     }
     f.store.close().await;
     f.admin.close().await;

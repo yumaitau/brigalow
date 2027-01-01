@@ -296,9 +296,17 @@ pub(crate) fn differences(was: &Value, now: &Value) -> Vec<String> {
             "Whether policies and keys need a second person",
         ),
     ] {
-        if was[key] != now[key] {
-            said.push(name.into());
+        if was[key] == now[key] {
+            continue;
         }
+        said.push(match key {
+            // Somebody reading the log has to see whether it went up or down.
+            "marking" => {
+                let word = |v: &Value| v.as_str().unwrap_or("none").to_string();
+                format!("{name}: was {}, now {}", word(&was[key]), word(&now[key]))
+            }
+            _ => name.into(),
+        });
     }
     said
 }

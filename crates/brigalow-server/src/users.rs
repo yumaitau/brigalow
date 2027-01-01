@@ -765,6 +765,7 @@ pub async fn change(
                 .any(|r| *r == Role::Submitter);
             if submits && types.is_empty() {
                 let page = web::ErrorTemplate {
+                    marking: state.portal.marking,
                     heading: "Choose what they can upload",
                     advice: "Nothing was saved. A submitter needs at least one type of file. To stop them uploading, untick Submitter instead.".into(),
                     support: None,

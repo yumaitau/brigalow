@@ -12,10 +12,10 @@
 </head>
 <body>
 {% block body %}
-<main class="gate">
+{% block above %}{% endblock %}<main class="gate">
 <p class="brand">{% include "_logo.html" %}</p>
 {% block content %}{% endblock %}
 </main>
-{% endblock %}
+{% block below %}{% endblock %}{% endblock %}
 </body>
 </html>

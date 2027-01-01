@@ -84,6 +84,25 @@ mod tests {
         );
     }
     #[test]
+    fn the_styles_print_each_one() {
+        let css = include_str!("../static/app.css");
+        for m in [
+            Marking::Unofficial,
+            Marking::Official,
+            Marking::OfficialSensitive,
+            Marking::Protected,
+        ] {
+            let (name, words) = (m.name(), m.words());
+            assert!(
+                css.contains(&format!("[data-marking=\"{name}\"]")),
+                "{name}"
+            );
+            let (_, page) = css.split_once(&format!("@page {name} {{")).unwrap();
+            let page = page.split_once("\n}").unwrap().0;
+            assert_eq!(page.matches(&format!("\"{words}\"")).count(), 2, "{name}");
+        }
+    }
+    #[test]
     fn only_the_four_markings_are_accepted() {
         let read =
             |text: &str| toml::from_str::<Config>(text).map(|c| c.marking.map(Marking::words));

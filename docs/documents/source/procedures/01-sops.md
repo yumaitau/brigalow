@@ -150,7 +150,7 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
 
    ![Who downloaded a file, and the fingerprint to look for](images/downloads.png)
 
-   **If several files are affected,** you don't have to open each one. On the list from step 1, choose **Download for Excel**. The last column, **Downloaded by**, has everybody who has each file, with their addresses, and each build. For when they did, open the file's page. It can't show copies that people passed on to each other.
+   **If several files are affected,** you don't have to open each one. On the list from step 1, choose **Download for Excel**. The column **Downloaded by** has everybody who has each file, with their addresses, and each build. For when they did, open the file's page. It can't show copies that people passed on to each other.
 
    Everybody on that list has had an email, if email is set up and they still have access. **Tell the others yourself,** and whoever looks after a build that's on it.
 3. Tell your security team. Ask them to look for that fingerprint on computers. For a shared folder, `Get-SigningReport.ps1` with `-SignedFiles` finds every copy that's been blocked (*Administrator Guide*, guide 5). **For an Office file, look for its name as well,** because the fingerprint changes as soon as someone saves the file. **For an installer, look for what it installed too.** Its page lists the files, services and settings.
@@ -232,7 +232,7 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
    For another period, or to count something else, use **Download for Excel** on **Signed files**.
 6. **See whether a rule was loosened for a while.** Open **Audit log**, choose **Keys and settings**, then **Filter**, set **From** to the last review, and choose **Show**. Ask about every new policy, and every **Started with different rules** you can't match with a change. Somebody who loosens a rule and puts it back leaves two of those. If you find that, look in **Signed files** at what was signed in between.
 
-   **Then look for approvers who only had the role for a moment.** In the spreadsheet from **Signed files**, filter the last column, **Approvers who got or lost the role within a week**, for anything that isn't empty. Ask about each one you can't match with somebody starting, leaving or covering. It doesn't show roles from a group, so check who joined the approvers' group in Entra ID's audit log too.
+   **Then look for approvers who only had the role for a moment.** In the spreadsheet from **Signed files**, filter the column **Approvers who got or lost the role within a week** for anything that isn't empty. Ask about each one you can't match with somebody starting, leaving or covering. It doesn't show roles from a group, so check who joined the approvers' group in Entra ID's audit log too.
 7. Look for API tokens nobody needs. **Users** lists the ones that still work under **API tokens**, with who made each one, when it was last used and when it stops working. **See what it did** shows the files it sent, which usually tells you what uses it. If **Last used** says **Not since the last update**, Brigalow doesn't know about earlier use, so always look there first. To turn one off, see the *Administrator Guide*, guide 12.
 8. If pipelines use Brigalow, check that each one's branch is still protected, and that nobody can bypass that (*Administrator Guide*, guide 12). Brigalow can't see it.
 

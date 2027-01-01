@@ -634,6 +634,7 @@ pub async fn stop(
 const SAY_WHY: &str = "Nothing was changed. Whoever uploaded it needs to know what\u{2019}s wrong, and the reason goes in the audit log.";
 fn refuse(page: String, heading: &'static str, advice: &'static str) -> Result<Response> {
     let page = web::ErrorTemplate {
+        marking: None,
         heading,
         advice: advice.into(),
         support: None,

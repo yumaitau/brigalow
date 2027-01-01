@@ -2452,8 +2452,8 @@ body:has(.gate) {
   text-align: center;
 }
 
-/* On paper it's at the top and bottom of every sheet instead. Browsers from before 2024 don't know how, and print only the
-   two on the page. */
+/* On paper it's in the margins of every sheet as well. Chrome and Edge can do that since late 2024. Other browsers print
+   only the two on the page, so those stay. */
 @page unofficial {
   @top-center { content: "UNOFFICIAL"; font: 600 11pt sans-serif; }
   @bottom-center { content: "UNOFFICIAL"; font: 600 11pt sans-serif; }

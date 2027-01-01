@@ -116,6 +116,7 @@ pub async fn hold(
     let back = format!("/orgs/{org}/scripts/{id}");
     let refuse = |heading: &'static str, advice: &'static str| {
         let page = web::ErrorTemplate {
+            marking: state.portal.marking,
             heading,
             advice: advice.into(),
             support: None,

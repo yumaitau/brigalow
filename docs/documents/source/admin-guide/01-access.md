@@ -134,15 +134,16 @@ An Australian Government organisation can show its marking on everything people 
 
 **Where it is:**
 
-- at the top and bottom of every page that people see after they've signed in
-- at the top and bottom of every sheet when somebody prints a page from Chrome or Edge, in a version from 2025 or later. Other browsers print it once at the top and once at the end
-- in a last column, **Protective marking**, in every spreadsheet: signed files, people, the audit log, and a folder's report.
+- at the top and bottom of every page that people see after they've signed in, and of the messages that name a file or a person
+- at the top and bottom of every sheet when somebody prints a page from Chrome or Edge, in a version from 2025 or later. Other browsers print it once at the top and once at the end. **Leave Margins on Default when you print.** With None, some sheets have no marking
+- in a last column, **Protective marking**, in every spreadsheet you download from Brigalow's pages: signed files, people, the audit log, and a folder's report.
 
 **Where it isn't:**
 
 - **Emails.** The Australian Government has its own exact format for those, the Email Protective Marking Standard, and the ISM says that tools mustn't add a marking to an email by themselves (ism-0271). Brigalow's emails have file names, ticket numbers and reasons in them. If that needs a marking, leave email off, or ask whoever runs your mail gateway
-- the sign-in and error pages, which have nothing of yours on them
-- signed files and their reports, the audit log as `.jsonl`, what goes to your SIEM, and the API's answers. Those have to stay exactly as they are.
+- the sign-in pages, and short messages with nothing of yours in them, such as a page that can't be found
+- what the PowerShell tools save on a computer: `Signing results.csv`, the signing report and the readiness report
+- signed files, the audit log as `.jsonl`, the block list for App Control, what goes to your SIEM, and the API's answers. Those have to stay exactly as they are.
 
 **You decide which marking is right.** It's the same one everywhere, so choose the highest that applies to anything in Brigalow. It doesn't change who can see what. **It doesn't mean that Brigalow or your site is approved for information at that level:** your organisation's authorising officer decides that.
 

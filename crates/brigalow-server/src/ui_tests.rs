@@ -3349,6 +3349,7 @@ fn pages() -> Vec<(&'static str, String)> {
             "error",
             render(
                 ErrorTemplate {
+                    marking: None,
                     heading: "Page not found",
                     support: None,
                     advice: "It may not exist, or your account may not be allowed to see it.".into(),
@@ -3361,6 +3362,7 @@ fn pages() -> Vec<(&'static str, String)> {
             "sign-in-signed-out",
             render(
                 ErrorTemplate {
+                    marking: None,
                     heading: "You\u{2019}re signed out",
                     support: None,
                     advice: "On a shared computer, sign out of your work account too.".into(),
@@ -3373,6 +3375,7 @@ fn pages() -> Vec<(&'static str, String)> {
             "sign-in-no-access",
             render(
                 ErrorTemplate {
+                    marking: Some(crate::marking::Marking::Official),
                     heading: "You don\u{2019}t have access yet",
                     support: None,
                     advice: "You signed in as kim.tran@example.gov.au. Ask a Brigalow administrator to give you access. They can already see your name in their list of users.".into(),
@@ -3385,6 +3388,7 @@ fn pages() -> Vec<(&'static str, String)> {
             "sign-in-failed",
             render(
                 ErrorTemplate {
+                    marking: None,
                     heading: "Sign-in didn\u{2019}t finish",
                     support: None,
                     advice: "Try again, or use a different account. If it still doesn\u{2019}t work, ask your administrator whether your account has access.".into(),
