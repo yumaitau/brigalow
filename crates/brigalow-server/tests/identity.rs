@@ -5488,6 +5488,8 @@ mod folders;
 mod hashes;
 #[path = "support/intake.rs"]
 mod intake;
+#[path = "support/kinds.rs"]
+mod kinds;
 #[path = "support/lost.rs"]
 mod lost;
 #[path = "support/macros.rs"]

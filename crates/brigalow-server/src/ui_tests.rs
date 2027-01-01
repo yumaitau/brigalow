@@ -3,6 +3,7 @@
 use crate::{
     approvals::{group, Entry, Pending, QueueTemplate, RequestTemplate, Settled},
     folders, help,
+    intake::Uses,
     intake::{
         choices, filter, view, ListTemplate, ListedSince, PageTemplate, Reading, Row, Said, Show,
         Summary, Takes,
@@ -2417,6 +2418,16 @@ fn pages() -> Vec<(&'static str, String)> {
             page.no_key = Some(NO_KEY);
             render(page.render())
         }),
+        ("scripts-program-key-off", {
+            let mut page = list("sam", Show::All, rows("sam"));
+            page.takes.programs = true;
+            page.no_key = Some(crate::intake::NoKey {
+                heading: "Programs can\u{2019}t be signed right now",
+                then: crate::intake::WAIT_WITH_THOSE,
+                ..NO_KEY
+            });
+            render(page.render())
+        }),
         ("folders-with-macros", render(folder_list("sam", MACROS).render())),
         ("folders-all", render(folder_list("alex", MACROS).render())),
         (
@@ -3466,7 +3477,7 @@ fn pages() -> Vec<(&'static str, String)> {
                 Default::default(),
                 None,
             );
-            let used = [(project.0, "scripts-auto".to_string(), false)];
+            let used = [(project.0, "scripts-auto".to_string(), Uses::AUTOMATIC)];
             page.setup = crate::manage::setup_steps(&[fresh], &[], &used, false, false);
             render(page.render())
         }),
@@ -3600,6 +3611,8 @@ fn pages() -> Vec<(&'static str, String)> {
         ("policies", policies_page(false)),
         ("policies-key-off", policies_page(true)),
         ("policies-missing", policies_named(false, "Uploads")),
+        ("policies-by-kind", render(policies_by_kind(Some(2)).render())),
+        ("policies-program-missing", render(policies_by_kind(None).render())),
         ("marked", {
             let mut page = list("sam", Show::All, rows("sam"));
             page.shell.marking = Some(crate::marking::Marking::OfficialSensitive);
@@ -3635,10 +3648,10 @@ fn pages() -> Vec<(&'static str, String)> {
         }),
         ("key-in-use", {
             let key = signing_key(103, KeyState::Active, Purpose::Intake);
-            let used = [("uploads", false), ("uploads-reviewed", true)];
+            let used = [("uploads", Uses::AUTOMATIC), ("uploads-reviewed", Uses::REVIEWED)];
             let mut policies = used.map(|(name, _)| upload_policy(200, name, &key));
             policies[1].id = Uuid::from_u128(201);
-            let used = used.map(|(name, reviewed)| (key.project, name.to_string(), reviewed));
+            let used = used.map(|(name, uses)| (key.project, name.to_string(), uses));
             render(key_page(&key, false).with_in_use(&policies, &key, &used, NOW).with_waiting(3).with_signed(312, 12).with_computers().render())
         }),
         (
@@ -3917,8 +3930,8 @@ fn policies_in(lab: bool, off: bool, automatic: &str) -> crate::manage::Policies
         &policies,
         &[window],
         &[
-            (key.project, automatic.into(), false),
-            (key.project, "uploads-reviewed".into(), true),
+            (key.project, automatic.into(), Uses::AUTOMATIC),
+            (key.project, "uploads-reviewed".into(), Uses::REVIEWED),
         ],
         vec![
             reviewer("alex", "Alex Nguyen", "alex.nguyen@example.gov.au"),
@@ -3932,6 +3945,126 @@ fn policies_in(lab: bool, off: bool, automatic: &str) -> crate::manage::Policies
         None,
         None,
     )
+}
+/// Programs have a policy of their own, with this many approvers.
+fn policies_by_kind(approvers: Option<u16>) -> crate::manage::PoliciesTemplate {
+    let key = signing_key(103, KeyState::Active, Purpose::Intake);
+    let one = |id, name, required: Option<u16>| {
+        let mut policy = upload_policy(id, name, &key);
+        policy.approval = required.map(|required| Rule {
+            approvers: vec!["role:approver".into()],
+            required,
+            ttl_seconds: 7 * 86_400,
+        });
+        policy
+    };
+    let programs = Uses {
+        programs: true,
+        ..Uses::default()
+    };
+    let used = [
+        ("scripts-auto", Uses::AUTOMATIC),
+        ("scripts-review", Uses::REVIEWED),
+        ("programs-review", programs),
+    ];
+    crate::manage::policies_view(
+        administrator("policies"),
+        &[(key.project, "Internal scripts".into())],
+        (std::slice::from_ref(&key), &Default::default()),
+        &[
+            one(210, "scripts-auto", None),
+            one(211, "scripts-review", Some(1)),
+            one(212, "programs-review", approvers),
+        ],
+        &[],
+        &used.map(|(name, uses)| (key.project, name.into(), uses)),
+        vec![],
+        Default::default(),
+        true,
+        true,
+        false,
+        NOW,
+        None,
+        None,
+    )
+}
+/// AT-POL-07: each policy says which files it's for, and a wrong one says which files can't be signed.
+#[test]
+fn a_kind_of_file_can_have_a_policy_of_its_own() {
+    let page = policies_by_kind(Some(2));
+    let says: Vec<_> = page.policies.iter().map(|p| p.uploads.unwrap()).collect();
+    assert_eq!(
+        says,
+        [
+            "In use for uploads that pass every check",
+            "In use for uploads a person has to approve, except programs",
+            "In use for programs",
+        ]
+    );
+    assert!(page.policies[2].approval.starts_with("2 approvers"));
+    assert!(page.missing.is_empty() && page.render().unwrap().contains("In use for programs"));
+
+    // It has no approvers, so nothing can use it. Everything else is still signed.
+    let wrong = policies_by_kind(None).render().unwrap();
+    for text in [
+        "Programs can\u{2019}t be signed until this is fixed",
+        "but it has no approvers or isn\u{2019}t for uploads",
+        "<code>--program-policy</code>",
+        "that\u{2019}s program_policy in",
+    ] {
+        assert!(wrong.contains(text), "{text}");
+    }
+    assert!(!wrong.contains("Uploads can\u{2019}t be signed") && !wrong.contains("--policies"));
+    let uploads = policies_named(false, "Uploads");
+    assert!(uploads.contains("Uploads can\u{2019}t be signed until this is fixed"));
+    assert!(uploads.contains("<code>--policies</code>") && !uploads.contains("no approvers or"));
+}
+/// AT-POL-07: a new site is told about every policy it needs, and isn't ready until they're all there.
+#[test]
+fn a_new_site_needs_a_policy_for_each_kind_that_has_one() {
+    let key = signing_key(1, KeyState::Active, Purpose::Intake);
+    let uses = |macros, programs| Uses {
+        macros,
+        programs,
+        ..Uses::default()
+    };
+    let one = |name: &str, uses| (key.project, name.to_string(), uses);
+    let both = vec![one("a", Uses::AUTOMATIC), one("r", Uses::REVIEWED)];
+    let with = |more: &[crate::intake::InUse]| [both.clone(), more.to_vec()].concat();
+    let steps = |policies: &[brigalow_core::policy::Policy], used: &[_]| {
+        crate::manage::setup_steps(std::slice::from_ref(&key), policies, used, false, false)
+    };
+    let said = |used: &[_]| steps(&[], used).unwrap()[4].detail;
+    assert!(said(&both).contains("makes two policies"));
+    for (more, text) in [
+        (
+            vec![one("m", uses(true, false))],
+            "three policies that use it: one for harmless scripts, one for Office macros, and",
+        ),
+        (vec![one("p", uses(false, true))], "one for programs, and"),
+        (
+            vec![one("x", uses(true, true))],
+            "one for Office macros and programs, and",
+        ),
+        (
+            vec![one("m", uses(true, false)), one("p", uses(false, true))],
+            "makes four policies",
+        ),
+    ] {
+        assert!(said(&with(&more)).contains(text), "{text}");
+    }
+    let used = with(&[one("p", uses(false, true))]);
+    let mut made = ["a", "r", "p"].map(|name| upload_policy(200, name, &key));
+    let rule = Rule {
+        approvers: vec!["role:approver".into()],
+        required: 2,
+        ttl_seconds: 604_800,
+    };
+    made[1].approval = Some(rule.clone());
+    assert!(steps(&made[..2], &used).is_some());
+    assert!(steps(&made, &used).is_some(), "it has no approvers");
+    made[2].approval = Some(rule);
+    assert!(steps(&made, &used).is_none());
 }
 fn policies_named(off: bool, automatic: &str) -> String {
     policies_template(off, automatic).render().unwrap()
@@ -5673,11 +5806,15 @@ fn a_replaced_key_stops_asking_to_be_replaced() {
 fn at_key_09_a_new_site_says_what_is_left_before_anything_can_be_signed() {
     let key = |state| signing_key(1, state, Purpose::Intake);
     let used = [
-        (key(KeyState::Active).project, "uploads".to_string(), false),
+        (
+            key(KeyState::Active).project,
+            "uploads".to_string(),
+            Uses::AUTOMATIC,
+        ),
         (
             key(KeyState::Active).project,
             "uploads-reviewed".to_string(),
-            true,
+            Uses::REVIEWED,
         ),
     ];
     let next = |keys: &[KeyRecord], policies: &[brigalow_core::policy::Policy]| {
@@ -5729,7 +5866,7 @@ fn at_key_09_a_new_site_says_what_is_left_before_anything_can_be_signed() {
     let steps = crate::manage::setup_steps;
     assert!(steps(&[key(KeyState::Disabled)], &both, &used, true, false).is_none());
     let mut two = used.to_vec();
-    two.push((Uuid::from_u128(77), "uploads".into(), false));
+    two.push((Uuid::from_u128(77), "uploads".into(), Uses::AUTOMATIC));
     assert!(steps(std::slice::from_ref(&active), &both, &two, false, false).is_none());
     assert!(steps(&[], &[], &[], false, false).is_none());
     let microsoft = steps(&[key(KeyState::Generated)], &[], &used, false, true).unwrap();
@@ -5835,8 +5972,8 @@ fn a_new_policy_never_sends_anybody_on_a_needless_errand() {
     use crate::manage::what_now;
     let key = signing_key(103, KeyState::Active, Purpose::Intake);
     let used = [
-        (key.project, "uploads".to_string(), false),
-        (key.project, "uploads-reviewed".to_string(), true),
+        (key.project, "uploads".to_string(), Uses::AUTOMATIC),
+        (key.project, "uploads-reviewed".to_string(), Uses::REVIEWED),
     ];
     let now = what_now(&upload_policy(1, "uploads", &key), &used, false);
     assert!(

@@ -12,11 +12,18 @@ pub fn rules(state: &AppState, org: Uuid) -> Value {
     let mut uploads = Map::new();
     for b in state.intake.iter().flat_map(|s| s.bindings()) {
         if b.org == org {
-            uploads.insert(
-                b.project.to_string(),
-                json!({"auto_policy":b.auto_policy,"review_policy":b.review_policy,"macros":b.macros,
-                       "programs":b.programs,"without_review":b.without_review}),
-            );
+            let mut one = json!({"auto_policy":b.auto_policy,"review_policy":b.review_policy,"macros":b.macros,
+                       "programs":b.programs,"without_review":b.without_review});
+            // Left out when they aren't used, for the same reason as below.
+            for (key, name) in [
+                ("macro_policy", &b.macro_policy),
+                ("program_policy", &b.program_policy),
+            ] {
+                if let Some(name) = name {
+                    one[key] = json!(name);
+                }
+            }
+            uploads.insert(b.project.to_string(), one);
         }
     }
     let (mut groups, mut sign_in, mut pipelines) = (Map::new(), Map::new(), vec![]);
@@ -269,6 +276,8 @@ pub(crate) fn differences(was: &Value, now: &Value) -> Vec<String> {
             ("without_review", "What\u{2019}s signed without a person"),
             ("auto_policy", "The automatic policy"),
             ("review_policy", "The review policy"),
+            ("macro_policy", "The policy for Office macros"),
+            ("program_policy", "The policy for programs"),
             ("macros", "Office files with macros"),
             ("programs", "Programs and installers"),
         ] {
@@ -443,6 +452,13 @@ mod tests {
         assert_eq!(
             differences(&two, &loose),
             ["Office files with macros in project q: was off, now on"]
+        );
+        // One policy for programs. Nobody wrote anything down about it before, so an upgrade changes nothing.
+        let mut own = rules("nothing", "g1");
+        own["uploads"]["p"]["program_policy"] = json!("programs-review");
+        assert_eq!(
+            differences(&was, &own),
+            ["The policy for programs: was not set, now programs-review"]
         );
     }
 }

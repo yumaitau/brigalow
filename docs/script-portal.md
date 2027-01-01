@@ -132,7 +132,17 @@ review_policy = "scripts-review"
 macros = false                     # true also accepts Office files with macros
 programs = false                   # true also accepts .exe, .dll and .msi files
 without_review = "plain"           # "nothing" has a person read every script; "reports" also signs everyday Windows reports
+# macro_policy = "macros-review"     # optional: another review policy for Office files
+# program_policy = "programs-review" # optional: another one for programs and installers
 ```
+
+`macro_policy` and `program_policy` (`--macro-policy` and `--program-policy` on Azure) let one kind of file need more people, or other people, than the rest. Each names a policy with purpose `intake` and an approval rule. Without them, these files use `review_policy`.
+
+- **Brigalow won't start** if one is empty or the same as `auto_policy`. If it's there but `macros` or `programs` is off, the log has a warning.
+- **The Policies page says so** if there's no such policy, it has no approvers or it's for another purpose. Only files of that kind fail until it's fixed.
+- **The setting works the same way in Docker and Kubernetes,** because both read this file. Restart the server after you change it.
+- **Files that were waiting already keep their rule.**
+- **A version before 1.121 doesn't start with either of them.** Take them out before you go back. New files of that kind then need only what `review_policy` asks for.
 
 On Azure, use `kind = "azure_container_instances"`, which creates and deletes one container per upload. See [the Azure deployment](../deploy/azure/README.md).
 

@@ -65,7 +65,7 @@ upload -> scanning -> blocked | failed
                    \-> submitted -> (the signing request lifecycle above)
 ```
 
-The portal takes PowerShell scripts and, if a project turns them on, Office files with macros (`macros = true`), and programs and installers (`programs = true`).
+The portal takes PowerShell scripts and, if a project turns them on, Office files with macros (`macros = true`), and programs and installers (`programs = true`). Each project names an automatic policy and a review policy. Office files and programs can have another review policy each (`macro_policy`, `program_policy`). Which one applies is decided when the checks finish, and the request keeps a copy of it, so a later change of the settings doesn't touch files that already wait. The kind goes by the file's name, and a file whose content isn't of that kind is refused before anything is stored.
 
 `brigalow-server` stores the upload, asks the sandbox for evidence and applies the verdict rules in `brigalow-core`. If they allow signing, it computes the digest Windows or Office expects for that kind of file and submits an ordinary signing request with the same ID, so approvals, gates, key checks and audit all still apply. The signed file is rebuilt from the stored bytes and signature at download, and both are verified again.
 

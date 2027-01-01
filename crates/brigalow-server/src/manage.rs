@@ -2,6 +2,7 @@
 //! Public metadata and custodian/administrator lifecycle actions only — never exports private keys.
 use crate::{
     auth,
+    intake::{InUse, Uses},
     keys::KeyService,
     outcome::When,
     revocation::Said,
@@ -606,6 +607,10 @@ pub(crate) struct PoliciesTemplate {
     pub reviewers: Vec<Reviewer>,
     /// Names that uploads are set to use, with no policy that they can use behind them.
     pub missing: Vec<String>,
+    /// Which files can't be signed because of that, and the settings with those names: on Azure, and in config.toml.
+    pub missing_for: (&'static str, Vec<(&'static str, &'static str)>),
+    /// The ones that do have a policy, but it has no approvers or it's for something else.
+    pub unusable: Vec<String>,
     /// Policies that a second administrator has to confirm.
     pub waiting: Vec<Waiting>,
     pub second_person: bool,
@@ -711,7 +716,7 @@ impl Done {
 }
 
 /// What's true of a policy that somebody has just made, and what's left to do, if anything.
-pub(crate) fn what_now(policy: &Policy, in_use: &[(Uuid, String, bool)], offline: bool) -> String {
+pub(crate) fn what_now(policy: &Policy, in_use: &[InUse], offline: bool) -> String {
     if policy.purpose != Purpose::Intake {
         return match offline {
             true => {
@@ -721,11 +726,14 @@ pub(crate) fn what_now(policy: &Policy, in_use: &[(Uuid, String, bool)], offline
         }
         .into();
     }
-    let name = |(project, name, _): &&(Uuid, String, bool)| {
-        *project == policy.project && *name == policy.name
-    };
+    let name = |(project, name, _): &&InUse| *project == policy.project && *name == policy.name;
     // Somebody has to read those files, and nobody would.
-    if policy.approval.is_none() && in_use.iter().filter(name).any(|(_, _, reviewed)| *reviewed) {
+    if policy.approval.is_none()
+        && in_use
+            .iter()
+            .filter(name)
+            .any(|(.., uses)| uses.by_a_person())
+    {
         return "Uploads can\u{2019}t use it. The server\u{2019}s settings want a policy with approvers under this name, and this one has none. Make another one with a new name, and ask whoever runs the server to put that in the settings.".into();
     }
     match upload_use(policy, in_use) {
@@ -879,27 +887,59 @@ fn key_why(key: Uuid, keys: &[KeyRecord], said: &Said) -> &'static str {
     }
 }
 /// Whether an upload policy is currently configured in the portal settings, and what for.
-fn upload_use(policy: &Policy, in_use: &[(Uuid, String, bool)]) -> (Option<&'static str>, bool) {
+fn upload_use(policy: &Policy, in_use: &[InUse]) -> (Option<&'static str>, bool) {
     if policy.purpose != Purpose::Intake {
         return (None, false);
     }
-    let mut auto = false;
-    let mut review = false;
-    for (project, name, reviewed) in in_use {
-        if *project == policy.project && *name == policy.name {
-            if *reviewed {
-                review = true;
-            } else {
-                auto = true;
-            }
-        }
-    }
-    match (auto, review) {
-        (true, true) => (Some("In use for all uploads"), true),
-        (true, false) => (Some("In use for uploads that pass every check"), true),
-        (false, true) => (Some("In use for uploads a person has to approve"), true),
-        (false, false) => (Some("Not in use for uploads"), false),
-    }
+    let here = in_use
+        .iter()
+        .filter(|(project, ..)| *project == policy.project);
+    let Some((.., uses)) = here.clone().find(|(_, name, _)| *name == policy.name) else {
+        return (Some("Not in use for uploads"), false);
+    };
+    // Kinds with a policy of their own don't use the one for everything else.
+    let own = |is: fn(&Uses) -> bool| here.clone().any(|(.., uses)| is(uses));
+    let what = match uses {
+        Uses {
+            automatic: true, ..
+        } => "In use for uploads that pass every check",
+        Uses { reviewed: true, .. } => match (own(|u| u.macros), own(|u| u.programs)) {
+            (false, false) => "In use for uploads a person has to approve",
+            (true, false) => "In use for uploads a person has to approve, except Office macros",
+            (false, true) => "In use for uploads a person has to approve, except programs",
+            (true, true) => "In use for scripts a person has to approve",
+        },
+        Uses {
+            macros: true,
+            programs: true,
+            ..
+        } => "In use for Office macros and programs",
+        Uses { macros: true, .. } => "In use for Office macros",
+        _ => "In use for programs",
+    };
+    (Some(what), true)
+}
+/// Which files can't be signed without these policies, for the start of a sentence, and the options that name them.
+fn without(missing: &[&InUse]) -> (&'static str, Vec<(&'static str, &'static str)>) {
+    let any = |is: fn(&Uses) -> bool| missing.iter().any(|(.., uses)| is(uses));
+    let (all, macros, programs) = (
+        any(|u| u.automatic || u.reviewed),
+        any(|u| u.macros),
+        any(|u| u.programs),
+    );
+    let what = match (all, macros, programs) {
+        (false, true, false) => "Office macros",
+        (false, false, true) => "Programs",
+        (false, true, true) => "Office macros and programs",
+        _ => "Uploads",
+    };
+    let options = [
+        (all, ("--policies", "auto_policy or review_policy")),
+        (macros, ("--macro-policy", "macro_policy")),
+        (programs, ("--program-policy", "program_policy")),
+    ];
+    let options = options.into_iter().filter(|(is, _)| *is);
+    (what, options.map(|(_, names)| names).collect())
 }
 
 impl KeyTemplate {
@@ -1021,7 +1061,7 @@ impl KeyTemplate {
         mut self,
         policies: &[Policy],
         record: &KeyRecord,
-        in_use: &[(Uuid, String, bool)],
+        in_use: &[InUse],
         now: i64,
     ) -> Self {
         self.policies = policies
@@ -1183,7 +1223,7 @@ fn policy_row(
     projects: &[(Uuid, String)],
     keys: &[KeyRecord],
     said: &Said,
-    in_use: &[(Uuid, String, bool)],
+    in_use: &[InUse],
     now: i64,
 ) -> PolicyRow {
     // The key's own page has the rest. Here, only what someone should notice.
@@ -1260,7 +1300,7 @@ pub(crate) fn policies_view(
     (keys, said): (&[KeyRecord], &Said),
     policies: &[Policy],
     windows: &[ReleaseWindow],
-    in_use: &[(Uuid, String, bool)],
+    in_use: &[InUse],
     reviewers: Vec<Reviewer>,
     (entered, entered_window): (Entered, Entered),
     can_manage_projects: bool,
@@ -1276,16 +1316,20 @@ pub(crate) fn policies_view(
         .collect();
     let key_map: BTreeMap<Uuid, &KeyRecord> = keys.iter().map(|k| (k.key.id, k)).collect();
 
-    let usable = |(project, name, reviewed): &&(Uuid, String, bool)| {
-        policies.iter().any(|p| {
-            p.project == *project
-                && p.name == *name
-                && p.purpose == Purpose::Intake
-                && (!reviewed || p.approval.is_some())
-        })
+    let is = |p: &&Policy, (project, name, _): &InUse| p.project == *project && p.name == *name;
+    let usable = |u: &&InUse| {
+        let fits = |p: &Policy| {
+            p.purpose == Purpose::Intake && (!u.2.by_a_person() || p.approval.is_some())
+        };
+        policies.iter().any(|p| is(&p, u) && fits(p))
     };
-    let missing = in_use.iter().filter(|u| !usable(u));
-    let missing = missing.map(|(_, name, _)| name.clone()).collect();
+    let missing: Vec<&InUse> = in_use.iter().filter(|u| !usable(u)).collect();
+    let missing_for = without(&missing);
+    let there = missing
+        .iter()
+        .filter(|u| policies.iter().any(|p| is(&p, u)));
+    let unusable = there.map(|(_, name, _)| name.clone()).collect();
+    let missing = missing.iter().map(|(_, name, _)| name.clone()).collect();
     let policy_rows = policies
         .iter()
         .map(|p| policy_row(p, projects, keys, said, in_use, now))
@@ -1430,6 +1474,8 @@ pub(crate) fn policies_view(
         attestation_keys,
         offline_keys,
         missing,
+        missing_for,
+        unusable,
         reviewers,
         entered,
         entered_window,
@@ -1461,13 +1507,25 @@ Please send back the certificate, and every issuing certificate above it. A .cer
 
 We also need your root certificate, if we don't have it yet.";
 
+/// The policies that a new site needs.
+fn to_make(in_use: &[InUse]) -> &'static str {
+    let any = |is: fn(&Uses) -> bool| in_use.iter().any(|(.., uses)| is(uses));
+    match (any(|u| u.macros), any(|u| u.programs)) {
+        (false, false) => "An administrator makes two policies that use it: one for harmless scripts, and one for files a reviewer decides on. They need the names that the server\u{2019}s settings use.",
+        (true, false) => "An administrator makes three policies that use it: one for harmless scripts, one for Office macros, and one for other files a reviewer decides on. They need the names that the server\u{2019}s settings use.",
+        (false, true) => "An administrator makes three policies that use it: one for harmless scripts, one for programs, and one for other files a reviewer decides on. They need the names that the server\u{2019}s settings use.",
+        (true, true) if any(|u| u.macros && u.programs) => "An administrator makes three policies that use it: one for harmless scripts, one for Office macros and programs, and one for other files a reviewer decides on. They need the names that the server\u{2019}s settings use.",
+        (true, true) => "An administrator makes four policies that use it: one for harmless scripts, one for Office macros, one for programs, and one for other files a reviewer decides on. They need the names that the server\u{2019}s settings use.",
+    }
+}
+
 /// What's left to do on a new site before anything can be signed. `None` once any upload can be, or if one ever was: a key
 /// that's been turned off, one that has ended and a second project each have their own messages. `None` too if nobody
 /// uploads files here. `managed` is for a key whose certificate comes from the service that holds it.
 pub(crate) fn setup_steps(
     keys: &[KeyRecord],
     policies: &[Policy],
-    in_use: &[(Uuid, String, bool)],
+    in_use: &[InUse],
     ever_signed: bool,
     managed: bool,
 ) -> Option<Vec<SetupStep>> {
@@ -1484,16 +1542,16 @@ pub(crate) fn setup_steps(
         let key = keys.iter().find(|k| k.key.id == id);
         key.is_some_and(|k| k.state == KeyState::Active)
     };
-    let works = |(project, name, reviewed): &(Uuid, String, bool)| {
+    let works = |(project, name, uses): &InUse| {
         policies.iter().any(|p| {
             p.project == *project
                 && p.name == *name
                 && p.purpose == Purpose::Intake
-                && (!reviewed || p.approval.is_some())
+                && (!uses.by_a_person() || p.approval.is_some())
                 && active(p.key)
         })
     };
-    // Both policies of a project. With only one, some files still couldn't be signed.
+    // All the policies of a project. Without one of them, some files still couldn't be signed.
     let projects: std::collections::BTreeSet<Uuid> = in_use.iter().map(|(p, ..)| *p).collect();
     let ready_for = |project: &Uuid| in_use.iter().filter(|u| u.0 == *project).all(works);
     if projects.iter().any(ready_for) {
@@ -1546,7 +1604,7 @@ pub(crate) fn setup_steps(
         SetupStep {
             title: "Say what the key may sign",
             next: "make the signing policies that uploads use",
-            detail: "An administrator makes two policies that use it: one for harmless scripts, and one for files a reviewer decides on. They need the names that the server\u{2019}s settings use.",
+            detail: to_make(in_use),
             link: Some(("policies".into(), "Open Policies")),
             done: false,
             now: false,
@@ -3557,8 +3615,8 @@ pub(crate) mod tests {
             &policies,
             &[],
             &[
-                (project, "disabled".into(), false),
-                (project, "expired".into(), true),
+                (project, "disabled".into(), Uses::AUTOMATIC),
+                (project, "expired".into(), Uses::REVIEWED),
             ],
             vec![],
             Default::default(),
@@ -3770,9 +3828,9 @@ pub(crate) mod tests {
             test_policy(404, "other-uploads", other_key.key.id, Purpose::Intake),
         ];
         let in_use = vec![
-            (project, "uploads".into(), false),
-            (project, "uploads-review".into(), true),
-            (project, "other-uploads".into(), false),
+            (project, "uploads".into(), Uses::AUTOMATIC),
+            (project, "uploads-review".into(), Uses::REVIEWED),
+            (project, "other-uploads".into(), Uses::AUTOMATIC),
         ];
 
         // Active key with two in-use policies and one unused policy.
@@ -3934,7 +3992,7 @@ pub(crate) mod tests {
         .with_in_use(
             &xss_policies,
             &key,
-            &[(project, xss_name.into(), false)],
+            &[(project, xss_name.into(), Uses::AUTOMATIC)],
             TEST_NOW,
         );
         let xss_html = xss_view.render().unwrap();

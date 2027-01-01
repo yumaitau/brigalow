@@ -401,6 +401,8 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
             project,
             auto_policy: "scripts-auto".into(),
             review_policy: "scripts-review".into(),
+            macro_policy: None,
+            program_policy: None,
             macros: true,
             programs: true,
             without_review: WithoutReview::Plain,

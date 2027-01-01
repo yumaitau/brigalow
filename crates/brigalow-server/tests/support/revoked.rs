@@ -131,6 +131,8 @@ async fn at_cert_04_a_revoked_certificate_signs_nothing() {
         project,
         auto_policy: "revoked-auto".into(),
         review_policy: "revoked-review".into(),
+        macro_policy: None,
+        program_policy: None,
         macros: false,
         programs: false,
         without_review: WithoutReview::Plain,

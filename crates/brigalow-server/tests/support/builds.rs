@@ -19,21 +19,16 @@ struct Site {
     admin: Who,
     policy: Uuid,
 }
-/// A site that takes uploads, and trusts one pipeline of this build system.
-async fn site(issuer: &str, rule: Value) -> Site {
-    let mut f = fixture().await;
+/// A key for uploads, with a certificate, that signs.
+pub(super) async fn upload_key(f: &Fixture, custodian: &Who) -> Uuid {
     let (org, project) = (f.orgs[0], f.objects[0][0]);
-    let custodian = role_session(&f, "build-custodian", vec![Role::KeyCustodian]).await;
-    let admin = role_session(&f, "build-admin", vec![Role::OrgAdmin]).await;
-    let author = role_session(&f, "build-author", vec![Role::Submitter]).await;
-    let reviewer = role_session(&f, "build-reviewer", vec![Role::Approver]).await;
     let keys = format!("/v1/orgs/{org}/projects/{project}/keys");
     let new = json!({"algorithm":"rsa3072","purpose":"intake","offline":false});
-    let key = json_as(&f, &keys, &custodian, new).await;
+    let key = json_as(f, &keys, custodian, new).await;
     let key: KeyRecord = serde_json::from_str(&key.2).unwrap();
     let key_path = format!("/v1/orgs/{org}/keys/{}", key.key.id);
     let subject = json!({"subject":"CN=Build test"});
-    let csr = json_as(&f, &format!("{key_path}/csr"), &custodian, subject).await;
+    let csr = json_as(f, &format!("{key_path}/csr"), custodian, subject).await;
     let csr: Value = serde_json::from_str(&csr.2).unwrap();
     let temp = tempfile::tempdir().unwrap();
     let secrets = std::path::PathBuf::from(std::env::var("BRIGALOW_TEST_SECRETS").unwrap());
@@ -53,43 +48,61 @@ async fn site(issuer: &str, rule: Value) -> Site {
     assert!(signed.status.success());
     let chain = json!({"chain":[std::fs::read(temp.path().join("leaf.der")).unwrap()]});
     for (what, body) in [("certificate", chain), ("activate", json!({}))] {
-        let done = json_as(&f, &format!("{key_path}/{what}"), &custodian, body).await;
+        let done = json_as(f, &format!("{key_path}/{what}"), custodian, body).await;
         assert_eq!(done.0, 200, "{what}");
     }
-    let review = json!({"approvers":["build-reviewer"],"required":1,"ttl_seconds":600});
-    let mut ids = vec![];
-    for (name, approval) in [("builds-auto", Value::Null), ("builds-review", review)] {
-        let policies = format!("/v1/orgs/{org}/projects/{project}/policies");
-        let new = json!({"name":name,"key":key.key.id,"purpose":"intake","claims":{},"algorithms":["rsa3072"],"timestamp":"disabled","approval":approval});
-        let made = json_as(&f, &policies, &admin, new).await;
-        assert_eq!(made.0, 201, "{}", made.2);
-        let made: Value = serde_json::from_str(&made.2).unwrap();
-        ids.push(made["id"].as_str().unwrap().parse::<Uuid>().unwrap());
-    }
+    key.key.id
+}
+/// The checks, without a sandbox.
+pub(super) async fn scanner() -> Scanner {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/", listener.local_addr().unwrap());
     tokio::spawn(async move {
         let app = Router::new().route("/scan", post(sandbox));
         axum::serve(listener, app).await.unwrap();
     });
-    let scanner = tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         Scanner::new(Target::Http {
             url: url.parse().unwrap(),
             windows: None,
             token: "sandbox-token".to_string().into(),
         })
         .unwrap()
-    });
+    })
+    .await
+    .unwrap()
+}
+/// A site that takes uploads, and trusts one pipeline of this build system.
+async fn site(issuer: &str, rule: Value) -> Site {
+    let mut f = fixture().await;
+    let (org, project) = (f.orgs[0], f.objects[0][0]);
+    let custodian = role_session(&f, "build-custodian", vec![Role::KeyCustodian]).await;
+    let admin = role_session(&f, "build-admin", vec![Role::OrgAdmin]).await;
+    let author = role_session(&f, "build-author", vec![Role::Submitter]).await;
+    let reviewer = role_session(&f, "build-reviewer", vec![Role::Approver]).await;
+    let key = upload_key(&f, &custodian).await;
+    let review = json!({"approvers":["build-reviewer"],"required":1,"ttl_seconds":600});
+    let mut ids = vec![];
+    for (name, approval) in [("builds-auto", Value::Null), ("builds-review", review)] {
+        let policies = format!("/v1/orgs/{org}/projects/{project}/policies");
+        let new = json!({"name":name,"key":key,"purpose":"intake","claims":{},"algorithms":["rsa3072"],"timestamp":"disabled","approval":approval});
+        let made = json_as(&f, &policies, &admin, new).await;
+        assert_eq!(made.0, 201, "{}", made.2);
+        let made: Value = serde_json::from_str(&made.2).unwrap();
+        ids.push(made["id"].as_str().unwrap().parse::<Uuid>().unwrap());
+    }
     let binding = Binding {
         org,
         project,
         auto_policy: "builds-auto".into(),
         review_policy: "builds-review".into(),
+        macro_policy: None,
+        program_policy: None,
         macros: false,
         programs: true,
         without_review: WithoutReview::Plain,
     };
-    let service = Service::new(vec![binding], scanner.await.unwrap(), 3, 5).unwrap();
+    let service = Service::new(vec![binding], scanner().await, 3, 5).unwrap();
     let mut trusted = f.identity.config.clone();
     trusted.authorities.push(Authority {
         name: "builds".into(),

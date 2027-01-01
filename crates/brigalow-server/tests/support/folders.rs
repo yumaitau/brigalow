@@ -1172,6 +1172,8 @@ async fn at_fld_key_off_hides_zip_and_explains_stopped_downloads() {
             project,
             auto_policy: "folder-auto".into(),
             review_policy: "folder-review".into(),
+            macro_policy: None,
+            program_policy: None,
             macros: false,
             programs: false,
             without_review: WithoutReview::Plain,

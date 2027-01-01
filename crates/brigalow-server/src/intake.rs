@@ -62,16 +62,100 @@ pub struct Binding {
     pub auto_policy: String,
     /// Policy name. Must require approval; used when a person needs to look first.
     pub review_policy: String,
-    /// Whether Office files with macros can be uploaded here. They always use the review policy.
+    /// Another policy for Office files with macros. Must require approval. They use the review policy without it.
+    #[serde(default)]
+    pub macro_policy: Option<String>,
+    /// The same for programs and installers.
+    #[serde(default)]
+    pub program_policy: Option<String>,
+    /// Whether Office files with macros can be uploaded here. A person always approves them.
     #[serde(default)]
     pub macros: bool,
-    /// Whether programs and installers can be uploaded here. They always use the review policy too.
+    /// Whether programs and installers can be uploaded here. A person always approves them too.
     #[serde(default)]
     pub programs: bool,
     /// Which scripts can be signed without a person reading them.
     #[serde(default)]
     pub without_review: WithoutReview,
 }
+impl Binding {
+    /// The policy for a file of this kind that a person has to approve.
+    fn reviewed_under(&self, kind: Kind) -> &str {
+        let own = match kind {
+            Kind::Script => None,
+            Kind::Macros => self.macro_policy.as_deref(),
+            Kind::Program => self.program_policy.as_deref(),
+        };
+        own.unwrap_or(&self.review_policy)
+    }
+    /// Every policy it names, also for files it doesn't take at the moment.
+    fn named(&self) -> impl Iterator<Item = &str> {
+        let own = [&self.macro_policy, &self.program_policy];
+        [self.auto_policy.as_str(), self.review_policy.as_str()]
+            .into_iter()
+            .chain(own.into_iter().flatten().map(String::as_str))
+    }
+    fn takes(&self) -> Takes {
+        Takes {
+            macros: self.macros,
+            programs: self.programs,
+            without_review: self.without_review,
+        }
+    }
+    /// The policies that new uploads use, each of them once, and what for.
+    fn uses(&self) -> Vec<(&str, Uses)> {
+        let mut all = vec![(self.auto_policy.as_str(), Uses::AUTOMATIC)];
+        for kind in [Kind::Script, Kind::Macros, Kind::Program] {
+            if !self.takes().kind(kind) {
+                continue;
+            }
+            let name = self.reviewed_under(kind);
+            let at = all.iter().position(|(n, _)| *n == name);
+            let at = at.unwrap_or_else(|| {
+                all.push((name, Uses::default()));
+                all.len() - 1
+            });
+            let own = name != self.review_policy;
+            match kind {
+                Kind::Macros if own => all[at].1.macros = true,
+                Kind::Program if own => all[at].1.programs = true,
+                _ => all[at].1.reviewed = true,
+            }
+        }
+        all
+    }
+}
+/// What uploads use a policy for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Uses {
+    /// Files that the checks sign by themselves.
+    pub automatic: bool,
+    /// Files that a person has to approve, if their kind has no policy of its own.
+    pub reviewed: bool,
+    /// It's only for these, or for one of them.
+    pub macros: bool,
+    pub programs: bool,
+}
+impl Uses {
+    pub(crate) const AUTOMATIC: Self = Self {
+        automatic: true,
+        reviewed: false,
+        macros: false,
+        programs: false,
+    };
+    #[cfg(test)]
+    pub(crate) const REVIEWED: Self = Self {
+        automatic: false,
+        reviewed: true,
+        ..Self::AUTOMATIC
+    };
+    /// Whether it has to have approvers.
+    pub(crate) fn by_a_person(self) -> bool {
+        self.reviewed || self.macros || self.programs
+    }
+}
+/// A project, the name of a policy that uploads there use, and what for.
+pub(crate) type InUse = (Uuid, String, Uses);
 /// What can be uploaded, besides scripts, and what can be signed without a person.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Takes {
@@ -197,6 +281,28 @@ impl Service {
             })
         {
             return Err("invalid script intake bindings");
+        }
+        for b in &bindings {
+            for (name, wrong) in [
+                (
+                    &b.macro_policy,
+                    "macro_policy must have a name, and not the one in auto_policy",
+                ),
+                (
+                    &b.program_policy,
+                    "program_policy must have a name, and not the one in auto_policy",
+                ),
+            ] {
+                if name
+                    .as_ref()
+                    .is_some_and(|n| n.is_empty() || *n == b.auto_policy)
+                {
+                    return Err(wrong);
+                }
+            }
+            if b.macro_policy.is_some() && !b.macros || b.program_policy.is_some() && !b.programs {
+                tracing::warn!(project = %b.project, "there's a policy for a kind of file that this project doesn't take; turn on macros or programs, or take out macro_policy or program_policy");
+            }
         }
         Ok(Self {
             bindings: Arc::new(bindings),
@@ -329,11 +435,7 @@ pub(crate) fn takes(state: &AppState, org: Uuid) -> Takes {
 pub(crate) fn takes_in(state: &AppState, org: Uuid, project: Uuid) -> Takes {
     let service = state.intake.as_ref();
     let binding = service.and_then(|s| s.binding(org, project));
-    binding.map_or(Takes::default(), |b| Takes {
-        macros: b.macros,
-        programs: b.programs,
-        without_review: b.without_review,
-    })
+    binding.map_or(Takes::default(), Binding::takes)
 }
 pub(crate) fn takes_uploads(state: &AppState, org: Uuid, project: Uuid) -> bool {
     service(state).is_ok_and(|s| s.binding(org, project).is_some())
@@ -349,18 +451,15 @@ pub(crate) async fn projects(state: &AppState, org: Uuid) -> Result<Vec<(Uuid, S
     }
     Ok(projects)
 }
-/// The policies uploads use now: the project, the policy's name, and whether it's the one with reviewers.
-pub(crate) fn policies_in_use(state: &AppState, org: Uuid) -> Vec<(Uuid, String, bool)> {
+/// The policies that uploads use now.
+pub(crate) fn policies_in_use(state: &AppState, org: Uuid) -> Vec<InUse> {
     let bindings = state.intake.iter().flat_map(|s| s.bindings.iter());
-    bindings
-        .filter(|b| b.org == org)
-        .flat_map(|b| {
-            [
-                (b.project, b.auto_policy.clone(), false),
-                (b.project, b.review_policy.clone(), true),
-            ]
-        })
-        .collect()
+    let of = |b: &Binding| {
+        let uses = b.uses().into_iter();
+        let all = uses.map(|(name, uses)| (b.project, name.to_string(), uses));
+        all.collect::<Vec<_>>()
+    };
+    bindings.filter(|b| b.org == org).flat_map(of).collect()
 }
 /// Why a key that uploads need doesn't sign.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -389,53 +488,96 @@ pub struct NoKey {
     pub then: &'static str,
 }
 pub(crate) const WAIT: &str = "Wait until that\u{2019}s fixed before you upload, or you\u{2019}ll have to upload again. Ask your administrator when it will be ready.";
+/// The same when only some kinds of file need that key.
+pub(crate) const WAIT_WITH_THOSE: &str = "Wait until that\u{2019}s fixed before you upload one, or you\u{2019}ll have to upload it again. Other files are signed as usual. Ask your administrator when it will be ready.";
 pub(crate) const STILL_UPLOAD: &str = "You can still upload. Files are checked and reviewed as usual, then wait for up to a day until that\u{2019}s fixed. Ask your administrator if it takes longer.";
-/// How many policies uploads need here, and which of those don't sign.
+/// The policies that uploads need.
+struct Needed<'a> {
+    used: usize,
+    /// The ones that don't sign.
+    found: Vec<&'a Silent>,
+    /// If that stops only this kind of file, and the rest are signed as usual.
+    only: Option<Kind>,
+}
+/// `kind` is for one file, which needs fewer of them.
 fn needed<'a>(
     bindings: &[Binding],
     org: Uuid,
-    project: Option<Uuid>,
+    (project, kind): (Option<Uuid>, Option<Kind>),
     stopped: &'a [Silent],
-) -> (usize, Vec<&'a Silent>) {
-    let (mut used, mut found) = (0, vec![]);
-    for b in bindings
-        .iter()
-        .filter(|b| b.org == org && project.is_none_or(|p| b.project == p))
-    {
-        let mut check = |name: &str| {
+) -> Needed<'a> {
+    let (mut used, mut found, mut stops) = (0, vec![], vec![]);
+    let here = |b: &&Binding| b.org == org && project.is_none_or(|p| b.project == p);
+    for b in bindings.iter().filter(here) {
+        for (name, uses) in b.uses() {
+            let wanted = match uses.automatic {
+                true => {
+                    b.without_review != WithoutReview::Nothing
+                        && kind.is_none_or(|k| k == Kind::Script)
+                }
+                false => kind.is_none_or(|k| b.reviewed_under(k) == name),
+            };
+            if !wanted {
+                continue;
+            }
             used += 1;
-            let here = |s: &&Silent| s.project == b.project && s.policy == name;
-            found.extend(stopped.iter().find(here));
-        };
-        if b.without_review != WithoutReview::Nothing {
-            check(&b.auto_policy);
+            let of = |s: &&Silent| s.project == b.project && s.policy == name;
+            if let Some(silent) = stopped.iter().find(of) {
+                found.push(silent);
+                stops.push(uses);
+            }
         }
-        check(&b.review_policy);
     }
-    (used, found)
+    // In another project, the same kind may still be signed.
+    let one = bindings.iter().filter(here).count() == 1 && found.len() < used;
+    let only = match stops[..] {
+        [Uses {
+            macros: true,
+            programs: false,
+            ..
+        }] if one => Some(Kind::Macros),
+        [Uses {
+            macros: false,
+            programs: true,
+            ..
+        }] if one => Some(Kind::Program),
+        _ => None,
+    };
+    Needed { used, found, only }
 }
 /// What that means for everybody, and whether files only wait.
-fn heading(used: usize, found: &[&Silent]) -> Option<(&'static str, bool)> {
+fn heading(Needed { used, found, only }: &Needed) -> Option<(&'static str, bool)> {
     let waiting = found.iter().filter(|s| s.why == Stops::Unknown).count();
     let dead = found.len() - waiting;
     Some(match (dead, waiting) {
         (0, 0) => return None,
-        (0, n) if n == used => ("Files have to wait before they\u{2019}re signed", true),
-        (0, _) => ("Some files have to wait before they\u{2019}re signed", true),
-        (n, _) if n == used => ("Nothing can be signed right now", false),
-        _ => ("Some files can\u{2019}t be signed right now", false),
+        (0, n) if n == *used => ("Files have to wait before they\u{2019}re signed", true),
+        (0, _) => match only {
+            Some(Kind::Macros) => (
+                "Office macros have to wait before they\u{2019}re signed",
+                true,
+            ),
+            Some(Kind::Program) => ("Programs have to wait before they\u{2019}re signed", true),
+            _ => ("Some files have to wait before they\u{2019}re signed", true),
+        },
+        (n, _) if n == *used => ("Nothing can be signed right now", false),
+        _ => match only {
+            Some(Kind::Macros) => ("Office macros can\u{2019}t be signed right now", false),
+            Some(Kind::Program) => ("Programs can\u{2019}t be signed right now", false),
+            _ => ("Some files can\u{2019}t be signed right now", false),
+        },
     })
 }
 /// What to tell people before they upload, from the configured bindings and the policies whose key doesn't sign.
 fn no_key_notice(
     bindings: &[Binding],
     org: Uuid,
-    project: Option<Uuid>,
+    of: (Option<Uuid>, Option<Kind>),
     stopped: &[Silent],
 ) -> Option<NoKey> {
-    let (used, found) = needed(bindings, org, project, stopped);
-    let (heading, waits) = heading(used, &found)?;
-    let any = |which: &[Stops]| found.iter().any(|s| which.contains(&s.why));
+    let needed = needed(bindings, org, of, stopped);
+    let (heading, waits) = heading(&needed)?;
+    let any = |which: &[Stops]| needed.found.iter().any(|s| which.contains(&s.why));
     // Whoever turned it off, and why, is for the people who look after keys.
     let why = match (any(&[Stops::Off, Stops::Revoked]), any(&[Stops::Ended])) {
         _ if waits => "Brigalow can\u{2019}t tell whether a signing certificate was revoked.",
@@ -448,7 +590,11 @@ fn no_key_notice(
     Some(NoKey {
         heading,
         why,
-        then: if waits { STILL_UPLOAD } else { WAIT },
+        then: match needed.only {
+            _ if waits => STILL_UPLOAD,
+            Some(_) => WAIT_WITH_THOSE,
+            None => WAIT,
+        },
     })
 }
 /// One key that doesn't sign, for the people who can do something about it.
@@ -482,10 +628,10 @@ fn halt_notice(
     stopped: &[Silent],
     lists: &[String],
 ) -> Option<Halt> {
-    let (used, found) = needed(bindings, org, None, stopped);
-    let (heading, waits) = heading(used, &found)?;
+    let needed = needed(bindings, org, (None, None), stopped);
+    let (heading, waits) = heading(&needed)?;
     let mut keys: Vec<HaltedKey> = vec![];
-    for s in found {
+    for s in needed.found {
         if !keys.iter().any(|k| k.id == s.key) {
             keys.push(HaltedKey {
                 id: s.key,
@@ -549,6 +695,15 @@ pub(crate) async fn no_key(
     org: Uuid,
     project: Option<Uuid>,
 ) -> Result<Option<NoKey>> {
+    no_key_for(state, org, project, None).await
+}
+/// The same for one kind of file, or for all of them.
+async fn no_key_for(
+    state: &AppState,
+    org: Uuid,
+    project: Option<Uuid>,
+    kind: Option<Kind>,
+) -> Result<Option<NoKey>> {
     let Some(service) = state.intake.as_ref() else {
         return Ok(None);
     };
@@ -567,7 +722,8 @@ pub(crate) async fn no_key(
         }));
     }
     let stopped = stopped(state, org).await?;
-    Ok(no_key_notice(&service.bindings, org, project, &stopped))
+    let of = (project, kind);
+    Ok(no_key_notice(&service.bindings, org, of, &stopped))
 }
 /// The same for people who look after keys and policies, with which key it is and why.
 pub(crate) async fn halt(state: &AppState, org: Uuid) -> Result<Option<Halt>> {
@@ -589,12 +745,12 @@ pub(crate) async fn zip_turn(state: &AppState) -> Result<tokio::sync::OwnedSemap
     let turn = service(state)?.zips.clone().acquire_owned().await;
     turn.map_err(|_| WebError(StatusCode::SERVICE_UNAVAILABLE))
 }
-/// Whether risky scripts go to particular people instead of anyone with the Approver role.
+/// Whether some files go to particular people instead of anyone with the Approver role.
 pub(crate) async fn names_reviewers(state: &AppState, org: Uuid) -> Result<bool> {
     let tenant = state.store.tenant(org);
-    let bindings = state.intake.iter().flat_map(|s| s.bindings.iter());
-    for b in bindings.filter(|b| b.org == org) {
-        let policy = tenant.policy_named(b.project, &b.review_policy).await?;
+    let in_use = policies_in_use(state, org).into_iter();
+    for (project, name, _) in in_use.filter(|(.., uses)| uses.by_a_person()) {
+        let policy = tenant.policy_named(project, &name).await?;
         let rule = policy.and_then(|p| p.approval);
         if rule.is_some_and(|r| !r.any_reviewer()) {
             return Ok(true);
@@ -1658,7 +1814,8 @@ async fn submit(
     };
     let name = match route {
         Route::Sign => &binding.auto_policy,
-        _ => &binding.review_policy,
+        // The name decides the kind, but the file had to be one of that kind to be taken. See `artifact::check`.
+        _ => binding.reviewed_under(intake::kind(&record.name)),
     };
     let tenant = state.store.tenant(org);
     let policy = tenant
@@ -1671,11 +1828,11 @@ async fn submit(
             "intake_policy_invalid"
         })?;
     let keys = state.keys.as_ref().ok_or("signing_unavailable")?;
-    // A pipeline's credential names one of the portal's two policies. The checks choose which one
+    // A pipeline's credential names one of the portal's policies. The checks choose which one
     // applies, never the caller. A credential for any other policy stays refused.
     let mut principal = record.principal.clone();
     if let Some(scope) = principal.scope.as_mut() {
-        for portal in [&binding.auto_policy, &binding.review_policy] {
+        for portal in binding.named() {
             let allowed = tenant
                 .policy_named(record.project, portal)
                 .await
@@ -2704,9 +2861,14 @@ async fn page(
         build.folder = all.and_then(|b| b.folder);
     }
     if outcome::lost_its_key(&listed)
-        && no_key(&state, org, Some(listed.intake.project))
-            .await?
-            .is_none()
+        && no_key_for(
+            &state,
+            org,
+            Some(listed.intake.project),
+            Some(intake::kind(name)),
+        )
+        .await?
+        .is_none()
     {
         let uploader = people.short(&listed.intake.principal.actor);
         page.outcome
@@ -3696,6 +3858,8 @@ mod tests {
             project: Uuid::from_u128(2),
             auto_policy: "a".into(),
             review_policy: "b".into(),
+            macro_policy: None,
+            program_policy: None,
             macros: false,
             programs: true,
             without_review: WithoutReview::Nothing,
@@ -3829,6 +3993,8 @@ mod tests {
             project,
             auto_policy: auto.into(),
             review_policy: review.into(),
+            macro_policy: None,
+            program_policy: None,
             macros: false,
             programs: false,
             without_review,
@@ -3845,7 +4011,7 @@ mod tests {
                 let policies = names.iter().map(|(p, n)| stopped(*p, n, why));
                 policies.collect::<Vec<_>>()
             };
-            let of = |why| no_key_notice(bindings, org, project, &without(why));
+            let of = |why| no_key_notice(bindings, org, (project, None), &without(why));
             let (off, ended) = (of(Stops::Off), of(Stops::Ended));
             assert_eq!(off.map(|n| n.heading), ended.map(|n| n.heading));
             // Authors hear the same thing, whoever turned the key off.
@@ -3930,7 +4096,7 @@ mod tests {
             stopped(p1, "auto-1", Stops::Off),
             stopped(p2, "auto-2", Stops::Ended),
         ];
-        let both = no_key_notice(&two, org, None, &both).unwrap();
+        let both = no_key_notice(&two, org, (None, None), &both).unwrap();
         assert!(both.why.contains("turned off") && both.why.contains("expired"));
 
         // Nobody can say whether the certificate was revoked. Files wait, so nobody is told not to upload.
@@ -3938,20 +4104,20 @@ mod tests {
             stopped(p1, "auto", Stops::Unknown),
             stopped(p1, "review", Stops::Unknown),
         ];
-        let all = no_key_notice(&one, org, None, &unsure).unwrap();
+        let all = no_key_notice(&one, org, (None, None), &unsure).unwrap();
         assert_eq!(
             all.heading,
             "Files have to wait before they\u{2019}re signed"
         );
         assert!(all.why.contains("can\u{2019}t tell") && all.then == STILL_UPLOAD);
-        let some = no_key_notice(&one, org, None, &unsure[..1]).unwrap();
+        let some = no_key_notice(&one, org, (None, None), &unsure[..1]).unwrap();
         assert!(some.heading.starts_with("Some files have to wait"));
         // A key that's off is worse, so that's what people hear.
         let mixed = [
             stopped(p1, "auto", Stops::Unknown),
             stopped(p1, "review", Stops::Off),
         ];
-        let worse = no_key_notice(&one, org, None, &mixed).unwrap();
+        let worse = no_key_notice(&one, org, (None, None), &mixed).unwrap();
         assert!(worse.heading.contains("can\u{2019}t be signed") && worse.then == WAIT);
 
         // The people who can fix it see each key once, with the reason.
@@ -3962,5 +4128,119 @@ mod tests {
         let ended = halt_notice(&one, org, &[stopped(p1, "auto", Stops::Ended)], &[]);
         assert!(ended.unwrap().without_ended().is_none());
         assert!(halt_notice(&one, other_org, &mixed, &[]).is_none());
+
+        // AT-POL-07: programs have a policy of their own, so people with a script aren't told to wait for its key.
+        let own = [Binding {
+            macros: true,
+            programs: true,
+            program_policy: Some("programs".into()),
+            ..binding(org, p1, "auto", "review", WithoutReview::Plain)
+        }];
+        let off = [stopped(p1, "programs", Stops::Off)];
+        let all = no_key_notice(&own, org, (None, None), &off).unwrap();
+        assert_eq!(all.heading, "Programs can\u{2019}t be signed right now");
+        assert!(all.then == WAIT_WITH_THOSE);
+        let for_one = |kind| no_key_notice(&own, org, (Some(p1), Some(kind)), &off);
+        assert!(for_one(Kind::Script).is_none() && for_one(Kind::Macros).is_none());
+        let program = for_one(Kind::Program).unwrap();
+        assert_eq!(program.heading, "Nothing can be signed right now");
+        let halt = halt_notice(&own, org, &off, &[]).unwrap();
+        assert_eq!(halt.heading, "Programs can\u{2019}t be signed right now");
+        let waits = [stopped(p1, "programs", Stops::Unknown)];
+        let waits = no_key_notice(&own, org, (None, None), &waits).unwrap();
+        assert!(waits.heading.starts_with("Programs have to wait") && waits.then == STILL_UPLOAD);
+        // In another project, programs are signed as usual.
+        let elsewhere = binding(org, p2, "auto-2", "review-2", WithoutReview::Plain);
+        let two = [own[0].clone(), elsewhere];
+        let some = no_key_notice(&two, org, (None, None), &off).unwrap();
+        assert!(some.heading.starts_with("Some files can") && some.then == WAIT);
+        let here = no_key_notice(&two, org, (Some(p1), None), &off).unwrap();
+        assert!(here.heading.starts_with("Programs can"));
+        // Scripts and macros are signed under the other one.
+        let off = [stopped(p1, "review", Stops::Off)];
+        let some = no_key_notice(&own, org, (None, None), &off).unwrap();
+        assert_eq!(some.heading, "Some files can\u{2019}t be signed right now");
+        assert!(no_key_notice(&own, org, (None, Some(Kind::Program)), &off).is_none());
+    }
+    #[test]
+    fn at_pol_07_each_kind_of_file_has_the_policy_it_was_given() {
+        let plain = Binding {
+            org: Uuid::from_u128(1),
+            project: Uuid::from_u128(2),
+            auto_policy: "auto".into(),
+            review_policy: "review".into(),
+            macro_policy: None,
+            program_policy: None,
+            macros: true,
+            programs: true,
+            without_review: WithoutReview::Plain,
+        };
+        let kinds = [Kind::Script, Kind::Macros, Kind::Program];
+        let under = |b: &Binding| kinds.map(|k| b.reviewed_under(k).to_string());
+        let uses = |macros, programs| Uses {
+            macros,
+            programs,
+            ..Uses::default()
+        };
+        // As it was before there were others.
+        assert_eq!(under(&plain), ["review"; 3]);
+        let two = [("auto", Uses::AUTOMATIC), ("review", Uses::REVIEWED)];
+        assert_eq!(plain.uses(), two);
+
+        let own = Binding {
+            macro_policy: Some("macros".into()),
+            program_policy: Some("programs".into()),
+            ..plain.clone()
+        };
+        assert_eq!(under(&own), ["review", "macros", "programs"]);
+        assert_eq!(
+            own.uses()[2..],
+            [
+                ("macros", uses(true, false)),
+                ("programs", uses(false, true))
+            ]
+        );
+        // One policy for both, or the one that everything else uses.
+        let same = Binding {
+            macro_policy: Some("strict".into()),
+            program_policy: Some("strict".into()),
+            ..plain.clone()
+        };
+        assert_eq!(same.uses()[2..], [("strict", uses(true, true))]);
+        let again = Binding {
+            program_policy: Some("review".into()),
+            ..plain.clone()
+        };
+        assert_eq!(again.uses(), two);
+        // A kind that isn't taken needs no policy now, but a credential for it still counts as this project's.
+        let off = Binding {
+            programs: false,
+            ..own.clone()
+        };
+        assert!(off.uses().iter().all(|(name, _)| *name != "programs"));
+        assert!(off.named().any(|name| name == "programs"));
+
+        let start = |b: Binding| {
+            let target = crate::scanner::Target::Http {
+                url: "http://127.0.0.1:1/".parse().unwrap(),
+                windows: None,
+                token: zeroize::Zeroizing::new("t".repeat(32)),
+            };
+            Service::new(vec![b], Scanner::new(target).unwrap(), 3, 5).err()
+        };
+        assert_eq!(start(own.clone()), None);
+        assert_eq!(start(off), None);
+        for name in ["", "auto"] {
+            let macros = Binding {
+                macro_policy: Some(name.into()),
+                ..own.clone()
+            };
+            assert!(start(macros).unwrap().starts_with("macro_policy must"));
+            let programs = Binding {
+                program_policy: Some(name.into()),
+                ..own.clone()
+            };
+            assert!(start(programs).unwrap().starts_with("program_policy must"));
+        }
     }
 }
