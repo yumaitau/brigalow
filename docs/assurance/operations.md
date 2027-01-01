@@ -7,7 +7,7 @@ The steps are in the guides. This page says what we've tried, how long it took, 
 | | On Azure | With Docker or Helm |
 | --- | --- | --- |
 | **Install** | [Azure setup](../guides/azure-setup.md). 28 minutes, [on 29 December 2026](../proof/trial-installation/README.md) and [again on 1 January 2027](../proof/clean-install/README.md), from the guide alone. Not tried in a brand-new subscription, or with an organisation's own certificate authority | [Production reference](../../deploy/production/README.md). Tried with a software HSM on one computer. Not tried on a real cluster, or with an HSM from a maker |
-| **Install without internet** | **Not ready.** Building the images needs downloads | The same |
+| **Install without internet** | No. It needs Azure's own services | [A folder you pack and carry across](../guides/offline.md). Tried with Docker on one computer, cut off from the internet, with a software HSM. Not tried on a real cluster or with a real HSM |
 | **Upgrade** | SOP 14. 3 to 4 minutes, and the site answered throughout. [From 1.105 to 1.114](../proof/clean-install/README.md), with two changes to the database, everything was still there | [Operations](../operations.md#upgrade) |
 | **Go back** | SOP 14. 6 minutes. If the newer version changed the database, you go back to a copy of it and **lose what happened since** | The same, by hand |
 | **Remove** | Azure guide, "Remove Brigalow". We removed the trial that way | Delete the containers or the release, the database, its backups, and the keys in your HSM. There are no written steps |

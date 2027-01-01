@@ -16,7 +16,7 @@ It takes about six weeks. Most of that is waiting for a certificate, and watchin
 | Macros in Excel files, if you use them | Word and PowerPoint in Microsoft 365 Apps. We've proven Excel there, and not those two yet |
 | One certificate from **your own** certificate authority, or one made for the test | Certificates that every Windows computer trusts by itself |
 | Windows asking for a signature, on the test computers only | App Control for the whole organisation |
-| Backup, restore and removal, tried once | A second server, or working without internet. Brigalow does neither |
+| Backup, restore and removal, tried once | A second server, which Brigalow doesn't support, or a network without internet, which needs [other steps](offline.md) |
 
 If you need something from the right-hand column, say so first. It changes the plan.
 
@@ -153,5 +153,5 @@ Use your own words. This is the order that saves time.
 2. "Who would read the scripts?" If there's nobody, a pilot will fail in week 3. Say so.
 3. "Where does your certificate authority live, and who can get a certificate from it?" This takes the longest.
 4. Show one script from upload to refusal, as in the *Demo Playbook*. It takes 15 minutes.
-5. Read them the known limits that matter: no outside security test, one server, no work without internet, no SAML. Ask which would stop them.
+5. Read them the known limits that matter: no outside security test, one server, no SAML. Ask which would stop them.
 6. Agree on who decides, and on what day.

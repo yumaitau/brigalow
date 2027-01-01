@@ -7,7 +7,7 @@ Brigalow is an open-source, self-hosted signing control plane. Build systems sen
 ## Who it's for
 
 - Platform and security teams who need to take signing keys off build agents and laptops.
-- Organisations that want to run their own signing service without a SaaS dependency. Running it without internet access is a goal, and isn't ready: building its images still needs downloads.
+- Organisations that want to run their own signing service without a SaaS dependency. Running it without internet access works with Docker on your own servers ([how](../guides/offline.md)). Building its images still needs downloads.
 - Organisations where staff write or receive scripts, Office macros and programs, and want only approved ones to run.
 - Teams that sign internal software (scripts, containers, firmware, internal apps) with a private PKI, and separately sign public releases with a CA-issued certificate.
 

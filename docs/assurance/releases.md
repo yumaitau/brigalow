@@ -58,6 +58,14 @@ It writes one CycloneDX file for each image, and `images.json` with the exact im
 - **Two builds of one version aren't the same, byte for byte.** The packages and the time differ.
 - The commands for building are in the guide, so nobody else's computer takes part in your build, apart from the sources in [Connections](connections.md#while-you-install-or-upgrade).
 
+## Where a signature would come from
+
+**Nothing below has been done for a real version.** Somebody first has to decide who signs, with which certificate, and where its key is. The steps are ready, and use only what Brigalow already has:
+
+1. `scripts/offline.py pack` with `--inventory` makes everything a version needs in one folder: the images, the source, a list of what's in each image, and `SHA256SUMS` for all of it.
+2. `brig sign --format cms` signs `SHA256SUMS`. The key stays in the publisher's HSM, and the policy can ask for a second person and a timestamp. That gives `SHA256SUMS.p7s`, which goes next to the folder and not in it.
+3. Whoever gets it runs `brig verify --ca-file publisher-root.pem --signature SHA256SUMS.p7s SHA256SUMS`, then `offline.py check`. The root certificate has to come by another route.
+
 ## For whoever publishes a version
 
 After the last commit, and before the tag: `python3 scripts/release_files.py make`, commit `docs/releases/<version>`, then tag that commit. It refuses to write a version twice, or when something isn't saved. Read the code it prints to the people who ask for it, and never send it by the same route as the source.

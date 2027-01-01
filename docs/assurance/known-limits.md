@@ -21,7 +21,7 @@ What Brigalow 1.116 doesn't do, and what that means for you. None of these has a
 ## Running it
 
 - **One server.** If it stops, nobody can use the site until it's back. There's [a design](../decisions/0019-high-availability.md) for a second one, and none of it is built.
-- **No installation without internet access.**
+- **Without internet access, only the installation on your own servers works,** with Docker or Helm. [The steps](../guides/offline.md) have been tried with Docker and a software HSM, and not with a real HSM, on Kubernetes or between real networks.
 - **No figures for a monitoring system,** apart from whether it's healthy.
 - The template doesn't limit outgoing connections, and the database's backups stay in one region.
 - Heavy use by hundreds of people hasn't been tried.

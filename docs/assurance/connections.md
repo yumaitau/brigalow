@@ -43,7 +43,7 @@ All of these use HTTPS or TLS with certificate checking, apart from your authori
 | Microsoft's registry | Only for the optional Windows sandbox |
 | Azure and Microsoft Graph, from the administrator's computer | Making the resources and the app registration |
 
-**There's no way to install Brigalow without internet access yet.** You could build the images on one network and carry them to another, but we haven't tried that, and there are no instructions.
+**To install it on a network without internet access,** do all of this on a connected computer and carry a folder across. [How to do that](../guides/offline.md).
 
 ## In the browser
 
