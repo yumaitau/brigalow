@@ -70,10 +70,10 @@ impl Policy {
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
             && !self.algorithms.is_empty()
-            // Only for uploads, where Brigalow works the hash out itself, and only without a build record.
+            // Only for uploads, where Brigalow works the hash out itself.
+            // Their build records use the SHA-256 of the signed file, so another hash works with them too.
             && (self.digest.is_usual()
                 || self.purpose == Purpose::Intake
-                    && !self.attestation
                     && self.algorithms.iter().all(|a| self.digest.suits(*a)))
             && self.algorithms.len() <= 3
             && self
@@ -126,12 +126,12 @@ impl Policy {
         if !self.algorithms.contains(&key.key.algorithm) {
             return Err("algorithm".into());
         }
-        if self.attestation
-            && ["iss", "sub", "repository", "sha", "workflow"]
-                .iter()
-                .any(|c| principal.claims.get(*c).is_none_or(|s| s.is_empty()))
-        {
-            return Err("attestation_claims_required".into());
+        if self.attestation {
+            match crate::build::Build::of(principal) {
+                None if self.purpose == Purpose::Intake => {}
+                Some(build) if build.provenance(principal).is_some() => {}
+                _ => return Err("attestation_claims_required".into()),
+            }
         }
         for (name, value) in &self.claims {
             if principal.claims.get(name) != Some(value) {
@@ -257,7 +257,7 @@ mod tests {
         assert!(!policy.valid());
         policy.algorithms = vec![Algorithm::P256, Algorithm::Rsa3072];
         assert!(policy.valid());
-        // Another hash is for uploads, with an RSA key and no build record. Nothing else can be sent with it.
+        // Another hash is for uploads, with an RSA key, with or without a build record. Nothing else can be sent with it.
         for hash in [DigestAlgorithm::Sha384, DigestAlgorithm::Sha512] {
             assert!(policy.accepts(DigestAlgorithm::Sha256) && !policy.accepts(hash));
             let rsa = Policy {
@@ -267,6 +267,12 @@ mod tests {
                 ..policy.clone()
             };
             assert!(rsa.valid() && rsa.accepts(hash) && rsa.accepts(DigestAlgorithm::Sha256));
+            let rsa_attested = Policy {
+                attestation: true,
+                attestation_key: Some(Uuid::new_v4()),
+                ..rsa.clone()
+            };
+            assert!(rsa_attested.valid());
             let wrong = [
                 Policy {
                     purpose: Purpose::Test,
@@ -274,11 +280,6 @@ mod tests {
                 },
                 Policy {
                     algorithms: vec![Algorithm::P256],
-                    ..rsa.clone()
-                },
-                Policy {
-                    attestation: true,
-                    attestation_key: Some(Uuid::new_v4()),
                     ..rsa.clone()
                 },
             ];
@@ -330,5 +331,154 @@ mod tests {
             .unwrap()
             .insert("unexpected".into(), serde_json::Value::Bool(true));
         assert!(serde_json::from_value::<SignRequest>(value).is_err());
+    }
+
+    #[test]
+    fn intake_attestation_policy_allows_humans_tokens_and_verified_builds() {
+        use crate::{
+            keys::{Key, KeyRecord, KeyState},
+            rbac::{Principal, Role},
+            TrustTier,
+        };
+        let project = Uuid::new_v4();
+        let make_key = |purpose| KeyRecord {
+            key: Key {
+                id: Uuid::new_v4(),
+                algorithm: Algorithm::Rsa3072,
+                purpose,
+            },
+            project,
+            backend: "lab".into(),
+            state: KeyState::Active,
+            offline: false,
+            trust: TrustTier::Lab,
+            anchor: None,
+            public_key: vec![1, 2, 3],
+            chain: vec![],
+            revision: 0,
+            profile_ekus: vec![],
+        };
+        let intake_key = make_key(Purpose::Intake);
+        let test_key = make_key(Purpose::Test);
+        let make_policy = |key: &KeyRecord| Policy {
+            id: Uuid::new_v4(),
+            name: "attested".into(),
+            project,
+            key: key.key.id,
+            purpose: key.key.purpose,
+            claims: BTreeMap::new(),
+            algorithms: vec![Algorithm::Rsa3072],
+            timestamp: Timestamp::Disabled,
+            approval: None,
+            gates: vec![],
+            attestation: true,
+            attestation_key: Some(Uuid::new_v4()),
+            digest: DigestAlgorithm::Sha256,
+        };
+        let intake_policy = make_policy(&intake_key);
+        let test_policy = make_policy(&test_key);
+
+        let human = Principal {
+            org_id: Uuid::new_v4(),
+            credential_owner: None,
+            actor: serde_json::to_string(&("https://idp.test", "alice")).unwrap(),
+            roles: vec![Role::Submitter],
+            scope: None,
+            human: true,
+            claims: BTreeMap::new(),
+            in_projects: Default::default(),
+        };
+        let token = Principal {
+            actor: format!("api:{}", Uuid::new_v4()),
+            human: false,
+            credential_owner: Some("alice".into()),
+            ..human.clone()
+        };
+        let old_token = Principal {
+            credential_owner: None,
+            ..token.clone()
+        };
+        // Humans and API tokens are allowed on an intake attestation policy (no build record is produced),
+        // and rejected on a digest (Test/Release) attestation policy.
+        for non_build in [&human, &token, &old_token] {
+            assert_eq!(
+                intake_policy.authorise(&intake_key, non_build, true),
+                Ok(())
+            );
+            assert_eq!(
+                test_policy.authorise(&test_key, non_build, true),
+                Err("attestation_claims_required".into())
+            );
+        }
+
+        let workload = |issuer: &str, claims: &[(&str, &str)]| Principal {
+            actor: serde_json::to_string(&(issuer, "workload")).unwrap(),
+            human: false,
+            credential_owner: None,
+            claims: claims
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            ..human.clone()
+        };
+        let gh_iss = "https://token.actions.githubusercontent.com";
+        let gh = workload(
+            gh_iss,
+            &[
+                ("iss", gh_iss),
+                ("sub", "repo:acme/scripts:ref:refs/heads/main"),
+                ("repository", "acme/scripts"),
+                ("sha", "deadbeef"),
+                ("workflow", "Sign"),
+            ],
+        );
+        let gl_iss = "https://gitlab.example";
+        let gl = workload(
+            gl_iss,
+            &[
+                ("iss", gl_iss),
+                ("sub", "project_path:acme/scripts:ref_type:branch:ref:main"),
+                ("project_path", "acme/scripts"),
+                ("sha", "deadbeef"),
+                (
+                    "ci_config_ref_uri",
+                    "gitlab.example/acme/scripts//.gitlab-ci.yml@refs/heads/main",
+                ),
+            ],
+        );
+        let ado_iss = "https://vstoken.dev.azure.com/0ca3ddd9-f0b0-4635-a98c-5866526961b6";
+        let ado = workload(
+            ado_iss,
+            &[
+                ("iss", ado_iss),
+                ("sub", "p://example/tools/Sign scripts"),
+                (
+                    "rpo_uri",
+                    "https://example@dev.azure.com/example/tools/_git/scripts",
+                ),
+                ("rpo_ver", "deadbeef"),
+                ("rpo_ref", "refs/heads/main"),
+            ],
+        );
+        for build in [&gh, &gl, &ado] {
+            assert_eq!(intake_policy.authorise(&intake_key, build, true), Ok(()));
+            assert_eq!(test_policy.authorise(&test_key, build, true), Ok(()));
+        }
+
+        // Verified builds missing required claims fail closed on both Intake and Test policies.
+        for missing in ["iss", "sub", "repository", "sha", "workflow"] {
+            let mut bad = gh.clone();
+            bad.claims.remove(missing);
+            assert_eq!(
+                intake_policy.authorise(&intake_key, &bad, true),
+                Err("attestation_claims_required".into()),
+                "missing {missing}"
+            );
+            assert_eq!(
+                test_policy.authorise(&test_key, &bad, true),
+                Err("attestation_claims_required".into()),
+                "missing {missing}"
+            );
+        }
     }
 }

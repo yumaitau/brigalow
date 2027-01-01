@@ -9,6 +9,16 @@ pub enum System {
     AzureDevOps,
     Other,
 }
+/// Verified claims required to sign a build record (DSSE provenance).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Provenance {
+    pub issuer: String,
+    pub subject: String,
+    pub repository: String,
+    pub commit: String,
+    pub workflow: String,
+    pub reference: Option<String>,
+}
 /// What the build system said about the build. Anything missing, it didn't say, or Brigalow didn't keep at the time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Build {
@@ -109,6 +119,28 @@ impl Build {
         [&self.repository, &self.reference, &self.commit, &self.run]
             .iter()
             .any(|fact| fact.is_some())
+    }
+    /// Verified claims required to sign a build record, or `None` if any required claim is missing.
+    pub fn provenance(&self, sender: &Principal) -> Option<Provenance> {
+        let claim = |name: &str| {
+            sender
+                .claims
+                .get(name)
+                .filter(|v| !v.trim().is_empty())
+                .cloned()
+        };
+        let issuer = claim("iss").filter(|i| i == &self.issuer)?;
+        Some(Provenance {
+            issuer,
+            subject: claim("sub")?,
+            repository: self.repository.clone()?,
+            commit: self.commit.clone()?,
+            workflow: self
+                .workflow
+                .clone()
+                .or_else(|| self.workflow_file.clone())?,
+            reference: self.reference.clone(),
+        })
     }
 }
 /// The last part of `p://organisation/project/pipeline`, which can have a `/` in it.
@@ -262,6 +294,86 @@ mod tests {
         let other = Build::of(&sender("https://ci.example", &[("repository", "a/b")])).unwrap();
         assert_eq!(other.system, "https://ci.example");
     }
+    #[test]
+    fn provenance_extracts_verified_claims_across_ci_systems() {
+        let gh = sender(
+            GITHUB,
+            &[
+                ("iss", GITHUB),
+                ("sub", "repo:acme/app:ref:refs/heads/main"),
+                ("repository", "acme/app"),
+                ("ref", "refs/heads/main"),
+                ("sha", "abc"),
+                ("workflow", "Sign"),
+            ],
+        );
+        let p = Build::of(&gh).unwrap().provenance(&gh).unwrap();
+        assert_eq!(p.issuer, GITHUB);
+        assert_eq!(p.subject, "repo:acme/app:ref:refs/heads/main");
+        assert_eq!(p.repository, "acme/app");
+        assert_eq!(p.commit, "abc");
+        assert_eq!(p.workflow, "Sign");
+        assert_eq!(p.reference.as_deref(), Some("refs/heads/main"));
+
+        let gl = sender(
+            "https://gitlab.example",
+            &[
+                ("iss", "https://gitlab.example"),
+                ("sub", "project_path:acme/app:ref_type:branch:ref:main"),
+                ("project_path", "acme/app"),
+                ("ref", "main"),
+                ("ref_type", "branch"),
+                ("sha", "def"),
+                (
+                    "ci_config_ref_uri",
+                    "gitlab.example/acme/app//.gitlab-ci.yml@refs/heads/main",
+                ),
+            ],
+        );
+        let p = Build::of(&gl).unwrap().provenance(&gl).unwrap();
+        assert_eq!(p.repository, "acme/app");
+        assert_eq!(p.commit, "def");
+        assert_eq!(
+            p.workflow,
+            "gitlab.example/acme/app//.gitlab-ci.yml@refs/heads/main"
+        );
+
+        let ado = sender(
+            AZURE,
+            &[
+                ("iss", AZURE),
+                ("sub", "p://example/Internal tools/Sign scripts"),
+                (
+                    "rpo_uri",
+                    "https://example@dev.azure.com/example/Internal%20tools/_git/scripts",
+                ),
+                ("rpo_ref", "refs/heads/main"),
+                ("rpo_ver", "123"),
+            ],
+        );
+        let p = Build::of(&ado).unwrap().provenance(&ado).unwrap();
+        assert_eq!(
+            p.repository,
+            "https://dev.azure.com/example/Internal%20tools/_git/scripts"
+        );
+        assert_eq!(p.commit, "123");
+        assert_eq!(p.workflow, "Sign scripts");
+        assert_eq!(p.reference.as_deref(), Some("refs/heads/main"));
+
+        // Missing any required claim fails closed.
+        for missing in ["iss", "sub", "repository", "sha", "workflow"] {
+            let mut incomplete = gh.clone();
+            incomplete.claims.remove(missing);
+            assert!(
+                Build::of(&incomplete)
+                    .unwrap()
+                    .provenance(&incomplete)
+                    .is_none(),
+                "missing {missing} should fail"
+            );
+        }
+    }
+
     #[test]
     fn an_address_loses_only_who_it_is_for() {
         for (address, shown) in [
