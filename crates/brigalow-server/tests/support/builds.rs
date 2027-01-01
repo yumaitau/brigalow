@@ -353,6 +353,54 @@ async fn at_id_11_a_github_build_says_which_commit() {
     assert!(old.contains("Brigalow doesn\u{2019}t know which one") && !old.contains(FIRST));
     s.close().await;
 }
+/// A rule can ask GitHub whether the branch is protected. One from before goes on working without that.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn at_id_12_a_github_build_from_an_unprotected_branch_is_refused() {
+    let issuer = "https://token.actions.githubusercontent.com";
+    let file = "acme/scripts/.github/workflows/sign.yml@refs/heads/main";
+    let before = json!({"repository":"acme/scripts","repository_id":"42","ref":"refs/heads/main","workflow_ref":file});
+    let mut asks = before.clone();
+    asks["ref_protected"] = "true".into();
+    for (rule, trusts_any) in [(asks, false), (before, true)] {
+        let s = site(issuer, rule).await;
+        let org = s.f.orgs[0];
+        let cases = [
+            (json!("true"), true, ""),
+            (json!(true), true, ""),
+            (
+                json!("false"),
+                false,
+                "says that nothing protects its branch or tag",
+            ),
+            (
+                Value::Null,
+                false,
+                "say whether its branch or tag is protected",
+            ),
+        ];
+        for (n, (protected, good, why)) in cases.into_iter().enumerate() {
+            let claims = json!({
+                "iss": issuer, "aud": format!("brigalow:{org}"), "sub": "repo:acme/scripts:ref:refs/heads/main",
+                "repository": "acme/scripts", "repository_id": "42", "ref": "refs/heads/main", "ref_type": "branch",
+                "ref_protected": protected, "workflow_ref": file, "sha": FIRST, "run_id": format!("90{n}"),
+            });
+            let token = mint(&s.f, claims, false, "RS256").await;
+            let path = s.scripts(&format!("name=Build-{n}.ps1"));
+            let text = format!("RISKY {n}");
+            let status = s.ask(&token, "POST", &path, text.as_bytes()).await.0;
+            let expected = if good || trusts_any { 202 } else { 401 };
+            assert_eq!(status, expected, "{protected}");
+            if expected == 401 {
+                let log = s.html(&s.admin, "audit?show=access").await;
+                assert!(
+                    log.contains(why) && log.contains(&format!("Run 90{n}")),
+                    "{log}"
+                );
+            }
+        }
+        s.close().await;
+    }
+}
 /// Somebody types a commit wherever they can. Nothing shows it as checked.
 async fn facts_cant_be_typed(s: &Site) {
     let (org, project) = (s.f.orgs[0], s.f.objects[0][0]);

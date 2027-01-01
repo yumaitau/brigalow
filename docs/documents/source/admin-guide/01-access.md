@@ -1450,7 +1450,7 @@ There are two ways for a pipeline to sign in:
 
 ## Before you trust any pipeline: protect its branch
 
-**Anyone who can change the branch can send files as its pipeline.** A developer who's also an approver could then approve their own script, because Brigalow only knows which build sent it. Brigalow can't see how your branches are set up, so check this yourself, before the first build is trusted.
+**Anyone who can change the branch can send files as its pipeline.** A developer who's also an approver could then approve their own script, because Brigalow only knows which build sent it. Brigalow can't see how your branches are set up. GitHub and GitLab tell it whether there's any protection, and not what it is. Azure DevOps tells it nothing. So check this yourself, before the first build is trusted.
 
 | | Where | What to choose |
 |---|---|---|
@@ -1491,20 +1491,62 @@ GitHub signs identities for everyone who uses it, so Brigalow has to know exactl
            "repository": "example-org/scripts",
            "repository_id": "123456789",
            "ref": "refs/heads/main",
-           "workflow_ref": "example-org/scripts/.github/workflows/sign.yml@refs/heads/main"
+           "workflow_ref": "example-org/scripts/.github/workflows/sign.yml@refs/heads/main",
+           "ref_protected": "true"
          }
        ]
      }
    ]
    ```
 
-   All four lines under `trust` are needed, and each has to match exactly. For another pipeline, add another block to `trust`.
+   All five lines under `trust` are needed, and each has to match exactly. For another pipeline, add another block to `trust`.
+
+   **`ref_protected`** means that GitHub has to say the branch or tag is protected. If somebody takes all its protection away, its builds are refused from then on. Put it on the branch first, as in "Before you trust any pipeline".
 
 5. Add `--pipelines "$W/pipelines.json"` to `$W/app-command`, then run it. Leave it there. A later run without it stops and changes nothing.
 
 The *User Guide* has the pipeline itself. In Brigalow, its files show as uploaded by **example-org/scripts on GitHub**. The audit log also has its full identity, with the branch.
 
 **If you change your signing policies, change `policy` in this file too.** Otherwise, everything the pipeline sends is rejected.
+
+## What GitHub's word for it is worth
+
+GitHub's documentation says that `ref_protected` is true if "branch protections or rulesets are configured for the ref that triggered the workflow run". That's from its [list of variables](https://docs.github.com/en/actions/reference/workflows-and-actions/variables), under `GITHUB_REF_PROTECTED`. The identity has a claim with the same name. GitHub lists it among [the ones it supports](https://token.actions.githubusercontent.com/.well-known/openid-configuration), and doesn't explain it on its [page about identities](https://docs.github.com/en/actions/reference/security/oidc). We looked on 1 January 2027, and haven't tried each kind of protection ourselves.
+
+| | What GitHub says |
+|---|---|
+| A branch with a protection rule | Protected |
+| A branch with a ruleset | Protected on GitHub.com. On your own GitHub Enterprise Server, not known: its documentation leaves rulesets out |
+| A tag | The sentence covers tags too, because a ref can be a tag. Nothing says more than that, so try yours |
+| A pull request | Not known. It doesn't matter here, because `ref` has to name a branch or a tag |
+
+**It only says that there's some protection.** It doesn't say which rules there are, whether they need a second person, who can get around them or switch them off, or since when. A rule that only stops people from deleting the branch may count. So you still have to look at the settings yourself, as in "Before you trust any pipeline".
+
+Azure DevOps doesn't send anything like it, so there Brigalow can't tell at all.
+
+## If a branch isn't protected, and you've decided that's all right
+
+A small repository with one person in it may have no protection, and some GitHub plans don't offer it for private repositories. If your organisation accepts that, use this line **in place of** `ref_protected`:
+
+```json
+"allow_unprotected_branch": "true"
+```
+
+It means that anybody who can push to that branch can send files as its build. Write down who decided it, and why. The deployment tool names the branch every time it runs.
+
+## If you trusted a GitHub pipeline before version 1.121
+
+**It goes on working, and nothing changes by itself.** The next time you run `$W/app-command`, the tool lists each rule that doesn't ask for protection. For each of them:
+
+1. Check that the branch is protected.
+2. Add `"ref_protected": "true"` to its block in `pipelines.json`.
+3. Run `source "$W/app-command"` again, then run the pipeline once.
+
+If it's refused now, the audit log says why, as in "See which pipelines were refused". Protect the branch and run the pipeline again. If its builds can't wait for that, use `allow_unprotected_branch` in place of the line until then. Once a rule has asked for protection, the tool doesn't take it back without one of the two.
+
+A rule you add later has to ask from the start. If you add one in the very first run after the upgrade, the tool can't tell it from your old ones, so look at its list.
+
+If you don't use the Azure tool, add `"ref_protected": "true"` to the rule's `claims` in your identity file. Brigalow doesn't check that for you.
 
 ## Trust a GitLab pipeline
 
@@ -1588,6 +1630,7 @@ Open **Audit log** and choose **Sign-ins and access**. Each entry says which pip
 | Reason | What to do |
 |---|---|
 | Brigalow doesn't trust its repository, branch or workflow file | If it's yours, compare `pipelines.json` with what the entry says. If it isn't, nothing got in |
+| The build system says that nothing protects its branch or tag | Protect the branch, then run the pipeline again. If somebody took the protection away, find out who and why |
 | Its identity had expired | Ask for a new identity for each request, as the pipeline in the *User Guide* does |
 | Its identity was made for something else | Check the organisation ID after `brigalow:` in the pipeline |
 | Its API token has expired | Create a new one |
@@ -1631,7 +1674,7 @@ A token can upload the same types of file as the person who made it. For a progr
 **For each build that needs no token, check two things:**
 
 1. **It's still wanted.** Ask whoever looks after that repository. Someone who has left may have added it.
-2. **Its branch is protected,** as in "Before you trust any pipeline". Nothing in a build's identity says so, so Brigalow can't tell you. The deployment tool names every branch each time you run it with `--pipelines`, as a reminder.
+2. **Its branch is protected,** as in "Before you trust any pipeline". If the list has **protected branch or tag** for a build from GitHub or GitLab, it's refused when there's no protection at all. That doesn't say what the protection is, and Azure DevOps doesn't say anything, so look at the settings too. The deployment tool names every branch each time you run it with `--pipelines`, as a reminder.
 
 **Any branch** means the rule doesn't name one, so anyone who can push to that repository can send files as that build. The deployment tool doesn't accept that for GitHub, GitLab or Azure DevOps. If the list says that uploads don't use a build's policy now, nothing it sends gets signed: change `policy` in the file. The list is what the server started with, so a change shows after the next `app` stage.
 
@@ -1835,6 +1878,7 @@ For the help desk. You need the computer, or someone at it, and the script's pat
 | **You don't have access yet** | No role | Give them one, or add them to a group |
 | Someone in the right group has no roles | They joined after signing in. Or they're in more than about 200 groups, and Entra ID didn't list them. Their page on **Users** says if that's why | Ask them to sign in again. If that doesn't help, give the role on the **Users** page |
 | Every build stops, and says it's **set up for a signing policy that uploads don't use now** | The signing key was replaced, and the build still has its old API token, or its old policy in `pipelines.json` | Steps 10 and 11 of SOP 8 |
+| Every build from one GitHub or GitLab repository is refused, and the **Audit log** says that **nothing protects its branch or tag** | Somebody took the branch's protection away, or it never had any and the rule asks for it now | Protect it again, and find out who changed it. Guide 12 has what to do if it can't be protected |
 | **Overview** says that **messages to your other system haven't arrived** | The system that your webhook tells about requests is off, slow, or has a new certificate. Files are still signed | Tell whoever runs your server. Brigalow tries each message again for a day, and sends what waits once that system answers. After that, search the **Audit log** for `notification.failed` to see what it missed. `docs/guides/webhooks.md` has each reason |
 | **Couldn't finish**, once | A sandbox didn't start | Ask them to upload it again |
 | **Couldn't finish**, every time | Sandboxes can't start. The registry, network or Azure quota may have changed | Look at the sandbox resource group, whose name ends in `-sandbox`. On Azure, search the workspace's `ContainerAppConsoleLogs` for "checks couldn't finish". Each entry has a short code that says which part failed |

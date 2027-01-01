@@ -4,6 +4,6 @@
 <li>Commit both to that branch. The workflow starts by itself. You can watch it on GitHub, under <b>Actions</b>.</li>
 <li>The first run stops, because Brigalow doesn’t trust the workflow yet. Its log says so, with a few lines of details. Send those to whoever runs Brigalow. None of them are secret.</li>
 <li>Once they’ve added it, choose <b>Re-run jobs</b>, then <b>Re-run failed jobs</b>.</li></ol>
-<p class="panel-body"><b>Protect the branch,</b> so changes to it need a review. Anyone who can change it can send files as this workflow, and Brigalow can’t see whether it’s protected.{% if let Some(first) = &b.first %} This one sends to {{ first }}. For another project, ask whoever runs Brigalow for its ID.{% endif %}</p></section>
+<p class="panel-body"><b>Protect the branch,</b> so changes to it need a review. Do that before the first run: a new workflow is normally only trusted on a branch that GitHub says is protected. Anyone who can change the branch can send files as this workflow. GitHub doesn’t tell Brigalow what the protection is, so check that it needs a second person.{% if let Some(first) = &b.first %} This one sends to {{ first }}. For another project, ask whoever runs Brigalow for its ID.{% endif %}</p></section>
 {% include "help/build.html" %}
 {% else %}<section class="panel"><p class="panel-body">There’s no project here to send scripts to yet. Ask your administrator.</p></section><section class="panel"><p class="panel-body"><a href="/orgs/{{ shell.org }}/help">See the other guides</a></p></section>{% endif %}

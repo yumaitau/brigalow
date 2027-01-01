@@ -163,8 +163,15 @@ pub(crate) fn claim_name(name: &str) -> &str {
 fn refused(d: &Value) -> String {
     let why = match d["reason"].as_str().unwrap_or_default() {
         "not_trusted" => {
+            // Protection is a yes or no, so it gets a sentence of its own.
+            let unprotected = match d["claims"]["ref_protected"].as_str() {
+                Some("false") => "The build system says that nothing protects its branch or tag",
+                Some("") => "The build system doesn\u{2019}t say whether its branch or tag is protected",
+                _ => "",
+            };
             let claims = d["claims"].as_object().into_iter().flatten();
             let wrong: Vec<_> = claims
+                .filter(|(name, _)| unprotected.is_empty() || *name != "ref_protected")
                 .map(|(name, sent)| {
                     let name = claim_name(name);
                     let sent = sent.as_str().filter(|s| !s.is_empty());
@@ -175,7 +182,13 @@ fn refused(d: &Value) -> String {
                 Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
                 _ => wrong.concat(),
             };
-            format!("Brigalow doesn\u{2019}t trust its {wrong}")
+            match (wrong.is_empty(), unprotected) {
+                (_, "") => format!("Brigalow doesn\u{2019}t trust its {wrong}"),
+                (true, why) => {
+                    format!("{why}, and Brigalow only trusts it on one that\u{2019}s protected")
+                }
+                (false, why) => format!("Brigalow doesn\u{2019}t trust its {wrong}. {why}"),
+            }
         }
         "audience" => {
             "Its identity was made for something else, or for another organisation".into()
@@ -1036,6 +1049,23 @@ mod tests {
             said(serde_json::json!({"reason":"not_trusted","run_id":"42",
                 "claims":{"environment":"","ref":"refs/heads/test","repository":"a/b"}})),
             "Brigalow doesn\u{2019}t trust its environment (none), branch or tag (refs/heads/test) or repository (a/b). Run 42"
+        );
+        let open = "The build system says that nothing protects its branch or tag";
+        assert_eq!(
+            said(
+                serde_json::json!({"reason":"not_trusted","run_id":"42","claims":{"ref_protected":"false"}})
+            ),
+            format!("{open}, and Brigalow only trusts it on one that\u{2019}s protected. Run 42")
+        );
+        assert_eq!(
+            said(
+                serde_json::json!({"reason":"not_trusted","claims":{"ref":"refs/heads/test","ref_protected":"false"}})
+            ),
+            format!("Brigalow doesn\u{2019}t trust its branch or tag (refs/heads/test). {open}")
+        );
+        assert!(
+            said(serde_json::json!({"reason":"not_trusted","claims":{"ref_protected":""}}))
+                .contains("doesn\u{2019}t say whether")
         );
         assert_eq!(
             said(serde_json::json!({"reason":"token_revoked"})),

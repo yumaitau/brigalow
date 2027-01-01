@@ -234,7 +234,7 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
 
    **Then look for approvers who only had the role for a moment.** In the spreadsheet from **Signed files**, filter the column **Approvers who got or lost the role within a week** for anything that isn't empty. Ask about each one you can't match with somebody starting, leaving or covering. It doesn't show roles from a group, so check who joined the approvers' group in Entra ID's audit log too.
 7. Look for API tokens nobody needs. **Users** lists the ones that still work under **API tokens**, with who made each one, when it was last used and when it stops working. **See what it did** shows the files it sent, which usually tells you what uses it. If **Last used** says **Not since the last update**, Brigalow doesn't know about earlier use, so always look there first. To turn one off, see the *Administrator Guide*, guide 12.
-8. If pipelines use Brigalow, check that each one's branch is still protected, and that nobody can bypass that (*Administrator Guide*, guide 12). Brigalow can't see it.
+8. If pipelines use Brigalow, check that each one's branch is still protected, and that nobody can bypass that (*Administrator Guide*, guide 12). GitHub and GitLab only tell Brigalow that there's some protection, and Azure DevOps doesn't even say that.
 
 **Check it worked.** The list matches what the system owner agreed to.
 
@@ -745,6 +745,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
 | Files waiting for a service that's away | Going back to 1.92 or earlier, they fail. Their author uploads them again, and somebody approves them again | The same |
 | PowerPoint slide shows (`.ppsm`) | 1.119 and earlier don't know this kind. Decide on any that are waiting before you go back. Ones that are signed already still work on computers, but don't count on downloading or checking them again there | The same |
 | Messages for a webhook that haven't arrived | Every version from 1.121 on sends them. 1.120 and earlier can't run on this database | The ones since the upgrade are lost. 1.120 and earlier try each message once, so the other system has to look up what it missed |
+| A GitHub build that has to come from a protected branch | Earlier versions check that too, with the same file. Keep using the new version's folder for `deploy`: the older tool doesn't know `allow_unprotected_branch`, and would put it in the rule, so that build would be refused | The same |
 | A rejection that was taken back as a mistake | Before 1.97, it says **Couldn't finish**. It can still be sent again | Lost |
 | What the newer version added, such as columns and warnings | Gone from the pages. It's all there again when you upgrade the next time | The same |
 

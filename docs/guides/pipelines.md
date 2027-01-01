@@ -16,7 +16,7 @@ Either way, the pipeline can only upload, see its own files and download them on
 
 ## Before you trust any pipeline: protect its branch
 
-**Anyone who can change the branch can send files as its pipeline.** A developer who's also an approver could then approve their own script, because Brigalow only knows which build sent it. Brigalow can't see how your branches are set up, so check this yourself, before the first build is trusted. `deploy.py --pipelines` names every branch it trusts, and **Users** in Brigalow lists them for administrators.
+**Anyone who can change the branch can send files as its pipeline.** A developer who's also an approver could then approve their own script, because Brigalow only knows which build sent it. Brigalow can't see how your branches are set up. GitHub and GitLab tell it whether there's any protection, and not what it is. Azure DevOps tells it nothing. So check this yourself, before the first build is trusted. `deploy.py --pipelines` names every branch it trusts, and **Users** in Brigalow lists them for administrators.
 
 | | Where | What to choose |
 | --- | --- | --- |
@@ -56,18 +56,60 @@ GitHub signs identities for everyone who uses it, so Brigalow has to know exactl
            "repository": "example-org/scripts",
            "repository_id": "123456789",
            "ref": "refs/heads/main",
-           "workflow_ref": "example-org/scripts/.github/workflows/sign.yml@refs/heads/main"
+           "workflow_ref": "example-org/scripts/.github/workflows/sign.yml@refs/heads/main",
+           "ref_protected": "true"
          }
        ]
      }
    ]
    ```
 
-   All four lines under `trust` are needed, and each has to match exactly. For another pipeline, add another block to `trust`.
+   All five lines under `trust` are needed, and each has to match exactly. For another pipeline, add another block to `trust`.
+
+   **`ref_protected`** means that GitHub has to say the branch or tag is protected. If somebody takes all its protection away, its builds are refused from then on. Put it on the branch first, as in the section above.
 
 4. Add `--pipelines "$W/pipelines.json"` to `$W/app-command`, then run it. Leave it there. A later run without it stops and changes nothing.
 
 If you ever change your signing policies, change `policy` in this file too.
+
+### What GitHub's word for it is worth
+
+GitHub's documentation says that `ref_protected` is true if "branch protections or rulesets are configured for the ref that triggered the workflow run". That's from its [list of variables](https://docs.github.com/en/actions/reference/workflows-and-actions/variables), under `GITHUB_REF_PROTECTED`. The identity has a claim with the same name. GitHub lists it among [the ones it supports](https://token.actions.githubusercontent.com/.well-known/openid-configuration), and doesn't explain it on its [page about identities](https://docs.github.com/en/actions/reference/security/oidc). We looked on 1 January 2027, and haven't tried each kind of protection ourselves.
+
+| | What GitHub says |
+| --- | --- |
+| A branch with a protection rule | Protected |
+| A branch with a ruleset | Protected on GitHub.com. On your own GitHub Enterprise Server, not known: its documentation leaves rulesets out |
+| A tag | The sentence covers tags too, because a ref can be a tag. Nothing says more than that, so try yours |
+| A pull request | Not known. It doesn't matter here, because `ref` has to name a branch or a tag |
+
+**It only says that there's some protection.** It doesn't say which rules there are, whether they need a second person, who can get around them or switch them off, or since when. A rule that only stops people from deleting the branch may count. So you still have to look at the settings yourself, as in the first section of this guide.
+
+Azure DevOps doesn't send anything like it, so there Brigalow can't tell at all.
+
+### If a branch isn't protected, and you've decided that's all right
+
+A small repository with one person in it may have no protection, and some GitHub plans don't offer it for private repositories. If your organisation accepts that, use this line **in place of** `ref_protected`:
+
+```json
+"allow_unprotected_branch": "true"
+```
+
+It means that anybody who can push to that branch can send files as its build. Write down who decided it, and why. `deploy.py` names the branch every time it runs.
+
+### If you trusted a GitHub pipeline before version 1.121
+
+**It goes on working, and nothing changes by itself.** The next time you run `$W/app-command`, the tool lists each rule that doesn't ask for protection. For each of them:
+
+1. Check that the branch is protected.
+2. Add `"ref_protected": "true"` to its block in `pipelines.json`.
+3. Run `$W/app-command` again, then run the pipeline once.
+
+If it's refused now, the audit log says why, as below. Protect the branch and run the pipeline again. If its builds can't wait for that, use `allow_unprotected_branch` in place of the line until then. Once a rule has asked for protection, the tool doesn't take it back without one of the two.
+
+A rule you add later has to ask from the start. If you add one in the very first run after the upgrade, the tool can't tell it from your old ones, so look at its list.
+
+If you don't use the Azure tool, add `"ref_protected": "true"` to the rule's `claims` in your identity file. Brigalow doesn't check that for you.
 
 ## Trust a GitLab pipeline
 
@@ -358,10 +400,16 @@ Open **Audit log** in Brigalow and choose **Sign-ins and access**. The entry say
 >
 > Brigalow doesn't trust its branch or tag (refs/heads/test). Run 20418833907
 
+If the branch isn't protected, and the rule asks for that, it says so:
+
+> The build system says that nothing protects its branch or tag, and Brigalow only trusts it on one that's protected. Run 20418833911
+
 
 | Answer | What to check |
 | --- | --- |
 | 401 | Compare every value under `trust` with the pipeline, including the branch. The identity may also have expired, so ask for a new one each time |
+| 401, and the run says that nothing protects this branch or tag | Protect it, as in the first section, then run the pipeline again. `Send-ForSigning.ps1` says this from version 1.121 on |
+| 401, and the audit log says that the build system **doesn't say** whether it's protected | Your GitHub server doesn't send `ref_protected`. Use `allow_unprotected_branch` in its place, and check the protection yourself |
 | 404 | The organisation or project ID is wrong, or another pipeline uploaded that file |
 | The file ends as **Rejected** straight away | `policy` isn't the ID of your automatic policy |
 | GitHub says `ACTIONS_ID_TOKEN_REQUEST_URL` isn't set | The job is missing `id-token: write` |
@@ -388,4 +436,4 @@ Any build system works if it can give a job an OpenID Connect identity that:
 - is made for `brigalow:<organisation ID>` and nothing else
 - lasts an hour or less
 
-Put what identifies the pipeline under `trust`, using that system's own names for it. **Name the exact project and branch.** `deploy.py` checks the rules for GitHub, GitLab and Azure DevOps. It can't check anyone else's.
+Put what identifies the pipeline under `trust`, using that system's own names for it. **Name the exact project and branch,** and ask for protection if the system says so. `deploy.py` checks the rules for GitHub, GitLab and Azure DevOps. It can't check anyone else's.

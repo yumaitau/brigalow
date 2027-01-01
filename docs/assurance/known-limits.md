@@ -12,6 +12,8 @@ What Brigalow 1.120 doesn't do, and what that means for you. None of these has a
 - **One person can do some things alone:** API tokens and roles need one administrator. So do policies, and keys need one key custodian, unless you turn on a second person for those two. Opening a release window for an offline key always takes one custodian. If email is on, every administrator hears about most of them.
 - **Brigalow can't tell that two accounts belong to one person,** or who wrote a file that came from a build or through an API token.
 
+- **GitHub and GitLab say whether a build's branch has any protection, and nothing more.** Brigalow can't see what the rules are, who can get around them, or since when. Azure DevOps doesn't say anything. A GitHub build that was trusted before version 1.121 isn't asked until you [add a line](../guides/pipelines.md#if-you-trusted-a-github-pipeline-before-version-1121).
+
 ## Audit log
 
 - Somebody with the website's own database password could add an approval that nobody gave. The *Security* document has the details.
