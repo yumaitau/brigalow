@@ -1119,7 +1119,8 @@ def main():
         if a.sentinel_workspace:
             workspace_fits(az("rest", "--method", "get", "--url", f"https://management.azure.com{a.sentinel_workspace}?api-version=2023-09-01", quiet=True), location)
         # Before anything changes, so a mistake in the file leaves the site as it was.
-        trusted = pipelines.authorities(json.loads(pathlib.Path(a.pipelines).read_text()), state["org"], state["project"]) if a.pipelines else []
+        builds = json.loads(pathlib.Path(a.pipelines).read_text()) if a.pipelines else []
+        trusted = pipelines.authorities(builds, state["org"], state["project"], pipelines.had_before(state)) if a.pipelines else []
         if trusted:
             print(pipelines.to_protect(trusted), flush=True)
         tenant = az("account", "show")["tenantId"]
@@ -1272,7 +1273,7 @@ without_review = {q(state["without_review"])}
                              "identityConfig": json.dumps(identity), "certificates": certificates, "vaultName": out["vaultName"]}, "brigalow-app")
         wait_until_serving()
         # Only once it's worked, so a run that failed is compared with the last one that didn't.
-        state_file.write_text(json.dumps({**state, "features": features}))
+        state_file.write_text(json.dumps({**state, "features": features, "pipelines_not_asked": pipelines.not_asked(builds)}))
         print(url, "sign in at", f"{url}/auth/{state['org']}/entra/login")
         print("Protective marking:", MARKINGS.get(state.get("marking"), "none. --marking adds one"))
         print("Policies and keys:", "a second person has to confirm each one" if state.get("second_person") else "one administrator or key custodian can make each one alone. --second-person on changes that")

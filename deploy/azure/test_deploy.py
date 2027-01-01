@@ -113,7 +113,7 @@ class DeployHelpersTest(unittest.TestCase):
 
     def test_it_waits_for_the_new_version_and_says_if_it_never_starts(self):
         source = pathlib.Path(deploy.__file__).read_text()
-        self.assertLess(source.index("        wait_until_serving()"), source.index('state_file.write_text(json.dumps({**state, "features": features}))'))
+        self.assertLess(source.index("        wait_until_serving()"), source.index('state_file.write_text(json.dumps({**state, "features": features,'))
 
     def test_a_restored_database_gets_new_passwords_and_is_remembered(self):
         printed, ended, removed, asked = self.run_stage("Succeeded", "Succeeded", stage="use-restored", runs=(None, None), more=("--server", "restored"), keep=(kept := {}))

@@ -1,13 +1,13 @@
 """Which build systems deploy.py lets an operator trust. Never contacts Azure or a build system."""
 import copy
 import unittest
-from pipelines import authorities, to_protect
+from pipelines import authorities, had_before, not_asked, to_protect
 
 ORG, PROJECT, POLICY = ("%s0000000-0000-4000-8000-000000000000" % n for n in "123")
 GITHUB = {"name": "github", "issuer": "https://token.actions.githubusercontent.com",
           "jwks_url": "https://token.actions.githubusercontent.com/.well-known/jwks", "policy": POLICY,
           "trust": [{"repository": "acme/scripts", "repository_id": "42", "ref": "refs/heads/main",
-                     "workflow_ref": "acme/scripts/.github/workflows/sign.yml@refs/heads/main"}]}
+                     "workflow_ref": "acme/scripts/.github/workflows/sign.yml@refs/heads/main", "ref_protected": "true"}]}
 
 
 class Pipelines(unittest.TestCase):
@@ -33,6 +33,53 @@ class Pipelines(unittest.TestCase):
         # An enterprise's own address on GitHub is held to the same rules.
         for issuer in ("https://token.actions.githubusercontent.com/acme", "https://token.actions.acme.ghe.com"):
             self.refused("workflow_ref", lambda s: s[0].update(issuer=issuer) or s[0]["trust"][0].pop("workflow_ref") and None)
+
+    def test_a_new_github_rule_asks_for_a_protected_branch(self):
+        old = copy.deepcopy(GITHUB)
+        del old["trust"][0]["ref_protected"]
+        # A site's first pipeline, and another one on a site that has some already.
+        self.assertEqual(had_before({}), [])
+        listed = {"features": ["pipelines"], "pipelines_not_asked": not_asked([GITHUB])}
+        for state in ({}, {"features": ["email"]}, listed):
+            with self.assertRaises(SystemExit) as stopped:
+                authorities([old], ORG, PROJECT, had_before(state))
+            for part in ('"ref_protected": "true"', "acme/scripts, refs/heads/main", '"allow_unprotected_branch": "true"'):
+                self.assertIn(part, str(stopped.exception))
+        self.refused("use \"allow_unprotected_branch\"", lambda s: s[0]["trust"][0].update(ref_protected="false"))
+
+        # A site from before 1.121 goes on as it was, and is told what to add. Its next new rule has to ask.
+        upgraded = {"features": ["pipelines"]}
+        self.assertIsNone(had_before(upgraded))
+        made = authorities([old], ORG, PROJECT, had_before(upgraded))
+        self.assertEqual(made[0]["workloads"][0]["claims"], old["trust"][0])
+        said = to_protect(made)
+        self.assertEqual(said.count("github: acme/scripts, refs/heads/main"), 2)
+        self.assertIn('add "ref_protected": "true"', said)
+        upgraded["pipelines_not_asked"] = not_asked([old])
+        self.assertEqual(authorities([old], ORG, PROJECT, had_before(upgraded)), made)
+        another = copy.deepcopy(old)
+        another["trust"][0].update(ref="refs/heads/release")
+        with self.assertRaises(SystemExit):
+            authorities([another], ORG, PROJECT, had_before(upgraded))
+        # Once it asks, it can't quietly stop asking.
+        upgraded["pipelines_not_asked"] = not_asked([GITHUB])
+        with self.assertRaises(SystemExit):
+            authorities([old], ORG, PROJECT, had_before(upgraded))
+
+        self.assertNotIn("nothing protects them", to_protect(authorities([GITHUB], ORG, PROJECT)))
+
+    def test_an_unprotected_branch_on_github_has_to_be_allowed_by_name(self):
+        small = copy.deepcopy(GITHUB)
+        del small["trust"][0]["ref_protected"]
+        small["trust"][0]["allow_unprotected_branch"] = "true"
+        made = authorities([small], ORG, PROJECT)
+        # It's for this tool. GitHub never says it, so a rule with it in would let nothing in.
+        self.assertNotIn("allow_unprotected_branch", made[0]["workloads"][0]["claims"])
+        self.assertNotIn("ref_protected", made[0]["workloads"][0]["claims"])
+        self.assertIn("even if GitHub says that nothing protects them", to_protect(made))
+        self.assertEqual(not_asked([small]), [])
+        self.refused("not both", lambda s: s[0]["trust"][0].update(allow_unprotected_branch="true"))
+        self.refused('must be "true"', lambda s: s[0]["trust"][0].update(allow_unprotected_branch="yes"))
 
     def test_other_mistakes_stop_before_anything_changes(self):
         self.refused("at least one build system", lambda s: s.clear())
@@ -78,6 +125,7 @@ class Pipelines(unittest.TestCase):
             ("ref_type", "merge_request"),
             ("ref_protected", "false"),
             ("pipeline_source", "merge_request_event"),
+            ("allow_unprotected_branch", "true"),
         ):
             bad = [copy.deepcopy(gitlab)]
             bad[0]["trust"][0][claim] = value
@@ -108,7 +156,7 @@ class Pipelines(unittest.TestCase):
                 authorities([bad], ORG, PROJECT)
         # Nothing in an identity says whether the branch is protected, so the operator is told to look.
         said = to_protect(authorities([azure], ORG, PROJECT))
-        for part in ("azure-devops: pipeline 12, refs/heads/main", "can't see whether", "second person"):
+        for part in ("azure-devops: pipeline 12, refs/heads/main", "can't see which rules", "second person"):
             self.assertIn(part, said)
         self.assertEqual(to_protect([]), "")
 

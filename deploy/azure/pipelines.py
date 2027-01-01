@@ -6,6 +6,8 @@ import uuid
 # Everyone on GitHub or GitLab gets identities from the same place, so a loose rule would trust strangers.
 # The numeric ID matters as well as the path, because someone else can take a deleted repo/project's name.
 GITHUB = ("repository", "repository_id", "ref", "workflow_ref")
+# Not something GitHub says. An operator writes it beside those to trust a branch that nothing protects, and it's never sent on.
+UNPROTECTED = "allow_unprotected_branch"
 AZURE_DEVOPS = ("org_id", "prj_id", "def_id", "rpo_id", "rpo_ref")
 GITLAB = ("project_path", "project_id", "ref", "ref_type", "ref_protected", "pipeline_source")
 
@@ -36,7 +38,40 @@ def guid(value):
         return False
 
 
-def rule(name, issuer, claims):
+def one(claims):
+    """Which pipeline a GitHub rule is for, so the same one is recognised the next time."""
+    return " ".join(str(claims.get(c)) for c in ("repository_id", "ref", "workflow_ref"))
+
+
+def not_asked(systems):
+    """GitHub rules that don't say whether the branch has to be protected. Sites from before 1.121 can have them."""
+    return [one(claims) for system in systems if github(system["issuer"]) for claims in system["trust"] if "ref_protected" not in claims and UNPROTECTED not in claims]
+
+
+def had_before(state):
+    """The rules a site already had that don't ask for protection, or None if it had pipelines before this tool kept a list."""
+    if "pipelines_not_asked" in state:
+        return state["pipelines_not_asked"]
+    return None if "pipelines" in state.get("features", []) else []
+
+
+def protection(name, claims, before):
+    """A new rule only trusts a branch or tag that GitHub says is protected, unless somebody decides against that on purpose.
+    One that the site already had goes on as it was, because its builds could stop otherwise."""
+    if UNPROTECTED in claims:
+        if claims[UNPROTECTED] != "true":
+            raise SystemExit(f"{name}: {UNPROTECTED} must be \"true\". Leave it out if the branch is protected")
+        if "ref_protected" in claims:
+            raise SystemExit(f"{name}: use either ref_protected or {UNPROTECTED}, not both")
+        return
+    if claims.get("ref_protected", "true") != "true":
+        raise SystemExit(f"{name}: ref_protected must be \"true\". To trust a branch that isn't protected, use \"{UNPROTECTED}\": \"true\" instead")
+    if "ref_protected" not in claims and before is not None and one(claims) not in before:
+        raise SystemExit(f"{name}: add \"ref_protected\": \"true\" for {claims['repository']}, {claims['ref']}. Then GitHub has to say that it's protected, or nothing gets in. "
+                         f"If your organisation has decided to trust it without protection, add \"{UNPROTECTED}\": \"true\" instead")
+
+
+def rule(name, issuer, claims, before=()):
     if not isinstance(claims, dict) or not claims or not all(isinstance(k, str) and k and isinstance(v, str) and v for k, v in claims.items()):
         raise SystemExit(f"{name}: each entry in \"trust\" needs at least one claim, and every value must be text in quotes")
     if any("*" in v or "<" in v for v in claims.values()):
@@ -52,7 +87,10 @@ def rule(name, issuer, claims):
             raise SystemExit(f"{name}: ref must start with refs/heads/ or refs/tags/")
         if not re.fullmatch(re.escape(claims["repository"]) + r"/\.github/workflows/[^/@]+\.ya?ml@refs/(heads|tags)/.+", claims["workflow_ref"]):
             raise SystemExit(f"{name}: workflow_ref must look like {claims['repository']}/.github/workflows/sign.yml@refs/heads/main")
+        protection(name, claims, before)
         return
+    if UNPROTECTED in claims:
+        raise SystemExit(f"{name}: {UNPROTECTED} is only for GitHub")
     if azure_devops(issuer):
         if missing := [c for c in AZURE_DEVOPS if c not in claims]:
             raise SystemExit(f"{name}: add {', '.join(missing)}. Without {'it' if len(missing) == 1 else 'them'}, Brigalow could trust a pipeline you didn't mean")
@@ -83,8 +121,8 @@ def rule(name, issuer, claims):
             raise SystemExit(f"{name}: pipeline_source must be how the pipeline starts, such as \"push\". Merge requests can't be trusted, because anyone who can open one could sign")
 
 
-def authorities(systems, org, project):
-    """Turns the operator's file into sign-in settings, or stops with what to fix."""
+def authorities(systems, org, project, before=()):
+    """Turns the operator's file into sign-in settings, or stops with what to fix. `before` is from had_before."""
     if not isinstance(systems, list) or not systems:
         raise SystemExit("The pipelines file must be a list with at least one build system")
     made = []
@@ -105,22 +143,30 @@ def authorities(systems, org, project):
         if not isinstance(system.get("trust"), list) or not system["trust"]:
             raise SystemExit(f"{name}: \"trust\" must list at least one pipeline")
         for claims in system["trust"]:
-            rule(name, system["issuer"], claims)
+            rule(name, system["issuer"], claims, before)
         made.append({"org_id": org, "name": name, "issuer": system["issuer"], "jwks_url": system["jwks_url"], "human": None,
-                     "workloads": [{"project": project, "policy": policy, "claims": claims} for claims in system["trust"]]})
+                     "workloads": [{"project": project, "policy": policy, "claims": {k: v for k, v in claims.items() if k != UNPROTECTED}} for claims in system["trust"]]})
     return made
 
 
 def to_protect(made):
-    """What the operator has to check for themselves, because nothing in an identity says it."""
-    branches = []
+    """What the operator has to check for themselves, because an identity says at most that there's some protection."""
+    branches, loose = [], []
     for system in made:
         for work in system["workloads"]:
             claims = work["claims"]
             where = claims.get("repository") or claims.get("project_path") or (f"pipeline {claims['def_id']}" if "def_id" in claims else system["name"])
-            branches.append(f"  {system['name']}: {where}, {claims.get('ref') or claims.get('rpo_ref') or 'any branch'}")
+            line = f"  {system['name']}: {where}, {claims.get('ref') or claims.get('rpo_ref') or 'any branch'}"
+            branches.append(line)
+            if github(system["issuer"]) and "ref_protected" not in claims:
+                loose.append(line)
     if not branches:
         return ""
-    return "\n".join(["Builds that can send files without a password:", *branches,
-                      "Brigalow can't see whether those branches are protected. Whoever can change one can send files as its build,",
-                      "so check that each needs a second person's approval. docs/guides/pipelines.md says where."])
+    said = ["Builds that can send files without a password:", *branches,
+            "Brigalow can't see which rules protect those branches, or who can get around them. Whoever can change one can send files as",
+            "its build, so check that each needs a second person's approval. docs/guides/pipelines.md says where."]
+    if loose:
+        said += ["These are trusted even if GitHub says that nothing protects them:", *loose,
+                 "For each one that's protected, add \"ref_protected\": \"true\" to its block in the pipelines file, and take out",
+                 f"\"{UNPROTECTED}\" if it's there."]
+    return "\n".join(said)
