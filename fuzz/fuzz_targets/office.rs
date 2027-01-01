@@ -59,6 +59,7 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
             let text = String::from_utf8_lossy(data);
             macros::review(&text);
             intel::observables(&macros::spoken(&text));
+            macros::summary::of(&text, std::iter::empty());
             return;
         }
     };

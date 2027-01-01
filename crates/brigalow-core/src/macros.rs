@@ -3,6 +3,8 @@
 //! macro has no reason to do.
 use crate::intake::{Finding, Severity};
 
+pub mod summary;
+
 /// These rules, so anyone can tell when they've changed.
 pub const RULES: &str = include_str!("macros.rs");
 
