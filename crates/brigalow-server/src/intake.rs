@@ -436,29 +436,7 @@ pub(crate) async fn no_key(
     let tenant = state.store.tenant(org);
     let ended = crate::manage::ended_keys(&tenant).await?;
     let without = tenant.policies_without_a_key(&ended).await?;
-    let others = no_key_notice(&service.bindings, org, project, &without);
-    let active = tenant.active_keys().await?.into_iter().map(|k| k.key.id);
-    let revoked: Vec<_> = active
-        .filter(|k| crate::revocation::was_revoked(state, *k))
-        .collect();
-    if revoked.is_empty() {
-        return Ok(others);
-    }
-    // Only the policies whose key is on, so these are the revoked ones.
-    let mut by_list = tenant.policies_without_a_key(&revoked).await?;
-    by_list.retain(|(_, _, off)| !off);
-    if no_key_notice(&service.bindings, org, project, &by_list).is_none() {
-        return Ok(others);
-    }
-    by_list.extend(without);
-    let all = no_key_notice(&service.bindings, org, project, &by_list);
-    Ok(all.map(|n| NoKey {
-        why: match others {
-            None => "The certificate authority has revoked a signing certificate.",
-            Some(_) => "The certificate authority has revoked a signing certificate, and another key can\u{2019}t sign either.",
-        },
-        ..n
-    }))
+    Ok(no_key_notice(&service.bindings, org, project, &without))
 }
 /// Uploads hold a lot of memory while they're read, so they take turns.
 pub(crate) async fn turn(state: &AppState) -> Result<tokio::sync::SemaphorePermit<'_>> {

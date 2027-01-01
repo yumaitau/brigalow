@@ -3258,7 +3258,7 @@ fn pages() -> Vec<(&'static str, String)> {
             render(page.render())
         }),
         ("key-revoked", {
-            let mut page = key_page(&signing_key(101, KeyState::Active, Purpose::Intake), false);
+            let mut page = key_page(&signing_key(101, KeyState::Disabled, Purpose::Intake), false);
             let said = Some(brigalow_crypto::revocation::Standing::Revoked);
             page.revoked = crate::manage::Revoked::of(said, &[]);
             render(page.render())

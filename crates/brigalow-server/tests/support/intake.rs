@@ -68,7 +68,10 @@ async fn look_again(headers: HeaderMap, Json(input): Json<Value>) -> (StatusCode
 const OLD_START: &str =
     "Runs Start-Process, which isn't on the list of commands known to be harmless";
 /// Behaves according to markers in the uploaded script.
-async fn sandbox(headers: HeaderMap, Json(input): Json<Value>) -> (StatusCode, Json<Value>) {
+pub(crate) async fn sandbox(
+    headers: HeaderMap,
+    Json(input): Json<Value>,
+) -> (StatusCode, Json<Value>) {
     use base64::Engine;
     assert_eq!(headers["authorization"], "Bearer sandbox-token");
     let content = base64::engine::general_purpose::STANDARD
@@ -1262,8 +1265,11 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     formatting_files_need_a_person(&f, &author, &reviewer).await;
     macros::office_files_need_a_person(&mut f, &service, &author, &reviewer).await;
     programs::programs_need_a_person(&mut f, &service, &author, &reviewer).await;
-    hashes::a_policy_chooses_the_hash(&mut f, &service, &author, &reviewer).await;
-    revoked::a_revoked_certificate_signs_nothing(&mut f, &service, &author).await;
+    // On the heap: everything in one test would be too much for its stack.
+    Box::pin(hashes::a_policy_chooses_the_hash(
+        &mut f, &service, &author, &reviewer,
+    ))
+    .await;
     retention::old_files_are_deleted_and_nothing_else(&f, &author, &admin).await;
     alerts::a_feed_changes_what_can_be_signed(&mut f, service, &author, &reviewer, &admin).await;
 

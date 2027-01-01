@@ -212,6 +212,44 @@ Brigalow never puts a second certificate on a key that’s in use. When a certif
 
 On Azure, both keys can be connected at once, so nobody has to stop signing while you wait for the certificate. SOP 8 has the steps.
 
-## 4.10 If a key might be compromised
+## 4.10 Check whether your authority has revoked it
+
+An authority can say that a certificate isn’t good any more, for example because somebody reported that its key was misused. It puts the certificate on a list that it publishes. **Brigalow only looks at that list if you say where it is.**
+
+1.  Ask your authority for the web address of its list of revoked certificates (its *CRL*). It starts with `http://` or `https://`. An `ldap` address doesn’t work. Microsoft’s authority often has only that at first, so its administrator has to add a web address.
+
+2.  Check that Brigalow’s network can reach it. If the list is on your own network, that’s part of connecting the networks.
+
+3.  On Azure, add it to `$W/app-command`, then run `source "$W/app-command"`:
+
+    ``` bash
+    --revocation-list http://pki.example.gov.au/issuing-ca.crl
+    ```
+
+    Use the option again for each list, up to eight. The list of the authority that issued your certificate is the one that’s needed. The root’s list is useful as well. With Docker or Helm, it’s `[revocation]` in the configuration, with `lists = ["http://…"]`, and a full path to a file works too.
+
+From then on:
+
+| What the list says | What happens |
+|----|----|
+| The certificate isn’t on it | Files are signed as usual |
+| It’s been revoked | It can’t be activated. **If a key was using it, Brigalow turns the key off,** as a key custodian would in an emergency. Nothing more is signed with it, and nobody can download what it signed. The key’s page says why. Administrators and key custodians get an email, if email is on |
+| There’s no current list, or it’s from another authority | Files that are ready wait for up to a day, and are signed once there’s a list. Nobody has to approve them again. Files that a pipeline signs by their hash fail, and can be sent again |
+
+**It takes a while to notice.** Brigalow fetches the list about once an hour, and your authority may only publish a new one each day or each week. If Brigalow can’t get a new list, it goes on with the one it has until that runs out. So if you know that a key was misused, don’t wait for the list: follow SOP 9.
+
+**This can’t be undone,** even if your authority takes the certificate off its list. You need a new key and a new certificate. The audit log has `key.certificate_revoked` and `key.disabled`, both by *system*. An older list that somebody puts in the way changes nothing.
+
+> **Warning:** **Don’t have an old certificate revoked just because it’s been replaced.** People could no longer download files it signed. Let it run out instead (SOP 8).
+
+![The key’s page after its certificate was revoked](images/key-revoked.png)
+
+*Figure 8. The key’s page after its certificate was revoked*
+
+**It doesn’t call back copies that people already have.** Windows can refuse those files, if your computers check for revoked certificates. It usually still accepts a file with a timestamp from before the date that the authority gives. Ask your Windows team.
+
+Certificates from Azure Artifact Signing aren’t checked. Microsoft looks after those, and they change each day.
+
+## 4.11 If a key might be compromised
 
 The key can’t be copied out of the HSM, but someone who took over the server could ask it to sign things. Follow SOP 9 straight away. In short: disable the key, find out what it signed, then decide whether to stop trusting the certificate.

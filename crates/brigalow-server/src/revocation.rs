@@ -1,7 +1,10 @@
 //! Asks the certificate authority's own lists whether a signing certificate was revoked. It's off unless an operator says
 //! where the lists are. Then a revoked certificate isn't activated or used, and files wait if nobody can say.
 use crate::AppState;
-use brigalow_core::keys::KeyRecord;
+use brigalow_core::{
+    keys::{KeyRecord, KeyState},
+    rbac::Role,
+};
 use brigalow_crypto::revocation::{standing, List, Standing, LARGEST};
 use brigalow_store::Tenant;
 use futures_util::{future::join_all, StreamExt};
@@ -190,7 +193,7 @@ async fn look(held: &Held, key: &KeyRecord, anchors: &[Vec<u8>]) -> Standing {
 /// whoever asks says so.
 ///
 /// Once a list has named a certificate, it's never used again. The audit log keeps that, so an older list that somebody
-/// puts in the way can't bring it back, even after a restart.
+/// puts in the way can't bring it back, even after a restart. A key that could sign with it is turned off for good.
 pub(crate) async fn about(state: &AppState, tenant: &Tenant, key: &KeyRecord) -> Option<Standing> {
     let lists = state.portal.revocation.as_ref()?;
     let service = state.keys.as_ref()?;
@@ -199,37 +202,90 @@ pub(crate) async fn about(state: &AppState, tenant: &Tenant, key: &KeyRecord) ->
         return None;
     }
     let id = key.key.id;
-    if lists.last(id) == Some(Standing::Revoked) {
-        return Some(Standing::Revoked);
-    }
     let certificate = crate::manage::certificate_details(&key.chain);
-    let said = match tenant.key_events(id).await {
-        Ok(events) if events.iter().any(|e| names(e, &certificate)) => Standing::Revoked,
-        Ok(_) => {
+    // That means reading the log, so it's only done once after a start.
+    let known = match lists.last(id) {
+        Some(said) => said == Standing::Revoked,
+        None => match tenant.key_events(id).await {
+            Ok(events) => events.iter().any(|e| names(e, &certificate)),
+            // Nobody can say whether it was revoked before.
+            Err(_) => return Some(Standing::Unknown),
+        },
+    };
+    let said = match known {
+        true => Standing::Revoked,
+        false => {
             let anchors: Vec<_> = service.anchors.iter().map(|a| a.der.clone()).collect();
-            let said = lists.about(key, &anchors).await;
-            if said == Standing::Revoked {
-                tracing::error!(key = %id, "the authority has revoked this key's certificate, so nothing is signed with it");
-                let details = serde_json::json!({ "certificate": certificate });
-                let subject = id.to_string();
-                let noted = tenant.record("system", REVOKED, &subject, details).await;
-                if let Err(why) = noted {
-                    tracing::warn!(%why, key = %id, "couldn't write down that a certificate was revoked");
-                    // It's still not used. The next time it's asked about, this is tried again.
-                    return Some(said);
-                }
-            }
-            said
+            lists.about(key, &anchors).await
         }
-        // Nobody can say whether it was revoked before.
-        Err(_) => return Some(Standing::Unknown),
     };
     lists.remember(id, said);
+    if said == Standing::Revoked {
+        if let Err(why) = stop(service, tenant, id, certificate, known).await {
+            // It still isn't used, and this is tried again the next time somebody asks.
+            tracing::warn!(%why, key = %id, "couldn't turn off a key whose certificate was revoked");
+        }
+    }
     Some(said)
+}
+/// Writes it down, tells whoever looks after keys, and turns the key off. Each step can be done again.
+async fn stop(
+    service: &crate::keys::KeyService,
+    tenant: &Tenant,
+    id: Uuid,
+    certificate: serde_json::Value,
+    known: bool,
+) -> Result<(), brigalow_store::Error> {
+    let subject = id.to_string();
+    if !known {
+        tracing::error!(key = %id, "the authority has revoked this key's certificate, so the key is turned off");
+        let details = serde_json::json!({ "certificate": certificate });
+        tenant.record("system", REVOKED, &subject, details).await?;
+    }
+    let Some(mut key) = tenant.key(id).await? else {
+        return Ok(());
+    };
+    if key.state != KeyState::Active {
+        return Ok(());
+    }
+    for user in tenant.users().await? {
+        let looks_after = [Role::OrgAdmin, Role::KeyCustodian];
+        if !user.access.blocked && user.roles().iter().any(|r| looks_after.contains(r)) {
+            let reason = format!("key-revoked:{id}:{}", user.actor);
+            let none = serde_json::json!({});
+            tenant
+                .queue_mail(&reason, &user.actor, "key-revoked", &subject, &none)
+                .await?;
+        }
+    }
+    key.state = KeyState::Disabled;
+    tenant.update_key("system", "key.disabled", &key).await?;
+    // Brigalow has stopped using it by now, whatever the vault or HSM says.
+    let (backend, key) = (service.backend.clone(), key.key);
+    let off = tokio::task::spawn_blocking(move || backend.disable(&key)).await;
+    if !matches!(off, Ok(Ok(()))) {
+        tracing::warn!(key = %id, "the key's vault or HSM didn't confirm that it's off there too");
+    }
+    Ok(())
 }
 const REVOKED: &str = "key.certificate_revoked";
 fn names(event: &brigalow_store::keys::KeyEvent, certificate: &serde_json::Value) -> bool {
     event.action == REVOKED && event.details["certificate"]["sha256"] == certificate["sha256"]
+}
+/// What a key's page says about its certificate, if something's wrong. This never waits for another server.
+pub(crate) async fn on_page(
+    state: &AppState,
+    tenant: &Tenant,
+    key: &KeyRecord,
+) -> Result<Option<crate::manage::Revoked>, brigalow_store::Error> {
+    let certificate = crate::manage::certificate_details(&key.chain);
+    let events = tenant.key_events(key.key.id).await?;
+    if !key.chain.is_empty() && events.iter().any(|e| names(e, &certificate)) {
+        return Ok(crate::manage::Revoked::of(Some(Standing::Revoked), &[]));
+    }
+    let lists = state.portal.revocation.as_ref();
+    let lists = lists.filter(|_| key.state == KeyState::Active);
+    Ok(lists.and_then(|l| crate::manage::Revoked::of(l.last(key.key.id), &l.names())))
 }
 /// Why a key can't be activated, if its certificate was revoked or nobody can say.
 pub(crate) async fn refusal(
@@ -242,11 +298,6 @@ pub(crate) async fn refusal(
         Standing::Revoked => Some("Nothing was activated, because the authority has revoked this certificate. Ask them why. Then make a new key and ask for a new certificate."),
         Standing::Unknown => Some("Nothing was activated, because Brigalow can\u{2019}t tell whether this certificate was revoked. It has no current list from the authority that issued it. Whoever runs Brigalow can see why in the server\u{2019}s log. Try again once that\u{2019}s fixed."),
     }
-}
-/// Whether the lists said last time that this key's certificate was revoked.
-pub(crate) fn was_revoked(state: &AppState, key: Uuid) -> bool {
-    let lists = state.portal.revocation.as_ref();
-    lists.is_some_and(|l| l.last(key) == Some(Standing::Revoked))
 }
 /// Asks about every active key each half hour, so that people hear even when nothing is being signed.
 pub async fn watch(state: AppState, orgs: Vec<Uuid>) {

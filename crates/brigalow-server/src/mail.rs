@@ -622,17 +622,6 @@ impl Mailer {
                 }
             }
         }
-        for key in &active_keys {
-            if crate::revocation::was_revoked(state, key.key.id) {
-                let subject = key.key.id.to_string();
-                for to in &cert_recipients {
-                    let reason = format!("key-revoked:{subject}:{to}");
-                    tenant
-                        .queue_mail(&reason, to, "key-revoked", &subject, &none)
-                        .await?;
-                }
-            }
-        }
         for token in tenant.tokens().await? {
             if let Some(mark) = token.warning(now) {
                 alerts.push((
@@ -1192,10 +1181,10 @@ impl Mailer {
                     crate::manage::short_id(mail.subject.parse().unwrap_or_default()),
                     &format!("keys/{}", mail.subject),
                     vec![
-                        ("What happened", "The certificate authority has revoked its certificate. Brigalow doesn\u{2019}t sign with it any more.".into()),
+                        ("What happened", "The certificate authority has revoked its certificate, so Brigalow has turned the key off. Nothing more is signed with it, and nobody can download what it signed.".into()),
                         (
                             "What to do",
-                            "Ask the authority why, straight away. If somebody could have misused the key, turn it off and follow SOP 9. You need a new key and a new certificate either way.".into(),
+                            "Ask the authority why, straight away. If somebody could have misused the key, follow SOP 9. You need a new key and a new certificate either way.".into(),
                         ),
                     ],
                 )

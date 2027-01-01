@@ -25,7 +25,7 @@ Each line says where the steps are. SOP numbers are in the [Standard Operating P
 | A person approves every script: `--without-review nothing` | Otherwise scripts that only read are signed by the checks alone. The Azure guide starts this way | [Azure setup](../guides/azure-setup.md), step 6 |
 | Two approvals for risky files, if you have enough reviewers | One careless or stolen account isn't enough then | [Azure setup](../guides/azure-setup.md), step 8 |
 | Timestamps on | Without them, every signature stops working when the certificate ends | Azure guide, "Add timestamps" |
-| Your authority's list of revoked certificates: `--revocation-list` | Otherwise Brigalow goes on signing after your authority has revoked its certificate. If the list can't be had, files wait, so your authority's web server has to be reliable | *Administrator Guide*, guide 4 |
+| Your authority's list of revoked certificates: `--revocation-list` | Otherwise Brigalow goes on signing, and giving files out, after your authority has revoked its certificate. If the list can't be had, files wait, so your authority's web server has to be reliable | *Administrator Guide*, guide 4 |
 | No active key for bare fingerprints, unless a build system needs it | Whoever makes the policy can leave out approval, and Brigalow never sees those files | **Keys** |
 | Macros and programs off until you need them | Each needs reviewers with other skills | SOPs 19 and 20 |
 | Builds use their own identity, and not API tokens | It lasts minutes, and can't be copied for later | [Pipelines](../guides/pipelines.md) |

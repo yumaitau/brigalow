@@ -52,7 +52,8 @@ For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment to
 | A signed file turned up on a threat list | `threat.found_later` | It may already be on computers |
 | A signed file is now blocked | `script.found_later`, with `Details.concern` equal to `harmful`, or `script.stopped` | It may already be on computers |
 | An approval stopped counting | `approval.lapsed` | `Details.reason` says why: `blocked`, `no_role` or `not_confirmed`. The first two mean that someone who’s lost their role had approved a file |
-| An approved file has to wait, because the timestamp or signing service is away | `request.waiting` | It’s recorded once for each file. Several within a few minutes mean that nothing is being signed |
+| An approved file has to wait, because the timestamp or signing service is away, or nobody can tell whether the certificate was revoked | `request.waiting` | It’s recorded once for each file, and `Details.reason` says why. Several within a few minutes mean that nothing is being signed |
+| Your authority has revoked a signing certificate | `key.certificate_revoked` | Brigalow has turned the key off. Find out why straight away |
 | A certificate was loaded, or a key can sign now | `key.certificate_imported`, `key.activated` | `Details.certificate` has the name, the issuer, the end date and the fingerprint. Nobody should do this without a ticket |
 | An administrator decided that an entry a threat list took out doesn’t block a file any more | `threat.cleared` | It has the list, the entry and the reason. Check with whoever runs the list |
 | A reviewer took back a rejection | `approval.mistaken` | The file can be sent again unchanged, and somebody has to decide again. Usually the wrong file. Look closer if the same person approves it afterwards |

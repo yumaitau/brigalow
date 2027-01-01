@@ -94,7 +94,7 @@ If you can still open Brigalow and you trust the server, start with **Keys**, ch
     | summarize Signatures = count() by bin(TimeGenerated, 1h), CallerIpAddress
     ```
 
-    A signature in the vault’s list with nothing in Brigalow’s at that time is the one to worry about. `request.waiting` means that Brigalow used the key, but a service didn’t answer, so nobody got that signature and the file is signed again later. If it was the signing service that didn’t answer, there can be more of those than entries.
+    A signature in the vault’s list with nothing in Brigalow’s at that time is the one to worry about. `request.waiting` usually means that Brigalow used the key, but a service didn’t answer, so nobody got that signature and the file is signed again later. If its reason is `revocation_unknown`, the key wasn’t used. If it was the signing service that didn’t answer, there can be more of those than entries.
 
 **Decide about computers**
 

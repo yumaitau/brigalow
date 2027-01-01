@@ -388,7 +388,7 @@ impl Revoked {
             Standing::Revoked => Self {
                 tone: "bad",
                 heading: "The authority has revoked this certificate",
-                detail: "Brigalow doesn\u{2019}t sign with it any more. Ask the authority why before you do anything else. If somebody could have misused the key, follow SOP 9. You need a new key and a new certificate either way.".into(),
+                detail: "Brigalow doesn\u{2019}t use the key, so nothing more is signed with it, and nobody can download what it signed. Ask the authority why before you do anything else. If somebody could have misused the key, follow SOP 9. You need a new key and a new certificate either way.".into(),
             },
             Standing::Unknown => Self {
                 tone: "warn",
@@ -786,8 +786,8 @@ impl KeyTemplate {
                 ours.then(|| s.backend.stays_on(&r.key)).flatten()
             });
         }
-        if let Some(lists) = state.portal.revocation.as_ref().filter(|_| self.active) {
-            self.revoked = Revoked::of(lists.last(self.id), &lists.names());
+        if let Some(record) = tenant.key(self.id).await? {
+            self.revoked = crate::revocation::on_page(state, &tenant, &record).await?;
         }
         if self.can_import && !self.managed {
             let events = tenant.key_events(self.id).await?;

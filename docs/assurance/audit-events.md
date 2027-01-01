@@ -30,7 +30,7 @@ What Brigalow writes in its audit log, and sends to your SIEM. How to connect on
 | `policy.created` | Somebody made a rule for signing. Look for one with no approval. `Details.proposed_by` is there if a second person confirmed it |
 | `policy.proposed`, `policy.proposal_removed` | A rule that waits for a second administrator, or one that nobody will use |
 | `key.activated`, `key.disabled` | A key can sign now, or can't any more |
-| `key.certificate_revoked` | The certificate authority has revoked a signing certificate. Only if the site checks for that |
+| `key.certificate_revoked` | The certificate authority has revoked a signing certificate, and Brigalow turns the key off. Only if the site checks for that |
 | `access.changed` | Somebody's role changed. `Details.was` says what it was |
 | `access.refused` | Somebody who's blocked or has no role tried to get in |
 | `access.denied` | Somebody tried something and was refused. Usually their role doesn't allow it. It can also be a form from an old tab, or a file that's blocked. `Subject` is the kind of page. Once an hour for each person and kind of page, and 10 an hour for each person |
