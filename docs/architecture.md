@@ -112,6 +112,7 @@ Most keys have one certificate that a custodian imports. Azure Artifact Signing 
 - Where a file came from: each upload keeps the checked claims of the build that sent it. `brigalow-core`'s `build` module is the only thing that turns them into the repository, commit and run that people see, in one way for every build system. It gives nothing for a person or an API token.
 - API tokens: for systems without OIDC. Hashed at rest, scoped to one project and one policy, mandatory expiry.
 - Tenancy: `org_id` on every tenant table, enforced in the store layer and tested by cross-tenant access tests on every endpoint.
+- Routes: `brigalow-server/src/routes.rs` has every address, with a rule for what it may show: nothing about files, one thing by its ID, a list or a count, or closed to people who only have roles in projects. Uploads and folders keep their part of the list beside their handlers. To add an address, add a line with its rule. The tests then ask for it, and say what else they need to know (AT-TEN-02).
 
 ## Configuration and secrets
 

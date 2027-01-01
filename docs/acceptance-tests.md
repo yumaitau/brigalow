@@ -32,6 +32,11 @@ Verification uses independent tools where possible (OpenSSL and `osslsigncode`),
 ## Tenancy
 
 - **AT-TEN-01 Isolation.** Two orgs, A and B, each with a project, key, policy and request. For every API route, a credential from A addressing B's object IDs gets 404 (not 403, to avoid existence leaks) and no data. Generated from the route table so new routes are covered automatically.
+- **AT-TEN-02 Every address.** Each route is in one list with a rule for what it may show, and the router is built from that list alone. A route without a rule doesn't compile, and a test fails if one is registered anywhere else. As each role in one organisation, and as an API token, ask for every address with each of another's IDs. The answer is the same as for an ID that doesn't exist, and nothing of theirs changes. Every list, count, search and filter is the same as on a second site that never had the other organisation. None of their words or IDs is in any answer, header, file name or error.
+- **AT-TEN-03 The test of that test.** As people who may see it, the same requests find every word that the other organisation has. Each address that takes an ID says something else about a real one than about one that doesn't exist.
+- **AT-TEN-04 Email.** Every kind of email is sent in both organisations. Nobody reads about the other, and everybody's emails are the same on the site without it. A new kind fails until the test has a rule for it and makes one.
+- **AT-TEN-05 Jobs.** Every job that the server starts by itself does the same for one organisation with and without the other, in the database, the SIEM, the webhook and email. A new job fails until the test runs it.
+- **AT-TEN-06 Tables.** Every table is in one list: limited to projects, only for the whole organisation, or neither, with a reason. A new table in none of them fails. With the website's own login and no conditions, no table gives a row of another organisation's.
 
 ## Identity
 
@@ -148,6 +153,8 @@ Verification uses independent tools where possible (OpenSSL and `osslsigncode`),
 ## Phase 1 automation
 
 `crates/brigalow-server/tests/identity.rs`, under the integration feature, exercises the actual axum router against the HTTPS Compose IdP/JWKS and real Postgres. AT-ID-01 covers PKCE, browser-bound single-use state, nonce, audience, expiry and mapped group permissions. AT-ID-02 covers valid workload claims, unknown issuer, signature/algorithm attacks, audience/expiry/nbf and repository/ref/environment/workflow mismatches. AT-ID-03 rechecks expiry after a prior success and rejects duplicate project request IDs with 409. AT-ID-04 signs one person in through both routes with different `sub` values and asserts one actor, then tries each rejected token. AT-WEB-01 covers CSRF, cookie attributes, CSP, nosniff and Askama escaping. AT-TEN-01 generates object and mutation route checks from the registries used by router construction. API-token tests assert hashed storage, scope, expiry requirement and revocation. Pure RBAC tests enforce custodian separation.
+
+AT-TEN-02 to 06 are `tests/support/walk.rs`, `leaves.rs` and `tables.rs`. `sites.rs` makes the two sites, each in a database of its own. The one with both organisations starts as a copy of the other, so every difference comes from the second organisation. Each of its names, tickets, reasons, repositories and people has a word in it that's nowhere else. The list of routes is `src/routes.rs`, with a unit test that looks for any other. Teams are still two organisations in these tests, because nobody can have a role in only one project yet. `sites.rs` and `tables.rs` say what to change once they can.
 
 ## Phase 2 automation
 
