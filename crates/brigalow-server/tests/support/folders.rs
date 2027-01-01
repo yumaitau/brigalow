@@ -191,6 +191,37 @@ pub(crate) async fn a_folder_is_only_a_list(
     assert!(!page.contains("/decisions") && !page.contains("Send what"));
     let (_, page) = text(f, reviewer, &format!("/orgs/{org}/scripts/{spooler}")).await;
     assert!(page.contains("From Finance scripts/Print/Restart-Spooler.ps1"));
+    // AT-FLD-12: both pages wait for the decision, and ask a small question about it until the answer changes.
+    let asks = [base.clone(), format!("/orgs/{org}/scripts/{spooler}")];
+    let mut before = vec![];
+    for page in &asks {
+        let html = text(f, author, page).await.1;
+        let (status, now) = text(f, author, &format!("{page}/now")).await;
+        assert_eq!(status, 200);
+        assert!(
+            html.contains(&format!("data-now=\"{now}\"")),
+            "{page}: {now}"
+        );
+        assert_eq!(text(f, other, &format!("{page}/now")).await.0, 404);
+        before.push(now);
+    }
+    // It never counts as using the session, whatever it's asked with. Opening the page does.
+    let lately = || async {
+        let sql = "SELECT bool_or(active_at>clock_timestamp()-interval '1 minute') FROM brigalow.credentials WHERE org_id=$1 AND kind='session'";
+        let row = sqlx::query_scalar::<_, Option<bool>>(sql).bind(org);
+        row.fetch_one(&f.admin).await.unwrap().unwrap_or_default()
+    };
+    let sql = "UPDATE brigalow.credentials SET active_at=clock_timestamp()-interval '5 minutes' WHERE org_id=$1 AND kind='session'";
+    sqlx::query(sql).bind(org).execute(&f.admin).await.unwrap();
+    for page in &asks {
+        assert_eq!(text(f, author, &format!("{page}/now")).await.0, 200);
+    }
+    assert!(
+        !lately().await,
+        "a page that asks by itself kept a session open"
+    );
+    text(f, author, &base).await;
+    assert!(lately().await);
     let approve = |who: Who| async move {
         let path = format!("/orgs/{org}/requests/{spooler}/decisions");
         let body = format!("csrf={}&decision=approve", who.1);
@@ -206,6 +237,10 @@ pub(crate) async fn a_folder_is_only_a_list(
     assert_ne!(approve(author.clone()).await, 303);
     assert_eq!(approve(reviewer.clone()).await, 303);
     assert_eq!(settle(f, author, spooler).await["status"], "signed");
+    for (page, before) in asks.iter().zip(before) {
+        let now = text(f, author, &format!("{page}/now")).await.1;
+        assert_ne!(now, before, "{page}");
+    }
 
     // Anyone sorting out what a build signed can go from the file to the folder, or search for the folder.
     let (_, page) = text(f, author, &format!("/orgs/{org}/signed?q=finance+SCRIPTS")).await;

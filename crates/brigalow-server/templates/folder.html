@@ -1,16 +1,18 @@
 {% extends "app.html" %}
-{% block head %}<meta name="htmx-config" content='{"includeIndicatorCSS":false}'><script src="/static/htmx.js" defer></script>{% if chooser.is_some() %}<script src="/static/folder.js" defer></script>{% endif %}{% endblock %}
+{% block head %}<meta name="htmx-config" content='{"includeIndicatorCSS":false}'><script src="/static/htmx.js" defer></script>{% if self.changes_by_itself() %}<script src="/static/waiting.js" defer></script>{% endif %}{% if chooser.is_some() %}<script src="/static/folder.js" defer></script>{% endif %}{% endblock %}
 {% block title %}{{ name }} · Brigalow{% endblock %}
 {% block content %}
 <p class="crumb"><a href="/orgs/{{ shell.org }}/folders">Folders</a></p>
 <header class="page-header"><div class="page-heading"><h1>{{ name }}</h1><p data-says>{% if mine %}You sent this{% else %}Sent by {{ who }}{% endif %} on {{ when }}.{% if let Some(reference) = &reference %} Ticket {{ reference }}.{% endif %} <a href="/orgs/{{ shell.org }}/help/folders">How to get a folder signed</a></p></div></header>
 {% if let Some(said) = &said %}<p role="status">{{ said }}</p>{% endif %}
-<div id="folder-now" class="sections"{% if counts.busy > 0 || sending || self.checking_again() %} hx-get="/orgs/{{ shell.org }}/folders/{{ id }}?show={{ show }}{% for (n, current) in pages %}{% if *current %}&page={{ n }}{% endif %}{% endfor %}" hx-trigger="every 10s" hx-select="#folder-now" hx-target="#folder-now" hx-swap="outerMorph" hx-status:4xx="swap:none" hx-status:5xx="swap:none"{% endif %}>
-<section class="panel" aria-labelledby="now-heading"{% if stopped_early %} data-tone="warn"{% endif %}><div class="panel-header">{% if stopped_early %}<h2 id="now-heading">Only {{ counts.files }} of {{ expected }} files were sent</h2><p>{% if mine %}Choose the same folder again below to send the rest.{% else %}Ask {{ who }} to send the rest. This isn’t the whole folder.{% endif %}</p>
-{%- else if sending %}<h2 id="now-heading">Sending: {{ counts.files }} of {{ expected }} so far</h2><p>{% if mine %}Keep the page that’s sending them open. If it’s been closed, choose the same folder again below to send the rest.{% else %}{{ who }} is still sending this folder.{% endif %}</p>
-{%- else if counts.busy > 0 %}<h2 id="now-heading">{{ counts.busy }} still being checked</h2><p>Every file has been sent, so you can close this page. Checking a few hundred can take hours.</p>
-{%- else if counts.review > 0 %}<h2 id="now-heading">{{ counts.review }} waiting for a reviewer</h2>
-{%- else %}<h2 id="now-heading">Finished: {{ counts.signed }} signed, {% if counts.blocked_since > 0 %}{{ counts.blocked_since }} now blocked, {% endif %}{{ counts.stopped }} not signed, {{ counts.left_out }} not checked</h2>{% endif %}</div>
+{% if self.changes_by_itself() %}{% let thing = "folder" %}{% let here = self.address() %}{% include "_waiting.html" %}
+<p class="unseen" role="status" data-news-aloud></p>{% endif %}
+<div id="folder-now" class="sections"{% if self.changes_by_itself() || self.checking_again() %}{% if let Some(now) = &waiting %} data-ask="/orgs/{{ shell.org }}/folders/{{ id }}/now" data-now="{{ now }}"{% endif %} hx-get="{{ self.address() }}" hx-trigger="{% if waiting.is_some() && !self.checking_again() %}news{% else %}every 10s{% endif %}" hx-select="#folder-now" hx-target="#folder-now" hx-swap="outerMorph" hx-status:4xx="swap:none" hx-status:5xx="swap:none"{% endif %}>
+<section class="panel" aria-labelledby="now-heading"{% if stopped_early %} data-tone="warn"{% endif %}><div class="panel-header">{% if stopped_early %}<h2 id="now-heading" data-news-heading>Only {{ counts.files }} of {{ expected }} files were sent</h2><p>{% if mine %}Choose the same folder again below to send the rest.{% else %}Ask {{ who }} to send the rest. This isn’t the whole folder.{% endif %}</p>
+{%- else if sending %}<h2 id="now-heading" data-news-heading>Sending: {{ counts.files }} of {{ expected }} so far</h2><p>{% if mine %}Keep the page that’s sending them open. If it’s been closed, or you were signed out, choose the same folder again below. It carries on where it stopped.{% else %}{{ who }} is still sending this folder.{% endif %}</p>
+{%- else if counts.busy > 0 %}<h2 id="now-heading" data-news-heading>{{ counts.busy }} still being checked</h2><p>Every file has been sent, so you can close this page. Checking a few hundred can take hours.</p>
+{%- else if counts.review > 0 %}<h2 id="now-heading" data-news-heading>{{ counts.review }} waiting for a reviewer</h2>
+{%- else %}<h2 id="now-heading" data-news-heading>Finished: {{ counts.signed }} signed, {% if counts.blocked_since > 0 %}{{ counts.blocked_since }} now blocked, {% endif %}{{ counts.stopped }} not signed, {{ counts.left_out }} not checked</h2>{% endif %}</div>
 {% if counts.blocked_since > 0 || counts.left_out > 0 || signed_key_off > 0 || review_key_off > 0 || keep_until.is_some() || (counts.signed > 0 && zips.is_empty()) %}<dl class="details">
 {% if counts.blocked_since > 0 %}<dt>Now blocked</dt><dd>{{ counts.blocked_since }}. {% if counts.blocked_since == 1 %}It was{% else %}They were{% endif %} signed, but nobody should use {% if counts.blocked_since == 1 %}it{% else %}them{% endif %} any more. <a href="/orgs/{{ shell.org }}/folders/{{ id }}?show=signed#files">See why</a></dd>{% endif %}
 {% if signed_key_off > 0 %}<dt>Downloads stopped</dt><dd>{% if signed_key_off == 1 %}1 signed file can’t{% else %}{{ signed_key_off }} signed files can’t{% endif %} be downloaded because the signing key was turned off. Ask your IT security team before you use copies people already have.</dd>{% endif %}
@@ -38,7 +40,7 @@
 </div>
 {% if let Some(c) = &chooser %}
 {% include "_no_key.html" %}
-<details class="panel disclosure" id="again"{% if stopped_early %} open{% endif %}>
+<details class="panel disclosure" id="again"{% if stopped_early || sending %} open{% endif %}>
 <summary><h2>Send this folder again</h2></summary>
 <p class="panel-body">Only files that are new, changed or unfinished are sent.</p>
 {% include "_folder_form.html" %}

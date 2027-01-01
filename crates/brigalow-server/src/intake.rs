@@ -470,6 +470,8 @@ pub fn routes() -> Router<AppState> {
                 .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES + 65536)),
         )
         .route("/orgs/{org}/scripts/{id}", get(page))
+        .route("/orgs/{org}/scripts/{id}/now", get(now_page))
+        .route("/static/waiting.js", get(waiting_js))
         .route("/orgs/{org}/scripts/{id}/read", post(crate::again::read))
         .route(
             "/orgs/{org}/scripts/{id}/check-again",
@@ -515,6 +517,37 @@ pub(crate) async fn visible(state: &AppState, p: &Principal, id: Uuid) -> Result
         return Err(WebError(StatusCode::NOT_FOUND));
     }
     Ok(listed)
+}
+async fn waiting_js() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("../static/waiting.js"),
+    )
+}
+/// The same request, as one that a page sends by itself. It never counts as using the session, whatever it says.
+pub(crate) fn by_itself(headers: &HeaderMap) -> HeaderMap {
+    let mut headers = headers.clone();
+    headers.insert("hx-request", header::HeaderValue::from_static("true"));
+    headers
+}
+/// What a page that waits for a reviewer would say now, in a few words. It's different once somebody has decided.
+fn now_says(listed: &Listed) -> String {
+    let decisions = listed.request.iter().flat_map(|r| &r.decisions);
+    let count = decisions.filter(|d| d.counts).count();
+    format!("{} {count}", outcome::state(listed))
+}
+/// A page that waits for a reviewer asks for this every minute or two, because the page itself takes far more work.
+async fn now_page(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<String> {
+    service(&state)?;
+    let session = web::session(&state, &by_itself(&headers), org).await?;
+    if !session.principal.allows(Action::Read) {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    Ok(now_says(&visible(&state, &session.principal, id).await?))
 }
 /// The file itself. Check that this person can see it first.
 async fn content(state: &AppState, p: &Principal, id: Uuid) -> Result<Vec<u8>> {
@@ -2108,6 +2141,8 @@ pub(crate) struct PageTemplate {
     pub sha256: String,
     pub size: usize,
     pub status: Status,
+    /// What `now_says` does, while it waits for a reviewer.
+    pub waiting: Option<String>,
     pub outcome: Outcome,
     pub steps: [Step; 4],
     /// The file has gone, but not what's known about it.
@@ -2732,6 +2767,21 @@ fn shown_signed(listed: &Listed) -> bool {
     outcome::state(listed) == "signed" && !listed.blocked_since
 }
 impl PageTemplate {
+    /// Whether it still changes without anybody here doing anything.
+    fn changes_by_itself(&self) -> bool {
+        self.status.busy || self.waiting.is_some()
+    }
+    /// This page, with the lines it shows.
+    fn address(&self) -> String {
+        let page = self.pages.iter().find(|p| p.current && p.number > 1);
+        let page = page.map(|p| format!("?page={}", p.number));
+        format!(
+            "/orgs/{}/scripts/{}{}",
+            self.shell.org,
+            self.id,
+            page.unwrap_or_default()
+        )
+    }
     /// Shows something found since it was signed.
     fn checking_again(&self) -> bool {
         self.older.as_ref().is_some_and(|o| o.waiting > 0)
@@ -2916,6 +2966,7 @@ pub(crate) fn view(
         sha256: listed.intake.sha256.clone(),
         size: listed.intake.size,
         status: status(listed),
+        waiting: (shown == "awaiting_approval").then(|| now_says(listed)),
         outcome,
         steps: outcome::steps(listed, people),
         listed_since: None,

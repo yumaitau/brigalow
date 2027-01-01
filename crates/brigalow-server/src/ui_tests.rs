@@ -4749,6 +4749,61 @@ fn every_script_keeps_its_names_to_itself() {
         assert_eq!(outside, ["(() => {", "})();"], "{}", file.display());
     }
 }
+/// The page says that the decision will show here, so it has to ask for it. What's finished has nothing to ask.
+#[test]
+fn pages_that_wait_for_a_reviewer_update_by_themselves() {
+    let page_named = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+    for (name, ask) in [
+        ("script-own", "/scripts/"),
+        ("script-review", "/scripts/"),
+        ("folder-review", "/folders/"),
+    ] {
+        let html = page_named(name);
+        let asks = html.split("data-ask=\"").nth(1).unwrap_or_default();
+        let asks = asks.split('"').next().unwrap();
+        assert!(
+            asks.contains(ask) && asks.ends_with("/now"),
+            "{name}: {asks}"
+        );
+        // It gets the page only when the answer has changed, not every few seconds.
+        assert!(html.contains("hx-trigger=\"news\""), "{name}");
+        assert!(!html.contains("hx-trigger=\"every"), "{name}");
+        assert!(html.contains("/static/waiting.js"), "{name}");
+        assert!(
+            html.contains("role=\"status\" popover=\"manual\" data-news"),
+            "{name}"
+        );
+    }
+    assert!(page_named("script-own").contains("The decision will show here"));
+    // A folder's own heading isn't read out when it changes.
+    assert!(page_named("folder-review").contains("role=\"status\" data-news-aloud"));
+    // One that's being checked may wait for a reviewer next.
+    assert!(page_named("script-checking").contains("/static/waiting.js"));
+    for name in ["script-signed", "folder-finished", "script-blocked"] {
+        let html = page_named(name);
+        let asks = ["data-ask", "waiting.js", "hx-trigger", "data-news-words"];
+        assert!(!asks.iter().any(|a| html.contains(a)), "{name}");
+    }
+}
+/// A session lasts an hour, and sending a big folder can take longer.
+#[test]
+fn a_big_folder_can_be_sent_in_more_than_one_go() {
+    let page_named = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+    for name in ["folders", "folder", "folder-sending", "folder-stopped"] {
+        let html = page_named(name);
+        let said = "sign in again and choose the same folder. It carries on where it stopped.";
+        assert!(html.contains(said), "{name}");
+        assert!(
+            html.contains("signed out an hour after you signed in"),
+            "{name}"
+        );
+    }
+    // Whoever comes back from signing in can carry on straight away.
+    for name in ["folder-sending", "folder-stopped"] {
+        assert!(page_named(name).contains("id=\"again\" open"), "{name}");
+    }
+    assert!(page_named("folder").contains("id=\"again\">"));
+}
 #[test]
 fn folders_say_what_happened_and_never_decide() {
     let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;

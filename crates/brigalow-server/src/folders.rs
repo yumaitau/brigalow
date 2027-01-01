@@ -67,6 +67,7 @@ pub fn routes() -> Router<AppState> {
         .route("/orgs/{org}/folders", get(index).post(create))
         .route("/orgs/{org}/folders/{id}", get(page).post(progress))
         .route("/orgs/{org}/folders/{id}/sent", get(sent))
+        .route("/orgs/{org}/folders/{id}/now", get(now))
         .route("/orgs/{org}/folders/{id}/check-again", post(check_again))
         .route(
             "/orgs/{org}/folders/{id}/files",
@@ -349,6 +350,23 @@ async fn sent(
         _ => None,
     });
     Ok(Json(serde_json::Value::Object(done.collect())))
+}
+/// What a folder's page would say now, in a few words. Anything that's decided changes one of these.
+fn now_says(c: &Counts) -> String {
+    let signed = c.signed + c.blocked_since;
+    let all = [c.files, c.busy, c.review, signed, c.stopped, c.left_out];
+    all.map(|n| n.to_string()).join(" ")
+}
+/// A page that waits for a reviewer asks for this. See `intake::now_page`.
+async fn now(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<String> {
+    let session = viewer(&state, &intake::by_itself(&headers), org).await?;
+    // Which signed files a threat list names takes longer to work out, and this doesn't say.
+    let folder = find(&state, &session.principal, id, &[]).await?;
+    Ok(now_says(&folder.counts))
 }
 #[derive(Default)]
 struct Part {
@@ -685,6 +703,8 @@ pub(crate) struct FolderTemplate {
     /// It hasn't got to the end. It may still be sending, or have stopped.
     pub sending: bool,
     pub stopped_early: bool,
+    /// What `now_says` does, while only reviewers can change it.
+    pub waiting: Option<String>,
     /// The first file waiting for this person's decision.
     pub next: Option<Uuid>,
     /// When Brigalow starts deleting the signed copies.
@@ -711,6 +731,22 @@ pub(crate) struct FolderTemplate {
     pub pages: Vec<(usize, bool)>,
 }
 impl FolderTemplate {
+    /// Whether it still changes without anybody here doing anything.
+    fn changes_by_itself(&self) -> bool {
+        self.counts.busy > 0 || self.sending || self.waiting.is_some()
+    }
+    /// This page, with the files it shows.
+    fn address(&self) -> String {
+        let page = self.pages.iter().find(|(_, current)| *current);
+        let page = page.map(|(n, _)| format!("&page={n}"));
+        format!(
+            "/orgs/{}/folders/{}?show={}{}",
+            self.shell.org,
+            self.id,
+            self.show,
+            page.unwrap_or_default()
+        )
+    }
     fn checking_again(&self) -> bool {
         self.older.as_ref().is_some_and(|o| o.waiting > 0)
     }
@@ -1044,6 +1080,8 @@ pub(crate) fn view(
         name: folder.name,
         when: When(folder.created_at),
         reference: folder.reference,
+        waiting: (folder.counts.review > 0 && folder.counts.busy == 0 && !(short && recent))
+            .then(|| now_says(&folder.counts)),
         counts: folder.counts,
         expected: folder.expected,
         sending: short && recent,

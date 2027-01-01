@@ -1,0 +1,5 @@
+{# What `waiting.js` needs, for a page that changes by itself. `thing` is what it's about, and `here` is the page. #}
+<div class="lock-warning" role="status" popover="manual" data-news></div>
+<template data-news-words><p><strong>There’s news about this {{ thing }}.</strong> Somebody may have decided. Nothing on this page changes until you look, and then anything you’ve typed here is gone.</p><button data-slot="button" type="button">Show what’s new</button></template>
+<template data-news-signed-out><p><strong>This page has stopped updating,</strong> because you’ve been signed out. Sign in again to see what’s new.</p><a data-slot="button" href="{{ here }}">Sign in</a></template>
+<template data-news-stopped><p><strong>This page has stopped updating.</strong> Your access may have changed. Refresh it to see what’s new.</p><a data-slot="button" href="{{ here }}">Refresh the page</a></template>
