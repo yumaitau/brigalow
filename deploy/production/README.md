@@ -20,6 +20,26 @@ Stop the single application instance during schema upgrades. Take and verify an 
 
 Run the released `brigalow-admin` command using a separate private config file selected by `BRIGALOW_CONFIG`. It needs only DB settings and `backend = "disabled"`; it never loads a key provider. Database credentials still come from a 0600 regular file or environment, with TLS verification enabled. The operator role must own migration objects and be a superuser or have CREATEROLE/BYPASSRLS plus schema-creation authority. Restrict this role to the offline provisioning process.
 
+`brigalow-admin` is in the image. Put the owner's `config.toml`, the database's CA certificate and the owner's password in a folder of their own, owned by UID 10001 like the server's, and run it like this:
+
+```toml
+# owner/config.toml
+mode = "production"
+backend = "disabled"
+db_host = "postgres.internal.example"
+db_name = "brigalow"
+db_user = "postgres"
+db_ca_file = "/run/brigalow/db-ca.pem"
+db_password_file = "/run/brigalow/db-password"
+```
+
+```bash
+admin() { docker run --rm -v "$PWD/owner:/run/brigalow:ro" -e BRIGALOW_CONFIG=/run/brigalow/config.toml "$BRIGALOW_IMAGE" brigalow-admin "$@"; }
+admin migrate
+```
+
+If the database is in a container too, add `--network` with its network. **Make the empty database first,** for example with `createdb brigalow`.
+
 1. `brigalow-admin migrate` applies embedded migrations under SQLx's lock. Repeating it is safe. If it fails, it says why, and never shows the database's own error text, because that can hold data. Migrations never run in the HTTP server or on each replica.
 2. Provision a separate login through your DB administration process: NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOREPLICATION, NOBYPASSRLS; grant only membership in `brigalow_app`. Set its password interactively or through your secret manager. A CA operator, if used, gets a separate login inheriting `brigalow_ca`, not `brigalow_app`.
 3. `brigalow-admin org-create --org <UUID> --name <name>` creates the tenant and its first audit event atomically. Repeating the same UUID/name does nothing; a conflicting name fails rather than renaming the tenant. `brigalow-admin org-rename --org <UUID> --name <name>` corrects the name later, and the audit log keeps both. `brigalow-admin project-create --org <UUID> --project <UUID> --name <name>` does the same for a project, so you can put its ID in the script portal's settings before anyone signs in.
@@ -93,7 +113,15 @@ Set `BRIGALOW_IMAGE` to the reviewed immutable image digest, `BRIGALOW_CONFIG_DI
 
 The config directory contains `config.toml`, `identity.json`, DB CA certificate, credential files, trust anchors and any referenced configuration. Use `/run/brigalow/...` paths in config. The TLS directory contains `tls.crt` and `tls.key`. TLS certificates must match the external URL configured in `identity.json`.
 
-Use `python3 scripts/production.py --context <context> config --quiet` before an operator-authorised rollout, then the same checked entry point with `up -d`. It rejects mutable image tags, missing files, symlinks and permissive directory/file modes and ownership mismatching each container UID. The bind-mount reference assumes ordinary Linux Docker UID mapping; user namespaces or desktop file sharing require separate ownership qualification. Direct Compose invocation bypasses these input guards and is not the supported entry point. The default host binding is loopback port 8443; selecting another bind address is an explicit operator network decision. The backend HTTP port is never published. The runtime mounts that private directory read-only; credential changes require a controlled server restart. Never place owner credentials in that directory.
+Use `python3 scripts/production.py --context <context> config --quiet` before an operator-authorised rollout, then the same checked entry point with `up -d`. The private folders belong to the containers' users, so it needs `sudo`, and `sudo` forgets what you exported. Name everything again:
+
+```bash
+sudo env BRIGALOW_IMAGE="$BRIGALOW_IMAGE" BRIGALOW_PROXY_IMAGE="$BRIGALOW_PROXY_IMAGE" \
+  BRIGALOW_CONFIG_DIR=/srv/brigalow/config BRIGALOW_TLS_DIR=/srv/brigalow/tls \
+  python3 scripts/production.py --context default up -d --wait
+```
+
+Leave out `BRIGALOW_PROXY_IMAGE` if the server gets that image from Docker Hub. The entry point rejects mutable image tags, missing files, symlinks and permissive directory/file modes and ownership mismatching each container UID. The bind-mount reference assumes ordinary Linux Docker UID mapping; user namespaces or desktop file sharing require separate ownership qualification. Direct Compose invocation bypasses these input guards and is not the supported entry point. The default host binding is loopback port 8443; selecting another bind address is an explicit operator network decision. The backend HTTP port is never published. The runtime mounts that private directory read-only; credential changes require a controlled server restart. Never place owner credentials in that directory.
 
 The proxy uses TLS 1.2/1.3, 64 KiB body limits (101 MB for the script portal's upload addresses), bounded headers/connections/timeouts, an IP budget and no automatic upstream retry. Request/error access logs are disabled because OIDC URLs can carry codes; application audit records provide business/security history. Use infrastructure metrics and health probes that do not capture credentials. Do not put an unconfigured proxy in front that lets clients choose their own source-IP identity; the reference ignores caller-supplied forwarding headers.
 
@@ -101,9 +129,10 @@ The proxy uses TLS 1.2/1.3, 64 KiB body limits (101 MB for the script portal's u
 
 **Back up three things:** the database, the two private folders, and your HSM by its maker's own method. Brigalow can't give you the keys.
 
-The commands below are for a PostgreSQL server in a container called `postgres`. On your own server, leave out `docker exec postgres`. Both files hold what people uploaded, so keep them as safe as the site.
+The commands below are for a PostgreSQL server in a container called `postgres`. On your own server, leave out `docker exec postgres`. `brigalow.dump` holds what people uploaded, so keep it as safe as the site. `umask` keeps other people on the server from reading it.
 
 ```bash
+umask 077
 docker exec postgres pg_dumpall -U postgres --roles-only --no-role-passwords > roles.sql
 docker exec postgres pg_dump -U postgres --format=custom brigalow > brigalow.dump
 ```
@@ -127,12 +156,14 @@ docker exec postgres pg_dump -U postgres --format=custom brigalow > brigalow.dum
 3. Write the move in the audit log, with the owner's login, once for each organisation:
 
    ```bash
-   brigalow-admin database-moved --org <organisation UUID>
+   admin database-moved --org <organisation UUID>
    ```
+
+   `admin` is the command from *Migrate and bootstrap separately*, with the new server as `db_host` in `owner/config.toml`.
 
 4. Change `db_host` in `config.toml`, and start Brigalow. Check that `/healthz` says `ok`, that your last signed files are there, and that the HSM has every key that's **Active**.
 
-**What happened after the backup is lost.** Compare the audit log with your SIEM's copy, and block again anyone who was blocked since. `docs/operations.md` has the rest of the order. We do these steps for every change, with test data and a software HSM. We haven't done them with a real HSM or a large database.
+**What happened after the backup is lost.** Compare the audit log with your SIEM's copy, and block again anyone who was blocked since. `docs/operations.md` has the rest of the order. A test does these steps for every change, with a few rows of test data and a software HSM. Only the password is set another way there, because nobody is there to type it. We haven't done them with a real HSM or a large database.
 
 ## Helm
 

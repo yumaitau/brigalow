@@ -4,13 +4,16 @@
 On a computer with internet access and Docker, in a fresh clone that you've checked:
   python3 scripts/offline.py pack --context NAME --output FOLDER
 
-Take that folder across. There, with Docker and your own registry:
-  python3 -I FOLDER/offline.py check FOLDER
-  python3 -I FOLDER/offline.py load FOLDER --context NAME --registry registry.example:5000
+Take that folder across. This file travels in it too, so check it with something else first, inside the folder:
+  sha256sum SHA256SUMS                    compare this code with the one from `pack`, by another route
+  sha256sum --check --strict SHA256SUMS   this file is one of those it checks
+Only then, with Docker and your own registry:
+  python3 -I offline.py check .
+  python3 -I offline.py load . --context NAME --registry registry.example:5000
 
 `pack` builds both images, adds the web proxy's image and the whole source with every document, and writes a checksum for
-each file. `check` needs only Python. `load` checks first, then puts the images in your registry and says what to call them.
-Nobody has signed any of it, so compare the code that `pack` ends with by another route.
+each file. `check` also finds files that were added, and needs only Python. `load` checks again, then puts the images in your
+registry and says what to call them. Nobody has signed any of it.
 """
 import argparse
 import datetime
@@ -50,6 +53,7 @@ def proxy_image(root):
 def pack(a):
     root = pathlib.Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(root / "scripts"))
+    sys.dont_write_bytecode = True  # A file that Python leaves behind isn't in the published version either.
     import release_files
     if a.not_published:
         print("This isn't checked against a published version, so only use it to try things out.")
@@ -87,7 +91,7 @@ def pack(a):
     (a.output / "SHA256SUMS").write_text("".join(f"{digest(a.output / n)}  {n}\n" for n in names))
     print(f"\nWrote {a.output}, for {a.platform}. Take the whole folder across.")
     print("The list of known malware is from today. Pack a new folder at least each month.")
-    print("Compare this code on the other side, by phone or another way you trust:")
+    print("Compare this code on the other side, by phone or another way you trust. `sha256sum SHA256SUMS` gives it there:")
     print(digest(a.output / "SHA256SUMS"))
 
 
@@ -111,8 +115,6 @@ def check(folder):
     print(f"All {len(listed)} files are what was packed: Brigalow {about['version']}, for {about['platform']}, on {about['made'][:10]}.")
     if not about["published"]:
         print("It was packed from a copy that isn't a published version, so only use it to try things out.")
-    print("Now compare this code with the one from the other side, by phone or another way you trust:")
-    print(digest(folder / "SHA256SUMS"))
     return about
 
 
@@ -128,7 +130,8 @@ def load(folder, context, registry):
         ours, theirs = f"{image['name']}:{image['tag']}", f"{registry}/{image['name']}:{image['tag']}"
         show(*docker, "load", "--quiet", "-i", str(folder / image["file"]))
         show(*docker, "tag", ours, theirs)
-        show(*docker, "push", "--quiet", theirs)
+        if subprocess.run([*docker, "push", "--quiet", theirs]).returncode:
+            raise SystemExit(f"{registry} didn't take {image['name']}. If it needs a sign-in, run: docker --context {context} login {registry}. Then run this again.")
         found = json.loads(run(*docker, "image", "inspect", theirs))[0].get("RepoDigests") or []
         mine = [d for d in found if d.startswith(f"{registry}/{image['name']}@sha256:")]
         if len(mine) != 1:

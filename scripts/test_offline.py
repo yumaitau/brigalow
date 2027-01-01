@@ -5,6 +5,8 @@ import io
 import json
 import os
 import pathlib
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -21,6 +23,7 @@ if words[2:4] == ["image", "inspect"]:
     name = words[4]
     digests = [name.rpartition(":")[0] + "@sha256:" + "1" * 64] * int(os.environ.get("DIGESTS", "1"))
     print(json.dumps([{{"Os": "linux", "Architecture": "amd64", "RepoDigests": ["elsewhere/x@sha256:" + "2" * 64, *digests]}}]))
+if words[2] == "push" and os.environ.get("REFUSES"): sys.exit(1)
 if words[2] == "save": pathlib.Path(words[4]).write_bytes(words[5].encode())
 """
 
@@ -56,7 +59,7 @@ class Offline(unittest.TestCase):
         folder, said = self.packed()
         self.assertEqual({p.name for p in folder.iterdir()}, {"brigalow.tar", "brigalow-sandbox.tar", "brigalow-proxy.tar", "source.tar.gz", "offline.py", "bundle.json", "SHA256SUMS"})
         about, again = self.quietly(offline.check, folder)
-        self.assertEqual(said.splitlines()[-1], again.splitlines()[-1])
+        self.assertEqual(said.splitlines()[-1], offline.digest(folder / "SHA256SUMS"))
         self.assertIn("only use it to try things out", again)
         exact, said = self.quietly(offline.load, folder, "here", "registry.example:5000")
         self.assertEqual(exact["brigalow"], "registry.example:5000/brigalow@sha256:" + "1" * 64)
@@ -74,6 +77,25 @@ class Offline(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.packed(not_published=False)
         self.assertFalse((self.at / "packed").exists())
+
+    def test_a_published_version_can_be_packed_as_the_guide_says(self):
+        copy = self.at / "copy"
+        root = pathlib.Path(offline.__file__).resolve().parents[1]
+        subprocess.run(["git", "clone", "--quiet", "--depth", "1", root.as_uri(), copy], check=True)
+        for name in ("offline.py", "release_files.py"):
+            shutil.copyfile(root / "scripts" / name, copy / "scripts" / name)
+        sys.path.insert(0, str(root / "scripts"))
+        import release_files
+        version = release_files.version(copy)
+        listed = copy / "docs/releases" / version / "SHA256SUMS"
+        listed.parent.mkdir(parents=True, exist_ok=True)
+        listed.write_text(release_files.sums(copy, release_files.tracked(copy)))
+        words = [sys.executable, "scripts/offline.py", "pack", "--context", "here", "--output", str(self.at / "packed")]
+        done = subprocess.run(words, cwd=copy, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        about, said = self.quietly(offline.check, self.at / "packed")
+        self.assertTrue(about["published"])
+        self.assertNotIn("try things out", said)
 
     def test_an_image_for_other_servers_stops_it(self):
         with self.assertRaisesRegex(SystemExit, "is for linux/amd64, and --platform says linux/arm64"):
@@ -99,6 +121,9 @@ class Offline(unittest.TestCase):
         folder, _ = self.packed()
         os.environ["DIGESTS"] = "0"
         with self.assertRaisesRegex(SystemExit, "didn't give one digest"):
+            self.quietly(offline.load, folder, "here", "registry.example:5000")
+        os.environ["REFUSES"] = "1"
+        with self.assertRaisesRegex(SystemExit, "If it needs a sign-in"):
             self.quietly(offline.load, folder, "here", "registry.example:5000")
         for bad in ("https://registry.example", "-x", "registry.example/../a b"):
             with self.assertRaisesRegex(SystemExit, "without https"):

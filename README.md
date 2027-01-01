@@ -309,7 +309,7 @@ There are also more than 300 automated tests. GitHub's computers run them before
 
 ## Why
 
-Signing keys still end up on build agents and laptops. Commercial signing platforms fix that, but the only open-source signing server with a long history (SignServer Community Edition) dropped HSM support in 7.7.1 and is labelled non-production. Brigalow aims to be an HSM-first option you can run yourself. Installing it without internet access isn't ready yet.
+Signing keys still end up on build agents and laptops. Commercial signing platforms fix that, but the only open-source signing server with a long history (SignServer Community Edition) dropped HSM support in 7.7.1 and is labelled non-production. Brigalow aims to be an HSM-first option you can run yourself.
 
 ## Capabilities
 

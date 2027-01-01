@@ -112,7 +112,9 @@ with tempfile.TemporaryDirectory(prefix="brigalow-offline-") as temporary:
         run(*docker, "pull", "--quiet", image)
     platform = ask(*docker, "version", "--format", "{{.Server.Os}}/{{.Server.Arch}}", text=True).strip()
     packed = work / "packed"
-    run(sys.executable, ROOT / "scripts/offline.py", "pack", "--context", a.context, "--platform", platform, "--app-image", "example-brigalow-hsm", "--not-published", "--output", packed)
+    told = ask(sys.executable, ROOT / "scripts/offline.py", "pack", "--context", a.context, "--platform", platform, "--app-image", "example-brigalow-hsm", "--not-published", "--output", packed, text=True)
+    print(told)
+    said_by_pack = told.split()[-1]
     say(f"packed {sum(f.stat().st_size for f in packed.iterdir()) / 2**30:.1f} GB")
 
     # A computer on the other side has none of these.
@@ -126,6 +128,10 @@ with tempfile.TemporaryDirectory(prefix="brigalow-offline-") as temporary:
 
     across = work / "across"
     run("cp", "-R", packed, across)
+    # The guide's order: the list, then every file with it, and only then the folder's own program.
+    code = ask("sha256sum", "SHA256SUMS", cwd=across, text=True).split()[0]
+    assert code == said_by_pack, "the code isn't the one that pack ended with"
+    run("sha256sum", "--check", "--strict", "--quiet", "SHA256SUMS", cwd=across)
     tool = [sys.executable, "-I", across / "offline.py"]
     run(*tool, "check", across)
     (across / "added.txt").write_text("x")
@@ -136,7 +142,13 @@ with tempfile.TemporaryDirectory(prefix="brigalow-offline-") as temporary:
     said = ask(*tool, "load", across, "--context", a.context, "--registry", REGISTRY, text=True)
     print(said)
     names = dict(line.removeprefix("export ").split("=", 1) for line in said.splitlines() if line.startswith("export "))
-    say("the images are in the registry")
+    # Your server isn't the computer that loaded them, so it gets each one from the registry by its exact name.
+    for image in [*(f"{i['name']}:{i['tag']}" for i in about["images"]), *(f"{REGISTRY}/{i['name']}:{i['tag']}" for i in about["images"]), *names.values()]:
+        subprocess.run([*docker, "image", "rm", "--force", image], capture_output=True)
+    for name in names.values():
+        assert subprocess.run([*docker, "image", "inspect", name], capture_output=True).returncode, f"{name} is still here"
+        run(*docker, "pull", "--quiet", name)
+    say("the images are in the registry, and a server can get them from there")
     with tarfile.open(across / "source.tar.gz") as source:
         source.extractall(work, filter="data")
     site = next(work.glob("brigalow-*/"))
