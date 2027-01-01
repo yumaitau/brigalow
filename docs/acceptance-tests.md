@@ -116,7 +116,7 @@ Verification uses independent tools where possible (OpenSSL and `osslsigncode`),
 
 ## Web
 
-- **AT-WEB-01 Browser safety.** Every state-changing form rejects requests without a valid CSRF token. Responses carry a CSP with no `unsafe-inline` script, `X-Content-Type-Options: nosniff`, and cookies flagged `Secure; HttpOnly; SameSite=Strict`. They also tell browsers to use HTTPS for a year, and keep other sites from holding on to a window or loading Brigalow's files. Template output escapes `<script>` in project names.
+- **AT-WEB-01 Browser safety.** Every state-changing form rejects requests without a valid CSRF token. Responses carry a CSP with no `unsafe-inline` script, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and cookies flagged `Secure; HttpOnly; SameSite=Strict`. They also tell browsers to use HTTPS for a year, and keep other sites from holding on to a window or loading Brigalow's files. Template output escapes `<script>` in project names.
 
 ## Phase 0 automation
 

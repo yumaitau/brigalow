@@ -158,6 +158,29 @@ pub(crate) struct TopicTemplate {
     pub editor: Option<Editor>,
     pub build: Option<Build>,
 }
+/// What this site runs, and whose software is in it. An evaluator asks for both.
+#[derive(Template)]
+#[template(path = "about.html")]
+pub(crate) struct AboutTemplate {
+    pub shell: Shell,
+    /// The commit it was built from, if whoever built the image passed it on.
+    pub built_from: Option<&'static str>,
+}
+pub async fn about(
+    State(state): State<AppState>,
+    Path(org): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Html<String>> {
+    let (shell, _) = reader(&state, &headers, org).await?;
+    let built_from = option_env!("BRIGALOW_COMMIT").filter(|c| !c.is_empty());
+    html(AboutTemplate { shell, built_from }.render())
+}
+pub async fn notices() -> impl IntoResponse {
+    (
+        [("content-type", "text/plain; charset=utf-8")],
+        include_str!("../static/notices.txt"),
+    )
+}
 pub(crate) fn index(shell: Shell, p: &Principal) -> IndexTemplate {
     let topics = TOPICS.iter().filter(|t| t.shown(&shell));
     let (yours, others) = topics.partition(|t| p.allows(t.needs));

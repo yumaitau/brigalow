@@ -4,12 +4,15 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY scripts/windows/Send-ForSigning.ps1 ./scripts/windows/
+# The About page shows this, so that people can tell what a site was built from.
+ARG COMMIT=
+ENV BRIGALOW_COMMIT=$COMMIT
 RUN cargo build --release --locked -p brigalow-server -p brig
 
 FROM debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
 COPY --from=build /src/target/release/brigalow-server /src/target/release/brigalow-admin /src/target/release/brigalow-audit /src/target/release/brigalow-ca /src/target/release/brig /usr/local/bin/
-COPY LICENSE /usr/share/doc/brigalow/LICENSE
+COPY LICENSE NOTICE crates/brigalow-server/static/notices.txt /usr/share/doc/brigalow/
 USER 10001:10001
 ENV BRIGALOW_MODE=production BRIGALOW_BIND=0.0.0.0:8080
 EXPOSE 8080

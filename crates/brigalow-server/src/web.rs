@@ -481,6 +481,8 @@ pub async fn security(request: Request, next: Next) -> Response {
     h.insert("content-security-policy","default-src 'none'; connect-src 'self'; font-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'".parse().unwrap());
     h.insert("x-content-type-options", "nosniff".parse().unwrap());
     // Browsers ignore this one over plain HTTP. It covers this name only, not the names under it, which may not be ours.
+    // For older browsers and scanners. The policy above says the same.
+    h.insert("x-frame-options", "DENY".parse().unwrap());
     h.insert(
         "strict-transport-security",
         "max-age=31536000".parse().unwrap(),

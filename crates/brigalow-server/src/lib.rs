@@ -1,5 +1,5 @@
 /// The version, as people know it. The documents and the tag have the same number.
-pub const VERSION: &str = "1.107";
+pub const VERSION: &str = "1.108";
 pub mod again;
 pub mod approvals;
 pub mod auth;
@@ -132,6 +132,7 @@ pub fn application(state: AppState) -> Router {
         .route("/static/htmx.js", get(approvals::htmx))
         .route("/static/complete.js", get(approvals::complete_js))
         .route("/static/copy.js", get(help::copy_js))
+        .route("/static/notices.txt", get(help::notices))
         .route("/static/certificate.js", get(help::certificate_js))
         .route("/static/drafts.js", get(approvals::drafts_js))
         .route("/static/times.js", get(approvals::times_js))
@@ -149,6 +150,7 @@ pub fn application(state: AppState) -> Router {
         .route("/orgs/{org}/signed/export", get(register::export))
         .route("/orgs/{org}/signed/block-list", get(again::block_list))
         .route("/orgs/{org}/help", get(help::index_page))
+        .route("/orgs/{org}/about", get(help::about))
         .route("/orgs/{org}/help/{topic}", get(help::topic_page))
         .route("/orgs/{org}/tools/Send-ForSigning.ps1", get(help::sender))
         .route("/orgs/{org}/siem", get(siem::page))

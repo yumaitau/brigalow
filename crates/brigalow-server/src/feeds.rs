@@ -467,6 +467,93 @@ pub async fn run(store: Store, feed: Arc<Feed>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The samples in the assurance folder are what really leaves Brigalow: same fields, and hashes that fit together.
+    /// To write them again: BRIGALOW_SAMPLES=1 cargo test -p brigalow-server --lib sample_events
+    #[test]
+    fn sample_events_in_the_documents_are_what_is_sent() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../docs/assurance/audit-events.md"
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let id = |n: u128| Uuid::from_u128(0x5f0c_0000_0000_4000_8000_0000_0000_0000 + n);
+        let (org, file) = (id(1), id(2).to_string());
+        let people = |name: &str| brigalow_store::people::Person {
+            name: format!("{name} Example"),
+            login: Some(format!("{}@agency.example", name.to_lowercase())),
+            shared: false,
+            address_moved: false,
+        };
+        let roles = json!({"roles":["approver"],"file_types":null,"blocked":false,
+            "was":{"roles":[],"file_types":null,"blocked":false},"sessions_ended":1});
+        let events = [
+            (
+                "Somebody signs in",
+                "Alex",
+                "credential.issued",
+                id(3).to_string(),
+                json!({"kind":"session"}),
+            ),
+            (
+                "Somebody without a role tries to sign in",
+                "Jo",
+                "access.refused",
+                "jo".into(),
+                json!({"reason":"no_role"}),
+            ),
+            (
+                "A setting changes",
+                "Priya",
+                "retention.changed",
+                org.to_string(),
+                json!({"signed_days":365,"other_days":30,"starts_at":1_798_848_000,"was":{"signed_days":null,"other_days":null}}),
+            ),
+            (
+                "Somebody gets another role",
+                "Priya",
+                "access.changed",
+                "alex".into(),
+                roles,
+            ),
+            (
+                "Somebody downloads a list",
+                "Priya",
+                "export.made",
+                org.to_string(),
+                json!({"file":"brigalow-users.csv","sha256":"9f2c".repeat(16)}),
+            ),
+            (
+                "A reviewer decides",
+                "Alex",
+                "approval.decided",
+                file,
+                json!({"decision":"approve"}),
+            ),
+        ];
+        let (mut previous, mut samples) = (brigalow_core::audit::GENESIS.to_string(), vec![]);
+        for (n, (title, who, action, subject, details)) in events.into_iter().enumerate() {
+            let event = brigalow_core::audit::Event {
+                org_id: org,
+                at: 1_798_761_600_000 + n as i64 * 61_007,
+                actor: who.to_lowercase(),
+                action: action.into(),
+                subject,
+                details,
+            };
+            let entry = Entry::new(n as u64 + 1, previous, event).unwrap();
+            previous = entry.entry_hash.clone();
+            let json = serde_json::to_string_pretty(&super::event(&entry, Some(&people(who))));
+            samples.push(format!("### {title}\n\n```json\n{}\n```\n", json.unwrap()));
+        }
+        let samples = samples.join("\n");
+        let (start, end) = ("<!-- samples -->\n", "<!-- end of samples -->");
+        let (before, rest) = text.split_once(start).unwrap();
+        let (now, after) = rest.split_once(end).unwrap();
+        if std::env::var_os("BRIGALOW_SAMPLES").is_some() {
+            return std::fs::write(path, format!("{before}{start}{samples}{end}{after}")).unwrap();
+        }
+        assert_eq!(now, samples);
+    }
 
     fn entry() -> Entry {
         let event = brigalow_core::audit::Event {

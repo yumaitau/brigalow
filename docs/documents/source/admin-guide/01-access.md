@@ -1456,6 +1456,13 @@ Blocking the person who made a token also turns it off, for good. Taking away th
 
 # Looking after Brigalow
 
+## Which version is this?
+
+Choose **Help**, then **About Brigalow** at the bottom. It shows the version, the commit it was built from and who to ask for help. It also links to a list of everyone else's software in it, with the licences. Anyone who can sign in can open it. An assessor will ask for this.
+
+![The About page](images/about.png)
+
+
 ## A simple routine
 
 | How often | What to do | Procedure |

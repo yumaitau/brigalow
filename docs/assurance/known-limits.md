@@ -1,0 +1,44 @@
+# Known limits
+
+What Brigalow 1.108 doesn't do, and what that means for you. None of these has a date.
+
+## Access
+
+- **No SAML.** Sign-in is OpenID Connect only. Entra ID and most other providers offer it.
+- **No SCIM.** Brigalow hears about a change to a group when that person next signs in. Block people who leave in Brigalow itself (SOP 3).
+- **No session lock after 15 minutes, and signing out doesn't sign people out of your identity provider.** Lock the computer instead.
+- **It doesn't check how somebody signed in.** Your identity provider has to require multi-factor authentication.
+- **One person can do some things alone:** keys need one custodian, and policies, API tokens and roles need one administrator. Every administrator gets an email about most of them.
+- **Brigalow can't tell that two accounts belong to one person,** or who wrote a file that came from a build or through an API token.
+
+## Audit log
+
+- It doesn't record network addresses, pages that people open, or most refused actions.
+- Somebody who controls the database could rewrite all of it. Only a copy somewhere else shows that.
+
+## Running it
+
+- **One server.** If it stops, nobody can use the site until it's back.
+- **No installation without internet access.**
+- **No figures for a monitoring system,** apart from whether it's healthy.
+- The template doesn't limit outgoing connections, and the database's backups stay in one region.
+- Heavy use by hundreds of people hasn't been tried.
+
+## Cryptography and releases
+
+- **No post-quantum algorithms, and no SHA-384 or SHA-512 signatures.**
+- TLS 1.2 is still accepted.
+- **Releases aren't signed.** You build from source, and compare the version's code.
+
+## Handling information
+
+- **No protective markings** on pages, exports or emails.
+- Names and audit entries are kept for good, even after a file is deleted.
+
+## Testing
+
+- **No outside company has tested Brigalow's security.** The tests and reviews so far are our own, and some were done with AI.
+- **No real staff have tried it,** and nobody who relies on a screen reader has.
+- Splunk, syslog, HTTPS feeds and real HSMs were tried with stand-ins.
+
+There are more about files and checks in the *Solution Design*, under "Known limits", and in the *Security* document, under "Not tested".

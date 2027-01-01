@@ -21,5 +21,5 @@ How Brigalow can help with the [Essential Eight maturity model](https://www.cybe
 ## Evidence for an assessor
 
 1. Open **Audit log** and choose **Download as evidence**.
-2. Check that no entry was changed or taken out of the middle: `brig audit verify brigalow-audit.jsonl`. It prints the last entry's number and hash. To show that none are missing from the end, compare the last entry with the copy in your SIEM. If you use a PKCS#11 HSM, you can use a signed checkpoint instead. See [operations](../operations.md).
+2. Check that no entry was changed or taken out of the middle: `brig audit verify brigalow-audit.jsonl`. It prints the last entry's number and hash. Compare the last entry with the copy in your SIEM too. That shows that none are missing from the end, and that nobody rebuilt the whole log. If you use a PKCS#11 HSM, you can use a signed checkpoint instead. See [operations](../operations.md).
 3. Choose **Download for Excel** for a version people can read.

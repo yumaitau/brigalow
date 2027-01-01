@@ -1,0 +1,126 @@
+# Brigalow and the ISM
+
+How Brigalow relates to the controls in the Australian Government's [Information Security Manual](https://www.cyber.gov.au/business-government/asds-cyber-security-frameworks/ism), **release 2026.12.18** (December 2026). It lists the controls that matter for a signing service, and not the whole manual.
+
+**This isn't an assessment, and nobody has made one.** Your organisation chooses its controls and authorises its own system (ism-1634). Use these lines in your system security plan, and check them in your own installation.
+
+| Word | What it means here |
+| --- | --- |
+| **Supports** | Brigalow does its part, and a test or a record shows it. You still have to do yours |
+| **Partly supports** | It does some of it. The line says what's missing |
+| **Agency's task** | Brigalow does nothing for this one |
+| **Not applicable** | The control is about something Brigalow doesn't have |
+
+Evidence was checked against the source on 1 January 2027, for version 1.108. `AT-…` is a test in [the acceptance tests](../acceptance-tests.md), which run for every change.
+
+## Application control
+
+This is why an organisation would use Brigalow. It gives Windows something to check. **Windows does the checking, so nothing here works until you turn that on.**
+
+| Control | Brigalow | What it does | What you do | Evidence |
+| --- | --- | --- | --- | --- |
+| ism-0843, 1490 and 1656: application control on workstations and servers | Agency's task | Gives you signed files that your rules can recognise | Turn on App Control on every computer | [Windows test](../proof/windows-lab/README.md), 24 December 2026 |
+| ism-1657: only an organisation-approved set can run | Partly supports | Checks and signs PowerShell scripts, programs, libraries, installers and Office macros. A person approves what the checks can't clear, and every program, installer and macro. It doesn't sign compiled HTML, HTML applications or control panel applets | Write the rules, and cover everything Brigalow doesn't sign | AT-SCR-02 to 05, AT-PRG-01, AT-MAC-01 |
+| ism-1658: drivers | Agency's task | Refuses drivers | Use Microsoft's own signing for them | AT-PRG-03 |
+| ism-0955: hash, publisher or path rules | Supports | One certificate for a publisher rule, and a list of hashes of files you've stopped | Choose the kind of rule | [App Control test](../proof/app-control/README.md), [block list](../proof/block-list/README.md) |
+| ism-1471: publisher names **and product names** | Partly supports | Gives you the publisher name. It doesn't add a product name to a file. A script can't have one | Add product names to rules for programs that have them. Our own tests used the publisher only | [App Control test](../proof/app-control/README.md) |
+| ism-1582: rules validated at least once a year | Partly supports | Lists everything it signed, and finds signed files on a share | Validate the rules | [Signing report](../guides/signing-report.md) |
+| ism-0846, 1392, 1544, 1659, 1660 and 1746 | Agency's task | Nothing. Its block list isn't Microsoft's | Set these in App Control, and collect its events | |
+
+## PowerShell
+
+| Control | Brigalow | What it does | What you do | Evidence |
+| --- | --- | --- | --- | --- |
+| ism-1622: Constrained Language Mode | Supports | In our test with App Control, scripts it signed had full access, and others were restricted | Turn on App Control, which sets the mode | [App Control test](../proof/app-control/README.md) |
+| ism-1491, 1621, 1623 and 1624 | Agency's task | Nothing. Windows makes those logs | Set them in Group Policy or Intune | |
+
+## Office macros
+
+Signing macros is off until you turn it on.
+
+| Control | Brigalow | What it does | What you do | Evidence |
+| --- | --- | --- | --- | --- |
+| ism-1890: macros are checked for malicious code before they're signed | Supports | Scans each file for malware, applies its own rules, and always asks a person who didn't send it | Choose reviewers who read VBA | AT-MAC-01 |
+| ism-1674: only macros from a sandbox, a Trusted Location or a trusted publisher | Supports | Signs them with your certificate | Put the certificate in Trusted Publishers, and set the Office policy | [Office test](../proof/office-macros/README.md) |
+| ism-1891: only V3 signatures | Supports | Makes V3 signatures and no others | Set the policy that refuses the rest | AT-MAC-04 |
+| ism-1673: macros can't call Win32 | Partly supports | Points such calls out to the reviewer. It doesn't block them | Turn on the attack surface reduction rule | AT-MAC-02 |
+| ism-1487, 1488, 1489, 1671, 1672 and 1675 | Agency's task | Nothing | Set the Office policies | |
+
+## Who gets in
+
+Brigalow has no passwords of its own. People sign in through your identity provider with OpenID Connect, so your rules for sign-in apply.
+
+| Control | Brigalow | What it does | What you do | Evidence |
+| --- | --- | --- | --- | --- |
+| ism-1546: users are authenticated first | Supports | Every page and every API call needs a session, a token or a build's own identity | | AT-ID-01, AT-TEN-01 |
+| ism-0974, 1173, 1401, 1504 and 1505: multi-factor authentication | Agency's task | Accepts your provider's answer. It doesn't check how somebody signed in | Require it in your provider, for everyone who uses Brigalow | [Azure guide](../documents/source/azure/01-guide.md), section "Protect sign-in" |
+| ism-1682, 1872 and 2011: phishing-resistant | Agency's task | The same | The same | |
+| ism-1683: sign-in events are logged centrally | Partly supports | Logs who signed in, who was blocked and who had no role. Failed sign-ins are in your provider's log | Collect your provider's log too | AT-USR-01 |
+| ism-1403: lockout after five failures | Not applicable | It has no passwords to guess | Set it in your provider | |
+| ism-1559: password strength | Not applicable | The same | The same | |
+| ism-2044: no default credentials | Supports | There are none. The installation makes every secret it needs | Look after the private folder | [Azure guide](../documents/source/azure/01-guide.md), section "Where the passwords are" |
+| ism-2048: people can't change their own privileges | Supports | Nobody can change their own access, administrators included | Have at least two administrators | AT-USR-01 |
+| ism-2049: signing in again when privileges change | Supports | A change made in Brigalow ends that person's sessions at once. A change to a group counts within 5 minutes for approving and giving access on the website, and within an hour for the rest | Block people who leave in Brigalow, and not only in the group | AT-USR-01, AT-ID-08 |
+| ism-0430: access ends the same day | Partly supports | Blocking somebody closes every way in at once. There's no automatic link to your staff system | Follow SOP 3, which says how long each way in stays open | AT-USR-01 |
+| ism-1404 and 1648: access ends after 45 days without use | Partly supports | Lists how long ago each person signed in. It doesn't turn anyone off | Use that list in your access review (SOP 5) | AT-USR-01 |
+| ism-0428: session lock after 15 minutes, 12 hours at most | Partly supports | A session lasts one hour at most. **It doesn't lock after 15 minutes without activity** | Lock the computer's screen after 15 minutes | AT-WEB-01 |
+| ism-2063: cookie flags | Supports | `HttpOnly`, `Secure` and `SameSite=Strict` | | AT-WEB-01 |
+| ism-2065 and 2066: session identifiers, kept on the server | Supports | 256 random bits. The server keeps only a hash, and can end any session | | AT-WEB-01, AT-USR-01 |
+| ism-2067: single logout | Partly supports | **Signing out ends the session in Brigalow only.** Your provider's own session goes on | Tell people to sign out of their account on a shared computer | |
+| ism-0408: logon banner | Agency's task | Has no banner of its own | Use your provider's sign-in page, such as company branding in Entra ID | |
+| ism-1611, 1612, 1614 and 1615: break glass accounts | Agency's task | Nothing special: such an account is an administrator like any other | Keep one in your provider, and test it | [Azure guide](../documents/source/azure/01-guide.md), section "Protect sign-in" |
+| ism-1613: their use is logged | Supports | Everything they do in Brigalow is logged | Set an alert for the account's name in your SIEM | AT-AUD-01 |
+
+## Logs
+
+| Control | Brigalow | What it does | What you do | Evidence |
+| --- | --- | --- | --- | --- |
+| ism-2051: enough events to detect an attack | Partly supports | Logs uploads, results, decisions, signatures, downloads, exports, and changes to people, keys, policies, tokens and settings. **Opening a page and most refused actions aren't logged** | Decide which events you want alerts for | [Audit events](audit-events.md) |
+| ism-0585: what each event holds | Partly supports | Time, person, file and what happened. **It doesn't hold the network address or the computer** | Use your provider's sign-in log or your firewall's log for addresses | [Audit events](audit-events.md) |
+| ism-1910 and 2015: API calls are logged | Partly supports | Calls that change something are logged. Calls that only read aren't | | AT-AUD-01 |
+| ism-1911: errors and crashes are logged centrally | Partly supports | On Azure they go to your Log Analytics workspace. They aren't part of the audit feed | Keep that log too | |
+| ism-1405, 1984: a central log, encrypted on the way | Supports | Sends each entry to Sentinel, Splunk, or anything that takes syslog over TLS or HTTPS. It won't send without encryption | Connect it, and look at it | AT-SIEM-01 |
+| ism-1815 and 1985: logs are protected | Partly supports | The website can add entries and can't change or delete them. Each is linked to the one before. **Somebody who controls the database could rebuild the whole log,** and your SIEM's copy would show that | Keep that copy where Brigalow's operators can't change it | AT-AUD-01, AT-AUD-02 |
+| ism-2052: no sensitive data in logs | Partly supports | No file contents, tokens or keys. File names, ticket numbers and reasons are stored as people type them | Tell people what not to type | |
+| ism-0988: one accurate time | Supports | Every entry uses the database server's clock, in UTC. The overview warns if the web server's clock differs | | AT-AUD-01 |
+| ism-0580, 0582 and 1228 | Agency's task | Nothing | Your monitoring policy, and people who look | |
+
+## Cryptography
+
+The [cryptographic inventory](cryptography.md) has every use.
+
+| Control | Brigalow | What it does | What you do | Evidence |
+| --- | --- | --- | --- | --- |
+| ism-0471: approved algorithms only | Partly supports | RSA 3072, ECDSA P-256 and SHA-256 for everything it signs in production. It can also use Ed25519, which isn't used for any file it signs. We haven't confirmed whether ASD approves that one | Confirm the list with your assessor | [Inventory](cryptography.md) |
+| ism-0476: RSA of at least 2048 bits, preferably 3072 | Supports | The Azure installation only accepts 3072 | | [Inventory](cryptography.md) |
+| ism-1766: SHA-2 of at least 224 bits, preferably SHA-384 or SHA-512 | Supports | SHA-256. It can't use SHA-384 or SHA-512 yet | | [Inventory](cryptography.md) |
+| ism-1139: only the latest TLS | Partly supports | **Accepts TLS 1.2 as well as 1.3,** because some services still need it | Refuse 1.2 at your own front door if you can | [Inventory](cryptography.md) |
+| ism-1369: AES-GCM for TLS | Partly supports | Offers it first. It also accepts ChaCha20-Poly1305 | | [Inventory](cryptography.md) |
+| ism-1552: HTTPS only | Supports | Browsers are told to use nothing else for a year | | AT-WEB-01 |
+| ism-1424: security headers | Supports | `Content-Security-Policy`, `Strict-Transport-Security` and `X-Frame-Options` on every page | | AT-WEB-01 |
+| ism-1917 and 2073: post-quantum algorithms | Agency's task | **Not ready, and there's no date.** Windows, the HSMs and the certificate authorities have to support them for code signing first | Put Brigalow in your transition plan | |
+| ism-2083: cryptographic bill of materials | Supports | Here it is | | [Inventory](cryptography.md) |
+
+## Software and supply chain
+
+These are about Brigalow's own software.
+
+| Control | Brigalow | What it does | What you do | Evidence |
+| --- | --- | --- | --- | --- |
+| ism-1796 and 1797: **your** programs, installers and updates are signed | Supports | Signs them, after a person has approved them | Use it in your build | AT-PRG-01 |
+| ism-1796 and 1797: **Brigalow's own** are signed or have checksums | Partly supports | You build it from source, and check the version's code with whoever supplied it. **Releases aren't signed, and have no checksum files yet** | Do that check every time | [Azure setup](../guides/azure-setup.md) |
+| ism-1730: software bill of materials | Partly supports | `Cargo.lock` lists every library with its checksum. There's no standard file to download yet | Make one from your own images, with a tool such as Syft | |
+| ism-2056: build provenance | Partly supports | Git shows who changed what. There's no build record yet, because you do the build | Keep your own build log | |
+| ism-2154: pinned dependencies | Partly supports | Libraries, build actions and the main base images are pinned. The Windows base image and Debian packages aren't | Scan the images you build | `Cargo.lock`, `Dockerfile` |
+| ism-0402: tested with SAST, DAST and SCA | Partly supports | Every change runs a check of known flaws in libraries, a secret scan, lint, fuzzing and the acceptance tests. **There's no SAST or DAST tool, and no outside company has tested it** | Arrange an independent test | [CI](../../.github/workflows/ci.yml) |
+| ism-1755 and 1756: a way to report a flaw | Partly supports | A private form, and an answer within five business days. There's no written procedure for the rest | | [Security policy](../../SECURITY.md) |
+| ism-1798: hardening guide | Supports | Here it is | Follow it | [Hardening](hardening.md) |
+| ism-1569: who is responsible for what | Supports | Here it is | Agree it with whoever supplies Brigalow to you | [Responsibilities](responsibilities.md) |
+| ism-2053: removal, and what happens to the data | Supports on Azure, partly elsewhere | The Azure guide removes everything, and says what stays in recycle bins | Export what you have to keep first | [Removal](operations.md) |
+| ism-1511 and 1515: backups, and restoring them | Supports on Azure | Azure makes them. We've restored one and moved a site to it | Choose how long to keep them, and practise (SOP 15) | [Recovery](operations.md) |
+
+## Email
+
+| Control | Brigalow | What it does | What you do | Evidence |
+| --- | --- | --- | --- | --- |
+| ism-0270: protective markings on emails | Agency's task | **Its emails have no marking.** They contain file names, ticket numbers and reasons, and never the file | Decide whether to turn email on. ism-0271 says that marking tools don't add markings by themselves, so ask your assessor about automatic messages | [Email](../guides/email.md) |
