@@ -178,7 +178,7 @@ You still need to add the checks for old and repeated messages, and answer `200`
 
 ## If messages don't arrive
 
-Open **Audit log** and choose **Keys and settings** (or search for `notification`) to see `notification.delivered` and `notification.failed` entries. Each entry has the event, its `event_id` and the number of tries. If the message was given up, it also has one of these reasons, and never what the other system sent, its address or the key. **A message that's still being tried isn't there yet.** **Overview** says so instead.
+Open **Audit log** and choose **Keys and settings** (or search for `notification`) to see delivery entries. The page shows the event, the reason in plain words if delivery failed, and the number of tries when it took more than one. In **Download as evidence** and in your SIEM, each `notification.delivered` and `notification.failed` entry also has its `event_id`, `tries`, and one of the reason codes below. It never has what the other system sent, its address or the key. **A message that's still being tried isn't there yet.** **Overview** says so instead.
 
 | Reason | What happened | What to check |
 | --- | --- | --- |

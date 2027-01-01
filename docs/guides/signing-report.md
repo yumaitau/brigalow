@@ -94,7 +94,7 @@ Files that changed after they were signed aren't copied, because someone should 
 
 An older signed version still says **Signed**, because its signature is still good. Brigalow knows which one is newest, so give the script its list:
 
-1. Ask an auditor, a reviewer or an administrator to do this, because people who only upload see only their own files. In Brigalow, open **Scripts**, then **Signed files**. Clear the search and choose **Download for Excel**. An incomplete list makes good files look unknown.
+1. Ask an administrator, or an auditor or reviewer who has access to the whole organisation, to do this. People who only upload see only their own files, and people whose role is in one project see only that project's files. If you're checking one team's folder, an auditor or reviewer for that team's project is enough. In Brigalow, open **Scripts**, then **Signed files**. Clear the search and choose **Download for Excel**. An incomplete list makes good files look unknown.
 2. Copy the spreadsheet to the computer, and add `-SignedFiles`:
 
    ```powershell

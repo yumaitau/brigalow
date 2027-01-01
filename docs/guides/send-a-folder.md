@@ -16,11 +16,11 @@ You need:
 | | As yourself | With an API token |
 | --- | --- | --- |
 | Best for | A person sending a folder now and then | A scheduled task |
-| What you need | The [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli-windows), and the ID of Brigalow's app in Microsoft Entra | A token from an administrator, who [creates it](../confluence/markdown/4%20Administrator%20Guide/Administrator%20Guide%2012%20-%20Build%20pipelines.md#127-create-an-api-token) |
+| What you need | The [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli-windows), and the ID of Brigalow's app in Microsoft Entra | A token from an administrator, who [creates it](../confluence/markdown/4%20Administrator%20Guide/Administrator%20Guide%2012%20-%20Build%20pipelines.md#1210-create-an-api-token) |
 | Passwords to look after | None | One, for up to 30 days |
-| Whose folder it is | Yours. You can open it on the website, and you get the usual emails | The token's. Only reviewers, auditors and administrators can open it |
+| Whose folder it is | Yours. You can open it on the website, and you get the usual emails | The token's. Only that project's reviewers and auditors, organisation-wide reviewers and auditors, and administrators can open it |
 
-Take any passwords out of the files first. Reviewers, auditors and administrators can read what you send.
+Take any passwords out of the files first. Your project's reviewers and auditors, organisation-wide reviewers and auditors, and administrators can read what you send.
 
 ## Send it
 
@@ -65,6 +65,7 @@ Signed copies are in the same places under `-SignedFolder`. `Signing results.csv
 | --- | --- | --- |
 | **Signed** | The signed copy is saved. **What Windows says here** should be `Valid`. If it's `UnknownError`, this computer doesn't trust your signing certificate | Nothing |
 | **Needs review** | A person has to decide | Run it again later |
+| **Waiting for a service** | Brigalow can't reach a service it needs, such as the signing key or timestamp service. It keeps trying for 24 hours, and nobody has to approve it again | Run it again later |
 | **Blocked** or **Rejected** | It's dangerous, a reviewer said no, or whoever sent it withdrew it. The details say which | Follow the link to see why. Fix the original, then run it again |
 | **Couldn't finish** | Something went wrong during the checks | Run it again |
 | **Not reviewed in time** | Nobody decided before the time limit | Run it again to ask again |

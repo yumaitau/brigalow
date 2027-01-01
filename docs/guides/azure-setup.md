@@ -135,7 +135,7 @@ Create one group for each role:
 | `brigalow-admins` | Manage people, projects and policies, and read every upload and the audit log |
 | `brigalow-custodians` | Register signing keys. They can't upload or approve |
 
-Two more roles, **Auditor** and **Project administrator**, don't have a group. Give them on the **Users** page.
+For the whole organisation, **Auditor** and **Project administrator** don't have a group in `entra.json`, so give them on the **Users** page. For one project only, you can map groups to those roles with `--teams`.
 
 ```bash
 for role in admins custodians submitters approvers; do

@@ -10,21 +10,23 @@ An email never approves anything. It links to the file's page, where the reviewe
 | --- | --- |
 | Reviewers | A script, Office file, program or installer needs their decision. Again after 24 hours, and 24 hours before it closes |
 | Whoever uploaded it | A reviewer approves or rejects it, or nobody decides in time |
-| Administrators | Someone is waiting for access. Nobody can approve a file. A signed file turns up on a threat list. Someone chooses when old files will be deleted. The audit log has failed to reach your SIEM for an hour, or a threat list to update for a day. |
-| Administrators, the file's owner and whoever uploaded it | A signed file is blocked afterwards, because of something found later or because a reviewer stopped it |
+| Administrators | Someone is waiting for access. Nobody can approve a file. A signed file turns up on a threat list, or a threat list removes an entry that still blocks signed files. Someone is given the Approver or Administrator role. An administrator is blocked or loses the Administrator role (that person gets the email too). Someone chooses when old files will be deleted. The audit log has failed to reach your SIEM for an hour, or a threat list to update for a day. |
+| Administrators, the file's owner, whoever uploaded it and everyone who downloaded it | A signed file is blocked afterwards, because of something found later or because a reviewer stopped it |
+| Whoever uploaded or downloaded it | A signed file turns up on a threat list, asking them not to run it until administrators have checked |
 | The file's owner | A signed file turns up on a threat list, or needs a reviewer. If owners are asked whether their files are still needed, two weeks before a file is due and when it is. Administrators get those if nobody can answer |
 | A new owner | An administrator hands them files. One email, however many there are |
 | Administrators, and reviewers who can read it | A signed file that nobody read needs a reviewer. One message a day, however many there are |
 | Administrators | Someone ends a hold on a file |
 | Administrators | An API token stops working in 5 days, and again a day before. Ones made to last less than a week are left out |
 | Administrators | Somebody makes a signing policy or an API token |
-| Administrators and key custodians | A signing certificate expires in 60, 30, 14, 7 or 1 days, or has expired. Certificates that renew themselves are left out |
+| Administrators and that project's project administrators | A new signing policy is waiting for a second administrator to confirm it |
+| Administrators and key custodians | A signing key is activated, or a certificate authority revokes its certificate. A signing certificate expires in 60, 30, 14, 7 or 1 days, or has expired. Certificates that renew themselves are left out |
 
 Once a signing key is turned off, or its certificate expires, reviewers don't get emails about files that need it, because nobody can sign them.
 
 **A [folder](../decisions/0009-folders.md) counts as one thing.** Reviewers get one message a day about it while files are waiting for them, and another before the first one closes. Whoever sent it gets one at the end.
 
-Several things for one person go in one email, and nobody gets the same one twice. An email has the file's name, who uploaded it and any reviewer's reason. One to an administrator about a threat list also says what matched. Whoever was asked to wait because of a threat list hears when the file can be used again. No email ever has the file itself.
+Several things for one person go in one email, and nobody gets the same one twice. An email has the file's name, who uploaded it and any reviewer's reason. If a signed file was stopped in another team's project, or the reader no longer has a role that can open it, the email leaves out who stopped it and why, and tells them to ask an administrator. One to an administrator about a threat list also says what matched. Whoever was asked to wait because of a threat list hears when the file can be used again. No email ever has the file itself.
 
 People are written to at their sign-in name, so that has to be their email address. The **Email** page lists anyone Brigalow can't reach.
 
