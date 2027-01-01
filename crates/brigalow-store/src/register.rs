@@ -3,7 +3,7 @@ use crate::{
     again::{last_look, LastLook},
     approvals::{progress, Progress},
     intake::Listed,
-    people::{downloaded_as, uploaded_by},
+    people::uploaded_by,
     *,
 };
 use brigalow_core::{again::Later, intake::Intake};
@@ -76,6 +76,7 @@ pub struct SignedFile {
     /// Who looks after it, and when they have to say again that it's needed.
     pub care: crate::owners::Care,
 }
+/// Signed files for a `Find`. $12 has what `downloaded_as` found for its text.
 macro_rules! found {
     () => {
         concat!(
@@ -92,9 +93,7 @@ macro_rules! found {
            AND ($3::text IS NULL OR strpos(lower(concat_ws(' ', i.record->>'name', i.record->>'reference', i.record->>'sha256', f.name)), lower($3)) > 0
                 OR ",
         uploaded_by!(),
-        " OR ",
-        downloaded_as!(),
-        "
+        " OR i.id=ANY($12)
                 OR EXISTS (SELECT 1 FROM brigalow.people p WHERE p.org_id=$1
                     AND strpos(lower(concat_ws(' ', p.name, p.login)), lower($3)) > 0
                     AND (p.actor=c.read_by OR EXISTS (SELECT 1 FROM brigalow.approval_decisions d
@@ -365,6 +364,8 @@ impl Tenant {
         }
         Ok((files, signed))
     }
+}
+impl Whole {
     /// Each signed copy's own fingerprint, for the ones that have been downloaded. There's more than one for a file only if a
     /// newer version of Brigalow puts the copy together differently. This reads the whole audit log, so ask only once.
     pub async fn signed_copies(&self) -> Result<HashMap<Uuid, Vec<String>>, Error> {
@@ -405,6 +406,8 @@ impl Tenant {
         }
         Ok(out)
     }
+}
+impl Tenant {
     /// What became of everything that was uploaded in a period, and how long people took over what they had to read.
     pub async fn numbers(&self, from: Option<i64>, to: Option<i64>) -> Result<Numbers, Error> {
         let mut tx = self.begin().await?;
@@ -532,6 +535,7 @@ impl Tenant {
             Json<crate::owners::Care>,
         );
         let mut tx = self.begin().await?;
+        let downloaded = self.downloaded_as(&mut tx, find.text.as_deref()).await?;
         let rows: Vec<Row> = sqlx::query_as(concat!(
             "SELECT i.record, floor(extract(epoch FROM i.created_at))::bigint,
                     floor(extract(epoch FROM i.checked_at))::bigint, floor(extract(epoch FROM i.deleted_at))::bigint, ",
@@ -541,8 +545,8 @@ impl Tenant {
             ", f.id, f.name, ",
             crate::owners::care!(),
             found!(),
-            " AND ($12::uuid IS NULL OR (r.closed_at, r.id) < (SELECT b.closed_at, b.id FROM brigalow.sign_requests b WHERE b.org_id=$1 AND b.id=$12))
-             ORDER BY r.closed_at DESC, r.id DESC LIMIT $13"
+            " AND ($13::uuid IS NULL OR (r.closed_at, r.id) < (SELECT b.closed_at, b.id FROM brigalow.sign_requests b WHERE b.org_id=$1 AND b.id=$13))
+             ORDER BY r.closed_at DESC, r.id DESC LIMIT $14"
         ))
         .bind(self.org_id)
         .bind(&find.submitter)
@@ -555,6 +559,7 @@ impl Tenant {
         .bind(&find.listed)
         .bind(find.unstamped)
         .bind(&find.only)
+        .bind(downloaded)
         .bind(after)
         .bind(limit)
         .fetch_all(&mut *tx)
@@ -635,6 +640,7 @@ impl Tenant {
     /// How many there are, and how many of those nobody read.
     pub async fn count_signed(&self, find: &Find) -> Result<(i64, i64), Error> {
         let mut tx = self.begin().await?;
+        let downloaded = self.downloaded_as(&mut tx, find.text.as_deref()).await?;
         let counts = sqlx::query_as(concat!(
             "SELECT count(*), count(*) FILTER (WHERE NOT r.by_a_person)",
             found!()
@@ -650,6 +656,7 @@ impl Tenant {
         .bind(&find.listed)
         .bind(find.unstamped)
         .bind(&find.only)
+        .bind(downloaded)
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;

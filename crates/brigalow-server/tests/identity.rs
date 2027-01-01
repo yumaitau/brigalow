@@ -2602,7 +2602,7 @@ async fn at_apr_01_03_and_rel_01_02_individual_decisions_and_atomic_caps() {
     // A foreign tenant has no endpoint; never disclose its requests to this receiver.
     let mut foreign = pending.clone();
     foreign.principal.as_mut().unwrap().org_id = f.orgs[1];
-    notifications.requested(&f.store.tenant(f.orgs[1]), &foreign);
+    notifications.requested(&f.store, &foreign);
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     assert_eq!(std::fs::read_to_string(&events_file).unwrap(), delivered);
     // Redirect must not be followed. Delivery failure leaves signing authority unchanged.

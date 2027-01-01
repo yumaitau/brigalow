@@ -286,7 +286,7 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
             break (request, mark);
         }
         if matches!(request.state, RequestState::Failed | RequestState::Rejected) {
-            state.notifications.finished(&tenant, &request);
+            state.notifications.finished(&state.store, &request);
             return Ok(Some(request));
         }
         let name = request
@@ -310,14 +310,14 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
                     r.state == RequestState::Rejected && r.gate_results.last() == Some(&outcome)
                 });
                 if let Some(request) = &ended {
-                    state.notifications.finished(&tenant, request);
+                    state.notifications.finished(&state.store, request);
                 }
                 return Ok(ended);
             }
             (next, _) => next?,
         };
         if next.state == RequestState::Rejected {
-            state.notifications.finished(&tenant, &next);
+            state.notifications.finished(&state.store, &next);
             return Ok(Some(next));
         }
     };
@@ -437,13 +437,13 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
         SAVE_LIMIT,
     )
     .await?;
-    state.notifications.finished(&tenant, &request);
+    state.notifications.finished(&state.store, &request);
     Ok(Some(request))
 }
 /// Looks for the signing certificate on its authority's lists, if an operator asked for that. It comes before the key is used.
 async fn may_use_key(
     state: &AppState,
-    tenant: &brigalow_store::Tenant,
+    tenant: &brigalow_store::Whole,
     request: &SignRequest,
 ) -> std::result::Result<(), Unsigned> {
     use brigalow_crypto::revocation::Standing;
@@ -473,7 +473,7 @@ async fn still_away(state: &AppState, request: &SignRequest, stamped: &mut Stamp
     away
 }
 /// Whether the database has it waiting for this.
-async fn waits(tenant: &brigalow_store::Tenant, id: Uuid, reason: &str) -> bool {
+async fn waits(tenant: &brigalow_store::Whole, id: Uuid, reason: &str) -> bool {
     let now = persist(|| tenant.sign_request(id), &SAVE_AGAIN[..5])
         .await
         .0;
@@ -482,7 +482,7 @@ async fn waits(tenant: &brigalow_store::Tenant, id: Uuid, reason: &str) -> bool 
 /// Takes a request from the queue. If the answer is lost, the database may have saved that this server has it. Nothing has
 /// been signed, so it goes back in the queue. Otherwise it would sit there for ten minutes and then fail.
 async fn take(
-    tenant: &brigalow_store::Tenant,
+    tenant: &brigalow_store::Whole,
     id: Uuid,
     mark: Uuid,
 ) -> std::result::Result<Option<SignRequest>, brigalow_store::Error> {
@@ -493,7 +493,7 @@ async fn take(
     taken
 }
 /// Puts a request that nothing has been signed for back in the queue, once the database answers.
-async fn put_back(tenant: &brigalow_store::Tenant, id: Uuid, mark: Uuid) {
+async fn put_back(tenant: &brigalow_store::Whole, id: Uuid, mark: Uuid) {
     use brigalow_store::Error;
     for wait in &SAVE_AGAIN {
         tokio::time::sleep(*wait).await;
@@ -562,7 +562,7 @@ pub(crate) async fn prepare(
         match &prepared {
             Ok(request) => {
                 if let Some(event) = news(request) {
-                    tell(&state, &tenant, request, event);
+                    tell(&state, request, event);
                 }
             }
             Err(brigalow_store::Error::Unreachable) => tell_later(state, by, id),
@@ -580,10 +580,10 @@ fn news(request: &SignRequest) -> Option<Event> {
         _ => None,
     }
 }
-fn tell(state: &AppState, tenant: &brigalow_store::Tenant, request: &SignRequest, event: Event) {
+fn tell(state: &AppState, request: &SignRequest, event: Event) {
     match event {
-        Event::ApprovalRequested => state.notifications.requested(tenant, request),
-        _ => state.notifications.finished(tenant, request),
+        Event::ApprovalRequested => state.notifications.requested(&state.store, request),
+        _ => state.notifications.finished(&state.store, request),
     }
 }
 /// If the answer to saving a request was lost, this looks for it when things have settled, and tells other systems then,
@@ -604,7 +604,7 @@ fn tell_later(state: AppState, by: Principal, id: Uuid) {
         // The same request can have been sent again, or decided, since.
         let told = persist(|| tenant.told_others(id, event.as_str()), &SAVE_AGAIN).await;
         if matches!(told.0, Ok(false)) {
-            tell(&state, &tenant, &request, event);
+            tell(&state, &request, event);
         }
     });
 }
@@ -679,7 +679,7 @@ enum Still {
 /// database can rewrite its record, but not the policy it was made under, a decision, or an uploaded file. This can't
 /// stop someone who adds rows of their own, but it does stop a change to one that's there.
 async fn unchanged(
-    tenant: &brigalow_store::Tenant,
+    tenant: &brigalow_store::Whole,
     id: Uuid,
     request: &SignRequest,
 ) -> std::result::Result<Still, brigalow_store::Error> {

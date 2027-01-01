@@ -21,7 +21,7 @@ pub struct Late {
     /// Why the latest try failed.
     pub problem: String,
 }
-impl Tenant {
+impl Whole {
     /// Queues a message, unless `most` are waiting already. Returns whether it's in the queue. Safe to do again.
     pub async fn queue_webhook(
         &self,

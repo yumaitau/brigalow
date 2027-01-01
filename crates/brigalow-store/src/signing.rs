@@ -40,7 +40,7 @@ fn about(policy: &Policy, proposed_by: Option<&str>) -> serde_json::Value {
     }
     all
 }
-impl Tenant {
+impl Whole {
     /// What can be signed now. New work first: after a long outage, hundreds of files can become due together, and an urgent
     /// one shouldn't have to wait for them.
     pub async fn due_signing_jobs(&self) -> Result<Vec<Uuid>, Error> {
@@ -169,7 +169,6 @@ impl Tenant {
         tx.commit().await?;
         Ok(back.rows_affected() == 1)
     }
-
     /// Keeps an uploaded file in the queue while something it needs is away, so nobody has to approve it again. It's tried
     /// again after a quarter of the time it has waited, between half a minute and ten minutes. False if it isn't an upload,
     /// or it has waited a day since the checks or the last approval: somebody has to look at it then.
@@ -223,7 +222,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(first.is_some())
     }
-
+}
+impl Tenant {
     pub async fn policy(&self, id: Uuid) -> Result<Option<Policy>, Error> {
         let mut tx = self.begin().await?;
         let row: Option<Option<Json<Policy>>> =
@@ -451,6 +451,8 @@ impl Tenant {
         }
         Ok(())
     }
+}
+impl Whole {
     /// The parts of a request that the website's database login can't rewrite: the policy it was made under, and who has
     /// decided, as (actor, whether they approved, whether that no longer counts, because they've been blocked or have lost the role).
     pub async fn fixed_facts(
@@ -485,6 +487,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(policy.map(|p| (p.0, decisions)))
     }
+}
+impl Tenant {
     pub async fn sign_request(&self, id: Uuid) -> Result<Option<SignRequest>, Error> {
         Ok(self.request_status(id).await?.map(|(request, _)| request))
     }
@@ -644,6 +648,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(request)
     }
+}
+impl Whole {
     pub async fn finish_sign(&self, request: &SignRequest, stamped: &Stamped) -> Result<(), Error> {
         if !matches!(request.state, RequestState::Signed | RequestState::Failed) {
             return Err(Error::Invalid);

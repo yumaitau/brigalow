@@ -9,7 +9,7 @@ use super::*;
 use brigalow_core::rbac::Principal;
 use brigalow_crypto::artifact;
 use brigalow_server::{feeds, intake, threats};
-use brigalow_store::Tenant;
+use brigalow_store::Whole;
 use sha2::{Digest, Sha256};
 use sqlx::AssertSqlSafe;
 
@@ -459,7 +459,7 @@ impl Site {
         PgPool::connect_with(website(&self.database)).await.unwrap()
     }
     /// Everything that the store can do in an organisation.
-    pub(crate) fn tenant(&self, org: Uuid) -> Tenant {
+    pub(crate) fn tenant(&self, org: Uuid) -> Whole {
         self.store.tenant(org)
     }
     pub(crate) async fn close(self) {
@@ -639,7 +639,7 @@ impl Signer {
 struct Fill {
     signer: Signer,
     t: &'static Team,
-    tenant: Tenant,
+    tenant: Whole,
     admin: PgPool,
     now: i64,
 }

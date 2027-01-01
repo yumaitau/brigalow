@@ -1,5 +1,5 @@
 //! Reading the audit log, and sending it on to other systems. Nothing here can change an entry.
-use crate::{Error, Tenant};
+use crate::{Error, Tenant, Whole};
 use brigalow_core::audit::Entry;
 use sqlx::types::Json;
 use std::collections::HashMap;
@@ -29,7 +29,7 @@ pub struct Feed {
     pub failing_since: Option<i64>,
     pub problem: Option<String>,
 }
-impl Tenant {
+impl Whole {
     /// Newest first, unless `after` is set.
     pub async fn activity(&self, search: &Search, limit: i64) -> Result<Vec<Entry>, Error> {
         let from_ms = search.from.map(|s| s.saturating_mul(1000));
@@ -132,25 +132,38 @@ impl Tenant {
         tx.commit().await?;
         Ok(rows.into_iter().collect())
     }
-    /// Every time someone downloaded a signed file, or another upload of the same file, newest first.
+}
+impl Tenant {
+    /// Every time someone downloaded a signed file, or another upload of the same file that whoever asks may see, newest first.
     pub async fn downloads(&self, file: Uuid, limit: i64) -> Result<Vec<Entry>, Error> {
         let mut tx = self.begin().await?;
-        let rows: Vec<Json<Entry>> = sqlx::query_scalar(
-            "SELECT entry FROM brigalow.audit_entries
-             WHERE org_id=$1 AND entry->>'action'='script.downloaded' AND entry->>'subject' IN (
-                 SELECT $2::uuid::text UNION SELECT b.intake_id::text FROM brigalow.fingerprints a
+        // First which copies there are, as far as they can see. Only then the log, which says nothing about projects.
+        let copies: Vec<String> = sqlx::query_scalar(
+            "SELECT i.id::text FROM brigalow.script_intakes i WHERE i.org_id=$1 AND (i.id=$2 OR i.id IN (
+                 SELECT b.intake_id FROM brigalow.fingerprints a
                  JOIN brigalow.fingerprints b ON b.org_id=a.org_id AND b.value=a.value
-                 WHERE a.org_id=$1 AND a.intake_id=$2)
-             ORDER BY seq DESC LIMIT $3",
+                 WHERE a.org_id=$1 AND a.intake_id=$2))",
         )
         .bind(self.org_id)
         .bind(file)
+        .fetch_all(&mut *tx)
+        .await?;
+        self.widen(&mut tx).await?;
+        let rows: Vec<Json<Entry>> = sqlx::query_scalar(
+            "SELECT entry FROM brigalow.audit_entries
+             WHERE org_id=$1 AND entry->>'action'='script.downloaded' AND entry->>'subject'=ANY($2)
+             ORDER BY seq DESC LIMIT $3",
+        )
+        .bind(self.org_id)
+        .bind(copies)
         .bind(limit)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
         Ok(rows.into_iter().map(|r| r.0).collect())
     }
+}
+impl Whole {
     /// File names for the requests and scripts among these IDs, and whether each is a script.
     pub async fn file_names(&self, ids: &[Uuid]) -> Result<HashMap<Uuid, (String, bool)>, Error> {
         if ids.is_empty() {
@@ -182,6 +195,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(seq.unwrap_or_default())
     }
+}
+impl Tenant {
     pub async fn feed(&self, name: &str) -> Result<Feed, Error> {
         let mut tx = self.begin().await?;
         type Row = (i64, Option<i64>, Option<i64>, Option<String>);

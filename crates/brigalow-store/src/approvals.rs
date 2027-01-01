@@ -117,7 +117,8 @@ impl Tenant {
         let rows = rows.into_iter().map(|(r, _)| r).collect();
         Ok(rows)
     }
-
+}
+impl Whole {
     /// How many requests this key still has to sign: waiting for a decision, or being signed now.
     pub async fn waiting_for_key(&self, key: Uuid) -> Result<i64, Error> {
         let mut tx = self.begin().await?;
@@ -134,7 +135,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(waiting)
     }
-
+}
+impl Tenant {
     pub(crate) async fn now(tx: &mut Transaction<'_, Postgres>) -> Result<i64, Error> {
         Ok(
             sqlx::query_scalar("SELECT floor(extract(epoch FROM clock_timestamp()))::bigint")
@@ -563,6 +565,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(request)
     }
+}
+impl Whole {
     /// What somebody said when they took a rejection back. Nothing for one from before 1.98, which didn't ask.
     pub async fn why_mistaken(&self, id: Uuid) -> Result<Option<String>, Error> {
         let mut tx = self.begin().await?;
@@ -577,6 +581,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(why.flatten())
     }
+}
+impl Tenant {
     /// Closes an approved upload that isn't signed yet, for someone the caller has checked. Its approval counts for a
     /// day, so there has to be a way to take it back. The same goes for one whose server stopped while it was signing: the
     /// next one signs it within ten minutes. What they said is kept with the decisions, like a rejection. If a server is
@@ -648,6 +654,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(request)
     }
+}
+impl Whole {
     /// Looks at everyone who approved this upload again, now that it's waited for a service and is about to be signed. Someone
     /// may have been blocked meanwhile, or taken out of the group, which Brigalow only hears about when they sign in. If too
     /// few are left, it goes back to the reviewers. `None` if it can be signed, or this server doesn't have it any more.
@@ -674,7 +682,7 @@ impl Tenant {
         for (actor, _) in &lapsed {
             approval.decisions.remove(actor);
         }
-        let now = Self::now(&mut tx).await?;
+        let now = Tenant::now(&mut tx).await?;
         if lapsed.is_empty() || approval.status(now) == Status::Approved {
             return Ok(None);
         }
@@ -712,6 +720,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(Some(request))
     }
+}
+impl Tenant {
     /// Which of these approvers can't be counted now, and why.
     async fn lapsed(
         &self,
@@ -750,6 +760,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(rows)
     }
+}
+impl Whole {
     /// Closes requests that can never be signed, because their key has been turned off or its certificate has ended, and
     /// returns them. Neither can be undone. Left waiting, reviewers had to reject them to clear their lists, and a build
     /// took that to mean that somebody had said no to the file, so it was never sent again with the new key.
@@ -798,7 +810,7 @@ impl Tenant {
     /// Closes requests nobody decided in time, and returns them.
     pub async fn expire_requests(&self) -> Result<Vec<SignRequest>, Error> {
         let mut tx = self.begin().await?;
-        let now = Self::now(&mut tx).await?;
+        let now = Tenant::now(&mut tx).await?;
         let has_expired: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM brigalow.sign_requests WHERE org_id=$1 AND state='awaiting_approval' AND (record->'approval'->>'expires_at')::bigint<=$2)",
         )
@@ -811,7 +823,7 @@ impl Tenant {
             return Ok(vec![]);
         }
         self.lock_audit(&mut tx).await?;
-        let now = Self::now(&mut tx).await?;
+        let now = Tenant::now(&mut tx).await?;
         let rows:Vec<Json<SignRequest>>=sqlx::query_scalar("SELECT record FROM brigalow.sign_requests WHERE org_id=$1 AND state='awaiting_approval' AND (record->'approval'->>'expires_at')::bigint<=$2 ORDER BY id LIMIT 100 FOR UPDATE").bind(self.org_id).bind(now).fetch_all(&mut *tx).await?;
         let mut expired = vec![];
         for row in rows {

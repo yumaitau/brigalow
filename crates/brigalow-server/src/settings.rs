@@ -117,7 +117,7 @@ static REMEMBERED: std::sync::LazyLock<tokio::sync::Mutex<Remembered>> =
 /// Every rule until then. Finding them means reading the whole audit log, and what's in it never changes, so it's only read
 /// again for a file that was checked after the last time.
 pub(crate) async fn rules_until(
-    tenant: &brigalow_store::Tenant,
+    tenant: &brigalow_store::Whole,
     org: Uuid,
     at: i64,
 ) -> Result<std::sync::Arc<Vec<(i64, Value)>>, brigalow_store::Error> {
@@ -210,7 +210,7 @@ static CHANGES: std::sync::LazyLock<tokio::sync::Mutex<Changes>> =
     std::sync::LazyLock::new(Default::default);
 /// Every change to somebody's access. What's in the log never changes, so only what's new since the last time is read.
 pub(crate) async fn role_changes(
-    tenant: &brigalow_store::Tenant,
+    tenant: &brigalow_store::Whole,
     org: Uuid,
 ) -> Result<std::sync::Arc<Vec<RoleChange>>, brigalow_store::Error> {
     let mut all = CHANGES.lock().await;

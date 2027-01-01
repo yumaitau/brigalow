@@ -501,7 +501,7 @@ pub async fn page(
         let read = Read::EVERY.iter().find(|(r, ..)| *r == query.read);
         format!("read={}{more}{carry}", read.map_or("all", |r| r.1))
     };
-    let looked = tenant.looked_again().await?.at;
+    let looked = tenant.looked_at().await?;
     let read = Read::EVERY.iter().find(|(r, ..)| *r == query.read);
     let page = RegisterTemplate {
         shell: Shell::load(&state, org, &session, "scripts").await?,

@@ -3,7 +3,7 @@
 //! restart it carries on where it stopped, so an entry can arrive twice but is never skipped.
 //! `seq` is unique within an organisation, for removing repeats.
 use brigalow_core::audit::Entry;
-use brigalow_store::{within, Store, Tenant, PATIENCE};
+use brigalow_store::{within, Store, Whole, PATIENCE};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{path::PathBuf, sync::Arc, time::Duration};
@@ -389,7 +389,7 @@ impl Feed {
         }
     }
     /// Sends what's new. Returns whether there may be more.
-    pub async fn deliver(&self, tenant: &Tenant) -> Result<bool, brigalow_store::Error> {
+    pub async fn deliver(&self, tenant: &Whole) -> Result<bool, brigalow_store::Error> {
         let after = tenant.feed(&self.name).await?.seq;
         let entries = tenant.audit_page(after, BATCH).await?;
         if entries.is_empty() {
@@ -419,7 +419,7 @@ impl Feed {
     }
     async fn send_and_note(
         &self,
-        tenant: &Tenant,
+        tenant: &Whole,
         batch: &[(&Entry, Value)],
     ) -> Result<bool, brigalow_store::Error> {
         match self.send(batch).await {

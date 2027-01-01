@@ -6,7 +6,7 @@ use brigalow_core::{
     rbac::Role,
 };
 use brigalow_crypto::revocation::{standing, List, Standing, LARGEST};
-use brigalow_store::Tenant;
+use brigalow_store::Whole;
 use futures_util::{future::join_all, StreamExt};
 use std::{
     collections::{HashMap, HashSet},
@@ -200,7 +200,7 @@ async fn look(held: &Held, key: &KeyRecord, anchors: &[Vec<u8>]) -> Standing {
 ///
 /// Once a list has named a certificate, it's never used again. The audit log keeps that, so an older list that somebody
 /// puts in the way can't bring it back, even after a restart. A key that could sign with it is turned off for good.
-pub(crate) async fn about(state: &AppState, tenant: &Tenant, key: &KeyRecord) -> Option<Standing> {
+pub(crate) async fn about(state: &AppState, tenant: &Whole, key: &KeyRecord) -> Option<Standing> {
     let lists = state.portal.revocation.as_ref()?;
     let service = state.keys.as_ref()?;
     let ended = crate::manage::has_ended(key, crate::auth::now());
@@ -246,7 +246,7 @@ pub(crate) async fn about(state: &AppState, tenant: &Tenant, key: &KeyRecord) ->
 /// Writes it down, tells whoever looks after keys, and turns the key off. Each step can be done again.
 async fn stop(
     service: &crate::keys::KeyService,
-    tenant: &Tenant,
+    tenant: &Whole,
     id: Uuid,
     certificate: serde_json::Value,
     known: bool,
@@ -322,7 +322,7 @@ pub(crate) struct Said {
 /// written down before it's turned off. So what the log says after that never changes, and it's read once.
 pub(crate) async fn said(
     state: &AppState,
-    tenant: &Tenant,
+    tenant: &Whole,
     org: Uuid,
     keys: &[KeyRecord],
 ) -> Result<Said, brigalow_store::Error> {
@@ -380,7 +380,7 @@ pub(crate) async fn said(
 /// Who got this key ready, for pages that only count what waits. Loading another certificate makes a new revision.
 pub(crate) async fn prepared_by(
     state: &AppState,
-    tenant: &Tenant,
+    tenant: &Whole,
     org: Uuid,
     key: &KeyRecord,
 ) -> crate::web::Result<Option<String>> {
@@ -400,7 +400,7 @@ fn names(event: &brigalow_store::keys::KeyEvent, certificate: &serde_json::Value
 /// What a key's page says about its certificate, if something's wrong. This never waits for another server.
 pub(crate) async fn on_page(
     state: &AppState,
-    tenant: &Tenant,
+    tenant: &Whole,
     key: &KeyRecord,
 ) -> Result<Option<crate::manage::Revoked>, brigalow_store::Error> {
     let certificate = crate::manage::certificate_details(&key.chain);
@@ -415,7 +415,7 @@ pub(crate) async fn on_page(
 /// Why a key can't be activated, if its certificate was revoked or nobody can say.
 pub(crate) async fn refusal(
     state: &AppState,
-    tenant: &Tenant,
+    tenant: &Whole,
     key: &KeyRecord,
 ) -> Option<&'static str> {
     match about(state, tenant, key).await? {

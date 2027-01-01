@@ -24,6 +24,7 @@ pub mod owners;
 pub mod people;
 pub mod private_ca;
 mod rate_limit;
+mod reach;
 pub mod register;
 pub mod retention;
 pub mod signing;
@@ -31,6 +32,7 @@ pub mod webhooks;
 
 mod migrations;
 pub use migrations::MIGRATOR;
+pub use reach::{Tenant, Whole, Why};
 
 // Do not expose driver errors: Postgres errors may contain submitted data or credentials.
 #[derive(Debug, thiserror::Error)]
@@ -145,8 +147,10 @@ pub(crate) fn limited(options: &PgConnectOptions, limits: Limits) -> PgPoolOptio
 }
 async fn keep_to(connection: &mut sqlx::PgConnection, limits: Limits) -> Result<(), sqlx::Error> {
     sqlx::query(
+        // It can reach nothing until a transaction says how far it may. So a question that forgets to say gets no answer.
         "SELECT set_config('statement_timeout', $1, false),
-                set_config('idle_in_transaction_session_timeout', $2, false)",
+                set_config('idle_in_transaction_session_timeout', $2, false),
+                set_config('brigalow.reach', 'none', false)",
     )
     .bind(limits.query.as_millis().to_string())
     .bind(limits.idle.as_millis().to_string())
@@ -171,11 +175,6 @@ pub async fn within<T>(
 #[derive(Clone)]
 pub struct Store {
     pool: PgPool,
-}
-#[derive(Clone)]
-pub struct Tenant {
-    pool: PgPool,
-    org_id: Uuid,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -223,13 +222,9 @@ impl Store {
         }
         Ok(Self { pool })
     }
-    /// Only call with an organisation established by authenticated server-side identity.
-    /// Phase 0 exposes no tenant HTTP endpoints.
-    pub fn tenant(&self, org_id: Uuid) -> Tenant {
-        Tenant {
-            pool: self.pool.clone(),
-            org_id,
-        }
+    /// Only until every question says which of the two ways it asks.
+    pub fn tenant(&self, org_id: Uuid) -> Whole {
+        Whole::of(self.pool.clone(), org_id, Why::Settings)
     }
     pub async fn healthy(&self) -> bool {
         sqlx::query("SELECT 1").execute(&self.pool).await.is_ok()
@@ -255,18 +250,6 @@ pub fn address() -> Option<std::net::IpAddr> {
     ADDRESS.try_with(|a| *a).ok().flatten()
 }
 impl Tenant {
-    /// The organisation everything here is limited to.
-    pub fn org(&self) -> Uuid {
-        self.org_id
-    }
-    async fn begin(&self) -> Result<Transaction<'static, Postgres>, Error> {
-        let mut tx = self.pool.begin().await?;
-        sqlx::query("SELECT set_config('brigalow.org_id', $1, true)")
-            .bind(self.org_id.to_string())
-            .execute(&mut *tx)
-            .await?;
-        Ok(tx)
-    }
     pub async fn find(&self, kind: ObjectKind, id: Uuid) -> Result<Option<Uuid>, Error> {
         let mut tx = self.begin().await?;
         let found = sqlx::query_scalar(kind.lookup_sql())
@@ -356,6 +339,8 @@ impl Tenant {
         if let (Some(address), Some(details)) = (address, details.as_object_mut()) {
             details.insert("network_address".into(), address.to_string().into());
         }
+        // Nobody who's limited can see or add to the log. The program does it for them, for this one entry.
+        self.widen(tx).await?;
         let head: Option<(i64, String)> = sqlx::query_as("SELECT seq, entry->>'entry_hash' FROM brigalow.audit_entries WHERE org_id=$1 ORDER BY seq DESC LIMIT 1")
             .bind(self.org_id).fetch_optional(&mut **tx).await?;
         let (seq, prev) = match head {
@@ -385,8 +370,11 @@ impl Tenant {
             .bind(Json(&entry))
             .execute(&mut **tx)
             .await?;
+        self.narrow(tx).await?;
         Ok(entry)
     }
+}
+impl Whole {
     /// Ordered page for a single organisation; callers can stream JSONL without unbounded memory.
     pub async fn audit_page(&self, after: i64, limit: i64) -> Result<Vec<Entry>, Error> {
         let mut tx = self.begin().await?;

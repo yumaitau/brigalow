@@ -4,7 +4,7 @@ use brigalow_core::{
     keys::KeyRecord,
     policy::{Policy, RequestState, SignRequest},
 };
-impl Tenant {
+impl Whole {
     /// A gate response cannot authorise a stale key/window or retry a consumed intent.
     pub async fn finish_gates(
         &self,
@@ -72,7 +72,7 @@ impl Tenant {
                     .err();
             }
             request.key = Some(key);
-            let now = Self::now(&mut tx).await?;
+            let now = Tenant::now(&mut tx).await?;
             if request.failure.is_none() && !self.claim_window(&mut tx, &mut request, now).await? {
                 request.failure = Some("release_window_required_or_exhausted".into());
             }

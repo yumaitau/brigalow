@@ -29,7 +29,7 @@ pub(crate) const SAME_CUSTODIAN: &str = "Nothing was activated. You got this key
 /// Whoever loaded the certificate that a key has now, or made the key if it doesn't need one. Without an answer nobody can
 /// activate it, because then we can't tell who the second person is.
 pub(crate) async fn prepared_by(
-    tenant: &brigalow_store::Tenant,
+    tenant: &brigalow_store::Whole,
     key: Uuid,
 ) -> Result<Option<String>> {
     let events = tenant.key_events(key).await?;
@@ -46,7 +46,7 @@ pub(crate) async fn prepared_by(
 /// Whether this person may activate the key.
 pub(crate) async fn may_activate(
     state: &AppState,
-    tenant: &brigalow_store::Tenant,
+    tenant: &brigalow_store::Whole,
     key: Uuid,
     actor: &str,
 ) -> Result<bool> {
@@ -94,10 +94,10 @@ pub(crate) async fn save(
     let waits = state.portal.second_person;
     if waits {
         tenant.propose_policy(actor, policy, lab).await?;
-        crate::mail::tell_of_proposal(state, tenant, actor, policy).await;
+        crate::mail::tell_of_proposal(state, tenant.org(), actor, policy).await;
     } else {
         tenant.create_policy(actor, policy, lab).await?;
-        crate::mail::tell_of_policy(state, tenant, actor, None, policy).await;
+        crate::mail::tell_of_policy(state, tenant.org(), actor, None, policy).await;
     }
     Ok(waits)
 }
@@ -123,7 +123,7 @@ pub async fn confirm_policy(
     let actor = &credential.principal.actor;
     let why = match tenant.confirm_policy(actor, id, lab).await {
         Ok((policy, by)) => {
-            crate::mail::tell_of_policy(&state, &tenant, &by, Some(actor), &policy).await;
+            crate::mail::tell_of_policy(&state, org, &by, Some(actor), &policy).await;
             let to = format!("/orgs/{org}/policies?policy={id}&done=confirmed");
             return Ok(Redirect::to(&to).into_response());
         }

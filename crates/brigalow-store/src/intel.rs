@@ -80,7 +80,7 @@ macro_rules! current {
     };
 }
 
-impl Tenant {
+impl Whole {
     /// Remembers what a script mentions. Doing it twice changes nothing.
     pub async fn save_observables(&self, intake: Uuid, all: &[Observable]) -> Result<(), Error> {
         let kinds: Vec<_> = all.iter().map(|o| o.kind.as_str().to_string()).collect();
@@ -104,6 +104,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(())
     }
+}
+impl Tenant {
     /// What the named feeds list, out of what a script mentions. Exact matches come first.
     pub async fn listed(&self, feeds: &[String], all: &[Observable]) -> Result<Vec<Match>, Error> {
         // The first line that mentions each thing we look up, and what the script really says.
@@ -353,6 +355,8 @@ current!(),
         tx.commit().await?;
         Ok(())
     }
+}
+impl Whole {
     /// Scripts from before there were threat feeds, so nothing is known about what they mention.
     pub async fn unread_scripts(&self) -> Result<Vec<Uuid>, Error> {
         let mut tx = self.begin().await?;
@@ -552,6 +556,8 @@ current!(),
         tx.commit().await?;
         Ok(out)
     }
+}
+impl Tenant {
     /// The newest first, up to `most`. With `files`, every one of theirs.
     pub async fn late_matches(
         &self,
@@ -588,6 +594,8 @@ current!(),
             )
             .collect())
     }
+}
+impl Whole {
     /// An administrator agrees that an entry was wrong, now that its list has taken it out. The files it blocked aren't
     /// blocked by it any more. If the list names it again, that counts as new. Returns those files, or `Conflict` if the
     /// entry is still there or never blocked anything.

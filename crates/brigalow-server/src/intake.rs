@@ -1328,7 +1328,7 @@ fn settled<T>(
 /// stopping, so that the next one starts on the file again.
 async fn on_windows(
     service: &Service,
-    tenant: &brigalow_store::Tenant,
+    tenant: &brigalow_store::Whole,
     record: &Intake,
     content: &[u8],
 ) -> std::result::Result<Option<intake::OnWindows>, brigalow_store::Error> {
@@ -1360,7 +1360,7 @@ async fn on_windows(
 /// Whether someone has stopped a file that's the same as this one. Brigalow doesn't sign it again, because it can't tell
 /// Windows to refuse one copy and allow another.
 async fn stopped_before(
-    tenant: &brigalow_store::Tenant,
+    tenant: &brigalow_store::Whole,
     record: &Intake,
     content: &[u8],
 ) -> std::result::Result<Vec<intake::Finding>, Stop> {
@@ -1466,7 +1466,7 @@ async fn loaded_by(
 /// person, only a file that has already changed counts: the first ones usually come together, and the script's page says which of
 /// them nobody has read.
 async fn changes_an_approved_one(
-    tenant: &brigalow_store::Tenant,
+    tenant: &brigalow_store::Whole,
     record: &Intake,
 ) -> std::result::Result<Vec<intake::Finding>, Stop> {
     let failed = stop("stopped_check_failed");
@@ -1604,7 +1604,7 @@ impl Stopped {
     }
 }
 async fn like_a_stopped_one(
-    tenant: &brigalow_store::Tenant,
+    tenant: &brigalow_store::Whole,
     record: &Intake,
     content: &[u8],
 ) -> std::result::Result<Option<Stopped>, brigalow_store::Error> {

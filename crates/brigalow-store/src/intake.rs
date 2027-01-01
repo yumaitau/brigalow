@@ -1,7 +1,7 @@
 use crate::{
     approvals::{progress, Progress},
     folders::Place,
-    people::{downloaded_as, uploaded_by},
+    people::uploaded_by,
     *,
 };
 use brigalow_core::{
@@ -100,7 +100,7 @@ impl Group {
         }
     }
 }
-/// Uploads for some people and a search, each with the group it's in. The website works out the same thing in
+/// Uploads for some people and a search ($4 has what `downloaded_as` found for it), each with the group it's in. The website works out the same thing in
 /// `outcome::state`, and a test holds the two together.
 macro_rules! chosen {
     () => {
@@ -116,9 +116,7 @@ macro_rules! chosen {
            AND ($3::text IS NULL OR strpos(lower(concat_ws(' ', i.record->>'name', i.record->>'reference', i.record->>'sha256')), lower($3)) > 0
                 OR ",
         uploaded_by!(),
-        " OR ",
-        downloaded_as!(),
-        ")"
+        " OR i.id=ANY($4))"
         )
     };
 }
@@ -176,7 +174,8 @@ impl Tenant {
         if active >= if place.is_some() { 40 } else { 50 } {
             return Err(Error::Conflict);
         }
-        // Whoever made an API token answers for what it sends, however many tokens they make.
+        // Whoever made an API token answers for what it sends, however many tokens they make, and for whichever projects.
+        self.widen(&mut tx).await?;
         let who = intake.principal.credential_owner.as_ref();
         let sent: i64 = sqlx::query_scalar(
             "SELECT coalesce(sum((record->>'size')::bigint),0)::bigint FROM brigalow.script_intakes
@@ -187,6 +186,7 @@ impl Tenant {
         .bind(who.unwrap_or(&intake.principal.actor))
         .fetch_one(&mut *tx)
         .await?;
+        self.narrow(&mut tx).await?;
         if sent.saturating_add(intake.size as i64) > i64::from(gb_a_day) * 1_073_741_824 {
             return Err(Error::Spent);
         }
@@ -256,6 +256,8 @@ impl Tenant {
     pub async fn intake_only(&self, id: Uuid) -> Result<Option<Listed>, Error> {
         Ok(self.one(id, false).await?.map(|(listed, _)| listed))
     }
+}
+impl Whole {
     /// Keeps what was read in a program, so that showing it doesn't mean reading the file again.
     pub async fn save_reading(&self, id: Uuid, reading: &serde_json::Value) -> Result<(), Error> {
         let mut tx = self.begin().await?;
@@ -268,6 +270,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(())
     }
+}
+impl Tenant {
     pub async fn reading(&self, id: Uuid) -> Result<Option<serde_json::Value>, Error> {
         let mut tx = self.begin().await?;
         let row = sqlx::query_scalar(
@@ -503,6 +507,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(other)
     }
+}
+impl Whole {
     /// What the malware scanner said about itself in the latest check of a new file and of a signed one, and when.
     pub async fn scanner_said(&self) -> Result<Vec<(String, i64)>, Error> {
         let mut tx = self.begin().await?;
@@ -587,6 +593,8 @@ impl Tenant {
             windows_down,
         })
     }
+}
+impl Tenant {
     /// Newest first. `submitter` limits the list to one person's own uploads, and `search` to names,
     /// ticket numbers and SHA-256 hashes that contain it.
     pub async fn intakes(
@@ -596,6 +604,7 @@ impl Tenant {
         group: Option<Group>,
     ) -> Result<Vec<Listed>, Error> {
         let mut tx = self.begin().await?;
+        let downloaded = self.downloaded_as(&mut tx, search).await?;
         type Row = (
             Json<Intake>,
             i64,
@@ -608,12 +617,13 @@ impl Tenant {
                     floor(extract(epoch FROM i.checked_at))::bigint, floor(extract(epoch FROM i.deleted_at))::bigint, ",
             progress!(),
             chosen!(),
-            " AND ($4::text IS NULL OR g.name=$4)
+            " AND ($5::text IS NULL OR g.name=$5)
              ORDER BY i.created_at DESC, i.id LIMIT 100"
         ))
         .bind(self.org_id)
         .bind(submitter)
         .bind(search)
+        .bind(downloaded)
         .bind(group.map(Group::as_str))
         .fetch_all(&mut *tx)
         .await?;
@@ -632,7 +642,6 @@ impl Tenant {
             )
             .collect())
     }
-
     /// How many uploads are in each group, for the same people and search. Not only the latest.
     pub async fn group_sizes(
         &self,
@@ -640,6 +649,7 @@ impl Tenant {
         search: Option<&str>,
     ) -> Result<Vec<(Group, i64)>, Error> {
         let mut tx = self.begin().await?;
+        let downloaded = self.downloaded_as(&mut tx, search).await?;
         let rows: Vec<(String, i64)> = sqlx::query_as(concat!(
             "SELECT g.name, count(*)",
             chosen!(),
@@ -648,6 +658,7 @@ impl Tenant {
         .bind(self.org_id)
         .bind(submitter)
         .bind(search)
+        .bind(downloaded)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -657,6 +668,8 @@ impl Tenant {
         };
         Ok(rows.into_iter().filter_map(known).collect())
     }
+}
+impl Whole {
     /// Commits evidence and its decision once. A late or duplicate result changes nothing.
     pub async fn finish_scan(
         &self,
@@ -822,6 +835,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(())
     }
+}
+impl Tenant {
     /// Whether a script is there now.
     pub async fn on_windows(&self, id: Uuid) -> Result<bool, Error> {
         let mut tx = self.begin().await?;
@@ -836,6 +851,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(there)
     }
+}
+impl Whole {
     /// Takes files that another server had in hand when it stopped, and whether each came in a folder. Their checks
     /// start again from the beginning, so nothing half finished is ever relied on.
     pub async fn take_over(&self, working: &[Uuid]) -> Result<Vec<(Intake, bool)>, Error> {

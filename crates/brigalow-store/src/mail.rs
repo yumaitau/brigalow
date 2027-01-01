@@ -19,7 +19,7 @@ pub struct MailStatus {
     pub problem: Option<String>,
     pub waiting: i64,
 }
-impl Tenant {
+impl Whole {
     /// Queues a message, unless one with the same `reason` was ever queued. Returns whether it's new.
     pub async fn queue_mail(
         &self,
@@ -161,6 +161,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(())
     }
+}
+impl Tenant {
     pub async fn mail_result(&self, problem: Option<&str>) -> Result<(), Error> {
         let mut tx = self.begin().await?;
         match problem {
@@ -181,6 +183,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(())
     }
+}
+impl Whole {
     pub async fn mail_status(&self) -> Result<MailStatus, Error> {
         let mut tx = self.begin().await?;
         type Row = (Option<i64>, Option<i64>, Option<String>);
@@ -206,6 +210,8 @@ impl Tenant {
             waiting,
         })
     }
+}
+impl Tenant {
     /// A time the way people here write it, such as "30 Dec 2026, 14:35 AEDT". The database knows every
     /// time zone and its daylight saving. Fails if it doesn't know this one.
     pub async fn local_time(&self, zone: &str, at: i64) -> Result<String, Error> {
@@ -223,6 +229,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(text)
     }
+}
+impl Whole {
     /// Finished messages are only kept long enough to stop repeats.
     pub async fn forget_old_mail(&self) -> Result<(), Error> {
         let mut tx = self.begin().await?;
@@ -253,6 +261,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(rows.into_iter().map(|r| r.0).collect())
     }
+}
+impl Tenant {
     /// Keys in use, for watching when their certificates expire.
     pub async fn active_keys(&self) -> Result<Vec<KeyRecord>, Error> {
         let mut tx = self.begin().await?;

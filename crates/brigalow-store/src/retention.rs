@@ -1,6 +1,6 @@
 //! How long uploaded files are kept, and deleting the ones past it. The database holds the rules and checks them
 //! again, so nothing here can delete a file early. See migration 0020.
-use crate::{Error, Tenant};
+use crate::{Error, Tenant, Whole};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -99,6 +99,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(at)
     }
+}
+impl Whole {
     /// Puts a file on hold, or ends its hold a day from now. Says so if that's already how it is, or it's too late.
     pub async fn set_hold(
         &self,
@@ -149,6 +151,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(())
     }
+}
+impl Tenant {
     pub async fn retention(&self) -> Result<Option<Retention>, Error> {
         let mut tx = self.begin().await?;
         type Row = (Option<i32>, Option<i32>, String, i64, i64);
@@ -217,6 +221,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(())
     }
+}
+impl Whole {
     /// Notes that a build has just collected a signed copy, so the file is kept for its whole period from now.
     pub async fn collected(&self, file: Uuid) -> Result<(), Error> {
         let mut tx = self.begin().await?;
@@ -229,6 +235,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(())
     }
+}
+impl Tenant {
     /// When the first of these signed files started its period: when it was signed, or last collected by a build.
     pub async fn kept_since(&self, files: &[Uuid]) -> Result<Option<i64>, Error> {
         let mut tx = self.begin().await?;
@@ -243,6 +251,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(since)
     }
+}
+impl Whole {
     pub async fn stored(&self) -> Result<Stored, Error> {
         let mut tx = self.begin().await?;
         type Row = (i64, i64, i64, i64, i64, i64, i64, i64, i64);

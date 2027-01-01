@@ -22,7 +22,7 @@ use brigalow_crypto::{artifact, office, program};
 use brigalow_store::{
     again::{Due, LaterFile, Look, Which},
     intake::Listed,
-    within, Error, Tenant,
+    within, Error, Whole,
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -59,7 +59,7 @@ pub enum Turn {
 }
 /// Works out what a file is known by after it's signed, and keeps it.
 pub(crate) async fn fingerprint(
-    tenant: &Tenant,
+    tenant: &Whole,
     id: Uuid,
     name: String,
     content: Vec<u8>,
@@ -639,7 +639,7 @@ pub async fn stop(
     let tenant = state.store.tenant(org);
     match tenant.stop_waiting(&p.actor, id, &reason).await {
         Ok(request) => {
-            state.notifications.finished(&tenant, &request);
+            state.notifications.finished(&state.store, &request);
             return Ok(Redirect::to(&page).into_response());
         }
         // It was signed, now or long ago.

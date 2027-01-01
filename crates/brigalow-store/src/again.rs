@@ -97,10 +97,9 @@ pub enum Which {
     /// Ones that need a reviewer, while Brigalow still has them.
     Unread,
 }
-/// How the daily look at signed files is going.
+/// What the daily look at signed files has found, among the ones that whoever asks may see.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Looked {
-    pub at: Option<i64>,
     /// Files that were blocked after they were signed, in the last two weeks.
     pub blocked: i64,
     /// Files nobody has read, that a reviewer should. Brigalow still has its copy of each.
@@ -169,7 +168,7 @@ pub struct StoppedFile {
     pub at: i64,
     pub content: Vec<u8>,
 }
-impl Tenant {
+impl Whole {
     /// Files that haven't been looked at with the newest rules, the longest ago first. Once a day some are due whatever
     /// happens, because that's how anyone finds out the rules have changed. One that didn't finish is due again after
     /// an hour, then two, and so on up to a day, behind any that haven't had a turn.
@@ -335,6 +334,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(new)
     }
+}
+impl Tenant {
     /// What's been found since files were signed, newest first.
     pub async fn found_later(&self, which: Which) -> Result<Vec<LaterFile>, Error> {
         type Row = (
@@ -436,10 +437,8 @@ impl Tenant {
     /// For every page an administrator, reviewer or auditor opens, so it only reads the few files with something found.
     pub async fn looked_again(&self) -> Result<Looked, Error> {
         let mut tx = self.begin().await?;
-        let (at, blocked, unread) = sqlx::query_as(
-            "SELECT (SELECT floor(extract(epoch FROM checked_at))::bigint FROM brigalow.rechecks
-                     WHERE org_id=$1 AND kit IS NOT NULL ORDER BY checked_at DESC LIMIT 1),
-                    count(*) FILTER (WHERE (c.found->>'concern'='harmful' OR c.stopped_reason IS NOT NULL)
+        let (blocked, unread) = sqlx::query_as(
+            "SELECT count(*) FILTER (WHERE (c.found->>'concern'='harmful' OR c.stopped_reason IS NOT NULL)
                                        AND greatest(c.read_at, c.found_at) > clock_timestamp() - interval '14 days'),
                     count(*) FILTER (WHERE c.found->>'concern'='unread' AND c.read_at IS NULL AND i.deleted_at IS NULL
                      AND NOT EXISTS (SELECT 1 FROM brigalow.sign_requests r JOIN brigalow.signing_keys k ON k.org_id=r.org_id AND k.id=(r.record->'policy'->>'key')::uuid
@@ -451,12 +450,10 @@ impl Tenant {
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(Looked {
-            at,
-            blocked,
-            unread,
-        })
+        Ok(Looked { blocked, unread })
     }
+}
+impl Whole {
     /// Keeps what a file is known by after it's signed.
     pub async fn save_fingerprint(&self, id: Uuid, value: [u8; 32]) -> Result<(), Error> {
         let mut tx = self.begin().await?;
@@ -524,6 +521,8 @@ impl Tenant {
         };
         Ok(rows.into_iter().map(file).collect())
     }
+}
+impl Tenant {
     /// Scripts in a project that may load a file with this name: a person approved them or is being asked to, and either what the
     /// checks said or the script itself mentions it. The caller reads what the checks really said.
     pub async fn may_load(
@@ -577,6 +576,8 @@ impl Tenant {
             };
         Ok(rows.into_iter().map(loader).collect())
     }
+}
+impl Whole {
     /// Whether this file is nothing new under its name, and whether another one was signed in its place before. It's nothing new if
     /// a person has read exactly this file, or if it's the newest one signed in the same place.
     pub async fn known_under_its_name(&self, id: Uuid) -> Result<(bool, bool), Error> {
@@ -602,6 +603,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(row)
     }
+}
+impl Tenant {
     /// The newest signed file with each of these names, in each place in a project except where `of` is. Whether a person has read exactly that file
     /// goes for every copy of it with that name.
     pub async fn newest_named(
@@ -655,6 +658,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(names)
     }
+}
+impl Whole {
     /// Whether this is exactly a version that was signed before, and a different one that was sent later has been signed
     /// under its name.
     /// Signing this would bring the old one back. A person is asked about each file only once: after they've said yes, only
@@ -705,6 +710,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(human == Some(false))
     }
+}
+impl Tenant {
     /// Whether this is a signed file whose key nobody has turned off.
     pub async fn signed_with_a_working_key(&self, id: Uuid) -> Result<bool, Error> {
         let mut tx = self.begin().await?;
@@ -720,6 +727,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(works)
     }
+}
+impl Whole {
     /// When a person last approved a file that's exactly this one, after being told it was like one that had been stopped.
     pub async fn approved_like_stopped(&self, id: Uuid) -> Result<Option<i64>, Error> {
         let mut tx = self.begin().await?;
@@ -859,6 +868,20 @@ impl Tenant {
         tx.commit().await?;
         Ok(files)
     }
+    /// When Brigalow last looked at any signed file again. For somebody who's limited, going by their own files would say that it
+    /// had stopped.
+    pub async fn looked_at(&self) -> Result<Option<i64>, Error> {
+        let mut tx = self.begin().await?;
+        let at = sqlx::query_scalar(
+            "SELECT floor(extract(epoch FROM checked_at))::bigint FROM brigalow.rechecks
+             WHERE org_id=$1 AND kit IS NOT NULL ORDER BY checked_at DESC LIMIT 1",
+        )
+        .bind(self.org_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(at)
+    }
     /// When the oldest signed file that's still here was signed, for noticing that nothing has ever been looked at again.
     pub async fn signed_since(&self) -> Result<Option<i64>, Error> {
         let mut tx = self.begin().await?;
@@ -873,6 +896,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(at)
     }
+}
+impl Tenant {
     /// Someone has read a file that nobody read before it was signed, and says it's fine. `found_at` is what they were
     /// shown, so they can't be taken to accept something found since. The caller checks that they're a reviewer who had
     /// nothing to do with uploading it.

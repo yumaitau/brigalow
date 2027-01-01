@@ -6,7 +6,7 @@ use super::operate::change;
 use super::*;
 use brigalow_store::{
     owners::{Counts, Whose},
-    Tenant,
+    Whole,
 };
 use sha2::{Digest, Sha256};
 
@@ -16,7 +16,7 @@ type Who = (String, String);
 struct World {
     f: Fixture,
     org: Uuid,
-    tenant: Tenant,
+    tenant: Whole,
     state: AppState,
 }
 impl World {

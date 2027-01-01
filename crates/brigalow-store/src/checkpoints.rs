@@ -1,10 +1,10 @@
-use crate::{Error, Tenant};
+use crate::{Error, Whole};
 use brigalow_core::{
     audit::{Checkpoint, SignedCheckpoint},
     keys::Key,
 };
 use sqlx::types::Json;
-impl Tenant {
+impl Whole {
     pub async fn checkpoint_head(&self, key: &Key) -> Result<Checkpoint, Error> {
         let mut tx = self.begin().await?;
         self.lock_audit(&mut tx).await?;

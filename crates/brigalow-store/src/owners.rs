@@ -171,6 +171,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(())
     }
+}
+impl Whole {
     /// Works out which files to ask about now. `listed` are ones that a threat list names. It reads every signed file that could
     /// be due, so it's for once an hour, not for a page. Signing waits for the audit log, so nothing here keeps that for long.
     pub async fn refresh_due(&self, listed: &[Uuid]) -> Result<(), Error> {
@@ -272,6 +274,8 @@ impl Tenant {
         turn.commit().await?;
         Ok(())
     }
+}
+impl Tenant {
     /// The files somebody is asked about now: the ones that are overdue, or the ones that will be due within two weeks.
     pub async fn due_files(&self, overdue: bool, listed: &[Uuid]) -> Result<Vec<Uuid>, Error> {
         let mut tx = self.begin().await?;
@@ -310,6 +314,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(Counts { soon, overdue })
     }
+}
+impl Whole {
     /// The same files, by who looks after them and when they're due, for emails. One that's been overdue for a month has had its
     /// email.
     pub async fn due_together(
@@ -367,6 +373,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(row)
     }
+}
+impl Tenant {
     /// Who looks after each of these files, and who uploaded it.
     pub async fn owners(
         &self,
@@ -437,6 +445,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(ids)
     }
+}
+impl Whole {
     /// Every signed file that nobody can look after now: it has no owner, or they've left or can't open it.
     pub async fn unowned(&self, keepers: &Keepers) -> Result<Vec<Uuid>, Error> {
         let mut tx = self.begin().await?;
@@ -578,6 +588,8 @@ impl Tenant {
         tx.commit().await?;
         Ok((files > 0).then_some(Handed { files, name }))
     }
+}
+impl Tenant {
     /// The owner says that a file is still needed, and why. Its next period starts now. It only counts while they're asked, and
     /// while it's still theirs: somebody may just have handed it over, stopped it or answered.
     pub async fn still_needed(

@@ -21,7 +21,7 @@ use brigalow_core::{
 };
 use brigalow_store::{
     intel::{Indicator, Technique},
-    within, Store, Tenant,
+    within, Store, Tenant, Whole,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -531,7 +531,7 @@ fn read_file(name: &str, content: &[u8]) -> (Vec<Observable>, bool) {
 /// Compares an upload with every list. An error means it wasn't compared, so it mustn't be signed.
 pub(crate) async fn check(
     feeds: &[Arc<Feed>],
-    tenant: &Tenant,
+    tenant: &Whole,
     id: Uuid,
     (name, content): (String, Vec<u8>),
     report: &Report,
@@ -679,7 +679,7 @@ pub async fn run(store: Store, org: Uuid, feeds: Vec<Arc<Feed>>) {
         tokio::time::sleep(Duration::from_secs(30)).await;
     }
 }
-pub async fn tick(tenant: &Tenant, feeds: &[Arc<Feed>]) -> Result<(), brigalow_store::Error> {
+pub async fn tick(tenant: &Whole, feeds: &[Arc<Feed>]) -> Result<(), brigalow_store::Error> {
     // Scripts from before there were feeds, a few at a time.
     for id in tenant.unread_scripts().await? {
         if let Some((listed, Some(content))) = tenant.intake(id).await? {
@@ -733,14 +733,14 @@ pub async fn first_look(store: &Store, feeds: &[Arc<Feed>], most: Duration) -> b
 /// Looks for signed scripts that are on a list now. An administrator may have just chosen to ignore one address in a
 /// script that has another listed one.
 pub async fn compare_signed(
-    tenant: &Tenant,
+    tenant: &Whole,
     feeds: &[Arc<Feed>],
 ) -> Result<(), brigalow_store::Error> {
     compare_besides(tenant, feeds, None).await
 }
 /// The same, as if this entry of this list didn't count.
 async fn compare_besides(
-    tenant: &Tenant,
+    tenant: &Whole,
     feeds: &[Arc<Feed>],
     besides: Option<(&str, &str)>,
 ) -> Result<(), brigalow_store::Error> {

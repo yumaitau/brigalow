@@ -148,6 +148,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(count)
     }
+}
+impl Whole {
     /// Every certificate that its authority has revoked: the key's ID, and the certificate's fingerprint. This reads every
     /// entry about a key, so ask once and remember the answer.
     pub async fn revoked_certificates(&self) -> Result<Vec<(String, String)>, Error> {
@@ -176,6 +178,8 @@ impl Tenant {
         };
         Ok(rows.into_iter().map(event).collect())
     }
+}
+impl Tenant {
     pub async fn update_key(
         &self,
         actor: &str,

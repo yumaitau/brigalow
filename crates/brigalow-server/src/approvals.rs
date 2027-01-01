@@ -88,9 +88,9 @@ async fn decide_as(
             state.mode == crate::config::Mode::Lab || keys.backend.is_lab(),
         )
         .await?;
-    state.notifications.decided(&tenant, &request);
+    state.notifications.decided(&state.store, &request);
     if request.state == RequestState::Rejected {
-        state.notifications.finished(&tenant, &request);
+        state.notifications.finished(&state.store, &request);
     }
     Ok(request)
 }
@@ -927,7 +927,7 @@ pub async fn withdraw(
     }
     match tenant.withdraw(p, id, input.reason.as_deref()).await {
         Ok(request) => {
-            state.notifications.finished(&tenant, &request);
+            state.notifications.finished(&state.store, &request);
             let page = crate::intake::page_for(&state, p, id).await;
             Ok(Redirect::to(&page).into_response())
         }

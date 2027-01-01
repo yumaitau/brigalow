@@ -25,16 +25,33 @@ macro_rules! uploaded_by {
     };
 }
 pub(crate) use uploaded_by;
-/// Whether $3 is the SHA-256 of a signed copy of `i` that someone has downloaded. Signing changes a file, so whoever finds one
-/// on a computer has this, and not the original's. Only for a whole SHA-256, because it looks through the audit log.
-macro_rules! downloaded_as {
-    () => {
-        "(lower($3) ~ '^[0-9a-f]{64}$' AND i.id::text IN (SELECT a.entry->>'subject' FROM brigalow.audit_entries a
-              WHERE a.org_id=$1 AND a.entry->>'action'='script.downloaded' AND a.entry->'details'->>'signed_sha256'=lower($3)))"
-    };
-}
-pub(crate) use downloaded_as;
 impl Tenant {
+    /// Files with a signed copy that has this SHA-256 and that someone has downloaded. Signing changes a file, so whoever finds one
+    /// on a computer has this, and not the original's. Only for a whole SHA-256, because it looks through the audit log. Somebody
+    /// who's limited can't see the log. So this looks for them, and whoever calls it has to look up the files in the usual way,
+    /// which leaves out the ones they can't see. Otherwise the search would find nothing, and that reads as if somebody had
+    /// changed the file.
+    pub(crate) async fn downloaded_as(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        text: Option<&str>,
+    ) -> Result<Vec<uuid::Uuid>, Error> {
+        let whole = |t: &&str| t.len() == 64 && t.bytes().all(|b| b.is_ascii_hexdigit());
+        let Some(text) = text.filter(whole) else {
+            return Ok(vec![]);
+        };
+        self.widen(tx).await?;
+        let files = sqlx::query_scalar(
+            "SELECT DISTINCT (a.entry->>'subject')::uuid FROM brigalow.audit_entries a
+             WHERE a.org_id=$1 AND a.entry->>'action'='script.downloaded' AND a.entry->'details'->>'signed_sha256'=lower($2)",
+        )
+        .bind(self.org_id)
+        .bind(text)
+        .fetch_all(&mut **tx)
+        .await?;
+        self.narrow(tx).await?;
+        Ok(files)
+    }
     pub async fn remember_person(
         &self,
         actor: &str,

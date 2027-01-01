@@ -192,7 +192,7 @@ pub(crate) fn clocks_drift(here: i64, there: i64) -> Option<String> {
 /// It can't be undone, so nothing is closed for its certificate while the clocks disagree. `now` is the server's.
 pub async fn close_unsignable(
     state: &AppState,
-    tenant: &brigalow_store::Tenant,
+    tenant: &brigalow_store::Whole,
     now: i64,
 ) -> std::result::Result<(), brigalow_store::Error> {
     let ended = match clocks_apart(now, tenant.clock().await?) {
@@ -206,7 +206,7 @@ pub async fn close_unsignable(
         }
     };
     for request in &tenant.close_unsignable(&ended).await? {
-        state.notifications.finished(tenant, request);
+        state.notifications.finished(&state.store, request);
     }
     Ok(())
 }
@@ -2004,7 +2004,7 @@ pub(crate) fn same_print(seen: &str, chain: &[Vec<u8>]) -> bool {
 }
 /// Whether this person loaded the certificate that a key has now.
 pub(crate) async fn loaded_by(
-    tenant: &brigalow_store::Tenant,
+    tenant: &brigalow_store::Whole,
     key: Uuid,
     actor: &str,
 ) -> Result<bool> {
@@ -2078,7 +2078,7 @@ pub(crate) fn doubts(chain: &[Vec<u8>], asked: Option<&str>, now: i64) -> Vec<St
 /// Tells every administrator and key custodian that a key can sign now, and with which certificate. If somebody has taken over
 /// one of their accounts, the others hear.
 pub(crate) async fn tell_of_activation(
-    tenant: &brigalow_store::Tenant,
+    tenant: &brigalow_store::Whole,
     by: &str,
     record: &KeyRecord,
 ) -> Result<()> {

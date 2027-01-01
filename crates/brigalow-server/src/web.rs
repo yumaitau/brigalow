@@ -912,7 +912,7 @@ pub async fn issue_token(
         tenant.policy(input.policy).await.ok().flatten(),
     );
     let details = serde_json::json!({"by":p.actor,"project":project,"policy":policy.map(|p| p.name),"ends":input.expires_at});
-    crate::mail::tell_administrators(&state, &tenant, "token-new", &id.to_string(), &details).await;
+    crate::mail::tell_administrators(&state, org, "token-new", &id.to_string(), &details).await;
     Ok((
         StatusCode::CREATED,
         Json(

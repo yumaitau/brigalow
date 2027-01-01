@@ -376,7 +376,7 @@ impl Site {
                 }
                 "tenant.expire_requests(" => {
                     for request in tenant.expire_requests().await.unwrap() {
-                        state.notifications.finished(&tenant, &request);
+                        state.notifications.finished(&self.store, &request);
                     }
                 }
                 "again::run(" => {

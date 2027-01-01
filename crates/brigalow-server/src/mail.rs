@@ -10,7 +10,7 @@ use brigalow_core::{
     policy::{RequestState, SignRequest},
     rbac::{Action, Principal, Role},
 };
-use brigalow_store::{access::User, again::Which, mail::Mail, within, Tenant};
+use brigalow_store::{access::User, again::Which, mail::Mail, within, Whole, Why};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -370,7 +370,7 @@ fn due_before(hours: &[u32], left: i64, allowed: i64) -> Option<u32> {
 }
 /// What this person was given in one handover and can still look after.
 async fn given(
-    tenant: &Tenant,
+    tenant: &Whole,
     handover: Uuid,
     person: &Principal,
 ) -> Result<Option<brigalow_store::owners::Handed>, brigalow_store::Error> {
@@ -385,7 +385,7 @@ async fn given(
 }
 /// Who looks after each of these files, leaving out anyone who can't open it. They don't hear about it.
 async fn who_owns<'a>(
-    tenant: &Tenant,
+    tenant: &Whole,
     people: &'a [(&'a User, Principal)],
     files: &[Uuid],
 ) -> Result<BTreeMap<Uuid, &'a str>, brigalow_store::Error> {
@@ -488,7 +488,7 @@ fn request_key_active(request: &SignRequest, active: &BTreeSet<Uuid>) -> bool {
     request_key_id(request).is_some_and(|id| active.contains(&id))
 }
 async fn request_key_is_active(
-    tenant: &Tenant,
+    tenant: &Whole,
     request: &SignRequest,
 ) -> Result<bool, brigalow_store::Error> {
     let Some(key_id) = request_key_id(request) else {
@@ -503,7 +503,7 @@ impl Mailer {
     pub async fn plan(
         &self,
         state: &AppState,
-        tenant: &Tenant,
+        tenant: &Whole,
     ) -> Result<(), brigalow_store::Error> {
         let now = crate::auth::now();
         let users = tenant.users().await?;
@@ -913,7 +913,7 @@ impl Mailer {
     async fn ask_owners(
         &self,
         state: &AppState,
-        tenant: &Tenant,
+        tenant: &Whole,
         users: &[User],
         admins: &[&str],
     ) -> Result<(), brigalow_store::Error> {
@@ -955,7 +955,7 @@ impl Mailer {
     async fn tell_its_over(
         &self,
         state: &AppState,
-        tenant: &Tenant,
+        tenant: &Whole,
         threats: &[std::sync::Arc<crate::threats::Feed>],
         lates: &[brigalow_store::intel::LateMatch],
     ) -> Result<(), brigalow_store::Error> {
@@ -982,7 +982,7 @@ impl Mailer {
     async fn usable(
         &self,
         state: &AppState,
-        tenant: &Tenant,
+        tenant: &Whole,
         file: Uuid,
     ) -> Result<bool, brigalow_store::Error> {
         Ok(!crate::again::blocked(state, self.org, &[file])
@@ -990,12 +990,12 @@ impl Mailer {
             .contains(&file)
             && tenant.signed_with_a_working_key(file).await?)
     }
-    async fn time(&self, tenant: &Tenant, at: i64) -> String {
+    async fn time(&self, tenant: &Whole, at: i64) -> String {
         let local = tenant.local_time(&self.zone, at).await;
         local.unwrap_or_else(|_| plain(at))
     }
     /// Only the day. Files are due when one ends in UTC, so it's the day that last moment falls on here.
-    async fn day(&self, tenant: &Tenant, due: i64) -> String {
+    async fn day(&self, tenant: &Whole, due: i64) -> String {
         let time = self.time(tenant, due - 1).await;
         time.split(',').next().unwrap_or_default().to_string()
     }
@@ -1008,7 +1008,7 @@ impl Mailer {
     async fn applies(
         &self,
         state: &AppState,
-        tenant: &Tenant,
+        tenant: &Whole,
         mail: &Mail,
         person: &Principal,
     ) -> Result<bool, brigalow_store::Error> {
@@ -1141,7 +1141,7 @@ impl Mailer {
     async fn item(
         &self,
         state: &AppState,
-        tenant: &Tenant,
+        tenant: &Whole,
         mail: &Mail,
         person: &Principal,
         names: &BTreeMap<String, String>,
@@ -1721,7 +1721,7 @@ impl Mailer {
     pub async fn deliver(
         &self,
         state: &AppState,
-        tenant: &Tenant,
+        tenant: &Whole,
         settle: i64,
     ) -> Result<(), brigalow_store::Error> {
         for _ in 0..50 {
@@ -1996,25 +1996,26 @@ const KINDS: [(&str, &str, &str); 29] = [
 /// one of their accounts, the others hear. It's already been made, so a problem here only reaches the server's log.
 pub async fn tell_administrators(
     state: &AppState,
-    tenant: &Tenant,
+    org: Uuid,
     kind: &str,
     subject: &str,
     details: &serde_json::Value,
 ) {
-    tell(state, tenant, &[Role::OrgAdmin], kind, subject, details).await;
+    tell(state, org, &[Role::OrgAdmin], kind, subject, details).await;
 }
 async fn tell(
     state: &AppState,
-    tenant: &Tenant,
+    org: Uuid,
     roles: &[Role],
     kind: &str,
     subject: &str,
     details: &serde_json::Value,
 ) {
     // Without this, all of them would arrive at once when somebody sets email up later.
-    if of(state, tenant.org()).is_none() {
+    if of(state, org).is_none() {
         return;
     }
+    let tenant = state.store.whole(org, Why::Email);
     let all = async {
         for user in tenant.users().await? {
             if !user.access.blocked && user.roles().iter().any(|r| roles.contains(r)) {
@@ -2032,35 +2033,37 @@ async fn tell(
 }
 pub(crate) async fn tell_of_policy(
     state: &AppState,
-    tenant: &Tenant,
+    org: Uuid,
     by: &str,
     confirmed_by: Option<&str>,
     policy: &brigalow_core::policy::Policy,
 ) {
-    let mut details = about_policy(tenant, by, policy).await;
+    let mut details = about_policy(state, org, by, policy).await;
     if let Some(second) = confirmed_by {
         details["confirmed_by"] = second.into();
     }
     let id = policy.id.to_string();
-    tell_administrators(state, tenant, "policy-new", &id, &details).await;
+    tell_administrators(state, org, "policy-new", &id, &details).await;
 }
 pub(crate) async fn tell_of_proposal(
     state: &AppState,
-    tenant: &Tenant,
+    org: Uuid,
     by: &str,
     policy: &brigalow_core::policy::Policy,
 ) {
-    let details = about_policy(tenant, by, policy).await;
+    let details = about_policy(state, org, by, policy).await;
     let id = policy.id.to_string();
     // Everybody who can confirm it, and project administrators can.
     let who = [Role::OrgAdmin, Role::ProjectAdmin];
-    tell(state, tenant, &who, "policy-waiting", &id, &details).await;
+    tell(state, org, &who, "policy-waiting", &id, &details).await;
 }
 async fn about_policy(
-    tenant: &Tenant,
+    state: &AppState,
+    org: Uuid,
     by: &str,
     policy: &brigalow_core::policy::Policy,
 ) -> serde_json::Value {
+    let tenant = state.store.whole(org, Why::Email);
     let project = tenant.project_name(policy.project).await.ok().flatten();
     json!({"by":by,"name":policy.name,"project":project,"approvals":policy.approval.as_ref().map(|a| a.required)})
 }
@@ -2142,7 +2145,7 @@ fn plain(at: i64) -> String {
 }
 async fn result(
     request: &SignRequest,
-    tenant: &Tenant,
+    tenant: &Whole,
     name: &impl Fn(&str) -> String,
 ) -> Result<Option<Vec<(&'static str, String)>>, brigalow_store::Error> {
     let Some(progress) = tenant.progress(request.submission.request_id).await? else {

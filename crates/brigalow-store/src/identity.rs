@@ -1,4 +1,4 @@
-use crate::{Error, ObjectKind, Tenant};
+use crate::{Error, ObjectKind, Tenant, Whole};
 use brigalow_core::rbac::Principal;
 use sqlx::types::Json;
 use uuid::Uuid;
@@ -69,7 +69,6 @@ impl Tenant {
         tx.commit().await?;
         Ok(key)
     }
-
     /// An API token that works.
     pub async fn token(&self, hash: &str) -> Result<Option<Credential>, Error> {
         self.credential(hash, "api", None, false).await
@@ -359,6 +358,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(name)
     }
+}
+impl Whole {
     pub async fn object_scope(
         &self,
         kind: ObjectKind,

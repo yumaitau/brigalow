@@ -5,7 +5,7 @@
 use crate::{secret::Secret, signing};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use brigalow_core::policy::{RequestState, SignRequest};
-use brigalow_store::{webhooks::Webhook, within, Store, Tenant, PATIENCE};
+use brigalow_store::{webhooks::Webhook, within, Store, Whole, Why, PATIENCE};
 use hmac::{Hmac, Mac};
 use serde::Deserialize;
 use sha2::Sha256;
@@ -273,14 +273,14 @@ impl Notifications {
     }
 
     /// Saves the message in the background: whoever is signing never waits for that, or for a receiver.
-    fn emit(&self, tenant: &Tenant, request: &SignRequest, event: Event) {
+    fn emit(&self, store: &Store, request: &SignRequest, event: Event) {
         let Some(org) = request.principal.as_ref().map(|p| p.org_id) else {
             return;
         };
         if !self.0.get(&org).is_some_and(|e| e.events.contains(&event)) {
             return;
         }
-        let (endpoints, tenant) = (self.0.clone(), tenant.clone());
+        let (endpoints, tenant) = (self.0.clone(), store.whole(org, Why::Webhooks));
         let message = Webhook {
             id: Uuid::new_v4(),
             event: event.as_str().into(),
@@ -347,7 +347,7 @@ impl Notifications {
     }
 
     /// Sends one message, if one is due.
-    pub async fn send_next(&self, tenant: &Tenant) -> Result<Turn, brigalow_store::Error> {
+    pub async fn send_next(&self, tenant: &Whole) -> Result<Turn, brigalow_store::Error> {
         let org = tenant.org();
         let endpoint = self.0.get(&org);
         let Some(message) = tenant.due_webhook(GIVE_UP, endpoint.is_none()).await? else {
@@ -381,15 +381,15 @@ impl Notifications {
         Ok(turn)
     }
 
-    pub fn requested(&self, tenant: &Tenant, request: &SignRequest) {
-        self.emit(tenant, request, Event::ApprovalRequested);
+    pub fn requested(&self, store: &Store, request: &SignRequest) {
+        self.emit(store, request, Event::ApprovalRequested);
     }
 
-    pub fn decided(&self, tenant: &Tenant, request: &SignRequest) {
-        self.emit(tenant, request, Event::ApprovalDecided);
+    pub fn decided(&self, store: &Store, request: &SignRequest) {
+        self.emit(store, request, Event::ApprovalDecided);
     }
 
-    pub fn finished(&self, tenant: &Tenant, request: &SignRequest) {
+    pub fn finished(&self, store: &Store, request: &SignRequest) {
         let event = match request.state {
             RequestState::Signed => Event::RequestSigned,
             RequestState::Rejected => Event::RequestRejected,
@@ -397,7 +397,7 @@ impl Notifications {
             RequestState::Expired => Event::RequestExpired,
             _ => return,
         };
-        self.emit(tenant, request, event);
+        self.emit(store, request, event);
     }
 }
 impl Endpoint {

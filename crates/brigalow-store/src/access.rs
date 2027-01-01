@@ -1,6 +1,6 @@
 //! Who can use Brigalow. Roles come from the identity provider's groups, plus what an administrator
 //! gives here. Every change is audited and signs the person out, so it applies at once.
-use crate::{Error, Tenant};
+use crate::{Error, Tenant, Whole};
 use brigalow_core::rbac::Role;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -317,6 +317,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(any)
     }
+}
+impl Whole {
     /// When Brigalow was last moved to another copy of its database, such as one restored from a backup. It doesn't know
     /// about anything that was signed after that copy was made and before then.
     pub async fn moved_to_a_copy(&self) -> Result<Option<i64>, Error> {
@@ -418,6 +420,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(true)
     }
+}
+impl Tenant {
     /// People who could approve something now, as far as Brigalow knows, whoever signed in last first. Not somebody whose
     /// address belongs to someone else now, because whoever writes to them would reach the wrong person.
     pub async fn approvers(&self) -> Result<Vec<String>, Error> {

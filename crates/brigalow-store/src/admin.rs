@@ -1,5 +1,5 @@
 //! Explicit operator-only bootstrap. Never used by the HTTP runtime.
-use crate::{Tenant, MIGRATOR};
+use crate::{Whole, Why, MIGRATOR};
 use sqlx::{
     migrate::MigrateError,
     postgres::{PgConnectOptions, PgPoolOptions},
@@ -170,10 +170,7 @@ impl Admin {
             return Err(Error::Conflict);
         }
         if created {
-            let tenant = Tenant {
-                pool: self.pool.clone(),
-                org_id,
-            };
+            let tenant = Whole::of(self.pool.clone(), org_id, Why::Settings);
             tenant.lock_audit(&mut tx).await?;
             tenant
                 .append(
@@ -202,10 +199,7 @@ impl Admin {
             return Err(Error::NoOrganisation);
         }
         let mut tx = self.pool.begin().await?;
-        let tenant = Tenant {
-            pool: self.pool.clone(),
-            org_id,
-        };
+        let tenant = Whole::of(self.pool.clone(), org_id, Why::Settings);
         tenant.lock_audit(&mut tx).await?;
         let last: Option<(i64, String)> = sqlx::query_as(
             "SELECT seq, entry->>'action' FROM brigalow.audit_entries WHERE org_id=$1 ORDER BY seq DESC LIMIT 1",
@@ -253,10 +247,7 @@ impl Admin {
             .bind(name)
             .execute(&mut *tx)
             .await?;
-        let tenant = Tenant {
-            pool: self.pool.clone(),
-            org_id,
-        };
+        let tenant = Whole::of(self.pool.clone(), org_id, Why::Settings);
         tenant.lock_audit(&mut tx).await?;
         tenant
             .append(
@@ -280,10 +271,7 @@ impl Admin {
         {
             return Err(Error::Invalid);
         }
-        let tenant = Tenant {
-            pool: self.pool.clone(),
-            org_id,
-        };
+        let tenant = Whole::of(self.pool.clone(), org_id, Why::Settings);
         let mut tx = self.pool.begin().await?;
         let known: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM brigalow.organisations WHERE org_id=$1)",

@@ -282,7 +282,7 @@ async fn run() -> Result<(), &'static str> {
                     match within(PATIENCE, tenant.expire_requests()).await {
                         Ok(expired) => {
                             for request in &expired {
-                                state.notifications.finished(&tenant, request);
+                                state.notifications.finished(&state.store, request);
                             }
                         }
                         Err(why) => tracing::warn!(%why, "approval expiry maintenance failed"),

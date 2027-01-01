@@ -45,7 +45,11 @@ impl CaStore {
             return Err(Error::Database);
         }
         Ok(Self {
-            tenant: Tenant { pool, org_id: org },
+            tenant: Tenant {
+                pool,
+                org_id: org,
+                reach: brigalow_core::rbac::Reach::Everything,
+            },
         })
     }
     /// The database's time, which is the one certificates are issued by.
