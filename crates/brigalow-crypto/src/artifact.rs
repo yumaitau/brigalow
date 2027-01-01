@@ -112,7 +112,9 @@ mod tests {
             (Kind::Program, Installer::default().build()),
         ];
         for (is, file) in &files {
-            for end in ["ps1", "psm1", "psd1", "ps1xml", "xlsm", "docm", "exe", "msi"] {
+            for end in [
+                "ps1", "psm1", "psd1", "ps1xml", "xlsm", "docm", "exe", "msi",
+            ] {
                 let name = format!("a.{end}");
                 if kind(&name) != *is {
                     assert!(check(&name, file).is_err(), "{is:?} as {name}");
