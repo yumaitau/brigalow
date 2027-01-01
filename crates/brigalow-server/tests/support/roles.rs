@@ -699,6 +699,24 @@ async fn at_team_05_requests_from_the_command_line_stay_in_their_project() {
             .0;
         assert_eq!(api, if sees { 200 } else { 404 });
     }
+    // A role in Finance takes nothing of that away from somebody with a role for everything. And it gives them no file of Payroll's.
+    let (file, now) = t
+        .sent(&t.pat, t.payroll, "Payslips.ps1", "RISKY payslips")
+        .await;
+    assert_eq!(now, "awaiting_approval");
+    for (actor, wide) in [("sue", Role::Submitter), ("cora", Role::KeyCustodian)] {
+        let who = with_both(&t.f, actor, &[wide], &[(Role::Auditor, t.finance)]).await;
+        let list = t.page(&who, "/requests").await;
+        assert!(list.contains("payroll-service.exe"), "{actor}");
+        assert!(!list.contains("Payslips.ps1"), "{actor}");
+        t.page(&who, &format!("/requests/{id}")).await;
+        for (id, status) in [(id, 200), (file, 404)] {
+            let path = format!("/v1/orgs/{}/requests/{id}", t.org);
+            assert_eq!(t.get(&who, &path).await.0, status, "{actor}");
+        }
+        let path = format!("/orgs/{}/scripts/{file}", t.org);
+        assert_eq!(t.get(&who, &path).await.0, 404, "{actor}");
+    }
     t.close().await;
 }
 

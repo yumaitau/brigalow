@@ -42,7 +42,9 @@ A role counted for the whole organisation. An approver in Payroll could read and
 
 `store.acting_for(person)` is limited, and `store.whole(organisation, why)` isn't. See [reach.rs](../../crates/brigalow-store/src/reach.rs) and migration 0043.
 
-Another role never takes anything away. Somebody with both kinds sees what the wider one gives, and can do there whatever it lets them. If their only role for the whole organisation is Submitter, they see their own files and the projects where they can see what others sent.
+Another role never takes anything away. Somebody with both kinds sees what the wider one gives, and can do there whatever it lets them. With only Submitter or Key custodian for the whole organisation, they see every request that isn't about an uploaded file, as anybody with such a role does. Of the files, they see their own and the ones in projects where they can see what others sent.
+
+There's one exception, and it's older than teams: a key custodian never uploads or approves, whatever else they have and wherever they have it. Nobody should both look after a key and decide what it signs.
 
 A file always shows to whoever sent it, also after they've changed teams.
 

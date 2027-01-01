@@ -70,6 +70,7 @@ fn reach() -> Vec<(&'static str, String)> {
         ("brigalow.reach", "limited".into()),
         ("brigalow.projects", format!("{{{}}}", B.thing("project"))),
         ("brigalow.person", B.actor("sender")),
+        ("brigalow.requests", "theirs".into()),
     ]
 }
 

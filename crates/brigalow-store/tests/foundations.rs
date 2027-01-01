@@ -1990,6 +1990,42 @@ async fn at_team_07_the_database_keeps_people_to_their_own_projects() {
             );
         }
     }
+    // Somebody with a role for everything also reaches each request that isn't about a file, and what was decided about it. Payroll has
+    // one of those now, and its other request is about its file. One with a policy that says nothing isn't shown either.
+    let (tests, uploads, sent) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let about_a_file = Uuid::new_v4();
+    for (policy, purpose, request) in [(tests, "test", sent), (uploads, "intake", about_a_file)] {
+        run(&admin, format!(
+            "INSERT INTO brigalow.policies (org_id,id,project_id,key_id,name,record)
+                 SELECT '{org}','{policy}',project_id,key_id,'{purpose}','{{\"purpose\":\"{purpose}\"}}' FROM brigalow.policies
+                 WHERE project_id='{}' AND record IS NULL;
+             INSERT INTO brigalow.sign_requests (org_id,id,project_id,policy_id,state,record)
+                 VALUES ('{org}','{request}','{}','{policy}','signed','{{\"requester\":\"pat\"}}');
+             INSERT INTO brigalow.approval_decisions (org_id,request_id,actor,decision) VALUES ('{org}','{request}','x','approve');",
+            projects[0], projects[0]
+        )).await;
+    }
+    for (requests, more) in [("all", 1), ("theirs", 0), ("", 0)] {
+        let mut asks = reach("limited", &only, "sue");
+        asks.push(("brigalow.requests", requests.to_string()));
+        for (table, ids) in counts(asks).await {
+            let more = match table {
+                "sign_requests" | "approval_decisions" => more,
+                _ => 0,
+            };
+            let wanted = if CLOSED.contains(&table) { 0 } else { 1 + more };
+            assert_eq!(ids.len(), wanted, "{table} with {requests:?}");
+            assert_eq!(
+                ids.contains(&Some(sent)),
+                more == 1,
+                "{table} with {requests:?}"
+            );
+            assert!(
+                !ids.contains(&Some(files[0])) && !ids.contains(&Some(about_a_file)),
+                "{table}"
+            );
+        }
+    }
     // Nothing of a transaction is left for the next one on the same connection.
     let one = app.acquire().await.unwrap();
     drop(one);

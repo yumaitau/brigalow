@@ -74,6 +74,9 @@ pub enum Reach {
     Only {
         projects: Vec<Uuid>,
         person: String,
+        /// And every request that isn't about an uploaded file, wherever it is. Those are for anybody with a role for the whole
+        /// organisation. Files never are.
+        requests: bool,
     },
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,15 +170,24 @@ impl Principal {
     pub fn reach(&self) -> Reach {
         let person = self.actor.clone();
         if let Some(scope) = &self.scope {
-            let projects = vec![scope.project];
-            return Reach::Only { projects, person };
+            return Reach::Only {
+                projects: vec![scope.project],
+                person,
+                requests: false,
+            };
         }
         if self.sees_all() || (!self.roles.is_empty() && self.in_projects.is_empty()) {
             return Reach::Everything;
         }
         let projects = self.in_projects.keys().copied();
         let projects = projects.filter(|p| self.sees_all_in(*p)).collect();
-        Reach::Only { projects, person }
+        // Another role never takes anything away, so this is the sum of what each of theirs gives.
+        let requests = self.allows(Action::Read);
+        Reach::Only {
+            projects,
+            person,
+            requests,
+        }
     }
     /// Whether the database leaves something out for them.
     pub fn is_limited(&self) -> bool {
@@ -255,10 +267,12 @@ mod tests {
     }
     #[test]
     fn the_database_lets_somebody_reach_what_their_roles_say() {
-        let only = |projects: &[u128]| Reach::Only {
+        let sum = |projects: &[u128], requests: bool| Reach::Only {
             projects: projects.iter().map(|p| Uuid::from_u128(*p)).collect(),
             person: "kim".into(),
+            requests,
         };
+        let only = |projects: &[u128]| sum(projects, false);
         // Nothing changes for anybody without a role in a project.
         for role in Role::EVERY {
             assert_eq!(person(&[role], &[]).reach(), Reach::Everything);
@@ -269,8 +283,11 @@ mod tests {
         // The wider of two roles counts.
         let both = person(&[Role::Approver], &[(1, &[Role::Submitter])]);
         assert_eq!(both.reach(), Reach::Everything);
-        let some = person(&[Role::Submitter], &[(1, &[Role::Approver])]);
-        assert_eq!(some.reach(), only(&[1]));
+        // Neither of these sees other people's files everywhere, and both see every request without one.
+        for wide in [Role::Submitter, Role::KeyCustodian] {
+            let some = person(&[wide], &[(1, &[Role::Auditor])]);
+            assert_eq!(some.reach(), sum(&[1], true));
+        }
         let mut token = person(&[Role::Submitter], &[]);
         token.human = false;
         token.scope = Some(Scope {

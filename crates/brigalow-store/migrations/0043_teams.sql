@@ -4,6 +4,8 @@
 --                      always did. This one starts every connection at 'none'.
 --   brigalow.projects  with 'limited': the projects whose files they see
 --   brigalow.person    with 'limited': who they are, because people always see what they sent
+--   brigalow.requests  with 'limited': 'all' if they see every request that isn't about an uploaded file, wherever it is. Anybody
+--                      with a role for the whole organisation does, and a role in a project mustn't take that away.
 -- Each rule reads a setting once, as (SELECT current_setting(...)), and not again for every row. That's over 50 times faster on
 -- a long list. A test checks it.
 
@@ -136,6 +138,10 @@ DECLARE
     limited text := $q$(SELECT current_setting('brigalow.reach', true) = 'limited')$q$;
     theirs text := $q$project_id = ANY ((SELECT nullif(current_setting('brigalow.projects', true), '')::uuid[])::uuid[])$q$;
     me text := $q$(SELECT current_setting('brigalow.person', true))$q$;
+    -- The policy says what a request is about, and nobody can change one. Asking whether there's a file with the same ID would be
+    -- wrong: somebody who may not see that file would hear that there's none, and then see the request.
+    no_file text := $q$(SELECT current_setting('brigalow.requests', true) = 'all') AND policy_id = ANY (
+        (SELECT array_agg(p.id) FROM brigalow.policies p WHERE p.record->>'purpose' <> 'intake')::uuid[])$q$;
     make text := 'CREATE POLICY reach ON brigalow.%I AS RESTRICTIVE TO brigalow_app USING (%s)';
     t text;
 BEGIN
@@ -143,7 +149,7 @@ BEGIN
     EXECUTE format(make, 'script_intakes', format('%s OR (%s AND (%s OR submitter = %s))', everything, limited, theirs, me));
     EXECUTE format(make, 'folders', format('%s OR (%s AND (%s OR owner = %s))', everything, limited, theirs, me));
     EXECUTE format(make, 'sign_requests', format(
-        $q$%s OR (%s AND (%s OR sender = %s OR (sender IS NULL AND record->>'requester' = %s)))$q$, everything, limited, theirs, me, me));
+        $q$%s OR (%s AND (%s OR sender = %s OR (sender IS NULL AND record->>'requester' = %s) OR (%s)))$q$, everything, limited, theirs, me, me, no_file));
     -- What's known about a file shows if the file does.
     FOREACH t IN ARRAY ARRAY['rechecks', 'fingerprints', 'file_owners', 'still_needed', 'files_due', 'file_holds',
                              'script_readings', 'script_observables', 'late_matches'] LOOP

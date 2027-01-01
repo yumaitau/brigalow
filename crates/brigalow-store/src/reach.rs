@@ -183,6 +183,7 @@ impl Tenant {
         self.reach = Reach::Only {
             projects: projects.into_iter().filter(may).collect(),
             person: String::new(),
+            requests: false,
         };
         self
     }
@@ -211,21 +212,29 @@ impl Tenant {
     }
     /// Tells the database how far this transaction may reach.
     async fn say(&self, tx: &mut Transaction<'_, Postgres>, reach: &Reach) -> Result<(), Error> {
-        let (how, projects, person) = match reach {
-            Reach::Everything => ("all", String::new(), ""),
-            Reach::Only { projects, person } => {
+        let (how, projects, person, requests) = match reach {
+            Reach::Everything => ("all", String::new(), "", "all"),
+            Reach::Only {
+                projects,
+                person,
+                requests,
+            } => {
                 let ids: Vec<String> = projects.iter().map(Uuid::to_string).collect();
-                ("limited", format!("{{{}}}", ids.join(",")), person.as_str())
+                let requests = if *requests { "all" } else { "theirs" };
+                let projects = format!("{{{}}}", ids.join(","));
+                ("limited", projects, person.as_str(), requests)
             }
         };
         sqlx::query(
             "SELECT set_config('brigalow.org_id', $1, true), set_config('brigalow.reach', $2, true),
-                    set_config('brigalow.projects', $3, true), set_config('brigalow.person', $4, true)",
+                    set_config('brigalow.projects', $3, true), set_config('brigalow.person', $4, true),
+                    set_config('brigalow.requests', $5, true)",
         )
         .bind(self.org_id.to_string())
         .bind(how)
         .bind(projects)
         .bind(person)
+        .bind(requests)
         .execute(&mut **tx)
         .await?;
         Ok(())
